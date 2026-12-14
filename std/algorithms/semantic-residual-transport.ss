@@ -11,9 +11,9 @@
 ;;;     prediction & residual ring slabs (`0.00 B/op`, `dGC=0`),
 ;;;   - 128B cache-line-isolated `define-still-slab-schema` audit slab +
 ;;;     SRFI-230 `atomic-fxbox` lock-free Defect M3 / MDL fast-rejection
-;;;     counters (`LDADD`, zero SpinLock contention under adversarial floods),
+;;;     counters (`LDADD`, zero gate contention under adversarial floods),
 ;;;   - Hygienic `(defrules %seqlock-read ...)` wait-free seqlock readers +
-;;;     zero-closure `SpinLock` linearizable ring commits,
+;;;     CLH FIFO completion-gate linearizable ring commits,
 ;;;   - Exact two-sided bijective coding (`decode(encode(p, raw)) = raw`),
 ;;;     zero-residual entailment collapse (`raw == p => 0` residual bits),
 ;;;     strict MDL bit & energy dominance (`semBits < rawBits`), and
@@ -29,7 +29,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :std/encoding/utf8 utf8-decode)
         (only-in :std/list/walist walist)
@@ -194,7 +195,7 @@
       (%srt-still-s64 rc) (%srt-still-s64 rc)
       as av ab
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0) (SpinLock) (%srt-still-u8 32))))
+      (make-atomic-fxbox 0) (make-completion-fifo-gate 'srt-write-gate) (%srt-still-u8 32))))
 
 (def (srt-lanes (st : srt-store)) => :fixnum (srt-store-lanes st))
 (def (srt-ring-cap (st : srt-store)) => :fixnum (srt-store-ring-cap st))
@@ -213,36 +214,28 @@
 (def (srt-set-sym-pred! (st : srt-store) (lane : :fixnum) (val : :fixnum)) => :boolean
   (if (or (##fx< lane 0) (##fx>= lane (srt-store-lanes st)))
     #f
-    (let ((mu (srt-store-mu st))
-          (sp (srt-store-sym-pred-slab st))
-          (av (srt-store-audit-vec st))
-          (ab (srt-store-audit-base st)))
-      (spin-lock! mu)
-      (%srt-write-begin! st)
-      (##s64vector-set! sp lane val)
-      (srt-audit-cell-stream-epoch-set! av ab (##fx+ (srt-audit-cell-stream-epoch-ref av ab) 1))
-      (%srt-write-end! st)
-      (spin-unlock! mu)
-      #t)))
+    (let ((sp (srt-store-sym-pred-slab st)) (av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
+      (with-completion-fifo-gate (srt-store-mu st)
+        (%srt-write-begin! st)
+        (##s64vector-set! sp lane val)
+        (srt-audit-cell-stream-epoch-set! av ab (##fx+ (srt-audit-cell-stream-epoch-ref av ab) 1))
+        (%srt-write-end! st)
+        #t))))
 
 (def (srt-set-sym-preds-from-vec! (st : srt-store) (src : :s64vector)) => :boolean
   (let ((nl (srt-store-lanes st)))
     (if (##fx< (##s64vector-length src) nl)
       #f
-      (let ((mu (srt-store-mu st))
-            (sp (srt-store-sym-pred-slab st))
-            (av (srt-store-audit-vec st))
-            (ab (srt-store-audit-base st)))
-        (spin-lock! mu)
-        (%srt-write-begin! st)
-        (let lp ((i 0))
-          (when (##fx< i nl)
-            (##s64vector-set! sp i (##s64vector-ref src i))
-            (lp (##fx+ i 1))))
-        (srt-audit-cell-stream-epoch-set! av ab (##fx+ (srt-audit-cell-stream-epoch-ref av ab) 1))
-        (%srt-write-end! st)
-        (spin-unlock! mu)
-        #t))))
+      (let ((sp (srt-store-sym-pred-slab st)) (av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
+        (with-completion-fifo-gate (srt-store-mu st)
+          (%srt-write-begin! st)
+          (let lp ((i 0))
+            (when (##fx< i nl)
+              (##s64vector-set! sp i (##s64vector-ref src i))
+              (lp (##fx+ i 1))))
+          (srt-audit-cell-stream-epoch-set! av ab (##fx+ (srt-audit-cell-stream-epoch-ref av ab) 1))
+          (%srt-write-end! st)
+          #t)))))
 
 (def (srt-sym-pred-ref-fast (st : srt-store) (lane : :fixnum)) => :fixnum
   (if (or (##fx< lane 0) (##fx>= lane (srt-store-lanes st)))
@@ -310,7 +303,7 @@
                              (##s64vector-ref raw-vec i))) #f)
                 (else (lp (##fx+ i 1)))))))))
 
-;; 4. Lock-Free Defect M3 Precheck + Zero-Closure SpinLock Admission (`REQ-SRCT-1..4`)
+;; 4. Lock-Free Defect M3 Precheck + CLH FIFO Gate Admission (`REQ-SRCT-1..4`)
 (def (%srt-commit-meta-locked! st av ab head slot nmask digest-tag sem-bits raw-bits energy-pj entailed?)
   (let* ((ep      (##fx+ (srt-audit-cell-stream-epoch-ref av ab) 1))
          (dig     (%srt-frame-digest-locked! st ep digest-tag sem-bits raw-bits))
@@ -342,7 +335,7 @@
     (if (or (##fx< lane 0) (##fx>= lane nl) (##fx< proof-bits 0) (##fx< res-bit-width 0)
             (##fx<= raw-bits 0) (##fx<= energy-pj 0))
       (begin (atomic-fxbox-fetch-add! (srt-store-lossy-rej-box st) 1) 'rejected-invalid-frame)
-      ;; Lock-free Defect M3 + MDL precheck (zero SpinLock contention under floods!)
+      ;; Lock-free Defect M3 + MDL precheck (zero gate contention under floods!)
       (let* ((sp-snap (%seqlock-read st (##s64vector-ref sp lane)))
              (entailed? (##fx= sent-res 0))
              (sem-bits  (##fx+ proof-bits (if entailed? 0 res-bit-width))))
@@ -352,27 +345,25 @@
           ((##fx>= sem-bits raw-bits)
            (atomic-fxbox-fetch-add! (srt-store-mdl-rej-box st) 1) 'rejected-mdl-budget)
           (else
-           (let ((mu (srt-store-mu st)) (av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
-             (spin-lock! mu)
-             (if (not (##fx= (##fx+ (##s64vector-ref sp lane) sent-res) raw-val))
-               (begin (spin-unlock! mu)
-                      (atomic-fxbox-fetch-add! (srt-store-lossy-rej-box st) 1)
-                      'rejected-lossy-bijection)
-               (let* ((head  (srt-audit-cell-ring-head-ref av ab))
-                      (slot  (##fxand head (srt-store-ring-mask st)))
-                      (base  (##fx* slot nl))
-                      (rr    (srt-store-ring-residuals st))
-                      (nmask (if entailed? 0 (##fxarithmetic-shift-left 1 lane))))
-                 (%srt-write-begin! st)
-                 (let zlp ((k 0))
-                   (when (##fx< k nl)
-                     (##s64vector-set! rr (##fx+ base k) (if (##fx= k lane) sent-res 0))
-                     (zlp (##fx+ k 1))))
-                 (%srt-commit-meta-locked! st av ab head slot nmask
-                   (##fxior nmask (##fx+ lane 1)) sem-bits raw-bits energy-pj entailed?)
-                 (%srt-write-end! st)
-                 (spin-unlock! mu)
-                 (if entailed? 'admitted-entailed-zero-bit 'admitted-bijective-residual))))))))))
+           (let ((av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
+             (with-completion-fifo-gate (srt-store-mu st)
+               (if (not (##fx= (##fx+ (##s64vector-ref sp lane) sent-res) raw-val))
+                 (begin (atomic-fxbox-fetch-add! (srt-store-lossy-rej-box st) 1)
+                        'rejected-lossy-bijection)
+                 (let* ((head  (srt-audit-cell-ring-head-ref av ab))
+                        (slot  (##fxand head (srt-store-ring-mask st)))
+                        (base  (##fx* slot nl))
+                        (rr    (srt-store-ring-residuals st))
+                        (nmask (if entailed? 0 (##fxarithmetic-shift-left 1 lane))))
+                   (%srt-write-begin! st)
+                   (let zlp ((k 0))
+                     (when (##fx< k nl)
+                       (##s64vector-set! rr (##fx+ base k) (if (##fx= k lane) sent-res 0))
+                       (zlp (##fx+ k 1))))
+                   (%srt-commit-meta-locked! st av ab head slot nmask
+                     (##fxior nmask (##fx+ lane 1)) sem-bits raw-bits energy-pj entailed?)
+                   (%srt-write-end! st)
+                   (if entailed? 'admitted-entailed-zero-bit 'admitted-bijective-residual)))))))))))
 
 (def (srt-admit-vector-frame! (st : srt-store) (raw-vec : :s64vector) (res-vec : :s64vector)
                               (proof-bits : :fixnum := +SRT-DEFAULT-PROOF-BITS+)
@@ -395,39 +386,36 @@
           ((##fx>= (##fx+ proof-bits (##fx* chk lane-res-bits)) raw-bits)
            (atomic-fxbox-fetch-add! (srt-store-mdl-rej-box st) 1) 'rejected-mdl-budget)
           (else
-           (let ((mu (srt-store-mu st)) (av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
-             (spin-lock! mu)
-             (let vlp ((i 0) (nz 0) (nmask 0))
-               (cond
-                 ((##fx< i nl)
-                  (let ((r (##s64vector-ref res-vec i)))
-                    (if (not (##fx= (##fx+ (##s64vector-ref sp i) r) (##s64vector-ref raw-vec i)))
-                      (begin (spin-unlock! mu)
-                             (atomic-fxbox-fetch-add! (srt-store-lossy-rej-box st) 1)
-                             'rejected-lossy-bijection)
-                      (vlp (##fx+ i 1)
-                           (if (##fx= r 0) nz (##fx+ nz 1))
-                           (if (##fx= r 0) nmask (##fxior nmask (##fxarithmetic-shift-left 1 i)))))))
-                 (else
-                  (let ((sem-bits (##fx+ proof-bits (##fx* nz lane-res-bits))))
-                    (if (##fx>= sem-bits raw-bits)
-                      (begin (spin-unlock! mu)
-                             (atomic-fxbox-fetch-add! (srt-store-mdl-rej-box st) 1)
-                             'rejected-mdl-budget)
-                      (let* ((head (srt-audit-cell-ring-head-ref av ab))
-                             (slot (##fxand head (srt-store-ring-mask st)))
-                             (base (##fx* slot nl))
-                             (rr   (srt-store-ring-residuals st))
-                             (entailed? (##fx= nz 0)))
-                        (%srt-write-begin! st)
-                        (let clp ((k 0))
-                          (when (##fx< k nl)
-                            (##s64vector-set! rr (##fx+ base k) (##s64vector-ref res-vec k))
-                            (clp (##fx+ k 1))))
-                        (%srt-commit-meta-locked! st av ab head slot nmask nmask sem-bits raw-bits energy-pj entailed?)
-                        (%srt-write-end! st)
-                        (spin-unlock! mu)
-                        (if entailed? 'admitted-entailed-zero-bit 'admitted-bijective-residual))))))))))))))
+           (let ((av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
+             (with-completion-fifo-gate (srt-store-mu st)
+               (let vlp ((i 0) (nz 0) (nmask 0))
+                 (cond
+                   ((##fx< i nl)
+                    (let ((r (##s64vector-ref res-vec i)))
+                      (if (not (##fx= (##fx+ (##s64vector-ref sp i) r) (##s64vector-ref raw-vec i)))
+                        (begin (atomic-fxbox-fetch-add! (srt-store-lossy-rej-box st) 1)
+                               'rejected-lossy-bijection)
+                        (vlp (##fx+ i 1)
+                             (if (##fx= r 0) nz (##fx+ nz 1))
+                             (if (##fx= r 0) nmask (##fxior nmask (##fxarithmetic-shift-left 1 i)))))))
+                   (else
+                    (let ((sem-bits (##fx+ proof-bits (##fx* nz lane-res-bits))))
+                      (if (##fx>= sem-bits raw-bits)
+                        (begin (atomic-fxbox-fetch-add! (srt-store-mdl-rej-box st) 1)
+                               'rejected-mdl-budget)
+                        (let* ((head (srt-audit-cell-ring-head-ref av ab))
+                               (slot (##fxand head (srt-store-ring-mask st)))
+                               (base (##fx* slot nl))
+                               (rr   (srt-store-ring-residuals st))
+                               (entailed? (##fx= nz 0)))
+                          (%srt-write-begin! st)
+                          (let clp ((k 0))
+                            (when (##fx< k nl)
+                              (##s64vector-set! rr (##fx+ base k) (##s64vector-ref res-vec k))
+                              (clp (##fx+ k 1))))
+                          (%srt-commit-meta-locked! st av ab head slot nmask nmask sem-bits raw-bits energy-pj entailed?)
+                          (%srt-write-end! st)
+                          (if entailed? 'admitted-entailed-zero-bit 'admitted-bijective-residual)))))))))))))))
 
 ;; Reconstruct a stored ring frame (`slot-idx`) directly into `out-raw-vec` (`0.00 B/op`).
 (def (srt-replay-ring-into! (st : srt-store) (slot-idx : :fixnum)
@@ -488,12 +476,11 @@
 
 (defrules %srt-bump-audit-field! ()
   ((_ st field-ref field-set!)
-   (let ((mu (srt-store-mu st)) (av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
-     (spin-lock! mu)
-     (%srt-write-begin! st)
-     (field-set! av ab (##fx+ (field-ref av ab) 1))
-     (%srt-write-end! st)
-     (spin-unlock! mu))))
+   (let ((av (srt-store-audit-vec st)) (ab (srt-store-audit-base st)))
+     (with-completion-fifo-gate (srt-store-mu st)
+       (%srt-write-begin! st)
+       (field-set! av ab (##fx+ (field-ref av ab) 1))
+       (%srt-write-end! st)))))
 
 (def (srt-admit-and-publish-to-mesh! (st : srt-store) (mesh : byzantine-epistemic-mesh)
                                      (lane : :fixnum) (raw-val : :fixnum) (sent-res : :fixnum)

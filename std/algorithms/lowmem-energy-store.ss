@@ -7,13 +7,14 @@
 ;;;
 ;;; Composes the 3 orthogonal POO pillars (`lowmem-keyless-folding`,
 ;;; `lowmem-asymmetric-silicon`, `lowmem-pingpong-stream`) into one lock-free
-;;; wait-free-probed, seqlock-audited, zero-closure SpinLock store (`0.00 B/op`,
+;;; wait-free-probed, seqlock-audited, CLH FIFO gate store (`0.00 B/op`,
 ;;; `dGC=0` on hot probes and routing across 8 fan-out workers).
 
 (declare (not safe) (block))
 
 (import :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/ops/hash-ops
         "lowmem-keyless-folding.ss"
@@ -155,7 +156,7 @@
     (let ((st (make-lowmem-energy-store
                 ram-cap-kib eff-anc ram-floor-kib max-layer-kib
                 cs ss isl (##still-copy (make-u8vector 64 0)) aslab avec abase
-                (SpinLock) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox eff-tdp)
+                (make-completion-fifo-gate 'lowmem-write-gate) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox eff-tdp)
                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -228,7 +229,7 @@
           ((##fx> prefetch-us compute-us) +LOWMEM-STATUS-REJECT-M5-IO+)
           (else +LOWMEM-STATUS-ADMIT+))))))
 
-;; Lock-free rejection + unwind-protected SpinLock/Seqlock commit
+;; Lock-free rejection + unwind-protected CLH FIFO gate / Seqlock commit
 (def (lowmem-admit-step-fast! (st : lowmem-energy-store)
                               (tokens-added : :fixnum) (promote? : :boolean)
                               (pin? : :boolean) (anchor-hash : :fixnum)
@@ -266,8 +267,7 @@
                 (e-vec (silicon-island-energy-slab-uj isl 1 k-ops))
                 (e-sel (silicon-island-energy-slab-uj isl island k-ops))
                 (res +LOWMEM-STATUS-ADMIT+))
-           (spin-lock! lk)
-           (unwind-protect
+           (with-completion-fifo-gate lk
              (cond
                ((lowmem-closed? st)
                 (set! res +LOWMEM-STATUS-CLOSED+))
@@ -296,8 +296,7 @@
                           (lowmem-audit-cell-last-ram-kib-set! av ab (keyless-chat-total-ram-kib cs))
                           (lowmem-audit-cell-last-ws-kib-set! av ab (pingpong-stream-working-set-kib ss layer-kib))
                           (%lowmem-recompute-digest-locked! st))))
-                    (atomic-fxbox-set! sb (##fx+ s 2) (memory-order release))))))
-             (spin-unlock! lk))
+                    (atomic-fxbox-set! sb (##fx+ s 2) (memory-order release)))))))
            (cond
              ((##fx= res +LOWMEM-STATUS-ADMIT+)
               (atomic-fxbox-fetch-add! (lowmem-energy-store-admitted-box st) 1 (memory-order relaxed))
@@ -325,8 +324,7 @@
            (ab (lowmem-energy-store-audit-base st))
            (ok? #f)
            (new-ep 0))
-       (spin-lock! lk)
-       (unwind-protect
+       (with-completion-fifo-gate lk
          (unless (lowmem-closed? st)
            (let ((s (atomic-fxbox-ref sb (memory-order acquire))))
              (atomic-fxbox-set! sb (##fx+ s 1) (memory-order release))
@@ -337,8 +335,7 @@
                  (lowmem-audit-cell-epoch-set! av ab new-ep)
                  (%lowmem-recompute-digest-locked! st)
                  (set! ok? #t))
-               (atomic-fxbox-set! sb (##fx+ s 2) (memory-order release)))))
-         (spin-unlock! lk))
+               (atomic-fxbox-set! sb (##fx+ s 2) (memory-order release))))))
        (if ok?
          (values #t 'thermal-recalibrated new-ep)
          (values #f 'store-closed 0))))))

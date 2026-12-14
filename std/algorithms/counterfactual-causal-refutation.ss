@@ -12,7 +12,7 @@
 ;;;     (512B for 4096 motifs = 4 Apple M2 128B cache lines; `0.00 B/op`, `dGC=0`),
 ;;;   - Immortal `still` witness-digest (`s64vector`) & cone-mask (`u32vector`)
 ;;;     slabs + 128B cache-line-isolated `define-still-slab-schema` audit slab,
-;;;   - Lock-free SRFI-230 seqlock readers + zero-closure `spin-lock!` writers,
+;;;   - Lock-free SRFI-230 seqlock readers + CLH FIFO completion-gate writers,
 ;;;   - Sound over-approximate pre-execution refutation (`falseRejections == 0`),
 ;;;   - Witness-verified M1 peer censorship defense, monotonic Unsat-Core retention
 ;;;     (`repeatAmnesiaLoops == 0`), exact Lyapunov conservation
@@ -29,7 +29,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :std/encoding/utf8 utf8-decode)
         (only-in :std/list/walist walist)
@@ -122,7 +123,7 @@
    (audit-base        : :fixnum)
    (xor-digest-box    : :t)       ;; SRFI-230 `atomic-fxbox` order-invariant witness XOR
    (seqlock           : :t)       ;; SRFI-230 `atomic-fxbox` (even=stable, odd=writing)
-   (mu                : :t)       ;; zero-closure `SpinLock`
+   (mu                : :t)       ;; CLH FIFO completion gate
    (hash-scratch      : :t)       ;; 24-byte immortal `still` `u8vector` for zero-alloc FNV64
    (refute-us         : :fixnum)
    (build-us          : :fixnum))
@@ -145,7 +146,7 @@
       cap words fvec cvec wslab kslab aslab avec abase
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
-      (SpinLock)
+      (make-completion-fifo-gate 'cccr-write-gate)
       hbuf
       (if (fx> refute-us 0) refute-us +CCCR-DEFAULT-REFUTE-US+)
       (if (fx>= build-us refute-us) build-us +CCCR-DEFAULT-BUILD-US+))))
@@ -259,26 +260,24 @@
   (let ((cap (cccr-store-motif-cap st)))
     (if (or (fx< motif-id 0) (fx>= motif-id cap))
       #f
-      (let ((mu   (cccr-store-mu st))
-            (seq  (cccr-store-seqlock st))
+      (let ((seq  (cccr-store-seqlock st))
             (cvec (cccr-store-class-words st))
             (fvec (cccr-store-forbidden-words st))
             (avec (cccr-store-audit-vec st))
             (ab   (cccr-store-audit-base st)))
-        (spin-lock! mu)
-        (let ((already? (%cccr-bit-get cvec motif-id)))
-          (unless already?
-            (let ((v0 (atomic-fxbox-ref seq)))
-              (atomic-fxbox-set! seq (fx+ v0 1))
-              (%cccr-bit-set! cvec motif-id)
-              (let ((td (cccr-audit-cell-total-doomed-ref avec ab))
-                    (rd (cccr-audit-cell-remaining-doomed-ref avec ab)))
-                (cccr-audit-cell-total-doomed-set! avec ab (fx+ td 1))
-                (unless (%cccr-bit-get fvec motif-id)
-                  (cccr-audit-cell-remaining-doomed-set! avec ab (fx+ rd 1))))
-              (atomic-fxbox-set! seq (fx+ v0 2))))
-          (spin-unlock! mu)
-          (not already?))))))
+        (with-completion-fifo-gate (cccr-store-mu st)
+          (let ((already? (%cccr-bit-get cvec motif-id)))
+            (unless already?
+              (let ((v0 (atomic-fxbox-ref seq)))
+                (atomic-fxbox-set! seq (fx+ v0 1))
+                (%cccr-bit-set! cvec motif-id)
+                (let ((td (cccr-audit-cell-total-doomed-ref avec ab))
+                      (rd (cccr-audit-cell-remaining-doomed-ref avec ab)))
+                  (cccr-audit-cell-total-doomed-set! avec ab (fx+ td 1))
+                  (unless (%cccr-bit-get fvec motif-id)
+                    (cccr-audit-cell-remaining-doomed-set! avec ab (fx+ rd 1))))
+                (atomic-fxbox-set! seq (fx+ v0 2))))
+            (not already?)))))))
 
 ;; Internal writer helper: monotonically insert `motif-id` into `forbidden-words`
 ;; while holding `mu`, updating `witness-slab`, `cone-slab`, order-invariant XOR
@@ -339,36 +338,32 @@
   (let ((cap (cccr-store-motif-cap st)))
     (if (or (fx< motif-id 0) (fx>= motif-id cap))
       'out-of-range
-      (let ((mu   (cccr-store-mu st))
-            (fvec (cccr-store-forbidden-words st))
+      (let ((fvec (cccr-store-forbidden-words st))
             (avec (cccr-store-audit-vec st))
             (ab   (cccr-store-audit-base st)))
-        (spin-lock! mu)
-        (let ((res
-                (cond
-                  ((%cccr-bit-get fvec motif-id)
-                   (cccr-audit-cell-amnesia-blocks-set!
-                     avec ab (fx+ (cccr-audit-cell-amnesia-blocks-ref avec ab) 1))
-                   (cccr-audit-cell-avoided-build-us-set!
-                     avec ab (fx+ (cccr-audit-cell-avoided-build-us-ref avec ab)
-                                  (cccr-store-build-us st)))
-                   'blocked-unsat-core)
-                  ((not abstract-safe?)
-                   (if (and (not concrete-safe?) (fx> witness-digest 0))
-                     (begin
-                       (%cccr-commit-forbidden-locked!
-                         st motif-id cone-mask witness-digest #t)
-                       'refuted-pre-exec)
-                     (begin
-                       (cccr-audit-cell-censorship-rejects-set!
-                         avec ab (fx+ (cccr-audit-cell-censorship-rejects-ref avec ab) 1))
-                       'rejected-unsound-witness)))
-                  (else
-                   (cccr-audit-cell-valid-admits-set!
-                     avec ab (fx+ (cccr-audit-cell-valid-admits-ref avec ab) 1))
-                   'admitted-valid))))
-          (spin-unlock! mu)
-          res)))))
+        (with-completion-fifo-gate (cccr-store-mu st)
+          (cond
+            ((%cccr-bit-get fvec motif-id)
+             (cccr-audit-cell-amnesia-blocks-set!
+               avec ab (fx+ (cccr-audit-cell-amnesia-blocks-ref avec ab) 1))
+             (cccr-audit-cell-avoided-build-us-set!
+               avec ab (fx+ (cccr-audit-cell-avoided-build-us-ref avec ab)
+                            (cccr-store-build-us st)))
+             'blocked-unsat-core)
+            ((not abstract-safe?)
+             (if (and (not concrete-safe?) (fx> witness-digest 0))
+               (begin
+                 (%cccr-commit-forbidden-locked!
+                   st motif-id cone-mask witness-digest #t)
+                 'refuted-pre-exec)
+               (begin
+                 (cccr-audit-cell-censorship-rejects-set!
+                   avec ab (fx+ (cccr-audit-cell-censorship-rejects-ref avec ab) 1))
+                 'rejected-unsound-witness)))
+            (else
+             (cccr-audit-cell-valid-admits-set!
+               avec ab (fx+ (cccr-audit-cell-valid-admits-ref avec ab) 1))
+             'admitted-valid)))))))
 
 ;; M1 Cross-Plane Peer Censorship Defense (`REQ-CCCR-2`):
 ;; Peer-proposed Unsat-Core clauses are NEVER trusted blindly. Local independent
@@ -385,25 +380,21 @@
       (let* ((local-safe? (if (procedure? local-concrete-safe-fn)
                             (and (local-concrete-safe-fn motif-id cone-mask) #t)
                             #t))
-             (mu   (cccr-store-mu st))
              (fvec (cccr-store-forbidden-words st))
              (avec (cccr-store-audit-vec st))
              (ab   (cccr-store-audit-base st)))
-        (spin-lock! mu)
-        (let ((res
-                (cond
-                  ((%cccr-bit-get fvec motif-id)
-                   'already-forbidden)
-                  ((or local-safe? (fx<= peer-witness-digest 0))
-                   (cccr-audit-cell-censorship-rejects-set!
-                     avec ab (fx+ (cccr-audit-cell-censorship-rejects-ref avec ab) 1))
-                   'rejected-peer-censorship)
-                  (else
-                   (%cccr-commit-forbidden-locked!
-                     st motif-id cone-mask peer-witness-digest #f)
-                   'admitted-peer-clause))))
-          (spin-unlock! mu)
-          res)))))
+        (with-completion-fifo-gate (cccr-store-mu st)
+          (cond
+            ((%cccr-bit-get fvec motif-id)
+             'already-forbidden)
+            ((or local-safe? (fx<= peer-witness-digest 0))
+             (cccr-audit-cell-censorship-rejects-set!
+               avec ab (fx+ (cccr-audit-cell-censorship-rejects-ref avec ab) 1))
+             'rejected-peer-censorship)
+            (else
+             (%cccr-commit-forbidden-locked!
+               st motif-id cone-mask peer-witness-digest #f)
+             'admitted-peer-clause)))))))
 
 ;; ============================================================================
 ;; 5. Order-Invariant `Std.Ops` Digests & Causal-IR Reason Ingestion

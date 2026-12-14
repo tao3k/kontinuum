@@ -6,7 +6,7 @@
 ;;; Engine (`std/algorithms/graph-diff-morphism.ss`, Ceiling VII, `REQ-NAGD-1..4`,
 ;;; ADR-0210). Zero-FFI pure-Scheme immortal `still` Graph-IR + 16-op staged/undo
 ;;; slabs (`0.00 B/op`, `dGC=0`), 128B `still` audit slab, SRFI-230 seqlock,
-;;; zero-closure `spin-lock!`, live bridges to Collapse/Mesh/Reversible, `Std.Ops`,
+;;; CLH FIFO completion gate, live bridges to Collapse/Mesh/Reversible, `Std.Ops`,
 ;;; `Std.Codec` staged JSON (`0` raw JSON), `Std.Protocols` CLOS-MOP, `EpistemicStage`,
 ;;; and `Std.Telemetry` CLOS `policy-append`.
 
@@ -14,7 +14,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :std/encoding/utf8 utf8-decode)
         (only-in :std/list/walist walist)
@@ -129,7 +130,7 @@
       unids uvals umeta ulen uep dscr
       (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox +GDM-MODE-ACTIVE+) (make-atomic-fxbox 0)
-      (SpinLock) aslab avec abase)))
+      (make-completion-fifo-gate 'gdm-write-gate) aslab avec abase)))
 
 ;; ============================================================================
 ;; 3. Lock-Free Wait-Free Queries & SRFI-230 Seqlock Readers (0.00 B/op)
@@ -326,123 +327,113 @@
                         'reject-overlap
                         (inner (fx+ j 1)))))))))))))))
 
-;; Zero-closure `spin-lock!`/`spin-unlock!` atomic two-phase wave commit (`0.00 B/op`).
+;; CLH FIFO completion-gate atomic two-phase wave commit.
 (def (graph-diff-commit-staged-fast! (gdm : graph-diff-morphism)) => :symbol
-  (let ((lk (graph-diff-morphism-write-lock gdm)))
-    (spin-lock! lk)
-    (let* ((mode (atomic-fxbox-ref (graph-diff-morphism-mode-box gdm) (memory-order acquire)))
-           (res
-            (if (not (fx= mode +GDM-MODE-ACTIVE+))
-              'fallback-symbolic
-              (let* ((k      (##u32vector-ref (graph-diff-morphism-stage-len-box gdm) 0))
-                     (cur-ep (atomic-fxbox-ref (graph-diff-morphism-epoch-box gdm) (memory-order acquire)))
-                     (verdict (gdm-validate-staged gdm k cur-ep)))
-                (if (not (eq? verdict #t))
-                  (gdm-record-reject! gdm verdict)
-                  ;; Stage 2: All `k` ops admissible -> snapshot undo, seqlock odd,
-                  ;; mutate all `k` nodes, advance epoch +1, seqlock even.
-                  (let* ((nvals   (graph-diff-morphism-node-vals gdm))
-                         (nmeta   (graph-diff-morphism-node-meta gdm))
-                         (snids   (graph-diff-morphism-stage-nids gdm))
-                         (svals   (graph-diff-morphism-stage-vals gdm))
-                         (scone   (graph-diff-morphism-stage-cones gdm))
-                         (stoks   (graph-diff-morphism-stage-tokens gdm))
-                         (unids   (graph-diff-morphism-undo-nids gdm))
-                         (uvals   (graph-diff-morphism-undo-vals gdm))
-                         (umeta   (graph-diff-morphism-undo-meta gdm))
-                         (seq-box (graph-diff-morphism-seqlock-box gdm))
-                         (next-ep (fxand (fx+ cur-ep 1) +GDM-EPOCH-MASK+))
-                         (ep-low  (fxand next-ep +GDM-META-EPOCH-MASK+))
-                         (s0      (atomic-fxbox-ref seq-box (memory-order acquire)))
-                         (avec    (graph-diff-morphism-audit-vec gdm))
-                         (ab      (graph-diff-morphism-audit-base gdm)))
-                    ;; Capture O(K) zero-alloc undo buffer BEFORE touching live slab.
-                    (##u32vector-set! (graph-diff-morphism-undo-len-box gdm) 0 k)
-                    (##s64vector-set! (graph-diff-morphism-undo-epoch-box gdm) 0 cur-ep)
-                    (let cp ((i 0))
-                      (when (fx< i k)
-                        (let ((nid (##u32vector-ref snids i)))
-                          (##u32vector-set! unids i nid)
-                          (##s64vector-set! uvals i (##s64vector-ref nvals nid))
-                          (##u32vector-set! umeta i (##u32vector-ref nmeta nid))
-                          (cp (fx+ i 1)))))
-                    ;; Odd seqlock bracket (release)
-                    (atomic-fxbox-set! seq-box (fx+ s0 1) (memory-order release))
-                    (let apply-lp ((i 0) (tok-sum 0))
-                      (if (fx< i k)
-                        (let* ((nid  (##u32vector-ref snids i))
-                               (nv   (##s64vector-ref svals i))
-                               (cn   (fxand (##s64vector-ref scone i) #xFFF))
-                               (meta (fxior (fxarithmetic-shift-left cn 20) ep-low)))
-                          (##s64vector-set! nvals nid nv)
-                          (##u32vector-set! nmeta nid meta)
-                          (apply-lp (fx+ i 1) (fx+ tok-sum (##u32vector-ref stoks i))))
-                        (begin
-                          (atomic-fxbox-set! (graph-diff-morphism-epoch-box gdm)
-                                             next-ep (memory-order release))
-                          (atomic-fxbox-set! (graph-diff-morphism-retry-box gdm)
-                                             0 (memory-order release))
-                          (graph-diff-audit-cell-graph-epoch-set! avec ab next-ep)
-                          (graph-diff-audit-cell-committed-waves-set!
-                            avec ab (fx+ (graph-diff-audit-cell-committed-waves-ref avec ab) 1))
-                          (graph-diff-audit-cell-committed-ops-set!
-                            avec ab (fx+ (graph-diff-audit-cell-committed-ops-ref avec ab) k))
-                          (graph-diff-audit-cell-retry-streak-set! avec ab 0)
-                          (graph-diff-audit-cell-tokens-collapsed-set!
-                            avec ab (fx+ (graph-diff-audit-cell-tokens-collapsed-ref avec ab) tok-sum))
-                          ;; Even seqlock bracket (release)
-                          (atomic-fxbox-set! seq-box (fx+ s0 2) (memory-order release))
-                          'committed)))))))))
-      (spin-unlock! lk)
-      res)))
+  (with-completion-fifo-gate (graph-diff-morphism-write-lock gdm)
+    (let ((mode (atomic-fxbox-ref (graph-diff-morphism-mode-box gdm) (memory-order acquire))))
+      (if (not (fx= mode +GDM-MODE-ACTIVE+))
+        'fallback-symbolic
+        (let* ((k      (##u32vector-ref (graph-diff-morphism-stage-len-box gdm) 0))
+               (cur-ep (atomic-fxbox-ref (graph-diff-morphism-epoch-box gdm) (memory-order acquire)))
+               (verdict (gdm-validate-staged gdm k cur-ep)))
+          (if (not (eq? verdict #t))
+            (gdm-record-reject! gdm verdict)
+            ;; Stage 2: All `k` ops admissible -> snapshot undo, seqlock odd,
+            ;; mutate all `k` nodes, advance epoch +1, seqlock even.
+            (let* ((nvals   (graph-diff-morphism-node-vals gdm))
+                   (nmeta   (graph-diff-morphism-node-meta gdm))
+                   (snids   (graph-diff-morphism-stage-nids gdm))
+                   (svals   (graph-diff-morphism-stage-vals gdm))
+                   (scone   (graph-diff-morphism-stage-cones gdm))
+                   (stoks   (graph-diff-morphism-stage-tokens gdm))
+                   (unids   (graph-diff-morphism-undo-nids gdm))
+                   (uvals   (graph-diff-morphism-undo-vals gdm))
+                   (umeta   (graph-diff-morphism-undo-meta gdm))
+                   (seq-box (graph-diff-morphism-seqlock-box gdm))
+                   (next-ep (fxand (fx+ cur-ep 1) +GDM-EPOCH-MASK+))
+                   (ep-low  (fxand next-ep +GDM-META-EPOCH-MASK+))
+                   (s0      (atomic-fxbox-ref seq-box (memory-order acquire)))
+                   (avec    (graph-diff-morphism-audit-vec gdm))
+                   (ab      (graph-diff-morphism-audit-base gdm)))
+              ;; Capture O(K) zero-alloc undo buffer BEFORE touching live slab.
+              (##u32vector-set! (graph-diff-morphism-undo-len-box gdm) 0 k)
+              (##s64vector-set! (graph-diff-morphism-undo-epoch-box gdm) 0 cur-ep)
+              (let cp ((i 0))
+                (when (fx< i k)
+                  (let ((nid (##u32vector-ref snids i)))
+                    (##u32vector-set! unids i nid)
+                    (##s64vector-set! uvals i (##s64vector-ref nvals nid))
+                    (##u32vector-set! umeta i (##u32vector-ref nmeta nid))
+                    (cp (fx+ i 1)))))
+              ;; Odd seqlock bracket (release)
+              (atomic-fxbox-set! seq-box (fx+ s0 1) (memory-order release))
+              (let apply-lp ((i 0) (tok-sum 0))
+                (if (fx< i k)
+                  (let* ((nid  (##u32vector-ref snids i))
+                         (nv   (##s64vector-ref svals i))
+                         (cn   (fxand (##s64vector-ref scone i) #xFFF))
+                         (meta (fxior (fxarithmetic-shift-left cn 20) ep-low)))
+                    (##s64vector-set! nvals nid nv)
+                    (##u32vector-set! nmeta nid meta)
+                    (apply-lp (fx+ i 1) (fx+ tok-sum (##u32vector-ref stoks i))))
+                  (begin
+                    (atomic-fxbox-set! (graph-diff-morphism-epoch-box gdm)
+                                       next-ep (memory-order release))
+                    (atomic-fxbox-set! (graph-diff-morphism-retry-box gdm)
+                                       0 (memory-order release))
+                    (graph-diff-audit-cell-graph-epoch-set! avec ab next-ep)
+                    (graph-diff-audit-cell-committed-waves-set!
+                      avec ab (fx+ (graph-diff-audit-cell-committed-waves-ref avec ab) 1))
+                    (graph-diff-audit-cell-committed-ops-set!
+                      avec ab (fx+ (graph-diff-audit-cell-committed-ops-ref avec ab) k))
+                    (graph-diff-audit-cell-retry-streak-set! avec ab 0)
+                    (graph-diff-audit-cell-tokens-collapsed-set!
+                      avec ab (fx+ (graph-diff-audit-cell-tokens-collapsed-ref avec ab) tok-sum))
+                    ;; Even seqlock bracket (release)
+                    (atomic-fxbox-set! seq-box (fx+ s0 2) (memory-order release))
+                    'committed))))))))))
 
 (def (graph-diff-recover-symbolic! (gdm : graph-diff-morphism)) => :symbol
-  (let ((lk (graph-diff-morphism-write-lock gdm)))
-    (spin-lock! lk)
+  (with-completion-fifo-gate (graph-diff-morphism-write-lock gdm)
     (let ((avec (graph-diff-morphism-audit-vec gdm))
           (ab   (graph-diff-morphism-audit-base gdm)))
       (atomic-fxbox-set! (graph-diff-morphism-retry-box gdm) 0 (memory-order release))
       (atomic-fxbox-set! (graph-diff-morphism-mode-box gdm)
                          +GDM-MODE-ACTIVE+ (memory-order release))
-      (graph-diff-audit-cell-retry-streak-set! avec ab 0))
-    (spin-unlock! lk)
-    'active))
+      (graph-diff-audit-cell-retry-streak-set! avec ab 0)))
+  'active)
 
 ;; O(K) zero-alloc atomic rollback of the last committed wave; advances epoch +1
 ;; monotonically so stale waves cannot replay against rolled-back Graph-IR.
 (def (graph-diff-rollback-last-wave! (gdm : graph-diff-morphism)) => :boolean
-  (let ((lk (graph-diff-morphism-write-lock gdm)))
-    (spin-lock! lk)
-    (let* ((k (##u32vector-ref (graph-diff-morphism-undo-len-box gdm) 0))
-           (ok?
-            (if (fx<= k 0)
-              #f
-              (let* ((nvals   (graph-diff-morphism-node-vals gdm))
-                     (nmeta   (graph-diff-morphism-node-meta gdm))
-                     (unids   (graph-diff-morphism-undo-nids gdm))
-                     (uvals   (graph-diff-morphism-undo-vals gdm))
-                     (umeta   (graph-diff-morphism-undo-meta gdm))
-                     (seq-box (graph-diff-morphism-seqlock-box gdm))
-                     (cur-ep  (atomic-fxbox-ref (graph-diff-morphism-epoch-box gdm) (memory-order acquire)))
-                     (next-ep (fxand (fx+ cur-ep 1) +GDM-EPOCH-MASK+))
-                     (s0      (atomic-fxbox-ref seq-box (memory-order acquire)))
-                     (avec    (graph-diff-morphism-audit-vec gdm))
-                     (ab      (graph-diff-morphism-audit-base gdm)))
-                (atomic-fxbox-set! seq-box (fx+ s0 1) (memory-order release))
-                (let lp ((i 0))
-                  (when (fx< i k)
-                    (let ((nid (##u32vector-ref unids i)))
-                      (##s64vector-set! nvals nid (##s64vector-ref uvals i))
-                      (##u32vector-set! nmeta nid (##u32vector-ref umeta i))
-                      (lp (fx+ i 1)))))
-                (##u32vector-set! (graph-diff-morphism-undo-len-box gdm) 0 0)
-                (atomic-fxbox-set! (graph-diff-morphism-epoch-box gdm)
-                                   next-ep (memory-order release))
-                (graph-diff-audit-cell-graph-epoch-set! avec ab next-ep)
-                (atomic-fxbox-set! seq-box (fx+ s0 2) (memory-order release))
-                #t))))
-      (spin-unlock! lk)
-      ok?)))
+  (with-completion-fifo-gate (graph-diff-morphism-write-lock gdm)
+    (let ((k (##u32vector-ref (graph-diff-morphism-undo-len-box gdm) 0)))
+      (if (fx<= k 0)
+        #f
+        (let* ((nvals   (graph-diff-morphism-node-vals gdm))
+               (nmeta   (graph-diff-morphism-node-meta gdm))
+               (unids   (graph-diff-morphism-undo-nids gdm))
+               (uvals   (graph-diff-morphism-undo-vals gdm))
+               (umeta   (graph-diff-morphism-undo-meta gdm))
+               (seq-box (graph-diff-morphism-seqlock-box gdm))
+               (cur-ep  (atomic-fxbox-ref (graph-diff-morphism-epoch-box gdm) (memory-order acquire)))
+               (next-ep (fxand (fx+ cur-ep 1) +GDM-EPOCH-MASK+))
+               (s0      (atomic-fxbox-ref seq-box (memory-order acquire)))
+               (avec    (graph-diff-morphism-audit-vec gdm))
+               (ab      (graph-diff-morphism-audit-base gdm)))
+          (atomic-fxbox-set! seq-box (fx+ s0 1) (memory-order release))
+          (let lp ((i 0))
+            (when (fx< i k)
+              (let ((nid (##u32vector-ref unids i)))
+                (##s64vector-set! nvals nid (##s64vector-ref uvals i))
+                (##u32vector-set! nmeta nid (##u32vector-ref umeta i))
+                (lp (fx+ i 1)))))
+          (##u32vector-set! (graph-diff-morphism-undo-len-box gdm) 0 0)
+          (atomic-fxbox-set! (graph-diff-morphism-epoch-box gdm)
+                             next-ep (memory-order release))
+          (graph-diff-audit-cell-graph-epoch-set! avec ab next-ep)
+          (atomic-fxbox-set! seq-box (fx+ s0 2) (memory-order release))
+          #t)))))
 
 ;; ============================================================================
 ;; 5. `Std.Ops` Unboxed Proof Digest & Live Cross-Engine Bridges

@@ -30,7 +30,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate call-with-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :std/encoding/utf8 utf8-decode)
         (only-in :std/list/walist walist)
@@ -161,7 +162,7 @@
     (make-byzantine-epistemic-mesh
       node-id (fxmax 0 host-cap-ceiling) cap msk words bs aslab avec ab
       (make-atomic-fxbox 0) (make-atomic-fxbox ep0)
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (SpinLock))))
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-completion-fifo-gate 'bpm-write-gate))))
 
 (def (byzantine-mesh-digest-bytes (payload : :u8vector)) => :fixnum
   (let ((h (fnv64-u8vector-range payload 0 (u8vector-length payload))))
@@ -197,7 +198,7 @@
          (headroom   (fx- +BPM-VSYNC-FRAME-US+ clamped-fg))
          (avec       (byzantine-epistemic-mesh-audit-vec mesh))
          (ab         (byzantine-epistemic-mesh-audit-base mesh)))
-    (with-spin-lock (byzantine-epistemic-mesh-write-lock mesh)
+    (call-with-completion-fifo-gate (byzantine-epistemic-mesh-write-lock mesh)
       (lambda ()
         (atomic-fxbox-set! (byzantine-epistemic-mesh-frame-fg-box mesh) clamped-fg (memory-order release))
         (atomic-fxbox-set! (byzantine-epistemic-mesh-frame-verify-box mesh) 0 (memory-order release))
@@ -289,7 +290,7 @@
          (ab   (byzantine-epistemic-mesh-audit-base mesh))
          (slot (byzantine-mesh-digest->slot mesh digest))
          (cost (fxmax 1 verify-cost-us)))
-    (with-spin-lock (byzantine-epistemic-mesh-write-lock mesh)
+    (call-with-completion-fifo-gate (byzantine-epistemic-mesh-write-lock mesh)
       (lambda ()
         (when (fx> peer-votes 0)
           (byzantine-mesh-audit-cell-byzantine-votes-ignored-set!
@@ -367,8 +368,7 @@
              avec ab (fx+ (byzantine-mesh-audit-cell-stale-epoch-rejected-ref avec ab) 1)))
          #f))
       (else
-       (let ((lk (byzantine-epistemic-mesh-write-lock dst)))
-         (spin-lock! lk)
+       (with-completion-fifo-gate (byzantine-epistemic-mesh-write-lock dst)
          (let* ((seq-box (byzantine-epistemic-mesh-seqlock-box dst))
                 (dvec    (byzantine-epistemic-mesh-bitset-u32 dst))
                 (svec    (byzantine-epistemic-mesh-bitset-u32 src))
@@ -387,12 +387,11 @@
            (byzantine-mesh-audit-cell-crdt-merges-set!
              avec ab (##fx+ (byzantine-mesh-audit-cell-crdt-merges-ref avec ab) 1))
            (atomic-fxbox-set! seq-box (##fx+ s0 2) (memory-order release))
-           (spin-unlock! lk)
            #t))))))
 
 (def (byzantine-mesh-revoke-epoch! (mesh : byzantine-epistemic-mesh)
                                    (purge-bitset? : :boolean := #f)) => :fixnum
-  (with-spin-lock (byzantine-epistemic-mesh-write-lock mesh)
+  (call-with-completion-fifo-gate (byzantine-epistemic-mesh-write-lock mesh)
     (lambda ()
       (let* ((ep-box  (byzantine-epistemic-mesh-rev-epoch-box mesh))
              (seq-box (byzantine-epistemic-mesh-seqlock-box mesh))

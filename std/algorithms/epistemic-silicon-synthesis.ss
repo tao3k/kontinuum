@@ -14,7 +14,7 @@
 ;;;     SRFI-230 `atomic-fxbox` lock-free 4-gate fast-rejection counters
 ;;;     (`LDADD`: witness, bounds/alias, VSync/SLC budget, Defect M2 fence),
 ;;;   - Hygienic `(defrules %esjs-seqlock-read ...)` wait-free seqlock readers +
-;;;     zero-closure `SpinLock` linearizable kernel-table commits,
+;;;     CLH FIFO completion-gate linearizable kernel-table commits,
 ;;;   - Live bridges to Wave-18 `ReversibleContinuationEngine.` (#34),
 ;;;     Wave-22 `SelfEvolvingVerifierEngine.` (#38), and
 ;;;     Wave-23 `SemanticResidualTransportEngine.` (#39),
@@ -26,7 +26,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :std/encoding/utf8 utf8-decode)
         (only-in :std/list/walist walist)
@@ -167,14 +168,12 @@
 
 (defrules %esjs-bump-audit! ()
   ((_ st getter setter delta)
-   (let ((lk (esjs-store-write-lock st)) (sb (esjs-store-seq-box st))
-         (av (esjs-store-audit-vec st))  (ab (esjs-store-audit-base st)))
-     (spin-lock! lk)
-     (let ((v (atomic-fxbox-ref sb)))
-       (atomic-fxbox-set! sb (##fx+ v 1))
-       (setter av ab (##fx+ (getter av ab) delta))
-       (atomic-fxbox-set! sb (##fx+ v 2)))
-     (spin-unlock! lk))))
+   (let ((sb (esjs-store-seq-box st)) (av (esjs-store-audit-vec st)) (ab (esjs-store-audit-base st)))
+     (with-completion-fifo-gate (esjs-store-write-lock st)
+       (let ((v (atomic-fxbox-ref sb)))
+         (atomic-fxbox-set! sb (##fx+ v 1))
+         (setter av ab (##fx+ (getter av ab) delta))
+         (atomic-fxbox-set! sb (##fx+ v 2)))))))
 
 (def (esjs-store-create (cap : :fixnum := +ESJS-DEFAULT-CAP+)) => esjs-store
   (unless (and (fx>= cap 1) (fx<= cap +ESJS-MAX-CAP+))
@@ -185,7 +184,7 @@
     (make-esjs-store
       cap (%esjs-still-s64 cap) (%esjs-still-s64 cap) (%esjs-still-s64 cap)
       (%esjs-still-s64 (fx* cap +ESJS-GEOM-STRIDE+)) (%esjs-still-s64 cap)
-      aslab avec abase (SpinLock)
+      aslab avec abase (make-completion-fifo-gate 'esjs-write-gate)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (%esjs-still-s64 1) (%esjs-still-u8 64))))
@@ -261,40 +260,39 @@
                                   (w-start : :fixnum) (w-len : :fixnum)
                                   (exec-us : :fixnum) (slc-mib : :fixnum)
                                   (flags : :fixnum))
-  (let* ((lk  (esjs-store-write-lock st))  (sb  (esjs-store-seq-box st))
+  (let* ((sb  (esjs-store-seq-box st))
          (cap (esjs-store-cap st))         (av  (esjs-store-audit-vec st))
          (ab  (esjs-store-audit-base st))  (nsb (esjs-store-next-slot-box st)))
-    (spin-lock! lk)
-    (let ((slot (atomic-fxbox-ref nsb)))
-      (if (##fx>= slot cap)
-        (begin (spin-unlock! lk) (values #f 'rejected-capacity -1))
-        (let ((v   (atomic-fxbox-ref sb))
-              (dig (%esjs-compute-digest-locked st fscale fbias stages
-                                                buf-cap r-start r-len w-start w-len))
-              (g   (esjs-store-geom-slab st))
-              (gb  (##fx* slot +ESJS-GEOM-STRIDE+))
-              (cd  (esjs-store-chain-digest-slab st))
-              (k-1 (##fx- stages 1)))
-          (atomic-fxbox-set! sb (##fx+ v 1))
-          (##s64vector-set! (esjs-store-fused-scale-slab st) slot fscale)
-          (##s64vector-set! (esjs-store-fused-bias-slab st)  slot fbias)
-          (##s64vector-set! (esjs-store-stages-slab st)      slot stages)
-          (##s64vector-set! (esjs-store-digest-slab st)      slot dig)
-          (##s64vector-set! g gb           buf-cap) (##s64vector-set! g (##fx+ gb 1) r-start)
-          (##s64vector-set! g (##fx+ gb 2) r-len)   (##s64vector-set! g (##fx+ gb 3) w-start)
-          (##s64vector-set! g (##fx+ gb 4) w-len)   (##s64vector-set! g (##fx+ gb 5) exec-us)
-          (##s64vector-set! g (##fx+ gb 6) slc-mib) (##s64vector-set! g (##fx+ gb 7) flags)
-          (esjs-audit-cell-admitted-kernels-set!
-            av ab (##fx+ (esjs-audit-cell-admitted-kernels-ref av ab) 1))
-          (esjs-audit-cell-dram-roundtrips-saved-set!
-            av ab (##fx+ (esjs-audit-cell-dram-roundtrips-saved-ref av ab) (##fx* 2 k-1)))
-          (esjs-audit-cell-launches-saved-set!
-            av ab (##fx+ (esjs-audit-cell-launches-saved-ref av ab) k-1))
-          (##s64vector-set! cd 0 (##fxxor (##s64vector-ref cd 0) dig))
-          (atomic-fxbox-set! nsb (##fx+ slot 1))
-          (atomic-fxbox-set! sb (##fx+ v 2))
-          (spin-unlock! lk)
-          (values #t 'admitted slot))))))
+    (with-completion-fifo-gate (esjs-store-write-lock st)
+      (let ((slot (atomic-fxbox-ref nsb)))
+        (if (##fx>= slot cap)
+          (values #f 'rejected-capacity -1)
+          (let ((v   (atomic-fxbox-ref sb))
+                (dig (%esjs-compute-digest-locked st fscale fbias stages
+                                                  buf-cap r-start r-len w-start w-len))
+                (g   (esjs-store-geom-slab st))
+                (gb  (##fx* slot +ESJS-GEOM-STRIDE+))
+                (cd  (esjs-store-chain-digest-slab st))
+                (k-1 (##fx- stages 1)))
+            (atomic-fxbox-set! sb (##fx+ v 1))
+            (##s64vector-set! (esjs-store-fused-scale-slab st) slot fscale)
+            (##s64vector-set! (esjs-store-fused-bias-slab st)  slot fbias)
+            (##s64vector-set! (esjs-store-stages-slab st)      slot stages)
+            (##s64vector-set! (esjs-store-digest-slab st)      slot dig)
+            (##s64vector-set! g gb           buf-cap) (##s64vector-set! g (##fx+ gb 1) r-start)
+            (##s64vector-set! g (##fx+ gb 2) r-len)   (##s64vector-set! g (##fx+ gb 3) w-start)
+            (##s64vector-set! g (##fx+ gb 4) w-len)   (##s64vector-set! g (##fx+ gb 5) exec-us)
+            (##s64vector-set! g (##fx+ gb 6) slc-mib) (##s64vector-set! g (##fx+ gb 7) flags)
+            (esjs-audit-cell-admitted-kernels-set!
+              av ab (##fx+ (esjs-audit-cell-admitted-kernels-ref av ab) 1))
+            (esjs-audit-cell-dram-roundtrips-saved-set!
+              av ab (##fx+ (esjs-audit-cell-dram-roundtrips-saved-ref av ab) (##fx* 2 k-1)))
+            (esjs-audit-cell-launches-saved-set!
+              av ab (##fx+ (esjs-audit-cell-launches-saved-ref av ab) k-1))
+            (##s64vector-set! cd 0 (##fxxor (##s64vector-ref cd 0) dig))
+            (atomic-fxbox-set! nsb (##fx+ slot 1))
+            (atomic-fxbox-set! sb (##fx+ v 2))
+            (values #t 'admitted slot)))))))
 
 (def (esjs-admit-kernel! (st : esjs-store)
                          (scales : :t) (biases : :t) (n-stages : :fixnum)
@@ -388,30 +386,26 @@
   r-len)
 
 (def (esjs-open-fence! (st : esjs-store)) => :fixnum
-  (let ((lk (esjs-store-write-lock st)) (sb (esjs-store-seq-box st))
-        (av (esjs-store-audit-vec st))  (ab (esjs-store-audit-base st)))
-    (spin-lock! lk)
-    (let* ((v (atomic-fxbox-ref sb)) (ep (##fx+ (esjs-audit-cell-fence-epoch-ref av ab) 1)))
-      (atomic-fxbox-set! sb (##fx+ v 1))
-      (atomic-fxbox-set! (esjs-store-fence-active-box st) 1)
-      (esjs-audit-cell-fence-epoch-set! av ab ep)
-      (atomic-fxbox-set! sb (##fx+ v 2))
-      (spin-unlock! lk)
-      ep)))
+  (let ((sb (esjs-store-seq-box st)) (av (esjs-store-audit-vec st)) (ab (esjs-store-audit-base st)))
+    (with-completion-fifo-gate (esjs-store-write-lock st)
+      (let* ((v (atomic-fxbox-ref sb)) (ep (##fx+ (esjs-audit-cell-fence-epoch-ref av ab) 1)))
+        (atomic-fxbox-set! sb (##fx+ v 1))
+        (atomic-fxbox-set! (esjs-store-fence-active-box st) 1)
+        (esjs-audit-cell-fence-epoch-set! av ab ep)
+        (atomic-fxbox-set! sb (##fx+ v 2))
+        ep))))
 
 (def (esjs-rewind-fence! (st : esjs-store))
-  (let ((lk (esjs-store-write-lock st)) (sb (esjs-store-seq-box st))
-        (av (esjs-store-audit-vec st))  (ab (esjs-store-audit-base st)))
-    (spin-lock! lk)
-    (let* ((v   (atomic-fxbox-ref sb))
-           (ep  (##fx+ (esjs-audit-cell-fence-epoch-ref av ab) 1))
-           (lkd (esjs-audit-cell-leaked-effects-ref av ab)))
-      (atomic-fxbox-set! sb (##fx+ v 1))
-      (atomic-fxbox-set! (esjs-store-fence-active-box st) 0)
-      (esjs-audit-cell-fence-epoch-set! av ab ep)
-      (atomic-fxbox-set! sb (##fx+ v 2))
-      (spin-unlock! lk)
-      (values ep lkd))))
+  (let ((sb (esjs-store-seq-box st)) (av (esjs-store-audit-vec st)) (ab (esjs-store-audit-base st)))
+    (with-completion-fifo-gate (esjs-store-write-lock st)
+      (let* ((v   (atomic-fxbox-ref sb))
+             (ep  (##fx+ (esjs-audit-cell-fence-epoch-ref av ab) 1))
+             (lkd (esjs-audit-cell-leaked-effects-ref av ab)))
+        (atomic-fxbox-set! sb (##fx+ v 1))
+        (atomic-fxbox-set! (esjs-store-fence-active-box st) 0)
+        (esjs-audit-cell-fence-epoch-set! av ab ep)
+        (atomic-fxbox-set! sb (##fx+ v 2))
+        (values ep lkd)))))
 
 (def (esjs-fence-active-fast? (st : esjs-store)) => :boolean
   (not (##fx= (atomic-fxbox-ref (esjs-store-fence-active-box st)) 0)))

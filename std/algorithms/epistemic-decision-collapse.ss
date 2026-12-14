@@ -10,7 +10,8 @@
 (declare (not safe) (block))
 
 (import :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate call-with-completion-fifo-gate)
         :std/list/walist
         (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/mop .defmethod)
@@ -121,7 +122,7 @@
 
 ;; Single monolithic Gambit 8B header-padded `still` `u64vector` flat slab
 ;; (`pad=15, stride=16` words = 128B/slot + trailing 52-word `bit-epochs[0..51]`),
-;; paired with per-slot SRFI-230 atomic seqlocks and writer-only `SpinLock`.
+;; paired with per-slot SRFI-230 atomic seqlocks and writer-only CLH FIFO gate.
 ;; Readers execute 100% lock-free with `0 B/op` and `0 ns` GC scan on numeric data!
 (defstruct epistemic-decision-collapse
   ((cap                      : :fixnum)
@@ -133,7 +134,7 @@
    (slot-seqs                : :vector)     ;; per-slot SRFI-230 `atomic-fxbox` seqlock
    (slot-logits-vecs         : :vector)
    (slot-winner-texts        : :vector)
-   (write-lock               : :t)          ;; writer-only SpinLock (NEVER held by lookup!)
+   (write-lock               : :t)          ;; writer-only CLH FIFO gate (NEVER held by lookup!)
    (world-epoch-box          : :t)
    (policy-epoch-box         : :t)
    (foreign-rev-epoch-box    : :t)          ;; Wave-25 M41a O(1) foreign revocation fence
@@ -207,7 +208,7 @@
         (vector-set! seqs i (make-atomic-fxbox 0))
         (lp (fx+ i 1))))
     (make-epistemic-decision-collapse
-      cap msk thr bit-base slab pf64 seqs (make-vector cap #f) (make-vector cap "") (SpinLock)
+      cap msk thr bit-base slab pf64 seqs (make-vector cap #f) (make-vector cap "") (make-completion-fifo-gate 'edc-write-gate)
       (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -468,7 +469,7 @@
           (atomic-fxbox-set! sb (fx+ s0 2) (memory-order release))
           (lp (fx+ i 1)))))))
 
-;; Confidence-gated TOCTOU-safe L1 -> L0 auto-seal with writer-only SpinLock & seqlock.
+;; Confidence-gated TOCTOU-safe L1 -> L0 auto-seal with writer-only CLH FIFO gate & seqlock.
 (def (epistemic-decision-collapse-seal! (dc : epistemic-decision-collapse)
                                         (key : :fixnum) (cone-mask : :fixnum)
                                         (eval-world-epoch : :fixnum) (eval-policy-epoch : :fixnum)
@@ -477,7 +478,7 @@
                                         (seal-threshold-opt #f)
                                         (namespace-id : :fixnum := 0)
                                         (foreign-rev-epoch-opt #f)) => :boolean
-  (with-spin-lock (epistemic-decision-collapse-write-lock dc)
+  (call-with-completion-fifo-gate (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let* ((cur-wep  (atomic-fxbox-ref (epistemic-decision-collapse-world-epoch-box dc) (memory-order acquire)))
              (cur-pol  (atomic-fxbox-ref (epistemic-decision-collapse-policy-epoch-box dc) (memory-order acquire)))
@@ -506,7 +507,7 @@
 
 ;; Bi-temporal surgical fact retraction (`REQ-EDCYB-2`); zero unrelated evictions.
 (def (epistemic-decision-collapse-retract-facts! (dc : epistemic-decision-collapse) (fact-mask : :fixnum)) => :fixnum
-  (with-spin-lock (epistemic-decision-collapse-write-lock dc)
+  (call-with-completion-fifo-gate (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
              (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
@@ -519,7 +520,7 @@
 
 ;; Bi-temporal causal fact mutation (`REQ-BZCS-1` / M34a): stamps `bit-epochs[b]` before clearing dirty.
 (def (epistemic-decision-collapse-commit-fact-change! (dc : epistemic-decision-collapse) (fact-mask : :fixnum)) => :fixnum
-  (with-spin-lock (epistemic-decision-collapse-write-lock dc)
+  (call-with-completion-fifo-gate (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
              (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
@@ -538,7 +539,7 @@
                                                   (fact-mask : :fixnum) (mutated? : :boolean := #f)) => :fixnum
   (if mutated?
     (epistemic-decision-collapse-commit-fact-change! dc fact-mask)
-    (with-spin-lock (epistemic-decision-collapse-write-lock dc)
+    (call-with-completion-fifo-gate (epistemic-decision-collapse-write-lock dc)
       (lambda ()
         (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
                (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
@@ -550,7 +551,7 @@
 
 ;; Bump semantic serving-policy epoch on `.data/config/interface.ss` hot-reload.
 (def (epistemic-decision-collapse-bump-policy-epoch! (dc : epistemic-decision-collapse)) => :fixnum
-  (with-spin-lock (epistemic-decision-collapse-write-lock dc)
+  (call-with-completion-fifo-gate (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let* ((pol-box (epistemic-decision-collapse-policy-epoch-box dc))
              (new-pol (fx+ (atomic-fxbox-ref pol-box (memory-order acquire)) 1)))
@@ -582,7 +583,7 @@
 (def (epistemic-decision-collapse-hydrate-slots-atomic! (dc : epistemic-decision-collapse)
                                                         (expected-pol : :fixnum)
                                                         (entries : :list))
-  (with-spin-lock (epistemic-decision-collapse-write-lock dc)
+  (call-with-completion-fifo-gate (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let* ((wep-box  (epistemic-decision-collapse-world-epoch-box dc))
              (cur-pol  (atomic-fxbox-ref (epistemic-decision-collapse-policy-epoch-box dc) (memory-order acquire)))
@@ -619,7 +620,7 @@
                       (lp (cdr xs) (fx+ hyd 1) skip (if was0? (fx+ occ 1) occ)))))))))))))
 
 (def (epistemic-decision-collapse-reset! (dc : epistemic-decision-collapse))
-  (with-spin-lock (epistemic-decision-collapse-write-lock dc)
+  (call-with-completion-fifo-gate (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let ((slab     (epistemic-decision-collapse-slab-u64 dc))
             (bit-base (epistemic-decision-collapse-bit-epochs-base dc))

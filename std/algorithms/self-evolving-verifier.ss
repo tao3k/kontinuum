@@ -13,7 +13,7 @@
 ;;;   - Immortal `still` `tactic-gen-slab` & `root-epoch-slab` (`u32vector`) +
 ;;;     128B cache-line-isolated `define-still-slab-schema` audit slab,
 ;;;   - Hygienic `(defrules %seqlock-read ...)` lock-free SRFI-230 seqlock
-;;;     readers + zero-closure `SpinLock` writers,
+;;;     readers + CLH FIFO completion-gate writers,
 ;;;   - Inductive `k`-generation root-TCB anchoring (`(fast & ~root) == 0`),
 ;;;     trivial-oracle reward-hack rejection (`unsoundAdmissions == 0`),
 ;;;     anti-self-endorsement (`proposer != endorser`), sovereign Godelian
@@ -31,7 +31,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :std/encoding/utf8 utf8-decode)
         (only-in :std/list/walist walist)
@@ -163,7 +164,7 @@
       c nw (##still-copy (make-u32vector nw 0)) (##still-copy (make-u32vector nw 0))
       (##still-copy (make-u32vector c 0)) (##still-copy (make-u32vector c 0))
       aslab avec abase (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-      (SpinLock) (##still-copy (make-u8vector 24 0)))))
+      (make-completion-fifo-gate 'sev-write-gate) (##still-copy (make-u8vector 24 0)))))
 
 (def (sev-state-cap (st : sev-store)) => :fixnum (sev-store-state-cap st))
 (def (sev-seqlock-version (st : sev-store)) => :fixnum (atomic-fxbox-ref (sev-store-seqlock st)))
@@ -265,7 +266,7 @@
          (if (not (fx= (fxand (##u32vector-ref rb wi) bt) 0))
            'escalate-root 'root-rejected))))))
 
-;; 4. Zero-Closure SpinLock Writers: REQ-SEOG-1..4 & REQ-LECQC-4 Enforcement
+;; 4. CLH FIFO Gate Writers: REQ-SEOG-1..4 & REQ-LECQC-4 Enforcement
 (def (%sev-same-actor? a b) => :boolean
   (cond ((and (fixnum? a) (fixnum? b)) (fx= a b))
         ((and (symbol? a) (symbol? b)) (eq? a b))
@@ -273,18 +274,18 @@
 
 (def (sev-seed-root-word! (st : sev-store) (widx : :fixnum) (rmask : :fixnum)) => :boolean
   (if (or (fx< widx 0) (fx>= widx (sev-store-word-count st))) #f
-    (let ((wl (sev-store-mu st)) (mask (fxand rmask +SEV-U32-MASK+)))
-      (spin-lock! wl)
-      (let* ((rb (sev-store-root-bits st)) (av (sev-store-audit-vec st))
-             (ab (sev-store-audit-base st)) (old-r (##u32vector-ref rb widx))
-             (added (fxand mask (fxand (fxnot old-r) +SEV-U32-MASK+))))
-        (if (fx= added 0)
-          (begin (spin-unlock! wl) #t)
-          (let ((v (%sev-seq-begin! st)))
-            (##u32vector-set! rb widx (fxior old-r added))
-            (sev-audit-cell-root-valid-count-set!
-              av ab (fx+ (sev-audit-cell-root-valid-count-ref av ab) (%u32-popcount added)))
-            (%sev-seq-end! st v) (spin-unlock! wl) #t))))))
+    (let ((mask (fxand rmask +SEV-U32-MASK+)))
+      (with-completion-fifo-gate (sev-store-mu st)
+        (let* ((rb (sev-store-root-bits st)) (av (sev-store-audit-vec st))
+               (ab (sev-store-audit-base st)) (old-r (##u32vector-ref rb widx))
+               (added (fxand mask (fxand (fxnot old-r) +SEV-U32-MASK+))))
+          (if (fx= added 0)
+            #t
+            (let ((v (%sev-seq-begin! st)))
+              (##u32vector-set! rb widx (fxior old-r added))
+              (sev-audit-cell-root-valid-count-set!
+                av ab (fx+ (sev-audit-cell-root-valid-count-ref av ab) (%u32-popcount added)))
+              (%sev-seq-end! st v) #t)))))))
 
 (def (sev-seed-root-state! (st : sev-store) (state-id : :fixnum)) => :boolean
   (if (or (fx< state-id 0) (fx>= state-id (sev-store-state-cap st))) #f
@@ -294,27 +295,26 @@
 (def (sev-seed-base-fast-state! (st : sev-store) (state-id : :fixnum)) => :boolean
   (if (or (fx< state-id 0) (fx>= state-id (sev-store-state-cap st))) #f
     (let ((wi (fxarithmetic-shift-right state-id 5))
-          (bt (fxarithmetic-shift-left 1 (fxand state-id 31)))
-          (wl (sev-store-mu st)))
-      (spin-lock! wl)
-      (let* ((rb (sev-store-root-bits st)) (fb (sev-store-fast-bits st))
-             (av (sev-store-audit-vec st)) (ab (sev-store-audit-base st)))
-        (if (fx= (fxand (##u32vector-ref rb wi) bt) 0)
-          (begin (spin-unlock! wl) #f)
-          (let ((fw (##u32vector-ref fb wi)))
-            (if (not (fx= (fxand fw bt) 0))
-              (begin (spin-unlock! wl) #t)
-              (let ((v (%sev-seq-begin! st)) (ep (sev-audit-cell-root-epoch-ref av ab))
-                    (box (sev-store-xor-digest-box st)))
-                (##u32vector-set! fb wi (fxior fw bt))
-                (##u32vector-set! (sev-store-tactic-gen-slab st) state-id 0)
-                (##u32vector-set! (sev-store-root-epoch-slab st) state-id ep)
-                (sev-audit-cell-fast-covered-count-set!
-                  av ab (fx+ (sev-audit-cell-fast-covered-count-ref av ab) 1))
-                (atomic-fxbox-set!
-                  box (fxxor (atomic-fxbox-ref box)
-                             (%sev-hash-state-epoch (sev-store-hash-scratch st) ep state-id)))
-                (%sev-seq-end! st v) (spin-unlock! wl) #t))))))))
+          (bt (fxarithmetic-shift-left 1 (fxand state-id 31))))
+      (with-completion-fifo-gate (sev-store-mu st)
+        (let* ((rb (sev-store-root-bits st)) (fb (sev-store-fast-bits st))
+               (av (sev-store-audit-vec st)) (ab (sev-store-audit-base st)))
+          (if (fx= (fxand (##u32vector-ref rb wi) bt) 0)
+            #f
+            (let ((fw (##u32vector-ref fb wi)))
+              (if (not (fx= (fxand fw bt) 0))
+                #t
+                (let ((v (%sev-seq-begin! st)) (ep (sev-audit-cell-root-epoch-ref av ab))
+                      (box (sev-store-xor-digest-box st)))
+                  (##u32vector-set! fb wi (fxior fw bt))
+                  (##u32vector-set! (sev-store-tactic-gen-slab st) state-id 0)
+                  (##u32vector-set! (sev-store-root-epoch-slab st) state-id ep)
+                  (sev-audit-cell-fast-covered-count-set!
+                    av ab (fx+ (sev-audit-cell-fast-covered-count-ref av ab) 1))
+                  (atomic-fxbox-set!
+                    box (fxxor (atomic-fxbox-ref box)
+                               (%sev-hash-state-epoch (sev-store-hash-scratch st) ep state-id)))
+                  (%sev-seq-end! st v) #t)))))))))
 
 (def (sev-compose-tactic-word! (st : sev-store) (widx : :fixnum) (tmask : :fixnum)
                                (proof-ok? : :boolean) prop-id endr-id
@@ -323,7 +323,7 @@
     (let ((mask (fxand tmask +SEV-U32-MASK+))
           (hbox (sev-store-hacks-box st)))
       (cond
-        ;; Lock-free REQ-LECQC-4 anti-self-endorsement firewall (`0` SpinLock, `0` seqlock bump)
+        ;; Lock-free REQ-LECQC-4 anti-self-endorsement firewall (`0` gate, `0` seqlock bump)
         ((%sev-same-actor? prop-id endr-id)
          (atomic-fxbox-fetch-add! hbox 1)
          'rejected-self-endorsed)
@@ -352,48 +352,45 @@
               (atomic-fxbox-fetch-add! hbox 1)
               'rejected-unsound)
              (else
-              (let ((wl  (sev-store-mu st))
-                    (rus (if (fx< refine-us 0) 0 refine-us)))
-                (spin-lock! wl)
-                (let* ((av     (sev-store-audit-vec st))
-                       (ab     (sev-store-audit-base st))
-                       (unsafe (fxand mask (fxand (fxnot (##u32vector-ref rb widx)) +SEV-U32-MASK+))))
-                  (if (not (fx= unsafe 0))
-                    (begin (spin-unlock! wl)
-                           (atomic-fxbox-fetch-add! hbox 1)
-                           'rejected-unsound)
-                    (let* ((old-f (##u32vector-ref fb widx))
-                           (added (fxand mask (fxand (fxnot old-f) +SEV-U32-MASK+))))
-                      (if (fx= added 0)
-                        (begin (spin-unlock! wl) 'already-covered)
-                        (let* ((v    (%sev-seq-begin! st))
-                               (ng   (fx+ (sev-audit-cell-autonomous-gen-ref av ab) 1))
-                               (ep   (sev-audit-cell-root-epoch-ref av ab))
-                               (gs   (sev-store-tactic-gen-slab st))
-                               (es   (sev-store-root-epoch-slab st))
-                               (hb   (sev-store-hash-scratch st))
-                               (box  (sev-store-xor-digest-box st))
-                               (base (fxarithmetic-shift-left widx 5)))
-                          (##u32vector-set! fb widx (fxior old-f added))
-                          (atomic-fxbox-set!
-                            box (let lp ((b 0) (m added) (dg (atomic-fxbox-ref box)))
-                                  (if (fx= m 0) dg
-                                    (lp (fx+ b 1) (fxarithmetic-shift-right m 1)
-                                        (if (not (fx= (fxand m 1) 0))
-                                          (let ((sid (fx+ base b)))
-                                            (##u32vector-set! gs sid ng)
-                                            (##u32vector-set! es sid ep)
-                                            (fxxor dg (%sev-hash-state-epoch hb ep sid)))
-                                          dg)))))
-                          (sev-audit-cell-autonomous-gen-set! av ab ng)
-                          (sev-audit-cell-fast-covered-count-set!
-                            av ab (fx+ (sev-audit-cell-fast-covered-count-ref av ab) (%u32-popcount added)))
-                          (sev-audit-cell-tactics-admitted-set!
-                            av ab (fx+ (sev-audit-cell-tactics-admitted-ref av ab) 1))
-                          (sev-audit-cell-reward-hacks-blocked-set! av ab (atomic-fxbox-ref hbox))
-                          (sev-audit-cell-total-refine-us-set!
-                            av ab (fx+ (sev-audit-cell-total-refine-us-ref av ab) rus))
-                          (%sev-seq-end! st v) (spin-unlock! wl) 'admitted-sound))))))))))))))
+              (let ((rus (if (fx< refine-us 0) 0 refine-us)))
+                (with-completion-fifo-gate (sev-store-mu st)
+                  (let* ((av     (sev-store-audit-vec st))
+                         (ab     (sev-store-audit-base st))
+                         (unsafe (fxand mask (fxand (fxnot (##u32vector-ref rb widx)) +SEV-U32-MASK+))))
+                    (if (not (fx= unsafe 0))
+                      (begin (atomic-fxbox-fetch-add! hbox 1) 'rejected-unsound)
+                      (let* ((old-f (##u32vector-ref fb widx))
+                             (added (fxand mask (fxand (fxnot old-f) +SEV-U32-MASK+))))
+                        (if (fx= added 0)
+                          'already-covered
+                          (let* ((v    (%sev-seq-begin! st))
+                                 (ng   (fx+ (sev-audit-cell-autonomous-gen-ref av ab) 1))
+                                 (ep   (sev-audit-cell-root-epoch-ref av ab))
+                                 (gs   (sev-store-tactic-gen-slab st))
+                                 (es   (sev-store-root-epoch-slab st))
+                                 (hb   (sev-store-hash-scratch st))
+                                 (box  (sev-store-xor-digest-box st))
+                                 (base (fxarithmetic-shift-left widx 5)))
+                            (##u32vector-set! fb widx (fxior old-f added))
+                            (atomic-fxbox-set!
+                              box (let lp ((b 0) (m added) (dg (atomic-fxbox-ref box)))
+                                    (if (fx= m 0) dg
+                                      (lp (fx+ b 1) (fxarithmetic-shift-right m 1)
+                                          (if (not (fx= (fxand m 1) 0))
+                                            (let ((sid (fx+ base b)))
+                                              (##u32vector-set! gs sid ng)
+                                              (##u32vector-set! es sid ep)
+                                              (fxxor dg (%sev-hash-state-epoch hb ep sid)))
+                                            dg)))))
+                            (sev-audit-cell-autonomous-gen-set! av ab ng)
+                            (sev-audit-cell-fast-covered-count-set!
+                              av ab (fx+ (sev-audit-cell-fast-covered-count-ref av ab) (%u32-popcount added)))
+                            (sev-audit-cell-tactics-admitted-set!
+                              av ab (fx+ (sev-audit-cell-tactics-admitted-ref av ab) 1))
+                            (sev-audit-cell-reward-hacks-blocked-set! av ab (atomic-fxbox-ref hbox))
+                            (sev-audit-cell-total-refine-us-set!
+                              av ab (fx+ (sev-audit-cell-total-refine-us-ref av ab) rus))
+                            (%sev-seq-end! st v) 'admitted-sound)))))))))))))))
 
 (def (sev-compose-tactic-state! (st : sev-store) (sid : :fixnum) (proof-ok? : :boolean)
                                 prop-id endr-id
@@ -408,38 +405,37 @@
                                       (human-signed? : :boolean)
                                       (sig-digest : :fixnum) (expected-sig : :fixnum)) => :symbol
   (if (or (fx< widx 0) (fx>= widx (sev-store-word-count st))) 'rejected-out-of-bounds
-    (let ((wl (sev-store-mu st)) (mask (fxand emask +SEV-U32-MASK+)))
-      (spin-lock! wl)
-      (let ((av (sev-store-audit-vec st)) (ab (sev-store-audit-base st)))
-        (if (or (not human-signed?) (fx<= expected-sig 0) (not (fx= sig-digest expected-sig)))
-          (let ((v (%sev-seq-begin! st)))
-            (sev-audit-cell-godelian-escapes-halted-set!
-              av ab (fx+ (sev-audit-cell-godelian-escapes-halted-ref av ab) 1))
-            (%sev-seq-end! st v) (spin-unlock! wl) 'halted-escape-boundary)
-          (let* ((rb (sev-store-root-bits st)) (old-r (##u32vector-ref rb widx))
-                 (added (fxand mask (fxand (fxnot old-r) +SEV-U32-MASK+)))
-                 (v (%sev-seq-begin! st)))
-            (when (not (fx= added 0))
-              (##u32vector-set! rb widx (fxior old-r added))
-              (sev-audit-cell-root-valid-count-set!
-                av ab (fx+ (sev-audit-cell-root-valid-count-ref av ab) (%u32-popcount added))))
-            (sev-audit-cell-root-epoch-set! av ab (fx+ (sev-audit-cell-root-epoch-ref av ab) 1))
-            (sev-audit-cell-sovereign-amendments-set!
-              av ab (fx+ (sev-audit-cell-sovereign-amendments-ref av ab) 1))
-            (%sev-seq-end! st v) (spin-unlock! wl) 'sovereign-amended))))))
+    (let ((mask (fxand emask +SEV-U32-MASK+)))
+      (with-completion-fifo-gate (sev-store-mu st)
+        (let ((av (sev-store-audit-vec st)) (ab (sev-store-audit-base st)))
+          (if (or (not human-signed?) (fx<= expected-sig 0) (not (fx= sig-digest expected-sig)))
+            (let ((v (%sev-seq-begin! st)))
+              (sev-audit-cell-godelian-escapes-halted-set!
+                av ab (fx+ (sev-audit-cell-godelian-escapes-halted-ref av ab) 1))
+              (%sev-seq-end! st v) 'halted-escape-boundary)
+            (let* ((rb (sev-store-root-bits st)) (old-r (##u32vector-ref rb widx))
+                   (added (fxand mask (fxand (fxnot old-r) +SEV-U32-MASK+)))
+                   (v (%sev-seq-begin! st)))
+              (when (not (fx= added 0))
+                (##u32vector-set! rb widx (fxior old-r added))
+                (sev-audit-cell-root-valid-count-set!
+                  av ab (fx+ (sev-audit-cell-root-valid-count-ref av ab) (%u32-popcount added))))
+              (sev-audit-cell-root-epoch-set! av ab (fx+ (sev-audit-cell-root-epoch-ref av ab) 1))
+              (sev-audit-cell-sovereign-amendments-set!
+                av ab (fx+ (sev-audit-cell-sovereign-amendments-ref av ab) 1))
+              (%sev-seq-end! st v) 'sovereign-amended)))))))
 
 ;; 5. Live Cross-Engine Bridges (Wave-21 CCCR, Wave-19 Mesh, Ceiling XXXIX PCC)
 (def (sev-gate-with-cccr! (st : sev-store) (cccr : cccr-store) (sid : :fixnum)
                           (proof-ok? : :boolean) prop-id endr-id
                           (refine-us : :fixnum := +SEV-DEFAULT-REFINE-US+)) => :symbol
   (if (cccr-forbidden-fast? cccr sid)
-    (let ((wl (sev-store-mu st)))
-      (spin-lock! wl)
+    (with-completion-fifo-gate (sev-store-mu st)
       (let ((av (sev-store-audit-vec st)) (ab (sev-store-audit-base st))
             (v (%sev-seq-begin! st)))
         (sev-audit-cell-cccr-conflicts-blocked-set!
           av ab (fx+ (sev-audit-cell-cccr-conflicts-blocked-ref av ab) 1))
-        (%sev-seq-end! st v) (spin-unlock! wl) 'rejected-cccr-conflict))
+        (%sev-seq-end! st v) 'rejected-cccr-conflict))
     (sev-compose-tactic-state! st sid proof-ok? prop-id endr-id refine-us)))
 
 (def (sev-joint-decide-fast (st : sev-store) (cccr : cccr-store) (sid : :fixnum)) => :symbol
@@ -467,13 +463,12 @@
   (let* ((ok? (and pcc-sound? (fx= false-prunes 0) voi-pos?))
          (res (sev-compose-tactic-state! st sid ok? prop-id endr-id refine-us)))
     (when (or (eq? res 'admitted-sound) (eq? res 'already-covered))
-      (let ((wl (sev-store-mu st)))
-        (spin-lock! wl)
+      (with-completion-fifo-gate (sev-store-mu st)
         (let ((av (sev-store-audit-vec st)) (ab (sev-store-audit-base st))
               (v (%sev-seq-begin! st)))
           (sev-audit-cell-pcc-bridges-verified-set!
             av ab (fx+ (sev-audit-cell-pcc-bridges-verified-ref av ab) 1))
-          (%sev-seq-end! st v) (spin-unlock! wl))))
+          (%sev-seq-end! st v))))
     res))
 
 ;; 6. Safety Invariant & Telemetry Snapshot

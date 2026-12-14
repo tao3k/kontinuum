@@ -171,7 +171,9 @@ def main() -> int:
     rx_set_bang = re.compile(r'\(set!\s+([^\s()\[\]{}";]+)(?=[\s()\[\]{}";]|$)')
     rx_top_level_ht = re.compile(r'^\(def\s+([^\s()\[\]{}";]+)\s+\(make-hash-table\b')
     rx_top_level_spinlock = re.compile(r'^\(def\s+([^\s()\[\]{}";]+)\s+\(SpinLock\b')
-    rx_any_spinlock = re.compile(r'(?::std/sync/spinlock|\(SpinLock\b|\bwith-spin-lock\b)')
+    rx_any_spinlock = re.compile(
+        r'(?::std/sync/spinlock|\(SpinLock\b|\bwith-spin-lock\b|\bspin-(?:un)?lock!)'
+    )
     rx_raw_bool_cas = re.compile(
         r'\(\s*(?:if|when|unless|not|and|or)\s+\(atomic-(?:fx)?box-compare-and-swap!'
     )
@@ -190,6 +192,7 @@ def main() -> int:
     top_level_spinlock_globals = []
     kernel_profiles_spinlock_hits = []
     runtime_spinlock_hits = []
+    global_spinlock_hits = []
     raw_bool_cas_bugs = []
     host_path_hits = []
     over_800 = []
@@ -354,16 +357,12 @@ def main() -> int:
                     m_sl = rx_top_level_spinlock.match(code)
                     if m_sl:
                         top_level_spinlock_globals.append((p, idx, m_sl.group(1)))
-                    if (
-                        p.startswith(("kernel/", "profiles/", "std/contracts/", "std/protocols/"))
-                        and rx_any_spinlock.search(code)
-                    ):
-                        kernel_profiles_spinlock_hits.append((p, idx))
-                    if (
-                        p.startswith(("compiler/", "models/", "runtime/", "reasoning/", "server/"))
-                        and rx_any_spinlock.search(code)
-                    ):
-                        runtime_spinlock_hits.append((p, idx))
+                    if rx_any_spinlock.search(code):
+                        global_spinlock_hits.append((p, idx))
+                        if p.startswith(("kernel/", "profiles/", "std/contracts/", "std/protocols/")):
+                            kernel_profiles_spinlock_hits.append((p, idx))
+                        if p.startswith(("compiler/", "models/", "runtime/", "reasoning/", "server/")):
+                            runtime_spinlock_hits.append((p, idx))
                     if rx_host_path.search(code):
                         host_path_hits.append((p, idx))
                     if rx_bare_sc.search(code):
@@ -663,6 +662,7 @@ def main() -> int:
         f"TOP_LEVEL_SPINLOCK_GLOBALS={len(top_level_spinlock_globals)} "
         f"CORE_PLANES_SPINLOCK_HITS={len(kernel_profiles_spinlock_hits)} "
         f"RUNTIME_SPINLOCK_HITS={len(runtime_spinlock_hits)} "
+        f"GLOBAL_SPINLOCK_HITS={len(global_spinlock_hits)} "
         f"RAW_BOOL_CAS_BUGS={len(raw_bool_cas_bugs)}"
     )
     print(
@@ -732,6 +732,8 @@ def main() -> int:
         )
     if runtime_spinlock_hits:
         hard_failures.append(f"RUNTIME_SPINLOCK_HITS={runtime_spinlock_hits[:10]}")
+    if global_spinlock_hits:
+        hard_failures.append(f"GLOBAL_SPINLOCK_HITS={global_spinlock_hits[:10]}")
     if raw_bool_cas_bugs:
         hard_failures.append(f"RAW_BOOL_CAS_BUGS={raw_bool_cas_bugs[:10]}")
     if sccs:

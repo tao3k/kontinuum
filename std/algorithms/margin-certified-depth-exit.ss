@@ -25,7 +25,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :std/encoding/utf8 utf8-decode)
         (only-in :std/list/walist walist)
@@ -214,7 +215,7 @@
     (let* ((bpl (if (fx> nl 0) (s64vector-ref by-s 0) +MCDE-DEFAULT-LAYER-BYTES+))
            (st (make-mcde-store
                  nl mrec bpl lip-s sb-s rec-s sr-s us-s su-s by-s sby-s
-                 scr aslab avec abase (SpinLock) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 scr aslab avec abase (make-completion-fifo-gate 'mcde-write-gate) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
@@ -284,7 +285,7 @@
   (if (and (##fx>= layer 0) (##fx<= layer (mcde-store-total-layers st)))
     (%mcde-seqlock-read st (##s64vector-ref (mcde-store-suffix-bytes-slab st) layer)) -1))
 
-;; Register-only single-layer probe (0.00 B/op, dGC=0, ZERO SpinLock, ZERO values-box)
+;; Register-only single-layer probe (0.00 B/op, dGC=0, ZERO lock, ZERO values-box)
 (def (mcde-probe-layer-fast (st : mcde-store) (layer : :fixnum)
                             (z1 : :fixnum) (z2 : :fixnum)
                             (check-us : :fixnum) (slice-us : :fixnum)) => :fixnum
@@ -375,7 +376,7 @@
                        (else
                         (scan (##fx+ l 1) rec-b (##fx+ mrg-c 1)))))))))))))))
 
-;; Audit-recording single-layer gate (lock-free rejections, zero-closure SpinLock audit)
+;; Audit-recording single-layer gate (lock-free rejections, CLH FIFO gate audit)
 (def (mcde-certify-and-record! (st : mcde-store) (layer : :fixnum)
                                (z1 : :fixnum) (z2 : :fixnum)
                                (check-us : :fixnum) (slice-us : :fixnum))
@@ -389,17 +390,15 @@
        (values #f 'rejected-vsync-budget 0 0))
       ((fx= layer nl)
        (atomic-fxbox-fetch-add! (mcde-store-hit-full-box st) 1)
-       (let ((lk (mcde-store-write-lock st)) (sb (mcde-store-seq-box st))
-             (av (mcde-store-audit-vec st))  (ab (mcde-store-audit-base st)))
-         (spin-lock! lk)
-         (let ((s (atomic-fxbox-ref sb)))
-           (atomic-fxbox-set! sb (##fx+ s 1))
-           (%mcde-bump-audit-locked! av ab mcde-audit-cell-full-depth-fallbacks-ref
-                                     mcde-audit-cell-full-depth-fallbacks-set! 1)
-           (mcde-audit-cell-last-exit-layer-set! av ab nl)
-           (mcde-audit-cell-last-slice-us-set! av ab slice-us)
-           (atomic-fxbox-set! sb (##fx+ s 2)))
-         (spin-unlock! lk))
+       (let ((sb (mcde-store-seq-box st)) (av (mcde-store-audit-vec st)) (ab (mcde-store-audit-base st)))
+         (with-completion-fifo-gate (mcde-store-write-lock st)
+           (let ((s (atomic-fxbox-ref sb)))
+             (atomic-fxbox-set! sb (##fx+ s 1))
+             (%mcde-bump-audit-locked! av ab mcde-audit-cell-full-depth-fallbacks-ref
+                                       mcde-audit-cell-full-depth-fallbacks-set! 1)
+             (mcde-audit-cell-last-exit-layer-set! av ab nl)
+             (mcde-audit-cell-last-slice-us-set! av ab slice-us)
+             (atomic-fxbox-set! sb (##fx+ s 2)))))
        (values #f 'full-depth-complete 0 0))
       (else
        (let ((code (mcde-probe-layer-fast st layer z1 z2 check-us slice-us)))
@@ -418,29 +417,28 @@
                    (saved-b (mcde-saved-bytes-fast st layer))
                    (saved-u (mcde-saved-us-fast st layer))
                    (surplus (fx- (fx- z1 z2) (fx* 2 (mcde-rem-bound-fast st layer))))
-                   (lk (mcde-store-write-lock st)) (sb (mcde-store-seq-box st))
-                   (av (mcde-store-audit-vec st))  (ab (mcde-store-audit-base st)))
+                   (sb (mcde-store-seq-box st))
+                   (av (mcde-store-audit-vec st)) (ab (mcde-store-audit-base st)))
               (atomic-fxbox-fetch-add! (mcde-store-hit-early-box st) 1)
               (atomic-fxbox-fetch-add! (mcde-store-saved-layers-box st) saved-l)
               (atomic-fxbox-fetch-add! (mcde-store-saved-bytes-box st) saved-b)
               (atomic-fxbox-fetch-add! (mcde-store-saved-us-box st) saved-u)
-              (spin-lock! lk)
-              (let ((s (atomic-fxbox-ref sb)))
-                (atomic-fxbox-set! sb (##fx+ s 1))
-                (%mcde-bump-audit-locked! av ab mcde-audit-cell-admitted-exits-ref
-                                          mcde-audit-cell-admitted-exits-set! 1)
-                (%mcde-bump-audit-locked! av ab mcde-audit-cell-saved-layers-total-ref
-                                          mcde-audit-cell-saved-layers-total-set! saved-l)
-                (%mcde-bump-audit-locked! av ab mcde-audit-cell-saved-bytes-total-ref
-                                          mcde-audit-cell-saved-bytes-total-set! saved-b)
-                (%mcde-bump-audit-locked! av ab mcde-audit-cell-saved-us-total-ref
-                                          mcde-audit-cell-saved-us-total-set! saved-u)
-                (mcde-audit-cell-last-exit-layer-set! av ab layer)
-                (mcde-audit-cell-last-slice-us-set! av ab slice-us)
-                (when (fx> surplus (mcde-audit-cell-max-margin-surplus-ref av ab))
-                  (mcde-audit-cell-max-margin-surplus-set! av ab surplus))
-                (atomic-fxbox-set! sb (##fx+ s 2)))
-              (spin-unlock! lk)
+              (with-completion-fifo-gate (mcde-store-write-lock st)
+                (let ((s (atomic-fxbox-ref sb)))
+                  (atomic-fxbox-set! sb (##fx+ s 1))
+                  (%mcde-bump-audit-locked! av ab mcde-audit-cell-admitted-exits-ref
+                                            mcde-audit-cell-admitted-exits-set! 1)
+                  (%mcde-bump-audit-locked! av ab mcde-audit-cell-saved-layers-total-ref
+                                            mcde-audit-cell-saved-layers-total-set! saved-l)
+                  (%mcde-bump-audit-locked! av ab mcde-audit-cell-saved-bytes-total-ref
+                                            mcde-audit-cell-saved-bytes-total-set! saved-b)
+                  (%mcde-bump-audit-locked! av ab mcde-audit-cell-saved-us-total-ref
+                                            mcde-audit-cell-saved-us-total-set! saved-u)
+                  (mcde-audit-cell-last-exit-layer-set! av ab layer)
+                  (mcde-audit-cell-last-slice-us-set! av ab slice-us)
+                  (when (fx> surplus (mcde-audit-cell-max-margin-surplus-ref av ab))
+                    (mcde-audit-cell-max-margin-surplus-set! av ab surplus))
+                  (atomic-fxbox-set! sb (##fx+ s 2))))
               (values #t 'certified-early-exit saved-l saved-b)))))))))
 
 ;; Seqlock-protected online Lipschitz calibration (monotonic epoch bump)
@@ -452,24 +450,25 @@
       (begin
         (atomic-fxbox-fetch-add! (mcde-store-rej-budget-box st) 1)
         (values #f 'rejected-profile-shape 0))
-      (let ((lk (mcde-store-write-lock st)) (sb (mcde-store-seq-box st))
+      (let ((sb (mcde-store-seq-box st))
             (lip-s (mcde-store-layer-lip-slab st)) (rec-s (mcde-store-layer-rec-slab st))
-            (av (mcde-store-audit-vec st)) (ab (mcde-store-audit-base st)) (new-ep 0))
-        (spin-lock! lk)
-        (let ((s (atomic-fxbox-ref sb)))
-          (atomic-fxbox-set! sb (##fx+ s 1))
-          (let loop ((i 0))
-            (when (fx< i nl)
-              (let ((lv (s64vector-ref new-lip-v i)) (rv (s64vector-ref new-rec-v i)))
-                (s64vector-set! lip-s i (if (fx>= lv 0) lv 0))
-                (s64vector-set! rec-s i (if (fx>= rv 0) rv 0)))
-              (loop (fx+ i 1))))
-          (%mcde-recompute-suffixes-locked! st)
-          (set! new-ep (fx+ (mcde-audit-cell-epoch-ref av ab) 1))
-          (mcde-audit-cell-epoch-set! av ab new-ep)
-          (atomic-fxbox-set! sb (##fx+ s 2)))
-        (spin-unlock! lk)
-        (values #t 'calibrated new-ep)))))
+            (av (mcde-store-audit-vec st)) (ab (mcde-store-audit-base st)))
+        (let ((new-ep
+               (with-completion-fifo-gate (mcde-store-write-lock st)
+                 (let ((s (atomic-fxbox-ref sb)))
+                   (atomic-fxbox-set! sb (##fx+ s 1))
+                   (let loop ((i 0))
+                     (when (fx< i nl)
+                       (let ((lv (s64vector-ref new-lip-v i)) (rv (s64vector-ref new-rec-v i)))
+                         (s64vector-set! lip-s i (if (fx>= lv 0) lv 0))
+                         (s64vector-set! rec-s i (if (fx>= rv 0) rv 0)))
+                       (loop (fx+ i 1))))
+                   (%mcde-recompute-suffixes-locked! st)
+                   (let ((ep (fx+ (mcde-audit-cell-epoch-ref av ab) 1)))
+                     (mcde-audit-cell-epoch-set! av ab ep)
+                     (atomic-fxbox-set! sb (##fx+ s 2))
+                     ep)))))
+          (values #t 'calibrated new-ep))))))
 
 ;; 6. Lock-Free & Seqlock Telemetry Readers
 (def (mcde-early-exits-fast (st : mcde-store)) => :fixnum (atomic-fxbox-ref (mcde-store-hit-early-box st)))

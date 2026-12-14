@@ -10,7 +10,8 @@
 (declare (not safe) (block))
 
 (import :std/sync/atomic
-        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate call-with-completion-fifo-gate)
         :std/list/walist
         :std/encoding/json
         (only-in :clan/poo/object .cc .def .mix .o .@ .ref)
@@ -115,7 +116,7 @@
    (slab-u64                   : :u64vector)  ;; monolithic 128B-aligned Gambit still slab
    (slot-seqs                  : :vector)     ;; per-slot SRFI-230 atomic-fxbox seqlock
    (slot-winner-texts          : :vector)
-   (write-lock                 : :t)          ;; writer-only SpinLock (NEVER held by lookup!)
+   (write-lock                 : :t)          ;; writer-only CLH FIFO gate (NEVER held by lookup!)
    (attached-collapses-box     : :t)          ;; box holding attached `epistemic-decision-collapse` list
    (occupied-box               : :t)
    (admitted-native-box        : :t)
@@ -163,7 +164,7 @@
     (make-skill-cartridge-bank
       cap msk expected-schema-epoch expected-iface-digest expected-grammar-digest
       host-cap-ceiling (fxmax 0 (fxmin 10000 min-prob-bp))
-      (make-atomic-fxbox 1) slab seqs (make-vector cap "") (SpinLock) (box '())
+      (make-atomic-fxbox 1) slab seqs (make-vector cap "") (make-completion-fifo-gate 'pcc-write-gate) (box '())
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -179,7 +180,7 @@
                                             (dc : epistemic-decision-collapse)) => :void
   (let ((cur-rev (skill-cartridge-bank-foreign-revocation-epoch bank)))
     (epistemic-decision-collapse-sync-foreign-rev-epoch! dc cur-rev)
-    (with-spin-lock (skill-cartridge-bank-write-lock bank)
+    (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
       (lambda ()
         (let* ((bx (skill-cartridge-bank-attached-collapses-box bank))
                (xs (unbox bx)))
@@ -189,7 +190,7 @@
 
 (def (skill-cartridge-bank-detach-collapse! (bank : skill-cartridge-bank)
                                             (dc : epistemic-decision-collapse)) => :void
-  (with-spin-lock (skill-cartridge-bank-write-lock bank)
+  (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
     (lambda ()
       (let ((bx (skill-cartridge-bank-attached-collapses-box bank)))
         (set-box! bx (filter (lambda (x) (not (eq? x dc))) (unbox bx))))))
@@ -211,7 +212,7 @@
                -1))
             (else (lp (fx+ probe 1) free-idx))))))))
 
-;; Import a skill cartridge enforcing `REQ-CRPC-1..3` & `REQ-LCRC-4` (SpinLock + seqlock).
+;; Import a skill cartridge enforcing `REQ-CRPC-1..3` & `REQ-LCRC-4` (CLH FIFO gate + seqlock).
 (def (skill-cartridge-bank-import! (bank : skill-cartridge-bank)
                                    (schema-epoch : :fixnum)
                                    (iface-digest : :string)
@@ -240,7 +241,7 @@
      (atomic-fxbox-fetch-add! (skill-cartridge-bank-rejected-seal-box bank) 1 (memory-order relaxed))
      (values #f 'rejected-invalid-seal -1))
     (else
-     (with-spin-lock (skill-cartridge-bank-write-lock bank)
+     (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
        (lambda ()
          (let* ((slab (skill-cartridge-bank-slab-u64 bank))
                 (msk  (skill-cartridge-bank-mask bank))
@@ -290,7 +291,7 @@
                                          (decision-key : :fixnum)
                                          verifier-fn)
   (let-values (((found? idx cone wtxt ns rev-ep st)
-                (with-spin-lock (skill-cartridge-bank-write-lock bank)
+                (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
                   (lambda ()
                     (let* ((slab (skill-cartridge-bank-slab-u64 bank))
                            (idx  (%bank-find-slot slab (skill-cartridge-bank-mask bank) decision-key #f)))
@@ -306,12 +307,12 @@
       (let ((cur-rev (skill-cartridge-bank-foreign-revocation-epoch bank)))
         (cond
           ((or (fx= st +PCC-STATE-REVOKED+) (and (fx> ns 0) (not (fx= rev-ep cur-rev))))
-           (with-spin-lock (skill-cartridge-bank-write-lock bank)
+           (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
              (lambda () (%pcc-mark-revoked-locked! bank idx)))
            (values #f 'foreign-revoked))
           ((not (verifier-fn decision-key cone wtxt)) (values #f 'local-verification-failed))
           (else
-           (with-spin-lock (skill-cartridge-bank-write-lock bank)
+           (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
              (lambda ()
                (let* ((slab   (skill-cartridge-bank-slab-u64 bank))
                       (wb     (%pcc-slot-base idx))
