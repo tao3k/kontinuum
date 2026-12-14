@@ -9,7 +9,7 @@
 ;;; native C3-MRO precedence list `@ [...]` using `=>` slot refinement.
 ;;; Zero operational functions, zero parsing, zero hardcoded tuning constants.
 
-(import (only-in :clan/poo/object .def .o .@ .mix)
+(import (only-in :clan/poo/object .def .o .@ .mix force-object)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
@@ -24,7 +24,9 @@
   AppleSiliconProMachine.)
 
 (def AppleSiliconProMachineSpec
-  (json-proto MachineProfileSpecContract "./specs/apple-silicon-pro-machine.json"))
+  (let ((spec (json-proto MachineProfileSpecContract "./specs/apple-silicon-pro-machine.json")))
+    (force-object spec)
+    spec))
 
 (.def (AppleSiliconProModelsExt. self [])
   models: => (lambda (base-models)

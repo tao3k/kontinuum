@@ -22,7 +22,7 @@
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
                  agentic-ai-lab-evidence-calibration-spec
                  agentic-ai-lab-evidence-calibrate)
-        "./atomic.ss"
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/reasoning/evidence/store)
 
 (export ;; Authentic `:clan/poo/mop` Hardware Actuator Capability Protocol

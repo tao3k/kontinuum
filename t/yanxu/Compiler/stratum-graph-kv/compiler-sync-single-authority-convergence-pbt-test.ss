@@ -37,7 +37,7 @@
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/reasoning/evolution/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/compiler/stratum-graph-kv/compiler-sync-governor
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/types
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/objects

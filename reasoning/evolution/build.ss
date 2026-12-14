@@ -9,7 +9,6 @@
   defbuild-script:
   (.o spec:
       '("ascent-evolution-federation-oracle"
-        "atomic"
         "engine"
         "ensemble-federation"
         "gossip-scoring"

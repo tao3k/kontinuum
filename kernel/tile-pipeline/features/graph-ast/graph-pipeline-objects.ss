@@ -18,7 +18,7 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        (only-in :clan/poo/object .def .@ .call .+)
+        (only-in :clan/poo/object .def .@ .call .+ force-object)
         (only-in :clan/poo/type define-type Record String Bool List validate)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/compiler/abi/c/tree
@@ -65,7 +65,9 @@
    enable-small-tile: [Bool]))
 
 (def GraphPipelineDefaultJson
-  (json-proto GraphKernelPipelineContract "../../profiles/default.json"))
+  (let ((p (json-proto GraphKernelPipelineContract "../../profiles/default.json")))
+    (force-object p)
+    p))
 
 (def +poo-staged-lib-cache+ (make-concurrent-table 16 equal? equal?-hash))
 (def +poo-staged-amx-cache+ (make-concurrent-table 32 equal? equal?-hash))
@@ -183,6 +185,7 @@
 
 (def (register-graph-pipeline-profile! proto)
   (validate GraphKernelPipelineContract proto)
+  (force-object proto)
   (let ((pname (.@ proto name)))
     (let retry ()
       (let* ((cur (atomic-box-ref +graph-pipeline-profile-registry-box+ (memory-order acquire)))
@@ -203,7 +206,9 @@
   (hash-keys (atomic-box-ref +graph-pipeline-profile-registry-box+ (memory-order acquire))))
 
 (def (graph-pipeline-override (base-proto : :t) (json-str : :string))
-  (.+ base-proto (json-proto-text GraphKernelPipelineContract json-str)))
+  (let ((proto (.+ base-proto (json-proto-text GraphKernelPipelineContract json-str))))
+    (force-object proto)
+    proto))
 
 ;; Built-in capability-driven delta JSON profiles (zero numeric device names in filenames or code!)
 (register-graph-pipeline-profile! GraphKernelPipelineBase.)

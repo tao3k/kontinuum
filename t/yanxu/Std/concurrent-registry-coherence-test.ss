@@ -22,7 +22,7 @@
 (import :std/test
         :std/sync/completion
         :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call .+)
+        (only-in :clan/poo/object .def .o .@ .call .+ .mix)
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/contracts/capability-mop
         :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
@@ -30,6 +30,9 @@
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
         :tao3k/kontinuum/profiles/platforms/platform-profile
+        :tao3k/kontinuum/profiles/platforms/objects
+        :tao3k/kontinuum/profiles/inference/model-graph-contract
+        :tao3k/kontinuum/profiles/inference/model-graph-families
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/runtime/decode/engine
@@ -294,4 +297,27 @@
                       (lambda (_wid)
                         (and (fl= (host-clock-now-s) 1234.0)
                              (eq? (.@ (active-host-clock-capability) provider-id) 'virtual-host-clock))))))
-              (check (andmap values res-override) => #t))))))))
+              (check (andmap values res-override) => #t))))))
+
+    (test-case "profiles/platforms, model-graph-families, std/types & graph-pipeline: transitive pre-publication materialization under cold 8-thread reads"
+      (let* ((dyn-arch 'crc-dyn-family)
+             (dyn-proto (.mix (.o arch: "crc-dyn-family" family: "qwen") ModelGraphBase.)))
+        (register-model-graph-family! dyn-arch dyn-proto 'crc-test)
+        (let ((res (%run-concurrent-workers
+                     8
+                     (lambda (_wid)
+                       (let* ((m1 (resolve-machine-profile 'macos-apple-pro))
+                              (m2 (resolve-machine-profile 'cuda-discrete-tensor))
+                              (fm (resolve-model-graph-family dyn-arch))
+                              (gp (resolve-graph-pipeline-profile "dense-amx")))
+                         (and (list? (.call m1 .explain))
+                              (list? (.@ (.@ m1 ops) descriptors))
+                              (list? (.call m2 .explain))
+                              (list? (.@ (.@ m2 ops) descriptors))
+                              (string=? (.@ fm arch) "crc-dyn-family")
+                              (string=? (.@ Qwen4Profile. family) "qwen")
+                              (string=? (.@ Gemma4Profile. family) "gemma")
+                              (list? (.call DTypeRegistry. all-specs))
+                              (list? (.call gp .amx-slot-matrix))))))))
+          (unregister-model-graph-family! dyn-arch)
+          (check (andmap values res) => #t))))))

@@ -10,7 +10,7 @@
 ;;; `universal.ss`, `apple-silicon-pro.ss`, and `cuda-tensor.ss` backed by
 ;;; `./specs/*-machine.json`). ZERO wrapper macros, ZERO C/FFI, ZERO raw mutex.
 
-(import (only-in :clan/poo/object .o .@ .call .mix .slot? object? object-revision)
+(import (only-in :clan/poo/object .o .@ .call .mix .slot? object? object-revision force-object)
         (only-in :clan/poo/type element? validate)
         :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
@@ -143,6 +143,29 @@
       (.@ ops-ext ops)))
   ops-ext)
 
+(def (%materialize-machine-profile! mach)
+  (when (object? mach)
+    (force-object mach)
+    (let ((hw (.@ mach hardware))
+          (md (.@ mach models))
+          (op (.@ mach ops)))
+      (when (object? hw) (force-object hw))
+      (when (object? md)
+        (force-object md)
+        (for-each
+          (lambda (entry)
+            (when (and (pair? entry) (object? (cdr entry)))
+              (force-object (cdr entry))))
+          (.@ md catalog)))
+      (when (object? op)
+        (force-object op)
+        (for-each
+          (lambda (tile-op)
+            (when (object? tile-op)
+              (force-object tile-op)))
+          (.@ op ops)))))
+  mach)
+
 (def (validate-machine-profile! mach)
   (if (not (object? mach))
     (validate MachineProfileContract mach)
@@ -158,15 +181,17 @@
           (validate-platform-models! (.@ mach models))
           (validate-platform-ops! (.@ mach ops) hw)
           (%fast-validate! MachineProfileContract mach)
-          (when sig
-            (let lp ()
-              (let* ((cur (atomic-box-ref +validated-machine-cache-box+ (memory-order acquire)))
-                     (nxt (if (fx>= (hash-length cur) 256)
-                            (make-hash-table-eq)
-                            (hash-copy cur))))
-                (hash-put! nxt mach sig)
-                (unless (eq? (atomic-box-compare-and-swap! +validated-machine-cache-box+ cur nxt (memory-order acquire-release)) cur)
-                  (lp)))))
+          (%materialize-machine-profile! mach)
+          (let ((post-sig (%machine-revision-sig mach)))
+            (when post-sig
+              (let lp ()
+                (let* ((cur (atomic-box-ref +validated-machine-cache-box+ (memory-order acquire)))
+                       (nxt (if (fx>= (hash-length cur) 256)
+                              (make-hash-table-eq)
+                              (hash-copy cur))))
+                  (hash-put! nxt mach post-sig)
+                  (unless (eq? (atomic-box-compare-and-swap! +validated-machine-cache-box+ cur nxt (memory-order acquire-release)) cur)
+                    (lp))))))
           mach)))))
 
 (def (solve-machine-tile mach op-kind dtype B N K (sxhalf? #t) (require-0ulp-body? #t))

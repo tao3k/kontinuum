@@ -13,7 +13,7 @@
 ;;; Strictly ZERO `models/`, `runtime/`, `reasoning/`, or `server/` imports
 ;;; (`PROFILES_IMPORTS_HIGHER=0`).
 
-(import (only-in :clan/poo/object .def .o .@ .mix)
+(import (only-in :clan/poo/object .def .o .@ .mix force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -147,4 +147,5 @@
             (cons 'adaptation-tier (.@ mach adaptation-tier))
             (cons 'core-sram-bytes (.@ (.@ mach hardware) core-sram-bytes))))))
 
+(for-each force-object (list UniversalMachineSpec UniversalModels. UniversalOps.))
 (register-universal-machine-base! UniversalMachine.)

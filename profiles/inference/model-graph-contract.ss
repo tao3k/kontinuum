@@ -14,7 +14,7 @@
 ;;;   (def Qwen4Json (json-proto ModelGraphContract "./specs/model-graph-qwen4.json"))
 ;;;   (.def (Qwen4Profile. @ [Qwen4Json QwenBase.]))
 
-(import (only-in :clan/poo/object .def .@ .mix)
+(import (only-in :clan/poo/object .def .@ .mix force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Record Bool String List element?)
         (only-in :clan/poo/number Integer Real)
@@ -108,3 +108,5 @@
             (cons 'family (.@ m family))
             (cons 'attention-mode (.@ m attention-mode))
             (cons 'ffn-mode (.@ m ffn-mode))))))
+
+(force-object ModelGraphBase.)

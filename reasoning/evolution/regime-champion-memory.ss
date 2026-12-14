@@ -147,6 +147,7 @@
          (fedsupp-b    (make-atomic-fxbox 0))
          (antiflap-b   (make-atomic-fxbox 0))
          (restored-b   (make-atomic-fxbox 0))
+         (load-faults-b (make-atomic-fxbox 0))
          (prev2-reg-b  (box ""))
          (last-reg-b   (box "steady"))
          (pend-pred-b  (box #f))
@@ -508,11 +509,16 @@
                 (lambda ((path : :string) (min-res : :integer := 0) (min-cd : :fixnum := 1))
                   (if (not (host-storage-file-exists? path))
                     0
-                    (let ((h (with-catch (lambda (_) #f)
-                               (lambda ()
-                                 (host-storage-call-with-input-file path
-                                   (lambda (p) (read-json p %regime-json-read-opts)))))))
-                      (if (hash-table? h) (restore-impl h min-res min-cd) 0))))
+                    (let ((res (with-catch (lambda (e) (cons 'err e))
+                                 (lambda ()
+                                   (cons 'ok
+                                         (host-storage-call-with-input-file path
+                                           (lambda (p) (read-json p %regime-json-read-opts))))))))
+                      (if (and (eq? (car res) 'ok) (hash-table? (cdr res)))
+                        (restore-impl (cdr res) min-res min-cd)
+                        (begin
+                          (atomic-fxbox-fetch-add! load-faults-b 1 (memory-order acquire-release))
+                          0)))))
               .propose:
                 (lambda (inc win min-res min-cd extra add!)
                   (let* ((reg  (classify-workload-regime rule-list extra))
@@ -710,6 +716,7 @@
                             ("federated_suppressions_total" (atomic-fxbox-ref fedsupp-b (memory-order acquire)))
                             ("antiflap_blocks_total"        (atomic-fxbox-ref antiflap-b (memory-order acquire)))
                             ("restored_total"               (atomic-fxbox-ref restored-b (memory-order acquire)))
+                            ("load_faults_total"            (atomic-fxbox-ref load-faults-b (memory-order acquire)))
                             ("last_regime"                  last-reg)
                             ("regimes"                      regs))))))
           EvolutionMutatorProto.)))

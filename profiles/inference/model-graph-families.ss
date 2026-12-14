@@ -13,7 +13,7 @@
 ;;; Strictly ZERO `models/`, `runtime/`, `reasoning/`, or `server/` imports so
 ;;; `profiles/` stays cleanly closed below `models/` (`PROFILES_IMPORTS_HIGHER=0`).
 
-(import (only-in :clan/poo/object .def .o .@ .mix object?)
+(import (only-in :clan/poo/object .def .o .@ .mix object? force-object)
         (only-in :clan/poo/type define-type Record Symbol element?)
         (only-in :tao3k/kontinuum/std/contracts/capability-mop
                  CapabilitySliceContract
@@ -122,12 +122,23 @@
   (let ((%arch-sym (%arch->sym arch)))
     (unless (and (object? %model-proto) (element? ModelGraphContract %model-proto))
       (error "ModelGraphFamilyContract violation: invalid model-proto" %arch-sym %model-proto))
+    (force-object %model-proto)
     (.mix (.o slice-name:  (%arch->slice-name %arch-sym)
               provider-id: %provider-id
               registered?: #t
               arch-symbol: %arch-sym
               model-proto: %model-proto)
           ModelGraphFamilyCap.)))
+
+(for-each force-object
+          (list QwenBase.
+                Qwen2Profile.
+                Qwen3Profile.
+                Qwen35Profile.
+                Qwen4Profile.
+                GemmaBase.
+                Gemma4Profile.
+                ModelGraphFamilyCap.))
 
 ;; Wait-free atomic registration gated by CLOS-MOP `contract-and`
 ;; (`register-capability-slice!` rejects malformed prototypes fail-closed).

@@ -8,7 +8,7 @@
 ;;;   Callers mix/extend these objects via `.def` / `.mix` and lower directly into
 ;;;   POO-lowered AOT `kernel-profile-desc` via `lower-kernel-profile`.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/profiles/inference/configs
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/kernels
         "./macos-apple-silicon.ss"
@@ -155,6 +155,22 @@
   profile-id: 'cuda-sm90
   silicon-target: 'cuda-sm90
   dispatch-rules: +cuda-sm90-h100-rules+)
+
+(for-each force-object
+          (list MacOSAppleSiliconHardwareProfile.
+                MacOSAppleSiliconM4MaxHardwareProfile.
+                CudaSm89HardwareProfile.
+                CudaSm90HardwareProfile.
+                MacOSAppleSiliconKernelProfile.
+                MacOSAppleSiliconGqaKernelProfile.
+                MacOSAppleSiliconHybridSsmKernelProfile.
+                MacOSAppleSiliconPtq1RawKernelProfile.
+                MacOSAppleSiliconQ2tKernelProfile.
+                MacOSAppleSiliconSsmGqaKernelProfile.
+                MacOSAppleSiliconPtq1AmxKernelProfile.
+                MacOSAppleSiliconPtq1FastKernelProfile.
+                CudaSm89KernelProfile.
+                CudaSm90KernelProfile.))
 
 (register-machine-profile! AppleSiliconProMachine.)
 (register-machine-profile! CudaTensorMachine.)

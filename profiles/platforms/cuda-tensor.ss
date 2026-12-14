@@ -8,7 +8,7 @@
 ;;; Composes via native C3-MRO precedence list `@ [CudaTensorOpsExt. UniversalMachine.]`
 ;;; with `=>` slot refinement. Zero operational functions or hardcoded constants.
 
-(import (only-in :clan/poo/object .def .o .@ .mix)
+(import (only-in :clan/poo/object .def .o .@ .mix force-object)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
@@ -22,7 +22,9 @@
   CudaTensorMachine.)
 
 (def CudaTensorMachineSpec
-  (json-proto MachineProfileSpecContract "./specs/cuda-tensor-machine.json"))
+  (let ((spec (json-proto MachineProfileSpecContract "./specs/cuda-tensor-machine.json")))
+    (force-object spec)
+    spec))
 
 (.def (CudaTensorOpsExt. self [])
   ops: => (lambda (base-ops)

@@ -153,3 +153,6 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/proofs/lean/EagerCapabilityMaterializationAndDirectReplyFaultIsolationSafety.lean][EagerCapabilityMaterializationAndDirectReplyFaultIsolationSafety.lean]]
 - [[file:../../dev/proofs/quint/eager_capability_materialization_and_direct_reply_fault_isolation_negative_mutants.qnt][eager_capability_materialization_and_direct_reply_fault_isolation_negative_mutants.qnt]]
 - [[file:../../dev/sysml/compiler/structural-context/eager-capability-materialization-direct-reply-fault-isolation.sysml][eager-capability-materialization-direct-reply-fault-isolation.sysml]]
+- [[file:../../dev/proofs/lean/TransitiveRegistryMaterializationAndRegimeLoadFaultSafety.lean][TransitiveRegistryMaterializationAndRegimeLoadFaultSafety.lean]]
+- [[file:../../dev/proofs/quint/transitive_registry_materialization_and_regime_load_fault_negative_mutants.qnt][transitive_registry_materialization_and_regime_load_fault_negative_mutants.qnt]]
+- [[file:../../dev/sysml/compiler/structural-context/transitive-registry-materialization-regime-load-fault-isolation.sysml][transitive-registry-materialization-regime-load-fault-isolation.sysml]]

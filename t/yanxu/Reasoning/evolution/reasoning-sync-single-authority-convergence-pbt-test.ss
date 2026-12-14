@@ -30,7 +30,7 @@
         :std/sync/atomic
         :std/sync/threads
         :tao3k/kontinuum/std/ops/completion-gate
-        (only-in :clan/poo/object .@ .o .mix)
+        (only-in :clan/poo/object .@ .o .mix .call)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
@@ -40,9 +40,10 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/evolution/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/reasoning/evolution/engine
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
+        :tao3k/kontinuum/reasoning/evolution/regime-champion-memory
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator
@@ -421,4 +422,30 @@
                                  (lp (fx+ k 1)))))))))
                    '(0 1 2 3))))
         (for-each thread-join! actors)
-        (check (unbox err-box) => #f)))))
+        (check (unbox err-box) => #f)))
+
+    (test-case "Closure 7: Persisted RegimeChampionMemory..load-json! isolates & atomically accounts corrupt/non-hash faults"
+      (let* ((dir      (%make-temp-dir "rcm-load-fault"))
+             (absent-p (string-append dir "/absent.json"))
+             (bad-p    (string-append dir "/corrupt.json"))
+             (arr-p    (string-append dir "/non-hash.json"))
+             (good-p   (string-append dir "/valid.json"))
+             (rm       (make-regime-champion-memory '())))
+        (%write-text! bad-p "{truncated-json")
+        (%write-text! arr-p "[1, 2, 3]")
+        ;; 1. Absent file is a clean zero-fault cold start.
+        (check (.call rm .load-json! absent-p 0 1) => 0)
+        (check (hash-get (.call rm .snapshot) "load_faults_total") => 0)
+        ;; 2. Corrupted JSON fails closed with 0 restored and increments load_faults_total to 1.
+        (check (.call rm .load-json! bad-p 0 1) => 0)
+        (check (hash-get (.call rm .snapshot) "load_faults_total") => 1)
+        ;; 3. Non-hash JSON payload fails closed with 0 restored and increments load_faults_total to 2.
+        (check (.call rm .load-json! arr-p 0 1) => 0)
+        (check (hash-get (.call rm .snapshot) "load_faults_total") => 2)
+        ;; 4. Valid saved checkpoint loads cleanly without incrementing load_faults_total.
+        (check (.call rm .save-json! good-p) => #t)
+        (check (.call rm .load-json! good-p 0 1) => 0)
+        (check (hash-get (.call rm .snapshot) "load_faults_total") => 2)
+        (for-each (lambda (p) (when (file-exists? p) (delete-file p)))
+                  (list bad-p arr-p good-p))
+        (when (file-exists? dir) (delete-directory dir))))))

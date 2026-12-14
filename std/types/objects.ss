@@ -23,7 +23,7 @@
 
 (import :std/list/walist
         :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         "types.ss"
         "still-slab.ss")
@@ -180,6 +180,7 @@
   (make-atomic-box (make-%dtype-registry-snap (make-hash-table-eq) (make-hash-table-eq))))
 
 (def (register-dtype-proto! proto)
+  (force-object proto)
   (let* ((sym (.@ proto dtype-name))
          ;; Pre-materialize CLOS-MOP dispatch metadata before atomic publication
          ;; so concurrent cold-start callers never race on lazy `specializers`.
@@ -332,3 +333,11 @@
         make-range-slice: %rs-make
         range-slice-len: %rs-len
         range-slices-disjoint?: %rs-disjoint?)))
+
+(for-each force-object
+          (list DTypeProto.
+                FloatDTypeProto.
+                QuantDTypeProto.
+                IntegerDTypeProto.
+                DTypeRegistry.
+                TensorViewOps.))

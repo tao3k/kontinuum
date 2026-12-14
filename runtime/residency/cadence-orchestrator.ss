@@ -354,7 +354,7 @@
          (init-mr  (let ((v (hash-get init-sn "min_reserve_bytes")))
                      (if (integer? v) v 0)))
          (_reg-w   (when (and regime-mem reg-path)
-                     (with-catch void (lambda () (.call regime-mem .load-json! reg-path init-mr 1)))))
+                     (.call regime-mem .load-json! reg-path init-mr 1)))
          (dm       (start-self-evolution-daemon! ctrl apply-fn!))
          (last-b   (box #f))
          (prom-b   (box #f))

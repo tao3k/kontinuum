@@ -1364,6 +1364,42 @@ def main() -> int:
             if re.search(r"\(with-catch\s+void\s*\(lambda\s*\(\)\s*\(dp\.callback\b", rf.read()):
                 eager_cap_materialization_and_reply_fault_isolation_violations.append((rx_path, "silent-direct-reply-callback-catch"))
 
+    # Transitive pre-publication POO registry materialization & observable persisted
+    # regime-champion load-fault isolation (living runtime invariants only).
+    transitive_registry_mat_and_regime_load_fault_violations = []
+    for req_rel, req_tokens in (
+        ("std/types/objects.ss", ("(force-object proto)", "(for-each force-object")),
+        ("kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects.ss", ("(force-object proto)", "(force-object p)")),
+        ("profiles/inference/model-graph-contract.ss", ("(force-object ModelGraphBase.)",)),
+        ("profiles/inference/model-graph-families.ss", ("(force-object %model-proto)", "(for-each force-object")),
+        ("profiles/platforms/funcs.ss", ("%materialize-machine-profile!", "(force-object mach)")),
+        ("profiles/platforms/universal.ss", ("(for-each force-object",)),
+        ("profiles/platforms/apple-silicon-pro.ss", ("(force-object spec)",)),
+        ("profiles/platforms/cuda-tensor.ss", ("(force-object spec)",)),
+        ("profiles/platforms/objects.ss", ("(for-each force-object",)),
+        ("reasoning/evolution/regime-champion-memory.ss", ("load-faults-b", '"load_faults_total"')),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    transitive_registry_mat_and_regime_load_fault_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            transitive_registry_mat_and_regime_load_fault_violations.append((req_rel, "missing:file"))
+
+    rcm_path = "reasoning/evolution/regime-champion-memory.ss"
+    if os.path.exists(rcm_path):
+        with open(rcm_path, "r", encoding="utf-8", errors="replace") as rf:
+            if re.search(r"\.load-json!:\s*\(lambda[\s\S]{0,400}\(with-catch\s+\(lambda\s+\(_\)\s+#f\)", rf.read()):
+                transitive_registry_mat_and_regime_load_fault_violations.append((rcm_path, "silent-load-json-catch"))
+
+    orch_path = "runtime/residency/cadence-orchestrator.ss"
+    if os.path.exists(orch_path):
+        with open(orch_path, "r", encoding="utf-8", errors="replace") as rf:
+            if re.search(r"\(with-catch\s+void\s*\(lambda\s*\(\)\s*\(\.call\s+regime-mem\s+\.load-json!", rf.read()):
+                transitive_registry_mat_and_regime_load_fault_violations.append((orch_path, "silent-orchestrator-load-json-catch"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1444,6 +1480,7 @@ def main() -> int:
         f"DEVICE_AGNOSTIC_DECODE_ACTUATOR_JACOBI_TELEMETRY_SHACKLES={len(device_agnostic_decode_actuator_jacobi_telemetry_shackles)} "
         f"DISJOINT_CASCADE_SLAB_ZERO_ALLOC_PROPOSAL_TRUTHFUL_CONTAINMENT_SHACKLES={len(disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles)} "
         f"EAGER_CAPABILITY_MATERIALIZATION_AND_DIRECT_REPLY_FAULT_ISOLATION_VIOLATIONS={len(eager_cap_materialization_and_reply_fault_isolation_violations)} "
+        f"TRANSITIVE_REGISTRY_MATERIALIZATION_AND_REGIME_LOAD_FAULT_VIOLATIONS={len(transitive_registry_mat_and_regime_load_fault_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1791,6 +1828,10 @@ def main() -> int:
     if eager_cap_materialization_and_reply_fault_isolation_violations:
         hard_failures.append(
             f"EAGER_CAPABILITY_MATERIALIZATION_AND_DIRECT_REPLY_FAULT_ISOLATION_VIOLATIONS={eager_cap_materialization_and_reply_fault_isolation_violations[:10]}"
+        )
+    if transitive_registry_mat_and_regime_load_fault_violations:
+        hard_failures.append(
+            f"TRANSITIVE_REGISTRY_MATERIALIZATION_AND_REGIME_LOAD_FAULT_VIOLATIONS={transitive_registry_mat_and_regime_load_fault_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(
