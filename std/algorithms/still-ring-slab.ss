@@ -116,9 +116,13 @@
 ;; 2. Singleton Immortal `still` `u8vector` Ring Buffer (Zero Movable Heap Alloc)
 ;; ============================================================================
 
+(def +ring-max-pow2+ (##fxarithmetic-shift-left 1 58))
+
 (def (%ring-next-pow-two (n : :fixnum)) => :fixnum
   (let lp ((p 2 :- :fixnum)) => :fixnum
-    (if (##fx>= p n) p (lp (##fxarithmetic-shift-left p 1)))))
+    (if (or (##fx>= p n) (##fx>= p +ring-max-pow2+))
+      p
+      (lp (##fxarithmetic-shift-left p 1)))))
 
 (def (%ring-align-cacheline (bytes : :fixnum)) => :fixnum
   (let ((rem (##fxand bytes (##fx- +ring-cacheline-bytes+ 1))))

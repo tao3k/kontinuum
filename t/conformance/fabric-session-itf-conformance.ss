@@ -128,7 +128,51 @@
     (unless (fx= (epoch-ledger-persist! sym-path 10) -1)
       (error "Symlink epoch probe: persist must reject dangling symlink"))
     (unless (fx= (epoch-ledger-persist! reg-path 5.0) -1)
-      (error "Epoch probe: persist must reject inexact float epoch"))))
+      (error "Epoch probe: persist must reject inexact float epoch")))
+  ;; Probe 3: Live stripe-locked still-arena atomic-u64, shard filename sanitizer,
+  ;; speculative memo graft/retract validity, and open epoch-ring u64 enqueue guards.
+  (let ((aout (make-u64vector 2 0)))
+    (unless (fx= (still-arena-open "" 16384 2 aout) 1)
+      (error "Arena probe: mode-2 open failed"))
+    (let ((addr (u64vector-ref aout 0))
+          (sz   (u64vector-ref aout 1)))
+      (unwind-protect
+        (begin
+          (still-arena-atomic-u64 addr 0 1 0 42)
+          (unless (= (still-arena-atomic-u64 addr 0 0 0 0) 42)
+            (error "Arena probe: atomic-u64 stripe store/load mismatch")))
+        (still-arena-close addr sz "" 0))))
+  (unless (and (fx= (container-check-st-shard-name "model-00001-of-00002.safetensors") 1)
+               (fx= (container-check-st-shard-name ".hidden.safetensors") 0)
+               (fx= (container-check-st-shard-name "../escape.safetensors") 0)
+               (fx= (container-check-st-shard-name "dir/escape.safetensors") 0)
+               (fx= (container-check-st-shard-name "bad..shard.safetensors") 0)
+               (fx= (container-check-st-shard-name (make-string 250 #\a)) 0))
+    (error "Container probe: shard filename safety validator failed"))
+  (let ((idx2  (smt-create-native 8 16))
+        (toks  (u32vector 11 12 13 14 15 16))
+        (tail4 (u32vector 11 12 13 14))
+        (out   (make-u32vector 4 0)))
+    (unwind-protect
+      (begin
+        (unless (fx= (smt-record-native! idx2 1 0 0 5 toks 6) 1)
+          (error "Memo probe: valid record rejected"))
+        (unless (fx= (smt-record-native! idx2 (+ #xFFFFFFFFFFFFFFFF 1) 0 0 5 toks 6) 0)
+          (error "Memo probe: u64 overflow model-digest accepted"))
+        (unless (fx= (smt-graft-native! idx2 1 0 tail4 2 out) 2)
+          (error "Memo probe: valid graft missed"))
+        (smt-retract-native! idx2 0 4)
+        (unless (fx= (smt-graft-native! idx2 1 0 tail4 2 out) 0)
+          (error "Memo probe: retracted kt trace still grafted")))
+      (smt-destroy-native! idx2)))
+  (let ((r2 (epoch-ring-create 16)))
+    (unwind-protect
+      (begin
+        (unless (fx= (epoch-ring-enqueue! r2 1 2 3) 1)
+          (error "Ring probe: open enqueue failed"))
+        (unless (fx= (epoch-ring-enqueue! r2 (+ #xFFFFFFFFFFFFFFFF 1) 2 3) 0)
+          (error "Ring probe: u64 overflow opcode accepted")))
+      (epoch-ring-destroy! r2))))
 
 (def (replay-itf-trace! path)
   (let* ((doc    (call-with-input-file path read-json))

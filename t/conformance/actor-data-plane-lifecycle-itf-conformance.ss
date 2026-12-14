@@ -12,8 +12,11 @@
 ;;; `ConcurrentTable` zombie blackholing under put-vs-purge races.
 
 (import :std/os/pid
+        :std/control
+        :std/sync/atomic
         :std/sync/completion
         (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :tao3k/kontinuum/std/telemetry/collector telemetry-sink-read-slot)
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor)
@@ -119,8 +122,58 @@
         (when (fx< (stat-ref st1 'live-bytes) 0)
           (fail! "neg-plen-live-bytes-underflow" 'live-bytes (stat-ref st1 'live-bytes))))
       (pd-slab-stage-purge-stage! stage-id))
+    ;; Late peer-did backfill + peer purge guard: empty peer-did must update on subsequent non-empty put.
+    (let ((did-stream 91))
+      (pd-slab-stage-put-item! stage-id "" did-stream 0 'did-0 16 shm?: #t)
+      (pd-slab-stage-put-item! stage-id "peer-late-did" did-stream 1 'did-1 16 shm?: #t)
+      (let ((purged-did (pd-slab-stage-purge-peer! "peer-late-did")))
+        (unless (fx= purged-did 2)
+          (fail! "late-peer-did-purge-mismatch" 'purged purged-did))))
+    ;; Waiter threshold guard: take!(expected=2) MUST NOT wake prematurely when only 1 item has arrived.
+    (let* ((w-stream 92)
+           (done-b   (make-atomic-fxbox 0))
+           (got-cnt  (make-atomic-fxbox 0))
+           (w-th     (make-thread
+                       (lambda ()
+                         (let-values (((_sl cnt _bts) (pd-slab-stage-take! stage-id w-stream 2 timeout-s: 1.0)))
+                           (atomic-fxbox-set! got-cnt cnt (memory-order release))
+                           (atomic-fxbox-set! done-b 1 (memory-order release))))
+                       'pd-slab-waiter-probe)))
+      (thread-start! w-th)
+      (let lp ((k 0)) (when (fx< k 15) (thread-yield!) (lp (fx+ k 1))))
+      (pd-slab-stage-put-item! stage-id "peer-wait" w-stream 0 'w0 16 shm?: #t)
+      (let lp ((k 0)) (when (fx< k 20) (thread-yield!) (lp (fx+ k 1))))
+      (let ((premature? (not (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 0))))
+        (pd-slab-stage-put-item! stage-id "peer-wait" w-stream 1 'w1 16 shm?: #t)
+        (thread-join! w-th)
+        (when premature?
+          (fail! "pd-slab-waiter-woke-prematurely"))
+        (unless (fx= (atomic-fxbox-ref got-cnt (memory-order acquire)) 2)
+          (fail! "pd-slab-waiter-cnt-mismatch" 'cnt (atomic-fxbox-ref got-cnt (memory-order acquire))))))
+    (pd-slab-stage-purge-stage! stage-id)
     (pd-slab-stage-bind-release-hook! stage-id #f)
     (displayln "[REFUTE-PROBE] kind=concurrency id=pd-slab-stage:no-closed-ct-zombie-after-purge")))
+
+;; Live shard telemetry-effect & real shard-epoch restart verification probe.
+(def (probe-supervisor-telemetry-and-shard-epoch!)
+  (let ((sup (make-test-supervisor)))
+    (unwind-protect
+      (let* ((sv  (adaptive-actor-supervisor-shards-vec sup))
+             (sh0 (vector-ref sv 0))
+             (ep0 (adaptive-actor-shard-epoch sh0)))
+        (let-values (((_c0 sum0 _mx0 _l0) (telemetry-sink-read-slot default-adaptive-actor-telemetry-sink 0)))
+          (let ((r (adaptive-actor-dispatch-call! sup
+                     (lambda () (perform fx-actor-telemetry 0 7) 'ok))))
+            (unless (eq? r 'ok)
+              (fail! "sup-telemetry-call-failed" 'res r)))
+          (let-values (((_c1 sum1 _mx1 _l1) (telemetry-sink-read-slot default-adaptive-actor-telemetry-sink 0)))
+            (unless (fx>= (fx- sum1 sum0) 7)
+              (fail! "sup-telemetry-effect-not-recorded" 'before sum0 'after sum1))))
+        (let ((fres (adaptive-actor-trigger-shard-fault! sup 0 'epoch-probe))
+              (ep1  (adaptive-actor-shard-epoch sh0)))
+          (unless (and (eq? fres 'restarted) (fx> ep1 ep0))
+            (fail! "sup-shard-epoch-not-restarted" 'res fres 'ep0 ep0 'ep1 ep1))))
+      (stop-adaptive-actor-supervisor! sup))))
 
 (def (replay-trace! path)
   (let* ((doc      (call-with-input-file path read-json))
@@ -268,6 +321,7 @@
           (pd-slab-stage-bind-release-hook! stage-id #f)
           (stop-adaptive-actor-supervisor! sup)))
       (probe-pd-slab-stage-no-ct-zombie! (string-append stage-id "-zombie"))
+      (probe-supervisor-telemetry-and-shard-epoch!)
       (displayln "ACTOR_DATA_PLANE_LIFECYCLE_ITF_CONFORMANCE_OK steps=" (length slist)))))
 
 (def (main . args)

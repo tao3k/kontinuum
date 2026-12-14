@@ -221,7 +221,22 @@
                 (emmu-slab-read-bytes! arena lbid rd 0 +bpb+)
                 (unless (equal? rd pl)
                   (error "CONFORMANCE_DISK_SELF_HEAL_PAYLOAD_MISMATCH")))
-              (emmu-slab-release! arena lbid))))
+              (emmu-slab-release! arena lbid)))
+          ;; Close and reopen from disk: must recover lowercase hex shard (`0-9`/`a-f`) and ignore non-hex decoy!
+          (let* ((k-af  (make-u8vector 32 #xAB))
+                 (khex2 (hex-encode k-af))
+                 (bad-p (string-append dir "/ab/not-valid-hex.kslab")))
+            (unless (fx= (emmu-disk-store-put-block-keyed! st seq 0 k-af 0) 1)
+              (error "CONFORMANCE_DISK_REOPEN_PUT_AF_FAILED"))
+            (call-with-output-file [path: bad-p create: 'maybe truncate: #t]
+              (lambda (p) (write-subu8vector (make-u8vector +entry-bytes+ 7) 0 +entry-bytes+ p)))
+            (emmu-disk-store-destroy! st)
+            (let ((st2 (emmu-disk-store-create dir +max-bytes+ +bpb+ 1 0 +tpb+)))
+              (unwind-protect
+                (unless (fx= (emmu-disk-store-entry-count st2) 2)
+                  (error "CONFORMANCE_DISK_REOPEN_HEX_RECOVERY_MISMATCH"
+                         (emmu-disk-store-entry-count st2)))
+                (emmu-disk-store-destroy! st2)))))
         (begin
           (emmu-disk-store-destroy! st)
           (emmu-seq-release-all! seq)

@@ -109,17 +109,19 @@
 
 (def (create-pareto-kdt-table (backend : :string) (init-segments : :vector)
                               (require-audit? : :boolean := #t)) => pareto-kdt-table
-  (let* ((n (vector-length init-segments))
-         (v (make-vector n)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (vector-set! v i (vector-ref init-segments i))
-        (lp (fx+ i 1))))
-    (make-pareto-kdt-table
-      backend v
-      (make-completion-fifo-gate 'kont-pareto-kdt-table)
-      (make-atomic-fxbox (kdt-pack-gen-word (if require-audit? 1 0) n 1))
-      #f)))
+  (let ((n (vector-length init-segments)))
+    (when (fx> n 127)
+      (error "create-pareto-kdt-table: segment count exceeds 7-bit packed word limit (127)" n))
+    (let ((v (make-vector n)))
+      (let lp ((i 0))
+        (when (fx< i n)
+          (vector-set! v i (vector-ref init-segments i))
+          (lp (fx+ i 1))))
+      (make-pareto-kdt-table
+        backend v
+        (make-completion-fifo-gate 'kont-pareto-kdt-table)
+        (make-atomic-fxbox (kdt-pack-gen-word (if require-audit? 1 0) n 1))
+        #f))))
 
 (def (pareto-kdt-table-gen-word (tbl : pareto-kdt-table)) => :fixnum
   (atomic-fxbox-ref (pareto-kdt-table-gen-word-box tbl) (memory-order acquire)))

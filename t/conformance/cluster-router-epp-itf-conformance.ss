@@ -189,6 +189,20 @@
       (assert-eq! 'churn-live-zero (cluster-router-owner-count r) 0)
       (unless (fx<= qlen 4)
         (fail! "owner-fifo-tombstone-leak" qlen))))
+  ;; 4. Verify lazy O(1) tombstone buffering (<= 2*cap) AND compaction once > 2*cap
+  (let ((r (make-cluster-router-epp backends: '("http://127.0.0.1:19591") owner-capacity: 2)))
+    (cluster-router-record-owner! r "t" "k1" 0)
+    (cluster-router-record-owner! r "t" "k2" 0)
+    (cluster-router-forget-owner! r "t" "k1")
+    (cluster-router-record-owner! r "t" "k1" 0)
+    ;; 2 live + 1 tombstone = 3 <= 2*cap(4): must NOT prematurely compact on every write
+    (assert-eq! 'fifo-lazy-len (unbox (.@ r owner-fifo-len-box)) 3)
+    (cluster-router-forget-owner! r "t" "k1")
+    (cluster-router-record-owner! r "t" "k1" 0)
+    (cluster-router-forget-owner! r "t" "k1")
+    (cluster-router-record-owner! r "t" "k1" 0)
+    ;; 5 > 2*cap(4): must compact tombstones back down to 2 live entries
+    (assert-eq! 'fifo-compacted-len (unbox (.@ r owner-fifo-len-box)) 2))
   (displayln "[REFUTE-PROBE] kind=boundary id=cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction"))
 
 ;; Live Red-Team Concurrency Probe:

@@ -35,7 +35,7 @@
            (bb   (string->utf8 b))
            (la   (u8vector-length ba))
            (lb   (u8vector-length bb))
-           (lmax (if (fx> la lb) la lb)))
+           (lmax (fxmax la lb)))
       (let lp ((i 0) (diff (fxxor la lb)))
         (if (fx>= i lmax)
           (fx= diff 0)

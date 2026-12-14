@@ -30,6 +30,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/interval-pruner
+        :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
@@ -293,4 +294,24 @@
         (check (ascent-provenance-risk-milli p-live) => 15)
         (check (ascent-provenance-risk-milli p-ovf) => +ascent-risk-top32+)
         (check (ascent-conformal-report-admitted? rep) => #f)
-        (check (ascent-conformal-report-total-risk-milli rep) => +ascent-risk-top32+)))))
+        (check (ascent-conformal-report-total-risk-milli rep) => +ascent-risk-top32+)))
+
+    (test-case "still-ring-slab: bounded power-of-two capacity & enqueue/dequeue roundtrip"
+      (let* ((ring (still-byte-ring-create 3 32))
+             (msg  (string->bytes "kontinuum-slab"))
+             (out  (make-u8vector 32 0)))
+        (check (still-byte-ring-slot-count ring) => 4)
+        (check (still-byte-ring-try-enqueue-slice! ring msg -1 4 7) => #f)
+        (check (still-byte-ring-try-enqueue-slice! ring msg 2 4 7) => #t)
+        (let-values (((ok0? n0 f0) (still-byte-ring-try-dequeue-slice! ring out 0)))
+          (check ok0? => #t)
+          (check n0 => 4)
+          (check f0 => 7)
+          (check (subu8vector out 0 n0) => (subu8vector msg 2 6)))
+        (check (still-byte-ring-try-enqueue-slice! ring msg 0 (u8vector-length msg) 7) => #t)
+        (check (still-byte-ring-depth ring) => 1)
+        (let-values (((ok? n flags) (still-byte-ring-try-dequeue-slice! ring out 0)))
+          (check ok? => #t)
+          (check n => (u8vector-length msg))
+          (check flags => 7)
+          (check (subu8vector out 0 n) => msg))))))

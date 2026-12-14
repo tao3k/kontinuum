@@ -259,6 +259,19 @@
         (lp (fx+ idx 1) (car rest) (cdr rest))))
     (unless (bs-table-destroyed? tbl)
       (bs-table-destroy! tbl))
+    ;; Deterministic live u64 positive + overflow firewall probe (independent of trace seed).
+    (let ((ptbl (bs-table-create 2)))
+      (unwind-protect
+        (begin
+          (let-values (((st-ok _w1) (bs-slot-park! ptbl 0 1 1 0 0 0 +dummy-root32+)))
+            (unless (fx= st-ok +bs-st-ok+)
+              (displayln "CONFORMANCE_LIVE_PARK_FAILED st=" st-ok)
+              (exit 1)))
+          (let-values (((st-ov _w2) (bs-slot-park! ptbl 1 (+ #xFFFFFFFFFFFFFFFF 1) 1 0 0 0 +dummy-root32+)))
+            (unless (fx= st-ov +bs-st-not-found+)
+              (displayln "CONFORMANCE_U64_OVERFLOW_ACCEPTED st=" st-ov)
+              (exit 1))))
+        (bs-table-destroy! ptbl)))
     (displayln "BRANCH_STEAL_ITF_CONFORMANCE_OK steps=" (length states))))
 
 (def (main . args)

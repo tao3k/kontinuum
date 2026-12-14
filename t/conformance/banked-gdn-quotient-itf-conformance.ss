@@ -126,6 +126,21 @@
         (assert-no-duplicate-siblings! step-idx t-b p-b 3 'canon-before-non-canon)
         (displayln "[REFUTE-PROBE] kind=permutation id=canonical-quotient:sibling-order-invariance")))))
 
+(def (probe-bpe-structural-quotient!)
+  (let* ((pieces #(" " "  " "\n" "hello"))
+         (bqs    (make-bpe-quotient-session 4 (lambda (t) (vector-ref pieces t)))))
+    (unless (and (quotient-verify-table-idempotent? bqs)
+                 (fx= (quotient-normalize-token bqs 0) 0)
+                 (fx= (quotient-normalize-token bqs 1) 0)
+                 (fx= (quotient-normalize-token bqs 2) 2)
+                 (fx= (quotient-normalize-token bqs 3) 3))
+      (displayln "CONFORMANCE_BPE_STRUCTURAL_QUOTIENT_MISMATCH"
+                 " n0=" (quotient-normalize-token bqs 0)
+                 " n1=" (quotient-normalize-token bqs 1)
+                 " n2=" (quotient-normalize-token bqs 2)
+                 " n3=" (quotient-normalize-token bqs 3))
+      (exit 1))))
+
 (def (replay-trace! path)
   (let* ((doc    (call-with-input-file path read-json))
          (states (jref doc "states" '()))
@@ -213,6 +228,7 @@
           (assert-pool-match! idx cur pool live-gpu-bytes live-gpu-count)
           (verify-quotient-step! idx cur qs)
           (lp (fx+ idx 1) cur (cdr rest)))))
+    (probe-bpe-structural-quotient!)
     (displayln "BANKED_GDN_QUOTIENT_ITF_CONFORMANCE_OK steps=" (length states))))
 
 (def (main . args)

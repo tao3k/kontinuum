@@ -61,10 +61,10 @@ def bankedGdnPoolAndSafeQuotientSubject : CodeSubject :=
       "runtime/decode/canonical-quotient-verifier.ss" @@ "ea331a081220589e10445830e5d289b0"
     ]
     spec:    ("dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt" @@ "e1ddc74716798dbba1ec4d40170fc038")
-    oracle:  ("t/conformance/banked-gdn-quotient-itf-conformance.ss" @@ "dcc7cd79d63ffda29bb8f1f2415830cb")
+    oracle:  ("t/conformance/banked-gdn-quotient-itf-conformance.ss" @@ "64c738ff3a08a7df34d9f6810222de1b")
 
 def bankedGdnPoolAndSafeQuotientDigest : String :=
-  "5f88ea86b6b524d217c78417dcbc0022"
+  "feba9d8fd856cfd0569b78d44d8c6c6a"
 
 def bankedGdnPoolAndSafeQuotientProbes : List AdversarialProbe :=
   [ conformanceProbe "banked-gdn-pool-and-safe-quotient:itf-conformance",
@@ -104,10 +104,10 @@ def emmuKvBranchStealTableSubject : CodeSubject :=
   code_subject "emmu-kv-branch-steal-table"
     sources: ["runtime/emmu-kv/branch-steal-table.ss" @@ "d6ee25e613c6b412ed1a164ec3823eff"]
     spec:    ("dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt" @@ "ba6cadd1a1d1fea193e97b1285ff2e59")
-    oracle:  ("t/conformance/branch-steal-itf-conformance.ss" @@ "c0ff2ba2c1ef33d6b25d0bb59e736574")
+    oracle:  ("t/conformance/branch-steal-itf-conformance.ss" @@ "48fd40ab63abb4cfaa914a551a9c52a5")
 
 def emmuKvBranchStealTableDigest : String :=
-  "76aa159a1806fff652bb061a5552e28e"
+  "7a651b3267040b7141cf24c0827d7c79"
 
 def emmuKvBranchStealTableProbes : List AdversarialProbe :=
   [ conformanceProbe "emmu-kv-branch-steal-table:itf-conformance",
@@ -144,15 +144,15 @@ theorem emmuKvBranchStealTable_subject_bound :
 def emmuKvTierDramBankSubject : CodeSubject :=
   code_subject "emmu-kv-tier-dram-bank"
     sources: [
-      "runtime/emmu-kv/tier-dram-bank.ss" @@ "d20ed290f7f0f2e01107a8ce866e925a",
-      "std/lease/emmu-slab-arena.ss" @@ "bc5ad87cc5a924bcfed99fe0b2fff1b6",
-      "std/lease/emmu-slab-storage.ss" @@ "45a933f37fda92fdb8c7919bf1b56f20"
+      "runtime/emmu-kv/tier-dram-bank.ss" @@ "38ad59a5ec5f170d4b15ec1597055a83",
+      "std/lease/emmu-slab-arena.ss" @@ "630545a5b21a462064a04e23e4c78425",
+      "std/lease/emmu-slab-storage.ss" @@ "489e1c2894753786b8e173590bd4579e"
     ]
     spec:    ("dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt" @@ "56bc516ad4d3885cacfb9bd065a5110b")
     oracle:  ("t/conformance/tier-dram-bank-itf-conformance.ss" @@ "7371d860fdabe5311ef5a4e4e04dca46")
 
 def emmuKvTierDramBankDigest : String :=
-  "dd930981888fa80b6e118d14333d1c24"
+  "ff66b9fdde81a682e7d90ec5efc253f7"
 
 def emmuKvTierDramBankProbes : List AdversarialProbe :=
   [ conformanceProbe "emmu-kv-tier-dram-bank:itf-conformance",
@@ -192,14 +192,14 @@ def emmuKvTierDiskStoreSubject : CodeSubject :=
   code_subject "emmu-kv-tier-disk-store"
     sources: [
       "runtime/emmu-kv/tier-disk-store.ss" @@ "0fd157889875644a061ce351bf389bba",
-      "std/lease/emmu-slab-arena.ss" @@ "bc5ad87cc5a924bcfed99fe0b2fff1b6",
-      "std/lease/emmu-slab-storage.ss" @@ "45a933f37fda92fdb8c7919bf1b56f20"
+      "std/lease/emmu-slab-arena.ss" @@ "630545a5b21a462064a04e23e4c78425",
+      "std/lease/emmu-slab-storage.ss" @@ "489e1c2894753786b8e173590bd4579e"
     ]
     spec:    ("dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt" @@ "4452f96e1f457ef03413be429ec6324d")
-    oracle:  ("t/conformance/tier-disk-store-itf-conformance.ss" @@ "294b27f4d38671e931a48739a557f83b")
+    oracle:  ("t/conformance/tier-disk-store-itf-conformance.ss" @@ "2e98877cad01ed3640e7785e78f73990")
 
 def emmuKvTierDiskStoreDigest : String :=
-  "92c9d01cbc13d2bfc2b74528cdbeb5b7"
+  "8ad56c58e317c1c6e014d260b886fa86"
 
 def emmuKvTierDiskStoreProbes : List AdversarialProbe :=
   [ conformanceProbe "emmu-kv-tier-disk-store:itf-conformance",
@@ -241,14 +241,14 @@ def emmuKvFabricSessionSubject : CodeSubject :=
       "std/lease/profile-bundle.ss" @@ "c6071c0e9b35206536a38f1eb92629bc",
       "runtime/emmu-kv/still-arena-ops.ss" @@ "68e0e8a4ce4d12537b86747c223ab5f3",
       "runtime/emmu-kv/container-lineage-ops.ss" @@ "cf98cee92f0b09bdbcefaff89981d70c",
-      "runtime/emmu-kv/spec-memo-index.ss" @@ "6ee946afa0674abe6e611e53127c957b",
-      "runtime/emmu-kv/epoch-continuation-ring.ss" @@ "6993067420c49dbfb1b9cb431c2127b4"
+      "runtime/emmu-kv/spec-memo-index.ss" @@ "7d6ce65f1038736c35618abe512f0141",
+      "runtime/emmu-kv/epoch-continuation-ring.ss" @@ "e088dc134b23b1706266b083ce655948"
     ]
     spec:    ("dev/proofs/quint/emmu_kv_fabric_session_spec.qnt" @@ "0aa7235f162710bcc8bd7e7d4246dba4")
-    oracle:  ("t/conformance/fabric-session-itf-conformance.ss" @@ "5f3bb564c0c3e8e2c21ff02c6b003172")
+    oracle:  ("t/conformance/fabric-session-itf-conformance.ss" @@ "3f8fbe5e0e49424c5c18f87336577150")
 
 def emmuKvFabricSessionDigest : String :=
-  "b2eeeafc39d0d7d457a269114671ce43"
+  "f0ee420fb3ed439bb469c8364e220bda"
 
 def emmuKvFabricSessionProbes : List AdversarialProbe :=
   [ conformanceProbe "emmu-kv-fabric-session:itf-conformance",
@@ -291,10 +291,10 @@ def actorDataPlaneLifecycleSubject : CodeSubject :=
       "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss" @@ "d7223f94b9affed26403cfc366744b4e"
     ]
     spec:    ("dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt" @@ "181e3fd2491edf48021e4b5c1a575250")
-    oracle:  ("t/conformance/actor-data-plane-lifecycle-itf-conformance.ss" @@ "bc7183e6a1fc75f03daed82e77173743")
+    oracle:  ("t/conformance/actor-data-plane-lifecycle-itf-conformance.ss" @@ "f52d1196c0f549c73e96fddaab2148f6")
 
 def actorDataPlaneLifecycleDigest : String :=
-  "30d056085a2129f6e68edae0d24c9b22"
+  "9e0e2ce2961e80501f0df3063e37e9e8"
 
 def actorDataPlaneLifecycleProbes : List AdversarialProbe :=
   [ conformanceProbe "actor-data-plane-lifecycle:itf-conformance",
@@ -334,13 +334,13 @@ def clusterRouterEppLifecycleSubject : CodeSubject :=
   code_subject "cluster-router-epp-lifecycle"
     sources: [
       "server/idwr-mesh/cluster-router-epp-state.ss" @@ "6603e10b8b160abc141a9c7f9a49e9ec",
-      "server/idwr-mesh/cluster-router-epp-scoring.ss" @@ "2adc5125936835cd6b427a99fa5b3ffe"
+      "server/idwr-mesh/cluster-router-epp-scoring.ss" @@ "af0c7a6c666a3ad270729de43c36ff80"
     ]
     spec:    ("dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt" @@ "f217d0c96ef6e2148f1d95efac6fa947")
-    oracle:  ("t/conformance/cluster-router-epp-itf-conformance.ss" @@ "9aa59de4f6fd393c1dae0b1051a0f92b")
+    oracle:  ("t/conformance/cluster-router-epp-itf-conformance.ss" @@ "5db1651d20cbcb24cd8c832bc6f53174")
 
 def clusterRouterEppLifecycleDigest : String :=
-  "86fd9f7760fc63999c873b296af18924"
+  "d5ee3b179a3e0776a1da623bb94978bb"
 
 def clusterRouterEppLifecycleProbes : List AdversarialProbe :=
   [ conformanceProbe "cluster-router-epp-lifecycle:itf-conformance",
