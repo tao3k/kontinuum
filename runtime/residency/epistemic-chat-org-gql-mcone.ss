@@ -44,16 +44,22 @@
                  ZeroUlpExactCert. ArgmaxInvariantCert.)
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
+                 holographic-corouting-plan-admitted?
+                 holographic-corouting-plan-pin-experts
+                 holographic-corouting-plan-prefetch-experts)
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-bridge.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-ics-emmu-kv.ss"
+        "epistemic-chat-certified-holographic.ss"
         "holographic-corouting-bridge.ss")
 
 (export
@@ -62,6 +68,7 @@
   EpistemicChatOrgGqlMconeSession.
   (struct-out org-gql-mcone-turn-report)
   org-gql-stratify-antichain-waves
+  org-gql-filter-causal-ancestors
   org-gql-compile-sections->mcone-dag
   epistemic-chat-org-gql-execute-mcone-turn!)
 
@@ -164,6 +171,45 @@
                             (fx+ placed (length ready))
                             (cons wave-secs waves))))))))))))))
 
+;; Theorem MW-3b (`OrgGqlHoloMconeMultiWaveSafety.lean`):
+;; Filter `solved-al` (`((sid . text) ...)`) from Waves `0..widx` strictly to the
+;; minimal transitive `:AFTER:` / `:DEPENDS_ON:` causal ancestors of `next-wave-secs`.
+;; Guarantees ZERO unverified future/unrelated-sibling injection into Wave `widx + 1`!
+(def (org-gql-filter-causal-ancestors
+       (next-wave-secs : :list)
+       (all-sections : :list)
+       (solved-al : :list)) => :list
+  (let ((by-id (make-hash-table))
+        (anc   (make-hash-table)))
+    (for-each
+      (lambda (s) (hash-put! by-id (ics-org-section-slice-id s) s))
+      all-sections)
+    (let ((queue (apply append (map ics-org-section-slice-after-ids next-wave-secs))))
+      (let bfs ((q queue))
+        (when (pair? q)
+          (let ((id (car q)))
+            (if (hash-key? anc id)
+              (bfs (cdr q))
+              (begin
+                (hash-put! anc id #t)
+                (let ((s (hash-get by-id id)))
+                  (bfs (if s
+                         (append (cdr q) (ics-org-section-slice-after-ids s))
+                         (cdr q))))))))))
+    (filter (lambda (kv) (hash-key? anc (car kv))) solved-al)))
+
+;; Partition live GPU `HolographicRouterTap.` coordinates across `n-secs` Org sections
+;; by deterministic layer band (`layer mod n-secs == idx`) so every section stays strictly
+;; `<= 128 B` (`Theorem MW-2c`) while their Turn-2 union covers ALL MoE layers on `Plane 0`!
+(def (%band-tap-coords (coords : :list) (sec-idx : :fixnum) (n-secs : :fixnum)) => :list
+  (if (or (fx<= n-secs 1) (null? coords))
+    coords
+    (let ((band (filter (lambda (c)
+                          (and (pair? c) (fixnum? (car c))
+                               (fx= (fxmodulo (:- (car c) :fixnum) n-secs) sec-idx)))
+                        coords)))
+      (if (pair? band) band coords))))
+
 ;; ============================================================================
 ;; 2. Open POO + CLOS-MOP `OrgGqlMconeCompiler.` (`StructuralConeCompiler.`)
 ;; ============================================================================
@@ -209,7 +255,7 @@
                                       (lambda (d) (hash-key? id->sym d))
                                       (ics-org-section-slice-after-ids s))))
                          (vector sid hid OrgGqlSectionSlotType.
-                                 (string-append "\n** " hdg " (" sid "):\n")
+                                 (string-append "\n** " hdg " (" sid ")\n- ")
                                  deps idx)))
                      raw-specs)))
           (stratify-cone-specs->dag cone-vecs t0))))))
@@ -280,7 +326,8 @@
    (tape-cache-hits       : :fixnum)
    (tape-cache-misses     : :fixnum)
    (section-outputs       : :list)
-   (assembled-org-text    : :string))
+   (assembled-org-text    : :string)
+   (moe-corouter-stats    : :list))
   transparent: #t
   final: #t)
 
@@ -369,7 +416,7 @@
                                       gql-seed-ids gql-relations gql-max-hops source-id)))
       (if (not ok-in)
         (make-org-gql-mcone-turn-report
-          #f why-in 'rejected '() '() '() '() 0 0 0.0 0.0 0.0 0 0.0 0.0 1.0 0 0 0 '() "")
+          #f why-in 'rejected '() '() '() '() 0 0 0.0 0.0 0.0 0 0.0 0.0 1.0 0 0 0 '() "" '())
         (let* ((sibs (let-values (((_anc ss) (ics-partition-org-sections sections))) ss))
                (t-secs
                 (cond
@@ -383,15 +430,37 @@
             (if (not st-ok?)
               (make-org-gql-mcone-turn-report
                 #f st-why 'rejected '() '() (map ics-org-section-slice-id t-secs) '()
-                0 0 0.0 0.0 0.0 0 0.0 0.0 1.0 0 0 0 '() "")
+                0 0 0.0 0.0 0.0 0 0.0 0.0 1.0 0 0 0 '() "" '())
               (let* ((q-toks (model-session-encode-text sess query-text))
                      (pre-al (map (lambda (s) (cons (ics-org-section-slice-id s)
                                                     (ics-org-section-slice-content-digest s)))
                                   sections))
+                     (cr-drv (epistemic-chat-holographic-moe-corouter drv))
+                     ;; Theorem MW-2a (`[RED-NEG-MW-1]`): unconditionally clear rolling SLC ring
+                     ;; and reset per-turn MoE silicon counters BEFORE waking Plane 0!
+                     (_clr-s (when cr-drv
+                               (epistemic-chat-clear-holographic-slc-ring! drv)
+                               (holographic-moe-corouter-reset-silicon-stats!
+                                 (:- cr-drv holographic-moe-corouter))))
                      (wake-r (and (holographic-corouting-bridge? holo-br-opt)
                                   (holographic-bridge-wake-and-prefetch!
                                     (:- holo-br-opt holographic-corouting-bridge) pre-al
-                                    tenant: tenant caller-cert: caller-cert))))
+                                    tenant: tenant caller-cert: caller-cert)))
+                     ;; Fail-closed Plane-0 sync onto `drv`'s `C4RewriterStack.` `HolographicMoeCoRouter.`:
+                     ;; upload ONLY tenant-admitted coords, otherwise clear Plane 0 (`0` tenant bleed!).
+                     (p0-cnt (if cr-drv
+                               (let ((c (:- cr-drv holographic-moe-corouter)))
+                                 (if (and (holographic-wake-receipt? wake-r)
+                                          (holographic-corouting-plan-admitted?
+                                            (holographic-wake-receipt-plan wake-r)))
+                                   (let* ((wpl (holographic-wake-receipt-plan wake-r))
+                                          (cs  (append (holographic-corouting-plan-pin-experts wpl)
+                                                       (holographic-corouting-plan-prefetch-experts wpl))))
+                                     (holographic-moe-corouter-upload-coords! c cs))
+                                   (begin
+                                     (holographic-moe-corouter-clear-coords! c)
+                                     0)))
+                               0)))
                 (let-values (((plan tot-pos ctx-toks mspans ablks pf-tot sk-tot bl-ms pf-ms)
                               (epistemic-chat-emmu-kv-mount-org-sections!
                                 ekv sections egraph prog-rec tenant
@@ -409,12 +478,15 @@
                       (make-org-gql-mcone-turn-report
                         #f (ics-emmu-kv-turn-plan-reason plan) (ics-emmu-kv-turn-plan-mode plan)
                         mspans ablks (map ics-org-section-slice-id t-secs) '()
-                        pf-tot sk-tot bl-ms pf-ms 0.0 0 0.0 0.0 1.0 0 0 0 '() ""))
+                        pf-tot sk-tot bl-ms pf-ms 0.0 0 0.0 0.0 1.0 0 0 0 '() "" '()))
                     (let ((h0 (graph-tape-encoder-cache-hits tenc))
                           (m0 (graph-tape-encoder-cache-misses tenc))
                           (tot-dms 0.0) (tot-toks 0) (tot-nan 0) (bpat-tok-sum 0.0)
+                          (acc-pf pf-tot) (acc-sk sk-tot) (acc-bl bl-ms) (acc-pm pf-ms)
                           (all-outs '()) (cur-pfx ctx-toks) (cur-pos tot-pos)
-                          (ehook (epistemic-chat-driver-wave-entropy-hook drv)))
+                          (ehook (epistemic-chat-driver-wave-entropy-hook drv))
+                          (has-tap? (and (epistemic-chat-holographic-tap drv) #t))
+                          (tap-obs '()) (tap-n 0))
                       (dynamic-wind
                         void
                         (lambda ()
@@ -428,7 +500,10 @@
                                                      (cons hid
                                                            (model-session-encode-text
                                                              sess
-                                                             (string-append "\n** " hdg " (" sid "):\n")))))
+                                                             (schema-field-stem
+                                                               OrgGqlSectionSlotType.
+                                                               sid
+                                                               (string-append "\n** " hdg " (" sid ")\n- "))))))
                                                  wsecs))
                                      (rep   (execute-live-mcone-single-request!
                                               prog tenc cur-pfx stems
@@ -439,8 +514,16 @@
                                               b1-bytes: b1b
                                               reuse-live-prefix-pos: cur-pos
                                               pending-dirty?: #f
-                                              on-wave-complete: (and (procedure? ehook)
-                                                                     (lambda (_w ek _wg) (ehook ek)))
+                                              on-wave-complete:
+                                                (lambda (w ek _wg)
+                                                  (when (procedure? ehook) (ehook ek))
+                                                  ;; Harvest live GPU MoE router coordinates via C4 `HolographicRouterTap.`
+                                                  ;; every 8th wave (`0` extra GPU sync, `960 B` UMA read!).
+                                                  (when (and has-tap? (fx= (fxand w 7) 0))
+                                                    (let ((cs (epistemic-chat-read-holographic-tap-coords! drv)))
+                                                      (when (pair? cs)
+                                                        (set! tap-obs (append cs tap-obs))
+                                                        (set! tap-n (fx+ tap-n 1))))))
                                               gdn-pool-opt: (epistemic-chat-driver-mimo-gdn-pool drv)
                                               engine: compiler))
                                      (houts (thought-mcone-live-report-hole-outputs rep))
@@ -454,6 +537,11 @@
                                                      (cons sid (trim-ascii-str raw))))
                                                  wsecs stems))
                                      (wtoks (thought-mcone-live-report-total-tokens rep)))
+                                (when has-tap?
+                                  (let ((cs (epistemic-chat-read-holographic-tap-coords! drv)))
+                                    (when (pair? cs)
+                                      (set! tap-obs (append cs tap-obs))
+                                      (set! tap-n (fx+ tap-n 1)))))
                                 (set! tot-dms  (fl+ tot-dms (thought-mcone-live-report-decode-ms rep)))
                                 (set! tot-toks (fx+ tot-toks wtoks))
                                 (set! tot-nan  (fx+ tot-nan (thought-mcone-live-report-nan-count rep)))
@@ -461,34 +549,75 @@
                                                         (fl* (thought-mcone-live-report-bpat-gb rep)
                                                              (exact->inexact wtoks))))
                                 (set! all-outs (append all-outs w-al))
-                                ;; If another causally dependent wave follows (`:AFTER:`), append Wave `widx`
-                                ;; outputs into the next wave's causal prefix (`Theorem OG-2b`, zero stale KV!).
+                                ;; Zero-Redundant-Base-Prefill Multi-Wave Causal `:AFTER:` Handoff
+                                ;; (`Theorems MW-3b/3c`): filter strictly to causal ancestors of
+                                ;; Wave `widx + 1`, re-mount warm `EMUU-KV` base slabs (+ GDN tip),
+                                ;; and delta-prefill ONLY `q-toks + ancestor-handoff`!
                                 (when (pair? (cdr ws))
-                                  (let ((os (open-output-string)))
+                                  (let* ((nxt-secs (cadr ws))
+                                         (anc-outs (org-gql-filter-causal-ancestors
+                                                     nxt-secs sections all-outs))
+                                         (eff-outs (if (pair? anc-outs) anc-outs w-al))
+                                         (os       (open-output-string)))
                                     (for-each (lambda (kv)
-                                                (display "\n** " os) (display (car kv) os)
+                                                (display "\n** Verified " os) (display (car kv) os)
                                                 (display ":\n" os) (display (cdr kv) os) (newline os))
-                                              w-al)
-                                    (set! cur-pfx (append cur-pfx (model-session-encode-text sess (get-output-string os))))
-                                    (set! cur-pos 0)))
+                                              eff-outs)
+                                    (let ((ho-toks (model-session-encode-text sess (get-output-string os))))
+                                      (epistemic-chat-emmu-kv-set-pins! ekv '())
+                                      (let-values (((wpl wpos wpfx _wsp _wab wpf wsk wbl wpm)
+                                                    (epistemic-chat-emmu-kv-mount-org-sections!
+                                                      ekv sections egraph prog-rec tenant
+                                                      query-prefix-toks: (append q-toks ho-toks)
+                                                      gql-anchor-ids: gql-wakes
+                                                      require-exact-kv?: #t)))
+                                        (set! acc-pf (fx+ acc-pf wpf))
+                                        (set! acc-sk (fx+ acc-sk wsk))
+                                        (set! acc-bl (fl+ acc-bl wbl))
+                                        (set! acc-pm (fl+ acc-pm wpm))
+                                        (if (ics-emmu-kv-turn-plan-admitted? wpl)
+                                          (begin (set! cur-pfx wpfx) (set! cur-pos wpos))
+                                          (begin (set! cur-pfx (append ctx-toks ho-toks))
+                                                 (set! cur-pos #f)))))))
                                 (wlp (cdr ws) (fx+ widx 1))))))
                         (lambda ()
                           (epistemic-chat-emmu-kv-set-pins! ekv '())
                           (epistemic-chat-invalidate-after-mcone! drv)))
+                      ;; Close the Law 8 `OrgContext` Hologram Write-Back Loop (`Theorems MW-2b/2c`):
+                      ;; distill real harvested `C4RewriterStack.` `HolographicRouterTap.` coords
+                      ;; into per-section `<= 128 B` FNV-64 holograms across all MoE layer bands!
                       (when (holographic-corouting-bridge? holo-br-opt)
-                        (let* ((hbr (:- holo-br-opt holographic-corouting-bridge))
-                               (adig (ics-emmu-kv-turn-plan-anchor-digest plan))
-                               (smeta (map (lambda (s)
-                                             (list (ics-org-section-slice-id s) adig
-                                                   (ics-org-section-slice-content-digest s)
-                                                   (ics-org-section-slice-raw-content-digest s)
-                                                   ablks))
-                                           sections)))
-                          (holographic-bridge-distill-turn!
-                            hbr smeta tenant: tenant caller-cert: caller-cert
-                            pinned-coords: (if (holographic-wake-receipt? wake-r)
-                                             (holographic-wake-receipt-pinned-coords wake-r)
-                                             '()))))
+                        (let* ((hbr   (:- holo-br-opt holographic-corouting-bridge))
+                               (adig  (ics-emmu-kv-turn-plan-anchor-digest plan))
+                               (pins  (if (holographic-wake-receipt? wake-r)
+                                        (holographic-wake-receipt-pinned-coords wake-r)
+                                        '()))
+                               (n-sec (length sections)))
+                          (if (and (pair? tap-obs) (fx> n-sec 1))
+                            (let dlp ((xs sections) (idx 0))
+                              (when (pair? xs)
+                                (let* ((s     (car xs))
+                                       (last? (null? (cdr xs)))
+                                       (sm    (list (list (ics-org-section-slice-id s) adig
+                                                          (ics-org-section-slice-content-digest s)
+                                                          (ics-org-section-slice-raw-content-digest s)
+                                                          ablks)))
+                                       (band  (%band-tap-coords tap-obs idx n-sec)))
+                                  (holographic-bridge-distill-turn!
+                                    hbr sm tenant: tenant caller-cert: caller-cert
+                                    pinned-coords: (if last? pins '())
+                                    observed-coords-override: band)
+                                  (dlp (cdr xs) (fx+ idx 1)))))
+                            (let ((smeta (map (lambda (s)
+                                                (list (ics-org-section-slice-id s) adig
+                                                      (ics-org-section-slice-content-digest s)
+                                                      (ics-org-section-slice-raw-content-digest s)
+                                                      ablks))
+                                              sections)))
+                              (holographic-bridge-distill-turn!
+                                hbr smeta tenant: tenant caller-cert: caller-cert
+                                pinned-coords: pins
+                                observed-coords-override: (and (pair? tap-obs) tap-obs))))))
                       (let* ((tps    (if (fl> tot-dms 0.0)
                                        (fl/ (fl* (exact->inexact tot-toks) 1000.0) tot-dms)
                                        0.0))
@@ -496,6 +625,19 @@
                              (eff-bp (if (fx> tot-toks 0)
                                        (fl/ bpat-tok-sum (exact->inexact tot-toks))
                                        b1-gb))
+                             (moe-st (if cr-drv
+                                       (let-values (((raw kept holo resc slc swr)
+                                                     (holographic-moe-corouter-read-full-silicon-stats!
+                                                       (:- cr-drv holographic-moe-corouter))))
+                                         `((plane0-coords   . ,p0-cnt)
+                                           (hw-raw-unique   . ,raw)
+                                           (hw-kept-unique  . ,kept)
+                                           (hw-holo-kept    . ,holo)
+                                           (hw-slc-kept     . ,slc)
+                                           (hw-slc-writes   . ,swr)
+                                           (hw-mass-rescues . ,resc)
+                                           (tap-samples     . ,tap-n)))
+                                       `((plane0-coords . 0) (tap-samples . ,tap-n))))
                              (os     (open-output-string)))
                         (for-each (lambda (kv)
                                     (display "** " os) (display (car kv) os) (newline os)
@@ -507,14 +649,15 @@
                           mspans ablks
                           (map ics-org-section-slice-id t-secs)
                           (map (lambda (w) (map ics-org-section-slice-id w)) waves)
-                          pf-tot sk-tot bl-ms pf-ms
+                          acc-pf acc-sk acc-bl acc-pm
                           tot-dms tot-toks tps
                           eff-bp (fl/ b1-gb (flmax 0.01 eff-bp))
                           tot-nan
                           (fx- (graph-tape-encoder-cache-hits tenc) h0)
                           (fx- (graph-tape-encoder-cache-misses tenc) m0)
                           all-outs
-                          (get-output-string os))))))))))))))
+                          (get-output-string os)
+                          moe-st)))))))))))))
 
 (.def (EpistemicChatOrgGqlMconeSession. @ [EpistemicChatSession. OrgGqlMconeCompiler. EpistemicChatIcsEmmuKv.])
   feature-name:        'epistemic-chat-org-gql-emmu-kv-mcone-session

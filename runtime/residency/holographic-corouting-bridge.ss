@@ -63,7 +63,8 @@
                  certified-super32-bank-set-org-anchors! certified-super32-bank-clear-org-anchors!)
         (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
                  holographic-moe-corouter? holographic-moe-corouter-set-certificate!
-                 holographic-moe-corouter-upload-coords! holographic-moe-corouter-stats)
+                 holographic-moe-corouter-upload-coords! holographic-moe-corouter-clear-coords!
+                 holographic-moe-corouter-clear-slc-ring! holographic-moe-corouter-stats)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack-active-holographic-tap
                  c4-rewriter-stack-set-holographic-tap!)
@@ -481,35 +482,41 @@
              (drn    0)
              (syncs  0)
              (s32-ok #f))
-        (when (holographic-corouting-plan-admitted? plan)
-          (when b.lazy-loader-opt
-            (let-values (((p1 p2 d1 s1)
-                          (.call b.lazy-loader-opt .apply-holographic-plan!
-                                 plan pin-active? sync-hot-pool?)))
-              (set! prom p1) (set! pins p2) (set! drn d1) (set! syncs s1)))
-          (when (certified-super32-bank? b.super32-bank-opt)
-            (certified-super32-bank-set-certificate!
-              b.super32-bank-opt (holographic-corouting-plan-effective-certificate plan))
-            (let ((ancs (holographic-corouting-plan-super32-anchor-blocks plan)))
-              (if (pair? ancs)
-                (certified-super32-bank-set-org-anchors! b.super32-bank-opt ancs)
-                (certified-super32-bank-clear-org-anchors! b.super32-bank-opt)))
-            (set! s32-ok #t))
+        (if (holographic-corouting-plan-admitted? plan)
+          (begin
+            (when b.lazy-loader-opt
+              (let-values (((p1 p2 d1 s1)
+                            (.call b.lazy-loader-opt .apply-holographic-plan!
+                                   plan pin-active? sync-hot-pool?)))
+                (set! prom p1) (set! pins p2) (set! drn d1) (set! syncs s1)))
+            (when (certified-super32-bank? b.super32-bank-opt)
+              (certified-super32-bank-set-certificate!
+                b.super32-bank-opt (holographic-corouting-plan-effective-certificate plan))
+              (let ((ancs (holographic-corouting-plan-super32-anchor-blocks plan)))
+                (if (pair? ancs)
+                  (certified-super32-bank-set-org-anchors! b.super32-bank-opt ancs)
+                  (certified-super32-bank-clear-org-anchors! b.super32-bank-opt)))
+              (set! s32-ok #t))
+            (when (holographic-moe-corouter? b.moe-corouter-opt)
+              (holographic-moe-corouter-clear-slc-ring! b.moe-corouter-opt)
+              (holographic-moe-corouter-set-certificate!
+                b.moe-corouter-opt (holographic-corouting-plan-effective-certificate plan))
+              (holographic-moe-corouter-upload-coords!
+                b.moe-corouter-opt
+                (append (holographic-corouting-plan-pin-experts plan)
+                        (holographic-corouting-plan-prefetch-experts plan))))
+            (when (ics-resonance-bus? b.resonance-bus-opt)
+              (for-each
+                (lambda (sid)
+                  (ics-resonance-bus-step!
+                    b.resonance-bus-opt sid 90
+                    (holographic-corouting-plan-observer-wire-bytes plan)
+                    (max 1024 (holographic-corouting-plan-estimated-prefetch-bytes plan))))
+                (holographic-corouting-plan-admitted-section-ids plan))))
+          ;; Fail-closed cross-tenant fence (`[RED-NEG-MW-1]`): clear Plane 0 + SLC ring!
           (when (holographic-moe-corouter? b.moe-corouter-opt)
-            (holographic-moe-corouter-set-certificate!
-              b.moe-corouter-opt (holographic-corouting-plan-effective-certificate plan))
-            (holographic-moe-corouter-upload-coords!
-              b.moe-corouter-opt
-              (append (holographic-corouting-plan-pin-experts plan)
-                      (holographic-corouting-plan-prefetch-experts plan))))
-          (when (ics-resonance-bus? b.resonance-bus-opt)
-            (for-each
-              (lambda (sid)
-                (ics-resonance-bus-step!
-                  b.resonance-bus-opt sid 90
-                  (holographic-corouting-plan-observer-wire-bytes plan)
-                  (max 1024 (holographic-corouting-plan-estimated-prefetch-bytes plan))))
-              (holographic-corouting-plan-admitted-section-ids plan))))
+            (holographic-moe-corouter-clear-slc-ring! b.moe-corouter-opt)
+            (holographic-moe-corouter-clear-coords! b.moe-corouter-opt)))
         (%bump-bridge-stats!
           br 1 (if (holographic-corouting-plan-admitted? plan) 1 0) (length prom) 0 0 0 0)
         (make-holographic-wake-receipt

@@ -52,6 +52,7 @@
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-emmu-kv-gdn-chain
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
@@ -148,36 +149,39 @@
                   (make-ics-emmu-kv-turn-plan
                     'strict-gdn-non-commutative-rejected #f 'strict-gdn-non-commutative-rejected
                     anc-dig #f siblings '() (map ics-org-section-slice-id siblings) 0 0 egraph prog-rec))
-                (let-values (((anc-hit anc-tr anc-dr)
-                              (epistemic-chat-emmu-kv-lookup-certified
-                                e.arena bindings tenant anc-dig anc-dig
-                                'mode-0-prefix e.verify-track has-gdn?)))
-                  (let lp ((xs canon) (hits '()) (misses '()) (trejs anc-tr) (drejs anc-dr))
-                    (if (null? xs)
-                      (let* ((h-ids (reverse hits))
-                             (m-ids (reverse misses))
-                             (mode  (cond
-                                      ((and (fx= n-sib 1) (pair? h-ids)) 'mode-1a-star)
-                                      ((and (fx>= n-sib 2) (null? m-ids))
-                                       (if reordered? 'mode-2-reorder 'mode-1a-star))
-                                      ((and (fx>= n-sib 2) (pair? h-ids) (pair? m-ids)) 'mode-3-diff)
-                                      (anc-hit 'mode-0-prefix)
-                                      (else 'cold-prefill))))
-                        (epistemic-chat-emmu-kv-bump-counter! ekv 5 trejs)
-                        (make-ics-emmu-kv-turn-plan
-                          mode #t mode anc-dig (and anc-hit #t) canon h-ids m-ids trejs drejs egraph prog-rec))
-                      (let* ((sec   (car xs))
-                             (hmode (if (fx>= n-sib 2) 'mode-2-sibling 'mode-1-star)))
-                        (let-values (((hit-b tr dr)
-                                      (epistemic-chat-emmu-kv-lookup-certified
-                                        e.arena bindings tenant anc-dig
-                                        (ics-org-section-slice-content-digest sec)
-                                        hmode e.verify-track has-gdn?)))
-                          (if hit-b
-                            (lp (cdr xs) (cons (ics-org-section-slice-id sec) hits) misses
-                                (fx+ trejs tr) (fx+ drejs dr))
-                            (lp (cdr xs) hits (cons (ics-org-section-slice-id sec) misses)
-                                (fx+ trejs tr) (fx+ drejs dr))))))))))))))))
+                (if (and has-gdn? (fx>= n-sib 2))
+                  (epistemic-chat-emmu-kv-plan-gdn-prefix-chain
+                    ekv anchor siblings tenant egraph prog-rec)
+                  (let-values (((anc-hit anc-tr anc-dr)
+                                (epistemic-chat-emmu-kv-lookup-certified
+                                  e.arena bindings tenant anc-dig anc-dig
+                                  'mode-0-prefix e.verify-track has-gdn?)))
+                    (let lp ((xs canon) (hits '()) (misses '()) (trejs anc-tr) (drejs anc-dr))
+                      (if (null? xs)
+                        (let* ((h-ids (reverse hits))
+                               (m-ids (reverse misses))
+                               (mode  (cond
+                                        ((and (fx= n-sib 1) (pair? h-ids)) 'mode-1a-star)
+                                        ((and (fx>= n-sib 2) (null? m-ids))
+                                         (if reordered? 'mode-2-reorder 'mode-1a-star))
+                                        ((and (fx>= n-sib 2) (pair? h-ids) (pair? m-ids)) 'mode-3-diff)
+                                        (anc-hit 'mode-0-prefix)
+                                        (else 'cold-prefill))))
+                          (epistemic-chat-emmu-kv-bump-counter! ekv 5 trejs)
+                          (make-ics-emmu-kv-turn-plan
+                            mode #t mode anc-dig (and anc-hit #t) canon h-ids m-ids trejs drejs egraph prog-rec))
+                        (let* ((sec   (car xs))
+                               (hmode (if (fx>= n-sib 2) 'mode-2-sibling 'mode-1-star)))
+                          (let-values (((hit-b tr dr)
+                                        (epistemic-chat-emmu-kv-lookup-certified
+                                          e.arena bindings tenant anc-dig
+                                          (ics-org-section-slice-content-digest sec)
+                                          hmode e.verify-track has-gdn?)))
+                            (if hit-b
+                              (lp (cdr xs) (cons (ics-org-section-slice-id sec) hits) misses
+                                  (fx+ trejs tr) (fx+ drejs dr))
+                              (lp (cdr xs) hits (cons (ics-org-section-slice-id sec) misses)
+                                  (fx+ trejs tr) (fx+ drejs dr)))))))))))))))))
 
 ;; Compose ALL `'document` cuts in a resolved `OrgContextLayer.` DAG into ONE
 ;; multi-cut `OrgElementGraph`, optionally executing live ISO GQL multi-hop wake-up
@@ -316,7 +320,7 @@
           ;; a missed sibling prefill or during the final assembly mount (zero redundant CB!).
           (values hit-b 0 (ics-emmu-kv-slot-binding-token-len hit-b) 0.0 0.0)
           (let* ((tp0  (%now-ms))
-                 (toks (model-session-encode-text sess (ics-org-section-slice-raw-text anchor)))
+                 (toks (ics-session-encode-anchor-tokens sess (ics-org-section-slice-raw-text anchor)))
                  (len  (length toks))
                  (s32  (%list->s32 toks)))
             (model-session-reset! sess)
@@ -478,129 +482,147 @@
       (if (not (ics-emmu-kv-turn-plan-admitted? plan))
         (values plan 0 '() '() '() 0 0 0.0 0.0)
         (let-values (((anchor _sibs) (ics-partition-org-sections sections)))
-          (let* ((after-edges (ics-org-sections-after-edges sections))
-                 (canon  (ics-emmu-kv-turn-plan-canonical-sections plan))
-                 (hmode  (if (fx>= (length canon) 2) 'mode-2-sibling 'mode-1-star))
-                 (pf-tot 0) (sk-tot 0) (bl-ms 0.0) (pf-ms 0.0)
-                 (sec-bindings '()))
-            (let-values (((anc-bn a-pf a-sk a-bl a-pm)
-                          (%ensure-anchor-emmu-mounted! ekv sess prog pool topo tenant anchor has-gdn?)))
-              (set! pf-tot (fx+ pf-tot a-pf))
-              (set! sk-tot (fx+ sk-tot a-sk))
-              (set! bl-ms  (fl+ bl-ms a-bl))
-              (set! pf-ms  (fl+ pf-ms a-pm))
-              (let ((anc-dig (ics-emmu-kv-slot-binding-anchor-digest anc-bn)))
-                (for-each
-                  (lambda (sec)
-                    (%dred-invalidate-superseded-section!
-                      ekv tenant anc-dig
-                      (ics-org-section-slice-id sec)
-                      (ics-org-section-slice-raw-content-digest sec)
-                      after-edges))
-                  canon))
-              (for-each
-                (lambda (sec)
-                  (let-values (((bn spf ssk sbl spm)
-                                (%resolve-section-emmu-binding!
-                                  ekv sess prog pool topo tenant anc-bn sec hmode has-gdn? after-edges)))
-                    (set! pf-tot (fx+ pf-tot spf))
-                    (set! sk-tot (fx+ sk-tot ssk))
-                    (set! bl-ms  (fl+ bl-ms sbl))
-                    (set! pf-ms  (fl+ pf-ms spm))
-                    (set! sec-bindings (cons bn sec-bindings))))
-                canon)
-              (let* ((p-anc       (ics-emmu-kv-slot-binding-token-len anc-bn))
-                     (ordered-bns (reverse sec-bindings))
-                     (sum-sec     (let lp ((xs ordered-bns) (acc 0))
-                                    (if (null? xs) acc
-                                        (lp (cdr xs) (fx+ acc (ics-emmu-kv-slot-binding-token-len (car xs)))))))
-                     (tot-ctx     (fx+ p-anc sum-sec))
-                     (q-pf-n      (length q-pf-toks))
-                     (tot-all     (fx+ tot-ctx q-pf-n))
-                     (pin-ids     (cons (ics-emmu-kv-slot-binding-slot-id anc-bn)
-                                        (map ics-emmu-kv-slot-binding-slot-id ordered-bns)))
-                     (mounted-sp
-                      (let lp-m ((xs ordered-bns) (cur p-anc)
-                                 (acc (list (list (ics-emmu-kv-slot-binding-section-id anc-bn)
-                                                  0 p-anc 0
-                                                  (ics-emmu-kv-slot-binding-disclosure-level anc-bn)))))
-                        (if (null? xs)
-                          (reverse acc)
-                          (let* ((bn (car xs))
-                                 (ln (ics-emmu-kv-slot-binding-token-len bn)))
-                            (lp-m (cdr xs) (fx+ cur ln)
-                                  (cons (list (ics-emmu-kv-slot-binding-section-id bn)
-                                              cur (fx+ cur ln) 1
-                                              (ics-emmu-kv-slot-binding-disclosure-level bn))
-                                        acc))))))
-                     (anc-blks    (epistemic-chat-emmu-kv-project-span-anchors
-                                    mounted-sp gql-anchor-ids: gql-anchor-ids))
-                     (ctx-toks    (append (ics-emmu-kv-slot-binding-token-ids anc-bn)
-                                          (apply append (map ics-emmu-kv-slot-binding-token-ids ordered-bns))
-                                          q-pf-toks))
+            (let ((plan (if (and req-exact-kv? (not has-gdn?) (fx>= (length (ics-emmu-kv-turn-plan-canonical-sections plan)) 2))
+                          (let-values (((a0 s0) (ics-partition-org-sections sections)))
+                            (epistemic-chat-emmu-kv-plan-gdn-prefix-chain
+                              ekv a0 (ics-emmu-kv-turn-plan-canonical-sections plan) tenant egraph prog-rec has-gdn?: #f))
+                          plan)))
+              (let* ((after-edges (ics-org-sections-after-edges sections))
+                     (canon       (ics-emmu-kv-turn-plan-canonical-sections plan))
+                     (exact-chn?  (and (or has-gdn? req-exact-kv?) (fx>= (length canon) 2)))
+                     (hmode       (if (fx>= (length canon) 2) 'mode-2-sibling 'mode-1-star))
                      (keep-unif?  (or req-exact-kv?
                                       (certified-super32-bank?
                                         (c4-rewriter-stack-active-certified-super32
-                                          (epistemic-chat-driver-c4-stack drv))))))
-                (if (not (ics-emmu-kv-slab-mount-admissible? topo 0 tot-ctx (fxmax 1 tot-all)))
-                  ;; Fail-closed SWA-window wraparound guard (`[RED-NEG 96]`): when total assembled
-                  ;; Org context exceeds an SWA layer's ring window (e.g. `> 1024` on Gemma-4),
-                  ;; fall back seamlessly to exact uniform linear prefill while STILL uploading the
-                  ;; exact ISO GQL + Stratum-0 physical `anchor_mask` into `CertifiedSuper32`!
-                  (let ((tp0 (%now-ms)))
+                                          (epistemic-chat-driver-c4-stack drv)))))
+                     ;; Pre-check SWA wraparound BEFORE capturing slabs (`0` wasted prefill / UMA RAM!):
+                     (swa-over?   (let ((m-swa (ics-gpu-topology-swa-window topo)))
+                                    (and (fx> m-swa 0)
+                                         (let* ((all-s  (cons anchor canon))
+                                                (stoks  (cons (ics-session-encode-anchor-tokens sess (ics-org-section-slice-raw-text anchor))
+                                                              (map (lambda (s) (model-session-encode-text sess (ics-org-section-slice-raw-text s))) canon)))
+                                                (tot-c  (let lp ((xs stoks) (a 0)) (if (null? xs) a (lp (cdr xs) (fx+ a (length (car xs)))))))
+                                                (tot-a  (fx+ tot-c (length q-pf-toks))))
+                                           (and (not (ics-emmu-kv-slab-mount-admissible? topo 0 tot-c (fxmax 1 tot-a)))
+                                                (vector all-s stoks tot-c tot-a)))))))
+                (if swa-over?
+                  (let* ((all-s (vector-ref swa-over? 0))
+                         (stoks (vector-ref swa-over? 1))
+                         (tot-a (vector-ref swa-over? 3))
+                         (msp   (let lp ((ss all-s) (ts stoks) (cur 0) (acc '()))
+                                  (if (null? ss) (reverse acc)
+                                    (let* ((s  (:- (car ss) ics-org-section-slice))
+                                           (ln (length (car ts))))
+                                      (lp (cdr ss) (cdr ts) (fx+ cur ln)
+                                          (cons (list (ics-org-section-slice-id s) cur (fx+ cur ln)
+                                                      (ics-org-section-slice-emmu-stratum s)
+                                                      (ics-org-section-slice-disclosure-level s))
+                                                acc))))))
+                         (ablks (epistemic-chat-emmu-kv-project-span-anchors msp gql-anchor-ids: gql-anchor-ids))
+                         (ctoks (append (apply append stoks) q-pf-toks))
+                         (tp0   (%now-ms)))
                     (model-session-reset! sess)
-                    (when (fx> tot-all 0)
+                    (when (fx> tot-a 0)
                       (with-six-law-oopp-context
-                        (lambda () (model-session-prefill-delta! sess (%list->s32 ctx-toks) tot-all))
-                        verify-track: (if keep-unif?
-                                        +six-law-track-flat-strict-zero-ulp+
-                                        (%emmu-verify-track->six-law e.verify-track))
+                        (lambda () (model-session-prefill-delta! sess (%list->s32 ctoks) tot-a))
+                        verify-track: (if keep-unif? +six-law-track-flat-strict-zero-ulp+ (%emmu-verify-track->six-law e.verify-track))
                         capturing-emmu-slab?: keep-unif?))
-                    (set! pf-ms (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
-                    (set! pf-tot tot-all)
-                    (set! sk-tot 0)
-                    (%sync-certified-org-anchors! drv anc-blks)
-                    (values plan tot-all ctx-toks mounted-sp anc-blks pf-tot sk-tot bl-ms pf-ms))
-                  (begin
-                    (epistemic-chat-emmu-kv-set-pins! ekv pin-ids)
-                    (let ((tb0 (%now-ms)))
-                      (unless (ics-mount-emmu-kv-slab!
-                                prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt anc-bn) 0 (fxmax 1 tot-all))
-                        (error "epistemic-chat-emmu-kv: final anchor EMUU-KV mount rejected" tot-all))
-                      (let lp ((xs ordered-bns) (cursor p-anc))
-                        (when (pair? xs)
-                          (let* ((bn  (car xs))
-                                 (len (ics-emmu-kv-slot-binding-token-len bn)))
-                            (unless (ics-mount-emmu-kv-slab!
-                                      prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt bn) cursor (fxmax 1 tot-all))
-                              (error "epistemic-chat-emmu-kv: section EMUU-KV mount rejected" cursor len tot-all))
-                            (when (and has-gdn? (fx= (length ordered-bns) 1))
-                              (%restore-gdn-or-fail! pool (ics-emmu-kv-slot-binding-gdn-slot-id bn)))
-                            (lp (cdr xs) (fx+ cursor len)))))
-                      (gpu-prog-set-pos! prog tot-ctx)
-                      (set! bl-ms (fl+ bl-ms (flmax 0.0 (fl- (%now-ms) tb0)))))
-                    (when (fx> q-pf-n 0)
-                      (let* ((q-s32     (%list->s32 q-pf-toks))
-                             (org-spans (let lp-sp ((xs mounted-sp) (acc '()))
-                                          (if (null? xs) (reverse acc)
-                                            (let ((sp (car xs)))
-                                              (lp-sp (cdr xs)
-                                                     (if (or (fx= (list-ref sp 3) 0) (eq? (list-ref sp 4) 'l3))
-                                                       (cons (cons (list-ref sp 1) (list-ref sp 2)) acc)
-                                                       acc))))))
-                             (tp0       (%now-ms)))
-                        (with-six-law-oopp-context
-                          (lambda () (model-session-prefill-delta! sess q-s32 tot-all))
-                          verify-track: (if keep-unif?
-                                          +six-law-track-flat-strict-zero-ulp+
-                                          (%emmu-verify-track->six-law e.verify-track))
-                          capturing-emmu-slab?: keep-unif?
-                          org-spine-spans: org-spans)
-                        (set! pf-ms  (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
-                        (set! pf-tot (fx+ pf-tot q-pf-n))))
-                    ;; Automatically upload exact ISO GQL + Stratum-0 physical blocks into `CertifiedSuper32`!
-                    (%sync-certified-org-anchors! drv anc-blks)
-                    (values plan tot-all ctx-toks mounted-sp anc-blks pf-tot sk-tot bl-ms pf-ms)))))))))))
+                    (%sync-certified-org-anchors! drv ablks)
+                    (values plan tot-a ctoks msp ablks tot-a 0 0.0 (flmax 0.0 (fl- (%now-ms) tp0))))
+                  (let-values (((anc-bn ordered-bns pf-tot sk-tot bl-ms pf-ms)
+                                (if exact-chn?
+                                  (epistemic-chat-emmu-kv-mount-gdn-prefix-chain!
+                                    ekv sess prog pool topo tenant anchor canon after-edges (length q-pf-toks)
+                                    has-gdn?: has-gdn?)
+                                  (let ((pf 0) (sk 0) (bl 0.0) (pm 0.0) (sbs '()))
+                                    (let-values (((ab ap as abl apm)
+                                                  (%ensure-anchor-emmu-mounted! ekv sess prog pool topo tenant anchor has-gdn?)))
+                                      (set! pf (fx+ pf ap)) (set! sk (fx+ sk as))
+                                      (set! bl (fl+ bl abl)) (set! pm (fl+ pm apm))
+                                      (let ((ad (ics-emmu-kv-slot-binding-anchor-digest ab)))
+                                        (for-each
+                                          (lambda (sec)
+                                            (%dred-invalidate-superseded-section!
+                                              ekv tenant ad (ics-org-section-slice-id sec)
+                                              (ics-org-section-slice-raw-content-digest sec) after-edges))
+                                          canon))
+                                      (for-each
+                                        (lambda (sec)
+                                          (let-values (((bn spf ssk sbl spm)
+                                                        (%resolve-section-emmu-binding!
+                                                          ekv sess prog pool topo tenant ab sec hmode has-gdn? after-edges)))
+                                            (set! pf (fx+ pf spf)) (set! sk (fx+ sk ssk))
+                                            (set! bl (fl+ bl sbl)) (set! pm (fl+ pm spm))
+                                            (set! sbs (cons bn sbs))))
+                                        canon)
+                                      (values ab (reverse sbs) pf sk bl pm))))))
+                    (let* ((p-anc       (ics-emmu-kv-slot-binding-token-len anc-bn))
+                           (sum-sec     (let lp ((xs ordered-bns) (acc 0))
+                                          (if (null? xs) acc
+                                              (lp (cdr xs) (fx+ acc (ics-emmu-kv-slot-binding-token-len (car xs)))))))
+                           (tot-ctx     (fx+ p-anc sum-sec))
+                           (q-pf-n      (length q-pf-toks))
+                           (tot-all     (fx+ tot-ctx q-pf-n))
+                           (pin-ids     (cons (ics-emmu-kv-slot-binding-slot-id anc-bn)
+                                              (map ics-emmu-kv-slot-binding-slot-id ordered-bns)))
+                           (mounted-sp
+                            (let lp-m ((xs ordered-bns) (cur p-anc)
+                                       (acc (list (list (ics-emmu-kv-slot-binding-section-id anc-bn)
+                                                        0 p-anc 0
+                                                        (ics-emmu-kv-slot-binding-disclosure-level anc-bn)))))
+                              (if (null? xs)
+                                (reverse acc)
+                                (let* ((bn (car xs))
+                                       (ln (ics-emmu-kv-slot-binding-token-len bn)))
+                                  (lp-m (cdr xs) (fx+ cur ln)
+                                        (cons (list (ics-emmu-kv-slot-binding-section-id bn)
+                                                    cur (fx+ cur ln) 1
+                                                    (ics-emmu-kv-slot-binding-disclosure-level bn))
+                                              acc))))))
+                           (anc-blks    (epistemic-chat-emmu-kv-project-span-anchors
+                                          mounted-sp gql-anchor-ids: gql-anchor-ids))
+                           (ctx-toks    (append (ics-emmu-kv-slot-binding-token-ids anc-bn)
+                                                (apply append (map ics-emmu-kv-slot-binding-token-ids ordered-bns))
+                                                q-pf-toks)))
+                      (epistemic-chat-emmu-kv-set-pins! ekv pin-ids)
+                      (unless exact-chn?
+                        (let ((tb0 (%now-ms)))
+                          (unless (ics-mount-emmu-kv-slab!
+                                    prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt anc-bn) 0 (fxmax 1 tot-all))
+                            (error "epistemic-chat-emmu-kv: final anchor EMUU-KV mount rejected" tot-all))
+                          (let lp ((xs ordered-bns) (cursor p-anc))
+                            (when (pair? xs)
+                              (let* ((bn  (car xs))
+                                     (len (ics-emmu-kv-slot-binding-token-len bn)))
+                                (unless (ics-mount-emmu-kv-slab!
+                                          prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt bn) cursor (fxmax 1 tot-all))
+                                  (error "epistemic-chat-emmu-kv: section EMUU-KV mount rejected" cursor len tot-all))
+                                (when (and has-gdn? (fx= (length ordered-bns) 1))
+                                  (%restore-gdn-or-fail! pool (ics-emmu-kv-slot-binding-gdn-slot-id bn)))
+                                (lp (cdr xs) (fx+ cursor len)))))
+                          (gpu-prog-set-pos! prog tot-ctx)
+                          (set! bl-ms (fl+ bl-ms (flmax 0.0 (fl- (%now-ms) tb0))))))
+                      (when (fx> q-pf-n 0)
+                        (let* ((q-s32     (%list->s32 q-pf-toks))
+                               (org-spans (let lp-sp ((xs mounted-sp) (acc '()))
+                                            (if (null? xs) (reverse acc)
+                                              (let ((sp (car xs)))
+                                                (lp-sp (cdr xs)
+                                                       (if (or (fx= (list-ref sp 3) 0) (eq? (list-ref sp 4) 'l3))
+                                                         (cons (cons (list-ref sp 1) (list-ref sp 2)) acc)
+                                                         acc))))))
+                               (tp0       (%now-ms)))
+                          (with-six-law-oopp-context
+                            (lambda () (model-session-prefill-delta! sess q-s32 tot-all))
+                            verify-track: (if keep-unif?
+                                            +six-law-track-flat-strict-zero-ulp+
+                                            (%emmu-verify-track->six-law e.verify-track))
+                            capturing-emmu-slab?: keep-unif?
+                            org-spine-spans: org-spans)
+                          (set! pf-ms  (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
+                          (set! pf-tot (fx+ pf-tot q-pf-n))))
+                      (%sync-certified-org-anchors! drv anc-blks)
+                      (values plan tot-all ctx-toks mounted-sp anc-blks pf-tot sk-tot bl-ms pf-ms)))))))))))
 
 (def (%run-org-sections!
        (ekv : epistemic-chat-ics-emmu-kv)

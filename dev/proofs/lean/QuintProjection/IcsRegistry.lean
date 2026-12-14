@@ -14,12 +14,13 @@ import QuintProjection.IcsEntropyCertifiedSlcCoRoutingSpec
 import QuintProjection.IcsLiveEntropyFeedbackCoRoutingSpec
 import QuintProjection.IcsIncrementalEnvelopeDualSensorSpec
 import QuintProjection.IcsZeroRecompileMorphOrgGqlMconeSpec
+import QuintProjection.IcsOrgGqlHoloMconeMultiWaveSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (15/15 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (16/16 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -86,6 +87,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_zero_recompile_morph_org_gql_mcone_spec.qnt"
       "ics_zero_recompile_morph_org_gql_mcone_spec"
-      (fun _ => IcsZeroRecompileMorphOrgGqlMcone.artifact) ]
+      (fun _ => IcsZeroRecompileMorphOrgGqlMcone.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_org_gql_holo_mcone_multiwave_spec.qnt"
+      "ics_org_gql_holo_mcone_multiwave_spec"
+      (fun _ => IcsOrgGqlHoloMconeMultiWave.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

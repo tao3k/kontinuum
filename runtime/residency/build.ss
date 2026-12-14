@@ -371,6 +371,7 @@
         "features/subspace-head-bank/governor"
         "epistemic-chat-ics-bridge"
         "epistemic-chat-ics-emmu-kv-store"
+        "epistemic-chat-emmu-kv-gdn-chain"
         "epistemic-chat-ics-emmu-kv"
         "epistemic-chat-six-law-router"
         "holographic-corouting-bridge"
