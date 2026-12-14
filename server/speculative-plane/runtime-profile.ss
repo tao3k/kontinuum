@@ -13,6 +13,7 @@
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
@@ -138,7 +139,7 @@
   (runtime-profile-state-active-profile (%rp-state-ref)))
 
 (def (active-spec-policy) => spec-policy-desc
-  (runtime-profile-state-spec-policy (%rp-state-ref)))
+  (:- (runtime-profile-state-spec-policy (%rp-state-ref)) spec-policy-desc))
 
 (def (install-c11-spec-policy! (pol : spec-policy-desc) (ring-rows : :fixnum) (gen : :fixnum)) => :boolean
   (let* ((words (spec-policy->u32vector pol ring-rows gen))
@@ -173,10 +174,10 @@
       (values #f '(invalid c11-spec-policy-rejected "C11 spec policy validator rejected install")))))
 
 (def (active-concurrency-policy) => concurrency-profile-desc
-  (runtime-profile-state-concurrency-desc (%rp-state-ref)))
+  (:- (runtime-profile-state-concurrency-desc (%rp-state-ref)) concurrency-profile-desc))
 
 (def (active-memory-envelope) => memory-envelope-desc
-  (runtime-profile-state-memory-envelope (%rp-state-ref)))
+  (:- (runtime-profile-state-memory-envelope (%rp-state-ref)) memory-envelope-desc))
 
 (def (server-runtime-profile-hotswap-count) => :fixnum
   (%rp-slot-sum %rp-slot-hotswaps))
@@ -364,7 +365,7 @@
            (kv-dt     (dtype-code->symbol (c-kont-model-kv-dtype s.model)))
            (wmode     (weight-mem-code->symbol (c-kont-model-weight-mem-mode s.model)))
            (ssm-dt    (ssm-state-code->symbol (c-kont-model-ssm-state-mode s.model)))
-           (disk-dir  (getenv "KONTINUUM_KV_DISK_DIR" #f))
+           (disk-dir  (host-env-get "KONTINUUM_KV_DISK_DIR" #f))
            (tier3?    (and (string? disk-dir) (fx> (string-length disk-dir) 0)))
            (sp        (make-serving-profile-desc
                         (if audit? 'serving-audit-0ulp 'serving-fast-commodity)

@@ -165,7 +165,7 @@
   (void))
 
 (def (self-spec-window) => :fixnum
-  (self-spec-config-window (%self-spec-cfg-ref)))
+  (:- (self-spec-config-window (%self-spec-cfg-ref)) :fixnum))
 
 (def (set-self-spec-window-cap! (win : :fixnum)) => :fixnum
   (let ((clamped (fxmax 1 (fxmin 15 win))))
@@ -180,13 +180,13 @@
     clamped))
 
 (def (self-spec-margin) => :flonum
-  (self-spec-config-margin (%self-spec-cfg-ref)))
+  (:- (self-spec-config-margin (%self-spec-cfg-ref)) :flonum))
 
 (def (self-spec-prob) => :flonum
-  (self-spec-config-prob (%self-spec-cfg-ref)))
+  (:- (self-spec-config-prob (%self-spec-cfg-ref)) :flonum))
 
 (def (self-spec-target-passes) => :fixnum
-  (self-spec-config-target-passes (%self-spec-cfg-ref)))
+  (:- (self-spec-config-target-passes (%self-spec-cfg-ref)) :fixnum))
 
 (def (record-dynamic-depth-stats! (n-t1 : :fixnum) (n-t3 : :fixnum) (n-esc : :fixnum)) => :void
   (let ((tot (fx+ n-t1 n-t3)))
@@ -248,7 +248,7 @@
 
 (def (self-spec-mode)
   => :string
-  (self-spec-config-mode (%self-spec-cfg-ref)))
+  (:- (self-spec-config-mode (%self-spec-cfg-ref)) :string))
 
 (def (self-spec-enabled?)
   => :boolean

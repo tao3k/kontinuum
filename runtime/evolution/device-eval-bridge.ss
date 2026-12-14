@@ -7,7 +7,9 @@
 ;;; Apple Metal isolated OS-subprocess 0-ULP kernel qualification and PSO
 ;;; promotion/rollback C11 actuators.
 
-(import :tao3k/kontinuum/reasoning/evolution/engine
+(import (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-env-get host-process-run-capture)
+        :tao3k/kontinuum/reasoning/evolution/engine
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/engine)
@@ -82,7 +84,7 @@
         #f))))
 
 (def (%find-eval-worker-bin)
-  (let ((env-path (getenv "KONTINUUM_METAL_EVAL_WORKER" #f))
+  (let ((env-path (host-env-get "KONTINUUM_METAL_EVAL_WORKER" #f))
         (default-path ".gerbil/runtime/kontinuum-metal-eval-worker"))
     (cond
       ((and (string? env-path) (file-exists? env-path)) env-path)
@@ -104,54 +106,52 @@
                 ("candidate_us" 0)
                 ("isolated_subprocess" #t)))
         (lambda ()
-          (let* ((p (open-process
-                      (list path: worker-bin
-                            arguments: (list op msl-fn
-                                             (number->string dim)
-                                             (number->string batch)
-                                             (number->string timeout-s))
-                            stdin-redirection: #t
-                            stdout-redirection: #t
-                            stderr-redirection: #f)))
-                 (_ (begin
-                      (display msl-src p)
-                      (force-output p)
-                      (close-output-port p)))
-                 (line (read-line p))
-                 (_ (close-input-port p))
-                 (st (process-status p))
-                 (exit-code (arithmetic-shift st -8)))
-            (cond
-              ((and (fx= st 0) (string? line))
-               (let ((parsed (%parse-flat-json-object line)))
-                 (if (hash-table? parsed)
-                   parsed
-                   (hash ("status" "subprocess-parse-fault")
-                         ("exact_0ulp" #f)
-                         ("weight_intact" #f)
-                         ("worker_healthy" #f)
-                         ("compile_us" 0)
-                         ("baseline_us" 0)
-                         ("candidate_us" 0)
-                         ("isolated_subprocess" #t)))))
-              ((fx= exit-code 124)
-               (hash ("status" "timeout-fault")
-                     ("exact_0ulp" #f)
-                     ("weight_intact" #f)
-                     ("worker_healthy" #f)
-                     ("compile_us" 0)
-                     ("baseline_us" 0)
-                     ("candidate_us" 0)
-                     ("isolated_subprocess" #t)))
-              (else
-               (hash ("status" "subprocess-crash-fault")
-                     ("exact_0ulp" #f)
-                     ("weight_intact" #f)
-                     ("worker_healthy" #f)
-                     ("compile_us" 0)
-                     ("baseline_us" 0)
-                     ("candidate_us" 0)
-                     ("isolated_subprocess" #t)))))))
+          (let-values (((exit-code out to?)
+                        (host-process-run-capture
+                          worker-bin
+                          (list op msl-fn
+                                (number->string dim)
+                                (number->string batch)
+                                (number->string timeout-s))
+                          stdin-str: msl-src
+                          stderr-to-stdout?: #f)))
+            (let* ((nl (and (string? out) (string-index out #\newline)))
+                   (line (cond
+                           ((not (string? out)) #f)
+                           (nl (substring out 0 nl))
+                           ((fx> (string-length out) 0) out)
+                           (else #f))))
+              (cond
+                ((and (not to?) (fx= exit-code 0) (string? line))
+                 (let ((parsed (%parse-flat-json-object line)))
+                   (if (hash-table? parsed)
+                     parsed
+                     (hash ("status" "subprocess-parse-fault")
+                           ("exact_0ulp" #f)
+                           ("weight_intact" #f)
+                           ("worker_healthy" #f)
+                           ("compile_us" 0)
+                           ("baseline_us" 0)
+                           ("candidate_us" 0)
+                           ("isolated_subprocess" #t)))))
+                ((or to? (fx= exit-code 124))
+                 (hash ("status" "timeout-fault")
+                       ("exact_0ulp" #f)
+                       ("weight_intact" #f)
+                       ("worker_healthy" #f)
+                       ("compile_us" 0)
+                       ("baseline_us" 0)
+                       ("candidate_us" 0)
+                       ("isolated_subprocess" #t)))
+                (else
+                 (hash ("status" "subprocess-crash-fault")
+                       ("exact_0ulp" #f)
+                       ("weight_intact" #f)
+                       ("worker_healthy" #f)
+                       ("compile_us" 0)
+                       ("baseline_us" 0)
+                       ("candidate_us" 0)
+                       ("isolated_subprocess" #t))))))))
       (let* ((rc     (c-kont-metal-eval-candidate-0ulp op msl-src msl-fn dim batch))
              (m-ok?  (fx= (c-kont-metal-eval-is-healthy) 1))
              (m-stat (cond

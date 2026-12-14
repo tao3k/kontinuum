@@ -24,7 +24,9 @@
         (only-in :tao3k/kontinuum/std/contracts/gpu-tape-capability
                  make-gpu-crucible-capability
                  register-gpu-crucible-capability!)
-        :tao3k/kontinuum/csrc/ffi-gpu-device
+        :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+                 dock-native-blind-gpu-device-capability!)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
 
 (export metal-eval-reset-worker!
@@ -72,8 +74,8 @@
 
 (def (metal-eval-is-healthy)
   (if (and (fx= (atomic-fxbox-ref *eval-healthy-b*) 1)
-           (let ((d (c-kont-gpu-dev-create)))
-             (if d (begin (c-kont-gpu-dev-close d) #t) #f)))
+           (let ((d (blind-gpu-dev-create)))
+             (if d (begin (blind-gpu-dev-close! d) #t) #f)))
     1
     0))
 
@@ -169,13 +171,13 @@
 ;; ── Live Metal MSL Compile Verification ──────────────────────────────────────
 
 (def (%compile-pso! dev msl-source fn-name)
-  (let ((rc (c-kont-gpu-dev-load-library dev 7 msl-source 0)))
-    (if (fx< rc 0) rc (c-kont-gpu-dev-resolve-pso dev 7 fn-name 0 0 0 0))))
+  (let ((rc (blind-gpu-dev-load-library! dev 7 msl-source 0)))
+    (if (fx< rc 0) rc (blind-gpu-dev-resolve-pso! dev 7 fn-name 0 0 0 0))))
 
 (def (metal-verify-msl-compiles msl-source fn-name)
   (if (or (not (string? msl-source)) (not (string? fn-name)))
     -1
-    (let ((dev (c-kont-gpu-dev-create)))
+    (let ((dev (blind-gpu-dev-create)))
       (if (not dev)
         -2
         (unwind-protect
@@ -184,13 +186,13 @@
                  (dt  (max 1 (- (%now-us) t0))))
             (atomic-fxbox-set! *eval-compile-us* dt (memory-order release))
             (if (fx>= pid 0) 1 0))
-          (c-kont-gpu-dev-close dev))))))
+          (blind-gpu-dev-close! dev))))))
 
 ;; ── Live GPU 0-ULP Evaluators over Blind 256B Tape ───────────────────────────
 
 (def (%read-gpu-buf-fnv64 dev buf-id byte-len)
   (let ((u8 (make-u8vector byte-len 0)))
-    (c-kont-gpu-dev-read-buf dev buf-id 0 u8 byte-len)
+    (blind-gpu-dev-read-buf! dev buf-id 0 u8 byte-len)
     (fnv64-u8vector u8)))
 
 (def (%trip-eval-fault!)
@@ -228,11 +230,11 @@
              (base-pso (and base-src (%compile-pso! dev base-src "kont_msl_gemm_q4_0ulp_8x64"))))
         (if (or (not base-pso) (fx< base-pso 0))
           -2
-          (let* ((bA   (c-kont-gpu-dev-alloc-buf dev (* B K 4) 0))
-                 (bW   (c-kont-gpu-dev-alloc-buf dev w-len 0))
-                 (bCB  (c-kont-gpu-dev-alloc-buf dev (* B N 4) 0))
-                 (bCC  (c-kont-gpu-dev-alloc-buf dev (* B N 4) 0))
-                 (bC1  (c-kont-gpu-dev-alloc-buf dev (* N 4) 0))
+          (let* ((bA   (blind-gpu-dev-alloc-buf! dev (* B K 4) 0))
+                 (bW   (blind-gpu-dev-alloc-buf! dev w-len 0))
+                 (bCB  (blind-gpu-dev-alloc-buf! dev (* B N 4) 0))
+                 (bCC  (blind-gpu-dev-alloc-buf! dev (* B N 4) 0))
+                 (bC1  (blind-gpu-dev-alloc-buf! dev (* N 4) 0))
                  (a-h0 (fnv64-f32vector a-f32 (* B K)))
                  (w-h0 (fnv64-u8vector w-u8))
                  (tape (make-u8vector 256 0))
@@ -240,30 +242,30 @@
                  (gyB  (quotient (+ B 7) 8))
                  (qlo  (bitwise-and qs-off #xFFFFFFFF))
                  (qhi  (bitwise-and (arithmetic-shift qs-off -32) #xFFFFFFFF)))
-            (c-kont-gpu-dev-write-buf dev bA 0 a-f32 (* B K 4))
-            (c-kont-gpu-dev-write-buf dev bW 0 w-u8  w-len)
+            (blind-gpu-dev-write-buf! dev bA 0 a-f32 (* B K 4))
+            (blind-gpu-dev-write-buf! dev bW 0 w-u8  w-len)
             (let ((pB (u32s->u8v-le (list qlo qhi B N K 0)))
                   (p1 (u32s->u8v-le (list qlo qhi 1 N K 0))))
               (%pack-disp-record! tape 0 0 base-pso gx gyB 1 128 1 1
                 (list (list 0 bA 0) (list 1 bW 0) (list 2 bCB 0))
                 (list (list 3 pB)))
-              (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-                (c-kont-gpu-dev-wait-ticket dev tk)
+              (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
+                (blind-gpu-dev-wait-ticket! dev tk)
                 (atomic-fxbox-set! *eval-baseline-us* (max 1 (- (%now-us) t0))))
               (%pack-disp-record! tape 0 0 cand-pso gx gyB 1 128 1 1
                 (list (list 0 bA 0) (list 1 bW 0) (list 2 bCC 0))
                 (list (list 3 pB)))
-              (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-                (c-kont-gpu-dev-wait-ticket dev tk)
+              (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
+                (blind-gpu-dev-wait-ticket! dev tk)
                 (atomic-fxbox-set! *eval-cand-us* (max 1 (- (%now-us) t0))))
               (%pack-disp-record! tape 0 0 cand-pso gx 1 1 128 1 1
                 (list (list 0 bA 0) (list 1 bW 0) (list 2 bC1 0))
                 (list (list 3 p1)))
-              (let ((tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-                (c-kont-gpu-dev-wait-ticket dev tk)))
-            (c-kont-gpu-dev-read-buf dev bCB 0 c-base (* B N 4))
-            (c-kont-gpu-dev-read-buf dev bCC 0 c-cand (* B N 4))
-            (c-kont-gpu-dev-read-buf dev bC1 0 c-b1   (* N 4))
+              (let ((tk (blind-gpu-dev-submit-tape! dev tape 1)))
+                (blind-gpu-dev-wait-ticket! dev tk)))
+            (blind-gpu-dev-read-buf! dev bCB 0 c-base (* B N 4))
+            (blind-gpu-dev-read-buf! dev bCC 0 c-cand (* B N 4))
+            (blind-gpu-dev-read-buf! dev bC1 0 c-b1   (* N 4))
             (cond
               ((or (not (= (%read-gpu-buf-fnv64 dev bA (* B K 4)) a-h0))
                    (not (= (%read-gpu-buf-fnv64 dev bW w-len) w-h0)))
@@ -284,14 +286,14 @@
          (y-base (make-f32vector (* B D) 0.0))
          (y-cand (make-f32vector (* B D) 0.0))
          (y-b1   (make-f32vector D 0.0))
-         (bXB    (c-kont-gpu-dev-alloc-buf dev (* B D 4) 0))
-         (bXC    (if is-res? (c-kont-gpu-dev-alloc-buf dev (* B D 4) 0) bXB))
-         (bX1    (if is-res? (c-kont-gpu-dev-alloc-buf dev (* D 4) 0) bXB))
-         (bAdd   (and is-res? (c-kont-gpu-dev-alloc-buf dev (* B D 4) 0)))
-         (bW     (c-kont-gpu-dev-alloc-buf dev (* D 4) 0))
-         (bYB    (c-kont-gpu-dev-alloc-buf dev (* B D 4) 0))
-         (bYC    (c-kont-gpu-dev-alloc-buf dev (* B D 4) 0))
-         (bY1    (c-kont-gpu-dev-alloc-buf dev (* D 4) 0))
+         (bXB    (blind-gpu-dev-alloc-buf! dev (* B D 4) 0))
+         (bXC    (if is-res? (blind-gpu-dev-alloc-buf! dev (* B D 4) 0) bXB))
+         (bX1    (if is-res? (blind-gpu-dev-alloc-buf! dev (* D 4) 0) bXB))
+         (bAdd   (and is-res? (blind-gpu-dev-alloc-buf! dev (* B D 4) 0)))
+         (bW     (blind-gpu-dev-alloc-buf! dev (* D 4) 0))
+         (bYB    (blind-gpu-dev-alloc-buf! dev (* B D 4) 0))
+         (bYC    (blind-gpu-dev-alloc-buf! dev (* B D 4) 0))
+         (bY1    (blind-gpu-dev-alloc-buf! dev (* D 4) 0))
          (tape   (make-u8vector 256 0))
          (base-src (if is-res?
                      (let ((g (%extract-generated-msl "gemm"))
@@ -304,12 +306,12 @@
       (when (fx< i D)
         (f32vector-set! w-in i (+ 0.75 (* 0.001 (fxmodulo i 31))))
         (lp (fx+ i 1))))
-    (c-kont-gpu-dev-write-buf dev bXB 0 x-in (* B D 4))
+    (blind-gpu-dev-write-buf! dev bXB 0 x-in (* B D 4))
     (when is-res?
-      (c-kont-gpu-dev-write-buf dev bXC  0 x-in  (* B D 4))
-      (c-kont-gpu-dev-write-buf dev bX1  0 x-in  (* D 4))
-      (c-kont-gpu-dev-write-buf dev bAdd 0 ad-in (* B D 4)))
-    (c-kont-gpu-dev-write-buf dev bW 0 w-in (* D 4))
+      (blind-gpu-dev-write-buf! dev bXC  0 x-in  (* B D 4))
+      (blind-gpu-dev-write-buf! dev bX1  0 x-in  (* D 4))
+      (blind-gpu-dev-write-buf! dev bAdd 0 ad-in (* B D 4)))
+    (blind-gpu-dev-write-buf! dev bW 0 w-in (* D 4))
     (let* ((w-h0   (fnv64-f32vector w-in D))
            (ro-h0  (fnv64-f32vector (if is-res? ad-in x-in) (* B D)))
            (eps-u  (##flonum->ieee754-32 1e-6))
@@ -323,23 +325,23 @@
       (if (and base-pso (fx>= base-pso 0))
         (begin
           (%pack-disp-record! tape 0 0 base-pso B 1 1 256 1 1 (mk-bufs bXB bYB) (list (list p-slot pB)))
-          (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-            (c-kont-gpu-dev-wait-ticket dev tk)
+          (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
+            (blind-gpu-dev-wait-ticket! dev tk)
             (atomic-fxbox-set! *eval-baseline-us* (max 1 (- (%now-us) t0))))
-          (c-kont-gpu-dev-read-buf dev bYB 0 y-base (* B D 4)))
+          (blind-gpu-dev-read-buf! dev bYB 0 y-base (* B D 4)))
         (let lp ((r 0))
           (when (fx< r B)
             (rmsnorm-f32! x-in (fx* r D) w-in 0 y-base (fx* r D) D 1e-6)
             (lp (fx+ r 1)))))
       (%pack-disp-record! tape 0 0 cand-pso B 1 1 256 1 1 (mk-bufs bXC bYC) (list (list p-slot pB)))
-      (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-        (c-kont-gpu-dev-wait-ticket dev tk)
+      (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
+        (blind-gpu-dev-wait-ticket! dev tk)
         (atomic-fxbox-set! *eval-cand-us* (max 1 (- (%now-us) t0))))
       (%pack-disp-record! tape 0 0 cand-pso 1 1 1 256 1 1 (mk-bufs bX1 bY1) (list (list p-slot p1)))
-      (let ((tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-        (c-kont-gpu-dev-wait-ticket dev tk))
-      (c-kont-gpu-dev-read-buf dev bYC 0 y-cand (* B D 4))
-      (c-kont-gpu-dev-read-buf dev bY1 0 y-b1   (* D 4))
+      (let ((tk (blind-gpu-dev-submit-tape! dev tape 1)))
+        (blind-gpu-dev-wait-ticket! dev tk))
+      (blind-gpu-dev-read-buf! dev bYC 0 y-cand (* B D 4))
+      (blind-gpu-dev-read-buf! dev bY1 0 y-b1   (* D 4))
       (cond
         ((or (not (= (%read-gpu-buf-fnv64 dev bW (* D 4)) w-h0))
              (not (= (%read-gpu-buf-fnv64 dev (if is-res? bAdd bXB) (* B D 4)) ro-h0)))
@@ -379,40 +381,40 @@
         (lp (fx+ i 1))))
     (if (or (not base-pso) (fx< base-pso 0))
       -2
-      (let* ((bSO  (c-kont-gpu-dev-alloc-buf dev (* so-n 4) 0))
-             (bSMS (c-kont-gpu-dev-alloc-buf dev (* sms-n 4) 0))
-             (bOB  (c-kont-gpu-dev-alloc-buf dev (* B H 4) 0))
-             (bOC  (c-kont-gpu-dev-alloc-buf dev (* B H 4) 0))
-             (bO1  (c-kont-gpu-dev-alloc-buf dev (* H 4) 0))
-             (bPB  (c-kont-gpu-dev-alloc-buf dev 80 0))
-             (bP1  (c-kont-gpu-dev-alloc-buf dev 80 0))
+      (let* ((bSO  (blind-gpu-dev-alloc-buf! dev (* so-n 4) 0))
+             (bSMS (blind-gpu-dev-alloc-buf! dev (* sms-n 4) 0))
+             (bOB  (blind-gpu-dev-alloc-buf! dev (* B H 4) 0))
+             (bOC  (blind-gpu-dev-alloc-buf! dev (* B H 4) 0))
+             (bO1  (blind-gpu-dev-alloc-buf! dev (* H 4) 0))
+             (bPB  (blind-gpu-dev-alloc-buf! dev 80 0))
+             (bP1  (blind-gpu-dev-alloc-buf! dev 80 0))
              (so-h0  (fnv64-f32vector so-v so-n))
              (sms-h0 (fnv64-f32vector sms-v sms-n))
              (tape (make-u8vector 256 0))
              (t10k (##flonum->ieee754-32 10000.0))
              (pB   (u32s->u8v-le (list B H KV nh nkv hd 0 16 (* 32 KV) 5 0 1 t10k 0 0 0 0 0)))
              (p1   (u32s->u8v-le (list 1 H KV nh nkv hd 0 16 (* 32 KV) 5 0 1 t10k 0 0 0 0 0))))
-        (c-kont-gpu-dev-write-buf dev bSO  0 so-v  (* so-n 4))
-        (c-kont-gpu-dev-write-buf dev bSMS 0 sms-v (* sms-n 4))
-        (c-kont-gpu-dev-write-buf dev bPB  0 pB    72)
-        (c-kont-gpu-dev-write-buf dev bP1  0 p1    72)
+        (blind-gpu-dev-write-buf! dev bSO  0 so-v  (* so-n 4))
+        (blind-gpu-dev-write-buf! dev bSMS 0 sms-v (* sms-n 4))
+        (blind-gpu-dev-write-buf! dev bPB  0 pB    72)
+        (blind-gpu-dev-write-buf! dev bP1  0 p1    72)
         (%pack-disp-record! tape 0 0 base-pso nh B 1 32 1 1
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bOB 0) (list 3 bPB 0)) '())
-        (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-          (c-kont-gpu-dev-wait-ticket dev tk)
+        (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
+          (blind-gpu-dev-wait-ticket! dev tk)
           (atomic-fxbox-set! *eval-baseline-us* (max 1 (- (%now-us) t0))))
         (%pack-disp-record! tape 0 0 cand-pso nh B 1 32 1 1
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bOC 0) (list 3 bPB 0)) '())
-        (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-          (c-kont-gpu-dev-wait-ticket dev tk)
+        (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
+          (blind-gpu-dev-wait-ticket! dev tk)
           (atomic-fxbox-set! *eval-cand-us* (max 1 (- (%now-us) t0))))
         (%pack-disp-record! tape 0 0 cand-pso nh 1 1 32 1 1
           (list (list 0 bSO 0) (list 1 bSMS 0) (list 2 bO1 0) (list 3 bP1 0)) '())
-        (let ((tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-          (c-kont-gpu-dev-wait-ticket dev tk))
-        (c-kont-gpu-dev-read-buf dev bOB 0 o-base (* B H 4))
-        (c-kont-gpu-dev-read-buf dev bOC 0 o-cand (* B H 4))
-        (c-kont-gpu-dev-read-buf dev bO1 0 o-b1   (* H 4))
+        (let ((tk (blind-gpu-dev-submit-tape! dev tape 1)))
+          (blind-gpu-dev-wait-ticket! dev tk))
+        (blind-gpu-dev-read-buf! dev bOB 0 o-base (* B H 4))
+        (blind-gpu-dev-read-buf! dev bOC 0 o-cand (* B H 4))
+        (blind-gpu-dev-read-buf! dev bO1 0 o-b1   (* H 4))
         (cond
           ((or (not (= (%read-gpu-buf-fnv64 dev bSO (* so-n 4)) so-h0))
                (not (= (%read-gpu-buf-fnv64 dev bSMS (* sms-n 4)) sms-h0)))
@@ -429,8 +431,8 @@
          (g-in  (alloc-seeded-f32 n 1.0 rng))
          (ref   (make-f32vector n 0.0))
          (got   (make-f32vector n 0.0))
-         (bX    (c-kont-gpu-dev-alloc-buf dev (* n 4) 0))
-         (bG    (c-kont-gpu-dev-alloc-buf dev (* n 4) 0))
+         (bX    (blind-gpu-dev-alloc-buf! dev (* n 4) 0))
+         (bG    (blind-gpu-dev-alloc-buf! dev (* n 4) 0))
          (tape  (make-u8vector 256 0)))
     (let lp ((i 0))
       (when (fx< i n)
@@ -438,17 +440,17 @@
               (gv (f32vector-ref g-in i)))
           (f32vector-set! ref i (fl* xv (fl/ 1.0 (fl+ 1.0 (flexp (fl- 0.0 gv))))))
           (lp (fx+ i 1)))))
-    (c-kont-gpu-dev-write-buf dev bX 0 x-in (* n 4))
-    (c-kont-gpu-dev-write-buf dev bG 0 g-in (* n 4))
+    (blind-gpu-dev-write-buf! dev bX 0 x-in (* n 4))
+    (blind-gpu-dev-write-buf! dev bG 0 g-in (* n 4))
     (%pack-disp-record! tape 0 1 cand-pso n 1 1 (min 256 n) 1 1
       (list (list 0 bX 0) (list 1 bG 0))
       (list (list 2 (u32->u8v-le n))))
-    (let* ((t0 (%now-us)) (tk (c-kont-gpu-dev-submit-tape dev tape 1)))
-      (c-kont-gpu-dev-wait-ticket dev tk)
+    (let* ((t0 (%now-us)) (tk (blind-gpu-dev-submit-tape! dev tape 1)))
+      (blind-gpu-dev-wait-ticket! dev tk)
       (let ((dt (max 1 (- (%now-us) t0))))
         (atomic-fxbox-set! *eval-baseline-us* dt)
         (atomic-fxbox-set! *eval-cand-us* dt)))
-    (c-kont-gpu-dev-read-buf dev bX 0 got (* n 4))
+    (blind-gpu-dev-read-buf! dev bX 0 got (* n 4))
     (if (f32-within-tol? ref got 1e-5 n) 1 0)))
 
 (def +known-metal-eval-ops+
@@ -475,7 +477,7 @@
          (not (member op +known-metal-eval-ops+)))
      -1)
     (else
-     (let ((dev (c-kont-gpu-dev-create)))
+     (let ((dev (blind-gpu-dev-create)))
        (if (not dev)
          -2
          (unwind-protect
@@ -500,7 +502,7 @@
                   (atomic-fxbox-set! *eval-baseline-us* (max 10 dt) (memory-order release))
                   (atomic-fxbox-set! *eval-cand-us*     (max 10 dt) (memory-order release))
                   1))))
-           (c-kont-gpu-dev-close dev)))))))
+           (blind-gpu-dev-close! dev)))))))
 
 ;; Commit a certified PSO strictly if rollback epoch matches `expected-epoch`
 ;; (`-4` indicates stale promotion fenced out by a concurrent rollback).
@@ -531,7 +533,7 @@
 
 (def (%cap-dev!)
   (or (atomic-box-ref *cap-dev-box* (memory-order acquire))
-      (let ((d (c-kont-gpu-dev-create)))
+      (let ((d (blind-gpu-dev-create)))
         (atomic-box-set! *cap-dev-box* d (memory-order release))
         d)))
 
@@ -565,7 +567,7 @@
     -1
     (with-completion-fifo-gate *cap-mu*
       (let ((d (%cap-dev!)))
-        (if (not d) -1 (c-kont-gpu-dev-alloc-buf d byte-len 0))))))
+        (if (not d) -1 (blind-gpu-dev-alloc-buf! d byte-len 0))))))
 
 ;; Epoch-quiesced per-buffer reclaim via native zero-new-FFI `n_bytes == 0` sentinel
 ;; in `kont_gpu_dev_alloc_buf` (`0` on success, `-1` on invalid/already-freed id).
@@ -574,7 +576,7 @@
     -1
     (with-completion-fifo-gate *cap-mu*
       (let ((d (atomic-box-ref *cap-dev-box* (memory-order acquire))))
-        (if (not d) -1 (c-kont-gpu-dev-alloc-buf d 0 buf-id))))))
+        (if (not d) -1 (blind-gpu-dev-alloc-buf! d 0 buf-id))))))
 
 (def (mtl-cap-buf-xfer! buf-id byte-off vec byte-len is-write)
   (if (or (< buf-id 0) (< byte-off 0) (<= byte-len 0) (not vec))
@@ -584,8 +586,8 @@
         (if (not d)
           -1
           (let ((r (if (fx= is-write 0)
-                     (c-kont-gpu-dev-read-buf  d buf-id byte-off vec byte-len)
-                     (c-kont-gpu-dev-write-buf d buf-id byte-off vec byte-len))))
+                     (blind-gpu-dev-read-buf!  d buf-id byte-off vec byte-len)
+                     (blind-gpu-dev-write-buf! d buf-id byte-off vec byte-len))))
             (if (fx= r 0) 1 r)))))))
 
 (def (mtl-cap-cb-dispatch-batch! ops-u32 n-ops iters)
@@ -623,11 +625,11 @@
                       (%pack-disp-record! tape r 0 pid gx gy gz bx by bz bufs imms)
                       (olp (fx+ op 1) (fx+ r 1)))))))
             (let* ((t0 (%now-us))
-                   (tk (c-kont-gpu-dev-submit-tape d tape nd)))
+                   (tk (blind-gpu-dev-submit-tape! d tape nd)))
               (if (fx< tk 0)
                 0
                 (begin
-                  (c-kont-gpu-dev-wait-ticket d tk)
+                  (blind-gpu-dev-wait-ticket! d tk)
                   (max 1000 (* (max 1 (- (%now-us) t0)) 1000)))))))))))
 
 (def (mtl-cap-release! kind handle-id)
@@ -638,7 +640,7 @@
      (let ((d (with-completion-fifo-gate *cap-mu*
                 (atomic-box-swap! *cap-dev-box* #f (memory-order acquire-release)))))
        (when d
-         (c-kont-gpu-dev-close d)))
+         (blind-gpu-dev-close! d)))
      1)
     (else 1)))
 

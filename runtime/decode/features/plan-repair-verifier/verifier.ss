@@ -12,7 +12,8 @@
 ;;; across an injected `CandidateParallelExecutorIface`.
 
 (import :std/sync/atomic
-        :std/os/signal
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-env-get host-process-run-capture)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
@@ -76,7 +77,7 @@
 
 (def (external-verifier-allowed?)
   => :boolean
-  (let ((v (getenv "KONTINUUM_ALLOW_EXTERNAL_VERIFIER" #f)))
+  (let ((v (host-env-get "KONTINUUM_ALLOW_EXTERNAL_VERIFIER" #f)))
     (and (string? v) (or (string=? v "1") (string=? v "true")))))
 
 ;; Run a short-lived isolated subprocess with stdin payload and strict timeout.
@@ -85,36 +86,14 @@
                                (args : :list)
                                (stdin-str : :string)
                                (timeout-ms : :fixnum))
-  (let* ((timeout-s (max 0.05 (/ (exact->inexact timeout-ms) 1000.0)))
-         (p (open-process
-              (list path: exe-path
-                    arguments: args
-                    stdin-redirection: #t
-                    stdout-redirection: #t
-                    stderr-redirection: #t))))
-    (with-catch
-      (lambda (_e)
-        (with-catch void (lambda () (kill (process-pid p) SIGKILL)))
-        (with-catch void (lambda () (close-port p)))
-        (values -1 "subprocess_error" #f))
-      (lambda ()
-        (display stdin-str p)
-        (force-output p)
-        (close-output-port p)
-        (let ((rc (process-status p timeout-s -999)))
-          (if (fx= rc -999)
-            (begin
-              (with-catch void (lambda () (kill (process-pid p) SIGKILL)))
-              (with-catch void (lambda () (process-status p 1.0 -1)))
-              (with-catch void (lambda () (close-port p)))
-              (values -1 "verifier_timeout" #t))
-            (let ((out (let lp ((acc '()))
-                         (let ((ln (read-line p)))
-                           (if (eof-object? ln)
-                             (apply string-append (reverse acc))
-                             (lp (cons (string-append ln "\n") acc)))))))
-              (with-catch void (lambda () (close-port p)))
-              (values rc out #f))))))))
+  (let-values (((rc out to?)
+                (host-process-run-capture exe-path args
+                                          stdin-str: stdin-str
+                                          stderr-to-stdout?: #t
+                                          timeout-ms: timeout-ms)))
+    (if to?
+      (values -1 "verifier_timeout" #t)
+      (values rc out #f))))
 
 (def (%verify-regex-match (pattern : :string) (text : :string))
   (with-catch

@@ -28,7 +28,9 @@
         (only-in :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
                  make-gpu-prog-staging-capability
                  register-gpu-prog-staging-capability!)
-        :tao3k/kontinuum/csrc/ffi-gpu-device
+        :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+                 dock-native-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
                  active-execution-platform)
         "gguf-mmap-store.ss"
@@ -245,7 +247,7 @@
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-create store max-seq-len)
-  (let ((dev (c-kont-gpu-dev-create)))
+  (let ((dev (blind-gpu-dev-create)))
     (unless dev (error "gpu-prog-create: kont_gpu_dev_create failed"))
     (let* ((init-b (%platform-initial-batch-cap))
            (p (make-gpu-program
@@ -296,7 +298,7 @@
   (when (and prog (gpu-program-dev prog))
     (shared-encoder-cell-close! (gpu-program-shared-enc-cell prog))
     (hash-clear! (gpu-program-recur-tape-cache prog))
-    (c-kont-gpu-dev-close (gpu-program-dev prog))
+    (blind-gpu-dev-close! (gpu-program-dev prog))
     (set! (gpu-program-dev prog) #f)))
 
 (def (%record-buf-meta! prog id stride-bytes alloc-bytes kind)
@@ -314,7 +316,7 @@
 
 ;; Allocate raw device buffer with exact byte size (`storage-kind`: 0=shared, 1=private).
 (def (gpu-prog-alloc-raw-buf! prog n-bytes (storage-kind 0))
-  (let ((id (c-kont-gpu-dev-alloc-buf (gpu-program-dev prog) n-bytes storage-kind)))
+  (let ((id (blind-gpu-dev-alloc-buf! (gpu-program-dev prog) n-bytes storage-kind)))
     (when (< id 0) (error "gpu-prog-alloc-raw-buf! failed" n-bytes storage-kind))
     (%record-buf-meta! prog id n-bytes n-bytes (if (= storage-kind 1) 2 0))
     id))
@@ -323,7 +325,7 @@
 (def (gpu-prog-free-buf! prog buf-id)
   (if (or (not prog) (not (gpu-program-dev prog)) (< buf-id 0))
     -1
-    (let ((rc (c-kont-gpu-dev-alloc-buf (gpu-program-dev prog) 0 buf-id)))
+    (let ((rc (blind-gpu-dev-alloc-buf! (gpu-program-dev prog) 0 buf-id)))
       (when (and (= rc 0) (< buf-id (vector-length (gpu-program-buf-bytes prog))))
         (vector-set! (gpu-program-buf-strides prog) buf-id 0)
         (vector-set! (gpu-program-buf-bytes prog)   buf-id 0)
@@ -375,7 +377,7 @@
                         (* stride-bytes bcap)
                         stride-bytes))
          (storage     (if (= kind 2) 1 0))
-         (id          (c-kont-gpu-dev-alloc-buf (gpu-program-dev prog) alloc-bytes storage)))
+         (id          (blind-gpu-dev-alloc-buf! (gpu-program-dev prog) alloc-bytes storage)))
     (when (< id 0) (error "gpu-prog-alloc-buf! failed" stride-bytes kind))
     (%record-buf-meta! prog id stride-bytes alloc-bytes kind)
     id))
@@ -384,7 +386,7 @@
   (let-values (((path off gt nb) (gguf-mmap-store-tensor-span (gpu-program-store prog) tensor-name)))
     (if (or (not path) (= nb 0))
       -1
-      (let ((wid (c-kont-gpu-dev-bind-file-range (gpu-program-dev prog) path off nb)))
+      (let ((wid (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) path off nb)))
         (when (>= wid 0)
           (let ((wd (%ensure-vec-cap! (gpu-program-weight-dtypes prog) wid 0)))
             (set! (gpu-program-weight-dtypes prog) wd)
@@ -460,7 +462,7 @@
       -1)))
 
 (def (gpu-prog-copy-buf! src-p src-b src-off dst-p dst-b dst-off nb)
-  (c-kont-gpu-dev-copy-buf (gpu-program-dev src-p) src-b src-off
+  (blind-gpu-dev-copy-buf! (gpu-program-dev src-p) src-b src-off
                            (gpu-program-dev dst-p) dst-b dst-off nb))
 
 ;; Non-blocking same-device async BLIT_COPY via 1-record POD tape -> returns ticket id.
@@ -470,32 +472,32 @@
     (gpu-prog-submit-tape! prog tape 1)))
 
 (def (gpu-prog-write-u8! prog bid off u8 nb)
-  (c-kont-gpu-dev-write-buf (gpu-program-dev prog) bid off u8 nb))
+  (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off u8 nb))
 (def (gpu-prog-write-u32! prog bid off u32 cnt)
-  (c-kont-gpu-dev-write-buf (gpu-program-dev prog) bid off u32 (* cnt 4)))
+  (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off u32 (* cnt 4)))
 (def (gpu-prog-write-f32! prog bid off f32 cnt)
-  (c-kont-gpu-dev-write-buf (gpu-program-dev prog) bid off f32 (* cnt 4)))
+  (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off f32 (* cnt 4)))
 (def (gpu-prog-read-u32! prog bid off u32 cnt)
-  (c-kont-gpu-dev-read-buf (gpu-program-dev prog) bid off u32 (* cnt 4)))
+  (blind-gpu-dev-read-buf! (gpu-program-dev prog) bid off u32 (* cnt 4)))
 (def (gpu-prog-read-f32! prog bid off f32 cnt)
-  (c-kont-gpu-dev-read-buf (gpu-program-dev prog) bid off f32 (* cnt 4)))
+  (blind-gpu-dev-read-buf! (gpu-program-dev prog) bid off f32 (* cnt 4)))
 
 (def (gpu-prog-submit-tape! prog tape-u8 nd (mark-recur-saved 0))
-  (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape-u8 nd)))
+  (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape-u8 nd)))
     (when (and (>= tk 0) (not (= mark-recur-saved 0)))
       (set! (gpu-program-recur-inputs-saved? prog) #t))
     tk))
 
-(def (gpu-prog-poll-ticket prog tk) (c-kont-gpu-dev-poll-ticket (gpu-program-dev prog) tk))
-(def (gpu-prog-wait-ticket! prog tk) (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk))
-(def (gpu-prog-release-tickets! prog) (c-kont-gpu-dev-release-tickets (gpu-program-dev prog)))
+(def (gpu-prog-poll-ticket prog tk) (blind-gpu-dev-poll-ticket (gpu-program-dev prog) tk))
+(def (gpu-prog-wait-ticket! prog tk) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk))
+(def (gpu-prog-release-tickets! prog) (blind-gpu-dev-release-tickets! (gpu-program-dev prog)))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Pure-Scheme Shader Library & PSO Registry
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-load-library! prog lib-slot shader-src (fast-math 1))
-  (let ((rc (c-kont-gpu-dev-load-library (gpu-program-dev prog) lib-slot shader-src fast-math)))
+  (let ((rc (blind-gpu-dev-load-library! (gpu-program-dev prog) lib-slot shader-src fast-math)))
     (when (= rc 0)
       (hash-clear! (gpu-program-pso-cache prog))
       (when (= lib-slot 1)
@@ -504,8 +506,8 @@
 
 (def (gpu-prog-compile-pso! prog shader-src fn-name)
   (let* ((dev (gpu-program-dev prog))
-         (rc  (c-kont-gpu-dev-load-library dev 7 shader-src 0)))
-    (if (< rc 0) rc (c-kont-gpu-dev-resolve-pso dev 7 fn-name 0 0 0 0))))
+         (rc  (blind-gpu-dev-load-library! dev 7 shader-src 0)))
+    (if (< rc 0) rc (blind-gpu-dev-resolve-pso! dev 7 fn-name 0 0 0 0))))
 
 (def (gpu-prog-register-amx-pso! prog spec-kind tt shader-src fn-name)
   (let ((pid (gpu-prog-compile-pso! prog shader-src fn-name)))
@@ -524,7 +526,7 @@
              (hit (hash-get (gpu-program-pso-cache prog) key)))
         (if hit
           hit
-          (let ((pid (c-kont-gpu-dev-resolve-pso
+          (let ((pid (blind-gpu-dev-resolve-pso!
                        (gpu-program-dev prog) lib-slot fn-name has-tt tt has-b64 b64)))
             (when (>= pid 0)
               (hash-put! (gpu-program-pso-cache prog) key pid)
@@ -567,8 +569,8 @@
           (when (pair? xs)
             (%write-blit-zero! tape i (car xs))
             (lp (cdr xs) (+ i 1))))
-        (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
-          (when (>= tk 0) (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk)))))))
+        (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
+          (when (>= tk 0) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk)))))))
 
 (def (%ensure-recur-scanned! prog)
   (unless (gpu-program-recur-scanned? prog)
@@ -741,8 +743,8 @@
     (let* ((nd (length pairs)) (tape (make-u8vector (* nd +dev-disp-bytes+) 0)))
       (let lp ((xs pairs) (i 0))
         (when (pair? xs) (%write-blit-copy! tape i (caar xs) (cdar xs)) (lp (cdr xs) (+ i 1))))
-      (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
-        (if (< tk 0) -2 (begin (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) 0))))))
+      (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
+        (if (< tk 0) -2 (begin (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) 0))))))
 
 ;; Dock authentic Tier-1 `:clan/poo/mop` `GpuProgStagingCap.` downward into `Std.Contracts`.
 (register-gpu-prog-staging-capability!

@@ -99,9 +99,12 @@
 (def *pf-fb-updates* (make-atomic-fxbox 0))
 (def *hw-itl-heal-events* (make-atomic-fxbox 0))
 
-(def (hw-calibrated?) => :boolean (hw-calib-state-calibrated? (%hw-calib-ref)))
-(def (hw-b-ridge) => :fixnum (hw-calib-state-b-ridge (%hw-calib-ref)))
-(def (hw-kv-ms-per-k) => :flonum (hw-calib-state-kv-ms-per-k (%hw-calib-ref)))
+(def (hw-calibrated?) => :boolean
+  (if (hw-calib-state-calibrated? (%hw-calib-ref)) #t #f))
+(def (hw-b-ridge) => :fixnum
+  (:- (hw-calib-state-b-ridge (%hw-calib-ref)) :fixnum))
+(def (hw-kv-ms-per-k) => :flonum
+  (:- (hw-calib-state-kv-ms-per-k (%hw-calib-ref)) :flonum))
 (def (hw-t-anchor-ref (idx : :fixnum)) => :flonum
   (f64vector-ref (hw-calib-state-t-anchors (%hw-calib-ref)) idx))
 
@@ -531,7 +534,7 @@
 
 (def (adaptive-prefill-chunk-cap) => :fixnum
   (let ((ov (atomic-fxbox-ref *hw-pf-c-max-override* (memory-order acquire)))
-        (cmax (hw-calib-state-pf-c-max (%hw-calib-ref))))
+        (cmax (:- (hw-calib-state-pf-c-max (%hw-calib-ref)) :fixnum)))
     (if (fx> ov 0)
       (fxmin cmax ov)
       cmax)))
@@ -602,7 +605,7 @@
 
 (def (current-itl-budget-ms)
   => :flonum
-  (hw-calib-state-itl-budget-ms (%hw-calib-ref)))
+  (:- (hw-calib-state-itl-budget-ms (%hw-calib-ref)) :flonum))
 
 (def (record-plain-wave-feedback! (wave-rows : :fixnum) (wave-ms : :flonum) (pure-decode? #t))
   => :void

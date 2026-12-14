@@ -511,7 +511,7 @@
                    ((nf2 _2 __2) (verify-docs-directory! "docs/00-09-rfcs")))
         (check (= nf0 1) => #t)
         (check (= nf1 5) => #t)
-        (check (= nf2 5) => #t))
+        (check (= nf2 6) => #t))
       (when (file-exists? "docs/10-19-users")
         (let-values (((nfu _u __u) (verify-docs-directory! "docs/10-19-users" (current-directory) "docs/contracts" strict-settlement?: #t)))
           (check (= nfu 3) => #t)))
@@ -532,8 +532,8 @@
       (let* ((plan (plan-docs-consolidation '("docs/templates" "docs/00-09-rfcs")))
              (nfiles (cadr (assq 'total-scanned-files (cdr plan))))
              (nwos   (cadr (assq 'total-work-orders (cdr plan)))))
-        (check (= nfiles 10) => #t)
-        (check (= nwos 10) => #t)))
+        (check (= nfiles 11) => #t)
+        (check (= nwos 11) => #t)))
 
     (test-case "All 5 positive settled archetypes + cross-doc ::#custom-id relations + 30 adversarial mutants across 7 shards pass fail-closed"
       (for-each run-org-adversarial-shard!

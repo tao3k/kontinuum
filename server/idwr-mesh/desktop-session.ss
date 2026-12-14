@@ -15,6 +15,7 @@
 ;;;     completing the exact remaining tokens with 0 lost / 0 duplicated tokens.
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-spawn)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -79,11 +80,9 @@
   (let* ((gxi-bin (%resolve-worker-gxi-bin gxi-bin))
          (port (or port-override (.@ sess tcp-port)))
          (p-opt (string-append "-:p" (number->string (fxmax 1 (##current-vm-processor-count)))))
-         (proc (open-process (list path: gxi-bin
-                                   arguments: (list p-opt (.@ sess worker-script) (number->string port))
-                                   stdin-redirection: #f
-                                   stdout-redirection: #t
-                                   stderr-redirection: #f))))
+         (proc (host-process-spawn gxi-bin
+                                   (list p-opt (.@ sess worker-script) (number->string port))
+                                   stdin?: #f stdout?: #t stderr?: #f)))
     (let wait-ready ()
       (let ((line (read-line proc)))
         (when (eof-object? line) (error "DesktopSessionController: worker exited before READY"))

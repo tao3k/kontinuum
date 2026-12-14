@@ -25,6 +25,8 @@
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
         :std/sync/atomic
         :std/sync/nursery
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
@@ -316,66 +318,62 @@
         (lp (cons ch acc))))))
 
 (def (%run-cmd-capture (bin : :string) (args : :list))
-  (let* ((proc (open-process
-                 (list path: bin arguments: args
-                       stdin-redirection: #f
-                       stdout-redirection: #t
-                       stderr-redirection: #t)))
-         (out (%read-all-str proc))
-         (st (process-status proc)))
-    (close-port proc)
+  (let-values (((st out _to?) (host-process-run-capture bin args stderr-to-stdout?: #t)))
     (values (fx= st 0) out)))
 
 (def (make-workspace-clang-oracle eid (root-dir : :string) (rel-c-file : :string)
-                                  clang-bin: (cbin "/usr/bin/clang"))
-  (make-verifier-engine
-    eid
-    (lambda (_self _cand-scope _cand-idx _probs _prov)
-      (let-values (((ok out)
-                    (%run-cmd-capture cbin
-                      (list "-fsyntax-only" "-Wall" "-Werror" "-std=c11"
-                            (string-append "-I" root-dir)
-                            (tx-workspace-resolve-path root-dir rel-c-file)))))
-        (cond
-          (ok (values #t 'clang-ws-clean))
-          ((%substr? out "undeclared") (values #f 'clang-undeclared-identifier))
-          ((%substr? out "incompatible") (values #f 'clang-type-mismatch))
-          (else (values #f 'clang-compile-error)))))))
+                                  clang-bin: (cbin #f))
+  (let ((resolved (or cbin (host-process-resolve-executable "clang" '("/usr/bin" "/opt/homebrew/bin")) "clang")))
+    (make-verifier-engine
+      eid
+      (lambda (_self _cand-scope _cand-idx _probs _prov)
+        (let-values (((ok out)
+                      (%run-cmd-capture resolved
+                        (list "-fsyntax-only" "-Wall" "-Werror" "-std=c11"
+                              (string-append "-I" root-dir)
+                              (tx-workspace-resolve-path root-dir rel-c-file)))))
+          (cond
+            (ok (values #t 'clang-ws-clean))
+            ((%substr? out "undeclared") (values #f 'clang-undeclared-identifier))
+            ((%substr? out "incompatible") (values #f 'clang-type-mismatch))
+            (else (values #f 'clang-compile-error))))))))
 
 (def (make-workspace-cbmc-oracle eid (root-dir : :string) (rel-c-file : :string)
-                                 cbmc-bin: (cbin "/opt/homebrew/bin/cbmc"))
-  (make-verifier-engine
-    eid
-    (lambda (_self _cand-scope _cand-idx _probs _prov)
-      (let-values (((ok out)
-                    (%run-cmd-capture cbin
-                      (list "--z3" "--bounds-check"
-                            "--signed-overflow-check" "--unsigned-overflow-check"
-                            (string-append "-I" root-dir)
-                            (tx-workspace-resolve-path root-dir rel-c-file)))))
-        (cond
-          (ok (values #t 'cbmc-ws-proven))
-          ((or (%substr? out "arithmetic overflow") (%substr? out "underflow"))
-           (values #f 'cbmc-overflow))
-          ((%substr? out "array bounds") (values #f 'cbmc-bounds-violation))
-          ((%substr? out "assertion") (values #f 'cbmc-assertion-failure))
-          (else (values #f 'cbmc-verification-failed)))))))
+                                 cbmc-bin: (cbin #f))
+  (let ((resolved (or cbin (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc")))
+    (make-verifier-engine
+      eid
+      (lambda (_self _cand-scope _cand-idx _probs _prov)
+        (let-values (((ok out)
+                      (%run-cmd-capture resolved
+                        (list "--z3" "--bounds-check"
+                              "--signed-overflow-check" "--unsigned-overflow-check"
+                              (string-append "-I" root-dir)
+                              (tx-workspace-resolve-path root-dir rel-c-file)))))
+          (cond
+            (ok (values #t 'cbmc-ws-proven))
+            ((or (%substr? out "arithmetic overflow") (%substr? out "underflow"))
+             (values #f 'cbmc-overflow))
+            ((%substr? out "array bounds") (values #f 'cbmc-bounds-violation))
+            ((%substr? out "assertion") (values #f 'cbmc-assertion-failure))
+            (else (values #f 'cbmc-verification-failed))))))))
 
 (def (make-workspace-sysml-oracle eid (root-dir : :string) (rel-sysml-file : :string)
                                   (audit-calc : :string)
-                                  sysml-bin: (sbin "/opt/homebrew/bin/sysml"))
-  (make-verifier-engine
-    eid
-    (lambda (_self _cand-scope _cand-idx _probs _prov)
-      (let-values (((ok out)
-                    (%run-cmd-capture sbin
-                      (list "-strict" "-no-record-cache" "-validate"
-                            "-calc" audit-calc
-                            (tx-workspace-resolve-path root-dir rel-sysml-file)))))
-        (cond
-          ((and ok (%substr? out "= true")) (values #t 'sysml-ws-valid))
-          ((%substr? out "= false") (values #f 'sysml-audit-false))
-          (else (values #f 'sysml-validation-error)))))))
+                                  sysml-bin: (sbin #f))
+  (let ((resolved (or sbin (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml")))
+    (make-verifier-engine
+      eid
+      (lambda (_self _cand-scope _cand-idx _probs _prov)
+        (let-values (((ok out)
+                      (%run-cmd-capture resolved
+                        (list "-strict" "-no-record-cache" "-validate"
+                              "-calc" audit-calc
+                              (tx-workspace-resolve-path root-dir rel-sysml-file)))))
+          (cond
+            ((and ok (%substr? out "= true")) (values #t 'sysml-ws-valid))
+            ((%substr? out "= false") (values #f 'sysml-audit-false))
+            (else (values #f 'sysml-validation-error))))))))
 
 ;;; =========================================================================
 ;;; 4. Tri-Plane Atomic Transactional `epistemic-amb` Execution Loop (`REQ-IDWR-17`)

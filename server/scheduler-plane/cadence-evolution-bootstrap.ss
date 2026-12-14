@@ -25,7 +25,7 @@
 ;;;      when a `serve-ensemble-handle` (or `crucible-federated-inbox`) is active.
 ;;; ZERO hardcoded machine specs, GiB floors, model names, or fixed cadence counts.
 
-(import
+(import (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         (only-in :clan/poo/object .o .@ .call .mix .has? object?)
         :std/sync/atomic
@@ -178,7 +178,7 @@
                            (let ((v (*evolution-cadence-waves*)))
                              (if (and (fixnum? v) (fx> v 0)) v 8))))
            (eff-lin      (or lineage-path
-                             (let ((p (getenv "KONTINUUM_EVOLUTION_LINEAGE_PATH" #f)))
+                             (let ((p (host-env-get "KONTINUUM_EVOLUTION_LINEAGE_PATH" #f)))
                                (and (string? p) (fx> (string-length p) 0) p))))
            (eff-min-blk  (if (and (integer? kv-min-blocks) (> kv-min-blocks 0))
                            (:- kv-min-blocks :integer)

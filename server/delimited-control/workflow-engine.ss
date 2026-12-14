@@ -17,6 +17,7 @@
 
 (import :std/control
         (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-signal-pid!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
                  event-latch-wait-timeout!)
@@ -33,16 +34,10 @@
   (and (string? hay) (string? needle) (rc-string-contains? hay needle)))
 
 (def (%send-posix-sigkill! pid)
-  ;; Deterministic POSIX `SIGKILL` via strict `/bin/kill` allowlist (zero shell).
+  ;; Deterministic POSIX `SIGKILL` routed strictly through Tier-1 `HostProcessCap.`.
   (when (and (integer? pid) (> pid 1))
-    (let ((p (open-process (list path: "/bin/kill"
-                                 arguments: (list "-9" (number->string pid))
-                                 stdin-redirection: #f
-                                 stdout-redirection: #f
-                                 stderr-redirection: #f))))
-      (with-catch void (lambda () (process-status p)))
-      (with-catch void (lambda () (close-port p)))
-      (event-latch-wait-timeout! (create-event-latch 'workflow-sigkill-settle) 0.08))))
+    (host-process-signal-pid! pid 9)
+    (event-latch-wait-timeout! (create-event-latch 'workflow-sigkill-settle) 0.08)))
 
 (def (%resilient-workflow-call! eng thunk)
   ;; Runs `thunk` under the active `with-resilient-continuation-supervisor`.

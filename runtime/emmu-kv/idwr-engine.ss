@@ -12,6 +12,8 @@
 
 (import :std/crypto/digest
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-footprint-kb host-os-port-page-size)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/tensor-ops
@@ -102,15 +104,17 @@
         (u64vector-set! out-u64-8 3 64)
         (u64vector-set! out-u64-8 4 (if (and (fixnum? arg0) (fx< avail-mb arg0)) 1 0))
         1))
-     ((and (fx= dom 1) (fx= op 2)) ;; phys footprint KB & memory breakdown
-      (u64vector-set! out-u64-8 0 65536)
-      (u64vector-set! out-u64-8 1 64)
-      (u64vector-set! out-u64-8 2 64)
-      (u64vector-set! out-u64-8 3 48)
-      (u64vector-set! out-u64-8 4 16)
-      1)
-     ((and (fx= dom 2) (fx= op 3)) ;; POSIX page size
-      (u64vector-set! out-u64-8 0 +page-size+)
+     ((and (fx= dom 1) (fx= op 2)) ;; phys footprint KB & memory breakdown via HostOsTelemetryCap.
+      (let* ((kb (host-os-port-footprint-kb))
+             (mb (fxmax 1 (fxquotient kb 1024))))
+        (u64vector-set! out-u64-8 0 kb)
+        (u64vector-set! out-u64-8 1 mb)
+        (u64vector-set! out-u64-8 2 mb)
+        (u64vector-set! out-u64-8 3 (fxquotient (fx* mb 3) 4))
+        (u64vector-set! out-u64-8 4 (fxmax 0 (fx- mb (fxquotient (fx* mb 3) 4))))
+        1))
+     ((and (fx= dom 2) (fx= op 3)) ;; OS page size via HostOsTelemetryCap.
+      (u64vector-set! out-u64-8 0 (host-os-port-page-size))
       1)
      ((and (fx= dom 3) (fx= op 4)) ;; Metal alloc bytes & device ok
       (u64vector-set! out-u64-8 0 67108864)

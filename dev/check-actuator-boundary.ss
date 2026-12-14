@@ -10,8 +10,10 @@
 ;;;   1. Positive allowlists for `csrc/`, `csrc/include/`, and `csrc/backends/`.
 ;;;   2. Monotonic ceiling (`<= 13`) on explicit FFI bindings in `csrc/ffi*.ss`.
 ;;;   3. Zero hardcoded `kernel void` shaders in `csrc/backends/metal/` (`<= 1` file).
-;;;   4. Zero `csrc/ffi` imports inside pure-Scheme planes (`std/`, `runtime/emmu-kv/`,
-;;;      `kernel/tile-lang/`, `reasoning/`).
+;;;   4. Sole-edge FFI confinement: across ALL 8 pure-Scheme planes (`std/`,
+;;;      `profiles/`, `compiler/`, `kernel/`, `models/`, `reasoning/`,
+;;;      `runtime/`, `server/`), ZERO `csrc/ffi` imports are permitted except
+;;;      the single physical adapter `runtime/substrate-bridge/blind-gpu-device-adapter.ss`.
 ;;;   5. Zero umbrella `csrc/ffi` or build-time `shader-bundle*` imports in server specs.
 
 (export assert-pure-scheme-control-plane-boundary!
@@ -136,21 +138,25 @@
           (set! leaks (cons (string-append "METAL_DIR_FILE_CAP_EXCEEDED: "
                                            (number->string n-files) " > 1")
                             leaks)))))
-    ;; 4. Pure-Scheme FFI boundary: zero `csrc/ffi` imports outside the actuator/bridge edge
-    (for-each
-      (lambda (plane)
-        (%for-each-ss (string-append srcdir "/" plane) plane
-          (lambda (full rel)
-            (call-with-input-file full
-              (lambda (p)
-                (let lp ()
-                  (let ((ln (read-line p)))
-                    (unless (eof-object? ln)
-                      (when (and (%sub-contains? ln "csrc/ffi")
-                                 (%sub-contains? (%strip-comment ln) "csrc/ffi"))
-                        (set! leaks (cons (string-append "FFI_BOUNDARY_VIOLATION: " rel) leaks)))
-                      (lp)))))))))
-      '("std" "runtime/emmu-kv" "kernel/tile-lang" "reasoning"))
+    ;; 4. Sole-edge FFI confinement across ALL 8 production planes:
+    ;;    only `runtime/substrate-bridge/blind-gpu-device-adapter.ss` may import `csrc/ffi`.
+    (let ((ffi-adapter-allowlist '("runtime/substrate-bridge/blind-gpu-device-adapter.ss")))
+      (for-each
+        (lambda (plane)
+          (%for-each-ss (string-append srcdir "/" plane) plane
+            (lambda (full rel)
+              (unless (member rel ffi-adapter-allowlist)
+                (call-with-input-file full
+                  (lambda (p)
+                    (let lp ()
+                      (let ((ln (read-line p)))
+                        (unless (eof-object? ln)
+                          (let ((cl (%strip-comment ln)))
+                            (when (and (%sub-contains? cl ":tao3k/kontinuum/csrc/ffi")
+                                       (not (%sub-contains? cl "\"")))
+                              (set! leaks (cons (string-append "FFI_BOUNDARY_VIOLATION: " rel) leaks))))
+                          (lp))))))))))
+        '("std" "profiles" "compiler" "kernel" "models" "reasoning" "runtime" "server")))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: FFI/C-Actuator Boundary breached!"
              (reverse leaks))))

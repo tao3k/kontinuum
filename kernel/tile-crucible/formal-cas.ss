@@ -19,6 +19,8 @@
                  funflow-dag-build
                  funflow-resume-plan
                  funflow-canonical-sha256)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-env-get host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/contracts/types
                  PositiveInt
                  NonNegativeInt
@@ -302,14 +304,7 @@
       (string-append "sha256:" (hex-encode (sha256 buf))))))
 
 (def (%find-exe (name : :string))
-  (let ((path-env (getenv "PATH" "")))
-    (let lp ((dirs (%str-split-char path-env #\:)))
-      (if (null? dirs)
-        #f
-        (let ((cand (string-append (car dirs) "/" name)))
-          (if (and (file-exists? cand) (eq? (file-type cand) 'regular))
-            cand
-            (lp (cdr dirs))))))))
+  (host-process-resolve-executable name))
 
 (def (%probe-tool-version exe) => :string
   (if (not exe)
@@ -317,15 +312,12 @@
     (:- (with-catch
           (lambda (_) "unknown")
           (lambda ()
-            (let* ((p (open-process (list path: exe
-                                          arguments: '("--version")
-                                          stdin-redirection: #f
-                                          stdout-redirection: #t
-                                          stderr-redirection: #t)))
-                   (ln (read-line p))
-                   (_st (process-status p)))
-              (close-port p)
-              (if (string? ln) ln "unknown"))))
+            (let-values (((_rc out _to?)
+                          (host-process-run-capture exe '("--version") stderr-to-stdout?: #t)))
+              (if (and (string? out) (fx> (string-length out) 0))
+                (let ((nl (string-index out #\newline)))
+                  (if nl (substring out 0 nl) out))
+                "unknown"))))
         :string)))
 
 (def (%unit-command-descriptor unit)
@@ -410,19 +402,8 @@
                   (exp-rc (caddr c)))
              (if (not (and (string? exe) (file-exists? exe)))
                (values 'prover-binary-missing -1 (max 0 (- (%now-ms) t0)))
-               (let* ((p   (open-process (list path: exe
-                                               arguments: args
-                                               stdin-redirection: #f
-                                               stdout-redirection: #t
-                                               stderr-redirection: #t)))
-                      (_out (let drain ()
-                              (let ((ln (read-line p)))
-                                (unless (eof-object? ln) (drain)))))
-                      (raw (process-status p))
-                      (_cl (close-port p))
-                      (rc  (if (= (bitwise-and raw 127) 0)
-                             (arithmetic-shift raw -8)
-                             (- (bitwise-and raw 127)))))
+               (let-values (((rc _out _to?)
+                             (host-process-run-capture exe args stderr-to-stdout?: #t)))
                  (if (= rc exp-rc)
                    (lp (cdr rest))
                    (values 'failed rc (max 0 (- (%now-ms) t0)))))))))))))
@@ -454,7 +435,7 @@
        premise-bridge: (premise-fn #f))
   (let* ((t0      (%now-ms))
          (l1      (or l1-opt (default-tile-formal-l1-store)))
-         (cas-dir (or cas-dir-opt (getenv "KONTINUUM_FORMAL_CAS_DIR" ".cache/formal-cas"))))
+         (cas-dir (or cas-dir-opt (host-env-get "KONTINUUM_FORMAL_CAS_DIR" ".cache/formal-cas"))))
     (cond
       ((not (element? FormalGatePolicySymbol gate-policy))
        (.cc FormalGateReceiptBase.

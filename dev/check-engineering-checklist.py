@@ -119,21 +119,22 @@ def main() -> int:
     rx_host_path = re.compile(r'"/(Users|home|tmp|var/tmp)/')
     rx_getenv = re.compile(r"\(getenv\b")
     allowed_getenv_files = {
+        "std/contracts/host-os-port-capability.ss",
         "std/ops/runtime-paths.ss",
         "std/testing/live-suite-fixture.ss",
         "std/testing/live-suite-runner.ss",
-        "kernel/tile-crucible/formal-cas.ss",
-        "runtime/decode/features/plan-repair-verifier/verifier.ss",
-        "runtime/evolution/device-eval-bridge.ss",
-        "runtime/residency/features/crucible-cadence/stage.ss",
-        "runtime/residency/features/kv-slice-worker/worker.ss",
-        "runtime/residency/features/serving-session-records/records.ss",
-        "server/scheduler-plane/cadence-evolution-bootstrap.ss",
         "server/http-plane/kontinuum.ss",
         "server/http-plane/kontinuum-serve.ss",
         "server/http-plane/serve-boot-config.ss",
-        "server/speculative-plane/runtime-profile.ss",
         "server/actor-protocol/serve-ensemble.ss",
+    }
+    rx_os_proc_spawn = re.compile(r"\((?:open-process|open-input-process|run-process|shell-command)\b")
+    allowed_os_proc_files = {
+        "std/contracts/host-os-port-capability.ss",
+    }
+    rx_ffi_import = re.compile(r":tao3k/kontinuum/csrc/ffi\b")
+    allowed_ffi_adapter_files = {
+        "runtime/substrate-bridge/blind-gpu-device-adapter.ss",
     }
     rx_silent_catch = re.compile(
         r"with-catch\s+\(lambda\s+\([^)]*\)\s+(#f|#t|\(void\)|'\(\)|0|-1|\"\"|'none|'error)\s*\)"
@@ -146,7 +147,7 @@ def main() -> int:
         r"\bjson\b|read-json|string->json|json-object|->json|json->|"
         r"\bhex\b|hex->|->hex|"
         r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|read-bounded-regular-sexp|"
-        r"open-input|open-output|open-process|open-file-device|"
+        r"open-input|open-output|open-process|open-file-device|host-process-run-capture|\(kill\s|"
         r"call-with-input-file|read\s+srv|import-module|"
         r"apply-span-edits/verified|fold-thought-source->holes|lex-source-with-grammar-entry|prepare-thought-region-source|"
         r"\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|-abort!|-cancel!|"
@@ -221,6 +222,8 @@ def main() -> int:
     build_spec_files_checked = 0
     pkg_missing_build_ss = []
     bare_string_contains = []
+    raw_ffi_imports_outside_adapter = []
+    raw_os_proc_spawns_outside_port = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -370,6 +373,10 @@ def main() -> int:
                             getenv_boundary += 1
                         else:
                             getenv_non_boundary.append((p, idx))
+                    if rx_ffi_import.search(code) and p not in allowed_ffi_adapter_files:
+                        raw_ffi_imports_outside_adapter.append((p, idx))
+                    if rx_os_proc_spawn.search(code) and p not in allowed_os_proc_files:
+                        raw_os_proc_spawns_outside_port.append((p, idx))
                     if "with-catch" in code:
                         pair = " ".join(
                             strip_comments(x).strip()
@@ -678,7 +685,9 @@ def main() -> int:
         f"BUILD_SPEC_INTEGRITY_VIOLATIONS={len(build_spec_integrity_violations)} "
         f"BUILD_SPEC_UNLISTED_MODULES={len(build_spec_unlisted_modules)} "
         f"PKG_MISSING_BUILD_SS={len(pkg_missing_build_ss)} "
-        f"BARE_STRING_CONTAINS={len(bare_string_contains)}"
+        f"BARE_STRING_CONTAINS={len(bare_string_contains)} "
+        f"RAW_FFI_IMPORTS_OUTSIDE_ADAPTER={len(raw_ffi_imports_outside_adapter)} "
+        f"RAW_OS_PROCESS_SPAWNS_OUTSIDE_PORT={len(raw_os_proc_spawns_outside_port)}"
     )
     print(
         f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
@@ -783,6 +792,14 @@ def main() -> int:
         hard_failures.append(f"PKG_MISSING_BUILD_SS={pkg_missing_build_ss[:10]}")
     if bare_string_contains:
         hard_failures.append(f"BARE_STRING_CONTAINS={bare_string_contains[:10]}")
+    if raw_ffi_imports_outside_adapter:
+        hard_failures.append(
+            f"RAW_FFI_IMPORTS_OUTSIDE_ADAPTER={raw_ffi_imports_outside_adapter[:10]}"
+        )
+    if raw_os_proc_spawns_outside_port:
+        hard_failures.append(
+            f"RAW_OS_PROCESS_SPAWNS_OUTSIDE_PORT={raw_os_proc_spawns_outside_port[:10]}"
+        )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(
             f"HYGIENE={legacy_hits}/{smp_hits}/{milestone_code_hits}/{milestone_comment_hits}/{stale_mutex_comment_hits}/{len(digit_filenames)}"

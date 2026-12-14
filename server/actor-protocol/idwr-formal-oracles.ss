@@ -21,6 +21,8 @@
 ;;;      (`spawn-idwr-tcp-bridge!`, `idwr-tcp-send-frame`, `stop-idwr-tcp-bridge!`).
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
@@ -84,54 +86,52 @@
     #t #f))
 
 (def (make-cbmc-verifier-engine eid cand-harness-fn
-                                cbmc-path:   (cbin : :string := "/opt/homebrew/bin/cbmc")
+                                cbmc-path:   (cbin :? :string := #f)
                                 include-dir: (inc #f)
                                 tmp-prefix:  (tpre : :string := (runtime-scratch-path "kont_cbmc_cand")))
-  (make-verifier-engine
-    eid
-    (lambda (_self _child ci _probs prov)
-      (let* ((src  (cand-harness-fn ci prov))
-             (path (%next-oracle-tmp-path tpre ci ".c"))
-             (args (append '("--z3" "--bounds-check" "--signed-overflow-check" "--unsigned-overflow-check")
-                           (if inc (list "-I" inc) '())
-                           (list path))))
-        (try
-          (call-with-output-file path (lambda (p) (display src p)))
-          (let* ((proc (open-process (list path: cbin arguments: args stderr-redirection: #t)))
-                 (out  (%drain-port-str proc))
-                 (st   (process-status proc)))
-            (close-port proc)
-            (if (and (fx= st 0) (%substr? out "VERIFICATION SUCCESSFUL"))
-              (values #t 'cbmc-z3-proven)
-              (values #f (%classify-cbmc-output out))))
-          (finally (when (file-exists? path) (delete-file path))))))))
+  (let ((resolved-cbin (or cbin (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc")))
+    (make-verifier-engine
+      eid
+      (lambda (_self _child ci _probs prov)
+        (let* ((src  (cand-harness-fn ci prov))
+               (path (%next-oracle-tmp-path tpre ci ".c"))
+               (args (append '("--z3" "--bounds-check" "--signed-overflow-check" "--unsigned-overflow-check")
+                             (if inc (list "-I" inc) '())
+                             (list path))))
+          (try
+            (call-with-output-file path (lambda (p) (display src p)))
+            (let-values (((st out _to?)
+                          (host-process-run-capture resolved-cbin args stderr-to-stdout?: #t)))
+              (if (and (fx= st 0) (%substr? out "VERIFICATION SUCCESSFUL"))
+                (values #t 'cbmc-z3-proven)
+                (values #f (%classify-cbmc-output out))))
+            (finally (when (file-exists? path) (delete-file path)))))))))
 
 (def (make-sysml-verifier-engine eid cand-sysml-fn
-                                 sysml-path: (sbin : :string := "/opt/homebrew/bin/sysml")
+                                 sysml-path: (sbin :? :string := #f)
                                  calc-expr:  (cexpr #f)
                                  tmp-prefix: (tpre : :string := (runtime-scratch-path "kont_sysml_cand")))
-  (make-verifier-engine
-    eid
-    (lambda (_self _child ci _probs prov)
-      (let* ((src  (cand-sysml-fn ci prov))
-             (path (%next-oracle-tmp-path tpre ci ".sysml"))
-             (args (append '("-strict" "-no-record-cache" "-validate")
-                           (if cexpr (list "-calc" cexpr) '())
-                           (list path))))
-        (try
-          (call-with-output-file path (lambda (p) (display src p)))
-          (let* ((proc (open-process (list path: sbin arguments: args stderr-redirection: #t)))
-                 (out  (%drain-port-str proc))
-                 (st   (process-status proc)))
-            (close-port proc)
-            (cond
-              ((not (fx= st 0))
-               (values #f (if (%substr? out "syntax") 'sysml-syntax-error 'sysml-validation-error)))
-              ((and cexpr (%substr? out "= false"))
-               (values #f 'sysml-audit-false))
-              (else
-               (values #t 'sysml-strict-valid))))
-          (finally (when (file-exists? path) (delete-file path))))))))
+  (let ((resolved-sbin (or sbin (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml")))
+    (make-verifier-engine
+      eid
+      (lambda (_self _child ci _probs prov)
+        (let* ((src  (cand-sysml-fn ci prov))
+               (path (%next-oracle-tmp-path tpre ci ".sysml"))
+               (args (append '("-strict" "-no-record-cache" "-validate")
+                             (if cexpr (list "-calc" cexpr) '())
+                             (list path))))
+          (try
+            (call-with-output-file path (lambda (p) (display src p)))
+            (let-values (((st out _to?)
+                          (host-process-run-capture resolved-sbin args stderr-to-stdout?: #t)))
+              (cond
+                ((not (fx= st 0))
+                 (values #f (if (%substr? out "syntax") 'sysml-syntax-error 'sysml-validation-error)))
+                ((and cexpr (%substr? out "= false"))
+                 (values #f 'sysml-audit-false))
+                (else
+                 (values #t 'sysml-strict-valid))))
+            (finally (when (file-exists? path) (delete-file path)))))))))
 
 ;;; =========================================================================
 ;;; 3. Closed-Loop Self-Learning `EMMU-MemTree` Consolidation (`REQ-IDWR-16`)

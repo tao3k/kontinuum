@@ -12,6 +12,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
@@ -35,7 +36,7 @@
 
 (def (env-int (name : :string) (default-val : :fixnum))
   => :fixnum
-  (let ((s (getenv name #f)))
+  (let ((s (host-env-get name #f)))
     (if s
       (let ((n (string->number s)))
         (if (fixnum? n) n default-val))
@@ -71,7 +72,7 @@
 ;;; (`c-kont-model-name`), never from directory or filename heuristics.
 (def (resolve-model-identity model (override-name :? :string := #f))
   => :string
-  (let ((env-name (or override-name (getenv "KONTINUUM_MODEL_NAME" #f))))
+  (let ((env-name (or override-name (host-env-get "KONTINUUM_MODEL_NAME" #f))))
     (cond
      ((and (string? env-name) (fx> (string-length env-name) 0)) env-name)
      (model (:- (c-kont-model-name model) :string))

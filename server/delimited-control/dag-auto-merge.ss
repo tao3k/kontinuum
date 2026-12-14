@@ -19,6 +19,8 @@
 ;;;        (`abort-current-continuation`) whenever `conf_milli < prune_threshold_milli`!
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
@@ -128,9 +130,10 @@
             (sysml-subprocs . 0)
             (cbmc-subprocs  . 0)
             (exit-code      . -1)
-            (oracle-bin     . "/opt/homebrew/bin/sysml")
+            (oracle-bin     . ,(or (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml"))
             (reason         . "invalid-oracle-telemetry-int"))
           (let* ((seq   (atomic-fxbox-next-seq! seq-box))
+                 (sbin  (or (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml"))
                  (path  (runtime-scratch-path
                           (string-append "kont_sysml_oracle_"
                                          (number->string (##os-getpid)) "_"
@@ -150,25 +153,17 @@
             (try
               (call-with-output-file (list path: path truncate: #t)
                 (lambda (p) (display sysml-src p)))
-              (let* ((proc (open-process
-                             (list path: "/opt/homebrew/bin/sysml"
-                                   arguments: (list "-strict" "-eval" "CandidateOracle::Admitted()" path)
-                                   stdin-redirection: #f
-                                   stdout-redirection: #t
-                                   stderr-redirection: #t)))
-                     (out  (let lp ((acc '()))
-                             (let ((ln (read-line proc)))
-                               (if (eof-object? ln)
-                                 (apply string-append (reverse acc))
-                                 (lp (cons (string-append ln "\n") acc))))))
-                     (st   (process-status proc)))
-                (with-catch void (lambda () (close-port proc)))
+              (let-values (((st out _to?)
+                            (host-process-run-capture
+                              sbin
+                              (list "-strict" "-eval" "CandidateOracle::Admitted()" path)
+                              stderr-to-stdout?: #t)))
                 `((passed         . ,(and (= st 0) (%sub-contains? out "= true")))
                   (subprocess     . #t)
                   (sysml-subprocs . 1)
                   (cbmc-subprocs  . 0)
                   (exit-code      . ,st)
-                  (oracle-bin     . "/opt/homebrew/bin/sysml")))
+                  (oracle-bin     . ,sbin)))
               (finally
                 (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
 
@@ -195,9 +190,10 @@
             (sysml-subprocs . 0)
             (cbmc-subprocs  . 0)
             (exit-code      . -1)
-            (oracle-bin     . "/opt/homebrew/bin/cbmc")
+            (oracle-bin     . ,(or (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc"))
             (reason         . "invalid-oracle-telemetry-int"))
           (let* ((seq   (atomic-fxbox-next-seq! seq-box))
+                 (cbin  (or (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc"))
                  (path  (runtime-scratch-path
                           (string-append "kont_cbmc_oracle_"
                                          (number->string (##os-getpid)) "_"
@@ -219,32 +215,20 @@
             (try
               (call-with-output-file (list path: path truncate: #t)
                 (lambda (p) (display c-src p)))
-              (let* ((proc (open-process
-                             (list path: "/opt/homebrew/bin/cbmc"
-                                   arguments: (list "--z3" path)
-                                   stdin-redirection: #f
-                                   stdout-redirection: #t
-                                   stderr-redirection: #t)))
-                     (out  (let lp ((acc '()))
-                             (let ((ln (read-line proc)))
-                               (if (eof-object? ln)
-                                 (apply string-append (reverse acc))
-                                 (lp (cons (string-append ln "\n") acc))))))
-                     (st   (process-status proc)))
-                (with-catch void (lambda () (close-port proc)))
+              (let-values (((st out _to?)
+                            (host-process-run-capture cbin (list "--z3" path) stderr-to-stdout?: #t)))
                 `((passed         . ,(and (= st 0) (%sub-contains? out "VERIFICATION SUCCESSFUL")))
                   (subprocess     . #t)
                   (sysml-subprocs . 0)
                   (cbmc-subprocs  . 1)
                   (exit-code      . ,st)
-                  (oracle-bin     . "/opt/homebrew/bin/cbmc")))
+                  (oracle-bin     . ,cbin)))
               (finally
                 (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
 
 (def (make-formal-dual-oracle-verifier min-ple-required)
-  ;; (`REQ-IDWR-50`): Conjunctive Dual Formal Engine Oracle.
-  ;; Executes BOTH real `/opt/homebrew/bin/sysml -strict` AND real
-  ;; `/opt/homebrew/bin/cbmc --z3` while big MoE is zero-RAM-parked (`active_big = 0`).
+  ;; Conjunctive Dual Formal Engine Oracle (portable `HostProcessCap.` dispatch):
+  ;; executes BOTH `sysml -strict` AND `cbmc --z3` while big MoE is zero-RAM-parked.
   ;; A candidate branch is admitted iff BOTH formal engines prove it sound!
   (let ((sysml-fn (make-formal-sysml-oracle-verifier min-ple-required))
         (cbmc-fn  (make-formal-cbmc-oracle-verifier min-ple-required)))
@@ -259,7 +243,10 @@
           (cbmc-subprocs  . 1)
           (sysml-passed   . ,s-ok)
           (cbmc-passed    . ,c-ok)
-          (oracle-bin     . "/opt/homebrew/bin/sysml+/opt/homebrew/bin/cbmc"))))))
+          (oracle-bin     . ,(string-append
+                               (or (cdr (assq 'oracle-bin s-res)) "sysml")
+                               "+"
+                               (or (cdr (assq 'oracle-bin c-res)) "cbmc"))))))))
 
 (.def (EpistemicBranchJudge. self [EpistemicEngine.])
   engine-id:             'epistemic-branch-judge

@@ -55,6 +55,21 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    actuator never allocates model policy state or calls back into Scheme.
 3. *Control-Plane FFI Firewall*: Enforced at build time by
    [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]].
+   Across all 8 pure-Scheme planes (=std/=, =profiles/=, =compiler/=, =kernel/=,
+   =models/=, =reasoning/=, =runtime/=, =server/=), zero modules may import
+   =csrc/ffi-gpu-device= except the sole physical edge adapter
+   [[file:../../runtime/substrate-bridge/blind-gpu-device-adapter.ss][blind-gpu-device-adapter.ss]],
+   which docks onto Tier-1 POO CLOS-MOP
+   [[file:../../std/contracts/blind-gpu-device-capability.ss::BlindGpuDeviceCap.][BlindGpuDeviceCap.]].
+4. *Host OS / Subprocess / Environment Port Decoupling*: All non-boot
+   environment reads, subprocess invocations, executable lookups, POSIX signals,
+   and OS telemetry probes cross strictly through Tier-1 POO CLOS-MOP slices
+   (=HostEnvCap.=, =HostProcessCap.=, =HostOsTelemetryCap.=) in
+   [[file:../../std/contracts/host-os-port-capability.ss][host-os-port-capability.ss]],
+   proven unbounded in
+   [[file:../../dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean][PhysicalWorldPortDecouplingSafety.lean]]
+   and checked against 4 adversarial mutants in
+   [[file:../../dev/proofs/quint/physical_world_port_decoupling_negative_mutants.qnt][physical_world_port_decoupling_negative_mutants.qnt]].
 
 ** 25.01.20 Authoring Pattern & POO Implementation
 :PROPERTIES:

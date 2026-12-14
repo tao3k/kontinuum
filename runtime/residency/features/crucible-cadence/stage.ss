@@ -29,6 +29,7 @@
 (import :std/encoding/json
         :std/sync/atomic
         (only-in :clan/poo/object .o .@ .call .mix .slot? object?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
@@ -243,7 +244,7 @@
                   (fx> (string-length (.@ tp catalog-bundle-dir)) 0))
              (.@ tp catalog-bundle-dir))
             (else
-             (let ((e (getenv "KONTINUUM_TILE_CATALOG_DIR" #f)))
+             (let ((e (host-env-get "KONTINUUM_TILE_CATALOG_DIR" #f)))
                (and (string? e) (fx> (string-length e) 0) e)))))))
 
     (def (maybe-persist-and-writeback-evolution! adpt) => :void

@@ -16,6 +16,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
         (only-in :clan/poo/object .call)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/ops/clock now-s)
         "./types.ss"
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
@@ -92,7 +93,7 @@
 ;; Process-startup cached `KONTINUUM_KV_*` flags: zero POSIX `getenv()` scans
 ;; on the GPU wave thread (`refresh-kv-tiering-env-cache!` re-reads if mutated).
 (def (%env-enabled? (name : :string)) => :boolean
-  (let ((v (getenv name #f)))
+  (let ((v (host-env-get name #f)))
     (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off"))))))
 
 (def *kv-prefetch-gate-mode* (make-parameter "cost"))

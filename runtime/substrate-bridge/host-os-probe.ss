@@ -18,7 +18,10 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :std/misc/process run-process)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-run-capture
+                 make-host-os-telemetry-capability
+                 register-host-os-telemetry-capability!)
         (only-in :std/os/pid getpid)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?)
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
@@ -88,8 +91,11 @@
   (with-catch
     (lambda (_) "")
     (lambda ()
-      (let ((out (run-process cmd coprocess: (lambda (p) (read-line p #f)))))
-        (if (string? out) out "")))))
+      (if (pair? cmd)
+        (let-values (((_rc out _to?)
+                      (host-process-run-capture (car cmd) (cdr cmd) stderr-to-stdout?: #f)))
+          (if (string? out) out ""))
+        ""))))
 
 (def (%read-file-str path)
   (with-catch
@@ -593,7 +599,14 @@
 (def (tpr-cap-mask) (cond-expand (darwin 15) (else 10)))
 (def (erw-cap-mask) (cond-expand (darwin 31) (else 13)))
 
-;; Register host telemetry slice into Tier-1 blind substrate registry (Theorem 61).
+;; Register host telemetry slices into Tier-1 blind capability registries.
+(register-host-os-telemetry-capability!
+  (make-host-os-telemetry-capability
+    'runtime-substrate-bridge-host-os-probe
+    (lambda () (cond (+macos?+ 'macos) (+linux?+ 'linux) (else 'portable)))
+    (lambda () (vector-ref (%get-static-topo) 8))
+    host-process-rss-kb))
+
 (register-substrate-host-capability!
   (make-substrate-host-capability
     'runtime-substrate-bridge-host-os-probe

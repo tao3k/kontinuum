@@ -27,6 +27,8 @@
 ;;;        candidate C11 patches and parses stderr into structured conflict tags.
 
 (import :gerbil/runtime/thread
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :clan/poo/object .call)
         :std/actor
@@ -456,22 +458,22 @@
                    (number->string n) "_" (number->string ci) ".c")))
 
 (def (make-clang-syntax-verifier-engine eid cand-source-fn
-                                        clang-path: (cbin : :string := "/usr/bin/clang")
+                                        clang-path: (cbin :? :string := #f)
                                         tmp-prefix: (tpre : :string := (runtime-scratch-path "kont_clang_cand")))
-  (make-verifier-engine
-    eid
-    (lambda (_self _child ci _probs prov)
-      (let* ((src  (cand-source-fn ci prov))
-             (path (%next-clang-tmp-path tpre ci)))
-        (try
-          (call-with-output-file path (lambda (p) (display src p)))
-          (let* ((proc (open-process (list path: cbin
-                                           arguments: (list "-fsyntax-only" "-Wall" "-Werror" "-std=c11" path)
-                                           stderr-redirection: #t)))
-                 (out  (%read-all-string proc))
-                 (st   (process-status proc)))
-            (close-port proc)
-            (if (fx= st 0)
-              (values #t 'clang-c11-clean)
-              (values #f (%classify-clang-stderr out))))
-          (finally (when (file-exists? path) (delete-file path))))))))
+  (let ((resolved-cbin (or cbin (host-process-resolve-executable "clang" '("/usr/bin" "/opt/homebrew/bin")) "clang")))
+    (make-verifier-engine
+      eid
+      (lambda (_self _child ci _probs prov)
+        (let* ((src  (cand-source-fn ci prov))
+               (path (%next-clang-tmp-path tpre ci)))
+          (try
+            (call-with-output-file path (lambda (p) (display src p)))
+            (let-values (((st out _to?)
+                          (host-process-run-capture
+                            resolved-cbin
+                            (list "-fsyntax-only" "-Wall" "-Werror" "-std=c11" path)
+                            stderr-to-stdout?: #t)))
+              (if (fx= st 0)
+                (values #t 'clang-c11-clean)
+                (values #f (%classify-clang-stderr out))))
+            (finally (when (file-exists? path) (delete-file path)))))))))

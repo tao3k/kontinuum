@@ -11,7 +11,7 @@
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! pack-gpu-dispatch-256b!
                  pack-gpu-blit-copy-256b!)
-        :tao3k/kontinuum/csrc/ffi-gpu-device
+        :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
         "ple-host-gather.ss"
         "device-program.ss")
 
@@ -222,9 +222,9 @@
                         `((0 ,kv-k) (1 ,kv-v) (2 ,plan-b))
                         `((3 ,stride) (4 ,kv-cap) (5 ,pov))))
                     (lp (cdr xs) (+ i 1)))))
-              (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
+              (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
                 (if (< tk 0) -5
-                  (let ((wrc (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk)))
+                  (let ((wrc (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk)))
                     (when (= wrc 0)
                       (gpu-prog-bump-kv-write-epoch! prog)
                       (gpu-prog-bump-kv-compaction-epoch! prog))
@@ -237,8 +237,8 @@
     (if hit
       (let ((nd (cdr hit)))
         (if (= nd 0) 0
-          (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) (car hit) nd)))
-            (if (< tk 0) -2 (begin (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) 0)))))
+          (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) (car hit) nd)))
+            (if (< tk 0) -2 (begin (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) 0)))))
       (let* ((entries (gpu-program-recur-entries prog))
              (pairs   (let lp ((xs entries) (acc '()))
                         (if (null? xs) (reverse acc)
@@ -254,8 +254,8 @@
               (lp (cdr xs) (+ i 1)))))
         (hash-put! cache key (cons tape nd))
         (if (= nd 0) 0
-          (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
-            (if (< tk 0) -2 (begin (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) 0))))))))
+          (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
+            (if (< tk 0) -2 (begin (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) 0))))))))
 
 (def (%ple-restore-host! prog)
   (let ((ple (gpu-program-ple prog)))
@@ -349,8 +349,8 @@
             (tape (vector-ref entry 0)) (nd (vector-ref entry 1)))
        (when cmp? (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+))
        (for-each (lambda (off) (%put-u32! tape off pos0)) (vector-ref entry 2))
-       (let* ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd))
-              (rc (if (>= tk 0) (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) -3)))
+       (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
+              (rc (if (>= tk 0) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) -3)))
          (when (= rc 0)
            (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
              (when ple
@@ -432,7 +432,7 @@
                       (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) (6 ,(u32vector-ref op 4)) (13 ,plan-b))
                     `((7 ,(u32vector-ref op 25)) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,(u32vector-ref op 28)) (12 ,(u32vector-ref op 33))))
                   (set! nd (+ nd 1)) (set! gi (+ gi 1)))))))
-         (let* ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd))
-                (rc (if (>= tk 0) (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) -3)))
+         (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
+                (rc (if (>= tk 0) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) -3)))
            (when (= rc 0) (set! (gpu-program-wave-gdn-readonly? prog) 0))
            rc))))))
