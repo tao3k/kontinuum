@@ -2,19 +2,25 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Length/ROI-Dominant Draft-Federation Arbiter (`SuffixTreeDrafter` vs `W6->W4`
-;;; `EpistemicTraceJit`) (`runtime/decode/features/jacobi-lookahead/draft-federation-arbiter.ss`).
+;;; Context-Depth & Length/ROI-Dominant Draft-Federation Arbiter
+;;; (`SuffixTreeDrafter` vs `W6->W4` `EpistemicTraceJit`)
+;;; (`runtime/decode/features/jacobi-lookahead/draft-federation-arbiter.ss`).
 ;;;
-;;; Matches `dev/proofs/lean/persistent-cps-mimo/FourDimFederationAndComposedPvmClosure.lean`
-;;; (Theorems 1..6 & `[RED-NEG 56..58]`):
+;;; Matches `FourDimFederationAndComposedPvmClosure.lean` (`[RED-NEG 56..58]`) and
+;;; `ContextDepthFederationAndMconeIsolation.lean` (Theorems 2..6 & `[RED-NEG 61..62]`):
 ;;;   - When `SuffixTreeDrafter` has no admitted match (`sx-len <= 1`), any valid
 ;;;     `TraceJit` cascade hit (`'hi6` or Maxwell-gated `'lo4`) wins.
 ;;;   - When `SuffixTreeDrafter` has an admitted match (`sx-len > 1`):
-;;;       * Promoted `W6` (`'hi6`) beats a linear suffix chain (`sx-branches = 0`)
-;;;         iff `tj-len > sx-len`, and beats a branched suffix tree (`sx-branches > 0`)
-;;;         iff `tj-len >= 2 * sx-len` — eliminating `[RED-NEG 56]` short-repeat shadowing!
-;;;       * Maxwell-gated `W4` (`'lo4`) NEVER overrides a branched suffix tree, and
-;;;         beats a linear suffix chain ONLY when `tj-len >= 2 * sx-len` (`[RED-NEG 57]`).
+;;;       * Promoted `W_hi` (`'hi6`):
+;;;           - Strictly dominates whenever `tj-window > sx-match-depth` (deeper
+;;;             cross-session verified context evidence defeats shallow intra-turn
+;;;             extrapolations like `" n "` — eliminating `[RED-NEG 61]`!).
+;;;           - Otherwise (`sx-match-depth >= tj-window`), linear suffix requires
+;;;             `tj-len > sx-len` and branched suffix requires `tj-len >= 2 * sx-len`.
+;;;       * Maxwell-gated `W_lo` (`'lo4`):
+;;;           - NEVER overrides a branched suffix tree (`[RED-NEG 62]`).
+;;;           - Beats linear suffix iff `(tj-window > sx-match-depth ∧ tj-len >= sx-len)`
+;;;             OR `tj-len >= 2 * sx-len` (`[RED-NEG 57]`).
 ;;;   - Hardware `linearWaveCap` is enforced fail-closed (`[RED-NEG 58]`) and every
 ;;;     winning chain is unconditionally verified on GPU (`0-ULP` exact).
 ;;;
@@ -31,42 +37,56 @@
 (export
   DraftFederationArbiter.
   draft-federation-arbitrate          draft-federation-arbitrate$clos-generic
+  draft-federation-arbitrate-depth    draft-federation-arbitrate-depth$clos-generic
   draft-federation-select-wave!)
 
 (.def (DraftFederationArbiter. self [AlgorithmEngineBase. ReactiveConfigLensMixin.])
-  feature-name:        'decode-length-roi-draft-federation-arbiter
-  implementation-name: 'suffix-tree-vs-w6-w4-trace-jit-length-dominant-arbiter
+  feature-name:        'decode-context-depth-draft-federation-arbiter
+  implementation-name: 'suffix-tree-vs-w6-w4-trace-jit-context-depth-dominant-arbiter
   zero-ulp-exact?:     #t)
 
 (.defgeneric draft-federation-arbitrate (arbiter sx-len sx-branches tj-len tj-tier))
+(.defgeneric draft-federation-arbitrate-depth (arbiter sx-len sx-branches sx-match-depth tj-len tj-tier tj-window))
 
 (without-observation
   (lambda ()
     (.defmethod (engine-capabilities (e (prototype DraftFederationArbiter.)))
       (qualifier policy-append)
-      '(length-roi-draft-federation hi6-anti-shadowing lo4-two-x-margin))
+      '(context-depth-draft-federation length-roi-draft-federation hi6-anti-shadowing lo4-two-x-margin))
 
-    ;; Exact 1-to-1 implementation of `arbitrateDraftFederation` in
-    ;; `FourDimFederationAndComposedPvmClosure.lean`.
-    (.defmethod (draft-federation-arbitrate (a (prototype DraftFederationArbiter.))
-                                            sx-len sx-branches tj-len tj-tier)
+    ;; Exact 1-to-1 implementation of `arbitrateContextDepth` in
+    ;; `ContextDepthFederationAndMconeIsolation.lean` (Theorems 2..6 & `[RED-NEG 61..62]`).
+    (.defmethod (draft-federation-arbitrate-depth (a (prototype DraftFederationArbiter.))
+                                                  sx-len sx-branches sx-match-depth
+                                                  tj-len tj-tier tj-window)
       (let ((sn (:- sx-len :fixnum))
             (sb (:- sx-branches :fixnum))
-            (tn (:- tj-len :fixnum)))
-        (if (fx<= sn 1)
-          (if (and (fx> tn 1) (not (eq? tj-tier 'miss)))
-            'trace-jit
-            'none)
-          (cond
-            ((eq? tj-tier 'hi6)
-             (if (fx= sb 0)
-               (if (fx> tn sn) 'trace-jit 'suffix)
-               (if (fx>= tn (fx* 2 sn)) 'trace-jit 'suffix)))
-            ((eq? tj-tier 'lo4)
-             (if (and (fx= sb 0) (fx>= tn (fx* 2 sn)))
-               'trace-jit
-               'suffix))
-            (else 'suffix)))))))
+            (sd (:- sx-match-depth :fixnum))
+            (tn (:- tj-len :fixnum))
+            (tw (:- tj-window :fixnum)))
+        (cond
+          ((fx<= sn 1)
+           (if (and (fx> tn 1) (not (eq? tj-tier 'miss))) 'trace-jit 'none))
+          ((fx<= tn 1) 'suffix)
+          ((eq? tj-tier 'hi6)
+           (cond
+             ((fx> tw sd) 'trace-jit)
+             ((fx= sb 0) (if (fx> tn sn) 'trace-jit 'suffix))
+             (else (if (fx>= tn (fx* 2 sn)) 'trace-jit 'suffix))))
+          ((eq? tj-tier 'lo4)
+           (if (and (fx= sb 0)
+                    (or (and (fx> tw sd) (fx>= tn sn))
+                        (fx>= tn (fx* 2 sn))))
+             'trace-jit
+             'suffix))
+          (else 'suffix))))
+
+    ;; Backward-consistent 4-arg facade (`sx-match-depth = 6` -> pure length/ROI comparison).
+    (.defmethod (draft-federation-arbitrate (a (prototype DraftFederationArbiter.))
+                                            sx-len sx-branches tj-len tj-tier)
+      (draft-federation-arbitrate-depth
+        a sx-len sx-branches 6 tj-len tj-tier
+        (cond ((eq? tj-tier 'hi6) 6) ((eq? tj-tier 'lo4) 4) (else 0))))))
 
 ;; Arbitrate between an already-staged `SuffixTreeDrafter` proposal in
 ;; `v-toks-buf`/`v-pars-buf` and an optional `TraceJitWaveBridge.` cascade peek.
@@ -90,7 +110,8 @@
                                     (v-pars-buf : :s32vector)
                                     (room : :fixnum)
                                     (has-rec? : :boolean)
-                                    (has-moe? : :boolean))
+                                    (has-moe? : :boolean)
+                                    sx-ml-eff: (sx-ml-eff : :fixnum := 0))
   (let ((bcap (fxmin (s32vector-length v-toks-buf) (s32vector-length v-pars-buf))))
     (let-values (((tj-n draft tier max-len)
                   (if (trace-jit-wave-bridge? trace-jit-opt)
@@ -98,7 +119,12 @@
                       (:- trace-jit-opt trace-jit-wave-bridge)
                       cur-tok room has-rec? has-moe? hot? bcap)
                     (values 1 #f 'miss 0))))
-      (let ((winner (draft-federation-arbitrate arbiter sx-n-eff sx-br-eff tj-n tier)))
+      (let* ((tj-w   (if (trace-jit-wave-bridge? trace-jit-opt)
+                       (trace-jit-bridge-tier-window
+                         (:- trace-jit-opt trace-jit-wave-bridge) tier)
+                       0))
+             (winner (draft-federation-arbitrate-depth
+                       arbiter sx-n-eff sx-br-eff sx-ml-eff tj-n tier tj-w)))
         (cond
           ((and (eq? winner 'trace-jit) (trace-jit-wave-bridge? trace-jit-opt))
            (let-values (((wn hit?)

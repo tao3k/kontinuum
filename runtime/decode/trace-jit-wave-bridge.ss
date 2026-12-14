@@ -49,6 +49,8 @@
   trace-jit-tile-aligned-span-len
   create-trace-jit-wave-bridge
   trace-jit-bridge-set-quotient!
+  trace-jit-bridge-set-eos-ids!
+  trace-jit-bridge-tier-window
   trace-jit-bridge-reset-context!
   trace-jit-bridge-seed-tokens!
   trace-jit-bridge-peek-chain!
@@ -225,6 +227,7 @@
    (gen-in-turn            : :fixnum)
    (last-canonical?        : :boolean)
    (last-hit-tier          : :symbol)  ;; 'miss | 'hi6 | 'lo4
+   (eos-ids                : :list)    ;; EOS token IDs capping post-EOS harvest (`[RED-NEG 63]`)
    (anchor-scratch         : :u32vector)
    (lo-scratch             : :u32vector)
    (span-scratch           : :u32vector)
@@ -354,7 +357,7 @@
                  jit jlo #f #f (and q-on? quotient-opt) cascade-policy
                  fast? q-on? ctbl lwarm lmina mcld?
                  promote-hits max-entries hi-w lo-w slen strd auto-learn? 1
-                 (make-s32vector +trace-jit-bridge-ring-cap+ -1) 0 0 q-on? 'miss
+                 (make-s32vector +trace-jit-bridge-ring-cap+ -1) 0 0 q-on? 'miss '()
                  (make-u32vector hi-w 0)
                  (make-u32vector (fxmax 1 lo-w) 0)
                  (make-u32vector slen 0)
@@ -412,6 +415,22 @@
         (when (eq? st 'promoted)
           (set! b.spans-promoted (fx+ b.spans-promoted 1))))))
   (void))
+
+;; Configure EOS token IDs so `observe-committed!` retains the deterministic
+;; `EOS` token at `b.ring` tail while dropping `100%` of post-EOS speculative
+;; bonus tokens BEFORE pushing or harvesting (`[RED-NEG 63]`).
+(def (trace-jit-bridge-set-eos-ids! (bridge : trace-jit-wave-bridge) (eos-ids : :list)) => :void
+  (using (b bridge :- trace-jit-wave-bridge)
+    (set! b.eos-ids eos-ids))
+  (void))
+
+;; Exact verified anchor context depth `W_tj` for a cascade tier (`'hi6`, `'lo4`, `'miss`).
+(def (trace-jit-bridge-tier-window (bridge : trace-jit-wave-bridge) (tier : :symbol)) => :fixnum
+  (using (b bridge :- trace-jit-wave-bridge)
+    (cond
+      ((eq? tier 'hi6) b.anchor-window)
+      ((eq? tier 'lo4) b.lo-window)
+      (else 0))))
 
 ;; Trim `n-extra` trailing post-EOS tokens from the rolling anchor ring so
 ;; speculative waves that accept past EOS never shift `flush-tail!` alignment!
@@ -601,8 +620,7 @@
   (using (b bridge :- trace-jit-wave-bridge)
     (when (fx> n-acc 0)
       (let-values (((q-on? hi-jit lo-jit) (%bridge-active-tiers b)))
-        (let ((eff-can? (or q-on? (and canonical? (canonical-quotient-session? b.quotient-opt))))
-              (qs       (and q-on? b.quotient-opt)))
+        (let ((eff-can? (or q-on? (and canonical? (canonical-quotient-session? b.quotient-opt)))))
           (set! b.last-canonical? eff-can?)
           (%bridge-ensure-tail-tok! b cur-tok)
           (when was-hit?
@@ -618,12 +636,22 @@
                     (fx+ (epistemic-trace-jit-accepted-tokens (:- lo-jit epistemic-trace-jit)) d-acc)))
                 (epistemic-trace-jit-accepted-tokens-set!
                   hi-jit (fx+ (epistemic-trace-jit-accepted-tokens hi-jit) d-acc)))))
-          (let ((aw   b.anchor-window)
-                (lo-w b.lo-window)
-                (slen b.learn-span-len)
-                (strd b.learn-stride)
-                (spn  b.span-scratch))
-            (do ((i 0 (fx+ i 1))) ((fx>= i n-acc))
+          (let* ((aw    b.anchor-window)
+                 (lo-w  b.lo-window)
+                 (slen  b.learn-span-len)
+                 (strd  b.learn-stride)
+                 (spn   b.span-scratch)
+                 (eids  b.eos-ids)
+                 ;; Post-EOS harvest purity (`ContextDepthFederationAndMconeIsolation.lean` Thm 7 & `[RED-NEG 63]`):
+                 ;; observe `[0 .. eosIdx]` inclusive of deterministic EOS, excluding all post-EOS bonus tokens!
+                 (eff-n (if (null? eids)
+                          n-acc
+                          (let ck ((k 0))
+                            (cond
+                              ((fx>= k n-acc) n-acc)
+                              ((memv (s32vector-ref out-accepted k) eids) (fx+ k 1))
+                              (else (ck (fx+ k 1))))))))
+            (do ((i 0 (fx+ i 1))) ((fx>= i eff-n))
               (let ((tk (s32vector-ref out-accepted i)))
                 (%bridge-push-tok! b tk)
                 (set! b.gen-in-turn (fx+ b.gen-in-turn 1))
@@ -740,6 +768,8 @@
   tile-aligned-span-len:   trace-jit-tile-aligned-span-len
   create:              create-trace-jit-wave-bridge
   set-quotient!:       trace-jit-bridge-set-quotient!
+  set-eos-ids!:        trace-jit-bridge-set-eos-ids!
+  tier-window:         trace-jit-bridge-tier-window
   reset-context!:      trace-jit-bridge-reset-context!
   seed-tokens!:        trace-jit-bridge-seed-tokens!
   peek-chain!:         trace-jit-bridge-peek-chain!

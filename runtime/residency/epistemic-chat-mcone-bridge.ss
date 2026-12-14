@@ -26,6 +26,7 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
@@ -79,29 +80,35 @@
            (%mcr  max-cegar-rewinds)
            (%ml   max-lanes)
            (%rtps serial-b1-ref-tps))
-      (cone-execute-request!
-        compiler
-        (.o prog:              %prog
-            tenc:              %tenc
-            raw-prompt:        %rp
-            spec:              %sp
-            encode-fn:         (lambda (s) (model-session-encode-text d.sess s))
-            decode-fn:         (lambda (ts) (model-session-decode-tokens->string d.sess ts))
-            run-fallback-fn:   (lambda (rp sch mt)
-                                 (epistemic-chat-reset! drv)
-                                 (when (string? sch)
-                                   (epistemic-chat-attach-json-schema! drv 'schema_b1_fallback sch #t 'object))
-                                 (epistemic-chat-begin-turn! drv rp)
-                                 (let-values (((txt ids ms nan) (epistemic-chat-generate-turn! drv mt)))
-                                   (epistemic-chat-clear-grammar! drv)
-                                   (values txt (length ids) ms nan)))
-            max-gen-per-hole:  %mgh
-            boundary-check-fn: %bcf
-            max-cegar-rewinds: %mcr
-            max-lanes:         %ml
-            eos-ids:           %eos
-            b1-bytes:          %b1b
-            serial-b1-ref-tps: %rtps)))))
+      (epistemic-chat-invalidate-after-mcone! d)
+      (dynamic-wind
+        void
+        (lambda ()
+          (cone-execute-request!
+            compiler
+            (.o prog:              %prog
+                tenc:              %tenc
+                raw-prompt:        %rp
+                spec:              %sp
+                encode-fn:         (lambda (s) (model-session-encode-text d.sess s))
+                decode-fn:         (lambda (ts) (model-session-decode-tokens->string d.sess ts))
+                run-fallback-fn:   (lambda (rp sch mt)
+                                     (epistemic-chat-reset! drv)
+                                     (when (string? sch)
+                                       (epistemic-chat-attach-json-schema! drv 'schema_b1_fallback sch #t 'object))
+                                     (epistemic-chat-begin-turn! drv rp)
+                                     (let-values (((txt ids ms nan) (epistemic-chat-generate-turn! drv mt)))
+                                       (epistemic-chat-clear-grammar! drv)
+                                       (values txt (length ids) ms nan)))
+                max-gen-per-hole:  %mgh
+                boundary-check-fn: %bcf
+                max-cegar-rewinds: %mcr
+                max-lanes:         %ml
+                eos-ids:           %eos
+                b1-bytes:          %b1b
+                serial-b1-ref-tps: %rtps)))
+        (lambda ()
+          (epistemic-chat-invalidate-after-mcone! d))))))
 
 ;; Execute a LIVE `K = 1` UNCONSTRAINED natural-prose turn with ZERO prompt rewriting
 ;; and ZERO schema! Streams unmodified `raw-prompt` at exact `B = 1` via `pb-session-step!`
@@ -127,6 +134,8 @@
              (lambda (rp max-probe obs-ready?)
                (epistemic-chat-reset! drv)
                (epistemic-chat-clear-grammar! drv)
+               (when (trace-jit-wave-bridge? d.trace-jit)
+                 (trace-jit-bridge-set-eos-ids! (:- d.trace-jit trace-jit-wave-bridge) eos))
                (epistemic-chat-begin-turn! drv (string-append "\x01;user\x02;" rp) enable-thinking?)
                (let ((t0 (%now-ms))
                      (acc d.out-acc-buf)
@@ -205,19 +214,24 @@
                          (cross-turn-record-committed-span! d.cartridge v1 0 1)
                          (values (gpu-prog-pos prog) 0))
                        (values #f (fxmax 1 nf)))))))))
-      (execute-streaming-natural-fork!
-        prog tenc raw-prompt
-        (lambda (s) (model-session-encode-text d.sess s))
-        (lambda (ts) (model-session-decode-tokens->string d.sess ts))
-        probe-fn
-        compiler:            compiler
-        max-gen-per-hole:    max-gen-per-hole
-        max-lanes:           max-lanes
-        eos-ids:             eos
-        b1-bytes:            b1b
-        serial-b1-ref-tps:   serial-b1-ref-tps
-        live-root-commit-fn: commit-live-root-fn
-        pending-dirty-fn:    (lambda () (fx> (epistemic-wave-session-pending-r1-len d.wave-sess) 0))))))
+      (dynamic-wind
+        void
+        (lambda ()
+          (execute-streaming-natural-fork!
+            prog tenc raw-prompt
+            (lambda (s) (model-session-encode-text d.sess s))
+            (lambda (ts) (model-session-decode-tokens->string d.sess ts))
+            probe-fn
+            compiler:            compiler
+            max-gen-per-hole:    max-gen-per-hole
+            max-lanes:           max-lanes
+            eos-ids:             eos
+            b1-bytes:            b1b
+            serial-b1-ref-tps:   serial-b1-ref-tps
+            live-root-commit-fn: commit-live-root-fn
+            pending-dirty-fn:    (lambda () (fx> (epistemic-wave-session-pending-r1-len d.wave-sess) 0))))
+        (lambda ()
+          (epistemic-chat-invalidate-after-mcone! d))))))
 
 (.def (EpistemicChatMconeSession. @ [EpistemicChatSession. JsonSchemaMconeCompiler. MconeLiveSubgoalEngine.])
   feature-name:               'epistemic-chat-schema-temporal-causality-mcone-session

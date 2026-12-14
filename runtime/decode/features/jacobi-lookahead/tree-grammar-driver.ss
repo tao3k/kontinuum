@@ -612,7 +612,8 @@
                               DraftFederationArbiter. s.suffix-drv ring tlen cur-tok
                               sx-n-eff sx-br-eff wave-cap cold-cap hot?
                               s.turn-tokens-emitted s.trace-jit-opt
-                              s.v-toks-buf s.v-pars-buf room has-r? has-m?)))
+                              s.v-toks-buf s.v-pars-buf room has-r? has-m?
+                              sx-ml-eff: (if sx-admit? sx-ml 0))))
               (let-values (((v-n br-cnt g-nodes)
                             (cond
                               ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))

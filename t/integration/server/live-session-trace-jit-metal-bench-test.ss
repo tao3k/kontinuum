@@ -452,4 +452,42 @@
       ;; Cold fallback (`sx <= 1`): any valid hit wins, miss returns `'none`
       (check (draft-federation-arbitrate DraftFederationArbiter. 1 0 8 'hi6) => 'trace-jit)
       (check (draft-federation-arbitrate DraftFederationArbiter. 1 0 8 'lo4) => 'trace-jit)
-      (check (draft-federation-arbitrate DraftFederationArbiter. 1 0 1 'miss) => 'none))))
+      (check (draft-federation-arbitrate DraftFederationArbiter. 1 0 1 'miss) => 'none))
+
+    (test-case "3. Wave D7 Context-Depth Dominance, Post-EOS Harvest Purity & Ring Reset ([RED-NEG 61..65])"
+      ;; [RED-NEG 61]: Shallow `2`-token intra-turn suffix (`sxLen=8, sxMatchDepth=2`)
+      ;; MUST NOT shadow a verified `W_hi=6` Trace-JIT tail (`tjLen=7`)!
+      (check (draft-federation-arbitrate-depth DraftFederationArbiter. 8 0 2 7 'hi6 6) => 'trace-jit)
+      (check (draft-federation-arbitrate-depth DraftFederationArbiter. 8 2 2 7 'hi6 6) => 'trace-jit)
+      ;; Deep intra-turn verbatim suffix (`sxMatchDepth=6 >= W_hi=6`) keeps length/ROI protection
+      (check (draft-federation-arbitrate-depth DraftFederationArbiter. 8 0 6 7 'hi6 6) => 'suffix)
+      (check (draft-federation-arbitrate-depth DraftFederationArbiter. 8 0 6 9 'hi6 6) => 'trace-jit)
+      ;; [RED-NEG 62]: `lo4` NEVER overrides ANY branched suffix tree, even if deeper!
+      (check (draft-federation-arbitrate-depth DraftFederationArbiter. 6 2 6 15 'lo4 4) => 'suffix)
+      (check (draft-federation-arbitrate-depth DraftFederationArbiter. 6 1 2 15 'lo4 4) => 'suffix)
+      ;; `lo4` beats shallow linear suffix when `tjWindow > sxMatchDepth` and `tjLen >= sxLen`
+      (check (draft-federation-arbitrate-depth DraftFederationArbiter. 6 0 2 6 'lo4 4) => 'trace-jit)
+      ;; [RED-NEG 63]: Post-EOS harvest purity — `observe-committed!` retains EOS at ring tail
+      ;; while excluding `100%` of post-EOS speculative bonus tokens (`eosIdx=4` of `nAcc=7`)!
+      (let ((tjb (create-trace-jit-wave-bridge
+                   model-fingerprint: #x5511223344556677
+                   anchor-window: 6 promote-hits: 1 learn-span-len: 5 learn-stride: 1)))
+        (trace-jit-bridge-set-eos-ids! tjb '(99))
+        (trace-jit-bridge-seed-tokens! tjb (s32vector 10 11 12 13 14 15) #t)
+        ;; Speculative wave emits `[20, 21, 22, 23, 99(EOS), 777(post), 888(post)]`
+        (trace-jit-bridge-observe-committed!
+          tjb 15 (s32vector 20 21 22 23 99 777 888) 7 #f #f)
+        ;; Ring must have `6 + 5 = 11` tokens ending at `99` (ZERO `777`/`888`!)
+        (check (trace-jit-wave-bridge-ring-len tjb) => 11)
+        (check (trace-jit-wave-bridge-gen-in-turn tjb) => 5)
+        (check (s32vector-ref (trace-jit-wave-bridge-ring tjb) 10) => 99)
+        ;; [RED-NEG 65]: Context reset across an M-Cone turn flushes tail and clears ONLY
+        ;; the rolling ring (`ring-len = 0`) while preserving 100% of learned L2 cartridges!
+        (let ((pre-act (cdr (assq 'active-cartridges (trace-jit-bridge-stats tjb)))))
+          (check (fx>= pre-act 1) => #t)
+          (trace-jit-bridge-reset-context! tjb)
+          (check (trace-jit-wave-bridge-ring-len tjb) => 0)
+          (let ((post-act (cdr (assq 'active-cartridges (trace-jit-bridge-stats tjb)))))
+            (check (fx>= post-act pre-act) => #t)
+            (trace-jit-bridge-reset-context! tjb)
+            (check (cdr (assq 'active-cartridges (trace-jit-bridge-stats tjb))) => post-act)))))))

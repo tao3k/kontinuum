@@ -75,6 +75,7 @@
   epistemic-chat-begin-turn!
   epistemic-chat-append-user-turn!
   epistemic-chat-generate-turn!
+  epistemic-chat-invalidate-after-mcone!
   epistemic-chat-execute-mcone-turn!
   epistemic-chat-stats
   make-native-mtp-sub-ms-draft-slot
@@ -592,6 +593,8 @@
            (t0      (%now-ms))
            (init-em '())
            (init-n  0))
+      (when (trace-jit-wave-bridge? d.trace-jit)
+        (trace-jit-bridge-set-eos-ids! (:- d.trace-jit trace-jit-wave-bridge) eos-ids))
       ;; Opt-in RFC-0004 Turn-Start Warm Capsule L0 Intercept (`0` `<think>` waves on hit!)
       (when tr
         (let* ((dir  (epistemic-decode-transducer-begin-turn! tr))
@@ -653,12 +656,22 @@
                         (lp em cnt nan-c tr-closed?))
                       (let ((tk (s32vector-ref acc i)))
                         (if (memv tk eos-ids)
-                          (begin
-                            (let ((extra (fx- (fx- n-acc 1) i)))
-                              (when (and (fx> extra 0) (trace-jit-wave-bridge? d.trace-jit))
-                                (trace-jit-bridge-trim-ring! (:- d.trace-jit trace-jit-wave-bridge) extra)))
-                            (%finish-turn! d em cnt t0 nan-c #t))
+                          (%finish-turn! d em cnt t0 nan-c #t)
                           (scan (fx+ i 1) (cons tk em) (fx+ cnt 1) (cons tk chunk-ids)))))))))))))))
+
+;; SSOT Cross-Turn M-Cone (`is_tree = 2`) Boundary Barrier
+;; (`ContextDepthFederationAndMconeIsolation.lean` Theorems 10..11 & `[RED-NEG 64..65]`):
+;; flushes & resets ONLY `TraceJit`'s rolling ring (preserving 100% of learned L2
+;; cartridges!), clears stale linear KV `live-trajectory` and `tape-ids`, and marks
+;; drafters unseeded so Turn `t + 1` never reuses M-Cone-mutated GPU KV state.
+(def (epistemic-chat-invalidate-after-mcone! (drv : epistemic-chat-driver)) => :void
+  (using (d drv :- epistemic-chat-driver)
+    (cross-turn-set-live-trajectory! d.cartridge '#s32() 0)
+    (when (trace-jit-wave-bridge? d.trace-jit)
+      (trace-jit-bridge-reset-context! (:- d.trace-jit trace-jit-wave-bridge)))
+    (set! d.drafter-seeded? #f)
+    (set! d.tape-ids '()))
+  (void))
 
 ;; Execute a SINGLE (`K = 1`) user request whose `Thought-Graph-AST` decomposes into `W >= 1`
 ;; pairwise-disjoint causal cones concurrently on live GPU silicon (`RFC-0004` + `RFC-0005` + Thm 38).
@@ -668,6 +681,7 @@
        max-lanes:        (max-lanes : :fixnum := 0)
        spec-opt:         (spec-opt #f)) => thought-mcone-live-report
   (using (d drv :- epistemic-chat-driver)
+    (epistemic-chat-invalidate-after-mcone! d)
     (let* ((prog    (model-session-graph d.sess))
            (tenc    (jacobi-metal-driver-tenc d.jdrv))
            (vocab-n (model-session-vocab-size d.sess))
@@ -681,10 +695,15 @@
                                  (if (string? (cdr pr)) (model-session-encode-text d.sess (cdr pr)) (cdr pr))))
                          subgoal-stems))
            (b1-b    (entropy-tree-governor-b1-bytes (epistemic-wave-session-entropy-gov d.wave-sess)))
-           (rep     (execute-live-mcone-single-request!
-                      prog tenc prefix stems (lambda (toks) (model-session-decode-tokens->string d.sess toks))
-                      spec-opt: spec-opt max-gen-per-hole: max-gen-per-hole
-                      max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b)))
+           (rep     (dynamic-wind
+                      void
+                      (lambda ()
+                        (execute-live-mcone-single-request!
+                          prog tenc prefix stems (lambda (toks) (model-session-decode-tokens->string d.sess toks))
+                          spec-opt: spec-opt max-gen-per-hole: max-gen-per-hole
+                          max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b))
+                      (lambda ()
+                        (epistemic-chat-invalidate-after-mcone! d)))))
       (set! d.turn-seq (fx+ d.turn-seq 1))
       (set! d.total-dec-ms (fl+ d.total-dec-ms (thought-mcone-live-report-decode-ms rep)))
       (set! d.total-dec-toks (fx+ d.total-dec-toks (thought-mcone-live-report-total-tokens rep)))
