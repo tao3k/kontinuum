@@ -27,11 +27,11 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
-        :tao3k/kontinuum/runtime/residency/features/inference-context/types
-        :tao3k/kontinuum/runtime/residency/features/inference-context/parser-plugin-bridge
-        :tao3k/kontinuum/runtime/residency/features/inference-context/causal-mvcc-ascent
-        :tao3k/kontinuum/runtime/residency/features/inference-context/org-gql-jump
-        :tao3k/kontinuum/runtime/residency/features/inference-context/objects)
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/parser-plugin-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/causal-mvcc-ascent
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/org-gql-jump
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects)
 
 (export inference-context-scale-free-pbt-test)
 

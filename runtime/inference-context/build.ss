@@ -22,4 +22,14 @@
         "features/org-gql-jump-materializer/materializer"
         "features/org-gql-jump-materializer/types"
         "features/org-gql-jump-materializer/objects"
-        "features/org-gql-jump-materializer/interface")))
+        "features/org-gql-jump-materializer/interface"
+        "features/silicon-pyramidal-bridge/types"
+        "features/silicon-pyramidal-bridge/hit-lattice"
+        "features/silicon-pyramidal-bridge/pyramidal-index"
+        "features/silicon-pyramidal-bridge/residency-resonance"
+        "features/silicon-pyramidal-bridge/silicon-bridge"
+        "features/silicon-pyramidal-bridge/parser-plugin-bridge"
+        "features/silicon-pyramidal-bridge/causal-mvcc-ascent"
+        "features/silicon-pyramidal-bridge/org-gql-jump"
+        "features/silicon-pyramidal-bridge/objects"
+        "features/silicon-pyramidal-bridge/interface")))

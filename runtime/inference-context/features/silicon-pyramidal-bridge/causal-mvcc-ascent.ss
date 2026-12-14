@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/causal-mvcc-ascent
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/causal-mvcc-ascent
 ;;;
 ;;; RFC-0006 Part 7: `CausalAscentMvccEngine` (`REQ-ICS-7`, `REQ-ICS-8`, `REQ-ICS-9`):
 ;;;   - F6 (`REQ-ICS-7`): Scale-invariant Two-Stage Thermodynamic Anti-Dilution

@@ -14,15 +14,15 @@
 (import :std/test
         (only-in :clan/poo/object .@ .o)
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
-        :tao3k/kontinuum/runtime/residency/features/inference-context/types
-        :tao3k/kontinuum/runtime/residency/features/inference-context/hit-lattice
-        :tao3k/kontinuum/runtime/residency/features/inference-context/pyramidal-index
-        :tao3k/kontinuum/runtime/residency/features/inference-context/residency-resonance
-        :tao3k/kontinuum/runtime/residency/features/inference-context/silicon-bridge
-        :tao3k/kontinuum/runtime/residency/features/inference-context/objects
-        (only-in :tao3k/kontinuum/runtime/residency/features/inference-context/interface Feature))
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/hit-lattice
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/pyramidal-index
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/interface Feature))
 
-(export inference-context-system-pbt-test)
+(export silicon-pyramidal-bridge-pbt-test)
 
 (def (%f32-exact-bits-equal? (a : :f32vector) (b : :f32vector)) => :boolean
   (let ((n (f32vector-length a)))
@@ -69,8 +69,8 @@
           (f32vector-set! keys (fx+ row d) (if hot? 1.5 -1.5)))))
     (values keys q)))
 
-(def inference-context-system-pbt-test
-  (test-suite "RFC-0006 Inference Context System (Laws 5-6) PBT & Red-Team Suite"
+(def silicon-pyramidal-bridge-pbt-test
+  (test-suite "Runtime.InferenceContext +silicon-pyramidal-bridge PBT & Red-Team Suite"
 
     (test-case "REQ-ICS-1: Context-C4-IR DAG linearization, Star-Causal 3M zero-OOD & fail-closed guards"
       (let* ((anchor (create-context-ir-atom
@@ -341,8 +341,8 @@
       (check (fl< (flabs (fl- (ics-f16-bits->flonum #xC000) -2.0)) 1e-6) => #t)
       (check (fl< (flabs (fl- (ics-u32-bits->f32 #x3F800000) 1.0)) 1e-6) => #t)
       (let* ((refined ((.@ Feature refine) (.o)))
-             (exports (.@ refined inference-context)))
-        (check (.@ exports feature) => 'inference-context-system)
+             (exports (.@ refined silicon-pyramidal-bridge)))
+        (check (.@ exports feature) => 'silicon-pyramidal-bridge)
         (check (.@ (.@ exports ir) agent-leak-count) => 0)
         (check (.@ (.@ exports hits) hit-modes) => 5)
         (check (.@ (.@ exports system) silicon) => SiliconPyramidalBridge.)))))

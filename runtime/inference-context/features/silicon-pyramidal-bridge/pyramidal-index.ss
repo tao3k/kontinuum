@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/pyramidal-index
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/pyramidal-index
 ;;;
 ;;; Hybrid Frequency-Split 3-Level Pyramidal Super-Block Index
 ;;; (`Super32 -> Super1024 -> Super32768`, RFC-0006 REQ-ICS-3, Theorems ICS-1 & ICS-6, F2):

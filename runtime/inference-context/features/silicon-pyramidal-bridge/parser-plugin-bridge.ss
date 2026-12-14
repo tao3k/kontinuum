@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/parser-plugin-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/parser-plugin-bridge
 ;;;
 ;;; RFC-0006 Part 6: `DynamicParserPluginBridge` (`REQ-ICS-9`, F8, F10):
 ;;;   - Zero hardcoded format whitelist: dynamic wait-free CAS-COW registry of

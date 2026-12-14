@@ -2,10 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/objects
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects
 ;;;
 ;;; Yuanxu POO/CLOS-MOP Prototypes & Feature Refinement Object for
-;;; `(residency +inference-context)` (RFC-0006 Inference Context System).
+;;; `(inference-context +silicon-pyramidal-bridge)` (RFC-0006 Inference Context System).
 
 (import (only-in :clan/poo/object .def .o object?)
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
@@ -149,9 +149,9 @@
   gql-jump: OrgGqlJumpMaterializer.)
 
 (def InferenceContextExports
-  (.o (feature := 'inference-context-system)
+  (.o (feature := 'silicon-pyramidal-bridge)
       (implementation := 'c4-algebraic-five-mode-structural-kv-hit-and-pyramidal-residency)
-      (library := 'tao3k/kontinuum/runtime/residency/features/inference-context/interface)
+      (library := 'tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/interface)
       (system := InferenceContextSystem.)
       (ir := ContextC4AlgebraLibrary.)
       (hits := StructuralKvHitLattice.)
@@ -164,4 +164,4 @@
 
 (def (EnableInferenceContext (inherited :~ object?))
   (.o (:: self inherited)
-      (inference-context := InferenceContextExports)))
+      (silicon-pyramidal-bridge := InferenceContextExports)))

@@ -125,7 +125,7 @@ structure RegionPlanInput where
   klBudgetMilli    : Nat
   deriving DecidableEq, Repr
 
-/-- Exact runtime admission function mirrored in `runtime/residency/features/inference-context/hit-lattice.ss`.
+/-- Exact runtime admission function mirrored in `runtime/inference-context/features/silicon-pyramidal-bridge/hit-lattice.ss`.
     Enforces F1 (Star-Causal origin pinning), F3 (GDN non-commutativity fail-closed),
     and strict `0-ULP` isolation from opt-in `measure-conserving-splice`. -/
 def classifyRegionHit (track : RuntimeVerifyTrack) (r : RegionPlanInput) : RuntimeHitMode :=
@@ -276,7 +276,7 @@ structure ResonanceGuardInput where
   deriving DecidableEq, Repr
 
 /-- Maxwell-guarded, hysteresis-protected residency transition mirrored in
-    `runtime/residency/features/inference-context/residency-resonance.ss`. -/
+    `runtime/inference-context/features/silicon-pyramidal-bridge/residency-resonance.ss`. -/
 def guardedResonanceTransition (g : ResonanceGuardInput) : IcsResidencyTier :=
   if g.observerCostNs > g.expectedSavingsNs then
     g.currentTier  -- Maxwell's Demon guard: reject net-negative observer overhead

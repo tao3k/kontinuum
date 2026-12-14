@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/org-gql-jump
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/org-gql-jump
 ;;;
 ;;; RFC-0006 Part 8: `OrgGqlJumpMaterializer` (`REQ-ICS-10..13`, F9..F12):
 ;;;   - Scale-Free Lossless `OrgContext` + `ISO GQL` Graph Store (ZERO hardcoded

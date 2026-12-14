@@ -133,6 +133,18 @@ package KontinuumInferenceContextSystem {
              * primary-stream 0-ULP isolation (F12). */
     }
 
+    requirement <'REQ-ICS-14'> LiteratureParadigmCounterAttackAndZeroLossDominance {
+        doc /* ICS SHALL mechanically dominate four mainstream long-context
+             * paradigms (F13-F16): (1) zero Pigeonhole collision vs lossy
+             * token/soft-token compressors (LLMLingua/ICAE/Beacon/Gist),
+             * (2) zero query-shift amnesia regret vs irreversible KV evictors
+             * (H2O/StreamingLLM/SnapKV/KVzip), (3) zero fixed-state saturation
+             * and O(blast_radius) zero-ghost retraction vs Context-in-Model
+             * weights (Infini-attention/TTT/Titans/Cartridges), and (4) O(K_active)
+             * selective CXL/NVMe transfer + 100% reorder structural hit vs flat
+             * 1D CXL/RDMA KV offloaders (Mooncake/CacheGen/InfiniGen/CXL-KV). */
+    }
+
     part def ContextC4AlgebraLibrary {
         attribute zeroHardcoding : Boolean = true;
         attribute gpuAgnostic : Boolean = true;
@@ -181,6 +193,12 @@ package KontinuumInferenceContextSystem {
         attribute zeroAuxiliaryLlmIndexing : Boolean = true;
     }
 
+    part def SiliconPyramidalBridge {
+        attribute modelBlindTopologyDiscovery : Boolean = true;
+        attribute zeroFalseSkipSiliconVerified : Boolean = true;
+        attribute waitFreeCasCowResonance : Boolean = true;
+    }
+
     part def InferenceContextSystemArchitecture {
         part ir : ContextC4AlgebraLibrary;
         part hits : StructuralKvHitLattice;
@@ -190,6 +208,7 @@ package KontinuumInferenceContextSystem {
         part parserBridge : DynamicParserPluginBridge;
         part mvccAscent : CausalAscentMvccEngine;
         part gqlJump : OrgGqlJumpMaterializer;
+        part silicon : SiliconPyramidalBridge;
 
         satisfy requirement AgentAndInferenceContextBoundarySeparation by ir;
         satisfy requirement FiveModeStructuralKvHitLattice by hits;
@@ -204,5 +223,6 @@ package KontinuumInferenceContextSystem {
         satisfy requirement SixGuardNumericalKvWitnessAndDiscourseCoherence by gqlJump;
         satisfy requirement ZeroLlmMaxwellBoundedIncrementalGraphIndexing by gqlJump;
         satisfy requirement HotModelR1AstTriggerProposalAndEndorsementGate by gqlJump;
+        satisfy requirement LiteratureParadigmCounterAttackAndZeroLossDominance by silicon;
     }
 }

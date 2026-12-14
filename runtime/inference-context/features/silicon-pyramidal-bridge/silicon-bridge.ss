@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/silicon-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
 ;;;
 ;;; Model-Blind Live GPU-Program Bridge for RFC-0006 Inference Context System:
 ;;;   - Inspects ANY compiled `gpu-program` (`OpenJEV-4B`, `Gemma-4`, `Qwen`,

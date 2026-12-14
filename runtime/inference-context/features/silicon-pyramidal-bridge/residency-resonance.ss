@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/residency-resonance
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/residency-resonance
 ;;;
 ;;; Parametric Multi-Tier Pyramidal Residency Allocator (`500K` Single-Host &
 ;;; `2M-3M+` Distributed), Sealed Canonical `C4 VerifiedOrder` Distributed Softmax

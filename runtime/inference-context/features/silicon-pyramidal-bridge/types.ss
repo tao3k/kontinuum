@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/types
-;;; Feature:   `(residency +inference-context)` RFC-0006 Inference Context System
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
+;;; Feature:   `(inference-context +silicon-pyramidal-bridge)` RFC-0006 Metal 3 Pyramidal Bridge
 ;;;            Contracts, Typed Structs & Yuanxu Feature Scope Contract.
 ;;;
 ;;; Strictly ZERO `server/` imports, ZERO C/FFI imports, ZERO raw mutexes,
@@ -403,8 +403,8 @@
 
 (def InferenceContextFeatureContract
   (make-feature-scope-contract
-    'residency/inference-context-feature
-    'inference-context
-    'inference-context-system
+    'inference-context/silicon-pyramidal-bridge-feature
+    'silicon-pyramidal-bridge
+    'silicon-pyramidal-bridge
     'c4-algebraic-five-mode-structural-kv-hit-and-pyramidal-residency
     required-export-slot: 'system))

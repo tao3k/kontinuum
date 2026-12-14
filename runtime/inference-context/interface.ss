@@ -47,4 +47,5 @@
         OrgContextIrEngine.))
   features: '(dynamic-parser-plugins
               structural-kv-hit-lattice
-              org-gql-jump-materializer))
+              org-gql-jump-materializer
+              silicon-pyramidal-bridge))

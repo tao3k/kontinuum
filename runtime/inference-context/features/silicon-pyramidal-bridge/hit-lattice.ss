@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/hit-lattice
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/hit-lattice
 ;;;
 ;;; Five-Mode Structural KV-Hit Lattice & Associative GDN State-Transition Monoid
 ;;; (RFC-0006 Constitutional Law 6, REQ-ICS-2, REQ-ICS-4, REQ-ICS-6):
