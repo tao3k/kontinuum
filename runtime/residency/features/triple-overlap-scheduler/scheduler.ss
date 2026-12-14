@@ -25,7 +25,8 @@
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
         :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export triple-overlap-coordinator
         triple-overlap-coordinator?
@@ -98,8 +99,8 @@
   (when (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order acquire-release)) 0)
     (with-catch void (lambda () (thread-send-fast! c.p-thread 'stop)))
     (with-catch void (lambda () (thread-send-fast! c.e-thread 'stop)))
-    (with-catch void (lambda () (thread-join! c.p-thread 2.0)))
-    (with-catch void (lambda () (thread-join! c.e-thread 2.0)))
+    (with-catch void (lambda () (host-thread-join! c.p-thread 2.0)))
+    (with-catch void (lambda () (host-thread-join! c.e-thread 2.0)))
     (let ((a0 (u64vector-ref c.staging-addrs 0))
           (a1 (u64vector-ref c.staging-addrs 1)))
       (u64vector-set! c.staging-addrs 0 0)

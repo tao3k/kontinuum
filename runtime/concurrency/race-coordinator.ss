@@ -27,7 +27,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         "./atomic.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export +RACE-CANCEL-ANY-EPOCH+
         ;; Monotonic epoch-fenced cancellation registry
@@ -627,7 +628,7 @@
           (with-catch
             (lambda (e)
               (fx-counter-set! cancel-box 1)
-              (for-each (lambda (th) (with-catch void (lambda () (thread-join! th)))) started)
+              (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) started)
               (raise e))
             (lambda ()
               (let lp ((xs issuer-thunk-pairs) (acc '()))
@@ -650,7 +651,7 @@
       (values status res closed?
               (lambda ()
                 (fx-counter-set! cancel-box 1)
-                (for-each (lambda (th) (with-catch void (lambda () (thread-join! th)))) threads))
+                (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) threads))
               (calm-quorum-stats col)))))
 
 (def (calm-quorum-stats (col : calm-quorum-collector))

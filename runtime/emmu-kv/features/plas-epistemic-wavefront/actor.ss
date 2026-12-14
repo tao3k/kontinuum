@@ -31,7 +31,8 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
   proto:/kontinuum-plas-wavefront
@@ -513,7 +514,7 @@
                       (th   (plas-wavefront-actor-thread h)))
                   (thread-send-fast! th (list 'stop comp))
                   (let ((res (completion-wait! comp)))
-                    (with-catch void (lambda () (thread-join! th 2.0)))
+                    (with-catch void (lambda () (host-thread-join! th 2.0)))
                     res)))
               (lp))))))))
 

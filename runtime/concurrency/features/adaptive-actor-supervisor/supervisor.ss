@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         "./actor-types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current host-thread-make host-thread-start!))
 
 (export
   (import: :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
@@ -76,8 +77,8 @@
   (:- (##flonum->fixnum (##flfloor (##fl* (host-clock-now-s) 1000.0))) :fixnum))
 
 (def (%spawn-in-tgroup name (thunk : :procedure) tgroup)
-  (let ((th (make-thread thunk name tgroup)))
-    (thread-start! th)
+  (let ((th (host-thread-make thunk name tgroup)))
+    (host-thread-start! th)
     th))
 
 ;; ============================================================================
@@ -154,7 +155,7 @@
   => :void
   (let ((new-peer (struct-atomic-ref adaptive-actor-shard sh peer-slot acquire)))
     (if (and (LocalActor? new-peer)
-             (not (eq? (LocalActor-thread new-peer) (current-thread)))
+             (not (eq? (LocalActor-thread new-peer) (host-thread-current)))
              (not (adaptive-actor-supervisor-closed? sup))
              (not (adaptive-actor-supervisor-escalated? sup)))
       (with-catch

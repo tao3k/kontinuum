@@ -30,7 +30,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
-        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export ClusterResidencyMeshBridgeProto.
         make-cluster-residency-mesh-bridge
@@ -448,5 +449,5 @@
     (stop-native-event-burst-actor! (:- (vector-ref hdl 2) native-event-burst-actor)))
    ((and (vector? hdl) (fx>= (vector-length hdl) 2))
     (atomic-fxbox-set! (vector-ref hdl 1) 1 (memory-order release))
-    (with-catch void (lambda () (thread-join! (vector-ref hdl 0))))))
+    (with-catch void (lambda () (host-thread-join! (vector-ref hdl 0))))))
   (void))

@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-live-dram-restore-admit?)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export (struct-out emmu-native-arena)
         +emmu-native-phase-free+
@@ -317,7 +317,7 @@
           (let ((s1 (atomic-fxbox-ref sbox (memory-order acquire))))
             (cond
               ((not (= (bitwise-and s1 1) 0))
-               (thread-yield!)
+               (host-thread-yield!)
                (retry (fx+ attempt 1)))
               ((not (= (bitwise-and s1 2) 0))
                0)
@@ -331,7 +331,7 @@
                      (atomic-fence (memory-order acquire))
                      (if (fx= s1 (atomic-fxbox-ref sbox (memory-order acquire)))
                        0
-                       (begin (thread-yield!) (retry (fx+ attempt 1)))))
+                       (begin (host-thread-yield!) (retry (fx+ attempt 1)))))
                    (begin
                      (subu8vector-move! hsp (fx* slot 32) (fx+ (fx* slot 32) 32) out-sp 0)
                      (atomic-fence (memory-order acquire))
@@ -344,7 +344,7 @@
                            (u32vector-set! out-meta4 3 rho)
                            1)
                          (begin
-                           (thread-yield!)
+                           (host-thread-yield!)
                            (retry (fx+ attempt 1))))))))))))))))
 
 (def (emmu-pricing-sweep-native! a (slot : :fixnum) (flops-k : :fixnum)

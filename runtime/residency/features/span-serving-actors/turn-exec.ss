@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   proto:/kontinuum-span-kernel
@@ -526,7 +527,7 @@
                                                             ((lease-handle? h) h)
                                                             ((fx= attempt 0)
                                                              (set! parks (fx+ parks 1))
-                                                             (thread-yield!)
+                                                             (host-thread-yield!)
                                                              (try-l 1))
                                                             (else
                                                              (set! parks (fx+ parks 1))

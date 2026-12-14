@@ -20,7 +20,8 @@
         :tao3k/kontinuum/std/ops/simd-kernels :std/sync/atomic
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
-        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler)
+        :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
 
 (export +glu-act-swiglu+
         +glu-act-geglu+
@@ -419,7 +420,7 @@
        ((fx= glo ghi) (cpu-fn clo chi) (fx- chi clo))
        ((fx= clo chi) (gpu-fn glo ghi) (fx- ghi glo))
        (else
-         (let ((gpu-thr (spawn/name 'kont-het-gpu (lambda () (gpu-fn glo ghi)))))
+         (let ((gpu-thr (host-thread-spawn/name 'kont-het-gpu (lambda () (gpu-fn glo ghi)))))
            (cpu-fn clo chi)
-           (thread-join! gpu-thr)
+           (host-thread-join! gpu-thr)
            p.total-rows))))))

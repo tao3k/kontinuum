@@ -49,7 +49,8 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export compute-idle-coalesce-target
         compute-idle-coalesce-wait-s
@@ -213,7 +214,7 @@
                                        (offload-cold-kv-for-headroom! s (fxmax 16 n-act)))
                                      (when (and (fx> preempt-lvl 0) (pair? active) (not (server-shutting-down?)))
                                        (set! active (preempt-low-priority-reqs-on-pressure! active preempt-lvl)))
-                                     (thread-yield!))))))
+                                     (host-thread-yield!))))))
                         (if (and all-plain-dec? (fx> n-act 0))
                           ;; Zero-alloc plain-decode lane guarded by single-machine RAII
                           ;; `'primary-gen` wave borrow + VSync desktop smoothness pacer.

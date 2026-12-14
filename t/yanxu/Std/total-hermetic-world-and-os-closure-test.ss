@@ -52,7 +52,7 @@
                                       cwd: "/sandbox/inner"
                                       cpus: 24)))
         (check (hermetic-world? w1) => #t)
-        (check (length +physical-world-slice-names+) => 15)
+        (check (length +physical-world-slice-names+) => 16)
         (check (hermetic-world-all-slices-hermetic? w1) => #f)
         (with-hermetic-world w1
           (lambda ()
@@ -81,7 +81,7 @@
             (check (host-process-current-pid) => 7001)
             (let ((snap (hermetic-world-snapshot w1)))
               (check (cdr (assq 'world-id snap)) => 'world-outer)
-              (check (cdr (assq 'all-15-hermetic? snap)) => #t))))
+              (check (cdr (assq 'all-physical-hermetic? snap)) => #t))))
         ;; Restored outside `with-hermetic-world`.
         (check (hermetic-world-all-slices-hermetic? w1) => #f)))
 

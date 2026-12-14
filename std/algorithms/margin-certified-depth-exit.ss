@@ -47,7 +47,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         "epistemic-silicon-synthesis.ss"
         "self-evolving-verifier.ss"
-        "semantic-residual-transport.ss")
+        "semantic-residual-transport.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +MCDE-DEFAULT-LAYERS+ +MCDE-MAX-LAYERS+ +MCDE-DEFAULT-MIN-REC-LAYER+
@@ -133,11 +134,11 @@
      (let loop ((spins 0))
        (let ((s1 (atomic-fxbox-ref sb)))
          (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +MCDE-SEQLOCK-MAX-SPIN+))
-           (begin (thread-yield!) (loop (##fx+ spins 1)))
+           (begin (host-thread-yield!) (loop (##fx+ spins 1)))
            (let ((res (begin body ...)))
              (let ((s2 (atomic-fxbox-ref sb)))
                (if (or (##fx= s1 s2) (##fx>= spins +MCDE-SEQLOCK-MAX-SPIN+))
-                 res (begin (thread-yield!) (loop (##fx+ spins 1))))))))))))
+                 res (begin (host-thread-yield!) (loop (##fx+ spins 1))))))))))))
 
 (defrules %def-mcde-audit-reader ()
   ((_ fn-name ref-fn)
@@ -302,12 +303,12 @@
          (let loop ((spins 0))
            (let ((s1 (atomic-fxbox-ref sb)))
              (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +MCDE-SEQLOCK-MAX-SPIN+))
-               (begin (thread-yield!) (loop (##fx+ spins 1)))
+               (begin (host-thread-yield!) (loop (##fx+ spins 1)))
                (let* ((rem-b (##s64vector-ref sb-v layer))
                       (t-rec (##s64vector-ref sr-v layer))
                       (s2 (atomic-fxbox-ref sb)))
                  (if (and (not (##fx= s1 s2)) (##fx< spins +MCDE-SEQLOCK-MAX-SPIN+))
-                   (begin (thread-yield!) (loop (##fx+ spins 1)))
+                   (begin (host-thread-yield!) (loop (##fx+ spins 1)))
                    (cond
                      ((and (##fx< layer mrec) (##fx> t-rec 0)) +MCDE-STATUS-BLOCKED-RECURRENT+)
                      ((##fx> margin (##fx* 2 rem-b))           +MCDE-STATUS-CERTIFIED-EXIT+)
@@ -338,7 +339,7 @@
          (let retry ((spins 0))
            (let ((s1 (atomic-fxbox-ref sb)))
              (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +MCDE-SEQLOCK-MAX-SPIN+))
-               (begin (thread-yield!) (retry (##fx+ spins 1)))
+               (begin (host-thread-yield!) (retry (##fx+ spins 1)))
                (let scan ((l start-layer) (rec-b 0) (mrg-c 0))
                  (if (##fx>= l nl)
                    (if (or (##fx= s1 (atomic-fxbox-ref sb)) (##fx>= spins +MCDE-SEQLOCK-MAX-SPIN+))
@@ -349,7 +350,7 @@
                          (atomic-fxbox-fetch-add! (mcde-store-rej-margin-box st) mrg-c))
                        (atomic-fxbox-fetch-add! (mcde-store-hit-full-box st) 1)
                        nl)
-                     (begin (thread-yield!) (retry (##fx+ spins 1))))
+                     (begin (host-thread-yield!) (retry (##fx+ spins 1))))
                    (let* ((idx (##fx* l 2))
                           (margin (##fx- (##s64vector-ref logits-pairs idx)
                                          (##s64vector-ref logits-pairs (##fx+ idx 1))))
@@ -372,7 +373,7 @@
                               (atomic-fxbox-fetch-add! (mcde-store-saved-bytes-box st) s-by)
                               (atomic-fxbox-fetch-add! (mcde-store-saved-us-box st) s-us)
                               l)
-                            (begin (thread-yield!) (retry (##fx+ spins 1))))))
+                            (begin (host-thread-yield!) (retry (##fx+ spins 1))))))
                        (else
                         (scan (##fx+ l 1) rec-b (##fx+ mrg-c 1)))))))))))))))
 

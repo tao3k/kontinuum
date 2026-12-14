@@ -31,7 +31,8 @@
         (only-in :clan/poo/type define-type Record)
         "types.ss"
         "capability-mop.ss"
-        "host-io-clock-port-capability.ss")
+        "host-io-clock-port-capability.ss"
+        (only-in "host-thread-port-capability.ss" host-thread-spawn))
 
 (export
   ;; Contracts & Prototypes
@@ -159,7 +160,7 @@
         (if (and (fixnum? timeout-ms) (fx> timeout-ms 0))
           (let* ((timeout-s (max 0.05 (/ (exact->inexact timeout-ms) 1000.0)))
                  (out-box (box ""))
-                 (reader (spawn (lambda ()
+                 (reader (host-thread-spawn (lambda ()
                                   (with-catch void
                                     (lambda () (set-box! out-box (%drain-port-text p)))))))
                  (done? (with-catch (lambda (_) #f)

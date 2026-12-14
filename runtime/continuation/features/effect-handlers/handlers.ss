@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/prompt-compiler
         (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-                 fiber-lane-register-effect-handlers!))
+                 fiber-lane-register-effect-handlers!) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export +EFFECT-K-PENDING+
         +EFFECT-K-RESUMED+
@@ -337,7 +337,7 @@
                (cep (cont-word-epoch cur)))
           (cond
            ((fx= st +EFFECT-K-CLONING+)
-            (thread-yield!)
+            (host-thread-yield!)
             (lp))
            ((or (not (fx= st +EFFECT-K-PENDING+))
                 (cont-word-dirty? cur)
@@ -364,7 +364,7 @@
            (st  (cont-word-state cur)))
       (cond
        ((fx= st +EFFECT-K-CLONING+)
-        (thread-yield!)
+        (host-thread-yield!)
         (lp))
        ((not (fx= st +EFFECT-K-PENDING+))
         #f)
@@ -391,7 +391,7 @@
            (st  (cont-word-state cur)))
       (cond
        ((fx= st +EFFECT-K-CLONING+)
-        (thread-yield!)
+        (host-thread-yield!)
         (lp))
        ((not (fx= st +EFFECT-K-PENDING+))
         (values 'already-settled cur))

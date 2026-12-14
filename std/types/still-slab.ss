@@ -60,6 +60,8 @@
   slab-cell-aligned-byte-addr
 
   ;; Hygienic Zero-Closure SRFI-230 Seqlock Brackets & Schema Compiler
+  still-slab-set-yield-hook!
+  still-slab-yield!
   with-seqlock-read
   with-seqlock-write!
   with-seqlock-write-nothrow!
@@ -167,6 +169,20 @@
                        %res
                        (%seq-lp (##fx+ %tries 1)))))))))))))
 
+;; Tier-0 zero-allocation atomic yield hook docked downward by Tier-1
+;; `std/contracts/host-thread-port-capability` (preserving strict DAG rank
+;; `std/types < std/contracts` with `GLOBAL_SCC = 0` and zero raw thread calls).
+(def *%still-slab-yield-hook* (make-atomic-box #f))
+
+(def (still-slab-set-yield-hook! fn) => :void
+  (atomic-box-set! *%still-slab-yield-hook* fn (memory-order release))
+  (void))
+
+(def (still-slab-yield!) => :void
+  (let ((fn (atomic-box-ref *%still-slab-yield-hook* (memory-order relaxed))))
+    (when fn (fn))
+    (void)))
+
 ;; Lock-free multi-writer-safe (MWMR) even-to-odd CAS seqlock write bracket with
 ;; exception-safe `unwind-protect` release for arbitrary bodies that may raise.
 ;; For pure non-throwing unboxed primitive slab writes, use `with-seqlock-write-nothrow!`
@@ -179,7 +195,7 @@
            (let ((%v0 (atomic-fxbox-ref %sb (memory-order acquire))))
              (if (##fx= (##fxand %v0 1) 1)
                (begin
-                 (thread-yield!)
+                 (still-slab-yield!)
                  (%acq-lp))
                (let ((%v-odd  (##fxand (##fx+ %v0 1) +still-slab-fixnum-mask+))
                      (%v-even (##fxand (##fx+ %v0 2) +still-slab-fixnum-mask+)))
@@ -202,7 +218,7 @@
            (let ((%v0 (atomic-fxbox-ref %sb (memory-order acquire))))
              (if (##fx= (##fxand %v0 1) 1)
                (begin
-                 (thread-yield!)
+                 (still-slab-yield!)
                  (%acq-lp))
                (let ((%v-odd  (##fxand (##fx+ %v0 1) +still-slab-fixnum-mask+))
                      (%v-even (##fxand (##fx+ %v0 2) +still-slab-fixnum-mask+)))

@@ -22,7 +22,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
-        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn))
 
 (export ConvergenceZeroSpillWavePolicy
         make-convergence-zerospill-wave-policy
@@ -281,7 +282,7 @@
       (stage0-fn #f))
   (let* ((stage0-done (box 0))
          (stage0-th
-          (spawn
+          (host-thread-spawn
            (lambda ()
              (let loop ((i 0))
                (when (< i n-reqs)
@@ -294,5 +295,5 @@
            logical-spine-bits logical-surprisal
            n-reqs seq-len layer-start layer-count
            tenant-domain base-epoch pol)))
-    (thread-join! stage0-th)
+    (host-thread-join! stage0-th)
     (append gpu-res (list (cons 'stage0-reqs-completed (unbox stage0-done))))))

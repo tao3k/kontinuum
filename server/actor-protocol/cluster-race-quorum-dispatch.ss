@@ -32,7 +32,8 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-alive?))
 
 (export cluster-set-fast-ctrl!
         cluster-fast-ctrl?
@@ -90,9 +91,7 @@
   (void))
 
 (def (%local-actor-alive? (pr : LocalActor)) => :boolean
-  (let ((st (thread-state (LocalActor-thread pr))))
-    (not (or (thread-state-normally-terminated? st)
-             (thread-state-abnormally-terminated? st)))))
+  (host-thread-alive? (LocalActor-thread pr)))
 
 (def (%expiry-epoch-s (timeo : :real)) => :integer
   (inexact->exact (ceiling (+ (host-clock-now-s) (exact->inexact timeo)))))

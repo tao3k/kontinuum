@@ -60,8 +60,8 @@
             (inner (make-total-hermetic-world 'hermetic-closure-inner)))
         (with-total-hermetic-world outer
           (lambda ()
-            (check (total-hermetic-world-all-25-slices-hermetic? outer) => #t)
-            (check (length (total-hermetic-world-audit-active-slices)) => 25)
+            (check (total-hermetic-world-all-slices-hermetic? outer) => #t)
+            (check (length (total-hermetic-world-audit-active-slices)) => 26)
             (let* ((a (emmu-arena-create 16 64 #f))
                    (s1 (emmu-seq-create a 8)))
               (check (fx>= (emmu-seq-append-new-block! s1) 0) => #t)
@@ -72,10 +72,10 @@
                 (check (emmu-seq-shared-prefix-blocks s2) => 2)
                 (with-total-hermetic-world inner
                   (lambda ()
-                    (check (total-hermetic-world-all-25-slices-hermetic? inner) => #t)
+                    (check (total-hermetic-world-all-slices-hermetic? inner) => #t)
                     (let ((caps (make-u64vector 4 0)))
                       (check (substrate-framework-caps-u64! caps) => 1))))
-                (check (total-hermetic-world-all-25-slices-hermetic? outer) => #t)
+                (check (total-hermetic-world-all-slices-hermetic? outer) => #t)
                 (emmu-seq-release-all! s2))
               (emmu-seq-release-all! s1)
               (emmu-arena-destroy! a))))))))

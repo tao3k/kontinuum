@@ -19,7 +19,8 @@
 ;;;     whether `10` or `1,000,000` continuation actors are parked.
 ;;;   - Zero dependency on `server/` or `csrc/` FFI (Lever E compliant).
 
-(import "./atomic.ss")
+(import "./atomic.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-send))
 
 (export (struct-out watch-bucket)
         (struct-out fact-watch-index)
@@ -290,5 +291,5 @@
 ;; Delivers `(kont-fact-invalidated . decision)` directly to `th`'s per-thread mailbox.
 (def (make-mailbox-wake-fn (th : :thread)) => :procedure
   (lambda (decision)
-    (thread-send th (cons 'kont-fact-invalidated decision))
+    (host-thread-send th (cons 'kont-fact-invalidated decision))
     #t))

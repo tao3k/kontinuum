@@ -18,7 +18,8 @@
         :tao3k/kontinuum/std/ops/completion-gate
         "store.ss"
         "think-risk-semiring.ss"
-        "think-deduction.ss")
+        "think-deduction.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-receive host-thread-send host-thread-spawn/name))
 
 (export (struct-out ascent-think-stream)
         proto:/kontinuum-ascent-think
@@ -145,7 +146,7 @@
   (def (spawn-ascent-think-coprocessor!)
     (let* ((ready (make-completion 'ascent-think-coprocessor-ready))
            (th
-            (spawn/name 'kont-ascent-think
+            (host-thread-spawn/name 'kont-ascent-think
               (lambda ()
                 (completion-try-post! ready #t)
                 (let loop ()
@@ -167,17 +168,17 @@
  (else
   (def (%actor-call-async peer msg _proto timeout: (_timeo 5.0))
     (let ((c (make-completion 'ascent-think-async)))
-      (thread-send peer (cons msg c))
+      (host-thread-send peer (cons msg c))
       c))
 
   (def (spawn-ascent-think-coprocessor!)
     (let* ((ready (make-completion 'ascent-think-coprocessor-ready))
            (th
-            (spawn/name 'kont-ascent-think
+            (host-thread-spawn/name 'kont-ascent-think
               (lambda ()
                 (completion-post! ready #t)
                 (let loop ()
-                  (let* ((env (thread-receive))
+                  (let* ((env (host-thread-receive))
                          (msg (car env))
                          (rep (cdr env)))
                     (if (eq? msg 'stop)
@@ -193,7 +194,7 @@
       (with-catch (lambda (_) (void))
         (lambda ()
           (let ((c (make-completion 'ascent-think-stop)))
-            (thread-send actor-ref (cons 'stop c))
+            (host-thread-send actor-ref (cons 'stop c))
             (completion-wait! c)))))
     'stopped)))
 

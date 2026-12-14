@@ -28,7 +28,8 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/std/contracts/objects)
+        :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (def (%make-seq-cell init) (make-atomic-fxbox init))
 (def (%seq-load-acq cell) (atomic-fxbox-ref cell (memory-order acquire)))
@@ -42,7 +43,7 @@
   (let claim ()
     (let ((s0 (%seq-load-acq seq-cell)))
       (if (fx= (##fxand s0 1) 1)
-        (begin (thread-yield!) (claim))
+        (begin (host-thread-yield!) (claim))
         (let ((s-odd (mask-sixty-bit (fx+ s0 1))))
           (if (fx= (%seq-cas! seq-cell s0 s-odd) s0)
             (unwind-protect
@@ -50,7 +51,7 @@
               (begin
                 (atomic-fence (memory-order release))
                 (%seq-store-rel! seq-cell (seqlock-next-even s0))))
-            (begin (thread-yield!) (claim))))))))
+            (begin (host-thread-yield!) (claim))))))))
 
 (export
   +gambit-fixnum-limit+

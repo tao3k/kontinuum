@@ -20,7 +20,8 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-open-tcp-client host-transport-open-tcp-server))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-open-tcp-client host-transport-open-tcp-server)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
 
 (export
   +moe-rpc-magic+
@@ -420,7 +421,7 @@
                                      reuse-address: #t
                                      coalesce: #f)))
          (run-box (box #t))
-         (th (make-thread
+         (th (host-thread-make
                (lambda ()
                  (let loop ()
                    (when (unbox run-box)
@@ -567,7 +568,7 @@
                            (when shutdown? (on-shutdown-fn)))
                          (when (unbox run-box) (loop)))))))
                (list 'kont-moe-fast-rpc-srv port-num))))
-    (thread-start! th)
+    (host-thread-start! th)
     (vector srv run-box th port-num)))
 
 (def (stop-moe-fast-rpc-server! handle)

@@ -37,7 +37,8 @@
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
         :tao3k/kontinuum/server/delimited-control/http-session-routes
         :tao3k/kontinuum/server/delimited-control/http-proof-routes
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
   idwr-openai-sse-admitted?
@@ -668,6 +669,6 @@
   (let ((th (unbox (.@ gw thread-box))))
     (when (thread? th)
       (set-box! (.@ gw thread-box) #f)
-      (with-catch void (lambda () (thread-join! th 2.0)))))
+      (with-catch void (lambda () (host-thread-join! th 2.0)))))
   (stop-delimited-gateway-adaptive-pool! gw)
   (stop-delimited-gateway-config-actor! gw))

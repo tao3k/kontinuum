@@ -35,7 +35,8 @@
         :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
-        :tao3k/kontinuum/compiler/ascent-scheduler/admission)
+        :tao3k/kontinuum/compiler/ascent-scheduler/admission
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export compute-idle-coalesce-target
         compute-idle-coalesce-wait-s
@@ -431,7 +432,7 @@
             (if (not vs-ok?)
               (begin
                 (.call (default-wave-residency-arbiter) record-vsync-deferral!)
-                (thread-yield!)
+                (host-thread-yield!)
                 (values valid-active 0.0))
               (begin
                 (dual-slot-live-begin! ds-pipe 1)

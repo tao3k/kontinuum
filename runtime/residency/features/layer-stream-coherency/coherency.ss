@@ -23,7 +23,8 @@
         :tao3k/kontinuum/std/algorithms/lowmem-pingpong-stream
         :tao3k/kontinuum/std/algorithms/lowmem-energy-store
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy)
+        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +LSC-DEFAULT-LAYER-KIB+
@@ -168,7 +169,7 @@
                    (fx= res +LOWMEM-STATUS-REJECT-SLOT-CLOBBER+)
                    (fx< attempt 8)
                    (not (layer-stream-closed? coord)))
-              (thread-yield!)
+              (host-thread-yield!)
               (lp (fx+ attempt 1)))
              (else
               (atomic-fxbox-fetch-add! (layer-stream-coherency-coord-pingpong-fence-blk-b coord) 1 (memory-order relaxed))

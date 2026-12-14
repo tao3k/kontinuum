@@ -18,7 +18,8 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (.def (MeshMultitenantPagedStress. self)
   cache-engine: 'emmu-cache
@@ -171,14 +172,14 @@
             "Cryptographic split merkle identity anchors isolate multi-tenant epistemic memory domains."
             "Orthogonal spectral subspace projections detect distribution drift in microseconds cleanly."))
          ;; Launch 4 concurrent HTTP/1.1 worker threads simultaneously!
-         (t1 (thread-start! (make-thread (lambda () (%run-gemma-paged-worker! port "mt-tenant-a-gemma" 1001 dom-a)))))
-         (t2 (thread-start! (make-thread (lambda () (%run-gemma-paged-worker! port "mt-tenant-b-gemma" 2002 dom-b)))))
-         (t3 (thread-start! (make-thread (lambda () (%run-qwen-worker! port "mt-tenant-a-qwen" 1001 qwen-a)))))
-         (t4 (thread-start! (make-thread (lambda () (%run-qwen-worker! port "mt-tenant-b-qwen" 2002 qwen-b)))))
-         (r1 (thread-join! t1))
-         (r2 (thread-join! t2))
-         (r3 (thread-join! t3))
-         (r4 (thread-join! t4))
+         (t1 (host-thread-start! (host-thread-make (lambda () (%run-gemma-paged-worker! port "mt-tenant-a-gemma" 1001 dom-a)))))
+         (t2 (host-thread-start! (host-thread-make (lambda () (%run-gemma-paged-worker! port "mt-tenant-b-gemma" 2002 dom-b)))))
+         (t3 (host-thread-start! (host-thread-make (lambda () (%run-qwen-worker! port "mt-tenant-a-qwen" 1001 qwen-a)))))
+         (t4 (host-thread-start! (host-thread-make (lambda () (%run-qwen-worker! port "mt-tenant-b-qwen" 2002 qwen-b)))))
+         (r1 (host-thread-join! t1))
+         (r2 (host-thread-join! t2))
+         (r3 (host-thread-join! t3))
+         (r4 (host-thread-join! t4))
          (deadlocks (+ (if (cdr (assoc 'err r1)) 1 0)
                        (if (cdr (assoc 'err r2)) 1 0)
                        (if (cdr (assoc 'err r3)) 1 0)

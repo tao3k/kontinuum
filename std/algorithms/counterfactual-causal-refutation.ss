@@ -51,7 +51,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/byte-codec-ops
         "graph-diff-morphism.ss"
-        "byzantine-epistemic-mesh.ss")
+        "byzantine-epistemic-mesh.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +CCCR-DEFAULT-MOTIF-CAP+ +CCCR-DEFAULT-REFUTE-US+ +CCCR-DEFAULT-BUILD-US+
@@ -207,7 +208,7 @@
            (if (fx>= spins +CCCR-SEQLOCK-MAX-SPIN+)
              body-expr
              (begin
-               (when (fx= (fxand spins 63) 63) (thread-yield!))
+               (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                (lp (fx+ spins 1))))
            (let ((val body-expr)
                  (v2  (atomic-fxbox-ref seq)))

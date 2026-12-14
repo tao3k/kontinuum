@@ -49,7 +49,8 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-rx/rx
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address))
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
 
 (export proto:/kontinuum-actor-wire
         ensemble-actor-host ensemble-actor-host? open-ensemble-actor-host
@@ -332,7 +333,7 @@
 
 (def (ensemble-host-register! (self : ensemble-actor-host) (aname : :string)) => Handle
   (using (h self :- ensemble-actor-host)
-    (concurrent-table-set! h.local-actors aname (current-thread))
+    (concurrent-table-set! h.local-actors aname (host-thread-current))
     (Handle h.did aname)))
 
 (def (ensemble-host-lookup (self : ensemble-actor-host) (aname : :string)) => (Maybe Handle)

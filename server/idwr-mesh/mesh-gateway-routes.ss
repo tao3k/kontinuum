@@ -45,7 +45,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-exec
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -476,16 +477,16 @@
                 (set-box! (.@ gw server-box) #f)
                 (with-exception-catcher (lambda (_e) #f) (lambda () (close-port srv)))
                 gw)
-              (let ((th (thread-start!
-                          (make-thread
+              (let ((th (host-thread-start!
+                          (host-thread-make
                             (lambda ()
                               (let lp ()
                                 (when (fx= (mesh-gateway-phase ctrl) +mesh-gateway-phase-running+)
                                   (let ((conn (with-exception-catcher (lambda (_e) #f) (lambda () (read srv)))))
                                     (when conn
                                       (if (mesh-gateway-try-enter-conn! ctrl)
-                                        (thread-start!
-                                          (make-thread
+                                        (host-thread-start!
+                                          (host-thread-make
                                             (lambda ()
                                               (dynamic-wind
                                                 (lambda () #f)

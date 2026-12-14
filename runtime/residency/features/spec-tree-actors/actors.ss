@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-alive?))
 
 (export
         (interface-out SpecTreeActorsIface)
@@ -272,9 +273,7 @@
   (void))
 
 (def (%spec-tree-local-actor-alive? (pr : LocalActor)) => :boolean
-  (let ((st (thread-state (LocalActor-thread pr))))
-    (not (or (thread-state-normally-terminated? st)
-             (thread-state-abnormally-terminated? st)))))
+  (host-thread-alive? (LocalActor-thread pr)))
 
 (def (spawn-spec-tree-actor-pool! (n-workers : :fixnum := (spec-tree-default-worker-count)))
   (let* ((nw (fxmax 1 n-workers))

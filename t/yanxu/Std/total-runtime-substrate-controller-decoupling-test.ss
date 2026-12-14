@@ -95,10 +95,10 @@
             (w-inner (make-total-hermetic-world 'hermetic-inner-25)))
         (with-total-hermetic-world w-outer
           (lambda ()
-            (check (total-hermetic-world-all-25-slices-hermetic? w-outer) => #t)
-            (check (length (total-hermetic-world-audit-active-slices)) => 25)
+            (check (total-hermetic-world-all-slices-hermetic? w-outer) => #t)
+            (check (length (total-hermetic-world-audit-active-slices)) => 26)
             (check (platform-max-batch-cap) => 64)
             (with-total-hermetic-world w-inner
               (lambda ()
-                (check (total-hermetic-world-all-25-slices-hermetic? w-inner) => #t)))
-            (check (total-hermetic-world-all-25-slices-hermetic? w-outer) => #t)))))))
+                (check (total-hermetic-world-all-slices-hermetic? w-inner) => #t)))
+            (check (total-hermetic-world-all-slices-hermetic? w-outer) => #t)))))))

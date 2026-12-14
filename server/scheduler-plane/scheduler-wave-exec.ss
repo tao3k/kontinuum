@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep)
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export scheduler-stage-decode-wave!
         scheduler-retire-decode-wave!)
@@ -207,7 +208,7 @@
                     ;; Honor 120Hz VSync frame quantum exhaustion cleanly
                     ;; outside any lock instead of overrunning the frame budget.
                     (.call (default-wave-residency-arbiter) record-vsync-deferral!)
-                    (thread-yield!)
+                    (host-thread-yield!)
                     (values cur-active '() 0 #f #f 0.0 dec-slot-active? #f))
                   (let* ((sub-s (now-s))
                          (slot-act? (if dec-slot-active?

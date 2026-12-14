@@ -227,6 +227,29 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    =SUBSTRATE_BRIDGE_ALLOWLIST_VIOLATION=0=,
    =RAW_PROCESSOR_ID_OUTSIDE_PORT=0=, and
    =REPO_EXCISED_SUBSTRATE_SHIM_REFS=0=.
+   Completing total OS/VM thread-scheduler, physical socket-handle, and
+   blind-GPU caller boundary closure, Tier-1
+   [[file:../../std/contracts/host-thread-port-capability.ss][std/contracts/host-thread-port-capability.ss]]
+   (=HostThreadCap.=, slice #16 of =HermeticWorldCap.= and slice #26 of
+   =TotalHermeticWorldCap.=) encapsulates all 14 OS/VM thread, spawn, yield,
+   identity, and mailbox primitives (while docking a zero-allocation yield hook
+   downward into Tier-0
+   [[file:../../std/types/still-slab.ss][std/types/still-slab.ss]]),
+   [[file:../../std/contracts/host-http-port-capability.ss][std/contracts/host-http-port-capability.ss]]
+   encapsulates all 5 polymorphic =:std/io= socket-handle operations with
+   pure-Scheme hermetic virtual sockets, and external production callers of
+   =runtime/substrate-bridge/blind-gpu-device-adapter= are locked to an exact
+   2-file positive allowlist (=runtime/decode/device-program.ss= and
+   =runtime/inference-engine/device-evaluator.ss=). Proven in
+   [[file:../../dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean][TotalThreadSocketAndAdapterBoundaryClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_thread_socket_and_adapter_boundary_negative_mutants.qnt][total_thread_socket_and_adapter_boundary_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-thread-socket-and-adapter-boundary-closure.sysml][total-thread-socket-and-adapter-boundary-closure.sysml]],
+   and permanently locked by hard gates #42–#45:
+   =RAW_THREAD_LIFECYCLE_OUTSIDE_PORT=0=,
+   =RAW_SOCKET_HANDLE_IO_OUTSIDE_PORT=0=,
+   =RAW_VM_OBJECT_HASH_OUTSIDE_PORT=0=, and
+   =BLIND_GPU_ADAPTER_CALLER_ALLOWLIST_VIOLATION=0=.
 
 ** 25.01.20 Authoring Pattern & POO Implementation
 :PROPERTIES:

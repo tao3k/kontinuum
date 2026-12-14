@@ -39,7 +39,8 @@
                  host-ensemble-connection-close!)
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
 
 (export +tx-coalesce-max-frames+
         +tx-coalesce-max-bytes+
@@ -228,7 +229,7 @@
               ;; Eagerly initialize `ActorState` so `thread-send-fast!` bumps `inbox-seq`
               ;; and `mailbox-take-deadline!` runs Gerbil-Actor's 96-iter adaptive spin!
               (actor-local-state)
-              (struct-atomic-set! peer-channel c tx-actor-slot (current-thread) release)
+              (struct-atomic-set! peer-channel c tx-actor-slot (host-thread-current) release)
               (let ((tx-scratch (make-u8vector +tx-scratch-cap-bytes+)))
                 (dynamic-wind void
                   (lambda ()

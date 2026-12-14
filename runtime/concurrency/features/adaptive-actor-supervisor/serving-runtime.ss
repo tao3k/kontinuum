@@ -34,7 +34,8 @@
         "./types.ss"
         "./supervisor.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
   NativeServingSupervisorPolicy.
@@ -188,7 +189,7 @@
   (using (a act :- native-event-burst-actor)
     (when (fx= (atomic-fxbox-swap! a.stop-flag 1 (memory-order acquire-release)) 0)
       (with-catch void (lambda () (thread-send-fast! a.thread +native-event-burst-stop-sentinel+))))
-    (with-catch void (lambda () (thread-join! a.thread))))
+    (with-catch void (lambda () (host-thread-join! a.thread))))
   (void))
 
 (defstruct runtime-adaptive-actor-supervisor-adapter () final: #t)

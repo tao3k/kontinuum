@@ -19,7 +19,8 @@
         :tao3k/kontinuum/std/algorithms/content-packstore
         "./arena.ss"
         "./policy.ss"
-        "./frame.ss")
+        "./frame.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export (struct-out emmu-packstore)
         (struct-out emmu-pack-stats)
@@ -97,7 +98,7 @@
     (begin
       (let drain ()
         (when (fx> (atomic-fxbox-ref (emmu-packstore-inflight-b ps) (memory-order acquire)) 0)
-          (thread-yield!)
+          (host-thread-yield!)
           (drain)))
       (when (emmu-packstore-ptr ps)
         (packstore-close! (emmu-packstore-ptr ps))
@@ -229,7 +230,7 @@
     (begin
       (let drain ()
         (when (fx> (atomic-fxbox-ref (emmu-coordinator-inflight-b coord) (memory-order acquire)) 0)
-          (thread-yield!)
+          (host-thread-yield!)
           (drain)))
       (emmu-super32-close! (emmu-coordinator-super32 coord))
       (emmu-pack-close! (emmu-coordinator-packstore coord))

@@ -43,7 +43,8 @@
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-wave-frame)
+        :tao3k/kontinuum/server/delta-strata/async-wave-frame
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export (import: :tao3k/kontinuum/server/delta-strata/async-wave-frame)
         (struct-out async-microkernel-wave-table)
@@ -213,9 +214,9 @@
                                         ("deadline_tick" (+ now ttl)))))))
                           epoch: ep trap-table: #f)
                         ;; Default SRFI-226 continuation capture on clean worker thread (`ADR-0125`).
-                        (thread-join!
-                          (thread-start!
-                            (make-thread
+                        (host-thread-join!
+                          (host-thread-start!
+                            (host-thread-make
                               (lambda ()
                                 (with-epistemic-microkernel-effects
                                   handlers
@@ -336,9 +337,9 @@
                (if (eq? smode 'explicit-frame)
                  (resume-explicit-frame-capsule!
                    env sl capsule-u8 h-base-f32 req-domain req-policy alpha max-norm)
-                 (thread-join!
-                   (thread-start!
-                     (make-thread
+                 (host-thread-join!
+                   (host-thread-start!
+                     (host-thread-make
                        (lambda ()
                          (let-values (((ok? code rep)
                                        (trap-resume-with-capsule!

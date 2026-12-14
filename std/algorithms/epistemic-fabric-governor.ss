@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         "epistemic-governor.ss"
         "epistemic-fabric-codec.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256))
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +efg-compact-graft-bytes+
@@ -381,7 +381,7 @@
         (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
           (if (not (fx= (fxand s1 1) 0))
             (if (fx< attempt +efg-seqlock-retry-cap+)
-              (begin (thread-yield!) (retry (fx+ attempt 1)))
+              (begin (host-thread-yield!) (retry (fx+ attempt 1)))
               (%with-efg-lock (efg-store-mu st) (%efg-read-slot-snap slab cap domain-tag)))
             (let* ((snap (%efg-read-slot-snap slab cap domain-tag))
                    (_acq (atomic-fence (memory-order acquire)))
@@ -389,7 +389,7 @@
               (if (fx= s1 s2)
                 snap
                 (if (fx< attempt +efg-seqlock-retry-cap+)
-                  (begin (thread-yield!) (retry (fx+ attempt 1)))
+                  (begin (host-thread-yield!) (retry (fx+ attempt 1)))
                   (%with-efg-lock (efg-store-mu st) (%efg-read-slot-snap slab cap domain-tag)))))))))))
 
 ;; Single-critical-section atomic burn-lease debit with exact budget conservation.

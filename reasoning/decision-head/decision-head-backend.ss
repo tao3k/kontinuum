@@ -38,7 +38,8 @@
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head.ss"
         "decision-head-backend-profiles.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current-id))
 
 (export
   (struct-out decision-head-device-mount)
@@ -95,7 +96,7 @@
   final: #t)
 
 (def (%dh-actor-id)
-  (fxmax 1 (fxand (##object->serial-number (current-thread)) #x3FFFFFFF)))
+  (host-thread-current-id))
 
 ;; Exclusive actor device mount lease spanning zero-copy blits + tape eval.
 (def (with-decision-head-device-lease! mnt thunk)

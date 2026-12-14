@@ -18,7 +18,7 @@
 (import :gerbil/runtime/thread
         :std/io
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
-                 host-transport-inet-address host-transport-inet-address-port)
+                 host-transport-inet-address host-transport-inet-address-port host-transport-server-socket-accept host-transport-server-socket-address host-transport-socket-close! host-transport-socket-reader)
         :std/actor
         :std/sync/atomic
         :std/sync/completion
@@ -29,7 +29,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-listen))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-listen)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export (struct-out tcp-data-server)
         open-tcp-data-server!
@@ -133,7 +134,7 @@
               #t)))))))
 
 (def (%server-handle-conn! (s : tcp-data-server) sock) => :void
-  (let* ((rd (StreamSocket-reader sock))
+  (let* ((rd (host-transport-socket-reader sock))
          (hdr (make-u8vector +tcp-hdr-bytes+ 0))
          (iv  (make-u8vector +tcp-iv-bytes+ 0))
          (tag (make-u8vector +tcp-tag-bytes+ 0))
@@ -225,7 +226,7 @@
                   (if (fx>= i n-lanes)
                     (reverse acc)
                     (let* ((ls (host-transport-tcp-listen (host-transport-inet-address ip-addr 0)))
-                           (pt (host-transport-inet-address-port (ServerSocket-address ls))))
+                           (pt (host-transport-inet-address-port (host-transport-server-socket-address ls))))
                       (vector-set! listeners i ls)
                       (set! opened (fx+ i 1))
                       (lp (fx+ i 1) (cons pt acc))))))))
@@ -246,7 +247,7 @@
                   (let accept-lp ()
                     (when (not (%server-closed-inline? s))
                       (let ((cli (with-catch (lambda (_) #f)
-                                   (lambda () (ServerSocket-accept ls)))))
+                                   (lambda () (host-transport-server-socket-accept ls)))))
                         (when cli
                           (let ((admitted?
                                  (with-srv-mutex (tcp-data-server-sock-mu s)
@@ -256,7 +257,7 @@
                                        #t)
                                      #f))))
                             (if (not admitted?)
-                              (with-catch void (lambda () (Closer-close cli)))
+                              (with-catch void (lambda () (host-transport-socket-close! cli)))
                               (begin
                                 (unwind-protect
                                   (with-catch void (lambda () (%server-handle-conn! s cli)))
@@ -264,7 +265,7 @@
                                     (with-srv-mutex (tcp-data-server-sock-mu s)
                                       (when (eq? (vector-ref active i) cli)
                                         (vector-set! active i #f)))
-                                    (with-catch void (lambda () (Closer-close cli)))))
+                                    (with-catch void (lambda () (host-transport-socket-close! cli)))))
                                 (accept-lp)))))))))
                 '()
                 'kont-tcp-rx-lane
@@ -326,11 +327,11 @@
                    (let* ((a1 (if ls (cons ls acc) acc))
                           (a2 (if ac (cons ac a1) a1)))
                      (lp (fx+ i 1) a2))))))))
-      (for-each (lambda (sk) (with-catch void (lambda () (Closer-close sk))))
+      (for-each (lambda (sk) (with-catch void (lambda () (host-transport-socket-close! sk))))
                 to-close))
     (let lp ((i 0))
       (when (fx< i s.n-lanes)
         (let ((th (vector-ref s.threads i)))
-          (when th (with-catch void (lambda () (thread-join! th 2.0)))))
+          (when th (with-catch void (lambda () (host-thread-join! th 2.0)))))
         (lp (fx+ i 1)))))
   (void))

@@ -37,7 +37,7 @@
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export (struct-out overclock-telemetry-window)
         (struct-out self-evolution-step-result)
@@ -722,8 +722,8 @@
   (let* ((mu     (make-completion-fifo-gate 'kont-self-evo-daemon-mu))
          (ch     (make-channel))
          (stop-b (make-atomic-fxbox 0))
-         (th     (thread-start!
-                   (make-thread
+         (th     (host-thread-start!
+                   (host-thread-make
                      (lambda ()
                        (let lp ()
                          (let ((msg (channel-get ch)))
@@ -778,7 +778,7 @@
                 (when ch (channel-close ch))
                 t))))
     (when th
-      (with-catch void (lambda () (thread-join! th)))))
+      (with-catch void (lambda () (host-thread-join! th)))))
   (void))
 
 ;; Sealed local entropy-driven epistemic policy evolution (`+epistemic-governor`).

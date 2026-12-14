@@ -43,7 +43,8 @@
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   ;; 1. Pressure-Adaptive Desktop-Smooth Wave Budget Record & Pure Math
@@ -479,7 +480,7 @@
                                (residency-wave-budget-yield-on-exceed? budget)
                                (fx>= dt-us (residency-wave-budget-vsync-cap-us budget)))
                       (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 4 1)
-                      (thread-yield!)))
+                      (host-thread-yield!)))
                   res)))))))))
 
 ;; ============================================================================

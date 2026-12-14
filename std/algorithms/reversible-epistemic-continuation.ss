@@ -49,7 +49,8 @@
         :tao3k/kontinuum/std/codec/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/cache/store
-        "epistemic-decision-collapse.ss")
+        "epistemic-decision-collapse.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   ;; Group-action op codes & 44-bit monotonic audit epoch mask
@@ -345,7 +346,7 @@
             (if (##fx>= spins 65536)
               -1
               (begin
-                (when (##fx= (##fxand spins 63) 63) (thread-yield!))
+                (when (##fx= (##fxand spins 63) 63) (host-thread-yield!))
                 (retry (##fx+ spins 1))))
             (let ((v (##s64vector-ref cells cell-idx))
                   (v2 (atomic-fxbox-ref seq-box (memory-order acquire))))
@@ -354,7 +355,7 @@
                 (if (##fx>= spins 65536)
                   -1
                   (begin
-                    (when (##fx= (##fxand spins 63) 63) (thread-yield!))
+                    (when (##fx= (##fxand spins 63) 63) (host-thread-yield!))
                     (retry (##fx+ spins 1))))))))))))
 
 ;; Isolated snapshot clone for zero-leak multi-shot continuation branching (`REQ-REEC-3`).

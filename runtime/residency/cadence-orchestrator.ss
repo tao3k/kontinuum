@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/wave-window-meter
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/wave-window-meter)
         CadenceStageProto.
@@ -565,7 +566,7 @@
   (let* ((ch     (make-channel 64))
          (stop-b (make-atomic-fxbox 0))
          (worker
-           (spawn/name 'kont-cadence-ctrl
+           (host-thread-spawn/name 'kont-cadence-ctrl
              (lambda ()
                (let lp ()
                  (let ((ev (channel-get ch)))
@@ -587,7 +588,7 @@
            (lambda ()
              (when (fx= (atomic-fxbox-compare-and-swap! stop-b 0 1 (memory-order acquire-release)) 0)
                (with-catch void (lambda () (channel-close ch)))
-               (with-catch void (lambda () (thread-join! worker 1.0 #f))))
+               (with-catch void (lambda () (host-thread-join! worker 1.0 #f))))
              (void))))
     (values enqueue! stop!)))
 

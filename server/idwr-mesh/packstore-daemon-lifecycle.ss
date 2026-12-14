@@ -34,7 +34,8 @@
                  create-event-latch
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
 
 (.def (MeshPackstoreDaemonLifecycle. self)
   cache-engine: 'emmu-cache
@@ -208,8 +209,8 @@
       (.@ lc periodic-thread-box)
       interval-sec
       (lambda ()
-        (thread-start!
-          (make-thread
+        (host-thread-start!
+          (host-thread-make
             (lambda ()
               (let lp ()
                 (%sleep-interruptible! (.@ lc periodic-running-box) interval-sec)

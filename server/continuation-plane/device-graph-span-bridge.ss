@@ -41,7 +41,7 @@
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-exists? host-storage-file-info)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
 
 (export
   (struct-out device-graph-span-handle)
@@ -124,7 +124,7 @@
    (let ((__dh dh))
      (with-completion-fifo-gate (device-graph-span-handle-turn-mu __dh)
        (dynamic-wind
-         (lambda () (atomic-box-set! (device-graph-span-handle-turn-owner __dh) (current-thread) (memory-order release)))
+         (lambda () (atomic-box-set! (device-graph-span-handle-turn-owner __dh) (host-thread-current) (memory-order release)))
          (lambda () body ...)
          (lambda () (atomic-box-set! (device-graph-span-handle-turn-owner __dh) #f (memory-order release))))))))
 
@@ -228,7 +228,7 @@
       #f
       (begin
         (atomic-fxbox-fetch-add! dh.prefix-evict-req-b 1 (memory-order acquire-release))
-        (if (eq? (atomic-box-ref dh.turn-owner (memory-order acquire)) (current-thread))
+        (if (eq? (atomic-box-ref dh.turn-owner (memory-order acquire)) (host-thread-current))
           (begin (%dg-demote-shadow-off-lock! dh) #t)
           (let ((had? (:- (%with-dg-turn-gate dh
                             (if (not (%dg-live-locked? dh)) #f

@@ -34,7 +34,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-connect)
-        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes host-transport-inet-address))
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes host-transport-inet-address host-transport-socket-close! host-transport-socket-writer)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-receive))
 
 (export tcp-aead-available?
         tcp-aead-version-num
@@ -238,7 +239,7 @@
                           (%client-closed-inline? c)
                           (>= seq +tcp-max-seq+))
                     (%cli-atomic-add! c tx-errors 1)
-                    (let ((wr (StreamSocket-writer sk)))
+                    (let ((wr (host-transport-socket-writer sk)))
                       (vector-set! c.lane-seqs lane (+ seq 1))
                       (tcp-put-wide-be! hdr 32 seq)
                       (if c.aead?
@@ -262,7 +263,7 @@
     (lambda ()
       (actor-local-state)
       (let lp ()
-        (let ((msg (thread-receive)))
+        (let ((msg (host-thread-receive)))
           (cond
             ((eq? msg 'stop)
              (void))
@@ -411,7 +412,7 @@
     (let lp ((i 0))
       (when (fx< i c.n-lanes)
         (let ((sk (vector-ref c.socks i)))
-          (when sk (with-catch void (lambda () (Closer-close sk)))))
+          (when sk (with-catch void (lambda () (host-transport-socket-close! sk)))))
         (lp (fx+ i 1))))
     (let ((dl-fl (##fl+ (host-clock-now-s) 2.0)))
       (let wlp ()
@@ -433,7 +434,7 @@
         (let ((act (vector-ref c.lane-actors i)))
           (vector-set! c.lane-actors i #f)
           (when act
-            (with-catch void (lambda () (thread-join! act 2.0)))))
+            (with-catch void (lambda () (host-thread-join! act 2.0)))))
         (vector-set! c.socks i #f)
         (lp (fx+ i 1)))))
   (void))

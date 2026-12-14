@@ -12,7 +12,8 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers)
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export +emmu-effect-lookahead-predict+
         +emmu-effect-lookahead-dispatch+
@@ -364,8 +365,8 @@
                   (lambda (pair)
                     (let ((tk (car pair)) (slab (cdr pair)))
                       (if async?
-                        (let ((th (thread-start!
-                                    (make-thread
+                        (let ((th (host-thread-start!
+                                    (host-thread-make
                                       (lambda () (%run-ticket-work! c tk slab ep-fn warmup-mode))
                                       'lookahead-warmup))))
                           (set! (lookahead-ticket-thread tk) th)
@@ -391,7 +392,7 @@
                  (let ((cur (lookahead-prefetch-coordinator-worker-threads c)))
                    (set! (lookahead-prefetch-coordinator-worker-threads c) '())
                    cur)))))
-    (for-each (lambda (th) (with-catch (lambda (_) (void)) (lambda () (thread-join! th))))
+    (for-each (lambda (th) (with-catch (lambda (_) (void)) (lambda () (host-thread-join! th))))
               ths)
     (length ths)))
 

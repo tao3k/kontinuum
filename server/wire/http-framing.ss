@@ -22,7 +22,8 @@
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
@@ -260,8 +261,8 @@
                      ("rejected_503_total"  (atomic-fxbox-ref rej503-b (memory-order acquire)))
                      ("timeout_408_total"   (atomic-fxbox-ref to408-b (memory-order acquire)))
                      ("truncated_400_total" (atomic-fxbox-ref trunc-b (memory-order acquire)))))))
-         (thr       (thread-start!
-                      (make-thread
+         (thr       (host-thread-start!
+                      (host-thread-make
                         (lambda ()
                           (let lp ()
                             (when (fx= (atomic-fxbox-ref stopb (memory-order acquire)) 0)
@@ -294,8 +295,8 @@
                                               (with-catch void (lambda () (close-port conn)))
                                               (release-slot!)))
                                           (lambda ()
-                                            (thread-start!
-                                              (make-thread
+                                            (host-thread-start!
+                                              (host-thread-make
                                                 (lambda ()
                                                   (unwind-protect
                                                     (%serve-conn! conn handler max-body rtimeout

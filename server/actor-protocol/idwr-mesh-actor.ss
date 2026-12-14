@@ -42,7 +42,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export proto:/kontinuum-idwr-mesh
         (struct-out idwr-mesh-actor-handle)
@@ -424,7 +425,7 @@
   (let ((res (with-catch
                (lambda (_e) 'stopped)
                (lambda () (idwr-mesh-actor-call hdl 'stop)))))
-    (with-catch void (lambda () (thread-join! (&idwr-mesh-actor-handle-thread hdl))))
+    (with-catch void (lambda () (host-thread-join! (&idwr-mesh-actor-handle-thread hdl))))
     res))
 
 ;; ============================================================================

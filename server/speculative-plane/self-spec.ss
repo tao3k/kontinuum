@@ -20,7 +20,8 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
-        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation)
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export proto:/kontinuum-spec-actor
         (struct-out spec-actor-ctx)
@@ -132,7 +133,7 @@
 (def (stop-spec-actor! (peer : Peer) th) => :void
   (with-catch void (lambda () (actor-call peer 'stop proto:/kontinuum-spec-actor timeout: 5.0)))
   (when (thread? th)
-    (with-catch void (lambda () (thread-join! th))))
+    (with-catch void (lambda () (host-thread-join! th))))
   (void))
 
 ;;; Lazily initialize a supervised Actor-Fanout pool of `n` `:std/actor` Spec-Slice

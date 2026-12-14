@@ -23,7 +23,8 @@
         :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         ./records.ss
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export fanout-push-event!
         fanout-pop-event-timeout!
@@ -168,7 +169,7 @@
         (begin
           (let drain-lp ()
             (when (fx> (:- (struct-atomic-ref %ev-stream st active-pushes sequentially-consistent) :fixnum) 0)
-              (thread-yield!)
+              (host-thread-yield!)
               (drain-lp)))
           (lfq-enqueue! st.q item)
           (atomic-fxbox-fetch-add! %egress-enqueued 1 (memory-order sequentially-consistent))

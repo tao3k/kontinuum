@@ -36,7 +36,8 @@
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/offheap-session/merkle-kv-prefix
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export branch-steal-victim
         branch-steal-victim?
@@ -228,7 +229,7 @@
   (when (fx= (:- (struct-atomic-cas! branch-steal-victim v closed-slot 0 1 acquire-release) :fixnum) 0)
     (when v.thread
       (with-catch void (lambda () (thread-send-fast! v.thread 'stop)))
-      (with-catch void (lambda () (thread-join! v.thread 2.0))))
+      (with-catch void (lambda () (host-thread-join! v.thread 2.0))))
     (close-branch-lease-table! v.table))
   (void))
 

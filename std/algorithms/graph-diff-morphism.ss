@@ -37,7 +37,8 @@
         :tao3k/kontinuum/std/ops/byte-codec-ops
         "epistemic-decision-collapse.ss"
         "byzantine-epistemic-mesh.ss"
-        "reversible-epistemic-continuation.ss")
+        "reversible-epistemic-continuation.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +GDM-MAX-WAVE-OPS+ +GDM-MIN-TOKENS-PER-OP+ +GDM-MAX-RETRIES+
@@ -161,12 +162,12 @@
       (let lp ((spins 0))
         (let ((s1 (atomic-fxbox-ref seq-box (memory-order acquire))))
           (if (fxodd? s1)
-            (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+            (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                    (if (fx< spins +GDM-SEQLOCK-MAX-SPIN+) (lp (fx+ spins 1)) 0))
             (let ((v  (##s64vector-ref nvals node-id))
                   (s2 (atomic-fxbox-ref seq-box (memory-order acquire))))
               (if (fx= s1 s2) v
-                (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+                (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                        (if (fx< spins +GDM-SEQLOCK-MAX-SPIN+) (lp (fx+ spins 1)) v))))))))))
 
 (def (graph-diff-node-meta-fast (gdm : graph-diff-morphism) (node-id : :fixnum)) => :fixnum
@@ -176,12 +177,12 @@
       (let lp ((spins 0))
         (let ((s1 (atomic-fxbox-ref seq-box (memory-order acquire))))
           (if (fxodd? s1)
-            (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+            (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                    (if (fx< spins +GDM-SEQLOCK-MAX-SPIN+) (lp (fx+ spins 1)) 0))
             (let ((m  (##u32vector-ref nmeta node-id))
                   (s2 (atomic-fxbox-ref seq-box (memory-order acquire))))
               (if (fx= s1 s2) m
-                (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+                (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                        (if (fx< spins +GDM-SEQLOCK-MAX-SPIN+) (lp (fx+ spins 1)) m))))))))))
 
 (def (graph-diff-slab-equal? (a : graph-diff-morphism)

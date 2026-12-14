@@ -51,19 +51,19 @@
             (w-inner (make-total-hermetic-world 'hermetic-excision-inner)))
         (with-total-hermetic-world w-outer
           (lambda ()
-            (check (total-hermetic-world-all-25-slices-hermetic? w-outer) => #t)
-            (check (length (total-hermetic-world-audit-active-slices)) => 25)
+            (check (total-hermetic-world-all-slices-hermetic? w-outer) => #t)
+            (check (length (total-hermetic-world-audit-active-slices)) => 26)
             (check (host-os-port-current-processor-id) => 0)
             (let ((slab (gambit-emmu-slab-create 32)))
               (check (gambit-emmu-slab? slab) => #t)
               (check (gambit-emmu-slab-dir-count slab) => 0)
               (with-total-hermetic-world w-inner
                 (lambda ()
-                  (check (total-hermetic-world-all-25-slices-hermetic? w-inner) => #t)
+                  (check (total-hermetic-world-all-slices-hermetic? w-inner) => #t)
                   (let ((buf (make-u64vector 12 0)))
                     (check (host-os-telemetry-u64! buf) => 1)
                     (check (> (u64vector-ref buf 4) 0) => #t))))
-              (check (total-hermetic-world-all-25-slices-hermetic? w-outer) => #t))))))
+              (check (total-hermetic-world-all-slices-hermetic? w-outer) => #t))))))
 
     (test-case "3. Tier-1 std/lease/host-os-probe native & hermetic telemetry surface"
       (check (procedure? host-os-telemetry-u64!) => #t)

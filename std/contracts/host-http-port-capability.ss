@@ -82,6 +82,15 @@
   host-transport-inet-address-port
   host-transport-string->address
   host-transport-address->string
+  make-hermetic-stream-socket
+  hermetic-stream-socket?
+  make-hermetic-server-socket
+  hermetic-server-socket?
+  host-transport-socket-reader
+  host-transport-socket-writer
+  host-transport-server-socket-accept
+  host-transport-server-socket-address
+  host-transport-socket-close!
   ;; Slice #12: HostEntropyCap. (`host.entropy`)
   HostEntropyContract HostEntropyCap. OsHostEntropyCap.
   make-host-entropy-capability
@@ -476,3 +485,49 @@
 
 (def (host-entropy-bytes (len : :fixnum)) => :u8vector
   (:- ((.@ (active-host-entropy-capability) draw-bytes) len) :u8vector))
+
+;; ── 3. Polymorphic Socket-Handle & Hermetic Virtual Socket Port ────────────
+
+(defstruct %hermetic-stream-socket (reader writer closed?-box) final: #t)
+(defstruct %hermetic-server-socket (address accept-fn closed?-box) final: #t)
+
+(def hermetic-stream-socket? %hermetic-stream-socket?)
+(def hermetic-server-socket? %hermetic-server-socket?)
+
+(def (make-hermetic-stream-socket reader writer)
+  (make-%hermetic-stream-socket reader writer (make-atomic-box #f)))
+
+(def (make-hermetic-server-socket address accept-fn)
+  (make-%hermetic-server-socket address accept-fn (make-atomic-box #f)))
+
+(def (host-transport-socket-reader sock)
+  (if (%hermetic-stream-socket? sock)
+    (%hermetic-stream-socket-reader sock)
+    (StreamSocket-reader sock)))
+
+(def (host-transport-socket-writer sock)
+  (if (%hermetic-stream-socket? sock)
+    (%hermetic-stream-socket-writer sock)
+    (StreamSocket-writer sock)))
+
+(def (host-transport-server-socket-accept srv)
+  (if (%hermetic-server-socket? srv)
+    ((%hermetic-server-socket-accept-fn srv))
+    (ServerSocket-accept srv)))
+
+(def (host-transport-server-socket-address srv)
+  (if (%hermetic-server-socket? srv)
+    (%hermetic-server-socket-address srv)
+    (ServerSocket-address srv)))
+
+(def (host-transport-socket-close! sock) => :void
+  (cond
+    ((%hermetic-stream-socket? sock)
+     (atomic-box-set! (%hermetic-stream-socket-closed?-box sock) #t (memory-order release))
+     (void))
+    ((%hermetic-server-socket? sock)
+     (atomic-box-set! (%hermetic-server-socket-closed?-box sock) #t (memory-order release))
+     (void))
+    (else
+     (Closer-close sock)
+     (void))))

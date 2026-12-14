@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export single-flight-forest
         single-flight-forest?
@@ -607,7 +608,7 @@
   (when (fx= (atomic-fxbox-swap! a.closed-b 1 (memory-order acquire-release)) 0)
     (when a.thread
       (with-catch void (lambda () (thread-send-fast! a.thread 'stop)))
-      (with-catch void (lambda () (thread-join! a.thread 2.0)))))
+      (with-catch void (lambda () (host-thread-join! a.thread 2.0)))))
   (void))
 
 (def (%call-fj! (ehost : ensemble-actor-host) (peer-did : :string) (aname : :string)

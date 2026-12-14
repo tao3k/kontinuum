@@ -33,7 +33,8 @@
                  create-serving-singleton-cell
                  serving-cell-peek
                  serving-cell-get-or-init!
-                 serving-with-owned-lock))
+                 serving-with-owned-lock)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
   ;; Re-exported wait-free singleton cell primitives from Runtime.emmu
@@ -338,7 +339,7 @@
       (begin
         (with-exception-catcher
           (lambda (_e) #f)
-          (lambda () (thread-join! th timeout-sec 'timeout)))
+          (lambda () (host-thread-join! th timeout-sec 'timeout)))
         #t)
       #f)))
 

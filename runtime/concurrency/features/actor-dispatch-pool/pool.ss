@@ -25,7 +25,8 @@
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         "./types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-alive? host-thread-join!))
 
 (export
   NativeActorDispatchPolicy.
@@ -92,9 +93,7 @@
         h.pcores h.ecores h.pressure-level max-cap het?))))
 
 (def (local-actor-alive? (pr : LocalActor)) => :boolean
-  (let ((st (thread-state (LocalActor-thread pr))))
-    (not (or (thread-state-normally-terminated? st)
-             (thread-state-abnormally-terminated? st)))))
+  (host-thread-alive? (LocalActor-thread pr)))
 
 (def (%expiry-epoch-sec (timeo : :real)) => :integer
   (+ (inexact->exact (truncate (+ (host-clock-now-s) (exact->inexact timeo)))) 1))
@@ -349,7 +348,7 @@
                     (slp (fx+ i 1))))
                 (let jlp ((i 0))
                   (when (fx< i pl.worker-count)
-                    (with-catch void (lambda () (thread-join! (vector-ref pl.workers i) 2.0)))
+                    (with-catch void (lambda () (host-thread-join! (vector-ref pl.workers i) 2.0)))
                     (jlp (fx+ i 1)))))
               (lp)))))))
   (void))

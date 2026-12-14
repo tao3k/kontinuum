@@ -93,7 +93,7 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
 
 (def proto:/kontinuum-evolution-gossip "/tao3k/kontinuum/evolution-gossip/v1")
 (def +evolution-gossip-actor-name+     "evolution-gossip")
@@ -622,7 +622,7 @@
           (set! (%wire-node-listen-addr node) bound)
           (set! (%wire-node-running? node) #t))
         (let ((th
-               (spawn/name (string->symbol (string-append "evo-wire-" (%wire-node-did node)))
+               (host-thread-spawn/name (string->symbol (string-append "evo-wire-" (%wire-node-did node)))
                  (lambda ()
                    (parameterize ((current-actor-host ahost))
                      (ActorHost-register! ahost +evolution-gossip-actor-name+)
@@ -680,7 +680,7 @@
             (parameterize ((current-actor-host ahost))
               (actor-call (Handle (%wire-node-did node) +evolution-gossip-actor-name+)
                           'wire-stop proto:/kontinuum-evolution-gossip timeout: 2.0))))
-        (when th (with-catch void (lambda () (thread-join! th))))))))
+        (when th (with-catch void (lambda () (host-thread-join! th))))))))
 
 (def (ensemble-wire-connect-peer! node remote-did remote-addrs)
   ;; Retry briefly if a recently-severed mTLS connection is still draining out

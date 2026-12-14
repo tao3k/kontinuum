@@ -48,7 +48,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         "reversible-epistemic-continuation.ss"
         "self-evolving-verifier.ss"
-        "semantic-residual-transport.ss")
+        "semantic-residual-transport.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +ESJS-DEFAULT-CAP+ +ESJS-MAX-CAP+ +ESJS-VSYNC-MAX-US+
@@ -154,11 +155,11 @@
      (let loop ((spins 0))
        (let ((s1 (atomic-fxbox-ref sb)))
          (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +ESJS-SEQLOCK-MAX-SPIN+))
-           (begin (thread-yield!) (loop (##fx+ spins 1)))
+           (begin (host-thread-yield!) (loop (##fx+ spins 1)))
            (let ((res (begin body ...)))
              (let ((s2 (atomic-fxbox-ref sb)))
                (if (or (##fx= s1 s2) (##fx>= spins +ESJS-SEQLOCK-MAX-SPIN+))
-                 res (begin (thread-yield!) (loop (##fx+ spins 1))))))))))))
+                 res (begin (host-thread-yield!) (loop (##fx+ spins 1))))))))))))
 
 (defrules %def-esjs-audit-reader ()
   ((_ name getter)

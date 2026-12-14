@@ -32,7 +32,7 @@
         "spherical-cone-gumbel.ss"
         "suffix-automaton.ss"
         "ngram-engram.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export
   +latent-default-dim+
@@ -623,8 +623,8 @@
       (set! (latent-propagator-state-ov-spawns st)
             (fx+ (latent-propagator-state-ov-spawns st) 1))
       (set! (latent-propagator-state-ov-actor st)
-            (thread-start!
-              (make-thread
+            (host-thread-start!
+              (host-thread-make
                 (lambda ()
                   (let lp ()
                     (let ((req (channel-get ch)))
@@ -703,7 +703,7 @@
                  a))))
     (when act
       (with-catch (lambda (_) (void))
-        (lambda () (thread-join! act)))))
+        (lambda () (host-thread-join! act)))))
   st)
 
 ;; Epistemic Tier-2 AST/DFA-Narrowed Closed-Set L2 Ranker (`2 <= |C| <= 16`).

@@ -31,7 +31,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client host-transport-open-tcp-server))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client host-transport-open-tcp-server)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (def (cluster-router-probe-all-backends r policy model prev-id cache-key bearer-tok)
   (let* ((probe-path (.ref policy 'probe-endpoint))
@@ -565,21 +566,21 @@
                                              reuse-address: #t
                                              char-encoding: 'UTF-8)))
                  (_   (set-box! srv-box srv))
-                 (th  (make-thread
+                 (th  (host-thread-make
                         (lambda ()
                           (let lp ()
                             (when (and (unbox (.@ r running-box))
                                        (fx= (cluster-router-lifecycle-state r) +router-lifecycle-running+))
                               (let ((c (with-exception-catcher (lambda (_e) #f) (lambda () (read srv)))))
                                 (when c
-                                  (thread-start! (make-thread (lambda () (cluster-router-handle-client! r c))))
+                                  (host-thread-start! (host-thread-make (lambda () (cluster-router-handle-client! r c))))
                                   (lp)))))))))
             (cluster-state-snapshot-on-start! r)
             (set-box! (.@ r srv-port-box) srv)
             (set-box! (.@ r running-box) #t)
             (set-box! (.@ r srv-thread-box) th)
             (cluster-router-finish-start! r)
-            (thread-start! th)
+            (host-thread-start! th)
             (cluster-health-watch-start! r)
             r))))))
 
@@ -599,7 +600,7 @@
             (set-box! (.@ r srv-port-box) #f)))
         (let ((th (unbox (.@ r srv-thread-box))))
           (when th
-            (with-exception-catcher (lambda (_e) #f) (lambda () (thread-join! th 1.0)))
+            (with-exception-catcher (lambda (_e) #f) (lambda () (host-thread-join! th 1.0)))
             (set-box! (.@ r srv-thread-box) #f)))
         #t)
       (lambda ()

@@ -41,7 +41,8 @@
         (only-in :tao3k/kontinuum/std/contracts/capability-mop
                  active-capability-slice)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
 
 (export (import: :tao3k/kontinuum/std/contracts/host-os-probe-port-capability)
         NativeHostOsProbePortCap.
@@ -554,7 +555,7 @@
 (def %qos-tbl (make-hash-table-eq weak-keys: #t))
 
 (def (%native-host-os-silicon-lane-qos (op : :fixnum)) => :fixnum
-  (let ((th (current-thread)))
+  (let ((th (host-thread-current)))
     (if (fx< op 0)
       (:- (with-completion-fifo-gate %qos-mu
             (let ((v (hash-get %qos-tbl th)))

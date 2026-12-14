@@ -12,6 +12,7 @@
         "protocols"
         "capability-mop"
         "blind-gpu-device-capability"
+        "host-thread-port-capability"
         "host-io-clock-port-capability"
         "host-os-port-capability"
         "host-device-port-capability"

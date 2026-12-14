@@ -223,7 +223,7 @@ def main() -> int:
     )
     rx_probe_op = re.compile(
         r"(file-info|file-size|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|"
-        r"completion-wait!|completion-post!|thread-terminate!|thread-join!|thread-send|thread-base-priority-set!|"
+        r"completion-wait!|completion-post!|thread-terminate!|thread-join!|thread-send|thread-base-priority-set!|host-thread-terminate!|host-thread-join!|host-thread-send|host-transport-socket-close!|"
         r"\bjson\b|read-json|string->json|json-object|->json|json->|"
         r"\bhex\b|hex->|->hex|"
         r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|read-bounded-regular-sexp|"
@@ -347,6 +347,29 @@ def main() -> int:
     raw_processor_id_outside_port = []
     substrate_bridge_allowlist_violations = []
     repo_excised_substrate_shim_refs = []
+    raw_thread_lifecycle_outside_port = []
+    raw_socket_handle_io_outside_port = []
+    raw_vm_object_hash_outside_port = []
+    blind_gpu_adapter_caller_violations = []
+    rx_raw_thread_lifecycle = re.compile(
+        r"\((?:make-thread|make-thread-group|current-thread|thread-start!|thread-join!|"
+        r"thread-terminate!|thread-yield!|thread-state|thread-state-normally-terminated\?|"
+        r"thread-state-abnormally-terminated\?|thread-send|thread-receive|"
+        r"thread-base-priority-set!|spawn|spawn/name|spawn/group)(?=[\s\)])|"
+        r"(?:^|[\s(\['`,])(?:make-thread|thread-start!|thread-join!|thread-yield!)(?=$|[\s)\]])"
+    )
+    rx_raw_socket_handle_io = re.compile(
+        r"\((?:StreamSocket-reader|StreamSocket-writer|ServerSocket-accept|"
+        r"ServerSocket-address|Closer-close|tcp-connect|tcp-listen|udp-open|"
+        r"open-file-reader|open-file-writer)(?=[\s\)])"
+    )
+    rx_raw_vm_object_hash = re.compile(
+        r"(?:##object->serial-number|##eq\?-hash)(?![A-Za-z0-9_?!*+/<>=-])"
+    )
+    allowed_blind_gpu_adapter_callers = {
+        "runtime/decode/device-program.ss",
+        "runtime/inference-engine/device-evaluator.ss",
+    }
     rx_sub_host_os_probe_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/host-os-probe\b")
     rx_sub_isa_bridge_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge\b")
     rx_sub_any_mod_imp = re.compile(
@@ -621,6 +644,12 @@ def main() -> int:
                     if not p.startswith("std/contracts/"):
                         if rx_raw_processor_id.search(code):
                             raw_processor_id_outside_port.append((p, idx))
+                        if rx_raw_thread_lifecycle.search(code):
+                            raw_thread_lifecycle_outside_port.append((p, idx))
+                        if rx_raw_socket_handle_io.search(code):
+                            raw_socket_handle_io_outside_port.append((p, idx))
+                        if rx_raw_vm_object_hash.search(code):
+                            raw_vm_object_hash_outside_port.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
                         if rx_sub_host_os_probe_imp.search(code):
                             non_substrate_imports_host_os_probe.append((p, idx))
@@ -631,6 +660,8 @@ def main() -> int:
                         for sb_m in rx_sub_any_mod_imp.finditer(code):
                             if sb_m.group(1) != "blind-gpu-device-adapter":
                                 non_substrate_imports_non_adapter_substrate_bridge.append((p, idx, sb_m.group(1)))
+                            elif p not in allowed_blind_gpu_adapter_callers:
+                                blind_gpu_adapter_caller_violations.append((p, idx))
                     if rx_obsolete_sidecar.search(raw):
                         obsolete_sidecar_refs.append((p, idx))
                     if "with-catch" in code:
@@ -1005,6 +1036,10 @@ def main() -> int:
         f"SUBSTRATE_BRIDGE_ALLOWLIST_VIOLATION={len(substrate_bridge_allowlist_violations)} "
         f"RAW_PROCESSOR_ID_OUTSIDE_PORT={len(raw_processor_id_outside_port)} "
         f"REPO_EXCISED_SUBSTRATE_SHIM_REFS={len(repo_excised_substrate_shim_refs)} "
+        f"RAW_THREAD_LIFECYCLE_OUTSIDE_PORT={len(raw_thread_lifecycle_outside_port)} "
+        f"RAW_SOCKET_HANDLE_IO_OUTSIDE_PORT={len(raw_socket_handle_io_outside_port)} "
+        f"RAW_VM_OBJECT_HASH_OUTSIDE_PORT={len(raw_vm_object_hash_outside_port)} "
+        f"BLIND_GPU_ADAPTER_CALLER_ALLOWLIST_VIOLATION={len(blind_gpu_adapter_caller_violations)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1279,6 +1314,22 @@ def main() -> int:
     if repo_excised_substrate_shim_refs:
         hard_failures.append(
             f"REPO_EXCISED_SUBSTRATE_SHIM_REFS={repo_excised_substrate_shim_refs[:10]}"
+        )
+    if raw_thread_lifecycle_outside_port:
+        hard_failures.append(
+            f"RAW_THREAD_LIFECYCLE_OUTSIDE_PORT={raw_thread_lifecycle_outside_port[:10]}"
+        )
+    if raw_socket_handle_io_outside_port:
+        hard_failures.append(
+            f"RAW_SOCKET_HANDLE_IO_OUTSIDE_PORT={raw_socket_handle_io_outside_port[:10]}"
+        )
+    if raw_vm_object_hash_outside_port:
+        hard_failures.append(
+            f"RAW_VM_OBJECT_HASH_OUTSIDE_PORT={raw_vm_object_hash_outside_port[:10]}"
+        )
+    if blind_gpu_adapter_caller_violations:
+        hard_failures.append(
+            f"BLIND_GPU_ADAPTER_CALLER_ALLOWLIST_VIOLATION={blind_gpu_adapter_caller_violations[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

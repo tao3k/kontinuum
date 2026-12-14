@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
-        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export +mkv-probe-flag-want-partial+
         merkle-kv-index
@@ -391,7 +392,7 @@
   (when (fx= (atomic-fxbox-swap! pa.closed-b 1 (memory-order acquire-release)) 0)
     (when pa.thread
       (with-catch void (lambda () (thread-send-fast! pa.thread 'stop)))
-      (with-catch void (lambda () (thread-join! pa.thread 2.0)))))
+      (with-catch void (lambda () (host-thread-join! pa.thread 2.0)))))
   (void))
 
 (def (%rpc-probe! (ehost : ensemble-actor-host) (peer-did : :string) (aname : :string)

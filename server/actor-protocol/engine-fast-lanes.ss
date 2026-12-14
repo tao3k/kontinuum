@@ -25,7 +25,8 @@
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
-        :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
+        :tao3k/kontinuum/server/actor-protocol/tree-repair-actor
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export engine-shm-audit-rejects
         spawn-engine-kv-sink!
@@ -185,7 +186,7 @@
 (def (stop-engine-companion-thread! th) => :void
   (when th
     (with-catch void (lambda () (thread-send-fast! th 'stop)))
-    (with-catch void (lambda () (thread-join! th 1.0))))
+    (with-catch void (lambda () (host-thread-join! th 1.0))))
   (void))
 
 ;; --- Bit-30 zero-serde client helpers targeting `<aname>/ctrl` on Lane 0 ---

@@ -30,7 +30,8 @@
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
   proto:/kontinuum-delimited-gateway-config
@@ -443,7 +444,7 @@
                     (lambda ()
                       (actor-call peer 'stop proto:/kontinuum-delimited-gateway-config timeout: 2.0)))
                   (with-catch void
-                    (lambda () (thread-join! th 2.0)))
+                    (lambda () (host-thread-join! th 2.0)))
                   (if (LocalActor? prev)
                     prev
                     (atomic-box-ref ab (memory-order acquire))))))))))))
@@ -466,7 +467,7 @@
               (actor-call peer 'stop proto:/kontinuum-delimited-gateway-config timeout: 5.0)))
           (with-catch void
             (lambda ()
-              (thread-join! (LocalActor-thread peer) 2.0))))))))
+              (host-thread-join! (LocalActor-thread peer) 2.0))))))))
 
 ;; Fail-closed `/v1/admin/config/*` dispatcher: routes through the supervised
 ;; `:std/actor` mailbox when running (single-Actor mutation ownership), falling

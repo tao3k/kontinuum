@@ -27,7 +27,8 @@
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (def +neon-bp-plane1-cand+ 2)
 
@@ -145,7 +146,7 @@
               (let ((ent (vector-ref actors L)))
                 (when ent
                   (completion-wait! (cdr ent))
-                  (with-catch void (lambda () (thread-join! (car ent) 2.0)))
+                  (with-catch void (lambda () (host-thread-join! (car ent) 2.0)))
                   (vector-set! actors L #f)))
               (let ((sps (vector-ref layer-spans L)))
                 (for-each (lambda (sp)
@@ -197,7 +198,7 @@
             (let ((ent (vector-ref actors L)))
               (when ent
                 (with-catch void (lambda () (completion-wait! (cdr ent))))
-                (with-catch void (lambda () (thread-join! (car ent) 2.0)))
+                (with-catch void (lambda () (host-thread-join! (car ent) 2.0)))
                 (vector-set! actors L #f)))
             (jlp (+ L 1))))
         (let ulp ((L 0))

@@ -32,7 +32,8 @@
         (only-in :tao3k/kontinuum/std/telemetry/collector
                  TelemetryCollectorBase.
                  telemetry-collect telemetry-collect$clos-generic)
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   ;; Compiled 128B `still`-slab lease stat schema
@@ -497,7 +498,7 @@
         (with-completion-fifo-gate (resource-lease-ledger-mu lg) (%ledger-conserved-vectors-ok? lg))
         (let ((v0 (atomic-fxbox-ref sb (memory-order acquire))))
           (if (##fx= (##fxand v0 1) 1)
-            (begin (thread-yield!) (lp (##fx+ tries 1)))
+            (begin (host-thread-yield!) (lp (##fx+ tries 1)))
             (let ((ok? (%ledger-conserved-vectors-ok? lg)))
               (if (##fx= (atomic-fxbox-ref sb (memory-order acquire)) v0) ok? (lp (##fx+ tries 1))))))))))
 

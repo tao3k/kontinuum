@@ -24,7 +24,8 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   (import: "types.ss")
@@ -154,7 +155,7 @@
              (bk        (vsync-pre-wave-guard-bank g)))
         ;; Cooperative breath yield on >15% jitter happens strictly OUTSIDE `mu`.
         (when jitter?
-          (thread-yield!))
+          (host-thread-yield!))
         (let ((granted
                 (:- (with-vsync-lock (vsync-pre-wave-guard-mu g)
                       (if (vsync-pre-wave-closed? g)
@@ -172,7 +173,7 @@
                  (yld? (or jitter? (not ok?))))
             ;; Cooperative yield on budget deferral also happens strictly OUTSIDE `mu`.
             (unless ok?
-              (thread-yield!))
+              (host-thread-yield!))
             (when yld?
               (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-yielded-waves g) 1 (memory-order relaxed))
               (telemetry-sink-record-slot! default-epistemic-telemetry-sink 1 1))

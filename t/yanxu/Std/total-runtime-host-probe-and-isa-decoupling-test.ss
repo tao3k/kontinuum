@@ -107,7 +107,7 @@
               (check (substrate-framework-boundary-admissible?) => #t))))))
 
     (test-case "Unified 25-slice TotalHermeticWorldCap. atomic bind, dynamic CPU tracking & nested LIFO unwind"
-      (check (length +total-hermetic-world-slice-names+) => 25)
+      (check (length +total-hermetic-world-slice-names+) => 26)
       (let ((outer (make-total-hermetic-world
                      'hermetic-total-outer
                      os-kind:  'linux
@@ -125,7 +125,7 @@
         (check (total-hermetic-world? outer) => #t)
         (with-total-hermetic-world outer
           (lambda ()
-            (check (total-hermetic-world-all-25-slices-hermetic? outer) => #t)
+            (check (total-hermetic-world-all-slices-hermetic? outer) => #t)
             (check (host-hw-ram-mb) => 16384)
             (check (host-hw-total-cores) => 4)
             (check (czw-cap-mask) => 17)
@@ -133,17 +133,17 @@
             (check (substrate-has-i8mm?) => #f)
             (with-total-hermetic-world inner
               (lambda ()
-                (check (total-hermetic-world-all-25-slices-hermetic? inner) => #t)
+                (check (total-hermetic-world-all-slices-hermetic? inner) => #t)
                 (check (host-hw-ram-mb) => 98304)
                 (check (host-hw-total-cores) => 16)
                 (check (czw-cap-mask) => 31)
                 (check (substrate-caps-pool-threads (active-substrate-caps)) => 16)
                 (check (substrate-has-i8mm?) => #t)
                 (let ((snap (total-hermetic-world-snapshot inner)))
-                  (check (cdr (assq 'all-25-hermetic? snap)) => #t)
-                  (check (cdr (assq 'slice-count snap)) => 25))))
+                  (check (cdr (assq 'all-hermetic? snap)) => #t)
+                  (check (cdr (assq 'slice-count snap)) => 26))))
             ;; Exact LIFO unwind back to outer 25-slice world
-            (check (total-hermetic-world-all-25-slices-hermetic? outer) => #t)
+            (check (total-hermetic-world-all-slices-hermetic? outer) => #t)
             (check (host-hw-ram-mb) => 16384)
             (check (host-hw-total-cores) => 4)
             (check (czw-cap-mask) => 17)

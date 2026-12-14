@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
 
 (export
   (struct-out full-rt-worker-ctx)
@@ -152,7 +153,7 @@
    (let ((__w w))
      (with-completion-fifo-gate (full-rt-worker-ctx-mu __w)
        (dynamic-wind
-         (lambda () (atomic-box-set! (full-rt-worker-ctx-mu-owner __w) (current-thread) (memory-order release)))
+         (lambda () (atomic-box-set! (full-rt-worker-ctx-mu-owner __w) (host-thread-current) (memory-order release)))
          (lambda () body ...)
          (lambda () (atomic-box-set! (full-rt-worker-ctx-mu-owner __w) #f (memory-order release))))))))
 
@@ -160,7 +161,7 @@
   (using (w st :- full-rt-worker-ctx)
     (.call w.conv-coord .latch-breaker-evict!)
     (atomic-fxbox-fetch-add! w.prefix-evict-req-b 1 (memory-order acquire-release))
-    (if (or nonblocking? (eq? (atomic-box-ref w.mu-owner (memory-order acquire)) (current-thread)))
+    (if (or nonblocking? (eq? (atomic-box-ref w.mu-owner (memory-order acquire)) (host-thread-current)))
       #t
       (:- (%with-frt-gate w
             (let ((had? (or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0))))

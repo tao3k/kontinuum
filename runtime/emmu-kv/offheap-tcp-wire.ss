@@ -11,7 +11,7 @@
 
 (import :std/io
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
-                 host-transport-localhost4 host-transport-ip4-address)
+                 host-transport-localhost4 host-transport-ip4-address host-transport-socket-close!)
         :std/string/utf8
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
@@ -167,6 +167,6 @@
       (let ((sk (vector-ref vec i)))
         (when sk
           (vector-set! vec i #f)
-          (with-catch void (lambda () (Closer-close sk)))))
+          (with-catch void (lambda () (host-transport-socket-close! sk)))))
       (lp (fx+ i 1))))
   (void))

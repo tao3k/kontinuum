@@ -37,7 +37,8 @@
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
 
 (export
   +byzantine-gossip-peer-default-timeout-sec+
@@ -549,7 +550,7 @@
                   (let ((host (:- (car p) :string))
                         (port (:- (cdr p) :fixnum)))
                     (cons p
-                          (spawn/name 'trace-jit-peer-reconcile-fetch
+                          (host-thread-spawn/name 'trace-jit-peer-reconcile-fetch
                             (lambda ()
                               (with-catch
                                 (lambda (e)
@@ -567,7 +568,7 @@
                     (with-catch
                       (lambda (e)
                         (vector host port 0 #f (%peer-format-exception e)))
-                      (lambda () (thread-join! (cdr pt))))))
+                      (lambda () (host-thread-join! (cdr pt))))))
                 threads)))
     (let lp ((xs fetched)
              (healthy 0) (failed 0)

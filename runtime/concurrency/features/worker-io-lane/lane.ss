@@ -23,7 +23,8 @@
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        :tao3k/kontinuum/std/telemetry/objects)
+        :tao3k/kontinuum/std/telemetry/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export
         (interface-out WorkerIoLaneIface)
@@ -154,13 +155,13 @@
         (with-catch
           (lambda (e)
             (for-each (lambda (_th) (with-catch void (lambda () (channel-put ch 'shutdown)))) ths)
-            (for-each (lambda (th) (with-catch void (lambda () (thread-join! th)))) ths)
+            (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) ths)
             (with-catch void (lambda () (channel-close ch)))
             (raise e))
           (lambda ()
             (let lp ((i 0))
               (when (fx< i n-lanes)
-                (let ((th (make-thread
+                (let ((th (host-thread-make
                             (lambda ()
                               (let wloop ()
                                 (let ((msg (channel-get ch)))
@@ -168,7 +169,7 @@
                                     (%io-lane-dispatch-msg! msg)
                                     (wloop)))))
                             'kont-exec-io-worker)))
-                  (thread-start! th)
+                  (host-thread-start! th)
                   (set! ths (cons th ths)))
                 (lp (fx+ i 1))))
             (let ((lc (%exec-io-lc)))
@@ -281,7 +282,7 @@
             (when (fx> (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire)) :fixnum) 0)
               (completion-wait! drain-comp)))
           (for-each (lambda (_th) (with-catch void (lambda () (channel-put ch 'shutdown)))) ths)
-          (for-each (lambda (th) (with-catch void (lambda () (thread-join! th)))) ths)
+          (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) ths)
           (with-catch void (lambda () (channel-close ch))))
         (begin
           (with-io-lock %exec-io-mu

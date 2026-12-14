@@ -20,7 +20,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         "types.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-info host-storage-open-input-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export BitplanePager.
         default-bitplane-worker-threads
@@ -147,7 +148,7 @@
         (let lp ((spins 0))
           (when (and (fx> (atomic-fxbox-ref ib (memory-order acquire)) 0)
                      (fx< spins 10000))
-            (thread-yield!)
+            (host-thread-yield!)
             (lp (fx+ spins 1)))))
       (when (and mu ht)
         (with-completion-fifo-gate mu

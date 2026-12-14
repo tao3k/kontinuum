@@ -26,7 +26,8 @@
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export +smt-st-miss+
         +smt-st-hit+
@@ -186,7 +187,7 @@
   (when (fx= (atomic-fxbox-swap! a.closed-b 1 (memory-order acquire-release)) 0)
     (when a.thread
       (with-catch void (lambda () (thread-send-fast! a.thread 'stop)))
-      (with-catch void (lambda () (thread-join! a.thread 2.0)))))
+      (with-catch void (lambda () (host-thread-join! a.thread 2.0)))))
   (void))
 
 ;; Remote 1-RTT 0-GPU-FLOP draft graft over Lane-0 mTLS (48B REQ -> 32..284B REPLY).

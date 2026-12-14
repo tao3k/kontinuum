@@ -16,7 +16,8 @@
                  with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        "./records-surface.ss")
+        "./records-surface.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
         (interface-out ServingSessionRecordsIface)
@@ -348,7 +349,7 @@
                   (host-wake-pipe-wait-input! wdev %gpu-wake-timeout-s)
                   (atomic-fxbox-fetch-add! s.io-wake-events 1 (memory-order relaxed))
                   (%drain-wake-pipe! wdev wbuf)))
-              (thread-yield!))
+              (host-thread-yield!))
             (wait))))
       (c-kont-engine-batch-await eng ticket bctx))))
 

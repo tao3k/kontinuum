@@ -20,7 +20,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
-        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn))
 
 (export UnifiedE2EWavePolicy
         make-unified-e2e-wave-policy
@@ -235,7 +236,7 @@
       (pol : UnifiedE2EWavePolicy))
   (let* ((head-th
           (and prev-y-logical
-               (spawn
+               (host-thread-spawn
                 (lambda ()
                   (project-e2e-leaf-tails-sparse!
                    head-handle prev-y-logical req-domains cand-ids
@@ -243,7 +244,7 @@
          (bb-res (backbone-fn))
          (head-res
           (if head-th
-              (thread-join! head-th)
+              (host-thread-join! head-th)
               (project-e2e-leaf-tails-sparse!
                head-handle (cdr (assq 'y-out bb-res)) req-domains cand-ids
                n-reqs seq-len tenant-domain pol))))

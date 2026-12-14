@@ -51,7 +51,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/byte-codec-ops
         "epistemic-decision-collapse.ss"
-        "proof-carrying-skill-cartridge.ss")
+        "proof-carrying-skill-cartridge.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +BPM-VSYNC-FRAME-US+ +BPM-MAX-VERIFY-US+ +BPM-MAX-FG-SLICE-US+
@@ -225,14 +226,14 @@
           (if (fx= (fxand s1 1) 1)
             (if (fx>= spins 65536)
               0
-              (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+              (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                      (lp (fx+ spins 1))))
             (let* ((word (##u32vector-ref bs widx))
                    (hit  (if (##fx= (##fxand word mask) 0) 0 1))
                    (s2   (atomic-fxbox-ref seq-box (memory-order acquire))))
               (if (or (fx= s1 s2) (fx>= spins 65536))
                 hit
-                (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+                (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                        (lp (fx+ spins 1)))))))))))
 
 (def (byzantine-mesh-contains-fast (mesh : byzantine-epistemic-mesh)
@@ -248,14 +249,14 @@
         (if (fx= (fxand s1 1) 1)
           (if (fx>= spins 65536)
             0
-            (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+            (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                    (retry (fx+ spins 1))))
           (let lp ((i 0 :- :fixnum) (acc 0 :- :fixnum)) => :fixnum
             (if (fx>= i nw)
               (let ((s2 (atomic-fxbox-ref seq-box (memory-order acquire))))
                 (if (or (fx= s1 s2) (fx>= spins 65536))
                   acc
-                  (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+                  (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                          (retry (fx+ spins 1)))))
               (let ((w (fxand (##u32vector-ref bs i) #xFFFFFFFF)))
                 (lp (fx+ i 1) (if (fx= w 0) acc (fx+ acc (%popcount-u32 w))))))))))))

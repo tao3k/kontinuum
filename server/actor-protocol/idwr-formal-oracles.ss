@@ -31,7 +31,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-transport-open-tcp-client host-transport-open-tcp-server))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-transport-open-tcp-client host-transport-open-tcp-server)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export +idwr-tcp-max-frame-bytes+
         idwr-tcp-frame-length-valid?
@@ -239,7 +240,7 @@
                                          local-address: "127.0.0.1"
                                          reuse-address: #t)))
          (run-box (box #t))
-         (th      (make-thread
+         (th      (host-thread-make
                     (lambda ()
                       (let loop ()
                         (when (unbox run-box)
@@ -256,7 +257,7 @@
                                 (finally (with-catch void (lambda () (close-port conn)))))
                               (loop))))))
                     (list 'kont-idwr-tcp-bridge port-num))))
-    (thread-start! th)
+    (host-thread-start! th)
     (vector srv run-box th port-num)))
 
 (def (idwr-tcp-exchange-frame (port-num : :fixnum) req-framed-pair
@@ -274,5 +275,5 @@
 (def (stop-idwr-tcp-bridge! bridge)
   (set-box! (vector-ref bridge 1) #f)
   (with-catch void (lambda () (close-port (vector-ref bridge 0))))
-  (with-catch void (lambda () (thread-join! (vector-ref bridge 2) 1.0)))
+  (with-catch void (lambda () (host-thread-join! (vector-ref bridge 2) 1.0)))
   'stopped)

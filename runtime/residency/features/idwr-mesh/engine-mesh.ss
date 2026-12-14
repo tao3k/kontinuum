@@ -24,7 +24,8 @@
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export EpistemicEngine.
         ModelProposerEngine.
@@ -158,15 +159,15 @@
                 (if (null? rem)
                   (reverse acc)
                   (let ((item (car rem)) (idx i))
-                    (let ((th (make-thread
+                    (let ((th (host-thread-make
                                 (lambda ()
                                   (with-catch
                                     (lambda (e) (vector-set! errors idx e))
                                     (lambda () (vector-set! results idx (fn item)))))
                                 (list 'idwr-fanout-worker idx))))
-                      (thread-start! th)
+                      (host-thread-start! th)
                       (loop (cdr rem) (fx+ i 1) (cons th acc))))))))
-        (for-each thread-join! threads)
+        (for-each host-thread-join! threads)
         (do ((i 0 (fx+ i 1))) ((fx= i n))
           (let ((err (vector-ref errors i)))
             (when err (raise err))))

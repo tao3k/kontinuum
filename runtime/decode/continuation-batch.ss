@@ -30,7 +30,8 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-live-ticket-wait-continue?)
-        :tao3k/kontinuum/profiles/platforms/platform-profile)
+        :tao3k/kontinuum/profiles/platforms/platform-profile
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start! host-thread-yield!))
 
 (export
   ;; 3-in-1 json-proto policy contract & active profile
@@ -344,7 +345,7 @@
             (wait-fn ticket)) ; residency breaker OPEN or yield budget exhausted — drain cleanly
            (else
             (%sched-state-fiber-yields-set! st (+ (%sched-state-fiber-yields st) 1))
-            (thread-yield!)
+            (host-thread-yield!)
             (lp s (+ y 1))))))))
 
   ;; Effect 2: Immediate delimited-control wave abort (zero wasted tail CBs, zero slab leak).
@@ -425,16 +426,16 @@
                (strata (compute-op-strata n-ops op-kind-fn lpcb exit-op))
                (aux-th (and aux-thunk
                             (.@ self overlap-aux-fiber?)
-                            (let ((th (make-thread aux-thunk 'kont-wave-aux-fiber)))
+                            (let ((th (host-thread-make aux-thunk 'kont-wave-aux-fiber)))
                               (%sched-state-aux-overlaps-set! st (+ (%sched-state-aux-overlaps st) 1))
-                              (thread-start! th)
+                              (host-thread-start! th)
                               th))))
           (call-with-control-prompt
             (%sched-state-stratum-prompt st)
             (lambda ()
               (let lp ((ss strata) (sidx 0) (cur-B n-tokens) (cur-pos pos0))
                 (if (null? ss)
-                  (let ((aux-res (and aux-th (thread-join! aux-th))))
+                  (let ((aux-res (and aux-th (host-thread-join! aux-th))))
                     (let ((erc (end-fn cur-B run-lmhead)))
                       (when (not (= erc 0))
                         (.call self .abort-wave! st release-fn (list 'end-failed erc)))
@@ -451,19 +452,19 @@
                     (when (if (wave-ticket? tk)
                             (< (wave-ticket-slot-id tk) 0)
                             (< tk 0))
-                      (when aux-th (with-catch (lambda (_) #f) (lambda () (thread-join! aux-th))))
+                      (when aux-th (with-catch (lambda (_) #f) (lambda () (host-thread-join! aux-th))))
                       (.call self .abort-wave! st release-fn (list 'submit-failed tk op-lo op-hi)))
                     (%sched-state-strata-submitted-set! st (+ (%sched-state-strata-submitted st) 1))
                     (let ((wrc (.call self .await-ticket! st poll-fn wait-fn tk)))
                       (when (not (= wrc 0))
-                        (when aux-th (with-catch (lambda (_) #f) (lambda () (thread-join! aux-th))))
+                        (when aux-th (with-catch (lambda (_) #f) (lambda () (host-thread-join! aux-th))))
                         (.call self .abort-wave! st release-fn (list 'gpu-ticket-error wrc tk))))
                     (let ((action (if (and on-stratum-fn (not last?))
                                     (on-stratum-fn sidx op-hi)
                                     'continue)))
                       (cond
                        ((eq? action 'abort)
-                        (when aux-th (with-catch (lambda (_) #f) (lambda () (thread-join! aux-th))))
+                        (when aux-th (with-catch (lambda (_) #f) (lambda () (host-thread-join! aux-th))))
                         (.call self .abort-wave! st release-fn (list 'pruned-at-stratum sidx op-hi)))
                        ((and (pair? action) (eq? (car action) 'rebatch) (pair? (cdr action)))
                         ;; Zero-GC tail-capability rebatch: advance directly to the next stratum
@@ -534,12 +535,12 @@
                                   (baseline-us : :fixnum := 0)
                                   (background? : :boolean := #f))
   (let* ((jitter? (vsync-jitter-yield? actual-prev-us baseline-us))
-         (_ (when jitter? (thread-yield!)))
+         (_ (when jitter? (host-thread-yield!)))
          (granted (if background?
                     (frame-bank-admit-bg! bank req-us)
                     (frame-bank-admit-fg! bank req-us))))
     (when (fx= granted 0)
-      (thread-yield!))
+      (host-thread-yield!))
     (values granted (or jitter? (fx= granted 0)))))
 
 (def *active-batch-continuation-scheduler*

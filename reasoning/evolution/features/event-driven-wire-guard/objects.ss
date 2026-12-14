@@ -13,7 +13,8 @@
 (import :std/sync/atomic
         :std/sync/threads
         (only-in :clan/poo/object .def .o object?)
-        :tao3k/kontinuum/std/ops/event-latch-ops)
+        :tao3k/kontinuum/std/ops/event-latch-ops
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-spawn/name))
 
 (export EventDrivenWireGuardPolicy.
         (struct-out evolution-wire-guard)
@@ -186,7 +187,7 @@
           (not (%claim-did-disconnect! g did)))
     #f
     (let ((grace-s (/ (exact->inexact (evolution-wire-guard-grace-ms g)) 1000.0)))
-      (spawn/name (list 'evo-wire-disc did)
+      (host-thread-spawn/name (list 'evo-wire-disc did)
         (lambda ()
           (unwind-protect
             (begin

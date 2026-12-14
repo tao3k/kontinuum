@@ -25,7 +25,8 @@
                  event-latch-signal!
                  event-latch-wait-predicate!
                  event-latch-close!)
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   register-model-architecture-profile!
@@ -281,7 +282,7 @@
         ;; Strictly OFF lock: flush newly enqueued chunks to network socket.
         (decoupled-sse-drain-pending! ch emit-chunk-off-lock! #f)
         (when should-yield?
-          (thread-yield!))
+          (host-thread-yield!))
         (let ((next-step (fx+ step (fxmax 0 delta))))
           (if (and continue? (fx< next-step max-steps))
             (lp next-step)

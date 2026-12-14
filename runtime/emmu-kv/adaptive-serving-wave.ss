@@ -12,6 +12,7 @@
 ;;;     LM-Head, and CEGAR merge via explicit higher-order function injection!).
 ;;;   - ZERO hardcoded model names or layer counts; ZERO `getenv()`.
 
+(import (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn))
 (export AdaptiveServingGovernorPolicy
         make-adaptive-serving-governor-policy
         adaptive-serving-governor-policy?
@@ -125,9 +126,9 @@
          (bb-res #f)
          (hd-res #f))
     (if (and (eq? mode 'async-overlap) prev-y-logical)
-        (let* ((th (spawn (lambda () (fast-head-fn prev-y-logical))))
+        (let* ((th (host-thread-spawn (lambda () (fast-head-fn prev-y-logical))))
                (bb (fast-backbone-fn))
-               (hd (thread-join! th)))
+               (hd (host-thread-join! th)))
           (set! bb-res bb)
           (set! hd-res hd))
         (let* ((bb (fast-backbone-fn))

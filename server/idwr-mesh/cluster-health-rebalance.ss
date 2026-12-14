@@ -48,7 +48,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
-                 event-latch-wait-predicate!))
+                 event-latch-wait-predicate!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (def RebalanceStrategyType
   (Union (Exactly "skew-aware-least-loaded")
@@ -330,7 +331,7 @@
 
 (def (cluster-health-watch-start! r)
   (let* ((hr (%hr-state r))
-         (th (make-thread
+         (th (host-thread-make
                (lambda ()
                  (let lp ()
                    (when (unbox (.@ r running-box))
@@ -348,14 +349,14 @@
                            (lambda () (%run-single-health-sweep! r)))
                          (lp)))))))))
     (set-box! (.@ hr watch-thread-box) th)
-    (thread-start! th)
+    (host-thread-start! th)
     th))
 
 (def (cluster-health-watch-stop! r)
   (let* ((hr (%hr-state r))
          (th (unbox (.@ hr watch-thread-box))))
     (when th
-      (with-exception-catcher (lambda (_e) #f) (lambda () (thread-join! th 1.0)))
+      (with-exception-catcher (lambda (_e) #f) (lambda () (host-thread-join! th 1.0)))
       (set-box! (.@ hr watch-thread-box) #f))
     #t))
 

@@ -25,7 +25,8 @@
         :std/sync/completion
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        :std/sync/threads)
+        :std/sync/threads
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-yield!))
 
 (export (struct-out ws-steal-pool)
         (struct-out ws-async-handle)
@@ -154,7 +155,7 @@
                 (%ws-add-rem! p -1)
                 (lp 0))
               (begin
-                (when (fx>= misses 2) (thread-yield!))
+                (when (fx>= misses 2) (host-thread-yield!))
                 (lp (fx+ misses 1)))))))))
   (void))
 
@@ -169,7 +170,7 @@
     (when (fx< k started)
       (let ((th (vector-ref ths k)))
         (when (thread? th)
-          (with-catch void (lambda () (thread-join! (:- th :thread))))))
+          (with-catch void (lambda () (host-thread-join! (:- th :thread))))))
       (jlp (fx+ k 1))))
   (void))
 
@@ -240,7 +241,7 @@
               (slp (fx+ k 1))))
           (let jlp ((k 0 :- :fixnum))
             (when (fx< k bg)
-              (with-catch void (lambda () (thread-join! (vector-ref p.threads k))))
+              (with-catch void (lambda () (host-thread-join! (vector-ref p.threads k))))
               (jlp (fx+ k 1))))))))
   (void))
 
@@ -328,7 +329,7 @@
 
 (def (ws-pool-await-async! (h : ws-async-handle)) => :fixnum
   (using (ah h :- ws-async-handle)
-    (:- (thread-join! ah.thread) :fixnum)))
+    (:- (host-thread-join! ah.thread) :fixnum)))
 
 (def (ws-steal-pool-stats (pool : ws-steal-pool))
   (using (p pool :- ws-steal-pool)

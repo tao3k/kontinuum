@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
-        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export +oh-hello-flag-aead+
         +oh-hello-flag-0ulp+
@@ -259,7 +260,7 @@
   (when (fx= (:- (struct-atomic-swap! offheap-session-acceptor acc closed-slot 1 acquire-release) :fixnum) 0)
     (when acc.thread
       (with-catch void (lambda () (thread-send-fast! acc.thread 'stop)))
-      (with-catch void (lambda () (thread-join! acc.thread 1.0))))
+      (with-catch void (lambda () (host-thread-join! acc.thread 1.0))))
     (%acc-close-all-servers! acc))
   (void))
 

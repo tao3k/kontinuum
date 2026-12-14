@@ -22,7 +22,8 @@
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/telemetry/collector
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
-        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current-id host-thread-yield!))
 
 (export
   (struct-out unchecked: #t adaptive-actor-shard)
@@ -244,7 +245,7 @@
         (set! (&adaptive-actor-shard-budget-slot sh) q)
         (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
         (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 8 1)
-        (thread-yield!)
+        (host-thread-yield!)
         'yielded)
       (begin
         (set! (&adaptive-actor-shard-budget-slot sh) r)
@@ -269,7 +270,7 @@
                        (set-box! rem-box q)
                        (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
                        (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 8 1)
-                       (thread-yield!)
+                       (host-thread-yield!)
                        'yielded)
                      (begin
                        (set-box! rem-box r)
@@ -286,7 +287,7 @@
                      (begin
                        (set-box! rem-box q)
                        (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
-                       (thread-yield!))
+                       (host-thread-yield!))
                      (set-box! rem-box r)))
                  (native-actor-direct-call (:- peer Peer) msg (:- proto :string)
                                            timeout: (if (real? timeo) timeo 10.0))))
@@ -321,7 +322,7 @@
                 (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 7 1)
                 (make-actor-backpressure-shed 'mailbox-saturated shard-idx depth cap)))))
          ((and (eq? pol 'yield-and-retry) (fx< attempts 4))
-          (thread-yield!)
+          (host-thread-yield!)
           (resume k (cons 'retry shard-idx)))
          (else
           (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup shed-total-slot)
@@ -406,7 +407,7 @@
     (let* ((st  (actor-local-state))
            (seq (##fxwrap+ (&ActorState-inbox-seq st) 1))
            (_   (set! (&ActorState-inbox-seq st) seq))
-           (c   (##fxand (##fxwrap+ seq (##eq?-hash (current-thread))) #x3fffffff))
+           (c   (##fxand (##fxwrap+ seq (host-thread-current-id)) #x3fffffff))
            (s-a (##fxmodulo c nsh))
            (s-b (##fxmodulo (##fx+ s-a 1 (##fxmodulo (##fxquotient c nsh) (##fxmax 1 (##fx- nsh 1)))) nsh))
            (sv  (&adaptive-actor-supervisor-shards-vec sup))

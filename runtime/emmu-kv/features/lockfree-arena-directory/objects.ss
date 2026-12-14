@@ -8,7 +8,8 @@
 (import :std/sync/atomic
         :std/sync/threads
         (only-in :clan/poo/object .def .o object?)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export LockFreeArenaDirectoryPolicy.
         (struct-out lockfree-arena-directory)
@@ -153,7 +154,7 @@
 (def (arena-drain-readers! readers-b) => :void
   (let lp ()
     (when (fx> (:- (atomic-fxbox-ref readers-b (memory-order acquire)) :fixnum) 0)
-      (thread-yield!)
+      (host-thread-yield!)
       (lp)))
   (void))
 

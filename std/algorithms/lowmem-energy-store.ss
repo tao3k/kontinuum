@@ -19,7 +19,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         "lowmem-keyless-folding.ss"
         "lowmem-asymmetric-silicon.ss"
-        "lowmem-pingpong-stream.ss")
+        "lowmem-pingpong-stream.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +LOWMEM-DIGEST-MASK+
@@ -87,11 +88,11 @@
        (let loop ((spins 0))
          (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
            (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +LOWMEM-SEQLOCK-MAX-SPIN+))
-             (begin (thread-yield!) (loop (##fx+ spins 1)))
+             (begin (host-thread-yield!) (loop (##fx+ spins 1)))
              (let* ((v (cell-ref av ab))
                     (s2 (atomic-fxbox-ref sb (memory-order acquire))))
                (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
-                 v (begin (thread-yield!) (loop (##fx+ spins 1))))))))))))
+                 v (begin (host-thread-yield!) (loop (##fx+ spins 1))))))))))))
 
 (def (%lowmem-write-u64-le! (buf : :u8vector) (off : :fixnum) (val : :fixnum))
   (u8vector-set! buf off           (##fxand val 255))
@@ -209,13 +210,13 @@
                     (let loop ((spins 0))
                       (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
                         (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +LOWMEM-SEQLOCK-MAX-SPIN+))
-                          (begin (thread-yield!) (loop (##fx+ spins 1)))
+                          (begin (host-thread-yield!) (loop (##fx+ spins 1)))
                           (let* ((rs (s64vector-ref sv 1))
                                  (rg (s64vector-ref sv 3))
                                  (s2 (atomic-fxbox-ref sb (memory-order acquire))))
                             (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
                               (values rs rg)
-                              (begin (thread-yield!) (loop (##fx+ spins 1))))))))))
+                              (begin (host-thread-yield!) (loop (##fx+ spins 1))))))))))
         (cond
           ((not (lut-quant-margin-safe? top1-margin quant-err lut-bits)) +LOWMEM-STATUS-REJECT-LUT+)
           ((##fx= cube-rb vec-wb) +LOWMEM-STATUS-REJECT-M4-BANK+)
@@ -378,7 +379,7 @@
     (let loop ((spins 0))
       (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
         (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +LOWMEM-SEQLOCK-MAX-SPIN+))
-          (begin (thread-yield!) (loop (##fx+ spins 1)))
+          (begin (host-thread-yield!) (loop (##fx+ spins 1)))
           (let* ((ok? (and (fx<= (keyless-chat-active-anchors cs) +KEYLESS-MAX-ANCHORS+)
                            (fx<= (keyless-chat-total-ram-kib cs) (lowmem-energy-store-ram-cap-kib st))
                            (fx<= (lowmem-thermal-cap-fast st) +SILICON-TDP-CAP-MW+)
@@ -390,7 +391,7 @@
                  (s2 (atomic-fxbox-ref sb (memory-order acquire))))
             (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
               ok?
-              (begin (thread-yield!) (loop (##fx+ spins 1))))))))))
+              (begin (host-thread-yield!) (loop (##fx+ spins 1))))))))))
 
 (def (lowmem-telemetry (st : lowmem-energy-store))
   `((epoch . ,(%lowmem-epoch-fast st))

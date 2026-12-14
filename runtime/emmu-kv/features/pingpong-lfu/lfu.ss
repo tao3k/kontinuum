@@ -25,7 +25,8 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-gc-collect!))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-gc-collect!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-yield!))
 
 (def +pingpong-slot-bytes+ (* 32 1024 1024))
 
@@ -36,7 +37,7 @@
     (let ((target (+ (%sp-now-ms) (/ (exact->inexact sim-us) 1000.0))))
       (let lp ()
         (when (< (%sp-now-ms) target)
-          (thread-yield!)
+          (host-thread-yield!)
           (lp))))))
 
 (def (scheme-pingpong-lfu-bench! exp-pg regime-sym eids
@@ -207,7 +208,7 @@
                         (olp (+ ly 1))))
                     (finally
                       (with-catch void (lambda () (thread-send-fast! prod-actor 'stop)))
-                      (with-catch void (lambda () (thread-join! prod-actor 2.0))))))
+                      (with-catch void (lambda () (host-thread-join! prod-actor 2.0))))))
                (overlap-ms (- (%sp-now-ms) t2a))
                ;; 3. Stage 3: Scheme Bounded LFU-Zipf L1 Warm Pass (`l1_used <= l1_cap`).
                (tot-hits 0)

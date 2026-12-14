@@ -15,7 +15,8 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress)
+        :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (.def (MeshOnlineCompactionStress. self)
   cache-engine: 'emmu-cache
@@ -94,8 +95,8 @@
                (w2-box (box #f))
                (w3-box (box #f))
                (w4-box (box #f))
-               (t1 (thread-start!
-                     (make-thread
+               (t1 (host-thread-start!
+                     (host-thread-make
                        (lambda ()
                          (let ((err #f) (st 0) (obj (make-hash-table)))
                            (with-exception-catcher
@@ -107,8 +108,8 @@
                                  (set! st code)
                                  (set! obj (http-json-parse (%http-body raw))))))
                            (set-box! w1-box `((st . ,st) (obj . ,obj) (err . ,err))))))))
-               (t2 (thread-start!
-                     (make-thread
+               (t2 (host-thread-start!
+                     (host-thread-make
                        (lambda ()
                          (let ((err #f) (st 0) (m (make-hash-table)))
                            (with-exception-catcher
@@ -120,8 +121,8 @@
                                  (set! st code)
                                  (set! m (multitenant-extract-meta-hash raw #t)))))
                            (set-box! w2-box `((st . ,st) (meta . ,m) (err . ,err))))))))
-               (t3 (thread-start!
-                     (make-thread
+               (t3 (host-thread-start!
+                     (host-thread-make
                        (lambda ()
                          (let ((err #f) (st 0) (m (make-hash-table)))
                            (with-exception-catcher
@@ -133,8 +134,8 @@
                                  (set! st code)
                                  (set! m (multitenant-extract-meta-hash raw #t)))))
                            (set-box! w3-box `((st . ,st) (meta . ,m) (err . ,err))))))))
-               (t4 (thread-start!
-                     (make-thread
+               (t4 (host-thread-start!
+                     (host-thread-make
                        (lambda ()
                          (let ((err #f) (st 0) (obj (make-hash-table)))
                            (with-exception-catcher
@@ -146,10 +147,10 @@
                                  (set! st code)
                                  (set! obj (http-json-parse (%http-body raw))))))
                            (set-box! w4-box `((st . ,st) (obj . ,obj) (err . ,err)))))))))
-          (thread-join! t1)
-          (thread-join! t2)
-          (thread-join! t3)
-          (thread-join! t4)
+          (host-thread-join! t1)
+          (host-thread-join! t2)
+          (host-thread-join! t3)
+          (host-thread-join! t4)
           (let* ((w1  (unbox w1-box))
                  (w2  (unbox w2-box))
                  (w3  (unbox w3-box))

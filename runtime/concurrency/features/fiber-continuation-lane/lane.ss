@@ -23,7 +23,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/runtime/concurrency/continuation-core)
+        :tao3k/kontinuum/runtime/concurrency/continuation-core
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   with-sched-lock
@@ -384,7 +385,7 @@
            (st  (cont-word-state cur)))
       (cond
        ((fx= st +FIBER-CLONING+)
-        (thread-yield!)
+        (host-thread-yield!)
         (lp))
        ((not (fx= st +FIBER-PENDING+))
         (values 'already-settled cur))
@@ -406,7 +407,7 @@
            (st  (cont-word-state cur)))
       (cond
        ((fx= st +FIBER-CLONING+)
-        (thread-yield!)
+        (host-thread-yield!)
         (lp))
        ((not (fx= st +FIBER-PENDING+)) #f)
        ((cont-word-dirty? cur) #t)

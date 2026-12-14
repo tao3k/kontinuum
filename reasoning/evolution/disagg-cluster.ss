@@ -87,7 +87,8 @@
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u32->hex8 +fnv32-offset+)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8vector-copy)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-receive host-thread-send host-thread-spawn/name))
 
 (def +disagg-slab-actor-name+ "kontinuum-disagg-slab")
 
@@ -566,7 +567,7 @@
 (def (disagg-worker-start! (w : %disagg-worker))
   (let ((ready (make-completion 'disagg-worker-ready)))
     (let ((th
-           (spawn/name (list 'disagg-slab-worker (disagg-worker-did w))
+           (host-thread-spawn/name (list 'disagg-slab-worker (disagg-worker-did w))
              (lambda ()
                (ActorHost-register!
                  (EnsembleWireTransport-actor-host (%disagg-worker-host w))
@@ -575,7 +576,7 @@
                  (set! (%disagg-worker-running? w) #t))
                (completion-post! ready #t)
                (let loop ()
-                 (let ((msg (thread-receive)))
+                 (let ((msg (host-thread-receive)))
                    (cond
                     ((and (pair? msg) (eq? (car msg) 'stop))
                      (with-completion-fifo-gate (%disagg-worker-mu w)
@@ -602,7 +603,7 @@
                 cur))))
     (when th
       (let ((done (make-completion 'disagg-worker-stop)))
-        (with-catch void (lambda () (thread-send th (cons 'stop done))))
+        (with-catch void (lambda () (host-thread-send th (cons 'stop done))))
         (with-catch void (lambda () (completion-wait! done)))))))
 
 (def (disagg-worker-connect-data! (w : %disagg-worker) (peer-did : :string) (lane-addrs : :list))

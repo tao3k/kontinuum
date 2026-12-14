@@ -53,7 +53,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/byte-codec-ops
         "counterfactual-causal-refutation.ss"
-        "byzantine-epistemic-mesh.ss")
+        "byzantine-epistemic-mesh.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
   +SEV-DEFAULT-STATE-CAP+ +SEV-DEFAULT-ROOT-EPOCH+ +SEV-DIGEST-MASK+
@@ -178,7 +179,7 @@
          (if (fx= (fxand v1 1) 1)
            (if (fx>= spins +SEV-SEQLOCK-MAX-SPIN+)
              body-expr
-             (begin (when (fx= (fxand spins 63) 63) (thread-yield!))
+             (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                     (lp (fx+ spins 1))))
            (let ((res body-expr))
              (if (fx= (atomic-fxbox-ref seq) v1) res (lp (fx+ spins 1))))))))))

@@ -38,7 +38,8 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export serve-ensemble-handle
         make-serve-ensemble-handle
@@ -150,7 +151,7 @@
       (when (LocalActor? h.engine-peer)
         (with-catch void
           (lambda ()
-            (thread-join! (LocalActor-thread h.engine-peer) 2.0))))
+            (host-thread-join! (LocalActor-thread h.engine-peer) 2.0))))
       (with-catch void (lambda () (ensemble-host-close! h.ehost)))
       (with-catch void (lambda () (host-ensemble-capability-context-close! h.cap-ctx)))
       (with-catch void (lambda () (host-ensemble-keystore-close! h.keystore)))))

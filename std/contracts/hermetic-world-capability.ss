@@ -2,12 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Tier-1 POO CLOS-MOP Unified 15-Slice Composite Hermetic World Capability
-;;; (`std/contracts/hermetic-world-capability.ss`).
+;;; Tier-1 POO CLOS-MOP Unified 16-Slice Physical / 26-Slice Total Hermetic
+;;; World Capability (`std/contracts/hermetic-world-capability.ss`).
 ;;;
-;;; Eliminates 15-deep manual slice nesting by composing ALL 15 orthogonal
-;;; physical-world capability slices into ONE atomic POO world object with
-;;; exact LIFO `dynamic-wind` unwind and live 15/15 hermetic audit:
+;;; Eliminates manual slice nesting by composing ALL 16 orthogonal
+;;; physical-world capability slices (+ 10 substrate control/probe/ISA slices =
+;;; 26 total slices) into ONE atomic POO world object with exact LIFO
+;;; `dynamic-wind` unwind and live 26/26 hermetic audit:
 ;;;   01. `device.blind-gpu`  (`BlindGpuDeviceCap.`)
 ;;;   02. `host.clock`        (`HostClockCap.`)
 ;;;   03. `host.storage`      (`HostStorageCap.`)
@@ -23,8 +24,10 @@
 ;;;   13. `host.console`      (`HostConsoleCap.`)
 ;;;   14. `host.crypto`       (`HostCryptoCap.`)
 ;;;   15. `host.ensemble`     (`HostEnsembleCap.`)
+;;;   16. `host.thread`       (`HostThreadCap.`)
 ;;;
-;;; Proven in `dev/proofs/lean/TotalHermeticWorldAndOsClosureSafety.lean`.
+;;; Proven in `dev/proofs/lean/TotalHermeticWorldAndOsClosureSafety.lean` and
+;;; `dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean`.
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
 (import (only-in :clan/poo/object .def .o .@ .mix)
@@ -38,6 +41,7 @@
         "host-console-port-capability.ss"
         "host-http-port-capability.ss"
         "host-crypto-ensemble-port-capability.ss"
+        "host-thread-port-capability.ss"
         "substrate-residency-port-capability.ss"
         "substrate-platform-port-capability.ss"
         "host-os-probe-port-capability.ss"
@@ -60,7 +64,7 @@
   total-hermetic-world?
   with-total-hermetic-world
   total-hermetic-world-audit-active-slices
-  total-hermetic-world-all-25-slices-hermetic?
+  total-hermetic-world-all-slices-hermetic?
   total-hermetic-world-snapshot)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -80,7 +84,8 @@
     host.entropy
     host.console
     host.crypto
-    host.ensemble))
+    host.ensemble
+    host.thread))
 
 (define-type HermeticWorldContract
   (.mix (Record blind-gpu:    [ProcedureType]
@@ -97,7 +102,8 @@
                 entropy:      [ProcedureType]
                 console:      [ProcedureType]
                 crypto:       [ProcedureType]
-                ensemble:     [ProcedureType])
+                ensemble:     [ProcedureType]
+                thread:       [ProcedureType])
         CapabilitySliceContract))
 
 (.def (HermeticWorldCap. self [CapabilitySliceBase.])
@@ -122,6 +128,7 @@
        console:      (%con #f)
        crypto:       (%cry #f)
        ensemble:     (%ens #f)
+       thread:       (%thr #f)
        ;; Convenience defaults for common single-call sandbox overrides:
        start-clock-s: (start-s : :flonum := 1000.0)
        env-entries:   (env-alist : :list := '())
@@ -152,7 +159,8 @@
         (c-ent (or %ent (make-hermetic-host-entropy-capability vseed)))
         (c-con (or %con (make-hermetic-host-console-capability 'hermetic-world-console stdin-lines: stdin-ls)))
         (c-cry (or %cry (make-hermetic-host-crypto-capability)))
-        (c-ens (or %ens (make-hermetic-host-ensemble-capability))))
+        (c-ens (or %ens (make-hermetic-host-ensemble-capability)))
+        (c-thr (or %thr (make-hermetic-host-thread-capability 'hermetic-world-thread))))
     (.mix (.o provider-id:  id
               registered?:  #t
               blind-gpu:    (lambda () c-gpu)
@@ -169,14 +177,15 @@
               entropy:      (lambda () c-ent)
               console:      (lambda () c-con)
               crypto:       (lambda () c-cry)
-              ensemble:     (lambda () c-ens))
+              ensemble:     (lambda () c-ens)
+              thread:       (lambda () c-thr))
           HermeticWorldCap.)))
 
 (def (hermetic-world? x) => :boolean
   (capability-slice-instance? x HermeticWorldCap.))
 
-;; Atomically binds all 15 orthogonal physical-world capability slices in exact
-;; LIFO `dynamic-wind` order and restores all 15 slices on return or exception.
+;; Atomically binds all 16 orthogonal physical-world capability slices in exact
+;; LIFO `dynamic-wind` order and restores all 16 slices on return or exception.
 (def (with-hermetic-world world thunk)
   (with-blind-gpu-device-capability ((.@ world blind-gpu))
     (lambda ()
@@ -207,7 +216,9 @@
                                                       (with-host-crypto-capability ((.@ world crypto))
                                                         (lambda ()
                                                           (with-host-ensemble-capability ((.@ world ensemble))
-                                                            thunk))))))))))))))))))))))))))))))
+                                                            (lambda ()
+                                                              (with-host-thread-capability ((.@ world thread))
+                                                                thunk))))))))))))))))))))))))))))))))
 
 (def (%slice-provider-id slice-name) => :symbol
   (let ((c (active-capability-slice slice-name)))
@@ -235,16 +246,18 @@
        (eq? (active-capability-slice 'host.entropy)      ((.@ world entropy)))
        (eq? (active-capability-slice 'host.console)      ((.@ world console)))
        (eq? (active-capability-slice 'host.crypto)       ((.@ world crypto)))
-       (eq? (active-capability-slice 'host.ensemble)     ((.@ world ensemble)))))
+       (eq? (active-capability-slice 'host.ensemble)     ((.@ world ensemble)))
+       (eq? (active-capability-slice 'host.thread)       ((.@ world thread)))))
 
 (def (hermetic-world-snapshot world) => :list
   (list (cons 'world-id          (.@ world provider-id))
-        (cons 'all-15-hermetic?  (hermetic-world-all-slices-hermetic? world))
+        (cons 'all-physical-hermetic? (hermetic-world-all-slices-hermetic? world))
         (cons 'clock-now-s       (host-clock-now-s))
         (cons 'os-kind           (host-os-port-kind))
         (cons 'cpus              (host-os-port-processor-count))
         (cons 'pid               (host-process-current-pid))
         (cons 'cwd               (host-process-current-directory))
+        (cons 'thread-id         (host-thread-current-id))
         (cons 'gpu-stats         (hermetic-blind-gpu-stats ((.@ world blind-gpu))))
         (cons 'crypto-ops        (hermetic-host-crypto-op-count ((.@ world crypto))))
         (cons 'stdout-text       (hermetic-host-console-stdout-text ((.@ world console))))
@@ -252,7 +265,7 @@
         (cons 'active-slices     (hermetic-world-audit-active-slices))))
 
 ;;; =========================================================================
-;;; Unified 25-Slice Total Hermetic World (15 Physical + 8 Substrate Control
+;;; Unified 26-Slice Total Hermetic World (16 Physical + 8 Substrate Control
 ;;; + 2 Substrate Host-Probe & ISA Capability Slices)
 ;;; =========================================================================
 
@@ -329,7 +342,7 @@
 (def (total-hermetic-world? x) => :boolean
   (capability-slice-instance? x TotalHermeticWorldCap.))
 
-;; Atomically binds ALL 25 orthogonal slices (15 physical + 8 substrate-control
+;; Atomically binds ALL 26 orthogonal slices (16 physical + 8 substrate-control
 ;; + 2 substrate host-probe/ISA) with exact LIFO `dynamic-wind` unwind.
 (def (with-total-hermetic-world tw thunk)
   (unless (total-hermetic-world? tw)
@@ -347,7 +360,7 @@
   (map (lambda (s) (cons s (%slice-provider-id s)))
        +total-hermetic-world-slice-names+))
 
-(def (total-hermetic-world-all-25-slices-hermetic? tw) => :boolean
+(def (total-hermetic-world-all-slices-hermetic? tw) => :boolean
   (and (total-hermetic-world? tw)
        (hermetic-world-all-slices-hermetic? ((.@ tw physical-world)))
        (substrate-ports-all-hermetic?)
@@ -356,7 +369,7 @@
 
 (def (total-hermetic-world-snapshot tw) => :list
   (list (cons 'world-id          (.@ tw provider-id))
-        (cons 'all-25-hermetic?  (total-hermetic-world-all-25-slices-hermetic? tw))
+        (cons 'all-hermetic?     (total-hermetic-world-all-slices-hermetic? tw))
         (cons 'slice-count       (length +total-hermetic-world-slice-names+))
         (cons 'physical-snapshot (hermetic-world-snapshot ((.@ tw physical-world))))
         (cons 'host-ram-mb       (host-hw-ram-mb))

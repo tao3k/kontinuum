@@ -26,7 +26,7 @@
         "semantic-judge.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-http-client-response-content host-http-client-response-status host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-transport-http-get host-transport-http-post host-transport-tcp-connect)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
-        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4 host-transport-socket-close! host-transport-socket-reader host-transport-socket-writer)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display))
 
 (export
@@ -181,8 +181,8 @@
                        (cons host port)))
            (t0       (%now-ms))
            (sock     (host-transport-tcp-connect addr))
-           (wtr      (open-buffered-writer (StreamSocket-writer sock)))
-           (rdr      (open-buffered-reader (StreamSocket-reader sock)))
+           (wtr      (open-buffered-writer (host-transport-socket-writer sock)))
+           (rdr      (open-buffered-reader (host-transport-socket-reader sock)))
            (status   0)
            (chunks   '())
            (last-kont #f)
@@ -224,7 +224,7 @@
                                     (when (and (string? tx) (fx> (string-length tx) 0))
                                       (set! chunks (cons tx chunks))))))))))))))
               (sse-lp))))
-        (finally (Closer-close sock)))
+        (finally (host-transport-socket-close! sock)))
       (let* ((dt-ms     (- (%now-ms) t0))
              (full-txt  (call-with-output-string (lambda (p) (for-each (lambda (c) (display c p)) (reverse chunks)))))
              (is-chat?  (string=? route-path "/v1/chat/completions"))

@@ -21,7 +21,8 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
 
 (export
   (struct-out actor-worker-pool)
@@ -111,7 +112,7 @@
     (when (fx< k started)
       (let ((act (vector-ref actors k)))
         (when act
-          (with-catch void (lambda () (thread-join! act)))))
+          (with-catch void (lambda () (host-thread-join! act)))))
       (let ((rch (vector-ref req-chs k)))
         (when rch
           (with-catch void (lambda () (channel-close rch)))))
@@ -161,7 +162,7 @@
                    (rch (make-channel 4))
                    (sbuf (vector-ref scratch-bufs tid))
                    (msg (make-vector 4 #f))
-                   (act (spawn/name
+                   (act (host-thread-spawn/name
                           (list 'kont-actor-worker tid)
                           (lambda ()
                             (when (procedure? start-hook)
@@ -212,7 +213,7 @@
           (let jlp ((k 0))
             (when (fx< k bg)
               (with-catch void
-                (lambda () (thread-join! (vector-ref p.actors k))))
+                (lambda () (host-thread-join! (vector-ref p.actors k))))
               (with-catch void
                 (lambda () (channel-close (vector-ref p.req-chs k))))
               (jlp (fx+ k 1))))

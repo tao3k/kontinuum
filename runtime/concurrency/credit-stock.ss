@@ -16,7 +16,8 @@
 (import :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         "./atomic.ss"
-        "./continuation-registry.ss")
+        "./continuation-registry.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-send))
 
 (export +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+
         +LEASE-ACTIVE+ +LEASE-RELEASED+ +LEASE-HIBERNATED+
@@ -505,7 +506,7 @@
 
 (def (%notify-waiters! (tr : takeover-tracker) (ths : :list) msg) => :void
   (for-each (lambda (th)
-              (with-catch void (lambda () (thread-send th msg)))
+              (with-catch void (lambda () (host-thread-send th msg)))
               (fx-counter-add! (takeover-tracker-stat-wakeups-b tr) 1))
             ths))
 

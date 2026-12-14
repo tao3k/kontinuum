@@ -25,7 +25,7 @@
 
 (import :std/control :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-current-processor-id)
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate))
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (declare (not safe) (block))
 
@@ -394,7 +394,7 @@
         -1
         (let ((s1 (atomic-fxbox-ref box (memory-order acquire))))
           (if (##fx= (##fxand s1 1) 1)
-            (begin (thread-yield!) (retry (##fx+ att 1)))
+            (begin (host-thread-yield!) (retry (##fx+ att 1)))
             (let lp ((p 0 :- :fixnum) (idx (##fxand ekey dmask) :- :fixnum)) => :fixnum
               (if (##fx> p dmask)
                 (begin
@@ -603,7 +603,7 @@
         #f
         (let ((s1 (atomic-fxbox-ref box (memory-order acquire))))
           (if (##fx= (##fxand s1 1) 1)
-            (begin (thread-yield!) (lp (##fx+ attempt 1)))
+            (begin (host-thread-yield!) (lp (##fx+ attempt 1)))
             (let* ((c-bh (emmu-slab-cell-ref v off 0))
                    (c-im (emmu-slab-cell-ref v off 1))
                    (c-dt (emmu-slab-cell-ref v off 2))
@@ -633,7 +633,7 @@
         #f
         (let ((s1 (atomic-fxbox-ref box (memory-order acquire))))
           (if (##fx= (##fxand s1 1) 1)
-            (begin (thread-yield!) (lp (##fx+ att 1)))
+            (begin (host-thread-yield!) (lp (##fx+ att 1)))
             (let ((g (##fx= (:- (emmu-slab-cell-ref s.cells-u64 off 10) :fixnum) 1)))
               (atomic-fence (memory-order acquire))
               (if (##fx= s1 (atomic-fxbox-ref box (memory-order acquire)))
