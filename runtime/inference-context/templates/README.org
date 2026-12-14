@@ -39,11 +39,23 @@ ZERO positional heuristics and ZERO arbitrary context-length caps.
   Combines Shannon Predictive Entropy =L0..L3= progressive disclosure
   (=:DISCLOSURE_LEVEL:=), non-blocking soft contract advisories, and hot-turn
   =R1=/AST GQL trigger proposals under =Proposer != Endorser=.
+- *Multi-Document Shared-Ancestor DAG* ([[file:contracts/emmu-kv-dag-policy.org][contracts/emmu-kv-dag-policy.org]],
+  [[file:shared-base/base-knowledge.org][shared-base/base-knowledge.org]], [[file:shared-base/session-east.layer.json][shared-base/session-east.layer.json]],
+  [[file:shared-base/session-west.layer.json][shared-base/session-west.layer.json]], and Star-Causal pair
+  [[file:shared-base/star-east.layer.json][shared-base/star-east.layer.json]] / [[file:shared-base/star-west.layer.json][shared-base/star-west.layer.json]]):
+  Demonstrates true cross-session zero-copy ancestor =EMUU-KV= slab inheritance
+  across multiple document layers (=context.inference.emmu-kv.v1= base +
+  =context.inference.emmu-kv.child.v1= child extensions forbidding Stratum-0
+  shadowing), cross-layer =:AFTER:= =DRed= invalidation, and Shannon-Entropy
+  =L0..L3= progressive disclosure with bounded Pyramidal / =ISO GQL= wake-up
+  (=k_active <= k_cap=).
 
 * Invariants (Formally Verified in Lean 4 & Quint)
 
 - Formal proofs: =OrgContractEmmuKvLayerSafety.lean= (Theorems =OC-1..OC-5= &
-  =[RED-NEG 102..105]=) + =ics_org_contract_emmu_kv_layer_spec.qnt=.
+  =[RED-NEG 102..105]=), =MultiLayerProgressiveEmmuKvSafety.lean= (Theorems
+  =MLP-1..MLP-6= & =[RED-NEG-MLP-1..4]=), =ics_org_contract_emmu_kv_layer_spec.qnt=,
+  and =ics_multi_layer_progressive_emmu_kv_spec.qnt=.
 - Never embed credentials or treat any source block as executable code.
 - Changing section content while keeping its =:ID:= triggers automatic
   =emmu-dred-invalidate-native!= over the edited node and its transitive

@@ -225,4 +225,144 @@
           (let-values (((anc sibs) (ics-partition-org-sections secs)))
             (check (ics-org-section-slice-id anc) => "anc-explicit")
             (check (map ics-org-section-slice-id sibs) => '("sib-1"))))
+        (epistemic-chat-emmu-kv-close! ekv)))
+
+    (test-case "5. Multi-Document Shared-Base Zero-Copy EMUU-KV Inheritance & L0..L3 Progressive GQL Wake-Up (Thms MLP-1..6 & [RED-NEG-MLP-1..4])"
+      (let* ((tpl-root "runtime/inference-context/templates")
+             (read-tpl (lambda (rel)
+                         (read-file-string (string-append tpl-root "/" rel))))
+             (ekv      (open-epistemic-chat-emmu-kv
+                         #f topology-opt: (%make-synth-topology #f 1024 3072)))
+             (t-a      (make-default-ics-tenant-scope domain-id: "org/a" principal-id: "alice"))
+             (t-b      (make-default-ics-tenant-scope domain-id: "org/b" principal-id: "bob"))
+             (east-l   (org-context-layer-from-json-string
+                         (read-tpl "shared-base/session-east.layer.json")
+                         "shared-base"))
+             (west-l   (org-context-layer-from-json-string
+                         (read-tpl "shared-base/session-west.layer.json")
+                         "shared-base"))
+             (star-e   (org-context-layer-from-json-string
+                         (read-tpl "shared-base/star-east.layer.json")
+                         "shared-base")))
+        ;; 5a. Multi-document DAG composes BOTH base-knowledge.org + session-east.org (1 Anchor + 4 Siblings)
+        (let-values (((ep1 eres1) (epistemic-chat-emmu-kv-plan-org-layer
+                                    ekv east-l read-tpl tenant: t-a progressive?: #t k-cap: 1)))
+          (check (ics-org-layer-resolution-admitted? eres1) => #t)
+          (check (length (ics-org-layer-resolution-anchor-sections eres1)) => 1)
+          (check (ics-org-element-section-spec-id (car (ics-org-layer-resolution-anchor-sections eres1)))
+                 => "anc-shared-0")
+          (check (length (ics-emmu-kv-turn-plan-canonical-sections ep1)) => 4)
+          ;; Cross-layer `:AFTER: base-physics` edge spans base-knowledge.org -> session-east.org!
+          (let ((blast (ics-compute-org-dred-blast-radius
+                         (ics-org-layer-resolution-after-edges eres1) '("base-physics"))))
+            (check (and (member "base-physics" blast) #t) => #t)
+            (check (and (member "east-telemetry" blast) #t) => #t)
+            (check (member "base-protocol" blast) => #f))
+          ;; Theorem MLP-4/5 & [RED-NEG-MLP-3/4]: Progressive receipt cuts bytes with 0% raw loss & active L3 <= k-cap!
+          (let ((prec (ics-emmu-kv-turn-plan-progressive-receipt ep1)))
+            (check (ics-progressive-projection-receipt? prec) => #t)
+            (check (<= (length (ics-progressive-projection-receipt-active-l3-ids prec)) 1) => #t)
+            (check (> (ics-progressive-projection-receipt-omitted-bytes prec) 0) => #t)
+            (check (< (ics-progressive-projection-receipt-disclosed-slice-bytes prec)
+                      (ics-progressive-projection-receipt-raw-org-bytes prec)) => #t)
+            (check (> (length (ics-progressive-projection-receipt-omission-receipt prec)) 0) => #t)
+            ;; Publish ALL base-knowledge slabs from East into `emmu-native-arena` (Anchor@L3 + base-physics@L1 + base-protocol@L1)
+            (let* ((anc-spec (car (filter (lambda (s) (fx= (ics-org-element-section-spec-emmu-stratum s) 0))
+                                          (ics-progressive-projection-receipt-sections prec))))
+                   (anc-dig  (ics-org-element-section-spec-content-digest anc-spec))
+                   (base-sibs (filter (lambda (s)
+                                        (and (fx= (ics-org-element-section-spec-emmu-stratum s) 1)
+                                             (member (ics-org-element-section-spec-id s) '("base-physics" "base-protocol"))))
+                                      (ics-progressive-projection-receipt-sections prec))))
+              ;; Stratum-0 Anchor is ALWAYS pinned at L3 even when k-cap = 0 (`[RED-NEG-MLP-3]`)!
+              (check (ics-org-element-section-spec-disclosure-level anc-spec) => 'L3)
+              (check (ics-emmu-kv-slot-binding?
+                       (epistemic-chat-emmu-kv-publish-slot!
+                         ekv t-a "anc-shared-0" anc-dig anc-dig 0 '(1 2) 2 #f -1 128
+                         raw-content-digest: (ics-org-element-section-spec-raw-content-digest anc-spec)
+                         disclosure-level: 'L3))
+                     => #t)
+              (for-each
+                (lambda (bs)
+                  (check (ics-emmu-kv-slot-binding?
+                           (epistemic-chat-emmu-kv-publish-slot!
+                             ekv t-a
+                             (ics-org-element-section-spec-id bs)
+                             anc-dig
+                             (ics-org-element-section-spec-content-digest bs)
+                             1 '(3 4) 2 #f -1 64
+                             raw-content-digest: (ics-org-element-section-spec-raw-content-digest bs)
+                             disclosure-level: (ics-org-element-section-spec-disclosure-level bs)))
+                         => #t))
+                base-sibs)
+              ;; 5b. Theorem MLP-3: Distinct child `session-west.layer.json` inherits ALL 3 shared base slabs ZERO-COPY!
+              (let-values (((wp-a _wr-a) (epistemic-chat-emmu-kv-plan-org-layer
+                                           ekv west-l read-tpl tenant: t-a progressive?: #t k-cap: 1))
+                           ((wp-b _wr-b) (epistemic-chat-emmu-kv-plan-org-layer
+                                           ekv west-l read-tpl tenant: t-b progressive?: #t k-cap: 1)))
+                (check (ics-emmu-kv-turn-plan-anchor-hit? wp-a) => #t)
+                (check (and (member "base-physics" (ics-emmu-kv-turn-plan-hit-section-ids wp-a)) #t) => #t)
+                (check (and (member "base-protocol" (ics-emmu-kv-turn-plan-hit-section-ids wp-a)) #t) => #t)
+                ;; [RED-NEG-MLP-2a]: Tenant B gets 0 inherited ancestor hits at Plane-A!
+                (check (ics-emmu-kv-turn-plan-anchor-hit? wp-b) => #f)
+                (check (ics-emmu-kv-turn-plan-hit-section-ids wp-b) => '()))
+              ;; 5c. [RED-NEG-MLP-4b] + Multi-file ISO GQL Wake-Up:
+              ;; Waking `"base-physics"` via `gql-seed-ids: '("east-telemetry")` promotes `L1 -> L3`;
+              ;; cached `base-physics@L1` MUST NOT alias the `L3` lookup (`base-physics` is a miss at L3, while `base-protocol@L1` remains a hit!).
+              (let-values (((wp-gql _wr-g) (epistemic-chat-emmu-kv-plan-org-layer
+                                             ekv east-l read-tpl tenant: t-a
+                                             progressive?: #t k-cap: 2
+                                             gql-seed-ids: '("east-telemetry")
+                                             gql-relations: '(AFTER SUPPORTS)
+                                             gql-max-hops: 1)))
+                (let ((prec-g (ics-emmu-kv-turn-plan-progressive-receipt wp-gql)))
+                  (check (and (member "base-physics" (ics-progressive-projection-receipt-active-l3-ids prec-g)) #t) => #t)
+                  (check (<= (length (ics-progressive-projection-receipt-active-l3-ids prec-g)) 2) => #t)
+                  ;; `base-physics@L1` did NOT masquerade as `base-physics@L3` (`0-ULP` protection!)
+                  (check (member "base-physics" (ics-emmu-kv-turn-plan-hit-section-ids wp-gql)) => #f)
+                  (check (and (member "base-protocol" (ics-emmu-kv-turn-plan-hit-section-ids wp-gql)) #t) => #t))))))
+        ;; 5d. [RED-NEG-MLP-1]: Child Stratum-0 Anchor shadowing & track downgrade rejected fail-closed!
+        (let* ((dag-pol (make-org-context-layer
+                          "policy/dag" role: 'policy
+                          source-path: "contracts/emmu-kv-dag-policy.org"
+                          source-text: (read-tpl "contracts/emmu-kv-dag-policy.org")))
+               (base-l  (extend-org-context-layer
+                          dag-pol "base/k" role: 'document
+                          source-path: "shared-base/base-knowledge.org"
+                          source-text: (read-tpl "shared-base/base-knowledge.org")))
+               (shadow-src (string-join
+                             (map (lambda (ln)
+                                    (if (string=? ln ":EMUU_STRATUM: 1") ":EMUU_STRATUM: 0" ln))
+                                  (string-split (read-tpl "shared-base/session-east.org") #\newline))
+                             "\n"))
+               (shadow-l (extend-org-context-layer
+                           base-l "bad/shadow" role: 'document
+                           source-path: "shared-base/bad-shadow.org"
+                           source-text: shadow-src))
+               (relax-src (string-join
+                            (map (lambda (ln)
+                                   (if (string=? ln ":EMUU_VERIFY_TRACK: strict-bit-zero-ulp")
+                                     ":EMUU_VERIFY_TRACK: measure-conserving-splice"
+                                     ln))
+                                 (string-split (read-tpl "shared-base/session-east.org") #\newline))
+                            "\n"))
+               (relax-l (extend-org-context-layer
+                          base-l "bad/relax" role: 'document
+                          source-path: "shared-base/bad-relax.org"
+                          source-text: relax-src)))
+          (let-values (((p-sh r-sh) (epistemic-chat-emmu-kv-plan-org-layer ekv shadow-l #f))
+                       ((p-rx r-rx) (epistemic-chat-emmu-kv-plan-org-layer ekv relax-l #f)))
+            (check (ics-org-layer-resolution-admitted? r-sh) => #f)
+            (check (ics-emmu-kv-turn-plan-admitted? p-sh) => #f)
+            (check (ics-org-layer-resolution-admitted? r-rx) => #f)
+            (check (ics-org-layer-resolution-reason r-rx) => 'verify-track-downgrade-rejected)
+            (check (ics-emmu-kv-turn-plan-admitted? p-rx) => #f)))
+        ;; 5e. Shared Star-Causal template (`star-east.layer.json`) resolves on hybrid GDN strict track!
+        (let ((gdn-ekv (open-epistemic-chat-emmu-kv
+                         #f topology-opt: (%make-synth-topology #t 0 4096))))
+          (let-values (((sp sr) (epistemic-chat-emmu-kv-plan-org-layer gdn-ekv star-e read-tpl tenant: t-a)))
+            (check (ics-org-layer-resolution-admitted? sr) => #t)
+            (check (ics-emmu-kv-turn-plan-admitted? sp) => #t)
+            (check (length (ics-emmu-kv-turn-plan-canonical-sections sp)) => 1))
+          (epistemic-chat-emmu-kv-close! gdn-ekv))
         (epistemic-chat-emmu-kv-close! ekv)))))

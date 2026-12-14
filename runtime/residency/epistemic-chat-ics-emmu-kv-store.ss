@@ -40,6 +40,7 @@
   make-default-ics-tenant-scope
   ics-tenant-domain-tag-u32
   ics-make-emmu-h-spine-u8
+  ics-org-element-spec->section-slice
   ics-parse-org-sections-lossless
   ics-partition-org-sections
   ics-org-sections-after-edges
@@ -114,16 +115,20 @@
 
 ;; One Org Elements section projected single-pass via `agentic-ai-lab` Orgize
 ;; `org-scan-projection-document` with explicit `:EMUU_STRATUM:`, `:C4_RANK:`,
-;; and `:AFTER:` / `:DEPENDS_ON:` causal edges (zero positional heuristics!).
+;; `:AFTER:` / `:DEPENDS_ON:` causal edges, and disclosure-level-tagged digest
+;; (`raw-content-digest` stays immutable for exact Mode-3 DRed across L1->L3 wake-up!).
 (defstruct ics-org-section-slice
-  ((id             : :string)
-   (emmu-stratum   : :fixnum)
-   (c4-rank        : :fixnum)
-   (after-ids      : :list)
-   (content-digest : :string)
-   (byte-start     : :fixnum)
-   (byte-end       : :fixnum)
-   (raw-text       : :string))
+  ((id                 : :string)
+   (source-path        : :string)
+   (emmu-stratum       : :fixnum)
+   (c4-rank            : :fixnum)
+   (after-ids          : :list)
+   (disclosure-level   : :symbol)
+   (content-digest     : :string)
+   (raw-content-digest : :string)
+   (byte-start         : :fixnum)
+   (byte-end           : :fixnum)
+   (raw-text           : :string))
   transparent: #t
   final: #t)
 
@@ -134,6 +139,8 @@
    (arena-gen          : :integer)
    (section-id         : :string)
    (content-digest     : :string)
+   (raw-content-digest : :string)
+   (disclosure-level   : :symbol)
    (anchor-digest      : :string)
    (domain-id          : :string)
    (principal-id       : :string)
@@ -160,7 +167,8 @@
    (miss-section-ids     : :list)
    (rejected-tenant-hits : :fixnum)
    (dred-rejected-hits   : :fixnum)
-   (org-element-graph    : :t))
+   (org-element-graph    : :t)
+   (progressive-receipt  : :t))
   transparent: #t
   final: #t)
 
@@ -219,10 +227,11 @@
             (and (fx= sa.c4-rank sb.c4-rank)
                  (string<? sa.content-digest sb.content-digest)))))))
 
-(def (%org-element-spec->section-slice (sp : ics-org-element-section-spec)) => ics-org-section-slice
+(def (ics-org-element-spec->section-slice (sp : ics-org-element-section-spec)) => ics-org-section-slice
   (using (s sp :- ics-org-element-section-spec)
     (make-ics-org-section-slice
-      s.id s.emmu-stratum s.c4-rank s.after-ids s.content-digest s.byte-start s.byte-end s.raw-text)))
+      s.id s.source-path s.emmu-stratum s.c4-rank s.after-ids s.disclosure-level
+      s.content-digest s.raw-content-digest s.byte-start s.byte-end s.raw-text)))
 
 ;; Single-pass lossless Org Elements section extraction honoring explicit
 ;; `:EMUU_STRATUM:`, `:C4_RANK:`, and `:AFTER:` / `:DEPENDS_ON:` properties.
@@ -234,7 +243,7 @@
          (spans ((ics-parser-plugin-split-fn (:- plug ics-parser-plugin)) org-text)))
     (unless (ics-verify-contiguous-byte-spans spans (u8vector-length bv))
       (error "ics-parse-org-sections-lossless: non-contiguous Orgize byte spans rejected"))
-    (map %org-element-spec->section-slice
+    (map ics-org-element-spec->section-slice
          (ics-extract-org-element-sections org-text))))
 
 ;; Explicit Stratum-driven partition (`Theorem OC-2`): returns `(values anchor-or-#f siblings)`
@@ -370,11 +379,14 @@
        emmu-slab-opt
        (gdn-slot-id : :fixnum)
        (slab-bytes : :integer)
-       pinned?: (pinned? #f))
+       pinned?: (pinned? #f)
+       raw-content-digest: (raw-dig-opt #f)
+       disclosure-level: (dlev : :symbol := 'L3))
   (using (e ekv :- epistemic-chat-ics-emmu-kv)
     (let* ((dtag  (ics-tenant-domain-tag-u32 tenant))
            (hsp   (ics-make-emmu-h-spine-u8 anchor-dig content-dig))
            (gsig  (%make-ghost-sig-u8 content-dig))
+           (rdig  (if (string? raw-dig-opt) raw-dig-opt content-dig))
            (out-b #f))
       (%cas-update!
         e.state-box
@@ -391,7 +403,7 @@
                   (begin (set! out-b #f) st)
                   (let ((nb (using (t tenant :- ics-tenant-scope)
                               (make-ics-emmu-kv-slot-binding
-                                slot gen section-id content-dig anchor-dig
+                                slot gen section-id content-dig rdig dlev anchor-dig
                                 t.domain-id t.principal-id t.restriction-digest
                                 dtag hsp token-ids token-len emmu-slab-opt gdn-slot-id
                                 slab-bytes pinned?))))
@@ -409,7 +421,8 @@
         (let ((bs (map (lambda (b)
                          (using (bn b :- ics-emmu-kv-slot-binding)
                            (make-ics-emmu-kv-slot-binding
-                             bn.slot-id bn.arena-gen bn.section-id bn.content-digest bn.anchor-digest
+                             bn.slot-id bn.arena-gen bn.section-id bn.content-digest
+                             bn.raw-content-digest bn.disclosure-level bn.anchor-digest
                              bn.domain-id bn.principal-id bn.restriction-digest bn.domain-tag bn.h-spine
                              bn.token-ids bn.token-len bn.emmu-slab-opt bn.gdn-slot-id bn.slab-bytes
                              (and (memv bn.slot-id slot-ids) #t))))

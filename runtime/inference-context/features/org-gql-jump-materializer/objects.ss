@@ -46,10 +46,12 @@
   org-graph-dual-channel-jump: ics-org-graph-dual-channel-jump
   ast-auto-repair: agentic-ai-lab-ai-agentic-context-ast-auto-repair
   endorse-org-trigger: agentic-ai-lab-ai-agentic-context-endorse-org-trigger-proposal
-  ;; Native POO OrgContractSchema + Org Elements + OrgContextLayer DAG bridge
+  ;; Native POO OrgContractSchema + Org Elements + OrgContextLayer DAG + Progressive bridge
   emmu-kv-contract-schema: InferenceContextEmmuKvContractSchema.
+  emmu-kv-child-contract-schema: InferenceContextEmmuKvChildContractSchema.
   emmu-kv-contract-catalog: InferenceContextOrgContractCatalog
   extract-org-element-sections: ics-extract-org-element-sections
+  project-progressive-org-sections: ics-project-progressive-org-sections
   resolve-org-contract-layer-dag: ics-resolve-org-contract-layer-dag
   compute-org-dred-blast-radius: ics-compute-org-dred-blast-radius
   make-org-layer: make-org-context-layer

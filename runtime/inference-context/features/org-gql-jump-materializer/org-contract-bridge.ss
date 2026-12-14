@@ -30,13 +30,20 @@
         (only-in :std/list/list filter find)
         (only-in :std/string/misc string-trim)
         (only-in :gerbil-parser/graph-support/edit utf8-byte-slice)
+        (only-in :tao3k/yuanxu/graph/types
+                 yuanxu-graph-nodes
+                 yuanxu-graph-node-id
+                 yuanxu-graph-node-payload)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-fnv1a-64-string
                  c4-stable-sort)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-properties
+                 agentic-ai-lab-ai-agentic-context-org-properties-from-entries
                  agentic-ai-lab-ai-agentic-context-org-property-key?)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-progressive-render
+                 agentic-ai-lab-ai-agentic-context-render-progressive-bundle)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/schemas
                  OrgContractSchema.
                  DefaultOrgContractCatalog
@@ -55,12 +62,17 @@
 
 (export
   InferenceContextEmmuKvContractSchema.
+  InferenceContextEmmuKvChildContractSchema.
   InferenceContextOrgContractCatalog
   (struct-out ics-org-element-section-spec)
   (struct-out ics-org-layer-resolution)
+  (struct-out ics-progressive-projection-receipt)
   ics-canonicalize-org-section-sep
+  ics-disclosure-tagged-digest
   ics-extract-org-element-sections
   ics-extract-org-element-sections-from-scanned
+  ics-resolve-gql-wake-property-ids
+  ics-project-progressive-org-sections
   ics-compute-org-dred-blast-radius
   ics-resolve-org-contract-layer-dag
   make-org-context-layer
@@ -115,28 +127,69 @@
                      s0-count)))
           #t))))
 
-;; Native POO extension of `DefaultOrgContractCatalog` registering Kontinuum's schema.
+;; Native POO child-extension schema (`context.inference.emmu-kv.child.v1`):
+;; inherits Stratum-0 Anchor from ancestor document layer and FORBIDS child
+;; Stratum-0 shadowing (`s0-count == 0`, `MultiLayerProgressiveEmmuKvSafety.lean`
+;; Theorem MLP-2 & `[RED-NEG-MLP-1]`).
+(def InferenceContextEmmuKvChildContractSchema.
+  (let ((family "context.inference.emmu-kv.child")
+        (required-root-any '(("EMUU_VERIFY_TRACK"))))
+    (.o (:: @ OrgContractSchema. identity)
+        family
+        required-root-any
+        .admit-properties:
+        (lambda (at-root sections)
+          (let ((vt (at-root "EMUU_VERIFY_TRACK")))
+            (unless (%valid-verify-track-text? vt)
+              (error "context.inference.emmu-kv.child.v1 requires valid root EMUU_VERIFY_TRACK" vt)))
+          (let ((s0-count 0) (sec-count 0))
+            (for-each
+              (lambda (sec)
+                (let ((st (%drawer-val sec "EMUU_STRATUM"))
+                      (id (%drawer-val sec "ID")))
+                  (when st
+                    (unless (%valid-stratum-text? st)
+                      (error "Invalid EMUU_STRATUM value (expected 0, 1, or 2)" st))
+                    (unless (%text? id)
+                      (error "EMUU_STRATUM section requires local :ID:" st))
+                    (set! sec-count (fx+ sec-count 1))
+                    (when (string=? st "0")
+                      (set! s0-count (fx+ s0-count 1))))))
+              sections)
+            (unless (fx= s0-count 0)
+              (error "context.inference.emmu-kv.child.v1 forbids child Stratum-0 Anchor shadowing"
+                     s0-count))
+            (unless (fx>= sec-count 1)
+              (error "context.inference.emmu-kv.child.v1 requires >= 1 :EMUU_STRATUM: section"
+                     sec-count)))
+          #t))))
+
+;; Native POO extension of `DefaultOrgContractCatalog` registering Kontinuum's schemas.
 (def InferenceContextOrgContractCatalog
   (.o (:: @ DefaultOrgContractCatalog)
-      (inference-emmu-kv := InferenceContextEmmuKvContractSchema.)))
+      (inference-emmu-kv       := InferenceContextEmmuKvContractSchema.)
+      (inference-emmu-kv-child := InferenceContextEmmuKvChildContractSchema.)))
 
 ;; Structured Org Elements section extracted directly from single-pass
 ;; `org-scan-projection-document` (ZERO positional heuristics!).
+;; `content-digest` is disclosure-level-tagged (isolating L0/L1/L2/L3 EMUU-KV slabs);
+;; `raw-content-digest` is the immutable raw CST digest driving exact Mode-3 DRed.
 (defstruct ics-org-element-section-spec
-  ((id               : :string)
-   (source-path      : :string)
-   (title            : :string)
-   (level            : :fixnum)
-   (emmu-stratum     : :fixnum)  ;; 0 = Anchor, 1 = Orthogonal Slab, 2 = Ephemeral
-   (c4-rank          : :fixnum)
-   (after-ids        : :list)    ;; causal dependencies from `:AFTER:` / `:DEPENDS_ON:`
-   (supports-ids     : :list)    ;; symbolic GQL links from `:SUPPORTS:`
-   (disclosure-level : :symbol)  ;; 'L0 | 'L1 | 'L2 | 'L3
-   (tenant-domain    : :t)       ;; `#f` or explicit `:TENANT_DOMAIN:` string
-   (byte-start       : :fixnum)
-   (byte-end         : :fixnum)
-   (content-digest   : :string)
-   (raw-text         : :string))
+  ((id                 : :string)
+   (source-path        : :string)
+   (title              : :string)
+   (level              : :fixnum)
+   (emmu-stratum       : :fixnum)  ;; 0 = Anchor, 1 = Orthogonal Slab, 2 = Ephemeral
+   (c4-rank            : :fixnum)
+   (after-ids          : :list)    ;; causal dependencies from `:AFTER:` / `:DEPENDS_ON:`
+   (supports-ids       : :list)    ;; symbolic GQL links from `:SUPPORTS:`
+   (disclosure-level   : :symbol)  ;; 'L0 | 'L1 | 'L2 | 'L3
+   (tenant-domain      : :t)       ;; `#f` or explicit `:TENANT_DOMAIN:` string
+   (byte-start         : :fixnum)
+   (byte-end           : :fixnum)
+   (content-digest     : :string)  ;; disclosure-tagged EMUU-KV slab digest
+   (raw-content-digest : :string)  ;; immutable lossless CST digest
+   (raw-text           : :string))
   transparent: #t
   final: #t)
 
@@ -155,6 +208,26 @@
    (layer-graph-opt    : :t))
   transparent: #t
   final: #t)
+
+;; Immutable Shannon-Entropy L0..L3 Progressive Disclosure & Bounded Wake-Up receipt
+;; backed directly by `agentic-ai-lab`'s `funs-org-progressive-render` SSOT.
+(defstruct ics-progressive-projection-receipt
+  ((sections              : :list)   ;; projected `ics-org-element-section-spec` list
+   (active-l3-ids         : :list)   ;; Stratum-1/2 IDs disclosed at L3 (`length <= k-cap`)
+   (folded-section-ids    : :list)   ;; Stratum-1/2 IDs folded to L0/L1/L2
+   (raw-org-bytes         : :fixnum)
+   (disclosed-slice-bytes : :fixnum)
+   (omitted-bytes         : :fixnum)
+   (compression-ratio-pct : :fixnum)
+   (omission-receipt      : :list)
+   (progressive-bundle    : :t))
+  transparent: #t
+  final: #t)
+
+;; Disclosure-level-tagged `EMUU-KV` slab identity (`Theorem MLP-5` & `[RED-NEG-MLP-4b]`):
+;; guarantees `L0`/`L1`/`L2` stub slabs can NEVER alias `L3` full raw-byte slabs!
+(def (ics-disclosure-tagged-digest (dlev : :symbol) (tx : :string)) => :string
+  (number->string (c4-fnv1a-64-string (string-append (symbol->string dlev) "|" tx))))
 
 ;; Canonicalize inter-section trailing newline separator (`\n+` -> `"\n\n"`) for
 ;; position-independent C4-commutative `EMUU-KV` slab identity while preserving
@@ -244,12 +317,13 @@
                (dlev  (%parse-disclosure-sym (%prop-assoc-ci props "DISCLOSURE_LEVEL")))
                (tdom  (%prop-assoc-ci props "TENANT_DOMAIN"))
                (tx    (ics-canonicalize-org-section-sep (utf8-byte-slice bytes bs be)))
-               (dg    (number->string (c4-fnv1a-64-string tx))))
+               (rdg   (number->string (c4-fnv1a-64-string tx)))
+               (dg    (ics-disclosure-tagged-digest 'L3 tx)))
           (lp (cdr xs)
               (fx+ idx 1)
               (cons (make-ics-org-element-section-spec
                       id source-path title (.ref h 'level) stratum c4-rk
-                      after supps dlev tdom bs be dg tx)
+                      after supps dlev tdom bs be dg rdg tx)
                     acc)))))))
 
 ;; Single-pass convenience entry point over raw UTF-8 Org text (unbounded section count).
@@ -259,6 +333,152 @@
   (ics-extract-org-element-sections-from-scanned
     (org-scan-projection-document org-text)
     source-path))
+
+;; Map qualified `OrgElementGraph` node identities returned by
+;; `agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable` back to their
+;; Org `:ID:` property strings (passing through bare `:ID:` strings unchanged).
+(def (ics-resolve-gql-wake-property-ids elem-graph (raw-ids : :list)) => :list
+  (if (or (not elem-graph) (null? raw-ids))
+    raw-ids
+    (let ((qid->pid (make-hash-table)))
+      (for-each
+        (lambda (n)
+          (let* ((p   (yuanxu-graph-node-payload n))
+                 (pid (and (object? p) (.slot? p 'propertyId) (.ref p 'propertyId))))
+            (when (and (string? pid) (fx> (string-length pid) 0))
+              (hash-put! qid->pid (yuanxu-graph-node-id n) pid))))
+        (yuanxu-graph-nodes (.ref elem-graph 'graph)))
+      (let ((seen (make-hash-table))
+            (acc  '()))
+        (for-each
+          (lambda (rid)
+            (let ((pid (or (hash-get qid->pid rid) rid)))
+              (when (and (string? pid) (fx> (string-length pid) 0) (not (hash-key? seen pid)))
+                (hash-put! seen pid #t)
+                (set! acc (cons pid acc)))))
+          raw-ids)
+        (reverse acc)))))
+
+(def (%disclosure-sym->depth (d : :symbol)) => :fixnum
+  (case d
+    ((L0) 0)
+    ((L1) 1)
+    ((L2) 2)
+    (else 3)))
+
+(def (%format-progressive-section-stub (s : ics-org-element-section-spec) (eff : :symbol)) => :string
+  (using (sp s :- ics-org-element-section-spec)
+    (let* ((stars (make-string (max 1 sp.level) #\*))
+           (head  (string-append stars " " sp.title
+                                 "  ;; [ID: " sp.id
+                                 " | " (symbol->string eff)
+                                 " | drill=(" sp.id " . 3)]\n")))
+      (cond
+        ((eq? eff 'L0)
+         (ics-canonicalize-org-section-sep head))
+        ((eq? eff 'L1)
+         (let* ((deps  (if (null? sp.after-ids) ""
+                         (string-append ";; AFTER: " (string-join sp.after-ids ",") "\n")))
+                (supps (if (null? sp.supports-ids) ""
+                         (string-append ";; SUPPORTS: " (string-join sp.supports-ids ",") "\n"))))
+           (ics-canonicalize-org-section-sep (string-append head deps supps))))
+        (else sp.raw-text)))))
+
+;; Shannon-Entropy `L0..L3` Progressive Disclosure & Bounded Active GPU Residency
+;; (`MultiLayerProgressiveEmmuKvSafety.lean` Theorems MLP-4..MLP-5 & `[RED-NEG-MLP-3..4]`):
+;;   - Reuses `agentic-ai-lab` `agentic-ai-lab-ai-agentic-context-render-progressive-bundle`
+;;     directly on the multi-cut `OrgElementGraph` to produce the authoritative Omission Receipt.
+;;   - Pins Stratum-0 Anchor UNCONDITIONALLY at `L3` (`[RED-NEG-MLP-3]`).
+;;   - Enforces strict bounded active `L3` Stratum-1/2 residency `<= k-cap` (`[RED-NEG-MLP-4a]`),
+;;     prioritizing Pyramidal / ISO-GQL `wake-ids` before default-`L3` sections.
+;;   - Tags every projected section's `content-digest` with `(effective-level, rendered-text)`
+;;     while keeping `raw-content-digest` & CST spans 100% lossless (`[RED-NEG-MLP-4b]`).
+(def (ics-project-progressive-org-sections
+       elem-graph
+       (sections : :list)
+       wake-ids: (wake-ids : :list := '())
+       k-cap: (k-cap : :fixnum := 8)
+       progressive?: (progressive? : :boolean := #t)) => ics-progressive-projection-receipt
+  (let* ((cap       (max 0 k-cap))
+         (sib-ids   (map ics-org-element-section-spec-id
+                         (filter (lambda (s) (not (fx= (ics-org-element-section-spec-emmu-stratum s) 0)))
+                                 sections)))
+         (def-l3    (map ics-org-element-section-spec-id
+                         (filter (lambda (s)
+                                   (and (not (fx= (ics-org-element-section-spec-emmu-stratum s) 0))
+                                        (eq? (ics-org-element-section-spec-disclosure-level s) 'L3)))
+                                 sections)))
+         (valid-w   (filter (lambda (id) (member id sib-ids)) wake-ids))
+         (l3-chosen (if (not progressive?)
+                      sib-ids
+                      (let ((seen (make-hash-table)))
+                        (let lp ((xs (append valid-w def-l3)) (n 0) (acc '()))
+                          (cond
+                            ((or (null? xs) (fx>= n cap)) (reverse acc))
+                            ((hash-key? seen (car xs)) (lp (cdr xs) n acc))
+                            (else
+                             (hash-put! seen (car xs) #t)
+                             (lp (cdr xs) (fx+ n 1) (cons (car xs) acc))))))))
+         (depth-by-pid (make-hash-table))
+         (folded-rev   '())
+         (projected
+          (map (lambda (s)
+                 (using (sp s :- ics-org-element-section-spec)
+                   (let* ((eff (cond
+                                 ((fx= sp.emmu-stratum 0) 'L3)
+                                 ((not progressive?) 'L3)
+                                 ((member sp.id l3-chosen) 'L3)
+                                 ((eq? sp.disclosure-level 'L3) 'L1)
+                                 (else sp.disclosure-level)))
+                          (txt (if (eq? eff 'L3)
+                                 sp.raw-text
+                                 (%format-progressive-section-stub sp eff)))
+                          (dg  (ics-disclosure-tagged-digest eff txt)))
+                     (hash-put! depth-by-pid sp.id (%disclosure-sym->depth eff))
+                     (when (and (not (fx= sp.emmu-stratum 0)) (not (eq? eff 'L3)))
+                       (set! folded-rev (cons sp.id folded-rev)))
+                     (make-ics-org-element-section-spec
+                       sp.id sp.source-path sp.title sp.level sp.emmu-stratum sp.c4-rank
+                       sp.after-ids sp.supports-ids eff sp.tenant-domain
+                       sp.byte-start sp.byte-end dg sp.raw-content-digest txt))))
+               sections))
+         (bundle
+          (and elem-graph
+               (let* ((g     (.ref elem-graph 'graph))
+                      (nodes (map yuanxu-graph-node-payload (yuanxu-graph-nodes g)))
+                      (hdiscs
+                       (let lp ((ns nodes) (acc '()))
+                         (if (null? ns)
+                           (reverse acc)
+                           (let ((nd (car ns)))
+                             (if (eq? (.ref nd 'label) 'OrgHeadline)
+                               (let* ((pid (.ref nd 'propertyId))
+                                      (d   (or (hash-get depth-by-pid pid) 3)))
+                                 (lp (cdr ns)
+                                     (cons (.o (identity := (.ref nd 'identity))
+                                               (depth := d)
+                                               (frontierRole := (if (fx< d 3) 'settled 'active))
+                                               (ownerActor := ""))
+                                           acc)))
+                               (lp (cdr ns) acc))))))
+                      (dgraph (.o (headlineDisclosures := hdiscs)
+                                  (flashGuidancePrompt := ""))))
+                 (agentic-ai-lab-ai-agentic-context-render-progressive-bundle elem-graph dgraph)))))
+    (if bundle
+      (make-ics-progressive-projection-receipt
+        projected l3-chosen (reverse folded-rev)
+        (.ref bundle 'raw-org-bytes)
+        (.ref bundle 'disclosed-slice-bytes)
+        (.ref bundle 'omitted-bytes)
+        (.ref bundle 'compression-ratio-pct)
+        (.ref bundle 'omission-receipt)
+        bundle)
+      (let* ((raw-b  (apply + (map (lambda (s) (u8vector-length (string->utf8 (ics-org-element-section-spec-raw-text s)))) sections)))
+             (disc-b (apply + (map (lambda (s) (u8vector-length (string->utf8 (ics-org-element-section-spec-raw-text s)))) projected)))
+             (omit-b (max 0 (fx- raw-b disc-b)))
+             (pct    (if (fx> raw-b 0) (quotient (* omit-b 100) raw-b) 0)))
+        (make-ics-progressive-projection-receipt
+          projected l3-chosen (reverse folded-rev) raw-b disc-b omit-b pct '() #f)))))
 
 ;; Exact `O(blast_radius)` transitive causal closure along `:AFTER:` / `:DEPENDS_ON:`
 ;; edges (`edges` is a list of `(src-id . dst-id)` meaning `dst` depends on `src`).
@@ -297,9 +517,30 @@
             (and (fx= sa.c4-rank sb.c4-rank)
                  (string<? sa.content-digest sb.content-digest)))))))
 
+(def (%cut-root-verify-track scanned)
+  (let* ((props (agentic-ai-lab-ai-agentic-context-org-properties-from-entries
+                  (.ref scanned 'bytes)
+                  (.ref scanned 'prop-entries)))
+         (hit   (find (lambda (p)
+                        (and (eq? (.ref p 'container-kind) 'OrgFile)
+                             (agentic-ai-lab-ai-agentic-context-org-property-key? p "EMUU_VERIFY_TRACK")))
+                      props)))
+    (and hit (.ref hit 'value))))
+
+(def (%tracks-monotone? (tracks : :list)) => :boolean
+  (let lp ((xs tracks) (strict-seen? #f))
+    (cond
+      ((null? xs) #t)
+      ((and strict-seen? (string? (car xs)) (string=? (car xs) "measure-conserving-splice")) #f)
+      (else
+       (lp (cdr xs)
+           (or strict-seen? (and (string? (car xs)) (string=? (car xs) "strict-bit-zero-ulp"))))))))
+
 ;; Resolve a full POO or L1-JSON `OrgContextLayer.` DAG via `agentic-ai-lab`
 ;; `resolve-org-context-layers` + `InferenceContextOrgContractCatalog`.
-;; Fail-closed on hard `:org-contract` failures, DAG cycles, or duplicate global `:ID:`s;
+;; Fail-closed on hard `:org-contract` failures, DAG cycles, duplicate global `:ID:`s,
+;; missing/shadowed Stratum-0 Anchors, or child `:EMUU_VERIFY_TRACK:` downgrades
+;; (`MultiLayerProgressiveEmmuKvSafety.lean` Theorem MLP-2 & `[RED-NEG-MLP-1]`);
 ;; preserves non-blocking soft `warning` advisories for divergent streaming prose.
 (def (ics-resolve-org-contract-layer-dag
        entry-spec
@@ -320,13 +561,18 @@
                          extra-rules: extra-rules))
              (prescan  (.ref lg 'prescanned-docs))
              (cuts     (.ref lg 'ordered-cuts))
+             (scanned-cuts
+              (map (lambda (cut)
+                     (let* ((sp  (.ref cut 'identity))
+                            (scn (or (hash-get prescan sp)
+                                     (org-scan-projection-document (.ref cut 'source)))))
+                       (cons sp scn)))
+                   cuts))
+             (tracks   (map (lambda (p) (%cut-root-verify-track (cdr p))) scanned-cuts))
              (all-secs (apply append
-                              (map (lambda (cut)
-                                     (let* ((sp  (.ref cut 'identity))
-                                            (scn (or (hash-get prescan sp)
-                                                     (org-scan-projection-document (.ref cut 'source)))))
-                                       (ics-extract-org-element-sections-from-scanned scn sp)))
-                                   cuts)))
+                              (map (lambda (p)
+                                     (ics-extract-org-element-sections-from-scanned (cdr p) (car p)))
+                                   scanned-cuts)))
              (anchors  (filter (lambda (s) (fx= (ics-org-element-section-spec-emmu-stratum s) 0)) all-secs))
              (sibs     (%sort-specs-c4
                          (filter (lambda (s) (fx= (ics-org-element-section-spec-emmu-stratum s) 1)) all-secs)))
@@ -337,12 +583,26 @@
                                        (map (lambda (src) (cons src dst))
                                             (ics-org-element-section-spec-after-ids s))))
                                    all-secs))))
-        (if (null? anchors)
-          (make-ics-org-layer-resolution
-            #f 'missing-stratum-zero-anchor "No :EMUU_STRATUM: 0 Anchor declared"
-            (.ref lg 'layer-digest) (.ref lg 'ordered-paths)
-            (.ref lg 'contract-advisories) '() sibs ephems edges lg)
-          (make-ics-org-layer-resolution
-            #t 'org-contract-layer-admitted #f
-            (.ref lg 'layer-digest) (.ref lg 'ordered-paths)
-            (.ref lg 'contract-advisories) anchors sibs ephems edges lg))))))
+        (cond
+          ((null? anchors)
+           (make-ics-org-layer-resolution
+             #f 'missing-stratum-zero-anchor "No :EMUU_STRATUM: 0 Anchor declared"
+             (.ref lg 'layer-digest) (.ref lg 'ordered-paths)
+             (.ref lg 'contract-advisories) '() sibs ephems edges lg))
+          ((fx> (length anchors) 1)
+           (make-ics-org-layer-resolution
+             #f 'duplicate-stratum-zero-anchor-rejected
+             "Multiple :EMUU_STRATUM: 0 Anchors declared across OrgContextLayer DAG"
+             (.ref lg 'layer-digest) (.ref lg 'ordered-paths)
+             (.ref lg 'contract-advisories) anchors sibs ephems edges lg))
+          ((not (%tracks-monotone? tracks))
+           (make-ics-org-layer-resolution
+             #f 'verify-track-downgrade-rejected
+             "Child OrgContextLayer cannot downgrade strict-bit-zero-ulp to measure-conserving-splice"
+             (.ref lg 'layer-digest) (.ref lg 'ordered-paths)
+             (.ref lg 'contract-advisories) anchors sibs ephems edges lg))
+          (else
+           (make-ics-org-layer-resolution
+             #t 'org-contract-layer-admitted #f
+             (.ref lg 'layer-digest) (.ref lg 'ordered-paths)
+             (.ref lg 'contract-advisories) anchors sibs ephems edges lg)))))))

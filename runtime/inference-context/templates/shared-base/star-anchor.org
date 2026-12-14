@@ -1,0 +1,19 @@
+:PROPERTIES:
+:ID: shared-star-anchor-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Shared Star-Causal Stratum-0 Anchor Layer (GDN + Attention Zero-Copy Base)
+#+language: en
+
+* Shared Star Stratum-0 Constitution
+:PROPERTIES:
+:ID: anc-star-shared
+:EMUU_STRATUM: 0
+:C4_RANK: 0
+:DISCLOSURE_LEVEL: L3
+:END:
+Immutable Stratum-0 shared constitution inherited zero-copy across independent Star-Causal child sessions on both hybrid GDN and pure-attention backbones. Always answer concisely using exact values from the active disclosed Org Elements.
