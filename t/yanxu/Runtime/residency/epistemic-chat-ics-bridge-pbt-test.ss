@@ -130,4 +130,44 @@
           (check (org-snapshot-has-edge? (epistemic-chat-ics-snapshot br) "turn-q-1" "turn-a-2" 'RESONATED_WITH) => #t))
         ;; POO prototype contract check
         (check (.@ EpistemicChatIcsBridge. zero-ulp-exact?) => #t)
-        (check (.@ EpistemicChatIcsBridge. zero-llm-indexing?) => #t)))))
+        (check (.@ EpistemicChatIcsBridge. zero-llm-indexing?) => #t)))
+
+    (test-case "4. F14 Lossless Cold Demote/Recall & F15 Selective Cone+ Retraction via Bridge"
+      (let* ((br (open-epistemic-chat-ics-bridge #f fold-thresh: 25 promote-thresh: 75)))
+        ;; Branch A off root: turn 1 -> turn 2
+        (epistemic-chat-ics-ingest-turn! br "* A1\nSuperseded premise." "Derived A1 answer." parent-id: "root")
+        (epistemic-chat-ics-ingest-turn! br "* A2\nFollow-up on A1." "Derived A2 answer.")
+        ;; Orthogonal Branch B off root: turn 3
+        (epistemic-chat-ics-ingest-turn! br "* B1\nOrthogonal durable fact." "B1 exact answer." parent-id: "root")
+        (let* ((st0 (epistemic-chat-ics-stats br))
+               (tot0 (cdr (assq 'total-durable-bytes st0))))
+          ;; F14: Demote quiet turn-a-3 to Tier-3 PackStore -> total durable bytes conserved!
+          (let-values (((ok-d why-d) (epistemic-chat-ics-demote-cold! br "turn-a-3")))
+            (check ok-d => #t)
+            (check why-d => 'demoted-to-packstore)
+            (let ((st1 (epistemic-chat-ics-stats br)))
+              (check (cdr (assq 'packstore-count st1)) => 1)
+              (check (cdr (assq 'total-durable-bytes st1)) => tot0)
+              (check (< (cdr (assq 'durable-bytes st1)) tot0) => #t)))
+          ;; F14: Non-stationary wake -> 0-regret lossless recall!
+          (let-values (((ok-w why-w woken) (epistemic-chat-ics-recall-cold! br "turn-a-3")))
+            (check ok-w => #t)
+            (check why-w => 'woken-from-packstore)
+            (check (org-context-atom-raw-text woken) => "B1 exact answer.")
+            (let ((st2 (epistemic-chat-ics-stats br)))
+              (check (cdr (assq 'packstore-count st2)) => 0)
+              (check (cdr (assq 'durable-bytes st2)) => tot0)))
+          ;; F15: Selective Cone+ retraction of Branch A (`turn-q-1` -> `turn-a-1` -> `turn-q-2` -> `turn-a-2`)
+          (let-values (((ok-r why-r blast ids) (epistemic-chat-ics-retract-causal-cone! br "turn-q-1")))
+            (check ok-r => #t)
+            (check why-r => 'causal-cone-retracted)
+            (check blast => 4)
+            (check (length ids) => 4)
+            (let* ((snap (epistemic-chat-ics-snapshot br))
+                   (st3 (epistemic-chat-ics-stats br)))
+              ;; Zero ghosts from Branch A, orthogonal Branch B + Root 100% preserved!
+              (check (org-snapshot-find-atom snap "turn-q-1") => #f)
+              (check (org-snapshot-find-atom snap "turn-a-2") => #f)
+              (check (org-context-atom-raw-text (org-snapshot-find-atom snap "turn-a-3")) => "B1 exact answer.")
+              (check (org-snapshot-scc-zero? snap) => #t)
+              (check (cdr (assq 'retracted-atoms st3)) => 4))))))))

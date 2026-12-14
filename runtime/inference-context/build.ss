@@ -10,6 +10,7 @@
   (.o spec:
       '("types"
         "objects"
+        "lifecycle"
         "interface"
         "features/dynamic-parser-plugins/plugins"
         "features/dynamic-parser-plugins/types"
