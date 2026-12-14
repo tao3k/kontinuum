@@ -374,4 +374,5 @@
         "epistemic-chat-six-law-router"
         "holographic-corouting-bridge"
         "epistemic-chat-certified-holographic"
+        "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

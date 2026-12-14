@@ -13,11 +13,12 @@
 ;;;   - `op-rewriter` top-down:
 ;;;       1. `certified-super32`    (Law 7 continuous `InformationCertificate.`, `B = 1..16`, `is_tree in {0,1,2}`)
 ;;;       2. `super-topm`           (Single-CB Top-M fallback if attached without `certified-super32`)
-;;;       3. `super32`              (Dim 1A legacy exact annihilation at `B = 1`)
-;;;       4. `persistent-megakernel`(Dim 2 `Q4_0_GPU` 256t / raw `Q4_0` 128t PVM at `B = 1`)
-;;;       5. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1..64`)
-;;;       6. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
-;;;   - `pre-submit-hook`: `certified-super32-auto` -> `super-topm-auto` -> `external-pre-sub`
+;;;       3. `mimo-flash`           (Dim 3 exact GQA×Batch KV-shared Split-K flash decoding, `B = 1..16`)
+;;;       4. `super32`              (Dim 1A legacy exact annihilation at `B = 1`)
+;;;       5. `persistent-megakernel`(Dim 2 `Q4_0_GPU` 256t / raw `Q4_0` 128t PVM at `B = 1`)
+;;;       6. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1..64`)
+;;;       7. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
+;;;   - `pre-submit-hook`: `certified-super32-auto` -> `super-topm-auto` -> `mimo-flash-bank` -> `external-pre-sub`
 ;;;   - `post-op-hook`:    `holographic-router-tap` (`B >= 1` read-only) -> `external-post-op`
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutex, ZERO new CLI flags or env vars.
@@ -27,6 +28,7 @@
         "graph-dispatch-encoder.ss"
         "gpu-native-weight-arena.ss"
         "super32-graph-rewriter.ss"
+        "mimo-flash-rewriter.ss"
         "super-topm-rewriter.ss"
         "certified-super32-driver.ss"
         "holographic-router-tap.ss"
@@ -39,10 +41,12 @@
   c4-rewriter-stack-set-q4gpu!
   c4-rewriter-stack-set-pvm!
   c4-rewriter-stack-set-super32!
+  c4-rewriter-stack-set-mimo-flash!
   c4-rewriter-stack-set-super-topm!
   c4-rewriter-stack-set-certified-super32!
   c4-rewriter-stack-set-holographic-tap!
   c4-rewriter-stack-q4gpu-arena
+  c4-rewriter-stack-active-mimo-flash
   c4-rewriter-stack-active-certified-super32
   c4-rewriter-stack-active-holographic-tap
   c4-rewriter-stack-active-layers
@@ -56,6 +60,7 @@
    q4gpu-entry          ;; `#f` or `(vector arena mode min-b max-b)`
    pvm-bank             ;; `#f` or `persistent-megakernel-bank`
    super32-bank         ;; `#f` or `super32-layer-bank`
+   mimo-flash-bank      ;; `#f` or `mimo-flash-bank` (Dim 3 exact KV-shared Split-K)
    super-topm-bank      ;; `#f` or `super-topm-bank`
    certified-super32    ;; `#f` or `certified-super32-bank` (Law 7 SSOT)
    holographic-tap      ;; `#f` or `holographic-router-tap` (Law 8 SSOT)
@@ -64,7 +69,7 @@
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f))
 
 ;; Restore raw `op-rewriter`, `pre-submit-hook`, and `post-op-hook` onto `tenc`.
 (def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps prev-po) => :void
@@ -89,8 +94,8 @@
                               (tenc : graph-tape-encoder)) => :void
   (using (st stack :- c4-rewriter-stack)
     (let ((any-active?
-            (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.super-topm-bank
-                     st.certified-super32 st.holographic-tap)
+            (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.mimo-flash-bank
+                     st.super-topm-bank st.certified-super32 st.holographic-tap)
                  #t)))
       ;; Never disturb caller-owned hooks on `tenc` if this stack has
       ;; never been activated and still has zero active layers.
@@ -124,6 +129,9 @@
             (when (super32-layer-bank? st.super32-bank)
               (super32-layer-bank-install-rewriter!
                 tenc (:- st.super32-bank super32-layer-bank)))
+            (when (mimo-flash-bank? st.mimo-flash-bank)
+              (mimo-flash-bank-install-rewriter!
+                tenc (:- st.mimo-flash-bank mimo-flash-bank)))
             (when (super-topm-bank? st.super-topm-bank)
               (super-topm-bank-install-rewriter!
                 tenc (:- st.super-topm-bank super-topm-bank)))
@@ -162,6 +170,13 @@
     (set! st.super32-bank (if (super32-layer-bank? bank) bank #f))
     (c4-rewriter-stack-sync! stack tenc)))
 
+(def (c4-rewriter-stack-set-mimo-flash! (stack : c4-rewriter-stack)
+                                        (tenc : graph-tape-encoder)
+                                        bank) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.mimo-flash-bank (if (mimo-flash-bank? bank) bank #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
 (def (c4-rewriter-stack-set-super-topm! (stack : c4-rewriter-stack)
                                         (tenc : graph-tape-encoder)
                                         bank) => :void
@@ -187,6 +202,12 @@
   (using (st stack :- c4-rewriter-stack)
     (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
 
+(def (c4-rewriter-stack-active-mimo-flash (stack : c4-rewriter-stack))
+  (using (st stack :- c4-rewriter-stack)
+    (and (mimo-flash-bank? st.mimo-flash-bank)
+         (not (mimo-flash-bank-freed? (:- st.mimo-flash-bank mimo-flash-bank)))
+         st.mimo-flash-bank)))
+
 (def (c4-rewriter-stack-active-certified-super32 (stack : c4-rewriter-stack))
   (using (st stack :- c4-rewriter-stack)
     (and (certified-super32-bank? st.certified-super32)
@@ -206,6 +227,7 @@
       (when (vector? st.q4gpu-entry) (set! acc (cons 'q4gpu-arena acc)))
       (when (persistent-megakernel-bank? st.pvm-bank) (set! acc (cons 'persistent-megakernel acc)))
       (when (super32-layer-bank? st.super32-bank) (set! acc (cons 'super32 acc)))
+      (when (mimo-flash-bank? st.mimo-flash-bank) (set! acc (cons 'mimo-flash acc)))
       (when (super-topm-bank? st.super-topm-bank) (set! acc (cons 'super-topm acc)))
       (when (certified-super32-bank? st.certified-super32) (set! acc (cons 'certified-super32 acc)))
       (when (holographic-router-tap? st.holographic-tap) (set! acc (cons 'holographic-router-tap acc)))

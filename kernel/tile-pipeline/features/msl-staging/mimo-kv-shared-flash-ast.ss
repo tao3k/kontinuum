@@ -6,13 +6,16 @@
 ;;; (`kernel/tile-pipeline/features/msl-staging/mimo-kv-shared-flash-ast.ss`).
 ;;;
 ;;; Grounded in Lean 4: `MimoKvSharedFlashDecodingSafety.lean`
-;;; (`14` theorems + `[RED-NEG 142..147]`, `0 sorry`, `0 axiom`):
+;;; (`14` theorems + `[RED-NEG 142..147]`) & `MimoFlashStackAndDoubleTileSafety.lean`
+;;; (`12` theorems + `[RED-NEG-MF-1..6]`, `0 sorry`, `0 axiom`):
 ;;;   - `kont_gqa_mimo_f16_d128`: `Q_PER_TG = 16` (`2` queries/SG × `8` SGs),
-;;;     `T_TILE = 8`, `4 KiB` TG SRAM, `<= 28` live regs (`< 56`).
+;;;     `T_TILE = 16` (`2` tok/SG load), `8 KiB` TG SRAM, `<= 28` live regs (`< 56`).
 ;;;   - `kont_gqa_mimo_f16_d256`: `Q_PER_TG = 16` (`2` queries/SG × `8` SGs),
-;;;     `T_TILE = 8`, `8 KiB` TG SRAM, `<= 44` live regs (`< 56`).
+;;;     `T_TILE = 16` (`2` tok/SG load), `16 KiB` TG SRAM, `<= 44` live regs (`< 56`).
 ;;;   - `kont_gqa_mimo_f16_d512`: `Q_PER_TG = 8` (`1` query/SG × `8` SGs),
-;;;     `T_TILE = 8`, `16 KiB` TG SRAM, `<= 42` live regs (`< 56`).
+;;;     `T_TILE = 8` (`1` tok/SG load), `16 KiB` TG SRAM, `<= 42` live regs (`< 56`).
+;;;   - Simdgroup-uniform `any_val` guard skips inner SRAM loop on idle SGs
+;;;     with both `tg-barrier` calls strictly outer (`0` deadlock, `0` divergence).
 ;;;   - `kont_gqa_mimo_f16_reduce`: Barrier-free, `0 B` SRAM `simd_shuffle`
 ;;;     exact Split-K log-sum-exp reduction + optional `gated_q` sigmoid.
 ;;;
@@ -176,12 +179,39 @@
             (if (== lane (u 0))
               ((set! (ref part_ml p_slot) (call float2 ,mv ,lv)))))))))))
 
-(def (%emit-mimo-flash-vec-kernel L name n-f4 q-per-sg)
+(def (%emit-mimo-coop-load-pass idx d4 cs)
+  (let ((lt   (%sym "lt" idx))
+        (sl   (%sym "sl" idx))
+        (bs   (%sym "bs" idx))
+        (kp4  (%sym "kp4_" idx))
+        (vp4  (%sym "vp4_" idx))
+        (sidx (%sym "sidx" idx))
+        (sbas (%sym "sbase" idx)))
+    `((decl uint ,lt (+ (+ t0 (u ,(* idx 8))) sg))
+      (if (< ,lt part_end)
+        ((decl uint ,sl (?: need_mod (% ,lt kv_cap) ,lt))
+         (decl ulong ,bs (+ (* (call ulong ,sl) kv_stride) h_off))
+         (decl (device const half4 *) ,kp4 (cast (device const half4 *) (+ kv_k ,bs)))
+         (decl (device const half4 *) ,vp4 (cast (device const half4 *) (+ kv_v ,bs)))
+         (decl uint ,sidx (+ (u ,(* idx 8)) sg))
+         (decl uint ,sbas (* ,sidx (u ,d4)))
+         ,@(map (lambda (c)
+                  `(set! (ref sK (+ (+ ,sbas (u ,(* c 32))) lane))
+                         (ref ,kp4 (+ (u ,(* c 32)) lane))))
+                cs)
+         ,@(map (lambda (c)
+                  `(set! (ref sV (+ (+ ,sbas (u ,(* c 32))) lane))
+                         (ref ,vp4 (+ (u ,(* c 32)) lane))))
+                cs))))))
+
+(def (%emit-mimo-flash-vec-kernel L name n-f4 q-per-sg t-tile)
   (let* ((D        (* n-f4 128))
          (d4       (* n-f4 32))
-         (sh-n     (* 8 d4))
+         (sh-n     (* t-tile d4))
+         (load-k   (quotient t-tile 8))
          (q-per-tg (* 8 q-per-sg))
          (cs       (%idx-list n-f4))
+         (lks      (%idx-list load-k))
          (qA-sym   (lambda (c) (%sym "qA" c)))
          (aA-sym   (lambda (c) (%sym "aA" c)))
          (qB-sym   (lambda (c) (%sym "qB" c)))
@@ -236,6 +266,7 @@
            (cons `(decl uint qidx_B (+ (+ (* q_grp (u ,q-per-tg)) (u 8)) sg))
                  (%emit-mimo-slot-setup "B" D cs qB-sym aB-sym))
            '())
+       (decl bool any_val ,(if (= q-per-sg 2) '(or val_A val_B) 'val_A))
        ;; Threadgroup-wide shared KV range `[t_min .. shared_end)` partitioned across `P` Split-K slabs (`Thm 5`):
        (decl uint q_lo     (* q_grp (u ,q-per-tg)))
        (decl uint q_hi     (call min (+ q_lo (u ,(- q-per-tg 1)))
@@ -252,46 +283,34 @@
              (?: (!= is_tree (u 0)) (+ pos0 (ptr-field tm n_nodes)) (+ (+ pos0 b_hi) (u 1)))))
        (decl uint span      (?: (> shared_end t_min) (- shared_end t_min) (u 0)))
        (decl uint raw_chunk (?: (> span (u 0)) (/ (+ span (- P (u 1))) P) (u 0)))
-       (decl uint chunk     (* (/ (+ raw_chunk (u 7)) (u 8)) (u 8)))
+       (decl uint chunk     (* (/ (+ raw_chunk (u ,(- t-tile 1))) (u ,t-tile)) (u ,t-tile)))
        (decl uint part_start (call min (+ t_min (* p_idx chunk)) shared_end))
        (decl uint part_end   (call min (+ t_min (* (+ p_idx (u 1)) chunk)) shared_end))
        (decl ulong kv_stride (* (call ulong n_kv) (ul ,D)))
        (decl ulong h_off     (* (call ulong hkv) (ul ,D)))
        (decl bool need_mod   (and (> kv_cap (u 0)) (or cb_mode (> shared_end kv_cap))))
-       ;; Cooperative 8-SG SRAM-Tiled KV Streaming (`8` tokens loaded ONCE, reused across `8..16` queries!)
-       (for (decl uint t0 part_start) (< t0 part_end) (+= t0 (u 8))
-         (decl uint lt (+ t0 sg))
-         (if (< lt part_end)
-           ((decl uint sl (?: need_mod (% lt kv_cap) lt))
-            (decl ulong bs (+ (* (call ulong sl) kv_stride) h_off))
-            (decl (device const half4 *) kp4 (cast (device const half4 *) (+ kv_k bs)))
-            (decl (device const half4 *) vp4 (cast (device const half4 *) (+ kv_v bs)))
-            (decl uint sbase (* sg (u ,d4)))
-            ,@(map (lambda (c)
-                     `(set! (ref sK (+ (+ sbase (u ,(* c 32))) lane))
-                            (ref kp4 (+ (u ,(* c 32)) lane))))
-                   cs)
-            ,@(map (lambda (c)
-                     `(set! (ref sV (+ (+ sbase (u ,(* c 32))) lane))
-                            (ref vp4 (+ (u ,(* c 32)) lane))))
-                   cs)))
+       ;; Cooperative 8-SG SRAM-Tiled KV Streaming (`T_TILE` tokens loaded ONCE, reused across `8..16` queries!)
+       (for (decl uint t0 part_start) (< t0 part_end) (+= t0 (u ,t-tile))
+         ,@(apply append (map (lambda (k) (%emit-mimo-coop-load-pass k d4 cs)) lks))
          (tg-barrier)
-         (decl uint cnt (call min (u 8) (- part_end t0)))
-         (for (decl uint j (u 0)) (< j cnt) (+= j (u 1))
-           (decl uint t (+ t0 j))
-           (decl uint joff (* j (u ,d4)))
-           ,@(map (lambda (c)
-                    `(decl float4 ,(k-sym c)
-                       (call float4 (ref sK (+ (+ joff (u ,(* c 32))) lane)))))
-                  cs)
-           ,@(map (lambda (c)
-                    `(decl float4 ,(v-sym c)
-                       (call float4 (ref sV (+ (+ joff (u ,(* c 32))) lane)))))
-                  cs)
-           ,@(%emit-mimo-slot-update "A" cs qA-sym aA-sym k-sym v-sym)
-           ,@(if (= q-per-sg 2)
-               (%emit-mimo-slot-update "B" cs qB-sym aB-sym k-sym v-sym)
-               '()))
+         (decl uint cnt (call min (u ,t-tile) (- part_end t0)))
+         ;; Simdgroup-uniform idle-SG skip (`Thm MF-4/MF-5`): both barriers stay strictly outer!
+         (if any_val
+           ((for (decl uint j (u 0)) (< j cnt) (+= j (u 1))
+              (decl uint t (+ t0 j))
+              (decl uint joff (* j (u ,d4)))
+              ,@(map (lambda (c)
+                       `(decl float4 ,(k-sym c)
+                          (call float4 (ref sK (+ (+ joff (u ,(* c 32))) lane)))))
+                     cs)
+              ,@(map (lambda (c)
+                       `(decl float4 ,(v-sym c)
+                          (call float4 (ref sV (+ (+ joff (u ,(* c 32))) lane)))))
+                     cs)
+              ,@(%emit-mimo-slot-update "A" cs qA-sym aA-sym k-sym v-sym)
+              ,@(if (= q-per-sg 2)
+                  (%emit-mimo-slot-update "B" cs qB-sym aB-sym k-sym v-sym)
+                  '()))))
          (tg-barrier))
        ;; Continuous-batching private suffix (`[RED-NEG 144]`): handled once by `p_idx == P - 1`
        ,@(%emit-mimo-cb-suffix "A" cs qA-sym aA-sym)
@@ -366,9 +385,9 @@
          (set! (ref oh4 col) ov)))))
 
 (def (emit-gqa-mimo-flash-f16-kernels (L MetalTileLowering.)) => :list
-  (list (%emit-mimo-flash-vec-kernel L 'kont_gqa_mimo_f16_d128 1 2)
-        (%emit-mimo-flash-vec-kernel L 'kont_gqa_mimo_f16_d256 2 2)
-        (%emit-mimo-flash-vec-kernel L 'kont_gqa_mimo_f16_d512 4 1)
+  (list (%emit-mimo-flash-vec-kernel L 'kont_gqa_mimo_f16_d128 1 2 16)
+        (%emit-mimo-flash-vec-kernel L 'kont_gqa_mimo_f16_d256 2 2 16)
+        (%emit-mimo-flash-vec-kernel L 'kont_gqa_mimo_f16_d512 4 1 8)
         (%emit-mimo-flash-reduce-kernel L)))
 
 (def (emit-gqa-mimo-flash-f16-msl) => :string

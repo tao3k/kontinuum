@@ -6,21 +6,25 @@
 ;;; (`runtime/decode/mimo-flash-rewriter.ss`).
 ;;;
 ;;; Grounded in Lean 4: `MimoKvSharedFlashDecodingSafety.lean`
-;;; (`14` theorems + `[RED-NEG 142..147]`, `0 sorry`, `0 axiom`):
+;;; (`14` theorems + `[RED-NEG 142..147]`) & `MimoFlashStackAndDoubleTileSafety.lean`
+;;; (`12` theorems + `[RED-NEG-MF-1..6]`, `0 sorry`, `0 axiom`):
 ;;;   - Auto-discovers Global FP16 attention layers via `super-topm-discover-global-layers`
 ;;;     (SSOT, 100% model-blind across `D ∈ {128, 256, 512}`, any `n_q`, `n_kv`).
 ;;;   - Allocates ONE shared Split-K scratch pair (`part_o` + `part_ml`, `<= 8.04 MiB`
 ;;;     total across ALL layers combined, `< 0.2%` of the 5 GiB Residency ceiling).
-;;;   - Dispatches `kont_gqa_mimo_f16_d{128,256,512}` (`Q_PER_TG = 16` for `D<=256`,
-;;;     `Q_PER_TG = 8` for `D=512`, `T_TILE = 8`) + `kont_gqa_mimo_f16_reduce`
-;;;     in the SAME Command Buffer (`P == 1` writes directly to `out`, skipping reduce).
-;;;   - Updates `pos0` via 4-byte `wave_ctrl` device buffer with zero per-step tape
-;;;     invalidation (only invalidates when crossing a coarse Split-K partition tier).
+;;;   - Dispatches `kont_gqa_mimo_f16_d{128,256,512}` (`Q_PER_TG = 16`, `T_TILE = 16`
+;;;     for `D <= 256`; `Q_PER_TG = 8`, `T_TILE = 8` for `D = 512`) +
+;;;     `kont_gqa_mimo_f16_reduce` in the SAME Command Buffer (`P == 1` writes
+;;;     directly to `out`, skipping reduce), with 100% in-place dyadic batch
+;;;     patching (`+12` & `+184`) and unconditional `wave_ctrl` `pos0` sync.
 ;;;   - Strictly ZERO C/FFI, ZERO raw OS mutexes, ZERO new CLI flags or env vars.
 
-(import (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
+(import (only-in :clan/poo/object .def)
+        :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
                  emit-gqa-super-topm-f16-msl)
         "device-program.ss"
+        "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         "device-cps-annihilation-driver.ss"
         "super-topm-topology.ss")
@@ -31,6 +35,7 @@
   (struct-out mimo-flash-layer-slot)
   (struct-out mimo-flash-bank)
   mimo-flash-q-per-tg
+  mimo-flash-tile-tokens
   mimo-flash-select-splits
   mimo-flash-bank-discover!
   mimo-flash-bank-free!
@@ -39,7 +44,8 @@
   mimo-flash-bank-install-rewriter!
   mimo-flash-bank-restore-rewriter!
   with-mimo-flash-rewriter
-  mimo-flash-bank-stats)
+  mimo-flash-bank-stats
+  MimoFlashAttentionBank.)
 
 (def +mimo-flash-max-batch+  16)
 (def +mimo-flash-max-splits+ 16)
@@ -51,6 +57,9 @@
   (fxquotient (fx+ a (fx- b 1)) b))
 
 (def (mimo-flash-q-per-tg (head-dim : :fixnum)) => :fixnum
+  (if (fx<= head-dim 256) 16 8))
+
+(def (mimo-flash-tile-tokens (head-dim : :fixnum)) => :fixnum
   (if (fx<= head-dim 256) 16 8))
 
 ;; Select Split-K partition count `P ∈ {1, 2, 4, 8, 16}` to saturate Apple
@@ -74,7 +83,10 @@
                          (else 8))))
          (fxmin cap-p (fxmax 1 (fxmin want (fxquotient seq-len 128))))))
       (else
-       (let* ((target-tgs (if (and (fx<= q-per-tg 8) (fx>= seq-len 2048)) 128 64))
+       (let* ((target-tgs (if (or (fx>= seq-len 8192)
+                                  (and (fx<= q-per-tg 8) (fx>= seq-len 2048)))
+                            128
+                            64))
               (want (cond ((fx>= base-tgs target-tgs) 2)
                           ((fx>= (fx* base-tgs 4) target-tgs) 4)
                           ((fx>= (fx* base-tgs 8) target-tgs) 8)
@@ -251,10 +263,13 @@
          (prev-ph-fn (and prev-ph (cdr prev-ph))))
     (using (b bank :- mimo-flash-bank)
       (graph-tape-set-pre-submit-hook!
-        tenc 'mimo-flash-bank
+        tenc (list 'mimo-flash-bank (and prev-ph (car prev-ph)))
         (lambda (enc os oe B pos0 run-lm? akb)
           (when prev-ph-fn (prev-ph-fn enc os oe B pos0 run-lm? akb))
-          (when (and (not b.freed?) run-lm? (fx>= B 1) (fx<= B b.max-batch))
+          ;; Theorem MF-7 & [RED-NEG-MF-3]: sync `wave_ctrl` unconditionally for
+          ;; all `1 <= B <= max-batch` (including `run-lm? = #f` prefill tail chunks!).
+          (when (and (not b.freed?) (not (gpu-program-oopp-compacted? b.prog))
+                     (fx>= B 1) (fx<= B b.max-batch))
             (mimo-flash-bank-prepare-wave! bank B pos0 tenc: enc))))
       (graph-tape-set-op-rewriter!
         tenc
@@ -262,7 +277,8 @@
         (lambda (i op B emit-tg! rem)
           (let ((kind (u32vector-ref op 0)))
             (cond
-              ((and (not b.freed?) (fx= kind +mg-op-gqa-attn+)
+              ((and (not b.freed?) (not (gpu-program-oopp-compacted? b.prog))
+                    (fx= kind +mg-op-gqa-attn+)
                     (fx>= B 1) (fx<= B b.max-batch))
                (let ((slot (hash-get b.layers-by-op i)))
                  (if (not (mimo-flash-layer-slot? slot))
@@ -272,33 +288,41 @@
                             (P     (fxmax 1 (fxmin b.max-splits b.active-splits)))
                             (gsize (fxquotient s.h-q s.h-kv))
                             (qptg  (mimo-flash-q-per-tg s.head-dim))
-                            (ngrp  (%ceil-div (fx* gsize B) qptg)))
+                            (ngrp  (%ceil-div (fx* gsize B) qptg))
+                            (col   (graph-tape-encoder-patch-col tenc)))
                        (if (fx< pso 0)
                          (if prev-fn (prev-fn i op B emit-tg! rem) 0)
                          (begin
                            ;; Dispatch 1 (SAME CB): MIMO Cooperative SRAM KV-Shared Split-K Flash Attention
-                           (emit-tg!
-                             pso s.h-kv ngrp P 256 1 1
-                             `((0 ,(%h-dev s.q-bid))
-                               (1 ,(%h-dev s.k-bid))
-                               (2 ,(%h-dev s.v-bid))
-                               (3 ,(%h-dev b.part-o-bid))
-                               (4 ,(%h-dev b.part-ml-bid))
-                               (5 ,(%h-dev (%active-plan-buf b.prog)))
-                               (6 ,(%h-dev s.o-bid))
-                               (7 ,(%h-dev b.wave-ctrl-bid)))
-                             `((8 ,s.h-q ,s.h-kv ,B ,P)
-                               (9 ,s.gated-q ,s.kv-cap 0 ,s.scale-u32)))
+                           (let ((b1 (emit-tg!
+                                       pso s.h-kv ngrp P 256 1 1
+                                       `((0 ,(%h-dev s.q-bid))
+                                         (1 ,(%h-dev s.k-bid))
+                                         (2 ,(%h-dev s.v-bid))
+                                         (3 ,(%h-dev b.part-o-bid))
+                                         (4 ,(%h-dev b.part-ml-bid))
+                                         (5 ,(%h-dev (%active-plan-buf b.prog)))
+                                         (6 ,(%h-dev s.o-bid))
+                                         (7 ,(%h-dev b.wave-ctrl-bid)))
+                                       `((8 ,s.h-q ,s.h-kv ,B ,P)
+                                         (9 ,s.gated-q ,s.kv-cap 0 ,s.scale-u32)))))
+                             ;; Theorem MF-6: in-place dyadic batch patching (`gy` + `p0.z = B`)
+                             (when col
+                               (tape-patch-record-batch-ceil-div! col (fx+ b1 12) gsize qptg)
+                               (tape-patch-record-batch-mul! col (fx+ b1 184) 1)))
                            ;; Dispatch 2 (SAME CB, ONLY when `P > 1`): Barrier-free 0-SRAM Split-K LSE Reduce
                            (when (fx> P 1)
-                             (emit-tg!
-                               b.p-reduce s.h-q B 1 32 1 1
-                               `((0 ,(%h-dev b.part-o-bid))
-                                 (1 ,(%h-dev b.part-ml-bid))
-                                 (2 ,(%h-dev s.q-bid))
-                                 (3 ,(%h-dev s.o-bid)))
-                               `((4 ,s.h-q ,s.head-dim ,B ,P)
-                                 (5 ,s.gated-q 0 0 0))))
+                             (let ((b2 (emit-tg!
+                                         b.p-reduce s.h-q B 1 32 1 1
+                                         `((0 ,(%h-dev b.part-o-bid))
+                                           (1 ,(%h-dev b.part-ml-bid))
+                                           (2 ,(%h-dev s.q-bid))
+                                           (3 ,(%h-dev s.o-bid)))
+                                         `((4 ,s.h-q ,s.head-dim ,B ,P)
+                                           (5 ,s.gated-q 0 0 0)))))
+                               (when col
+                                 (tape-patch-record-batch-mul! col (fx+ b2 12) 1)
+                                 (tape-patch-record-batch-mul! col (fx+ b2 184) 1))))
                            (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
                            1)))))))
               (prev-fn (prev-fn i op B emit-tg! rem))
@@ -340,3 +364,13 @@
         (max-splits      . ,b.max-splits)
         (scratch-bytes   . ,b.scratch-bytes)
         (rewritten-waves . ,waves)))))
+
+(.def (MimoFlashAttentionBank. self [AlgorithmEngineBase.])
+  feature-name:        'decode-mimo-kv-shared-splitk-flash-attention
+  implementation-name: 'double-tile-cooperative-sram-mimo-splitk-single-cb
+  zero-ulp-exact?:     #t
+  discover!:           mimo-flash-bank-discover!
+  free!:               mimo-flash-bank-free!
+  prepare-wave!:       mimo-flash-bank-prepare-wave!
+  with-rewriter:       with-mimo-flash-rewriter
+  stats:               mimo-flash-bank-stats)

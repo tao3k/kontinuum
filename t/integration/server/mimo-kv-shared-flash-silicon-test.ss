@@ -29,6 +29,10 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/holographic-router-tap
+        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-mimo-flash
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/mimo-flash-rewriter)
 
@@ -162,7 +166,8 @@
       (check (mimo-flash-q-per-tg 512) => 8)
       (check (mimo-flash-select-splits 128 4 4 1 16 16) => 1)
       (check (mimo-flash-select-splits 16384 4 4 1 16 16) => 16)
-      (check (mimo-flash-select-splits 16384 4 4 8 16 16) => 8)
+      (check (mimo-flash-select-splits 4096 4 4 8 16 16) => 8)
+      (check (mimo-flash-select-splits 16384 4 4 8 16 16) => 16)
       (check (mimo-flash-select-splits 8192 2 8 1 8 16) => 16)
       (check (mimo-flash-select-splits 8192 2 8 8 8 16) => 8))
 
@@ -268,6 +273,95 @@
                           (mimo-flash-bank-set-fixed-splits! bank 4 tenc: tenc)
                           (let ((got-cb (%run-and-read! prog act bo 4 512 ol4)))
                             (check (%has-nan? got-cb) => #f)
-                            (check (fl< (%max-abs-diff ref-cb got-cb) 2e-4) => #t))))))
+                            (check (fl< (%max-abs-diff ref-cb got-cb) 2e-4) => #t)))))
+                    ;; 4) Double-wide T_TILE=16 odd tail (`pos0 = 257`) across `B = 8, 5, 7`
+                    ;;    + advancing `pos0` (`257 -> 265 -> 273`) zero-re-encode tape hits!
+                    (%write-plan! prog 0 1 0 0 '(0 1 2 3 4 5 6 7) '(1 3 7 15 31 63 127 255))
+                    (let ((refs-b (map (lambda (b)
+                                         (cons b (%run-and-read! prog act bo b 257 (fx* b h-q D))))
+                                       '(8 5 7)))
+                          (refs-p (map (lambda (p)
+                                         (cons p (%run-and-read! prog act bo 8 p (fx* 8 h-q D))))
+                                       '(257 265 273))))
+                      (with-mimo-flash-rewriter tenc bank
+                        (lambda ()
+                          (mimo-flash-bank-set-fixed-splits! bank 4 tenc: tenc)
+                          (for-each
+                            (lambda (pair)
+                              (let* ((b   (car pair))
+                                     (ref (cdr pair))
+                                     (got (%run-and-read! prog act bo b 257 (fx* b h-q D))))
+                                (check (%has-nan? got) => #f)
+                                (check (fl< (%max-abs-diff ref got) 2e-4) => #t)))
+                            refs-b)
+                          (let ((hits-before (graph-tape-encoder-cache-hits tenc)))
+                            (for-each
+                              (lambda (pair)
+                                (let* ((p   (car pair))
+                                       (ref (cdr pair))
+                                       (got (%run-and-read! prog act bo 8 p (fx* 8 h-q D))))
+                                  (check (%has-nan? got) => #f)
+                                  (check (fl< (%max-abs-diff ref got) 2e-4) => #t)))
+                              refs-p)
+                            ;; Advancing `pos0` reuses cached `B = 8` tape via 4-byte `wave_ctrl`!
+                            (check (fx>= (graph-tape-encoder-cache-hits tenc) (fx+ hits-before 3)) => #t))))))
                   (lambda () (mimo-flash-bank-free! bank))))))
-          (lambda () (gpu-prog-close! prog)))))))
+          (lambda () (gpu-prog-close! prog)))))
+
+    (test-case "C4RewriterStack 7-layer canonical order, permutation invariance, PVM suspend, and POO contracts"
+      (let* ((tenc (new-graph-tape-encoder
+                     4 (lambda (_i _v) (void)) (lambda (_s _f _c0 _c1 _c2 _c3 _c4) 0)
+                     (lambda (_t _n _sr) 0)
+                     (lambda (ws)
+                       (u32vector-set! ws 0 0) (u32vector-set! ws 1 0)
+                       (u32vector-set! ws 2 0) (u32vector-set! ws 3 0))))
+             (ext-op   (lambda (_i _op _B _emit _rem) 0))
+             (ext-pre  (lambda (_e _os _oe _B _p0 _lm _akb) (void)))
+             (ext-post (lambda (_j _op _B _emit _ndy) (void)))
+             (st1      (create-c4-rewriter-stack))
+             (st2      (create-c4-rewriter-stack))
+             (mbank    (make-mimo-flash-bank
+                         #f (make-vector 0 #f) (make-hash-table) 1 2 3 4 -1 -1 -1
+                         (make-u32vector 8 0) 16 16 0 1 0 0 #f))
+             (htap     (make-holographic-router-tap
+                         #f #t 30 128 8 8 12345 9 42 960
+                         (make-u32vector 240 0) (make-vector 0 #f) (make-hash-table) 0 0 #f)))
+        (check (mimo-flash-tile-tokens 128) => 16)
+        (check (mimo-flash-tile-tokens 256) => 16)
+        (check (mimo-flash-tile-tokens 512) => 8)
+        (check (.@ MimoFlashAttentionBank. zero-ulp-exact?) => #t)
+        (check (.@ EpistemicChatMimoFlash. zero-ulp-exact?) => #t)
+        (graph-tape-set-op-rewriter! tenc 'caller-ext-op ext-op)
+        (graph-tape-set-pre-submit-hook! tenc 'caller-ext-pre ext-pre)
+        (graph-tape-set-post-op-hook! tenc 'caller-ext-post ext-post)
+        ;; Order A: mimo-flash then holographic-tap
+        (c4-rewriter-stack-set-mimo-flash! st1 tenc mbank)
+        (c4-rewriter-stack-set-holographic-tap! st1 tenc htap)
+        (let ((layers-a  (c4-rewriter-stack-active-layers st1))
+              (op-tag-a  (car (graph-tape-encoder-op-rewriter tenc)))
+              (pre-tag-a (car (graph-tape-encoder-pre-submit-hook tenc)))
+              (po-tag-a  (car (graph-tape-encoder-post-op-hook tenc))))
+          (check layers-a => '(holographic-router-tap mimo-flash caller-external))
+          (check (car op-tag-a) => 'mimo-flash-bank)
+          (check (car pre-tag-a) => 'mimo-flash-bank)
+          (check (car po-tag-a) => 'holographic-router-tap)
+          ;; PVM suspend preserves BOTH mimo-flash and holographic-router-tap!
+          (c4-rewriter-stack-with-pvm-suspended
+            st1 tenc
+            (lambda ()
+              (check (c4-rewriter-stack-active-layers st1) => layers-a)))
+          ;; Detaching mimo-flash preserves holographic-router-tap (`[RED-NEG-MF-5]`)
+          (c4-rewriter-stack-set-mimo-flash! st1 tenc #f)
+          (check (c4-rewriter-stack-active-layers st1) => '(holographic-router-tap caller-external))
+          (check (car (graph-tape-encoder-op-rewriter tenc)) => 'caller-ext-op)
+          ;; Detaching holographic-tap restores all external hooks
+          (c4-rewriter-stack-set-holographic-tap! st1 tenc #f)
+          (check (c4-rewriter-stack-active-layers st1) => '())
+          (check (car (graph-tape-encoder-post-op-hook tenc)) => 'caller-ext-post)
+          ;; Order B (reversed attach order) produces IDENTICAL canonical stack!
+          (c4-rewriter-stack-set-holographic-tap! st2 tenc htap)
+          (c4-rewriter-stack-set-mimo-flash! st2 tenc mbank)
+          (check (c4-rewriter-stack-active-layers st2) => layers-a)
+          (check (car (graph-tape-encoder-op-rewriter tenc)) => op-tag-a)
+          (check (car (graph-tape-encoder-pre-submit-hook tenc)) => pre-tag-a)
+          (check (car (graph-tape-encoder-post-op-hook tenc)) => po-tag-a))))))
