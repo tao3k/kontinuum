@@ -9,8 +9,8 @@
 ;;; Replaces 30 pure-logic/crypto C FFI bindings in `csrc/ffi-shm.ss` with exact
 ;;; bit-identical (`0-ULP`) pure Gerbil-Scheme implementations. ZERO C FFI imports!
 
-(import :std/crypto/hmac
-        :std/vector/u8vector)
+(import :std/vector/u8vector
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256))
 
 (export shm-four-domain-reclaimable-pure
         oh-hkdf-sha256-pure!
@@ -66,7 +66,7 @@
           (fx< (u8vector-length okm) okm-len))
     0
     (let* ((eff-salt (if (fx= (u8vector-length salt) 0) (make-u8vector 32 0) salt))
-           (prk      (hmac-sha256 eff-salt ikm))
+           (prk      (host-crypto-hmac-sha256 eff-salt ikm))
            (n-blocks (fxquotient (fx+ okm-len 31) 32))
            (ilen     (u8vector-length info)))
       (let lp ((i 1 :- :fixnum) (t-prev #f) (pos 0 :- :fixnum))
@@ -78,7 +78,7 @@
             (when t-prev (subu8vector-move! t-prev 0 32 tmp 0))
             (when (fx> ilen 0) (subu8vector-move! info 0 ilen tmp plen))
             (u8vector-set! tmp (fx+ plen ilen) (fxand i #xFF))
-            (let* ((t-cur (hmac-sha256 prk tmp))
+            (let* ((t-cur (host-crypto-hmac-sha256 prk tmp))
                    (rem   (fx- okm-len pos))
                    (take  (if (fx> rem 32) 32 rem)))
               (subu8vector-move! t-cur 0 take okm pos)

@@ -10,7 +10,10 @@
 ;;; `runtime/`, `compiler/`, and `server/`. ZERO C FFI dependencies.
 
 (import (only-in :clan/poo/object .def)
-        (only-in :std/crypto/digest sha256 blake2s256 blake2b512)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 host-crypto-sha256
+                 host-crypto-blake2s256
+                 host-crypto-blake2b512)
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.))
 
@@ -48,6 +51,10 @@
         crc32c-u8vector
         crc32c-4lane-digest64
         HashOps.)
+
+(def (sha256 data) (host-crypto-sha256 data))
+(def (blake2s256 data) (host-crypto-blake2s256 data))
+(def (blake2b512 data) (host-crypto-blake2b512 data))
 
 (def +u64-mask+     #xFFFFFFFFFFFFFFFF)
 (def +u32-mask+     #xFFFFFFFF)

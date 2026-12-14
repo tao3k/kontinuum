@@ -11,15 +11,15 @@
 ;;; ZERO hand-written C, ZERO bit-packed `uint64_t` shims, `:std/crypto/digest`
 ;;; SHA-256 topology seals, ZERO hardcoded model names, ZERO hidden env-var policy.
 
-(import (only-in :std/crypto/digest sha256)
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-routes-for-buckets
                  proto-protocol-bridge-classify-path
-                 proto-protocol-bridge-primary-route?))
+                 proto-protocol-bridge-primary-route?)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   ;; Capabilities & declarative converged control-plane route manifest
@@ -311,7 +311,7 @@
     (%etg-put-be32! hdr 12 (%clamp-u32 min-load-bps))
     (%etg-put-be32! hdr 16 (%clamp-u32 eligible-sessions))
     (%etg-put-be32! hdr 20 (u8vector-length cid-u8))
-    (hex-encode (sha256 (u8vector-append +etg-seal-domain+ hdr cid-u8)))))
+    (hex-encode (host-crypto-sha256 (u8vector-append +etg-seal-domain+ hdr cid-u8)))))
 
 (def (topology-governor-verify-seal tenant-domain topology-epoch max-load-bps
                                     min-load-bps eligible-sessions cluster-id claimed-hex)

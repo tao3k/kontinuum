@@ -14,14 +14,14 @@
 ;;; imports, ZERO raw mutex locks, ZERO `Any`.
 
 (import :std/interface
-        (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   ;; 128B `still` telemetry
@@ -244,7 +244,7 @@
   (string-append
     "marlin-six-guard-sha256:"
     (hex-encode
-      (sha256
+      (host-crypto-sha256
         (string->utf8
           (call-with-output-string
             (lambda (p)

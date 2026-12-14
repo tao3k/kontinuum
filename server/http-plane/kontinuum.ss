@@ -25,7 +25,7 @@
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-env-get host-process-exit!)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout!))
 
 (export parse-kontinuum-cli-command
         apply-serve-cli-flags!
@@ -40,17 +40,17 @@
                     (and (string? model-env) (fx> (string-length model-env) 0)))))
       (case mode
         ((help)
-         (display (kontinuum-usage-string))
-         (force-output))
+         (host-console-display (kontinuum-usage-string))
+         (host-console-flush-stdout!))
         ((version)
-         (displayln "kontinuum (unified Actor-Fanout binary)")
-         (force-output))
+         (host-console-displayln "kontinuum (unified Actor-Fanout binary)")
+         (host-console-flush-stdout!))
         ((serve)
          (let-values (((ok? err) (apply-serve-cli-flags! rest)))
            (cond
             ((eq? ok? 'help)
-             (display (kontinuum-usage-string))
-             (force-output))
+             (host-console-display (kontinuum-usage-string))
+             (host-console-flush-stdout!))
             ((not ok?)
              (display (string-append err " — run `kontinuum --help`\n") (host-console-error-port))
              (host-process-exit! 2))

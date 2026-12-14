@@ -9,10 +9,10 @@
 ;;; Replaces 13 pure-logic C FFI bindings across `csrc/ffi-superwave.ss` (9),
 ;;; `csrc/ffi-platform.ss` (3), and `csrc/ffi-emmu.ss` (1). ZERO C FFI imports!
 
-(import :std/crypto/digest
-        :std/vector/u8vector
+(import :std/vector/u8vector
         (only-in :tao3k/kontinuum/std/ops/hash-ops
-                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ fnv64-mix-u8))
+                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ fnv64-mix-u8)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export superwave-unify-caps-pure
         tdp-live-ram-admit-pure
@@ -411,15 +411,15 @@
           (fx< (u8vector-length out-dr) 32))
     0
     (let* ((sig-slice  (if (fx= slen (u8vector-length sig-u8)) sig-u8 (subu8vector sig-u8 0 slen)))
-           (sig-hash   (sha256 sig-slice))
+           (sig-hash   (host-crypto-sha256 sig-slice))
            (spine-buf  (make-u8vector 54 0))
            (dom-spine  (string->bytes "kont-emmu-spine-v1")))
       (subu8vector-move! dom-spine 0 18 spine-buf 0)
       (u8vector-u32-set! spine-buf 18 domain-tag big)
       (subu8vector-move! sig-hash 0 32 spine-buf 22)
-      (let* ((h-spine    (sha256 spine-buf))
+      (let* ((h-spine    (host-crypto-sha256 spine-buf))
              (body-slice (if (fx= blen (u8vector-length body-u8)) body-u8 (subu8vector body-u8 0 blen)))
-             (body-hash  (sha256 body-slice))
+             (body-hash  (host-crypto-sha256 body-slice))
              (child-acc  (make-u8vector 32 0))
              (step       (make-u8vector 64 0)))
         (subu8vector-move! h-spine 0 32 out-sp 0)
@@ -431,13 +431,13 @@
               (subu8vector-move! h-spine   0 32 dirty-buf 18)
               (subu8vector-move! body-hash 0 32 dirty-buf 50)
               (subu8vector-move! acc       0 32 dirty-buf 82)
-              (let ((h-dirty (sha256 dirty-buf)))
+              (let ((h-dirty (host-crypto-sha256 dirty-buf)))
                 (subu8vector-move! h-dirty 0 32 out-dr 0)
                 1))
             (begin
               (subu8vector-move! acc 0 32 step 0)
               (subu8vector-move! ch-u8 (fx* i 32) (fx* (fx+ i 1) 32) step 32)
-              (lp (fx+ i 1) (sha256 step)))))))))
+              (lp (fx+ i 1) (host-crypto-sha256 step)))))))))
 
 (def (emmu-classify-gdn-head-pure rho-milli delta-milli chunk-len parent-immutable) => :fixnum
   (cond

@@ -11,12 +11,12 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :std/crypto/digest sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le ascii-string->u8)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export +dsc-cap-all+
         +dsc-format-tag+
@@ -211,7 +211,7 @@
     (%put-le32! buf 16 (%u32-safe expert-ffn))
     (%put-le32! buf 20 (%u32-safe vocab-size))
     (%put-le32! buf 24 (%u32-safe top-k))
-    (let ((v (%load-le64 (sha256 (u8vector-append +dsc-geom-tag+ buf)))))
+    (let ((v (%load-le64 (host-crypto-sha256 (u8vector-append +dsc-geom-tag+ buf)))))
       (if (= v 0) 1 v))))
 
 (def (compute-dsc-session-key-hash sid)
@@ -219,7 +219,7 @@
     (let* ((sb  (%str->ascii-u8 sid))
            (lb  (make-u8vector 4 0)))
       (%put-le32! lb 0 (u8vector-length sb))
-      (let ((v (%load-le64 (sha256 (u8vector-append +dsc-sess-tag+ lb sb)))))
+      (let ((v (%load-le64 (host-crypto-sha256 (u8vector-append +dsc-sess-tag+ lb sb)))))
         (if (= v 0) 1 v)))
     0))
 
@@ -259,7 +259,7 @@
     (%put-le64! canon 64 (dsc-u64-safe (DurableCheckpointRecord-created-ms rec)))
     (%put-le64! canon 72 (dsc-u64-safe (DurableCheckpointRecord-ttl-ms rec)))
     (%put-le64! canon 80 (dsc-u64-safe (DurableCheckpointRecord-geometry-digest rec)))
-    (sha256 (u8vector-append +dsc-domain-tag+ canon))))
+    (host-crypto-sha256 (u8vector-append +dsc-domain-tag+ canon))))
 
 (def (dsc-record->params-u64 (rec : DurableCheckpointRecord))
   (u64vector

@@ -10,8 +10,7 @@
 ;;; excised legacy IDWR C FFI (`0` IDWR C FFI!). Also re-exports all
 ;;; pure-Scheme IDWR governance contracts from `idwr-scheme-contracts-{core,mesh}.ss`.
 
-(import :std/crypto/digest
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-footprint-kb host-os-port-page-size
                  host-os-port-memory-headroom-mb)

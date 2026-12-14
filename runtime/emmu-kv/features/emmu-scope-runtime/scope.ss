@@ -7,10 +7,10 @@
 
 (import :std/interface
         "types.ss"
-        :std/crypto/digest
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export (import: "types.ss")
         make-emmu-scope-runtime-iface
@@ -52,7 +52,7 @@
     (subu8vector-move! prev 0 pn buf 0)
     (subu8vector-move! sig 0 sn buf pn)
     (u8vector-set! buf (fx+ pn sn) (bitwise-and role #xff))
-    (sha256 buf)))
+    (host-crypto-sha256 buf)))
 
 (def (%emmu-score-options (q-tokens : :s32vector) (opt-flat : :s32vector)
                           (opt-lens : :u32vector) (k : :fixnum) (temp : :real))
@@ -109,7 +109,7 @@
                            weaver-domain: (dom : :fixnum := 1)
                            max-blocks:    (max-blk : :fixnum := 128)
                            deterministic: (det? : :boolean := #f))
-  (make-idwr-emmu-scope rt slot dom max-blk det? 0 (sha256 (u8vector (bitwise-and dom #xff)))
+  (make-idwr-emmu-scope rt slot dom max-blk det? 0 (host-crypto-sha256 (u8vector (bitwise-and dom #xff)))
                         (make-u8vector 16 0) '() #f))
 
 (def (idwr-emmu-scope-fork parent-scope (child-emmu-slot : :fixnum))

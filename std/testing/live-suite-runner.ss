@@ -26,7 +26,8 @@
         "semantic-judge.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-http-client-response-content host-http-client-response-status host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-transport-http-get host-transport-http-post host-transport-tcp-connect)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
-        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4))
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display))
 
 (export
   (import: "live-suite-fixture.ss")
@@ -700,7 +701,7 @@
                                             report-json-path: (report-json-path #f))
   (let* ((manifest (load-live-fixture-suite fixture-dir))
          (rep      (run-live-fixture-suite! target manifest)))
-    (display (format-live-suite-report rep))
+    (host-console-display (format-live-suite-report rep))
     (when (string? report-json-path)
       (write-live-suite-report-json! report-json-path rep))
     (for-each

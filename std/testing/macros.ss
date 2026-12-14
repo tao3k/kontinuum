@@ -19,7 +19,8 @@
 (import :std/test
         (only-in :clan/poo/object .def .@)
         "objects.ss"
-        "org-syntax.ss")
+        "org-syntax.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
 
 (export
   (import: "objects.ss")
@@ -250,7 +251,7 @@
      (with-syntax ((entry (parse-property-stx #'(property name (_ignored-spec) clause ...))))
        #'(let ((rep (run-property-entry AlgorithmVerificationSpec. entry)))
            (unless (PropertyReport-passed? rep)
-             (displayln "[STD-PBT] FAIL | " (PropertyReport-name rep)
+             (host-console-displayln "[STD-PBT] FAIL | " (PropertyReport-name rep)
                         " | " (PropertyReport-message rep)
                         " | counterexample=" (PropertyReport-counterexample rep)))
            (check (PropertyReport-passed? rep) => #t))))))
@@ -260,7 +261,7 @@
     ((_ name clause ...)
      (with-syntax ((entry (parse-complexity-stx #'(complexity-law name (_ignored-spec) clause ...))))
        #'(let ((rep (run-complexity-entry AlgorithmVerificationSpec. entry)))
-           (displayln "[STD-COMPLEXITY] "
+           (host-console-displayln "[STD-COMPLEXITY] "
                       (if (ComplexityReport-passed? rep) "OK" "FAIL")
                       " | " (ComplexityReport-name rep)
                       " | class=" (ComplexityReport-complexity-class rep)
@@ -275,7 +276,7 @@
     ((_ name clause ...)
      (with-syntax ((entry (parse-benchmark-stx #'(benchmark name (_ignored-spec) clause ...))))
        #'(let ((rep (run-benchmark-entry AlgorithmVerificationSpec. entry)))
-           (displayln "[STD-BENCH] "
+           (host-console-displayln "[STD-BENCH] "
                       (if (BenchmarkReport-passed? rep) "OK" "FAIL")
                       " | " (BenchmarkReport-name rep)
                       " | us/op=" (format-fixed-dec (BenchmarkReport-us-per-op rep))

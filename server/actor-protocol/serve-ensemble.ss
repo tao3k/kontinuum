@@ -23,10 +23,12 @@
         :std/string/utf8
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
-        :std/ensemble/keystore/interface
-        :std/ensemble/keystore/persistent
-        :std/ensemble/ucan/interface
-        :std/ensemble/ucan/context
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 host-ensemble-open-persistent-keystore
+                 host-ensemble-keystore-list-keys
+                 host-ensemble-keystore-close!
+                 host-ensemble-open-capability-context
+                 host-ensemble-capability-context-close!)
         (only-in :clan/poo/object .o .@ .call .mix .has? object?)
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
@@ -54,8 +56,8 @@
   ((did            : :string)
    (listen-addr    : :string)
    (actor-name     : :string)
-   (keystore       : :object)
-   (cap-ctx        : :object)
+   (keystore       : :t)
+   (cap-ctx        : :t)
    (ehost          : ensemble-actor-host)
    (engine-peer    : Peer)
    (strategy-inbox : :t)
@@ -89,13 +91,13 @@
                      (string? ucan-db) (fx> (string-length ucan-db) 0))
           (error "KONTINUUM_ENSEMBLE_LISTEN requires KONTINUUM_ENSEMBLE_KEYSTORE_DIR and KONTINUUM_ENSEMBLE_UCAN_DB"))
         (let* ((pass-u8 (string->utf8 pass-str))
-               (ks (open-persistent-keystore ks-dir pass-u8))
-               (keys (Keystore-list-keys ks))
+               (ks (host-ensemble-open-persistent-keystore ks-dir pass-u8))
+               (keys (host-ensemble-keystore-list-keys ks))
                (_ (unless (pair? keys)
-                    (Closer-close ks)
+                    (host-ensemble-keystore-close! ks)
                     (error "Ensemble keystore has no Ed25519 identity key" ks-dir)))
                (did (car keys))
-               (cap (open-capability-context ucan-db ks))
+               (cap (host-ensemble-open-capability-context ucan-db ks))
                (ehost (open-ensemble-actor-host did cap))
                (ahost (ensemble-host-actor-host ehost))
                (bound-addr (ensemble-host-listen! ehost (parse-ensemble-listen-addr listen-str)))
@@ -150,8 +152,8 @@
           (lambda ()
             (thread-join! (LocalActor-thread h.engine-peer) 2.0))))
       (with-catch void (lambda () (ensemble-host-close! h.ehost)))
-      (with-catch void (lambda () (CapabilityContext-close h.cap-ctx)))
-      (with-catch void (lambda () (Closer-close h.keystore)))))
+      (with-catch void (lambda () (host-ensemble-capability-context-close! h.cap-ctx)))
+      (with-catch void (lambda () (host-ensemble-keystore-close! h.keystore)))))
   (void))
 
 (def (%trim-ws (s : :string)) => :string (str-trim s))

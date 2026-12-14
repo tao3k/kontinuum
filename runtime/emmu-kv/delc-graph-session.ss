@@ -9,7 +9,6 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
-        (only-in :std/crypto/hmac hmac-sha256)
         (only-in :clan/poo/object .@ .def .mix object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
@@ -89,7 +88,8 @@
                  delc-compute-pillar2-turn-metrics delc-format-ledger-frontier-block
                  jtms-propagate-invalidation! idwr-govern-wavefront! DelcJtmsSuperpositionEngine.)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
-                 delc-compute-pillar6-turn-metrics))
+                 delc-compute-pillar6-turn-metrics)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256))
 
 (export
   (struct-out delc-graph-node)
@@ -227,9 +227,9 @@
 (def +delc-hmac-kdf-salt+ (string->bytes "kontinuum:delc:h-spine:kdf:v1"))
 
 (def (delc-compute-h-spine-u8 (domain-tag : :fixnum) (id : :string) (contract-text : :string)) => :u8vector
-  (let ((k-dom (hmac-sha256 +delc-hmac-kdf-salt+ (string->bytes (string-append "domain:" (number->string domain-tag)))))
+  (let ((k-dom (host-crypto-hmac-sha256 +delc-hmac-kdf-salt+ (string->bytes (string-append "domain:" (number->string domain-tag)))))
         (msg   (string->bytes (string-append "spine|id:" id "|ctx:" contract-text))))
-    (hmac-sha256 k-dom msg)))
+    (host-crypto-hmac-sha256 k-dom msg)))
 
 (def (%compute-ghost-sig-128 (text : :string))
   (let* ((s    (string-downcase text))

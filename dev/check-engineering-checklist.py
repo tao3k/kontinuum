@@ -158,12 +158,19 @@ def main() -> int:
     rx_raw_os_entropy = re.compile(r":std/crypto/random\b")
     rx_raw_file_info_accessor = re.compile(r"\(file-info-(?:type|size|last-modification-time)(?=[\s\)])")
     rx_raw_misc_ports = re.compile(r":std/misc/ports\b")
-    rx_raw_console_port = re.compile(r"\((?:current-error-port|current-output-port|console-port)(?=[\s\)])")
+    rx_raw_console_port = re.compile(r"\((?:current-error-port|current-output-port|current-input-port|console-port)(?=[\s\)])")
+    rx_raw_bare_stdio = re.compile(r"\((?:displayln(?=[\s\)])|force-output\s*\)|read-line\s*\))")
     rx_raw_std_net_any = re.compile(r":std/net/[a-zA-Z0-9_/-]+")
+    rx_raw_std_crypto_any = re.compile(r":std/crypto/[a-zA-Z0-9_/-]+")
+    rx_raw_std_ensemble_any = re.compile(r":std/ensemble/[a-zA-Z0-9_/-]+")
+    rx_raw_std_io_phys_open = re.compile(
+        r"\((?:call-with-file-reader|call-with-file-writer|open-file-reader|open-file-writer|"
+        r"open-file-input-port|open-file-output-port|unix-connect|unix-listen|udp-socket|udp-bind)(?=[\s\)])"
+    )
     rx_raw_path_expand_norm = re.compile(r"\((?:path-expand|path-normalize)(?=[\s\)])")
     rx_raw_hardcoded_os_bin_path = re.compile(r'"(?:/usr/bin/|/bin/|/proc/|/sys/|/System/Library/)[^"]*"')
     rx_raw_vm_intrinsic = re.compile(
-        r"##(?:gc|process-statistics|foreign\?|os-|device-|process-|open-|path-|file-|tty-|console-)[\w-]*"
+        r"##(?:gc|process-statistics|wait-for-io!|foreign\?|os-|device-|process-|open-|path-|file-|tty-|console-)[\w-]*"
     )
     allowed_io_clock_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
@@ -177,6 +184,13 @@ def main() -> int:
     allowed_std_net_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
         "std/contracts/host-http-port-capability.ss",
+    }
+    allowed_std_crypto_port_files = {
+        "std/contracts/host-http-port-capability.ss",
+        "std/contracts/host-crypto-ensemble-port-capability.ss",
+    }
+    allowed_std_ensemble_port_files = {
+        "std/contracts/host-crypto-ensemble-port-capability.ss",
     }
     allowed_os_bin_path_files = {
         "std/contracts/host-os-port-capability.ss",
@@ -306,7 +320,11 @@ def main() -> int:
     raw_file_info_accessors_outside_port = []
     raw_misc_ports_outside_port = []
     raw_console_port_outside_port = []
+    raw_bare_stdio_outside_port = []
     raw_std_net_any_outside_port = []
+    raw_std_crypto_any_outside_port = []
+    raw_std_ensemble_any_outside_port = []
+    raw_std_io_phys_open_outside_port = []
     raw_path_expand_norm_outside_port = []
     raw_hardcoded_os_bin_path_outside_port = []
     raw_vm_intrinsic_outside_port = []
@@ -496,6 +514,8 @@ def main() -> int:
                             raw_misc_ports_outside_port.append((p, idx))
                         if f != "build.ss" and rx_raw_path_expand_norm.search(code):
                             raw_path_expand_norm_outside_port.append((p, idx))
+                        if rx_raw_std_io_phys_open.search(code):
+                            raw_std_io_phys_open_outside_port.append((p, idx))
                     if p not in allowed_http_port_files:
                         if rx_raw_http_server.search(code):
                             raw_http_server_outside_port.append((p, idx))
@@ -504,9 +524,17 @@ def main() -> int:
                     if p not in allowed_console_port_files:
                         if rx_raw_console_port.search(code):
                             raw_console_port_outside_port.append((p, idx))
+                        if rx_raw_bare_stdio.search(code):
+                            raw_bare_stdio_outside_port.append((p, idx))
                     if p not in allowed_std_net_port_files:
                         if rx_raw_std_net_any.search(code):
                             raw_std_net_any_outside_port.append((p, idx))
+                    if p not in allowed_std_crypto_port_files:
+                        if rx_raw_std_crypto_any.search(code):
+                            raw_std_crypto_any_outside_port.append((p, idx))
+                    if p not in allowed_std_ensemble_port_files:
+                        if rx_raw_std_ensemble_any.search(code):
+                            raw_std_ensemble_any_outside_port.append((p, idx))
                     if p not in allowed_os_bin_path_files:
                         if rx_raw_hardcoded_os_bin_path.search(code):
                             raw_hardcoded_os_bin_path_outside_port.append((p, idx))
@@ -845,7 +873,11 @@ def main() -> int:
         f"RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT={len(raw_file_info_accessors_outside_port)} "
         f"RAW_STD_MISC_PORTS_OUTSIDE_PORT={len(raw_misc_ports_outside_port)} "
         f"RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT={len(raw_console_port_outside_port)} "
+        f"RAW_BARE_STDIO_OUTSIDE_PORT={len(raw_bare_stdio_outside_port)} "
         f"RAW_STD_NET_ANY_OUTSIDE_PORT={len(raw_std_net_any_outside_port)} "
+        f"RAW_STD_CRYPTO_ANY_OUTSIDE_PORT={len(raw_std_crypto_any_outside_port)} "
+        f"RAW_STD_ENSEMBLE_ANY_OUTSIDE_PORT={len(raw_std_ensemble_any_outside_port)} "
+        f"RAW_STD_IO_PHYSICAL_OPEN_OUTSIDE_PORT={len(raw_std_io_phys_open_outside_port)} "
         f"RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT={len(raw_path_expand_norm_outside_port)} "
         f"RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT={len(raw_hardcoded_os_bin_path_outside_port)} "
         f"RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT={len(raw_vm_intrinsic_outside_port)} "
@@ -1040,9 +1072,25 @@ def main() -> int:
         hard_failures.append(
             f"RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT={raw_console_port_outside_port[:10]}"
         )
+    if raw_bare_stdio_outside_port:
+        hard_failures.append(
+            f"RAW_BARE_STDIO_OUTSIDE_PORT={raw_bare_stdio_outside_port[:10]}"
+        )
     if raw_std_net_any_outside_port:
         hard_failures.append(
             f"RAW_STD_NET_ANY_OUTSIDE_PORT={raw_std_net_any_outside_port[:10]}"
+        )
+    if raw_std_crypto_any_outside_port:
+        hard_failures.append(
+            f"RAW_STD_CRYPTO_ANY_OUTSIDE_PORT={raw_std_crypto_any_outside_port[:10]}"
+        )
+    if raw_std_ensemble_any_outside_port:
+        hard_failures.append(
+            f"RAW_STD_ENSEMBLE_ANY_OUTSIDE_PORT={raw_std_ensemble_any_outside_port[:10]}"
+        )
+    if raw_std_io_phys_open_outside_port:
+        hard_failures.append(
+            f"RAW_STD_IO_PHYSICAL_OPEN_OUTSIDE_PORT={raw_std_io_phys_open_outside_port[:10]}"
         )
     if raw_path_expand_norm_outside_port:
         hard_failures.append(

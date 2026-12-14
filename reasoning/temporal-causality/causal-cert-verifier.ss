@@ -15,7 +15,6 @@
 ;;;     feasibility budget anti-god-mode (`Thm 7`), and causal minimality (`Thm 8`).
 
 (import :std/format
-        (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         (only-in :clan/poo/object .cc .def .mix .o .@)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
@@ -24,7 +23,8 @@
         "causal-dag-planner.ss"
         "causal-abduction-loop.ss"
         "./features/declarative-operator/types.ss"
-        "./features/declarative-operator/objects.ss")
+        "./features/declarative-operator/objects.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   +PCC-INDEPENDENT-ENDORSER-ID+
@@ -123,7 +123,7 @@
   (string-append
     "pcc-sha256:"
     (hex-encode
-      (sha256
+      (host-crypto-sha256
         (string->utf8
           (call-with-output-string
             (lambda (p) (write obj p))))))))

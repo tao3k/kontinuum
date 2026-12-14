@@ -11,7 +11,6 @@
 ;;; -> Stage 2 (`3B <-> 35B` trap/graft) with zero foreign second tokenizer.
 
 (import (prefix-in :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops %)
-        :std/crypto/digest
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire

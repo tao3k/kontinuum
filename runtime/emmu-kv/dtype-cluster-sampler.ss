@@ -11,12 +11,12 @@
 ;;; `csrc/ffi-verify.ss` (3), `csrc/ffi-arena.ss` (1), and `csrc/ffi-looped.ss` (1).
 ;;; ZERO C FFI imports!
 
-(import :std/crypto/digest
-        (only-in :tao3k/kontinuum/std/ops/hash-ops
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +sm64-gamma+
                  splitmix64-step
                  fnv64-u8vector-range)
-        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-cp-at))
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-cp-at)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export dtype-name
         dtype-parse
@@ -231,6 +231,6 @@
   (if (or (fx< len 0) (fx> len (u8vector-length in-u8)) (fx< (u8vector-length out32) 32))
     0
     (let* ((slice (if (fx= len (u8vector-length in-u8)) in-u8 (subu8vector in-u8 0 len)))
-           (d     (sha256 slice)))
+           (d     (host-crypto-sha256 slice)))
       (subu8vector-move! d 0 32 out32 0)
       1)))

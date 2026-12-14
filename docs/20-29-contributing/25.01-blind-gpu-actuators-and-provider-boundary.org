@@ -61,20 +61,21 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../runtime/substrate-bridge/blind-gpu-device-adapter.ss][blind-gpu-device-adapter.ss]],
    which docks onto Tier-1 POO CLOS-MOP
    [[file:../../std/contracts/blind-gpu-device-capability.ss::BlindGpuDeviceCap.][BlindGpuDeviceCap.]].
-4. *Complete 13-Slice Physical-World Port Decoupling*: Across all 8 production
+4. *Complete 15-Slice Physical-World Port Decoupling*: Across all 8 production
    planes (=std/=, =profiles/=, =compiler/=, =kernel/=, =models/=, =reasoning/=,
    =runtime/=, =server/=), every physical-world boundary is mediated strictly by
-   13 orthogonal wait-free Tier-1 POO CLOS-MOP capability slices:
+   15 orthogonal wait-free Tier-1 POO CLOS-MOP capability slices:
    - =device.blind-gpu= ([[file:../../std/contracts/blind-gpu-device-capability.ss][blind-gpu-device-capability.ss]])
    - =host.env=, =host.process= (exec/resolve/spawn/signal/PID/cwd/argv/exit),
      =host.telemetry= (dynamic OS kind/page size/footprint/processor count/
      arch/OS tag/memory headroom/VM GC & statistics), and =host.signal=
      (symbolic SIGHUP/SIGTERM/SIGINT bus)
      ([[file:../../std/contracts/host-os-port-capability.ss][host-os-port-capability.ss]])
-   - =host.clock=, =host.storage= (file I/O, advisory flock, polymorphic
-     =host-file-info-{type,size,mtime-s}=, and pure-Scheme lexical
-     =host-storage-path-{expand,normalize}= across POSIX and hermetic VFS), and
-     =host.transport= (TCP/HTTP client + polymorphic HTTP client response facade)
+   - =host.clock=, =host.storage= (file I/O, binary prefix reads, advisory
+     flock, polymorphic =host-file-info-{type,size,mtime-s}=, and pure-Scheme
+     lexical =host-storage-path-{expand,normalize}= across POSIX and hermetic
+     VFS), and =host.transport= (TCP/HTTP client + polymorphic HTTP client
+     response facade)
      ([[file:../../std/contracts/host-io-clock-port-capability.ss][host-io-clock-port-capability.ss]])
    - =host.block-device= (file-backed shared slab block device + advisory flock),
      =host.wake-pipe= (hardware-fence event-driven wake channel), and opaque
@@ -86,34 +87,46 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
      SplitMix64 PRNG), and network address isolation (=host-transport-*= sole
      =:std/net/address= boundary)
      ([[file:../../std/contracts/host-http-port-capability.ss][host-http-port-capability.ss]])
-   - =host.console= (wait-free CAS-COW monotonic in-memory stderr/stdout capture
-     and POSIX stdio port facade, sole owner of =current-error-port= and
-     =current-output-port=)
+   - =host.console= (wait-free CAS-COW monotonic in-memory stdin/stdout/stderr
+     capture and POSIX fd 0/1/2 facade, sole owner of =current-input-port=,
+     =current-output-port=, =current-error-port=, bare =displayln=, 0-arg
+     =force-output=, and 0-arg =read-line=)
      ([[file:../../std/contracts/host-console-port-capability.ss][host-console-port-capability.ss]])
-   All 13 slices are proven unbounded in
+   - =host.crypto= (sole =:std/crypto/{digest,hmac,cipher,libcrypto}= owner with
+     pure-Scheme FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256, and involutive
+     keyed SHA-256-CTR XOR hermetic provider) and =host.ensemble= (sole
+     =:std/ensemble/*= owner mediating mTLS networks, persistent Ed25519
+     keystores, and UCAN SQLite capability contexts with a lock-free in-memory
+     hermetic provider)
+     ([[file:../../std/contracts/host-crypto-ensemble-port-capability.ss][host-crypto-ensemble-port-capability.ss]])
+   All 15 slices are proven unbounded in
    [[file:../../dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean][PhysicalWorldPortDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/PhysicalIoClockPortDecouplingSafety.lean][PhysicalIoClockPortDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/HostSignalIdentityPortDecouplingSafety.lean][HostSignalIdentityPortDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/TotalOsDeviceWakePipeDecouplingSafety.lean][TotalOsDeviceWakePipeDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/TotalHttpEntropyStorageDecouplingSafety.lean][TotalHttpEntropyStorageDecouplingSafety.lean]],
-   and
    [[file:../../dev/proofs/lean/TotalConsoleAddressPathRuntimeDecouplingSafety.lean][TotalConsoleAddressPathRuntimeDecouplingSafety.lean]],
-   and checked against 29 adversarial negative mutants in
+   and
+   [[file:../../dev/proofs/lean/TotalCryptoEnsembleStdioDecouplingSafety.lean][TotalCryptoEnsembleStdioDecouplingSafety.lean]],
+   and checked against 34 adversarial negative mutants in
    [[file:../../dev/proofs/quint/physical_world_port_decoupling_negative_mutants.qnt][physical_world_port_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/physical_io_clock_port_decoupling_negative_mutants.qnt][physical_io_clock_port_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/host_signal_identity_port_decoupling_negative_mutants.qnt][host_signal_identity_port_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/total_os_device_wake_pipe_decoupling_negative_mutants.qnt][total_os_device_wake_pipe_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/total_http_entropy_storage_decoupling_negative_mutants.qnt][total_http_entropy_storage_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/total_console_address_path_runtime_decoupling_negative_mutants.qnt][total_console_address_path_runtime_decoupling_negative_mutants.qnt]],
    and
-   [[file:../../dev/proofs/quint/total_console_address_path_runtime_decoupling_negative_mutants.qnt][total_console_address_path_runtime_decoupling_negative_mutants.qnt]].
-   Across all 8 production planes outside Tier-1 ports, mechanical gates lock
-   =RAW_STD_OS_IMPORTS_OUTSIDE_PORT=0=, =RAW_COMMAND_LINE_OUTSIDE_PORT=0=,
-   =RAW_PROCESS_EXIT_OUTSIDE_PORT=0=, =RAW_COND_EXPAND_OS_OUTSIDE_PORT=0=,
+   [[file:../../dev/proofs/quint/total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt][total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt]].
+   Across all 8 production planes outside Tier-1 ports, 28 permanent mechanical
+   gates lock =RAW_STD_OS_IMPORTS_OUTSIDE_PORT=0=,
+   =RAW_COMMAND_LINE_OUTSIDE_PORT=0=, =RAW_PROCESS_EXIT_OUTSIDE_PORT=0=,
+   =RAW_COND_EXPAND_OS_OUTSIDE_PORT=0=,
    =RAW_STD_NET_HTTP_SERVER_OUTSIDE_PORT=0=,
    =RAW_STD_NET_HTTP_CLIENT_OUTSIDE_PORT=0=, =RAW_STD_NET_ANY_OUTSIDE_PORT=0=,
-   =RAW_OS_ENTROPY_OUTSIDE_PORT=0=, =RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT=0=,
-   =RAW_STD_MISC_PORTS_OUTSIDE_PORT=0=,
-   =RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT=0=,
+   =RAW_STD_CRYPTO_ANY_OUTSIDE_PORT=0=, =RAW_STD_ENSEMBLE_ANY_OUTSIDE_PORT=0=,
+   =RAW_STD_IO_PHYSICAL_OPEN_OUTSIDE_PORT=0=, =RAW_OS_ENTROPY_OUTSIDE_PORT=0=,
+   =RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT=0=, =RAW_STD_MISC_PORTS_OUTSIDE_PORT=0=,
+   =RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT=0=, =RAW_BARE_STDIO_OUTSIDE_PORT=0=,
    =RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT=0=,
    =RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT=0=, and
    =RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT=0=.

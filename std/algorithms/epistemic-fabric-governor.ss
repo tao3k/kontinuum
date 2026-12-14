@@ -10,7 +10,6 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        :std/crypto/hmac
         :std/vector/u8vector
         :std/interface
         (only-in :clan/poo/object .def .o .cc .mix .@)
@@ -24,7 +23,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         "epistemic-governor.ss"
-        "epistemic-fabric-codec.ss")
+        "epistemic-fabric-codec.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256))
 
 (export
   +efg-compact-graft-bytes+
@@ -484,7 +484,7 @@
       (else
        ;; Perform expensive HMAC-SHA256 verification OUTSIDE writer mutex!
        (let* ((body     (subu8vector frame 0 +efg-graft-mac-offset+))
-              (expected (hmac-sha256 tenant-key body))
+              (expected (host-crypto-hmac-sha256 tenant-key body))
               (mac-ok?  (efg-ct-eq32? expected 0 frame +efg-graft-mac-offset+))
               (flags    (u8vector-u32-ref frame 4 big))
               (f-dom    (u8vector-u64-ref frame 8 big))

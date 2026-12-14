@@ -49,7 +49,7 @@
         :tao3k/kontinuum/server/delimited-control/incremental-reverify
         :tao3k/kontinuum/server/delimited-control/http-sse
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-path-expand)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout! host-console-read-line))
 
 (export
   idwr-desktop-cli-admitted?
@@ -136,7 +136,7 @@
           (ensure-worker!)
           (let* ((vm (remote-moe-vm-telemetry (unbox (.@ (unbox sess-box) client-box)) 6144))
                  (crss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
-            (displayln "  [cli /status] macOS_avail=" (cdr (assq 'avail-ram-mb vm))
+            (host-console-displayln "  [cli /status] macOS_avail=" (cdr (assq 'avail-ram-mb vm))
                        " MiB worker_rss=" (cdr (assq 'proc-rss-mb vm))
                        " MiB coord_rss=" crss " MiB (0 MB GPU)"))
           #t)
@@ -154,7 +154,7 @@
                                      (cdr (assq 'total-tokens r))
                                      (cdr (assq 'total-ple-lookups r))
                                      (prompt->seed-token prompt)))
-            (displayln "  [cli " cmd "] slot=" slot
+            (host-console-displayln "  [cli " cmd "] slot=" slot
                        " toks=" (cdr (assq 'total-tokens r))
                        " ple=" (cdr (assq 'total-ple-lookups r)) "x"
                        " e2e=" (%r2 (cdr (assq 'e2e-tok-s r))) " tok/s"
@@ -178,7 +178,7 @@
                         (set-box! nan-sum (+ (unbox nan-sum) (cdr (assq 'total-nan-inf (cdr b))))))
                       branches)
             (set-box! fork-ok 1)
-            (displayln "  [cli /fork] branches=" (length branches)
+            (host-console-displayln "  [cli /fork] branches=" (length branches)
                        " gemma_rss=" (cdr (assq 'end-rss-mb (cdr (car branches)))) " MiB"
                        " qwen_rss=" (cdr (assq 'end-rss-mb (cdr (cadr branches)))) " MiB"
                        " max_active_big=" (unbox max-ab)))
@@ -193,7 +193,7 @@
                   (recl (unbox (.@ plane tool-park-reclaim-box))))
               (when (= 0 (unbox (.@ plane tool-park-active-box)))
                 (set-box! park-ok 1))
-              (displayln "  [cli /park] active_big=0 reclaimed=" recl
+              (host-console-displayln "  [cli /park] active_big=0 reclaimed=" recl
                          " MiB parked_worker_rss=" prss " MiB (>31.7 GiB free!)")))
           #t)
          ((string=? cmd "/hibernate")
@@ -212,7 +212,7 @@
             (when (and (= (cdr (assq 'hibernated-worker-exited hib)) 1)
                        (= (cdr (assq 'hibernated-worker-rss-mb hib)) 0))
               (set-box! hib-ok 1))
-            (displayln "  [cli /hibernate] path=" path
+            (host-console-displayln "  [cli /hibernate] path=" path
                        " old_pid=" (unbox hib-pid)
                        " worker_rss=0 MiB fnv1a_seal=" (cdr (assq 'seal hib))))
           #t)
@@ -226,7 +226,7 @@
             (set-box! nan-sum (+ (unbox nan-sum) (cdr (assq 'total-nan-inf rep))))
             (when (and (cdr (assq 'req32-ok rep)) (= (cdr (assq 'worker-exit rep)) 0))
               (set-box! res-ok 1))
-            (displayln "  [cli /resume] new_pid=" (cdr (assq 'resumed-pid rep))
+            (host-console-displayln "  [cli /resume] new_pid=" (cdr (assq 'resumed-pid rep))
                        " toks=" (cdr (assq 'total-tokens rep)) "/" (cdr (assq 'target-tokens rep))
                        " ple=" (cdr (assq 'total-ple-lookups rep)) "x"
                        " e2e=" (%r2 (cdr (assq 'replay-e2e-tok-s rep))) " tok/s"
@@ -242,7 +242,7 @@
               (let ((r (timeline-step! dag-store (unbox plane-box) dag-sid slot mid
                                        (if (string=? prompt "") "CLI DAG turn" prompt) 6)))
                 (bump-ab!)
-                (displayln "  [cli /turn] branch=" (cdr (assq 'branch r))
+                (host-console-displayln "  [cli /turn] branch=" (cdr (assq 'branch r))
                            " turn=" (cdr (assq 'turn-idx r))
                            " model=" mid " cursor=" (cdr (assq 'cursor-tok r))
                            " seal=" (cdr (assq 'seal r))))))
@@ -260,7 +260,7 @@
                                           slot mid (if (string=? prompt "") "CLI fork branch" prompt) 8)))
               (bump-ab!)
               (when r (set-box! dag-br-ok 1))
-              (displayln "  [cli /branch] ok=" (not (not r))
+              (host-console-displayln "  [cli /branch] ok=" (not (not r))
                          " new=" bname " fork_turn=" tgt
                          " preserved=" (if r (cdr (assq 'source-turns-preserved r)) 0)
                          " model=" mid)))
@@ -270,7 +270,7 @@
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let ((r (timeline-checkout! dag-store dag-sid arg)))
             (when r (set-box! dag-co-ok 1))
-            (displayln "  [cli /checkout] ok=" (not (not r))
+            (host-console-displayln "  [cli /checkout] ok=" (not (not r))
                        " active=" (if r (cdr (assq 'active-branch r)) "none")
                        " head_cursor=" (if r (cdr (assq 'head-cursor r)) 0)))
           #t)
@@ -278,12 +278,12 @@
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let ((tr (timeline-tree dag-store dag-sid)))
-            (displayln "  [cli /tree] active=" (if tr (cdr (assq 'active-branch tr)) "none")
+            (host-console-displayln "  [cli /tree] active=" (if tr (cdr (assq 'active-branch tr)) "none")
                        " branches=" (if tr (cdr (assq 'branch-count tr)) 0))
             (when tr
               (for-each
                 (lambda (b)
-                  (displayln "    - " (cdr (assq 'name b))
+                  (host-console-displayln "    - " (cdr (assq 'name b))
                              (if (cdr (assq 'active b)) "*" "")
                              " turns=" (cdr (assq 'turns b))
                              " parent=" (cdr (assq 'parent b))
@@ -300,7 +300,7 @@
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let-values (((ba bb) (%split-cmd arg)))
             (let ((r (timeline-compare dag-store dag-sid ba bb)))
-              (displayln "  [cli /compare] ok=" (not (not r))
+              (host-console-displayln "  [cli /compare] ok=" (not (not r))
                          " lca=" (if r (cdr (assq 'lca-turn r)) 0)
                          " winner=" (if r (cdr (assq 'recommended-winner r)) "none"))))
           #t)
@@ -316,7 +316,7 @@
                                       slot mid (if (string=? prompt "") "CLI DAG merge" prompt) 8)))
               (bump-ab!)
               (when r (set-box! dag-cm-ok 1))
-              (displayln "  [cli /merge] ok=" (not (not r))
+              (host-console-displayln "  [cli /merge] ok=" (not (not r))
                          " " src " -> " tgt
                          " merge_turn=" (if r (cdr (assq 'merge-turn r)) 0)
                          " ple=" (if r (cdr (assq 'merge-ple r)) 0))))
@@ -336,7 +336,7 @@
               (when (and r (cdr (assq 'multishot-promoted r)))
                 (set-box! dag-am-ok 1)
                 (set-box! dag-cm-ok 1))
-              (displayln "  [cli /auto-merge] ok=" (not (not r))
+              (host-console-displayln "  [cli /auto-merge] ok=" (not (not r))
                          " multishot=" (if r (cdr (assq 'multishot-promoted r)) #f)
                          " lca=" (if r (cdr (assq 'lca-turn r)) 0)
                          " winner=" (if r (cdr (assq 'winner-branch r)) "none")
@@ -360,7 +360,7 @@
               (when r
                 (set-box! dag-am-ok 1)
                 (set-box! dag-cm-ok 1))
-              (displayln "  [cli /verified-merge] ok=" (not (not r))
+              (host-console-displayln "  [cli /verified-merge] ok=" (not (not r))
                          " oracle=" (if r (cdr (assq 'oracle-bin r)) "none")
                          " subprocs=" (if r (cdr (assq 'subprocess-oracles-run r)) 0)
                          " parked_ab=" (if r (cdr (assq 'parked-active-big r)) 99)
@@ -386,7 +386,7 @@
               (when r
                 (set-box! dag-am-ok 1)
                 (set-box! dag-cm-ok 1))
-              (displayln "  [cli /dual-verify-merge] ok=" (not (not r))
+              (host-console-displayln "  [cli /dual-verify-merge] ok=" (not (not r))
                          " oracle=" (if r (cdr (assq 'oracle-bin r)) "none")
                          " sysml=" (if r (cdr (assq 'sysml-subprocs-run r)) 0)
                          " cbmc=" (if r (cdr (assq 'cbmc-subprocs-run r)) 0)
@@ -401,7 +401,7 @@
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let* ((aud   (timeline-merkle-audit dag-store dag-sid))
                  (cstat (proof-cache-stats proof-cache)))
-            (displayln "  [cli /audit] ok=" (not (not aud))
+            (host-console-displayln "  [cli /audit] ok=" (not (not aud))
                        " scc_acyclic=" (if aud (cdr (assq 'scc-acyclic aud)) #f)
                        " chain_valid=" (if aud (cdr (assq 'chain-valid aud)) #f)
                        " verified_cuts=" (if aud (cdr (assq 'verified-cuts aud)) 0)
@@ -413,7 +413,7 @@
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let ((r (timeline-rollback-to-verified! dag-store dag-sid)))
-            (displayln "  [cli /rollback-verified] ok=" (not (not r))
+            (host-console-displayln "  [cli /rollback-verified] ok=" (not (not r))
                        " restored_turn=" (if r (cdr (assq 'restored-turn r)) 0)
                        " dirty_dropped=" (if r (cdr (assq 'dirty-cone-dropped r)) 0)
                        " restored_cert=" (if r (cdr (assq 'restored-proof-cert r)) "")
@@ -424,7 +424,7 @@
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_proofs.ledger") arg))
                  (r    (proof-cache-save-disk! proof-cache path)))
-            (displayln "  [cli /save-proofs] ok=" (not (not r))
+            (host-console-displayln "  [cli /save-proofs] ok=" (not (not r))
                        " entries=" (if r (cdr (assq 'entries-saved r)) 0)
                        " seal=" (if r (cdr (assq 'envelope-seal r)) 0)))
           #t)
@@ -433,7 +433,7 @@
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_proofs.ledger") arg))
                  (r    (proof-cache-load-disk! proof-cache path)))
-            (displayln "  [cli /load-proofs] ok=" (not (not r))
+            (host-console-displayln "  [cli /load-proofs] ok=" (not (not r))
                        " seal_verified=" (if r (cdr (assq 'seal-verified r)) #f)
                        " entries=" (if r (cdr (assq 'entries-loaded r)) 0)))
           #t)
@@ -444,7 +444,7 @@
                              `((id . "verify") (model . "qwen4-35b-a3b")   (weight . 12) (deps . ("draft"))  (prompt . "Verify"))
                              `((id . "synth")  (model . "qwen4-35b-a3b")   (weight . 8)  (deps . ("draft" "verify")) (prompt . "Synthesize"))))
                  (plan (schedule-epistemic-subgraph demo)))
-            (displayln "  [cli /schedule-plan] ok=" (not (not plan))
+            (host-console-displayln "  [cli /schedule-plan] ok=" (not (not plan))
                        " was_cyclic=" (if plan (cdr (assq 'was-cyclic plan)) #f)
                        " broken=" (if plan (cdr (assq 'broken-cycle-count plan)) 0)
                        " post_acyclic=" (if plan (cdr (assq 'post-break-acyclic plan)) #f)
@@ -468,7 +468,7 @@
                        (equal? (cdr (assq 'final-proof-cert r)) "sysml+cbmc:ok"))
               (set-box! dag-am-ok 1)
               (set-box! dag-cm-ok 1))
-            (displayln "  [cli /verified-workflow] ok=" (not (not r))
+            (host-console-displayln "  [cli /verified-workflow] ok=" (not (not r))
                        " broken=" (if r (cdr (assq 'broken-cycle-count r)) 0)
                        " verified=" (if r (cdr (assq 'verified-steps r)) 0)
                        " sigkill_rec=" (if r (cdr (assq 'sigkill-recovered r)) 0)
@@ -482,7 +482,7 @@
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
           (let-values (((pa pb) (%split-cmd arg)))
             (let ((r (timeline-diff-snapshots dag-store pa pb)))
-              (displayln "  [cli /diff-snapshots] ok=" (not (not r))
+              (host-console-displayln "  [cli /diff-snapshots] ok=" (not (not r))
                          " identical=" (if r (cdr (assq 'identical r)) #f)
                          " total_diff=" (if r (cdr (assq 'total-diff-count r)) -1)
                          " wt_used=" (if r (cdr (assq 'witness-tree-diff-used r)) #f)
@@ -498,7 +498,7 @@
                          dag-store (unbox plane-box) search-eng proof-cache dag-sid
                          (list seed) "CLI incremental dirty-cone re-verification" 8 #t)))
             (bump-ab!)
-            (displayln "  [cli /reverify-cone] ok=" (not (not r))
+            (host-console-displayln "  [cli /reverify-cone] ok=" (not (not r))
                        " dirty=" (if r (cdr (assq 'dirty-cone-count r)) 0)
                        " clean_kept=" (if r (cdr (assq 'clean-preserved-count r)) 0)
                        " wt_patch=" (if r (cdr (assq 'witness-patch-exact r)) #f)
@@ -512,7 +512,7 @@
           (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_dag.tl") arg))
                  (r    (timeline-save-disk! dag-store dag-sid path)))
             (when r (set-box! dag-saved 1))
-            (displayln "  [cli /save] ok=" (not (not r))
+            (host-console-displayln "  [cli /save] ok=" (not (not r))
                        " branches=" (if r (cdr (assq 'branch-count r)) 0)
                        " seal=" (if r (cdr (assq 'envelope-seal r)) 0)))
           #t)
@@ -522,13 +522,13 @@
           (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_dag.tl") arg))
                  (r    (timeline-load-disk! dag-store path)))
             (when (and r (= (unbox dag-saved) 1)) (set-box! dag-sl-ok 1))
-            (displayln "  [cli /load] ok=" (not (not r))
+            (host-console-displayln "  [cli /load] ok=" (not (not r))
                        " seal_verified=" (if r (cdr (assq 'seal-verified r)) #f)
                        " branches=" (if r (cdr (assq 'branch-count r)) 0)
                        " active=" (if r (cdr (assq 'active-branch r)) "none")))
           #t)
          (else
-          (displayln "  [cli] unknown command: " cmd)
+          (host-console-displayln "  [cli] unknown command: " cmd)
           #t))))
     (try
       (if script-lines
@@ -536,9 +536,9 @@
           (when (and (pair? xs) (handle-line (car xs)))
             (lp (cdr xs))))
         (let lp ()
-          (display "kontinuum-idwr> ")
-          (force-output)
-          (let ((ln (read-line)))
+          (host-console-display "kontinuum-idwr> ")
+          (host-console-flush-stdout!)
+          (let ((ln (host-console-read-line)))
             (when (and (not (eof-object? ln)) (handle-line ln))
               (lp)))))
       (let* ((exit-st (if (unbox alive?) (session-close! (unbox sess-box)) 0))
@@ -640,8 +640,8 @@
         (try
           (session-open-worker! sess)
           (start-openai-sse-gateway! gw)
-          (displayln "KONTINUUM_OPENAI_SSE_READY http://127.0.0.1:" hport " (0 MB GPU Coordinator)")
-          (force-output)
+          (host-console-displayln "KONTINUUM_OPENAI_SSE_READY http://127.0.0.1:" hport " (0 MB GPU Coordinator)")
+          (host-console-flush-stdout!)
           (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
           (finally
             (stop-openai-sse-gateway! gw)

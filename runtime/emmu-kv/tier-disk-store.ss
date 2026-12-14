@@ -42,8 +42,7 @@
 ;;;      CLOS-MOP prototype `EmmuKvTierDiskStoreEngine.` inheriting
 ;;;      `[AlgorithmEngineBase.]`.
 
-(import :std/crypto/digest
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :clan/poo/object .def .o)
@@ -53,7 +52,8 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-directory-files host-storage-file-info host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export (struct-out emmu-disk-store)
         emmu-disk-store-create
@@ -251,7 +251,7 @@
     (%put-le32! buf (fx+ tag-len 8)      (emmu-disk-store-block-bytes-f st))
     (%put-le32! buf (fx+ tag-len 12)     (emmu-disk-store-tokens-per-block st))
     (subu8vector-move! fp-u8 0 fp-len buf (fx+ tag-len 16))
-    (sha256 buf)))
+    (host-crypto-sha256 buf)))
 
 (def (%chain-block-key-u8 (prev-key-32 : :u8vector) toks
                           (start-tok : :fixnum) (n-toks : :fixnum) (blk-idx : :fixnum))
@@ -262,7 +262,7 @@
       (when (fx< i n-toks)
         (%put-le32! buf (fx+ 36 (fx* i 4)) (%tok-ref toks (fx+ start-tok i)))
         (lp (fx+ i 1))))
-    (sha256 buf)))
+    (host-crypto-sha256 buf)))
 
 (def (%remove-index-entry-locked! (st : emmu-disk-store) (khex : :string))
   (let ((e (hash-get (emmu-disk-store-index st) khex)))
@@ -452,7 +452,7 @@
                     (rd-rc   (emmu-slab-read-bytes! a bid payload 0 bpb)))
                (if (fx< rd-rc 0)
                  -1
-                 (let* ((dg  (sha256 payload))
+                 (let* ((dg  (host-crypto-sha256 payload))
                         (hdr (%build-kslab-header st bpb dg))
                         (tmp (%stage-temp-file! st khex hdr payload)))
                    (if (not tmp)
@@ -546,7 +546,7 @@
             (else
              ;; UNLOCKED SHA-256 verification before touching HBM arena.
              (let* ((payload (subu8vector raw +hdr-bytes+ total))
-                    (dg      (sha256 payload)))
+                    (dg      (host-crypto-sha256 payload)))
                (if (not (%u8-eq? raw 32 dg 0 32))
                  (begin
                    (with-disk-store-lock (emmu-disk-store-mu st)

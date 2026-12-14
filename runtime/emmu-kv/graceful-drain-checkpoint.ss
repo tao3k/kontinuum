@@ -11,8 +11,7 @@
 ;;; Handoff Ticket SHA-256 Sealing/Verification run in pure Gerbil-Scheme via
 ;;; `:std/crypto/digest` & `:std/encoding/hex`.
 
-(import (only-in :std/crypto/digest sha256)
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le)
@@ -20,7 +19,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-directory-files host-storage-file-exists? host-storage-release-lock! host-storage-rename-file host-storage-try-acquire-lock!))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-directory-files host-storage-file-exists? host-storage-release-lock! host-storage-rename-file host-storage-try-acquire-lock!)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export graceful-drain-checkpoint-caps
         emmu-has-graceful-drain-checkpoint?
@@ -82,7 +82,7 @@
 
 (def (graceful-drain-directory-digest dir-path)
   (let* ((pbytes (if (string? dir-path) (string->utf8 dir-path) (u8vector)))
-         (v      (%gdc-load-le64 (sha256 (u8vector-append +gdc-dir-domain+ pbytes)))))
+         (v      (%gdc-load-le64 (host-crypto-sha256 (u8vector-append +gdc-dir-domain+ pbytes)))))
     (if (= v 0) 1 v)))
 
 (defstruct GracefulHandoffTicket
@@ -116,7 +116,7 @@
     (%gdc-put-le32! buf 52 0)
     (%gdc-put-le64! buf 56 (GracefulHandoffTicket-directory-digest t))
     (%gdc-put-le64! buf 64 (GracefulHandoffTicket-sessions-merkle-root t))
-    (sha256 (u8vector-append +gdc-ticket-domain+ buf))))
+    (host-crypto-sha256 (u8vector-append +gdc-ticket-domain+ buf))))
 
 (def (graceful-drain-seal-ticket (t : GracefulHandoffTicket))
   (hex-encode (%gdc-ticket-hash-u8 t)))

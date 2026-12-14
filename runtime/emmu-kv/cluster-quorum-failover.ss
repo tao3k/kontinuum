@@ -11,14 +11,14 @@
 ;;; ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256),
 ;;; ZERO hardcoded model names, ZERO env reads, thread-safe under True Gambit-Multicore.
 
-(import (only-in :std/crypto/digest sha256)
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  +fnv32-offset+ +fnv32-prime+ hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   cluster-quorum-failover-caps
@@ -532,7 +532,7 @@
     (%cqf-put-be64! payload 40 (if (and (integer? digest-hi) (>= digest-hi 0)) digest-hi 0))
     (%cqf-put-be64! payload 48 (if (and (integer? digest-lo) (>= digest-lo 0)) digest-lo 0))
     (%cqf-put-be32! payload 56 (%tx-action->int action))
-    (hex-encode (sha256 (u8vector-append +cqf-tx-domain+ payload)))))
+    (hex-encode (host-crypto-sha256 (u8vector-append +cqf-tx-domain+ payload)))))
 
 (def (cluster-quorum-verify-tx-seal
        tenant-domain

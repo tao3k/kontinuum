@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-path-expand host-transport-open-tcp-client)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port))
 
 (export
   +op-idwr-full-prefill+
@@ -135,7 +135,7 @@
              (entry (assv slot (.@ host profile-registry))))
         (if (not entry)
           (begin
-            (displayln "[full-rt-worker] unknown slot=" slot (host-console-error-port))
+            (host-console-displayln "[full-rt-worker] unknown slot=" slot (host-console-error-port))
             (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
           (with-completion-fifo-gate (full-rt-worker-ctx-mu st)

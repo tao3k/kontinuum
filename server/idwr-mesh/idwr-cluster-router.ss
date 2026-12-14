@@ -22,7 +22,8 @@
                  create-event-latch
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!))
 
 (def (%split-csv s)
   (let ((n (string-length s)))
@@ -71,7 +72,7 @@
          (admin-token (cdr (assoc 'admin-token cfg)))
          (state-file  (cdr (assoc 'state-file cfg))))
     (when (null? backends)
-      (displayln "ERROR: --backends URL1,URL2 is required")
+      (host-console-displayln "ERROR: --backends URL1,URL2 is required")
       (host-process-exit! 2))
     (c-kont-idwr-signal-install-stop-handlers)
     (let ((router (make-cluster-router-epp
@@ -82,7 +83,7 @@
                     admin-token: admin-token
                     state-file:  state-file)))
       (cluster-router-start! router)
-      (displayln (http-json-encode
+      (host-console-displayln (http-json-encode
                    (list->hash-table
                      `(("event"        . "cluster_router_ready")
                        ("role"         . "cluster-router-epp")
@@ -90,7 +91,7 @@
                        ("host"         . ,host)
                        ("port"         . ,port)
                        ("backends"     . ,backends)))))
-      (force-output)
+      (host-console-flush-stdout!)
       (event-latch-wait-predicate!
         (create-event-latch 'idwr-cluster-router-stop)
         (lambda () (not (= (c-kont-idwr-signal-stop-requested) 0)))
@@ -98,7 +99,7 @@
         0.05)
       (cluster-router-stop! router)
       (let ((st (cluster-router-stats-alist router)))
-        (displayln (http-json-encode
+        (host-console-displayln (http-json-encode
                      (list->hash-table
                        `(("event"           . "cluster_router_stopped")
                          ("requests"        . ,(cdr (assoc 'requests st)))
@@ -106,5 +107,5 @@
                          ("spectral_routes" . ,(cdr (assoc 'spectral-routes st)))
                          ("sse_streams"     . ,(cdr (assoc 'sse-streams st)))
                          ("failovers"       . ,(cdr (assoc 'failovers st)))))))
-        (force-output)
+        (host-console-flush-stdout!)
         (host-process-exit! 0)))))

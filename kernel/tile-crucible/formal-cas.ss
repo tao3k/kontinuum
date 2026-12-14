@@ -9,7 +9,6 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .cc .ref object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
-        (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         :std/sync/atomic
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag
@@ -38,7 +37,8 @@
                  cache-store-reset-stats!
                  cache-store-stats-alist)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-size host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   FormalGatePolicySymbol
@@ -303,7 +303,7 @@
         (lambda (in)
           (when (> sz 0)
             (read-subu8vector buf 0 sz in))))
-      (string-append "sha256:" (hex-encode (sha256 buf))))))
+      (string-append "sha256:" (hex-encode (host-crypto-sha256 buf))))))
 
 (def (%find-exe (name : :string))
   (host-process-resolve-executable name))

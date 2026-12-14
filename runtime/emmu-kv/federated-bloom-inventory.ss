@@ -15,12 +15,12 @@
 ;;;     (`runtime/emmu-kv/scheme-pure-crypto`, ZERO OpenSSL, ZERO FFI).
 ;;;   - ZERO external sibling static imports, ZERO env-var reads, policy_bits == 0.
 
-(import (only-in :std/crypto/digest sha256)
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
-        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload)
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   +fbi-caps-all+
@@ -248,7 +248,7 @@
           (when (fx< wi 8)
             (%put-u32-be! in (fx+ pos (fx* wi 4)) (u32vector-ref bvec wi))
             (lp (fx+ wi 1))))
-        (hex-encode (sha256 in))))))
+        (hex-encode (host-crypto-sha256 in))))))
 
 (def (verify-emmu-gossip-seal?
        cluster-id node-id tenant-domain inventory-epoch

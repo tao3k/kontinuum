@@ -14,9 +14,8 @@
                  host-transport-localhost4 host-transport-ip4-address)
         :std/string/utf8
         :std/sync/atomic
-        :std/crypto/cipher
-        :std/crypto/hmac
-        :std/crypto/libcrypto
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 host-crypto-aead-available? host-crypto-hmac-sha256)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-be! u8-ref-u32-be u8-put-u64-be! u8-ref-u64-be)
         :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine)
@@ -61,8 +60,7 @@
 (def +tcp-wait-timeout+ (gensym 'offheap-tcp-wait-timeout))
 
 (def (tcp-aead-available?) => :boolean
-  (and (not (not (EVP_aes_256_ctr)))
-       (not (not (EVP_sha256)))))
+  (host-crypto-aead-available?))
 
 (def (tcp-aead-version-num)
   (if (tcp-aead-available?) #x30000000 0))
@@ -82,8 +80,8 @@
                  (fxior diff (fxxor (u8vector-ref a i) (u8vector-ref b i)))))))))
 
 (def (tcp-derive-subkeys (key : :u8vector))
-  (values (hmac-sha256 key +tcp-enc-domain+)
-          (hmac-sha256 key +tcp-mac-domain+)))
+  (values (host-crypto-hmac-sha256 key +tcp-enc-domain+)
+          (host-crypto-hmac-sha256 key +tcp-mac-domain+)))
 
 (def (tcp-compute-frame-tag (k-mac : :u8vector) (hdr : :u8vector)
                             (iv : :u8vector) (ct : :u8vector)) => :u8vector
@@ -94,7 +92,7 @@
     (subu8vector-move! hdr 0 hlen msg 0)
     (subu8vector-move! iv 0 ilen msg hlen)
     (subu8vector-move! ct 0 clen msg (fx+ hlen ilen))
-    (hmac-sha256 k-mac msg)))
+    (host-crypto-hmac-sha256 k-mac msg)))
 
 ;; 16-byte AES-256-CTR IV layout:
 ;;   [0..3]   random 32-bit per-session salt

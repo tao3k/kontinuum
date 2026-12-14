@@ -12,11 +12,11 @@
 ;;;     ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256 sealing
 ;;;   - Thread-safe mutex-protected state for Gambit-Multicore multi-core serving
 
-(import (only-in :std/crypto/digest sha256)
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
-        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload)
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   ;; Capability discovery
@@ -487,7 +487,7 @@
         (%fqr-put-be32! b-tail 4 (%fqr-safe-u32 fencing-epoch))
         (%fqr-put-be32! b-tail 8 (%fqr-safe-u32 last-acked-seq))
         (hex-encode
-          (sha256
+          (host-crypto-sha256
             (u8vector-append +fqr-reattach-domain+ b-td b-slen sid-u8 b-dlen dst-u8 b-tail)))))))
 
 (def (federated-reconciler-verify-reattach-seal

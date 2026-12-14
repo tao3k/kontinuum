@@ -17,6 +17,7 @@
         "host-device-port-capability"
         "host-console-port-capability"
         "host-http-port-capability"
+        "host-crypto-ensemble-port-capability"
         "compiler-exec-capability"
         "gpu-tape-capability"
         "quiescent-catalog-capability"

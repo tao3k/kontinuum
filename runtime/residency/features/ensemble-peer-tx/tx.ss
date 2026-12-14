@@ -33,7 +33,10 @@
         :std/sync/completion
         :std/sync/concurrent
         :std/sync/threads
-        :std/ensemble/network
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 Stream host-ensemble-stream-reader host-ensemble-stream-writer
+                 host-ensemble-stream-close! host-ensemble-stream-connection
+                 host-ensemble-connection-close!)
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
@@ -88,7 +91,7 @@
 ;; ZERO heap-allocated `atomic-fxbox` wrappers!).
 (defstruct peer-channel
   ((peer-did         : :string)
-   (stream           : Stream)
+   (stream           : :t)
    (reader           : Reader)
    (writer           : Writer)
    (tx-q             : LFQueue)
@@ -125,8 +128,10 @@
                      0 0 0 0 0 0 0 0
                      0 0 0))
 
-(def (new-peer-channel (peer-did : :string) (stream : Stream)) => peer-channel
-  (new-peer-channel-from-io peer-did stream (Stream-reader stream) (Stream-writer stream)))
+(def (new-peer-channel (peer-did : :string) stream) => peer-channel
+  (new-peer-channel-from-io peer-did stream
+                            (host-ensemble-stream-reader stream)
+                            (host-ensemble-stream-writer stream)))
 
 ;; Inline atomic helpers for `peer-channel`
 (def (peer-channel-closed? (c : peer-channel)) => :boolean
@@ -235,7 +240,7 @@
                             (struct-atomic-set! peer-channel c closed-slot 1 sequentially-consistent)
                             (signal-channel-tx! c))
                           (on-ctrl-error! c))
-                        (with-catch void (lambda () (Stream-close c.stream))))
+                        (with-catch void (lambda () (host-ensemble-stream-close! c.stream))))
                       (lambda ()
                         (let loop ()
                           (when (fx= (:- (struct-atomic-ref peer-channel c abort-slot acquire) :fixnum) 0)
@@ -343,7 +348,7 @@
         (completion-wait! c.inflight-done))
       (unless abort? (with-catch void (lambda () (completion-wait! c.tx-done))))
       (with-catch void (lambda () (Writer-close c.writer)))
-      (when abort? (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))
+      (when abort? (with-catch void (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))
       (let ((recycled (drain-and-recycle-tx-q! c)))
         (when (and (efg-store? fabric-opt) (fx> recycled 0))
           (efg-record-channel-close-drain! fabric-opt recycled)))))

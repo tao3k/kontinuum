@@ -19,7 +19,8 @@
         "types.ss"
         "property-bench.ss"
         "live-suite-contract.ss"
-        "live-suite-runner.ss")
+        "live-suite-runner.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
 
 (export
   (import: "types.ss")
@@ -117,7 +118,7 @@
             (lambda ()
               (let ((r (run-property-entry spec entry)))
                 (unless (PropertyReport-passed? r)
-                  (displayln "[STD-PBT] FAIL | " sname "." (PropertyReport-name r)
+                  (host-console-displayln "[STD-PBT] FAIL | " sname "." (PropertyReport-name r)
                              " | " (PropertyReport-message r)
                              " | counterexample=" (PropertyReport-counterexample r)))
                 (check (PropertyReport-passed? r) => #t))))))
@@ -129,7 +130,7 @@
           (TestCase (string-append sname " :: Complexity :: " (ComplexityEntry-name entry))
             (lambda ()
               (let ((r (run-complexity-entry spec entry)))
-                (displayln "[STD-COMPLEXITY] "
+                (host-console-displayln "[STD-COMPLEXITY] "
                            (if (ComplexityReport-passed? r) "OK" "FAIL")
                            " | " sname "." (ComplexityReport-name r)
                            " | class=" (ComplexityReport-complexity-class r)
@@ -139,7 +140,7 @@
                            " | sizes=" (ComplexityReport-sizes r)
                            " | ns/op=" (map format-fixed-dec (ComplexityReport-ns-per-op r)))
                 (unless (ComplexityReport-passed? r)
-                  (displayln "  reason: " (ComplexityReport-message r)))
+                  (host-console-displayln "  reason: " (ComplexityReport-message r)))
                 (check (ComplexityReport-passed? r) => #t))))))
       (.@ spec complexity-laws))
     ;; 4. Inherited + Local Allocation-Aware Microbenchmarks
@@ -149,7 +150,7 @@
           (TestCase (string-append sname " :: Benchmark :: " (BenchmarkEntry-name entry))
             (lambda ()
               (let ((r (run-benchmark-entry spec entry)))
-                (displayln "[STD-BENCH] "
+                (host-console-displayln "[STD-BENCH] "
                            (if (BenchmarkReport-passed? r) "OK" "FAIL")
                            " | " sname "." (BenchmarkReport-name r)
                            " | us/op=" (format-fixed-dec (BenchmarkReport-us-per-op r))
@@ -157,6 +158,6 @@
                            " | bytes/op=" (format-fixed-dec (BenchmarkReport-bytes-per-op r))
                            " | gcs=" (BenchmarkReport-gc-count r))
                 (unless (BenchmarkReport-passed? r)
-                  (displayln "  reason: " (BenchmarkReport-message r)))
+                  (host-console-displayln "  reason: " (BenchmarkReport-message r)))
                 (check (BenchmarkReport-passed? r) => #t))))))
       (.@ spec benchmarks))))

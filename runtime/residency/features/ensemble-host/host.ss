@@ -28,8 +28,19 @@
         :std/sync/concurrent
         :std/sync/threads
         :std/time/timeout
-        :std/ensemble/network
-        :std/ensemble/ucan/interface
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 Network NetworkConfig NetworkLimits ConnectionLimits StreamLimits
+                 NetworkMonitor Connection Stream DIRECTION-IN DIRECTION-OUT
+                 CapabilityContext
+                 host-ensemble-new-network
+                 host-ensemble-network-listen!
+                 host-ensemble-network-connect!
+                 host-ensemble-network-close!
+                 host-ensemble-connection-open-stream!
+                 host-ensemble-connection-peer
+                 host-ensemble-connection-close!
+                 host-ensemble-stream-direction
+                 host-ensemble-stream-connection)
         :tao3k/kontinuum/reasoning/evolution/transport-interface
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
@@ -76,10 +87,10 @@
 
 (defstruct ensemble-actor-host
   ((did                 : :string)
-   (cap-ctx             : CapabilityContext)
+   (cap-ctx             : :t)
    (net-cfg             : NetworkConfig)
    (net-lim             : NetworkLimits)
-   (network             : Network)
+   (network             : :t)
    (local-actors        : ConcurrentTable)  ;; actor-name -> thread (wait-free read)
    (reply-waiters       : ConcurrentTable)  ;; "__reply/<seq>" -> #(th did seqno proto dest claimed ch)
    (fast-rpc-waiters    : ConcurrentTable)  ;; fixnum seqno -> #(comp did claimed ch)
@@ -179,7 +190,7 @@
 (def (%enqueue-tx-item! (h : ensemble-actor-host) (c : peer-channel) item (fbytes : :fixnum)) => :void
   (enqueue-tx-item! h.tx-counters c item fbytes))
 
-(def (install-peer-stream! (self : ensemble-actor-host) (peer-did : :string) (stream : Stream)
+(def (install-peer-stream! (self : ensemble-actor-host) (peer-did : :string) stream
                            (data-lane? : :boolean := #f))
   => peer-channel
   (using (h self :- ensemble-actor-host)
@@ -221,8 +232,8 @@
                (not (peer-channel-closed? (:- existing peer-channel))))
         (:- existing peer-channel)
         (let ((addrs (or (concurrent-table-ref h.peer-addrs peer-did #f) '())))
-          (let* ((conn (Network-connect! h.network peer-did addrs #f))
-                 (stream (Connection-open-stream! conn proto:/kontinuum-actor-wire #f)))
+          (let* ((conn (host-ensemble-network-connect! h.network peer-did addrs #f))
+                 (stream (host-ensemble-connection-open-stream! conn proto:/kontinuum-actor-wire #f)))
             (install-peer-stream! h peer-did stream)))))))
 
 (def (%select-raw-slab-channel! (h : ensemble-actor-host) (peer-did : :string) (block-idx : :fixnum))
@@ -302,16 +313,16 @@
          (when h
            (let* ((eh (:- h ensemble-actor-host))
                   (ch (concurrent-table-ref (ensemble-actor-host-peer-channels eh)
-                                            (Connection-peer conn) #f)))
+                                            (host-ensemble-connection-peer conn) #f)))
              (when (peer-channel? ch)
                (remove-peer-channel! eh (:- ch peer-channel) #t))))))))
   (on-open-stream
    (lambda (self stream)
-     (when (fx= (Stream-direction stream) DIRECTION-IN)
+     (when (fx= (host-ensemble-stream-direction stream) DIRECTION-IN)
        (let ((h (vector-ref (ensemble-host-monitor-host-box self) 0)))
          (when h
            (install-peer-stream! (:- h ensemble-actor-host)
-                                 (Connection-peer (Stream-connection stream))
+                                 (host-ensemble-connection-peer (host-ensemble-stream-connection stream))
                                  stream
                                  (ensemble-host-monitor-data-lane? self)))))))
   (on-close-stream (lambda (_self _stream) (void))))
@@ -461,7 +472,7 @@
   (send-reply! ensemble-host-send-reply!)
   (broadcast! ensemble-host-broadcast!))
 
-(def (open-ensemble-actor-host (did : :string) (cap-ctx : CapabilityContext)
+(def (open-ensemble-actor-host (did : :string) cap-ctx
                                config: (cfg :? NetworkConfig := #f)
                                limits: (lim :? NetworkLimits := #f)
                                slab-pool-cap: (pool-cap : :fixnum := +default-slab-pool-cap+))
@@ -481,7 +492,7 @@
                             stream-limits:
                               (StreamLimits recv-window: +net-stream-window-bytes+
                                             outbound-buffer: +net-stream-window-bytes+)))))
-         (net (new-network did cap-ctx (NetworkMonitor mon) limits: net-lim config: net-cfg))
+         (net (host-ensemble-new-network did cap-ctx (NetworkMonitor mon) limits: net-lim config: net-cfg))
          (fs (make-atomic-fxbox 0)) (fr (make-atomic-fxbox 0))
          (bs (make-atomic-fxbox 0)) (br (make-atomic-fxbox 0))
          (tb (make-atomic-fxbox 0)) (tf (make-atomic-fxbox 0))
@@ -515,10 +526,10 @@
     (vector-set! hbox 0 h)
     h))
 
-(def (%spawn-data-network! (h : ensemble-actor-host)) => Network
+(def (%spawn-data-network! (h : ensemble-actor-host))
   (let* ((dmon (ensemble-host-monitor (vector h) #t))
-         (dnet (new-network h.did h.cap-ctx (NetworkMonitor dmon)
-                            limits: h.net-lim config: h.net-cfg)))
+         (dnet (host-ensemble-new-network h.did h.cap-ctx (NetworkMonitor dmon)
+                                          limits: h.net-lim config: h.net-cfg)))
     (let cas ()
       (let* ((cur (:- (struct-atomic-ref ensemble-actor-host h data-nets acquire) :list))
              (nxt (cons dnet cur)))
@@ -531,7 +542,7 @@
   (let lp ((i 0) (acc '()))
     (if (fx>= i (fxmax 1 lanes))
       (reverse acc)
-      (lp (fx+ i 1) (cons (Network-listen! (%spawn-data-network! h) addr) acc)))))
+      (lp (fx+ i 1) (cons (host-ensemble-network-listen! (%spawn-data-network! h) addr) acc)))))
 
 (def (ensemble-host-connect-data! (h : ensemble-actor-host) (peer-did : :string)
                                   (lane-addrs : :list)) => :vector
@@ -547,7 +558,7 @@
 (def (ensemble-host-tx-pool (h : ensemble-actor-host)) => slab-buffer-pool (ensemble-actor-host-tx-slab-pool h))
 (def (ensemble-host-rx-pool (h : ensemble-actor-host)) => slab-buffer-pool (ensemble-actor-host-rx-slab-pool h))
 (def (ensemble-host-recycle-rx-slab! (h : ensemble-actor-host) (buf : :u8vector)) => :boolean (slab-pool-release! (ensemble-actor-host-rx-slab-pool h) buf))
-(def (ensemble-host-listen! (h : ensemble-actor-host) (addr : Address)) => Address (Network-listen! (ensemble-actor-host-network h) addr))
+(def (ensemble-host-listen! (h : ensemble-actor-host) (addr : Address)) => Address (:- (host-ensemble-network-listen! (ensemble-actor-host-network h) addr) Address))
 (def (ensemble-host-register-peer-addrs! (h : ensemble-actor-host) (peer-did : :string) (addrs : :list)) => :void
   (concurrent-table-set! (ensemble-actor-host-peer-addrs h) peer-did addrs) (void))
 (def (ensemble-host-connect! (h : ensemble-actor-host) (peer-did : :string) (addrs : :list)) => peer-channel
@@ -581,7 +592,7 @@
         (using (c ch :- peer-channel)
           (remove-peer-channel! s c #t)
           (with-catch void (lambda () (Writer-close c.writer)))
-          (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))))))
+          (with-catch void (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))))))
 
 (def (%ensemble-host-send-raw-slab-default! (h : ensemble-actor-host) (peer-did : :string)
                                             (actor-name : :string) (tag : :string)
@@ -650,7 +661,7 @@
               (%wake-channel-waiters! s c)
               (with-catch void (lambda () (Writer-close c.writer)))))
           chs)
-        (for-each (lambda (dn) (with-catch void (lambda () (Network-close (:- dn Network))))) dnets)
-        (with-catch void (lambda () (Network-close s.network)))
+        (for-each (lambda (dn) (with-catch void (lambda () (host-ensemble-network-close! dn)))) dnets)
+        (with-catch void (lambda () (host-ensemble-network-close! s.network)))
         (when (native-actor-dispatch-pool? dp)
           (native-actor-dispatch-pool-close! (:- dp native-actor-dispatch-pool)))))))

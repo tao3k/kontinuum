@@ -13,13 +13,12 @@
 ;;; Uses Gerbil Standard Library `:std/crypto/digest`, `:std/crypto/hmac`, and
 ;;; `:std/vector/u8vector` directly.
 
-(import :std/crypto/digest
-        :std/crypto/hmac
-        :std/sync/atomic
+(import :std/sync/atomic
         :std/vector/u8vector
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-arch-name
-                 host-os-port-system-os-tag))
+                 host-os-port-system-os-tag)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256 host-crypto-sha256))
 
 (export
   +tp-reject-no-aead+
@@ -60,8 +59,8 @@
             #x2d #x2d #x0a #x90 #xcf #x1a #x5a #x4c #x5d #xb0 #x2d #x56 #xec #xc4 #xc5 #xbf))
 
 (def (hkdf-sha256-kat-ok?) => :boolean
-  (let* ((prk (hmac-sha256 +hkdf-a1-salt+ +hkdf-a1-ikm+))
-         (okm (hmac-sha256 prk +hkdf-a1-info+)))
+  (let* ((prk (host-crypto-hmac-sha256 +hkdf-a1-salt+ +hkdf-a1-ikm+))
+         (okm (host-crypto-hmac-sha256 prk +hkdf-a1-info+)))
     (equal? okm +hkdf-a1-okm32+)))
 
 (def +u64-max+ #xFFFFFFFFFFFFFFFF)
@@ -93,14 +92,14 @@
       (subu8vector-move! +mkv-dom-bytes+ 0 11 seed-buf 0)
       (u8vector-u64-set! seed-buf 11 (bitwise-and model-digest #xFFFFFFFFFFFFFFFF) big)
       (u8vector-u32-set! seed-buf 19 (bitwise-and quant-mode #xFFFFFFFF) big)
-      (let lp ((i 0) (prev (sha256 seed-buf)))
+      (let lp ((i 0) (prev (host-crypto-sha256 seed-buf)))
         (if (fx>= i count)
           1
           (begin
             (subu8vector-move! prev 0 32 step-buf 0)
             (u8vector-u32-set! step-buf 32 (u32vector-ref zones-u32 i) big)
             (u8vector-u64-set! step-buf 36 (u64vector-ref digs-u64 i) big)
-            (let ((dst (sha256 step-buf)))
+            (let ((dst (host-crypto-sha256 step-buf)))
               (subu8vector-move! dst 0 32 out-u8 (fx* i 32))
               (lp (fx+ i 1) dst)))))))))
 
@@ -125,7 +124,7 @@
       (u8vector-u32-set! buf 62 (bitwise-and decode-flags #xFFFFFFFF) big)
       (u8vector-u64-set! buf 66 (bitwise-and seed #xFFFFFFFFFFFFFFFF) big)
       (u8vector-u64-set! buf 74 (bitwise-and fact-kt #xFFFFFFFFFFFFFFFF) big)
-      (let ((d (sha256 buf)))
+      (let ((d (host-crypto-sha256 buf)))
         (subu8vector-move! d 0 32 out-key32 0)
         1))))
 

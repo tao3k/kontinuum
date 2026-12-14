@@ -22,7 +22,6 @@
 ;;;   - `dev/proofs/lean/SelfEvolutionEval.lean`
 
 (import (only-in :clan/poo/object .ref)
-        (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         :tao3k/kontinuum/std/ops/completion-gate
         :std/sync/atomic
@@ -39,7 +38,8 @@
                  epistemic-provenance-seal-create
                  epistemic-provenance-seal-equal?)
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export (struct-out producer-digest)
         (struct-out evidence-entry)
@@ -86,14 +86,14 @@
   (string-append
     "sha256:"
     (hex-encode
-      (sha256
+      (host-crypto-sha256
         (string->utf8
           (call-with-output-string
             (lambda (port)
               (write (list 'kontinuum.evidence-payload.v1 qdig cdig payload) port))))))))
 
 (def (%sha256-sixty-bit-digest (tag : :symbol) (payload : :string)) => :fixnum
-  (let* ((raw  (sha256 (string->utf8 (string-append (symbol->string tag) ":" payload))))
+  (let* ((raw  (host-crypto-sha256 (string->utf8 (string-append (symbol->string tag) ":" payload))))
          (mask (- (arithmetic-shift 1 60) 1)))
     (let lp ((i 0 :- :fixnum) (acc 0)) => :fixnum
       (if (fx>= i 8)

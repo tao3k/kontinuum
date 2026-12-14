@@ -24,8 +24,8 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        :std/crypto/cipher
-        :std/crypto/libcrypto
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 host-crypto-aes-256-ctr-encrypt)
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -244,7 +244,7 @@
                       (if c.aead?
                         (let* ((iv  (tcp-make-frame-iv c.session-salt lane seq))
                                (ct  (if (fx= got 0) payload
-                                      (encrypt (make-Cipher::aes-256-ctr) c.k-enc iv payload)))
+                                      (host-crypto-aes-256-ctr-encrypt c.k-enc iv payload)))
                                (tag (tcp-compute-frame-tag c.k-mac hdr iv ct)))
                           (tcp-write-all! wr hdr +tcp-hdr-bytes+)
                           (tcp-write-all! wr iv +tcp-iv-bytes+)

@@ -12,12 +12,14 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric)
-        :std/io
         :std/vector/u8vector
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-file-info-size
+                 host-storage-file-info
+                 host-storage-call-with-input-file))
 
 (export
   ;; MOP receiver generics
@@ -197,7 +199,7 @@
         (lp (fx+ i 1) (fnv64-mix-u32-le h (##flonum->ieee754-32 (f32vector-ref fv i))))))))
 
 ;;; ============================================================================
-;;; 4. Buffered Binary File Readers (`:std/io`)
+;;; 4. Buffered Binary File Readers (via Tier-1 `HostStorageCap.`)
 ;;; ============================================================================
 
 (def (read-file-u8-prefix (path : :string) (cap-bytes : :integer)) => :u8vector
@@ -205,14 +207,13 @@
          (n   (min fsz cap-bytes))
          (buf (make-u8vector (max 0 n) 0)))
     (when (> n 0)
-      (call-with-file-reader path
-        (lambda (reader)
-          (let ((br (open-buffered-reader reader (* 256 1024))))
-            (let lp ((off 0))
-              (when (< off n)
-                (let ((got (BufferedReader-read br buf off n)))
-                  (when (<= got 0) (error "binary-cursor: short file read" path off n))
-                  (lp (+ off got)))))))))
+      (host-storage-call-with-input-file [path: path char-encoding: 'ISO-8859-1]
+        (lambda (port)
+          (let lp ((off 0))
+            (when (< off n)
+              (let ((got (read-subu8vector buf off n port)))
+                (when (<= got 0) (error "binary-cursor: short file read" path off n))
+                (lp (+ off got))))))))
     buf))
 
 (def (read-file-u8-all (path : :string)) => :u8vector

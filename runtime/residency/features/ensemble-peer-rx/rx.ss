@@ -31,7 +31,12 @@
         :std/sync/concurrent
         :std/sync/nursery
         :std/sync/threads
-        :std/ensemble/network
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 Stream Network
+                 host-ensemble-stream-close!
+                 host-ensemble-network-close!
+                 host-ensemble-network-connect!
+                 host-ensemble-connection-open-stream!)
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
@@ -178,7 +183,7 @@
                               (rx-buf-cap-bytes : :fixnum)
                               (peer-did : :string)
                               (ch : peer-channel)
-                              (stream : Stream)
+                              stream
                               on-ctrl-close!
                               (data-lane? : :boolean := #f))
   => :thread
@@ -210,7 +215,7 @@
           (with-catch
             (lambda (_e)
               (close-lane!)
-              (with-catch void (lambda () (Stream-close stream))))
+              (with-catch void (lambda () (host-ensemble-stream-close! stream))))
             (lambda ()
               (let loop ()
                 (when (rx-buf-read-exact-or-eof! rx hdr 4)
@@ -387,24 +392,24 @@
                 (with-catch void (lambda () (close-data-channel! (:- ch peer-channel) #t))))
               (when dn
                 (remove-data-net! dn)
-                (with-catch void (lambda () (Network-close (:- dn Network))))))
+                (with-catch void (lambda () (host-ensemble-network-close! dn)))))
             (lp (fx+ i 1))))
         (raise e))
       (lambda ()
         (parallel-for 0 n
           (lambda (idx)
             (let ((la (vector-ref addrs-vec idx))
-                  (dn (:- (spawn-data-net!) Network)))
+                  (dn (spawn-data-net!)))
               (vector-set! dn-vec idx dn)
               (with-catch
                 (lambda (de)
                   (vector-set! dn-vec idx #f)
                   (remove-data-net! dn)
-                  (with-catch void (lambda () (Network-close dn)))
+                  (with-catch void (lambda () (host-ensemble-network-close! dn)))
                   (raise de))
                 (lambda ()
-                  (let* ((cn (Network-connect! dn peer-did (list (:- la Address)) #f))
-                         (st (Connection-open-stream! cn proto-id #f))
+                  (let* ((cn (host-ensemble-network-connect! dn peer-did (list (:- la Address)) #f))
+                         (st (host-ensemble-connection-open-stream! cn proto-id #f))
                          (ch (install-data-stream! peer-did st)))
                     (vector-set! vec idx ch))))))
           workers: (fxmax 1 n))))

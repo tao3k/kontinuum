@@ -12,8 +12,7 @@
 ;;; verification, atomic `.1` rotation planning & policy hot-reload validation
 ;;; run in pure Gerbil-Scheme.
 
-(import (only-in :std/crypto/digest sha256)
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/atomic
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
@@ -23,7 +22,8 @@
                  host-signal-remove-handler!
                  host-signal-raise-self!)
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export audit-chain-policy-reload-caps
         emmu-has-audit-chain-policy-reload?
@@ -81,7 +81,7 @@
   (make-u8vector 32 0))
 
 (def (%sha256-string (s : :string))
-  (sha256 (string->utf8 s)))
+  (host-crypto-sha256 (string->utf8 s)))
 
 (def (%acpr-compute-entry-hash prev-hash seq policy-epoch tenant-domain
                                event-kind http-status payload-digest)
@@ -95,7 +95,7 @@
       (%acpr-put-le32! meta 16 tenant-domain)
       (%acpr-put-le32! meta 20 event-kind)
       (%acpr-put-le32! meta 24 http-status)
-      (sha256 (u8vector-append +acpr-domain-tag+ prev-hash meta payload-digest)))))
+      (host-crypto-sha256 (u8vector-append +acpr-domain-tag+ prev-hash meta payload-digest)))))
 
 (def (%acpr-verify-chain-link exp-seq exp-prev ent-seq ent-prev
                               policy-epoch tenant-domain event-kind http-status

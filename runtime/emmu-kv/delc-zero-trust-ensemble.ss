@@ -26,15 +26,14 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        :std/crypto/digest
-        :std/crypto/hmac
         :std/sync/threads
         :std/vector/u8vector
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
-        :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight)
+        :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256))
 
 (export
   +delc-graft-wire-bytes+
@@ -226,8 +225,8 @@
       (subu8vector-move! +delc-weaver-info-prefix+ 0 17 info 0)
       (u8vector-u64-set! info 17 model-digest big)
       (u8vector-set! info 25 1)
-      (let ((prk (hmac-sha256 salt master-secret)))
-        (hmac-sha256 prk info)))))
+      (let ((prk (host-crypto-hmac-sha256 salt master-secret)))
+        (host-crypto-hmac-sha256 prk info)))))
 
 ;; Domain-isolated single-flight key: binds tenant KDF key + domain_tag + base sf-key
 ;; via HMAC-SHA256, making cross-tenant single-flight key collisions impossible.
@@ -247,7 +246,7 @@
         (subu8vector-move! +delc-sf-dom-prefix+ 0 17 msg 0)
         (u8vector-u64-set! msg 17 domain-tag big)
         (subu8vector-move! base32 0 32 msg 25)
-        (hmac-sha256 tenant-key msg)))))
+        (host-crypto-hmac-sha256 tenant-key msg)))))
 
 ;; ── 3. L1 Wire-Exact 284-Byte mTLS Speculative Tree Graft Codec ─────────────
 
@@ -340,7 +339,7 @@
               (subu8vector-move! h-dirty32 0 32 buf 220)
               ;; [252..283] Weaver HMAC-SHA256 over header+body [0..251]
               (let* ((body (subu8vector buf 0 +delc-graft-mac-offset+))
-                     (mac  (hmac-sha256 tenant-key body)))
+                     (mac  (host-crypto-hmac-sha256 tenant-key body)))
                 (subu8vector-move! mac 0 32 buf +delc-graft-mac-offset+)
                 buf))))))))
 
@@ -363,7 +362,7 @@
        (reject 'invalid-tenant-key))
       (else
        (let* ((body     (subu8vector frame 0 +delc-graft-mac-offset+))
-              (expected (hmac-sha256 tenant-key body)))
+              (expected (host-crypto-hmac-sha256 tenant-key body)))
          (if (not (%ct-u8-eq32? expected 0 frame +delc-graft-mac-offset+))
            (reject 'mac-mismatch)
            (let* ((flags    (u8vector-u32-ref frame 4 big))

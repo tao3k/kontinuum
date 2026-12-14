@@ -24,7 +24,8 @@
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
-        :std/crypto/cipher
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
+                 host-crypto-aes-256-ctr-decrypt)
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
@@ -176,7 +177,7 @@
                            (not (tcp-ct-equal? (tcp-compute-frame-tag s.k-mac hdr iv ct) tag)))
                      (%srv-atomic-add! s auth-fails 1)
                      (let* ((pt (if (fx= plen 0) ct
-                                  (decrypt (make-Cipher::aes-256-ctr) s.k-enc iv ct)))
+                                  (host-crypto-aes-256-ctr-decrypt s.k-enc iv ct)))
                             (ok-dig? (or (not s.require-0ulp?)
                                          (= (crc32c-4lane-digest64 pt plen) dig))))
                        (if (not ok-dig?)

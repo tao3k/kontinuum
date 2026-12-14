@@ -23,7 +23,6 @@
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO raw `mutex-lock!`.
 
 (import :std/format
-        (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         (only-in :clan/poo/object .cc .def .mix .o .@)
         (only-in :clan/poo/mop .defgeneric prototype)
@@ -32,7 +31,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
   +DEFAULT-MAX-ABDUCT-DECIMAL-MAG+
@@ -100,7 +100,7 @@
     (string-append
       "dco-sha256:"
       (hex-encode
-        (sha256
+        (host-crypto-sha256
           (string->utf8
             (call-with-output-string
               (lambda (p) (write payload p)))))))))

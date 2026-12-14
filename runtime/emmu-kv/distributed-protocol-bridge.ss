@@ -10,14 +10,14 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu-kv/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
-(import (only-in :std/crypto/digest sha256)
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
-        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload)
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export distributed-protocol-bridge-caps
         emmu-has-distributed-protocol-bridge?
@@ -285,7 +285,7 @@
         (%dpb-put-be64! hdr 4  (if (>= checkpoint-epoch 0) checkpoint-epoch 0))
         (%dpb-put-be64! hdr 12 (if (>= policy-epoch 0) policy-epoch 0))
         (%dpb-put-be32! hdr 20 sid-len)
-        (substring (hex-encode (sha256 (u8vector-append +dpb-fp-domain-sep+ hdr sid-u8))) 0 16)))))
+        (substring (hex-encode (host-crypto-sha256 (u8vector-append +dpb-fp-domain-sep+ hdr sid-u8))) 0 16)))))
 
 (def (%tenant-cache-lookup-key (tenant-domain : :integer) (cache-key : :string))
   (string-append (number->string tenant-domain) "::" cache-key))

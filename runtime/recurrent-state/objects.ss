@@ -6,8 +6,7 @@
 ;;; (Dual-Layer ADR-0005: Gerbil v0.19 typed final structs for kv-block/kv-pool
 ;;; hot paths + POO prototype inheritance for PagedKV / MLA / HybridSSM states).
 
-(import :std/crypto/digest
-        (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox? atomic-fxbox-ref atomic-fxbox-compare-and-swap! memory-order)
+(import (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox? atomic-fxbox-ref atomic-fxbox-compare-and-swap! memory-order)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/runtime/recurrent-state/features/tier-block-pool/objects
         :clan/poo/object
@@ -15,7 +14,8 @@
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
                  make-compiler-recurrent-kv-capability
-                 register-compiler-recurrent-kv-capability!))
+                 register-compiler-recurrent-kv-capability!)
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export (struct-out kv-pool)
         create-kv-pool
@@ -121,7 +121,7 @@
 (def (merkle-extend (parent-hash : :string) (kind : :symbol) (token : :string))
   => :string
   (let* ((payload (string-append parent-hash "|" (symbol->string kind) "|" token))
-         (bytes (sha256 (string->bytes payload))))
+         (bytes (host-crypto-sha256 (string->bytes payload))))
     (:- (substring (bytes->hex-string bytes) 0 16) :string)))
 
 ;;; Base POO Prototype for Continuation Recurrent State.

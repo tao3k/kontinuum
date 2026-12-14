@@ -18,14 +18,14 @@
 ;;;   - Thread-safe Actor-Fanout mutex protecting per-session monotonic epoch
 ;;;     fencing ledger and cluster handoff counters.
 
-(import (only-in :std/crypto/digest sha256)
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-be u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge)
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export distributed-handoff-mesh-caps
         emmu-has-distributed-handoff-mesh?
@@ -122,7 +122,7 @@
 
 (def (distributed-handoff-mesh-node-hash (node-id : :string))
   (if (and (string? node-id) (> (string-length node-id) 0))
-    (let* ((d (sha256 (u8vector-append +dhm-node-id-domain+ (string->utf8 node-id))))
+    (let* ((d (host-crypto-sha256 (u8vector-append +dhm-node-id-domain+ (string->utf8 node-id))))
            (h (u8-ref-u32-be d 0)))
       (if (= h 0) 1 h))
     0))
@@ -198,7 +198,7 @@
         (%dhm-put-be32! hdr 28 (u8vector-length sid-u8))
         (%dhm-put-be32! tlen-buf 0 (u8vector-length tkt-u8))
         (hex-encode
-          (sha256
+          (host-crypto-sha256
             (u8vector-append +dhm-envelope-domain+ hdr sid-u8 +dhm-sep-pipe+ tlen-buf tkt-u8)))))))
 
 (def (%verify-seal-hex td src-h dst-h src-ep dst-ep hops ckpts sid tkt-hex exp-hex)

@@ -37,7 +37,6 @@
 ;;; ZERO C/FFI, ZERO `Any`.
 
 (import :std/sync/atomic
-        :std/crypto/hmac
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector)
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-codec
@@ -49,7 +48,8 @@
         "thought-graph-ascent-bridge.ss"
         "thought-graph-lemma-capsule.ss"
         "thought-graph-frame-batch-driver.ss"
-        "thought-graph-byzantine-capsule-mesh.ss")
+        "thought-graph-byzantine-capsule-mesh.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256))
 
 (export
   +cxl-rdma-wire-frame-bytes+
@@ -348,7 +348,7 @@
       ;; Compute 32B RFC-5869 HKDF-SHA256 AEAD tag over `[base+8 .. base+348)` (`340 B`)
       (subu8vector-move! buf (fx+ base +off-pay-start+) (fx+ base +off-hmac32+)
                          hmac-scratch 0)
-      (let ((mac (hmac-sha256 tkey32 hmac-scratch)))
+      (let ((mac (host-crypto-hmac-sha256 tkey32 hmac-scratch)))
         (subu8vector-move! mac 0 32 buf (fx+ base +off-hmac32+)))
       ;; Compute 4B Castagnoli CRC32C over `[base+8 .. base+380)` (`372 B`)
       (let ((crc (crc32c-subu8vector buf (fx+ base +off-pay-start+) (fx+ base +off-crc32c+))))
@@ -545,7 +545,7 @@
                     (begin
                       (subu8vector-move! buf (fx+ base +off-pay-start+) (fx+ base +off-hmac32+)
                                          ep.hmac-body-scratch 0)
-                      (let* ((exp-mac (hmac-sha256 ep.tenant-key-32 ep.hmac-body-scratch))
+                      (let* ((exp-mac (host-crypto-hmac-sha256 ep.tenant-key-32 ep.hmac-body-scratch))
                              (mac-ok? (efg-ct-eq32? exp-mac 0 buf (fx+ base +off-hmac32+))))
                         (if (not mac-ok?)
                           (begin

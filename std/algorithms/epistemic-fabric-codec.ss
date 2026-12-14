@@ -7,8 +7,8 @@
 ;;; 284-byte authenticated speculative tree graft capsule codec.
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`.
 
-(import :std/crypto/hmac
-        :std/vector/u8vector)
+(import :std/vector/u8vector
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-hmac-sha256))
 
 (export
   +efg-compact-graft-bytes+
@@ -75,7 +75,7 @@
       (subu8vector-move! +efg-kdf-info+ 0 17 info 0)
       (u8vector-u64-set! info 17 model-digest big)
       (u8vector-set! info 25 1)
-      (hmac-sha256 (hmac-sha256 salt master-secret) info))))
+      (host-crypto-hmac-sha256 (host-crypto-hmac-sha256 salt master-secret) info))))
 
 (def (%efg-pack-parents-16b (parents : :u32vector) (tlen : :fixnum)
                             (dst : :u8vector) (off : :fixnum)) => :boolean
@@ -145,6 +145,6 @@
             #f
             (begin
               (subu8vector-move! h-dirty32 0 32 buf 220)
-              (let ((mac (hmac-sha256 tenant-key (subu8vector buf 0 +efg-graft-mac-offset+))))
+              (let ((mac (host-crypto-hmac-sha256 tenant-key (subu8vector buf 0 +efg-graft-mac-offset+))))
                 (subu8vector-move! mac 0 32 buf +efg-graft-mac-offset+)
                 buf))))))))

@@ -36,10 +36,14 @@
   with-host-console-capability
   host-console-error-port
   host-console-output-port
+  host-console-input-port
   host-console-emit-stderr!
   host-console-emit-stdout!
+  host-console-display
+  host-console-displayln
   host-console-flush-stderr!
   host-console-flush-stdout!
+  host-console-read-line
   hermetic-host-console-stderr-text
   hermetic-host-console-stdout-text
   hermetic-host-console-reset!)
@@ -57,10 +61,12 @@
 (define-type HostConsoleContract
   (.mix (Record error-port:   [ProcedureType]
                 output-port:  [ProcedureType]
+                input-port:   [ProcedureType]
                 emit-stderr!: [ProcedureType]
                 emit-stdout!: [ProcedureType]
                 flush-stderr!: [ProcedureType]
-                flush-stdout!: [ProcedureType])
+                flush-stdout!: [ProcedureType]
+                read-line!:   [ProcedureType])
         CapabilitySliceContract))
 
 (.def (HostConsoleCap. self [CapabilitySliceBase.])
@@ -70,6 +76,7 @@
 
 (def (%posix-error-port)  (current-error-port))
 (def (%posix-output-port) (current-output-port))
+(def (%posix-input-port)  (current-input-port))
 
 (def (%posix-emit-stderr! msg)
   (display msg (current-error-port))
@@ -87,15 +94,20 @@
   (force-output (current-output-port))
   (void))
 
+(def (%posix-read-line!)
+  (read-line (current-input-port)))
+
 (.def (PosixHostConsoleCap. self [HostConsoleCap.])
   provider-id:   'posix-host-console
   registered?:   #t
   error-port:    %posix-error-port
   output-port:   %posix-output-port
+  input-port:    %posix-input-port
   emit-stderr!:  %posix-emit-stderr!
   emit-stdout!:  %posix-emit-stdout!
   flush-stderr!: %posix-flush-stderr!
-  flush-stdout!: %posix-flush-stdout!)
+  flush-stdout!: %posix-flush-stdout!
+  read-line!:    %posix-read-line!)
 
 (def (make-host-console-capability
        (id : :symbol)
@@ -104,15 +116,19 @@
        (%emit-err!  #f)
        (%emit-out!  #f)
        (%flush-err! #f)
-       (%flush-out! #f))
+       (%flush-out! #f)
+       (%in-port    #f)
+       (%read-ln!   #f))
   (.mix (.o provider-id:   id
             registered?:   #t
             error-port:    (or %err-port %posix-error-port)
             output-port:   (or %out-port %posix-output-port)
+            input-port:    (or %in-port  %posix-input-port)
             emit-stderr!:  (or %emit-err! %posix-emit-stderr!)
             emit-stdout!:  (or %emit-out! %posix-emit-stdout!)
             flush-stderr!: (or %flush-err! %posix-flush-stderr!)
-            flush-stdout!: (or %flush-out! %posix-flush-stdout!))
+            flush-stdout!: (or %flush-out! %posix-flush-stdout!)
+            read-line!:    (or %read-ln! %posix-read-line!))
         HostConsoleCap.))
 
 ;; Drains newly written characters from an in-memory string output port and
@@ -127,24 +143,48 @@
         ""
         (:- (apply string-append chunks) :string)))))
 
-;; Wait-free CAS-COW in-memory hermetic console (ZERO physical OS fd 1/2 writes).
-(def (make-hermetic-host-console-capability (id : :symbol := 'hermetic-host-console))
+(def (%stdin-lines->string (lines : :list)) => :string
+  (if (null? lines)
+    ""
+    (let lp ((xs lines) (acc ""))
+      (if (null? xs)
+        acc
+        (lp (cdr xs) (string-append acc (:- (car xs) :string) "\n"))))))
+
+;; Wait-free CAS-COW in-memory hermetic console (ZERO physical OS fd 0/1/2 I/O).
+(def (make-hermetic-host-console-capability
+       (id : :symbol := 'hermetic-host-console)
+       stdin-lines: (initial-stdin : :list := '()))
   (let ((err-port (open-output-string))
         (out-port (open-output-string))
+        (in-port  (open-input-string (%stdin-lines->string initial-stdin)))
         (err-log  (make-atomic-box '()))
-        (out-log  (make-atomic-box '())))
-    (.mix (.o provider-id:   id
-              registered?:   #t
+        (out-log  (make-atomic-box '()))
+        (in-queue (make-atomic-box (:- initial-stdin :list))))
+    (.mix (.o provider-id:       id
+              registered?:       #t
               hermetic-err-port: err-port
               hermetic-out-port: out-port
+              hermetic-in-port:  in-port
               hermetic-err-log:  err-log
               hermetic-out-log:  out-log
+              hermetic-in-queue: in-queue
               error-port:    (lambda () err-port)
               output-port:   (lambda () out-port)
+              input-port:    (lambda () in-port)
               emit-stderr!:  (lambda (msg) (display msg err-port) (void))
               emit-stdout!:  (lambda (msg) (display msg out-port) (void))
               flush-stderr!: (lambda () (%drain-string-port-into! err-port err-log) (void))
-              flush-stdout!: (lambda () (%drain-string-port-into! out-port out-log) (void)))
+              flush-stdout!: (lambda () (%drain-string-port-into! out-port out-log) (void))
+              read-line!:
+                (lambda ()
+                  (let lp ()
+                    (let ((old (:- (atomic-box-ref in-queue (memory-order acquire)) :list)))
+                      (if (null? old)
+                        #!eof
+                        (if (eq? (atomic-box-compare-and-swap! in-queue old (cdr old) (memory-order acquire-release)) old)
+                          (car old)
+                          (lp)))))))
           HostConsoleCap.)))
 
 (def (hermetic-host-console-stderr-text cap) => :string
@@ -174,6 +214,9 @@
 (def (host-console-output-port)
   ((.@ (active-host-console-capability) output-port)))
 
+(def (host-console-input-port)
+  ((.@ (active-host-console-capability) input-port)))
+
 (def (host-console-emit-stderr! msg) => :void
   ((.@ (active-host-console-capability) emit-stderr!) msg)
   (void))
@@ -182,6 +225,16 @@
   ((.@ (active-host-console-capability) emit-stdout!) msg)
   (void))
 
+(def (host-console-display val) => :void
+  (display val (host-console-output-port))
+  (void))
+
+(def (host-console-displayln . args) => :void
+  (let ((out (host-console-output-port)))
+    (for-each (lambda (x) (display x out)) args)
+    (newline out)
+    (void)))
+
 (def (host-console-flush-stderr!) => :void
   ((.@ (active-host-console-capability) flush-stderr!))
   (void))
@@ -189,3 +242,6 @@
 (def (host-console-flush-stdout!) => :void
   ((.@ (active-host-console-capability) flush-stdout!))
   (void))
+
+(def (host-console-read-line)
+  ((.@ (active-host-console-capability) read-line!)))

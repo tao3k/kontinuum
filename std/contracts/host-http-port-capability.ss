@@ -118,7 +118,10 @@
 (defmethod {log %posix-quiet-http-sink}
   (lambda (_self record)
     (when (<= (Record-level record) ERROR)
-      (displayln "[kontinuum-http ERROR] " (Record-msg record) (host-console-error-port))))
+      (host-console-emit-stderr!
+        (string-append "[kontinuum-http ERROR] "
+                       (with-output-to-string (lambda () (display (Record-msg record))))
+                       "\n"))))
   interface: Logger)
 
 (defmethod {start! %posix-quiet-http-sink} void interface: LogSink)

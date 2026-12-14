@@ -78,7 +78,8 @@
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/reasoning/temporal-causality/objects
-        :tao3k/kontinuum/reasoning/decision-head/decision-head)
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!))
 (export main)
 
 (def (gkv-receipt-opt? x)
@@ -496,9 +497,9 @@
                                   (string-append model-dir "/tokenizer.json")))))
     (unless (= (c-kont-backend-available backend-req) 1)
       (error "Requested inference backend unavailable" backend-req))
-    (displayln "=== Kontinuum Actor-Fanout Inference Server ===")
-    (displayln (format-serve-boot-banner boot-plan))
-    (force-output)
+    (host-console-displayln "=== Kontinuum Actor-Fanout Inference Server ===")
+    (host-console-displayln (format-serve-boot-banner boot-plan))
+    (host-console-flush-stdout!)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
            (_ (unless tok
@@ -714,7 +715,7 @@
                     max-connections: 512
                     request-timeout-s: 30
                     response-timeout-s: 300)))
-      (displayln
+      (host-console-displayln
         (format-serve-ready-banner
           (hash ("port" port-num) ("model" model-name)
                 ("backend" (c-kont-engine-backend-name engine)) ("device" (c-kont-engine-device-name engine))
@@ -741,7 +742,7 @@
                 ("ensemble"
                  (and (serve-ensemble-handle? ens-hdl)
                       (string-append (serve-ensemble-handle-did ens-hdl) " @ " (serve-ensemble-handle-listen-addr ens-hdl)))))))
-      (force-output)
+      (host-console-flush-stdout!)
       (scheduler-loop! st)
       ;; Graceful SIGINT/SIGTERM drain: stop HTTP & Ensemble BEFORE arena teardown.
       (for-each (lambda (f) (f))
@@ -760,8 +761,8 @@
       (let ((live-hbm (emmu-arena-live-blocks arena))
             (live-ssm (emmu-arena-ssm-live-slots arena))
             (live-dram (emmu-arena-dram-live-blocks arena)))
-        (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm " ssm_live_slots=" live-ssm " dram_live_slabs=" live-dram)
-        (force-output)
+        (host-console-displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm " ssm_live_slots=" live-ssm " dram_live_slabs=" live-dram)
+        (host-console-flush-stdout!)
         (c-kont-engine-set-wake-fd engine -1)
         (when (car wake-pair) (with-catch void (lambda () (host-wake-pipe-close! (car wake-pair)))))
         (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx-pf) (c-kont-batch-ctx-destroy bctx)
