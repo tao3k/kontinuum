@@ -46,10 +46,7 @@ module ics_literature_counterattack_spec {
       lit1CompressorCollisions' = (if ((nextN > COMPRESSOR_SLOTS)) (lit1CompressorCollisions + 1) else lit1CompressorCollisions),
       lit3ModelSaturationOrGhost' = (if ((nextN > CONTEXT_IN_MODEL_CAP)) (lit3ModelSaturationOrGhost + 1) else lit3ModelSaturationOrGhost),
       lit4FlatCxlScanNodes' = nextN,
-      kontAmnesiaRegret' = kontAmnesiaRegret,
-      kontReorderHitPct' = kontReorderHitPct,
-      lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents,
-      lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
+      kontAmnesiaRegret' = kontAmnesiaRegret, kontReorderHitPct' = kontReorderHitPct, lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents, lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
     }
   }
 
@@ -61,10 +58,7 @@ module ics_literature_counterattack_spec {
     kontActiveCxlNodes' = KONT_ACTIVE_CAP,
     lit2EvictorAmnesiaEvents' = (lit2EvictorAmnesiaEvents + 1),
     lit4FlatCxlScanNodes' = nStoredFacts,
-    nStoredFacts' = nStoredFacts,
-    kontReorderHitPct' = kontReorderHitPct,
-    lit1CompressorCollisions' = lit1CompressorCollisions,
-    lit3ModelSaturationOrGhost' = lit3ModelSaturationOrGhost,
+    nStoredFacts' = nStoredFacts, kontReorderHitPct' = kontReorderHitPct, lit1CompressorCollisions' = lit1CompressorCollisions, lit3ModelSaturationOrGhost' = lit3ModelSaturationOrGhost,
     lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
   }
 
@@ -76,10 +70,7 @@ module ics_literature_counterattack_spec {
     kontActiveCxlNodes' = (if ((nStoredFacts <= KONT_ACTIVE_CAP)) nStoredFacts else KONT_ACTIVE_CAP),
     lit3ModelSaturationOrGhost' = (lit3ModelSaturationOrGhost + 1),
     lit4FlatCxlScanNodes' = nStoredFacts,
-    nStoredFacts' = nStoredFacts,
-    kontReorderHitPct' = kontReorderHitPct,
-    lit1CompressorCollisions' = lit1CompressorCollisions,
-    lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents,
+    nStoredFacts' = nStoredFacts, kontReorderHitPct' = kontReorderHitPct, lit1CompressorCollisions' = lit1CompressorCollisions, lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents,
     lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
   }
 
@@ -92,10 +83,7 @@ module ics_literature_counterattack_spec {
     kontReorderHitPct' = 100,
     lit4FlatCxlScanNodes' = nStoredFacts,
     lit4FlatReorderHitPct' = 1,
-    nStoredFacts' = nStoredFacts,
-    lit1CompressorCollisions' = lit1CompressorCollisions,
-    lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents,
-    lit3ModelSaturationOrGhost' = lit3ModelSaturationOrGhost,
+    nStoredFacts' = nStoredFacts, lit1CompressorCollisions' = lit1CompressorCollisions, lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents, lit3ModelSaturationOrGhost' = lit3ModelSaturationOrGhost,
   }
 
   action step = any {

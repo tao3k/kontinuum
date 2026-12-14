@@ -1,27 +1,19 @@
-// asp_marlin_turn_overlay_spec.qnt
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Bounded concurrent Red-Team vs Blue-Team adversarial state machine for the
-// Unified 5-Layer POO `user-case` Turn Overlay (`ASP x Marlin`, 6-Guard R0
-// Firewall & Zero Hot-Path IPC / Vocab Scan Overlap, RB-6A & RB-6B).
-//
-// Companion specs in `dev/proofs/quint/post-bandwidth-prose-moe/`:
-//   - `pruner_cegar_moe_lookahead_spec.qnt`
-//   - `cst_r0_and_grammar_catalog_spec.qnt`
+// GENERATED FROM `dev/proofs/lean/QuintProjection/AspMarlinTurnOverlaySpec.lean`
+// via `LeanPoo.Quint` (native Lean 4 POO prototype projection + delta mutants).
+// Do not hand-edit; run `just emit-leanpoo-quint`.
 
-module asp_marlin_turn_overlay_spec {
+module asp_marlin_turn_overlay_base {
+  pure val MAX_CACHED_LR_STEP_US = 50
 
-  // ---- Bounded Protocol Constants ----
-  pure val MAX_CACHED_LR_STEP_US: int = 50
-
-  // ---- Causal Stream & R0/R1 State ----
   var kvCommittedPos: int
   var r1LazySyncPending: int
   var logicalTokenPos: int
   var r0AllFiveGuardsClean: bool
   var r0DirectEmitCount: int
   var r1SoftTreeCount: int
-
-  // ---- Unified 5-Layer POO `user-case` Turn Overlay (`ASP x Marlin`, G11/G12) ----
   var aspGen: int
   var curAspGen: int
   var sealedKnowledgeTime: int
@@ -35,15 +27,6 @@ module asp_marlin_turn_overlay_spec {
   var lastCpuParseUs: int
   var lastGpuWaveUs: int
 
-  // ---- 6-Guard Unified R0 Firewall ----
-  val r0AllSixGuardsClean: bool =
-    r0AllFiveGuardsClean and
-    aspGen == curAspGen and
-    latestKnowledgeTime <= sealedKnowledgeTime and
-    taintClean and
-    from0Ulp
-
-  // ---- Initial State ----
   action init = all {
     kvCommittedPos' = 0,
     r1LazySyncPending' = 0,
@@ -51,7 +34,6 @@ module asp_marlin_turn_overlay_spec {
     r0AllFiveGuardsClean' = true,
     r0DirectEmitCount' = 0,
     r1SoftTreeCount' = 0,
-
     aspGen' = 1,
     curAspGen' = 1,
     sealedKnowledgeTime' = 10,
@@ -66,196 +48,205 @@ module asp_marlin_turn_overlay_spec {
     lastGpuWaveUs' = 12000,
   }
 
-  action unchangedStreamAndEmit = all {
-    kvCommittedPos' = kvCommittedPos,
-    r1LazySyncPending' = r1LazySyncPending,
-    logicalTokenPos' = logicalTokenPos,
-    r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-    r0DirectEmitCount' = r0DirectEmitCount,
-    r1SoftTreeCount' = r1SoftTreeCount,
-  }
+  val r0AllSixGuardsClean: bool = r0AllFiveGuardsClean and aspGen == curAspGen and latestKnowledgeTime <= sealedKnowledgeTime and taintClean and from0Ulp
 
-  // Red Attack RB-6A: Inject stale ASP workspace gen, late knowledgeTime
-  // retraction, or tainted packet into `user-case` POO turn overlay.
-  // Blue Defense: 6-Guard R0 blocks direct emit fail-closed while ASP scoped
-  // symbols still safely seed R1-Soft with 100% 0-ULP safety.
   action redInjectStaleOrTaintedAspMarlinPacket(lateRetraction: bool, staleGen: bool, tainted: bool): bool = {
-    val nextCurGen = if (staleGen) curAspGen + 1 else curAspGen
-    val nextLatestKt = if (lateRetraction) sealedKnowledgeTime + 1 else latestKnowledgeTime
+    val nextCurGen = (if (staleGen) (curAspGen + 1) else curAspGen)
+    val nextLatestKt = (if (lateRetraction) (sealedKnowledgeTime + 1) else latestKnowledgeTime)
     val nextTaintClean = not(tainted)
-    val sixGuardsOk =
-      r0AllFiveGuardsClean and
-      (aspGen == nextCurGen) and
-      (nextLatestKt <= sealedKnowledgeTime) and
-      nextTaintClean and
-      from0Ulp
+    val sixGuardsOk = and {
+    r0AllFiveGuardsClean,
+    (aspGen == nextCurGen),
+    (nextLatestKt <= sealedKnowledgeTime),
+    nextTaintClean,
+    from0Ulp
+  }
     all {
       curAspGen' = nextCurGen,
-      aspGen' = aspGen,
-      sealedKnowledgeTime' = sealedKnowledgeTime,
       latestKnowledgeTime' = nextLatestKt,
       taintClean' = nextTaintClean,
-      from0Ulp' = from0Ulp,
-      aspSymbolSeedCount' = aspSymbolSeedCount + 1,
-      staleAspBypassCount' = staleAspBypassCount,
-      r0DirectEmitCount' = if (sixGuardsOk) r0DirectEmitCount + 1 else r0DirectEmitCount,
-      r1SoftTreeCount' = r1SoftTreeCount + 1,
-      r1LazySyncPending' = if (sixGuardsOk) r1LazySyncPending + 2 else r1LazySyncPending,
-      logicalTokenPos' = if (sixGuardsOk) logicalTokenPos + 2 else logicalTokenPos,
-      kvCommittedPos' = kvCommittedPos,
-      r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-      hotPathIpcCount' = hotPathIpcCount,
-      fullVocabScanCount' = fullVocabScanCount,
-      lastCpuParseUs' = lastCpuParseUs,
-      lastGpuWaveUs' = lastGpuWaveUs,
+      aspSymbolSeedCount' = (aspSymbolSeedCount + 1),
+      r0DirectEmitCount' = (if (sixGuardsOk) (r0DirectEmitCount + 1) else r0DirectEmitCount),
+      r1SoftTreeCount' = (r1SoftTreeCount + 1),
+      r1LazySyncPending' = (if (sixGuardsOk) (r1LazySyncPending + 2) else r1LazySyncPending),
+      logicalTokenPos' = (if (sixGuardsOk) (logicalTokenPos + 2) else logicalTokenPos),
+      kvCommittedPos' = kvCommittedPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, aspGen' = aspGen, sealedKnowledgeTime' = sealedKnowledgeTime,
+      from0Ulp' = from0Ulp, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount,
+      lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
     }
   }
 
-  action blueRefreshCleanAspMarlinOverlay = all {
+  action blueRefreshCleanAspMarlinOverlay: bool = all {
     aspGen' = curAspGen,
-    curAspGen' = curAspGen,
     sealedKnowledgeTime' = latestKnowledgeTime,
-    latestKnowledgeTime' = latestKnowledgeTime,
     taintClean' = true,
     from0Ulp' = true,
-    aspSymbolSeedCount' = aspSymbolSeedCount,
-    staleAspBypassCount' = staleAspBypassCount,
-    hotPathIpcCount' = hotPathIpcCount,
-    fullVocabScanCount' = fullVocabScanCount,
-    lastCpuParseUs' = lastCpuParseUs,
-    lastGpuWaveUs' = lastGpuWaveUs,
-    unchangedStreamAndEmit,
+    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
+    r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, curAspGen' = curAspGen, latestKnowledgeTime' = latestKnowledgeTime,
+    aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount,
+    lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
-  action blueEmitR0CleanCone = all {
+  action blueEmitR0CleanCone: bool = all {
     r0AllSixGuardsClean,
-    r0DirectEmitCount' = r0DirectEmitCount + 1,
-    r1LazySyncPending' = r1LazySyncPending + 2,
-    logicalTokenPos' = logicalTokenPos + 2,
-    kvCommittedPos' = kvCommittedPos,
-    r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-    r1SoftTreeCount' = r1SoftTreeCount,
-    aspGen' = aspGen,
-    curAspGen' = curAspGen,
-    sealedKnowledgeTime' = sealedKnowledgeTime,
-    latestKnowledgeTime' = latestKnowledgeTime,
-    taintClean' = taintClean,
-    from0Ulp' = from0Ulp,
-    aspSymbolSeedCount' = aspSymbolSeedCount,
-    staleAspBypassCount' = staleAspBypassCount,
-    hotPathIpcCount' = hotPathIpcCount,
-    fullVocabScanCount' = fullVocabScanCount,
-    lastCpuParseUs' = lastCpuParseUs,
-    lastGpuWaveUs' = lastGpuWaveUs,
+    r0DirectEmitCount' = (r0DirectEmitCount + 1),
+    r1LazySyncPending' = (r1LazySyncPending + 2),
+    logicalTokenPos' = (logicalTokenPos + 2),
+    kvCommittedPos' = kvCommittedPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen,
+    curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean,
+    from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount,
+    fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
-  // Red Attack RB-6B (Gap G12): Attempt synchronous ASP IPC or full 262K vocab scan.
   action redInjectHotPathIpcOrVocabScan(gpuWaveUs: int): bool = {
-    val safeGpuUs = if (gpuWaveUs < MAX_CACHED_LR_STEP_US) MAX_CACHED_LR_STEP_US else gpuWaveUs
+    val safeGpuUs = (if ((gpuWaveUs < MAX_CACHED_LR_STEP_US)) MAX_CACHED_LR_STEP_US else gpuWaveUs)
     val cachedCpuUs = 35
     all {
-      hotPathIpcCount' = hotPathIpcCount,
-      fullVocabScanCount' = fullVocabScanCount,
       lastCpuParseUs' = cachedCpuUs,
       lastGpuWaveUs' = safeGpuUs,
-      aspGen' = aspGen,
-      curAspGen' = curAspGen,
-      sealedKnowledgeTime' = sealedKnowledgeTime,
-      latestKnowledgeTime' = latestKnowledgeTime,
-      taintClean' = taintClean,
-      from0Ulp' = from0Ulp,
-      aspSymbolSeedCount' = aspSymbolSeedCount,
-      staleAspBypassCount' = staleAspBypassCount,
-      unchangedStreamAndEmit,
+      kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
+      r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen,
+      sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
+      aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount,
     }
   }
 
-  action blueDrainR1LazySync = all {
-    r1LazySyncPending > 0,
-    kvCommittedPos' = kvCommittedPos + r1LazySyncPending,
+  action blueDrainR1LazySync: bool = all {
+    (r1LazySyncPending > 0),
+    kvCommittedPos' = (kvCommittedPos + r1LazySyncPending),
     r1LazySyncPending' = 0,
-    logicalTokenPos' = logicalTokenPos,
-    r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-    r0DirectEmitCount' = r0DirectEmitCount,
-    r1SoftTreeCount' = r1SoftTreeCount,
-    aspGen' = aspGen,
-    curAspGen' = curAspGen,
-    sealedKnowledgeTime' = sealedKnowledgeTime,
-    latestKnowledgeTime' = latestKnowledgeTime,
-    taintClean' = taintClean,
-    from0Ulp' = from0Ulp,
-    aspSymbolSeedCount' = aspSymbolSeedCount,
-    staleAspBypassCount' = staleAspBypassCount,
-    hotPathIpcCount' = hotPathIpcCount,
-    fullVocabScanCount' = fullVocabScanCount,
-    lastCpuParseUs' = lastCpuParseUs,
-    lastGpuWaveUs' = lastGpuWaveUs,
+    logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime,
+    taintClean' = taintClean, from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount,
+    hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
-  action step = any {
+  action baseStep = any {
+    blueRefreshCleanAspMarlinOverlay,
+    blueEmitR0CleanCone,
+    blueDrainR1LazySync,
     redInjectStaleOrTaintedAspMarlinPacket(true, false, false),
     redInjectStaleOrTaintedAspMarlinPacket(false, true, false),
     redInjectStaleOrTaintedAspMarlinPacket(false, false, true),
-    blueRefreshCleanAspMarlinOverlay,
-    blueEmitR0CleanCone,
     redInjectHotPathIpcOrVocabScan(12000),
-    blueDrainR1LazySync,
   }
 
-  // ---- Safety Invariants ----
-  val invStreamConservation: bool =
-    r1LazySyncPending >= 0 and
-    kvCommittedPos + r1LazySyncPending == logicalTokenPos
+  val invStreamConservation = ((r1LazySyncPending >= 0) and ((kvCommittedPos + r1LazySyncPending) == logicalTokenPos))
+  val invAspMarlinSixGuardAndZeroStaleBypass = and {
+    (staleAspBypassCount == 0),
+    (aspGen <= curAspGen),
+    (sealedKnowledgeTime <= latestKnowledgeTime)
+  }
+  val invZeroHotPathIpcAndVocabScan = and {
+    (hotPathIpcCount == 0),
+    (fullVocabScanCount == 0),
+    (lastCpuParseUs <= MAX_CACHED_LR_STEP_US),
+    (lastCpuParseUs <= lastGpuWaveUs)
+  }
 
-  val invAspMarlinSixGuardAndZeroStaleBypass: bool =
-    staleAspBypassCount == 0 and
-    aspGen <= curAspGen and
-    sealedKnowledgeTime <= latestKnowledgeTime
+  val invAll = all {
+    invStreamConservation,
+    invAspMarlinSixGuardAndZeroStaleBypass,
+    invZeroHotPathIpcAndVocabScan,
+  }
+}
 
-  val invZeroHotPathIpcAndVocabScan: bool =
-    hotPathIpcCount == 0 and
-    fullVocabScanCount == 0 and
-    lastCpuParseUs <= MAX_CACHED_LR_STEP_US and
-    lastCpuParseUs <= lastGpuWaveUs
+module asp_marlin_turn_overlay_spec {
+  import asp_marlin_turn_overlay_base.*
 
-  val invAll: bool =
-    invStreamConservation and
-    invAspMarlinSixGuardAndZeroStaleBypass and
-    invZeroHotPathIpcAndVocabScan
+  action step = baseStep
 
-  // ---- Targeted Adversarial Scenario Tests (2/2) ----
-  run aspMarlinBridgeStaleAndSymbolFrontierTest = {
+  run aspMarlinBridgeStaleAndSymbolFrontierTest =
     init
       .then(redInjectStaleOrTaintedAspMarlinPacket(true, false, false))
       .then(redInjectStaleOrTaintedAspMarlinPacket(false, true, false))
       .then(redInjectStaleOrTaintedAspMarlinPacket(false, false, true))
-      .expect(
-        r0DirectEmitCount == 0 and
-        staleAspBypassCount == 0 and
-        aspSymbolSeedCount == 3 and
-        r1SoftTreeCount == 3 and
-        not(r0AllSixGuardsClean) and
-        invAll
-      )
+      .expect(and {
+    (r0DirectEmitCount == 0),
+    (staleAspBypassCount == 0),
+    (aspSymbolSeedCount == 3),
+    (r1SoftTreeCount == 3),
+    not(r0AllSixGuardsClean),
+    invAll
+  })
       .then(blueRefreshCleanAspMarlinOverlay)
       .then(blueEmitR0CleanCone)
-      .expect(
-        r0AllSixGuardsClean and
-        r0DirectEmitCount == 1 and
-        r1LazySyncPending == 2 and
-        invAll
-      )
-  }
+      .expect(and {
+    r0AllSixGuardsClean,
+    (r0DirectEmitCount == 1),
+    (r1LazySyncPending == 2),
+    invAll
+  })
 
-  run hotPathZeroIpcAndAsyncOverlapTest = {
+  run hotPathZeroIpcAndAsyncOverlapTest =
     init
       .then(redInjectHotPathIpcOrVocabScan(12000))
-      .expect(
-        hotPathIpcCount == 0 and
-        fullVocabScanCount == 0 and
-        lastCpuParseUs <= MAX_CACHED_LR_STEP_US and
-        lastCpuParseUs <= lastGpuWaveUs and
-        invAll
-      )
+      .expect(and {
+    (hotPathIpcCount == 0),
+    (fullVocabScanCount == 0),
+    (lastCpuParseUs <= MAX_CACHED_LR_STEP_US),
+    (lastCpuParseUs <= lastGpuWaveUs),
+    invAll
+  })
+}
+
+module neg1_stale_asp_bypass {
+  import asp_marlin_turn_overlay_base.*
+
+  action buggyStaleAspR0Emit: bool = all {
+    not(r0AllSixGuardsClean),
+    staleAspBypassCount' = (staleAspBypassCount + 1),
+    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
+    r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen,
+    sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
+    aspSymbolSeedCount' = aspSymbolSeedCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs,
+    lastGpuWaveUs' = lastGpuWaveUs,
+  }
+
+  action step = any {
+    baseStep,
+    buggyStaleAspR0Emit,
+  }
+}
+
+module neg2_hot_path_ipc_leak {
+  import asp_marlin_turn_overlay_base.*
+
+  action buggySyncAspIpc: bool = all {
+    hotPathIpcCount' = (hotPathIpcCount + 1),
+    lastCpuParseUs' = (MAX_CACHED_LR_STEP_US + 100),
+    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
+    r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen,
+    sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
+    aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, fullVocabScanCount' = fullVocabScanCount, lastGpuWaveUs' = lastGpuWaveUs,
+  }
+
+  action step = any {
+    baseStep,
+    buggySyncAspIpc,
+  }
+}
+
+module neg3_drop_r1_lazy_sync_conservation {
+  import asp_marlin_turn_overlay_base.*
+
+  action blueDrainR1LazySync__mut: bool = all {
+    (r1LazySyncPending > 0),
+    r1LazySyncPending' = 0,
+    kvCommittedPos' = kvCommittedPos, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount,
+    r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime,
+    latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount,
+    staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs,
+    lastGpuWaveUs' = lastGpuWaveUs,
+  }
+
+  action step = any {
+    blueRefreshCleanAspMarlinOverlay,
+    blueEmitR0CleanCone,
+    blueDrainR1LazySync__mut,
+    redInjectStaleOrTaintedAspMarlinPacket(true, false, false),
+    redInjectStaleOrTaintedAspMarlinPacket(false, true, false),
+    redInjectStaleOrTaintedAspMarlinPacket(false, false, true),
+    redInjectHotPathIpcOrVocabScan(12000),
   }
 }
