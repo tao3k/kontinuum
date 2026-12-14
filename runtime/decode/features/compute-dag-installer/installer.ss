@@ -11,7 +11,8 @@
 ;;; installs the 64-byte lowered `kont_dag_desc_t` atomically onto the active
 ;;; engine via direct `c-lambda`, and publishes DAG health telemetry.
 
-(import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
@@ -33,28 +34,42 @@
         scheme-dag-health-payload
         make-compute-dag-installer-iface)
 
-(def *active-server-dag* #f)
-(def *active-server-plan* #f)
-(def *dag-pending-regime* #f)
-(def *dag-pending-streak* 0)
-(def *dag-last-b-ridge* 0)
+;; Sealed immutable Compute DAG controller snapshot published via lock-free CAS
+;; so `/health` observers never witness torn `(active-dag, active-plan)` or
+;; hysteresis `(pending-regime, pending-streak, last-b-ridge)` transitions.
+(defstruct dag-controller-state
+  (active-dag active-plan pending-regime pending-streak last-b-ridge)
+  final: #t)
+
+(def %dag-ctrl-box
+  (make-atomic-box (make-dag-controller-state #f #f #f 0 0)))
 (def *dag-hotswap-count* (make-fx-counter 0))
 (def *dag-o1-repair-count* (make-fx-counter 0))
 
+(def (%current-dag-ctrl) => dag-controller-state
+  (:- (atomic-box-ref %dag-ctrl-box (memory-order acquire)) dag-controller-state))
+
+(def (%update-dag-ctrl! (fn : :procedure)) => dag-controller-state
+  (let lp ()
+    (let* ((cur (%current-dag-ctrl))
+           (nxt (:- (fn cur) dag-controller-state)))
+      (if (eq? (atomic-box-compare-and-swap! %dag-ctrl-box cur nxt (memory-order acquire-release)) cur)
+        nxt
+        (lp)))))
+
 (def (current-server-lowered-dag)
-  *active-server-dag*)
+  (dag-controller-state-active-dag (%current-dag-ctrl)))
 
 (def (current-server-compiled-plan)
-  *active-server-plan*)
+  (dag-controller-state-active-plan (%current-dag-ctrl)))
 
 (def (server-dag-hotswap-count) => :fixnum
   (fx-counter-ref *dag-hotswap-count*))
 
 (def (reset-server-dag-controller!) => :void
-  (set! *active-server-plan* #f)
-  (set! *dag-pending-regime* #f)
-  (set! *dag-pending-streak* 0)
-  (set! *dag-last-b-ridge* 0)
+  (%update-dag-ctrl!
+    (lambda (st)
+      (make-dag-controller-state (dag-controller-state-active-dag st) #f #f 0 0)))
   (fx-counter-set! *dag-hotswap-count* 0)
   (fx-counter-set! *dag-o1-repair-count* 0)
   (void))
@@ -128,8 +143,7 @@
         (let ((lk (if (fx= (c-kont-model-layer-kind model l) 1) 'ssm 'gqa)))
           (lp (fx+ l 1) (cons lk acc)))))))
 
-;;; Compile and install the declarative Scheme Plan Bytecode for `model` onto `engine`.
-(def (compile-and-install-model-plan! engine model (regime : :symbol) (audit? : :boolean) (gen : :fixnum))
+(def (%compile-and-install-model-plan-raw! engine model (regime : :symbol) (audit? : :boolean) (gen : :fixnum))
   => compiled-plan
   (let* ((nlayers (c-kont-model-n-layers model))
          (sk      (c-kont-model-state-kind model))
@@ -146,7 +160,20 @@
     (unless (install-compiled-plan-on-engine! engine plan)
       (error "Fail-closed rejection installing Scheme Plan Bytecode onto engine"
              backend plan-ak audit? nlayers))
-    (set! *active-server-plan* plan)
+    plan))
+
+;;; Compile and install the declarative Scheme Plan Bytecode for `model` onto `engine`.
+(def (compile-and-install-model-plan! engine model (regime : :symbol) (audit? : :boolean) (gen : :fixnum))
+  => compiled-plan
+  (let ((plan (%compile-and-install-model-plan-raw! engine model regime audit? gen)))
+    (%update-dag-ctrl!
+      (lambda (st)
+        (make-dag-controller-state
+          (dag-controller-state-active-dag st)
+          plan
+          (dag-controller-state-pending-regime st)
+          (dag-controller-state-pending-streak st)
+          (dag-controller-state-last-b-ridge st))))
     plan))
 
 ;;; Derive model-driven memory/state DAG overrides so `/health` and device hot loops
@@ -205,7 +232,7 @@
   (let* ((backend   (c-kont-engine-backend-name engine))
          (arch-kind (model->dag-arch-kind model))
          (n-layers  (c-kont-model-n-layers model))
-         (prev      *active-server-dag*)
+         (prev      (current-server-lowered-dag))
          (gen       (if (lowered-dag? prev)
                       (fx+ (lowered-dag-generation prev) 1)
                       1))
@@ -215,11 +242,10 @@
     (unless (install-lowered-dag-on-engine! engine dag)
       (error "Fail-closed rejection installing Scheme Compute DAG onto engine"
              backend arch-kind audit?))
-    (compile-and-install-model-plan! engine model regime audit? gen)
-    (set! *active-server-dag* dag)
-    (set! *dag-last-b-ridge* b-ridge)
-    (set! *dag-pending-regime* #f)
-    (set! *dag-pending-streak* 0)
+    (let ((plan (%compile-and-install-model-plan-raw! engine model regime audit? gen)))
+      (atomic-box-set! %dag-ctrl-box
+        (make-dag-controller-state dag plan #f 0 b-ridge)
+        (memory-order release)))
     dag))
 
 ;;; Incremental online DAG hot-swap under regime or calibration change.
@@ -228,7 +254,7 @@
                           (new-regime : :symbol := 'mixed)
                           (overrides : :list := '()))
   => lowered-dag
-  (let* ((prev      *active-server-dag*)
+  (let* ((prev      (current-server-lowered-dag))
          (nlayers   (c-kont-model-n-layers model))
          (eff-ov    (if (pair? overrides) overrides (model-memory-dag-overrides model audit?)))
          (was-prev? (lowered-dag? prev))
@@ -241,11 +267,10 @@
     (unless (install-lowered-dag-on-engine! engine next)
       (error "Fail-closed rejection during incremental Scheme DAG hot-swap"
              new-regime b-ridge))
-    (compile-and-install-model-plan! engine model new-regime audit? (lowered-dag-generation next))
-    (set! *active-server-dag* next)
-    (set! *dag-last-b-ridge* b-ridge)
-    (set! *dag-pending-regime* #f)
-    (set! *dag-pending-streak* 0)
+    (let ((plan (%compile-and-install-model-plan-raw! engine model new-regime audit? (lowered-dag-generation next))))
+      (atomic-box-set! %dag-ctrl-box
+        (make-dag-controller-state next plan #f 0 b-ridge)
+        (memory-order release)))
     (fx-counter-add! *dag-hotswap-count* 1)
     (when (and was-prev?
                (eq? (lowered-dag-nodes prev) (lowered-dag-nodes next)))
@@ -265,10 +290,11 @@
                               (b-ridge : :fixnum := 16)
                               (hold-waves : :fixnum := 2))
   => :boolean
-  (let* ((cur *active-server-dag*)
+  (let* ((st        (%current-dag-ctrl))
+         (cur       (dag-controller-state-active-dag st))
          (eff-ridge (if (fx> b-ridge 0) b-ridge 16))
-         (eff-hold (if (fx> hold-waves 0) hold-waves 1))
-         (nlayers (c-kont-model-n-layers model))
+         (eff-hold  (if (fx> hold-waves 0) hold-waves 1))
+         (nlayers   (c-kont-model-n-layers model))
          (do-swap!
           (lambda ()
             (let* ((was-prev? (lowered-dag? cur))
@@ -282,11 +308,10 @@
               (unless (install-lowered-dag-on-engine! engine next)
                 (error "Fail-closed rejection during closed-loop Scheme DAG hot-swap"
                        observed-regime eff-ridge))
-              (compile-and-install-model-plan! engine model observed-regime audit? (lowered-dag-generation next))
-              (set! *active-server-dag* next)
-              (set! *dag-last-b-ridge* eff-ridge)
-              (set! *dag-pending-regime* #f)
-              (set! *dag-pending-streak* 0)
+              (let ((plan (%compile-and-install-model-plan-raw! engine model observed-regime audit? (lowered-dag-generation next))))
+                (atomic-box-set! %dag-ctrl-box
+                  (make-dag-controller-state next plan #f 0 eff-ridge)
+                  (memory-order release)))
               (fx-counter-add! *dag-hotswap-count* 1)
               (when (and was-prev?
                          (eq? (lowered-dag-nodes cur) (lowered-dag-nodes next)))
@@ -295,30 +320,50 @@
     (if (not (lowered-dag? cur))
       (do-swap!)
       (using (d cur :- lowered-dag)
-        (let ((ridge-changed? (not (fx= eff-ridge *dag-last-b-ridge*))))
+        (let ((ridge-changed? (not (fx= eff-ridge (dag-controller-state-last-b-ridge st)))))
           (cond
             ((and (eq? d.regime observed-regime) (not ridge-changed?))
-             (set! *dag-pending-regime* #f)
-             (set! *dag-pending-streak* 0)
+             (when (or (dag-controller-state-pending-regime st)
+                       (fx> (dag-controller-state-pending-streak st) 0))
+               (%update-dag-ctrl!
+                 (lambda (s)
+                   (make-dag-controller-state
+                     (dag-controller-state-active-dag s)
+                     (dag-controller-state-active-plan s)
+                     #f 0
+                     (dag-controller-state-last-b-ridge s)))))
              #f)
             (ridge-changed?
              (do-swap!))
-            ((eq? *dag-pending-regime* observed-regime)
-             (let ((next-streak (fx+ *dag-pending-streak* 1)))
-               (set! *dag-pending-streak* next-streak)
-               (if (fx>= next-streak eff-hold)
+            ((eq? (dag-controller-state-pending-regime st) observed-regime)
+             (let* ((nxt-st (%update-dag-ctrl!
+                              (lambda (s)
+                                (let ((ns (if (eq? (dag-controller-state-pending-regime s) observed-regime)
+                                            (fx+ (dag-controller-state-pending-streak s) 1)
+                                            1)))
+                                  (make-dag-controller-state
+                                    (dag-controller-state-active-dag s)
+                                    (dag-controller-state-active-plan s)
+                                    observed-regime ns
+                                    (dag-controller-state-last-b-ridge s)))))))
+               (if (fx>= (dag-controller-state-pending-streak nxt-st) eff-hold)
                  (do-swap!)
                  #f)))
             (else
-             (set! *dag-pending-regime* observed-regime)
-             (set! *dag-pending-streak* 1)
+             (%update-dag-ctrl!
+               (lambda (s)
+                 (make-dag-controller-state
+                   (dag-controller-state-active-dag s)
+                   (dag-controller-state-active-plan s)
+                   observed-regime 1
+                   (dag-controller-state-last-b-ridge s))))
              (if (fx<= eff-hold 1)
                (do-swap!)
                #f))))))))
 
 ;;; JSON-ready telemetry object for `/health` and `/metrics`.
 (def (scheme-dag-health-payload engine)
-  (let* ((cur        *active-server-dag*)
+  (let* ((cur        (current-server-lowered-dag))
          (eng-digest (c-kont-engine-active-dag-digest engine))
          (eng-flags  (c-kont-engine-active-dag-flags engine))
          (eng-gen    (c-kont-engine-active-dag-generation engine))

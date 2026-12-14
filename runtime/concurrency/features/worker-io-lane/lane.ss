@@ -48,15 +48,18 @@
   ((_ mu body ...)
    (with-completion-fifo-gate mu body ...)))
 
+(defstruct %io-lane-lifecycle-state (threads drain-comp shutdown-done-comp) final: #t)
+
 (def %exec-io-mu                 (make-completion-fifo-gate 'kont-exec-io))
 (def %exec-io-chan-box           (make-atomic-box #f))
-(def %exec-io-threads            '())
+(def %exec-io-lifecycle-box      (make-atomic-box (make-%io-lane-lifecycle-state '() #f #f)))
 (def %exec-io-closing-b          (make-atomic-fxbox 0))
 (def %exec-io-submit-in-flight-b (make-atomic-fxbox 0))
 (def %exec-io-lanes-active-b     (make-atomic-fxbox 0))
-(def %exec-io-drain-comp         #f)
-(def %exec-io-shutdown-done-comp #f)
 (def %exec-io-handlers           (make-hash-table))
+
+(def (%exec-io-lc) => %io-lane-lifecycle-state
+  (:- (atomic-box-ref %exec-io-lifecycle-box (memory-order acquire)) %io-lane-lifecycle-state))
 
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for Lane B counters.
 (def %io-lane-tags '(lane-b-submitted lane-b-completed lane-b-errors lane-b-rejected))
@@ -168,7 +171,13 @@
                   (thread-start! th)
                   (set! ths (cons th ths)))
                 (lp (fx+ i 1))))
-            (set! %exec-io-threads (reverse ths))
+            (let ((lc (%exec-io-lc)))
+              (atomic-box-set! %exec-io-lifecycle-box
+                (make-%io-lane-lifecycle-state
+                  (reverse ths)
+                  (%io-lane-lifecycle-state-drain-comp lc)
+                  (%io-lane-lifecycle-state-shutdown-done-comp lc))
+                (memory-order release)))
             (atomic-fxbox-set! %exec-io-lanes-active-b n-lanes (memory-order release))
             (atomic-box-set! %exec-io-chan-box ch (memory-order release))
             n-lanes))
@@ -221,12 +230,13 @@
                           :fixnum)))
             (when (and (fx= prev 1) (io-lane-closing?))
               (let ((dc (with-io-lock %exec-io-mu
-                          (if (and (fx= (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire))
-                                            :fixnum)
-                                        0)
-                                   (Completion? %exec-io-drain-comp))
-                            %exec-io-drain-comp
-                            #f))))
+                          (let ((cur-dc (%io-lane-lifecycle-state-drain-comp (%exec-io-lc))))
+                            (if (and (fx= (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire))
+                                              :fixnum)
+                                          0)
+                                     (Completion? cur-dc))
+                              cur-dc
+                              #f)))))
                 (when (Completion? dc)
                   (completion-try-post! dc #t))))))
         comp))))
@@ -240,10 +250,10 @@
                 (with-io-lock %exec-io-mu
                   (cond
                    ((io-lane-closing?)
-                    (values 'wait #f '() #f %exec-io-shutdown-done-comp))
+                    (values 'wait #f '() #f (%io-lane-lifecycle-state-shutdown-done-comp (%exec-io-lc))))
                    ((atomic-box-ref %exec-io-chan-box (memory-order acquire))
                     => (lambda (cur)
-                         (let* ((workers %exec-io-threads)
+                         (let* ((workers (%io-lane-lifecycle-state-threads (%exec-io-lc)))
                                 (dc (if (fx> (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire))
                                                  :fixnum)
                                              0)
@@ -251,10 +261,10 @@
                                       #f))
                                 (done (make-completion 'kont-io-shutdown-done)))
                            (atomic-fxbox-set! %exec-io-closing-b 1 (memory-order release))
-                           (set! %exec-io-drain-comp dc)
-                           (set! %exec-io-shutdown-done-comp done)
+                           (atomic-box-set! %exec-io-lifecycle-box
+                             (make-%io-lane-lifecycle-state '() dc done)
+                             (memory-order release))
                            (atomic-box-set! %exec-io-chan-box #f (memory-order release))
-                           (set! %exec-io-threads '())
                            (atomic-fxbox-set! %exec-io-lanes-active-b 0 (memory-order release))
                            (values 'owner cur workers dc done))))
                    (else
@@ -275,8 +285,9 @@
           (with-catch void (lambda () (channel-close ch))))
         (begin
           (with-io-lock %exec-io-mu
-            (set! %exec-io-drain-comp #f)
-            (set! %exec-io-shutdown-done-comp #f)
+            (atomic-box-set! %exec-io-lifecycle-box
+              (make-%io-lane-lifecycle-state (%io-lane-lifecycle-state-threads (%exec-io-lc)) #f #f)
+              (memory-order release))
             (atomic-fxbox-set! %exec-io-closing-b 0 (memory-order release)))
           (when (Completion? done-comp)
             (completion-try-post! done-comp #t)))))))

@@ -82,12 +82,15 @@
 (def *dfa-stage-tmp* (make-s32vector 64 0))
 (def *stage-meta-buf* (make-s32vector 2 0))
 
-(def *mode-mu* (make-completion-fifo-gate 'mode-selector))
-(def *req-mode-tbl* (make-hash-table))
+(defstruct mode-wave-state
+  ((last-mode : :symbol)
+   (last-r    : :fixnum)
+   (hold-rem  : :fixnum))
+  final: #t)
 
-(def *last-wave-mode* 'm0)
-(def *last-wave-r* 0)
-(def *hold-rem* 0)
+(def *mode-mu*           (make-completion-fifo-gate 'mode-selector))
+(def %req-mode-tbl-box   (make-atomic-box (make-hash-table)))
+(def %mode-wave-state-box (make-atomic-box (make-mode-wave-state 'm0 0 0)))
 
 (def *sel-calls* (make-atomic-fxbox 0))
 (def *sel-switches* (make-atomic-fxbox 0))
@@ -103,26 +106,25 @@
 (def (get-req-mode-state! (rid : :string))
   => req-mode-state
   (with-completion-fifo-gate *mode-mu*
-    (let ((st (hash-get *req-mode-tbl* rid)))
+    (let* ((tbl (atomic-box-ref %req-mode-tbl-box (memory-order acquire)))
+           (st (hash-get tbl rid)))
       (if st
         st
         (let ((fresh (make-req-mode-state 1600 2100 720 0 0 0)))
-          (hash-put! *req-mode-tbl* rid fresh)
+          (hash-put! tbl rid fresh)
           fresh)))))
 
 (def (cleanup-req-mode-state! (rid : :string))
   => :void
   (with-completion-fifo-gate *mode-mu*
-    (hash-remove! *req-mode-tbl* rid))
+    (hash-remove! (atomic-box-ref %req-mode-tbl-box (memory-order acquire)) rid))
   (void))
 
 (def (reset-mode-selector-stats!)
   => :void
+  (atomic-box-set! %mode-wave-state-box (make-mode-wave-state 'm0 0 0) (memory-order release))
   (with-completion-fifo-gate *mode-mu*
-    (set! *last-wave-mode* 'm0)
-    (set! *last-wave-r* 0)
-    (set! *hold-rem* 0)
-    (set! *req-mode-tbl* (make-hash-table)))
+    (atomic-box-set! %req-mode-tbl-box (make-hash-table) (memory-order release)))
   (reset-hw-calibration-stats!)
   (atomic-fxbox-set! *sel-calls* 0 (memory-order release))
   (atomic-fxbox-set! *sel-switches* 0 (memory-order release))
@@ -172,15 +174,15 @@
 (def (bump-mode-counters! (mode : :symbol) (hetero? : :boolean) (r-cnt : :fixnum))
   => :void
   (let ((switched?
-         (with-completion-fifo-gate *mode-mu*
-           (let ((sw (not (eq? mode *last-wave-mode*))))
-             (when sw
-               (set! *last-wave-mode* mode)
-               (set! *hold-rem* +hold-min-waves+))
-             (set! *last-wave-r* r-cnt)
-             (when (fx> *hold-rem* 0)
-               (set! *hold-rem* (fx- *hold-rem* 1)))
-             sw))))
+         (let lp ()
+           (let* ((cur (:- (atomic-box-ref %mode-wave-state-box (memory-order acquire)) mode-wave-state))
+                  (sw (not (eq? mode (mode-wave-state-last-mode cur))))
+                  (hold-base (if sw +hold-min-waves+ (mode-wave-state-hold-rem cur)))
+                  (next-hold (if (fx> hold-base 0) (fx- hold-base 1) 0))
+                  (nxt (make-mode-wave-state mode r-cnt next-hold)))
+             (if (eq? (atomic-box-compare-and-swap! %mode-wave-state-box cur nxt (memory-order acquire-release)) cur)
+               sw
+               (lp))))))
     (when switched?
       (atomic-fxbox-fetch-add! *sel-switches* 1 (memory-order relaxed))))
   (cond
@@ -627,7 +629,9 @@
 (def (record-wave-feedback! (r : gen-req) (assigned-w : :fixnum) (actual-dlen : :fixnum)
                             (accepted-toks : :fixnum) (wave-rows : :fixnum) (wave-ms : :flonum))
   => :void
-  (update-hw-curve-ewma! wave-rows wave-ms *last-wave-r*)
+  (let ((last-r (mode-wave-state-last-r
+                  (:- (atomic-box-ref %mode-wave-state-box (memory-order acquire)) mode-wave-state))))
+    (update-hw-curve-ewma! wave-rows wave-ms last-r))
   (using (req r :- gen-req)
     (when (fx= req.speculative-w +mode-auto+)
       (let ((ms (get-req-mode-state! req.id)))

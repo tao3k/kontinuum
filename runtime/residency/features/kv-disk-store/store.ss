@@ -49,11 +49,15 @@
         reset-kv-disk-store-stats!
         make-kv-disk-store-iface)
 
-(def *disk-store*            #f)
-(def *disk-root-dir*         "")
-(def *disk-engine-prefix*    "")
-(def *disk-ssm-decoupled?*   #f)
-(def *disk-tokens-per-block* 0)
+;; Sealed immutable Tier-3 disk configuration snapshot published atomically so
+;; concurrent callers never observe torn `(store, engine-prefix, tokens-per-block)`
+;; or shutdown use-after-free (`atomic-box-swap! #f` precedes drain & destroy).
+(defstruct kv-disk-config
+  (store root-dir engine-prefix ssm-decoupled? tokens-per-block)
+  final: #t)
+
+(def %disk-config-box        (make-atomic-box #f))
+(def (%current-disk-config)  (atomic-box-ref %disk-config-box (memory-order acquire)))
 (def *disk-restore-hits*     (make-atomic-fxbox 0))
 (def *disk-persist-calls* (make-atomic-fxbox 0))
 (def *disk-cartridge-hits* (make-atomic-fxbox 0))
@@ -154,7 +158,7 @@
 
 (def (kv-disk-store-enabled?)
   => :boolean
-  (if *disk-store* #t #f))
+  (if (kv-disk-config? (%current-disk-config)) #t #f))
 
 (def (configure-kv-disk-store! (st : server-state)
                                (root-dir :? :string)
@@ -175,35 +179,30 @@
                          root-dir max-b s.bytes-per-block s.tokens-per-block
                          kv-dt sk (if do-fsync? 1 0))))
         (if ds
-          (begin
-            (set! *disk-store* ds)
-            (set! *disk-root-dir* root-dir)
-            (set! *disk-ssm-decoupled?* ssm-dec?)
-            (set! *disk-tokens-per-block* s.tokens-per-block)
-            (set! *disk-engine-prefix*
-                  (string-append s.model-name "|"
-                                 (c-kont-engine-backend-name s.engine) "|"
-                                 (dtype-name (c-kont-model-weight-dtype s.model)) "|"
-                                 (dtype-name kv-dt) "|"
-                                 s.linear-mode "|"
-                                 (if s.linear-0ulp? "0ulp" "non0ulp") "|"
-                                 (if ssm-dec?
-                                   (string-append "ssmd:" (number->string ssm-sb) "|")
-                                   "")))
+          (let ((eng-prefix
+                 (string-append s.model-name "|"
+                                (c-kont-engine-backend-name s.engine) "|"
+                                (dtype-name (c-kont-model-weight-dtype s.model)) "|"
+                                (dtype-name kv-dt) "|"
+                                s.linear-mode "|"
+                                (if s.linear-0ulp? "0ulp" "non0ulp") "|"
+                                (if ssm-dec?
+                                  (string-append "ssmd:" (number->string ssm-sb) "|")
+                                  ""))))
+            (atomic-box-set! %disk-config-box
+              (make-kv-disk-config ds root-dir eng-prefix ssm-dec? s.tokens-per-block)
+              (memory-order release))
             #t)
           #f)))))
 
 (def (shutdown-kv-disk-store!)
   => :void
-  (kv-disk-drain-all-persists!)
-  (kv-disk-drain-all-prefetches!)
-  (when *disk-store*
-    (emmu-disk-store-destroy! *disk-store*)
-    (set! *disk-store* #f)
-    (set! *disk-root-dir* "")
-    (set! *disk-engine-prefix* "")
-    (set! *disk-ssm-decoupled?* #f)
-    (set! *disk-tokens-per-block* 0))
+  ;; Unpublish BEFORE draining & destroying so zero new async jobs start on dying handle.
+  (let ((old-cfg (atomic-box-swap! %disk-config-box #f (memory-order acquire-release))))
+    (kv-disk-drain-all-persists!)
+    (kv-disk-drain-all-prefetches!)
+    (when (and (kv-disk-config? old-cfg) (kv-disk-config-store old-cfg))
+      (emmu-disk-store-destroy! (kv-disk-config-store old-cfg))))
   (void))
 
 (def (%pvec->u32vector (pvec : :vector) (n : :fixnum))
@@ -215,9 +214,9 @@
         (lp (fx+ i 1))))
     u32))
 
-(def (%full-domain-key (scope-key : :string))
+(def (%full-domain-key (cfg : kv-disk-config) (scope-key : :string))
   => :string
-  (string-append *disk-engine-prefix* scope-key))
+  (string-append (:- (kv-disk-config-engine-prefix cfg) :string) scope-key))
 
 ;; Persistent-pool Actor-Fanout parallel Tier-3 block persist: derives the `n_full`
 ;; 32-byte Merkle chain keys once, then executes FIPS 180-4 SHA-256 + atomic
@@ -291,45 +290,49 @@
               (values seq (emmu-seq-block-count seq))
               (values #f 0))))))))
 
-(def (%persist-u32-with-optional-ssm! (seq : :t) (u32 : :u32vector)
+(def (%persist-u32-with-optional-ssm! (cfg : kv-disk-config) (seq : :t) (u32 : :u32vector)
                                       (lim : :fixnum) (dom : :string) (workers : :fixnum))
   => :fixnum
-  (let ((n (fanout-disk-persist-prefix! *disk-store* seq u32 lim dom 4 workers)))
+  (let* ((ds (kv-disk-config-store cfg))
+         (tpb (:- (kv-disk-config-tokens-per-block cfg) :fixnum))
+         (n (fanout-disk-persist-prefix! ds seq u32 lim dom 4 workers)))
     (if (fx< n 0)
       -1
-      (if (and *disk-ssm-decoupled?*
-               (fx> *disk-tokens-per-block* 0)
-               (fx= (fxmodulo lim *disk-tokens-per-block*) 0))
-        (let ((s (emmu-disk-store-put-seq-prefix! *disk-store* seq u32 lim dom)))
+      (if (and (kv-disk-config-ssm-decoupled? cfg)
+               (fx> tpb 0)
+               (fx= (fxmodulo lim tpb) 0))
+        (let ((s (emmu-disk-store-put-seq-prefix! ds seq u32 lim dom)))
           (if (fx< s 0) -1 (fx+ n s)))
         n))))
 
-(def (%hydrate-u32-with-optional-ssm! (arena : :t) (max-blocks : :fixnum)
+(def (%hydrate-u32-with-optional-ssm! (cfg : kv-disk-config) (arena : :t) (max-blocks : :fixnum)
                                       (u32 : :u32vector) (lim : :fixnum)
                                       (dom : :string) (workers : :fixnum))
-  (if *disk-ssm-decoupled?*
-    (let* ((out (make-u32vector 1 0))
-           (seq (emmu-disk-store-load-prefix! *disk-store* arena max-blocks u32 lim dom out))
-           (cnt (u32vector-ref out 0)))
-      (if (and seq (fx> cnt 0))
-        (values seq cnt)
-        (values #f 0)))
-    (fanout-disk-hydrate-prefix! *disk-store* arena max-blocks u32 lim dom 4 workers)))
+  (let ((ds (kv-disk-config-store cfg)))
+    (if (kv-disk-config-ssm-decoupled? cfg)
+      (let* ((out (make-u32vector 1 0))
+             (seq (emmu-disk-store-load-prefix! ds arena max-blocks u32 lim dom out))
+             (cnt (u32vector-ref out 0)))
+        (if (and seq (fx> cnt 0))
+          (values seq cnt)
+          (values #f 0)))
+      (fanout-disk-hydrate-prefix! ds arena max-blocks u32 lim dom 4 workers))))
 
 (def (kv-disk-persist-prefix! (seq : :t)
                               (pvec : :vector)
                               (n-tokens : :fixnum)
                               (scope-key : :string))
   => :fixnum
-  (if (or (not *disk-store*) (fx<= n-tokens 0))
-    0
-    (let* ((lim (fxmin n-tokens (vector-length pvec)))
-           (u32 (%pvec->u32vector pvec lim))
-           (dom (%full-domain-key scope-key))
-           (n   (%persist-u32-with-optional-ssm! seq u32 lim dom 4)))
-      (when (fx>= n 0)
-        (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
-      (if (fx> n 0) n 0))))
+  (let ((cfg (%current-disk-config)))
+    (if (or (not (kv-disk-config? cfg)) (fx<= n-tokens 0))
+      0
+      (let* ((lim (fxmin n-tokens (vector-length pvec)))
+             (u32 (%pvec->u32vector pvec lim))
+             (dom (%full-domain-key cfg scope-key))
+             (n   (%persist-u32-with-optional-ssm! cfg seq u32 lim dom 4)))
+        (when (fx>= n 0)
+          (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
+        (if (fx> n 0) n 0)))))
 
 ;; O(1) wait-free no-op when empty; otherwise releases completed COW snapshot
 ;; `kont_seq_t*` handles strictly single-owner on the scheduler thread.
@@ -357,19 +360,21 @@
                                     (scope-key : :string)
                                     (cartridge? : :boolean := #f))
   => :boolean
-  (let ((ds *disk-store*))
-    (if (or (not ds) *disk-ssm-decoupled?*
+  (let ((cfg (%current-disk-config)))
+    (if (or (not (kv-disk-config? cfg))
+            (kv-disk-config-ssm-decoupled? cfg)
             (fx<= n-tokens 0)
-            (fx< n-tokens *disk-tokens-per-block*))
+            (fx< n-tokens (:- (kv-disk-config-tokens-per-block cfg) :fixnum)))
       #f
-      (let ((snap (emmu-seq-fork seq)))
+      (let ((ds (kv-disk-config-store cfg))
+            (snap (emmu-seq-fork seq)))
         (if (not snap)
           (let ((w (kv-disk-persist-prefix! seq pvec n-tokens scope-key)))
             (when (and cartridge? (fx> w 0)) (record-disk-cartridge-persist!))
             #f)
           (let* ((lim (fxmin n-tokens (vector-length pvec)))
                  (u32 (%pvec->u32vector pvec lim))
-                 (dom (%full-domain-key scope-key))
+                 (dom (%full-domain-key cfg scope-key))
                  (done-b (make-atomic-fxbox 0))
                  (comp (make-completion 'kont-disk-persist-async))
                  (rec (vector comp done-b req-id)))
@@ -454,12 +459,13 @@
                                      (n-tokens : :fixnum)
                                      (scope-key : :string))
   => :boolean
-  (let* ((ds *disk-store*)
+  (let* ((cfg (%current-disk-config))
+         (ds (and (kv-disk-config? cfg) (kv-disk-config-store cfg)))
          (eff-n (fxmin (fxmax 0 (fx- n-tokens 1)) (vector-length pvec))))
     (cond
-      ((or (not ds) *disk-ssm-decoupled?*
+      ((or (not (kv-disk-config? cfg)) (not ds) (kv-disk-config-ssm-decoupled? cfg)
            (fx<= max-blocks 0)
-           (fx< eff-n *disk-tokens-per-block*)
+           (fx< eff-n (:- (kv-disk-config-tokens-per-block cfg) :fixnum))
            (fx= (emmu-disk-store-entry-count ds) 0)
            (concurrent-table-ref *disk-hydrate-ct* req-id #f))
        #f)
@@ -470,7 +476,7 @@
        #f)
       (else
       (let* ((u32 (%pvec->u32vector pvec eff-n))
-             (dom (%full-domain-key scope-key))
+             (dom (%full-domain-key cfg scope-key))
              (done-b (make-atomic-fxbox 0))
              (claimed-b (make-atomic-fxbox 0))
              (res-box (box (cons #f 0)))
@@ -580,9 +586,10 @@
 ;; Shadow-window helper: kick Lane-B async Tier-3 hydrate for queued requests (at most 2/wave)
 ;; only when generous free arena headroom exists (> 25% arena free).
 (def (kv-disk-prefetch-pending-reqs! (st : server-state) (scope-key-fn : :procedure)) => :fixnum
-  (let ((ds *disk-store*))
+  (let* ((cfg (%current-disk-config))
+         (ds (and (kv-disk-config? cfg) (kv-disk-config-store cfg))))
     (cond
-      ((or (not ds) *disk-ssm-decoupled?*
+      ((or (not (kv-disk-config? cfg)) (not ds) (kv-disk-config-ssm-decoupled? cfg)
            (fx= (emmu-disk-store-entry-count ds) 0))
        0)
       ;; Never bypass MemoryFloorGovernor/DRAM pressure into monolithic HBM hydration!
@@ -618,9 +625,10 @@
                               (n-tokens : :fixnum)
                               (scope-key : :string))
   ;; Keep at least 1 trailing prompt token un-cached so final-step logits execute.
-  (let ((eff-n (fxmin (fxmax 0 (fx- n-tokens 1)) (vector-length pvec))))
+  (let ((cfg (%current-disk-config))
+        (eff-n (fxmin (fxmax 0 (fx- n-tokens 1)) (vector-length pvec))))
     (cond
-      ((or (not *disk-store*) (fx<= eff-n 0))
+      ((or (not (kv-disk-config? cfg)) (fx<= eff-n 0))
        (values #f 0 0.0))
       ;; Enforce floor-pressure gate on synchronous Tier-3 NVMe->HBM restore!
       ((not (%disk-floor-allows-hbm-hydrate?))
@@ -630,9 +638,9 @@
       (else
       (let* ((t0 (now-s))
              (u32 (%pvec->u32vector pvec eff-n))
-             (dom (%full-domain-key scope-key)))
+             (dom (%full-domain-key cfg scope-key)))
         (let-values (((seq loaded)
-                      (%hydrate-u32-with-optional-ssm! arena max-blocks u32 eff-n dom 4)))
+                      (%hydrate-u32-with-optional-ssm! cfg arena max-blocks u32 eff-n dom 4)))
           (let ((ms (* (- (now-s) t0) 1000.0)))
             (if (and seq (fx> loaded 0))
               (begin
@@ -651,14 +659,15 @@
                              (scope-key : :string)
                              (workers : :fixnum := 4))
   => :fixnum
-  (if (or (not *disk-store*) (fx<= n-spine-tokens 0))
-    0
-    (let* ((lim (fxmin n-spine-tokens (u32vector-length tok-u32)))
-           (dom (%full-domain-key scope-key))
-           (n   (%persist-u32-with-optional-ssm! seq tok-u32 lim dom workers)))
-      (when (fx>= n 0)
-        (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
-      (if (fx> n 0) n 0))))
+  (let ((cfg (%current-disk-config)))
+    (if (or (not (kv-disk-config? cfg)) (fx<= n-spine-tokens 0))
+      0
+      (let* ((lim (fxmin n-spine-tokens (u32vector-length tok-u32)))
+             (dom (%full-domain-key cfg scope-key))
+             (n   (%persist-u32-with-optional-ssm! cfg seq tok-u32 lim dom workers)))
+        (when (fx>= n 0)
+          (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
+        (if (fx> n 0) n 0)))))
 
 ;; AOT Tier-3 SHA-256 KV-Cartridge Cold-Restart Spine Hydration (Charter Bench 2):
 ;; hydrates ALL `floor(n-spine-tokens / tpb)` full Spine blocks (plus verified
@@ -670,9 +679,10 @@
                                  (n-spine-tokens : :fixnum)
                                  (scope-key : :string)
                                  (workers : :fixnum := 4))
-  (let ((lim (fxmin n-spine-tokens (u32vector-length tok-u32))))
+  (let ((cfg (%current-disk-config))
+        (lim (fxmin n-spine-tokens (u32vector-length tok-u32))))
     (cond
-      ((or (not *disk-store*) (fx<= lim 0))
+      ((or (not (kv-disk-config? cfg)) (fx<= lim 0))
        (values #f 0 0.0))
       ;; Enforce floor-pressure gate on AOT Tier-3 Cartridge HBM hydration!
       ((not (%disk-floor-allows-hbm-hydrate?))
@@ -681,9 +691,9 @@
        (values #f 0 0.0))
       (else
       (let* ((t0  (now-s))
-             (dom (%full-domain-key scope-key)))
+             (dom (%full-domain-key cfg scope-key)))
         (let-values (((seq loaded)
-                      (%hydrate-u32-with-optional-ssm! arena max-blocks tok-u32 lim dom workers)))
+                      (%hydrate-u32-with-optional-ssm! cfg arena max-blocks tok-u32 lim dom workers)))
           (let ((ms (* (- (now-s) t0) 1000.0)))
             (if (and seq (fx> loaded 0))
               (begin
@@ -693,7 +703,8 @@
               (values #f 0 ms)))))))))
 
 (def (kv-disk-store-metrics)
-  (let ((ds *disk-store*))
+  (let* ((cfg (%current-disk-config))
+         (ds (and (kv-disk-config? cfg) (kv-disk-config-store cfg))))
     (if (not ds)
       (hash ("enabled" #f)
             ("ssm_decoupled_cartridge" #f)
@@ -729,7 +740,7 @@
             ("dup_hydrate_skips" 0)
             ("restore_ms_total" 0.0))
       (hash ("enabled" #t)
-            ("ssm_decoupled_cartridge" *disk-ssm-decoupled?*)
+            ("ssm_decoupled_cartridge" (kv-disk-config-ssm-decoupled? cfg))
             ("used_bytes" (emmu-disk-store-used-bytes ds))
             ("max_bytes" (emmu-disk-store-max-bytes ds))
             ("entries" (emmu-disk-store-entry-count ds))

@@ -9,7 +9,8 @@
 ;;; dispatch table (`kdt-install-u32!`) across FFI when committing
 ;;; or rolling back.
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate call-with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32)
         (only-in :tao3k/kontinuum/std/contracts/profile-bundle-kdt-capability
@@ -122,13 +123,28 @@
    policy-words)   ; cloned u32vector snapshot
   final: #t)
 
-(def %pb-mu            (make-completion-fifo-gate 'profile-bundle-registry))
-(def %pb-slots         (vector #f #f))
-(def %pb-tickets       (u32vector 0 0))
-(def %pb-active-idx    -1)
-(def %pb-max-gen       0)
-(def %pb-can-rollback? #f)
-(def %pb-rollbacks     0)
+;; Immutable double-buffered registry state published via atomic-box so all
+;; read-only telemetry/digest/generation/ticket observers are 100% wait-free,
+;; while mutating installs/rollbacks/tickets serialize under `%pb-mu`.
+(defstruct pb-registry-state
+  (slot0 slot1 tickets0 tickets1 active-idx max-gen can-rollback? rollbacks)
+  final: #t)
+
+(def %pb-mu        (make-completion-fifo-gate 'profile-bundle-registry))
+(def %pb-state-box (make-atomic-box (make-pb-registry-state #f #f 0 0 -1 0 #f 0)))
+
+(def (%pb-state-ref) => pb-registry-state
+  (:- (atomic-box-ref %pb-state-box (memory-order acquire)) pb-registry-state))
+
+(def (%pb-slot-at (st : pb-registry-state) (idx : :fixnum))
+  (cond ((fx= idx 0) (pb-registry-state-slot0 st))
+        ((fx= idx 1) (pb-registry-state-slot1 st))
+        (else #f)))
+
+(def (%pb-tickets-at (st : pb-registry-state) (idx : :fixnum)) => :fixnum
+  (cond ((fx= idx 0) (:- (pb-registry-state-tickets0 st) :fixnum))
+        ((fx= idx 1) (:- (pb-registry-state-tickets1 st) :fixnum))
+        (else 0)))
 
 (defrule (%with-pb-lock thunk)
   (call-with-completion-fifo-gate %pb-mu thunk))
@@ -188,36 +204,46 @@
                                kdt-copy kdt-rule-count max-sram-bytes pol-copy)))
       (%with-pb-lock
         (lambda ()
-          (let* ((cur %pb-active-idx)
-                 (cur-sl (and (fx>= cur 0) (fx<= cur 1) (vector-ref %pb-slots cur)))
+          (let* ((st (%pb-state-ref))
+                 (cur (:- (pb-registry-state-active-idx st) :fixnum))
+                 (cur-sl (%pb-slot-at st cur))
                  (floor0? (and cur-sl (pb-slot-require-0ulp? cur-sl)))
                  (nxt (if (fx= cur 0) 1 0)))
             (cond
-             ((<= generation %pb-max-gen) 0)
+             ((<= generation (pb-registry-state-max-gen st)) 0)
              ((not (%bundle-slot-valid? cand floor0?)) 0)
              ;; Refuse overwriting inactive slot if a straggler wave still pins a ticket on it.
-             ((not (fx= (u32vector-ref %pb-tickets nxt) 0)) 0)
+             ((not (fx= (%pb-tickets-at st nxt) 0)) 0)
              ((not (fx= (%pb-invoke-kdt-install!
                          kdt-copy kdt-rule-count max-sram-bytes
                          (if req0? 1 0) generation kdt-digest)
                         1))
               0)
              (else
-              (vector-set! %pb-slots nxt cand)
-              (set! %pb-active-idx nxt)
-              (set! %pb-max-gen generation)
-              (set! %pb-can-rollback? (if cur-sl #t #f))
+              (atomic-box-set!
+                %pb-state-box
+                (make-pb-registry-state
+                  (if (fx= nxt 0) cand (pb-registry-state-slot0 st))
+                  (if (fx= nxt 1) cand (pb-registry-state-slot1 st))
+                  (pb-registry-state-tickets0 st)
+                  (pb-registry-state-tickets1 st)
+                  nxt
+                  generation
+                  (if cur-sl #t #f)
+                  (pb-registry-state-rollbacks st))
+                (memory-order release))
               1))))))))
 
 (def (profile-bundle-rollback!)
   (%with-pb-lock
     (lambda ()
-      (let ((cur %pb-active-idx))
-        (if (or (not %pb-can-rollback?) (fx< cur 0) (fx> cur 1))
+      (let* ((st (%pb-state-ref))
+             (cur (:- (pb-registry-state-active-idx st) :fixnum)))
+        (if (or (not (pb-registry-state-can-rollback? st)) (fx< cur 0) (fx> cur 1))
           0
-          (let* ((cur-sl (vector-ref %pb-slots cur))
+          (let* ((cur-sl (%pb-slot-at st cur))
                  (prev   (if (fx= cur 0) 1 0))
-                 (prev-sl (vector-ref %pb-slots prev)))
+                 (prev-sl (%pb-slot-at st prev)))
             (cond
              ((not (and cur-sl prev-sl)) 0)
              ((not (%bundle-slot-valid? prev-sl (pb-slot-require-0ulp? cur-sl))) 0)
@@ -231,74 +257,93 @@
                         1))
               0)
              (else
-              (set! %pb-active-idx prev)
-              (set! %pb-can-rollback? #f)
-              (set! %pb-rollbacks (fx+ %pb-rollbacks 1))
+              (atomic-box-set!
+                %pb-state-box
+                (make-pb-registry-state
+                  (pb-registry-state-slot0 st)
+                  (pb-registry-state-slot1 st)
+                  (pb-registry-state-tickets0 st)
+                  (pb-registry-state-tickets1 st)
+                  prev
+                  (pb-registry-state-max-gen st)
+                  #f
+                  (fx+ (:- (pb-registry-state-rollbacks st) :fixnum) 1))
+                (memory-order release))
               1))))))))
 
 (def (profile-bundle-acquire-ticket!)
   (%with-pb-lock
     (lambda ()
-      (let ((idx %pb-active-idx))
+      (let* ((st (%pb-state-ref))
+             (idx (:- (pb-registry-state-active-idx st) :fixnum)))
         (if (or (fx< idx 0) (fx> idx 1))
           -1
-          (let ((cur (u32vector-ref %pb-tickets idx)))
+          (let ((cur (%pb-tickets-at st idx)))
             (if (>= cur +u32-max+)
               -1
               (begin
-                (u32vector-set! %pb-tickets idx (+ cur 1))
+                (atomic-box-set!
+                  %pb-state-box
+                  (make-pb-registry-state
+                    (pb-registry-state-slot0 st)
+                    (pb-registry-state-slot1 st)
+                    (if (fx= idx 0) (+ cur 1) (pb-registry-state-tickets0 st))
+                    (if (fx= idx 1) (+ cur 1) (pb-registry-state-tickets1 st))
+                    idx
+                    (pb-registry-state-max-gen st)
+                    (pb-registry-state-can-rollback? st)
+                    (pb-registry-state-rollbacks st))
+                  (memory-order release))
                 idx))))))))
 
 (def (profile-bundle-release-ticket! (slot-idx : :fixnum))
   (when (and (fx>= slot-idx 0) (fx<= slot-idx 1))
     (%with-pb-lock
       (lambda ()
-        (let ((cur (u32vector-ref %pb-tickets slot-idx)))
+        (let* ((st (%pb-state-ref))
+               (cur (%pb-tickets-at st slot-idx)))
           (when (fx> cur 0)
-            (u32vector-set! %pb-tickets slot-idx (fx- cur 1)))))))
+            (atomic-box-set!
+              %pb-state-box
+              (make-pb-registry-state
+                (pb-registry-state-slot0 st)
+                (pb-registry-state-slot1 st)
+                (if (fx= slot-idx 0) (fx- cur 1) (pb-registry-state-tickets0 st))
+                (if (fx= slot-idx 1) (fx- cur 1) (pb-registry-state-tickets1 st))
+                (pb-registry-state-active-idx st)
+                (pb-registry-state-max-gen st)
+                (pb-registry-state-can-rollback? st)
+                (pb-registry-state-rollbacks st))
+              (memory-order release)))))))
   (void))
 
 (def (profile-bundle-active-digest)
-  (%with-pb-lock
-    (lambda ()
-      (let ((idx %pb-active-idx))
-        (if (and (fx>= idx 0) (fx<= idx 1) (vector-ref %pb-slots idx))
-          (pb-slot-bundle-digest (vector-ref %pb-slots idx))
-          0)))))
+  (let* ((st (%pb-state-ref))
+         (sl (%pb-slot-at st (:- (pb-registry-state-active-idx st) :fixnum))))
+    (if sl (pb-slot-bundle-digest sl) 0)))
 
 (def (profile-bundle-active-policy-digest)
-  (%with-pb-lock
-    (lambda ()
-      (let ((idx %pb-active-idx))
-        (if (and (fx>= idx 0) (fx<= idx 1) (vector-ref %pb-slots idx))
-          (pb-slot-policy-digest (vector-ref %pb-slots idx))
-          0)))))
+  (let* ((st (%pb-state-ref))
+         (sl (%pb-slot-at st (:- (pb-registry-state-active-idx st) :fixnum))))
+    (if sl (pb-slot-policy-digest sl) 0)))
 
 (def (profile-bundle-active-generation)
-  (%with-pb-lock
-    (lambda ()
-      (let ((idx %pb-active-idx))
-        (if (and (fx>= idx 0) (fx<= idx 1) (vector-ref %pb-slots idx))
-          (pb-slot-generation (vector-ref %pb-slots idx))
-          0)))))
+  (let* ((st (%pb-state-ref))
+         (sl (%pb-slot-at st (:- (pb-registry-state-active-idx st) :fixnum))))
+    (if sl (pb-slot-generation sl) 0)))
 
 (def (profile-bundle-rollback-count)
-  (%with-pb-lock (lambda () %pb-rollbacks)))
+  (pb-registry-state-rollbacks (%pb-state-ref)))
 
 (def (profile-bundle-ticket-count (slot-idx : :fixnum))
   (if (or (fx< slot-idx 0) (fx> slot-idx 1))
     0
-    (%with-pb-lock (lambda () (u32vector-ref %pb-tickets slot-idx)))))
+    (%pb-tickets-at (%pb-state-ref) slot-idx)))
 
 (def (profile-bundle-reset!)
   (%with-pb-lock
     (lambda ()
-      (set! %pb-active-idx -1)
-      (set! %pb-max-gen 0)
-      (set! %pb-can-rollback? #f)
-      (vector-set! %pb-slots 0 #f)
-      (vector-set! %pb-slots 1 #f)
-      (u32vector-set! %pb-tickets 0 0)
-      (u32vector-set! %pb-tickets 1 0)
-      (set! %pb-rollbacks 0)))
+      (atomic-box-set! %pb-state-box
+        (make-pb-registry-state #f #f 0 0 -1 0 #f 0)
+        (memory-order release))))
   (void))

@@ -149,12 +149,13 @@
   (world metal-cache generation-box lifecycle-box)
   final: #t)
 
-;; Global native `:std/sync/mutex-guard` registry + bounded FIFO eviction queue.
+(defstruct %cir-fifo-q (front back) final: #t)
+
+;; Global completion-FIFO-gated registry + bounded Okasaki FIFO eviction queue.
 (def %cir-registry-mu   (make-completion-fifo-gate 'kont-cir-registry))
 (def %cir-entries       (make-hash-table-eq))
 (def %cir-last-gen      (make-hash-table-eq))
-(def %cir-fifo-front    '())
-(def %cir-fifo-back     '())
+(def %cir-fifo-box      (make-atomic-box (make-%cir-fifo-q '() '())))
 (def %cir-max-cap-box   (make-atomic-fxbox +cir-default-max-runtimes+))
 
 ;; Wait-free global telemetry counters (`:std/sync/atomic`).
@@ -200,35 +201,43 @@
     (hash-length %cir-entries)))
 
 (def (%fifo-push-locked! rt)
-  (set! %cir-fifo-back (cons rt %cir-fifo-back)))
+  (let ((q (:- (atomic-box-ref %cir-fifo-box (memory-order acquire)) %cir-fifo-q)))
+    (atomic-box-set! %cir-fifo-box
+      (make-%cir-fifo-q (%cir-fifo-q-front q) (cons rt (%cir-fifo-q-back q)))
+      (memory-order release))))
 
 (def (%fifo-pop-live-locked! skip-rt)
-  (let ((max-steps (fx+ (length %cir-fifo-front) (length %cir-fifo-back))))
-    (let lp ((rem max-steps))
+  (let* ((q0 (:- (atomic-box-ref %cir-fifo-box (memory-order acquire)) %cir-fifo-q))
+         (f0 (%cir-fifo-q-front q0))
+         (b0 (%cir-fifo-q-back q0))
+         (max-steps (fx+ (length f0) (length b0))))
+    (let lp ((rem max-steps) (front f0) (back b0))
       (if (fx<= rem 0)
-        #f
         (begin
-          (when (null? %cir-fifo-front)
-            (unless (null? %cir-fifo-back)
-              (set! %cir-fifo-front (reverse %cir-fifo-back))
-              (set! %cir-fifo-back '())))
-          (if (null? %cir-fifo-front)
-            #f
-            (let ((cand (car %cir-fifo-front)))
-              (set! %cir-fifo-front (cdr %cir-fifo-front))
+          (atomic-box-set! %cir-fifo-box (make-%cir-fifo-q front back) (memory-order release))
+          #f)
+        (let-values (((f b) (if (and (null? front) (pair? back))
+                              (values (reverse back) '())
+                              (values front back))))
+          (if (null? f)
+            (begin
+              (atomic-box-set! %cir-fifo-box (make-%cir-fifo-q '() '()) (memory-order release))
+              #f)
+            (let ((cand (car f))
+                  (rest (cdr f)))
               (cond
                 ((eq? cand skip-rt)
-                 (if (or (fx<= rem 1) (and (null? %cir-fifo-front) (null? %cir-fifo-back)))
-                   (begin
-                     (%fifo-push-locked! cand)
-                     #f)
-                   (begin
-                     (%fifo-push-locked! cand)
-                     (lp (fx- rem 1)))))
+                 (let ((nb (cons cand b)))
+                   (if (or (fx<= rem 1) (and (null? rest) (null? b)))
+                     (begin
+                       (atomic-box-set! %cir-fifo-box (make-%cir-fifo-q rest nb) (memory-order release))
+                       #f)
+                     (lp (fx- rem 1) rest nb))))
                 ((hash-key? %cir-entries cand)
+                 (atomic-box-set! %cir-fifo-box (make-%cir-fifo-q rest b) (memory-order release))
                  cand)
                 (else
-                 (lp (fx- rem 1)))))))))))
+                 (lp (fx- rem 1) rest b))))))))))
 
 ;; Exact-once release of a `cir-device-cache`'s residual prefix cache and GDN root slot.
 ;; Fault-isolated via `with-catch`; returns `#t` strictly for the sole CAS winner.

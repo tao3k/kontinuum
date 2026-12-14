@@ -191,19 +191,16 @@
         (atomic-box-compare-and-swap! %static-topo-box #f fresh (memory-order acquire-release))
         (atomic-box-ref %static-topo-box (memory-order acquire)))))
 
-;; Dynamic telemetry cache (200ms TTL):
-;;   %dyn-cache: `#(avail-b pres rss-kb peak-kb majflt)`
-;;   %det-cache: `host-memory-telemetry`
-(def %dyn-mu         (make-completion-fifo-gate 'host-os-dyn))
-(def %dyn-ts         0.0)
-(def %dyn-cache      #f)
-(def %det-cache      #f)
-(def %dyn-peak-kb    0)
-(def %prev-sample-ts 0.0)
-(def %prev-swapouts  -1)
-(def %prev-pageouts  -1)
-(def %prev-decomp    -1)
-(def %prev-avail-mib -1)
+;; Dynamic telemetry cache (200ms TTL) consolidated into one immutable snapshot:
+;;   `dyn-cache`: `#(avail-b pres rss-kb peak-kb majflt)`
+;;   `det-cache`: `host-memory-telemetry`
+(defstruct %host-os-dyn-state
+  (ts dyn-cache det-cache peak-kb
+   prev-sample-ts prev-swapouts prev-pageouts prev-decomp prev-avail-mib)
+  final: #t)
+
+(def %dyn-mu        (make-completion-fifo-gate 'host-os-dyn))
+(def %dyn-state-box (make-atomic-box (make-%host-os-dyn-state 0.0 #f #f 0 0.0 -1 -1 -1 -1)))
 
 (def (%parse-swap-field-mib s key)
   (let ((idx (str-find-sub s key)))
@@ -224,7 +221,7 @@
     ((<= ram-mb 36864) (quotient (* ram-mb 2) 3))
     (else              (quotient (* ram-mb 3) 4))))
 
-(def (%probe-dyn-macos st page-b mem-b now-ts)
+(def (%probe-dyn-macos st page-b mem-b now-ts (prev : %host-os-dyn-state)) => %host-os-dyn-state
   (let* ((pid (getpid))
          (ram-mb (quotient mem-b 1048576))
          (cmd (list "/bin/sh" "-c"
@@ -291,10 +288,16 @@
            (file-mib    (pg->mib file-p))
            (anon-mib    (pg->mib anon-p))
            (inact-mib   (pg->mib inact-p))
-           (dt          (if (> %prev-sample-ts 0.0) (- now-ts %prev-sample-ts) 0.0))
-           (sw-rate     (%compute-rate swapouts %prev-swapouts dt))
-           (po-rate     (%compute-rate pageouts %prev-pageouts dt))
-           (dc-rate     (%compute-rate decomp   %prev-decomp   dt))
+           (prev-ts     (%host-os-dyn-state-prev-sample-ts prev))
+           (prev-sw     (%host-os-dyn-state-prev-swapouts prev))
+           (prev-po     (%host-os-dyn-state-prev-pageouts prev))
+           (prev-dc     (%host-os-dyn-state-prev-decomp prev))
+           (prev-av     (%host-os-dyn-state-prev-avail-mib prev))
+           (prev-pk     (%host-os-dyn-state-peak-kb prev))
+           (dt          (if (> prev-ts 0.0) (- now-ts prev-ts) 0.0))
+           (sw-rate     (%compute-rate swapouts prev-sw dt))
+           (po-rate     (%compute-rate pageouts prev-po dt))
+           (dc-rate     (%compute-rate decomp   prev-dc dt))
            (inact-anon  (max 0 (- inact-mib file-mib)))
            (comp-room   (max 0 (- (quotient ram-mb 4) comp-mib)))
            (comp-cush   (if (or (> sw-rate 0) (> po-rate 0) (>= pres-raw 2))
@@ -306,8 +309,8 @@
            (eff-mib     (if (not probe-ok?)
                           0
                           (min ram-mb (min k-avail-mib (+ zero-sw-mib comp-cush)))))
-           (burn-rate   (if (and (>= %prev-avail-mib 0) (> dt 0.01) (< eff-mib %prev-avail-mib))
-                          (inexact->exact (floor (/ (exact->inexact (- %prev-avail-mib eff-mib)) dt)))
+           (burn-rate   (if (and (>= prev-av 0) (> dt 0.01) (< eff-mib prev-av))
+                          (inexact->exact (floor (/ (exact->inexact (- prev-av eff-mib)) dt)))
                           0))
            (eff-kfree   (if (>= kfree-pct 0)
                           kfree-pct
@@ -317,22 +320,19 @@
                               ((>= pres-raw 2) 1)
                               (else 0)))
            (gpu-cap     (%xnu-gpu-cap-mib ram-mb iogpu-mb))
-           (avail-b     (* eff-mib 1048576)))
-      (set! %prev-sample-ts now-ts)
-      (set! %prev-swapouts  swapouts)
-      (set! %prev-pageouts  pageouts)
-      (set! %prev-decomp    decomp)
-      (set! %prev-avail-mib eff-mib)
-      (when (> rss-kb %dyn-peak-kb) (set! %dyn-peak-kb rss-kb))
-      (values
-        (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) majflt)
-        (make-host-memory-telemetry
-          ram-mb zero-sw-mib eff-mib wired-mib comp-mib file-mib anon-mib
-          swap-tot swap-used pres eff-kfree gpu-cap
-          sw-rate po-rate dc-rate burn-rate
-          (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #t)))))
+           (avail-b     (* eff-mib 1048576))
+           (next-peak   (max rss-kb prev-pk))
+           (dyn-vec     (vector avail-b pres rss-kb next-peak majflt))
+           (det-rec     (make-host-memory-telemetry
+                          ram-mb zero-sw-mib eff-mib wired-mib comp-mib file-mib anon-mib
+                          swap-tot swap-used pres eff-kfree gpu-cap
+                          sw-rate po-rate dc-rate burn-rate
+                          (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #t)))
+      (make-%host-os-dyn-state
+        now-ts dyn-vec det-rec next-peak
+        now-ts swapouts pageouts decomp eff-mib))))
 
-(def (%probe-dyn-linux st page-b mem-b now-ts)
+(def (%probe-dyn-linux st page-b mem-b now-ts (prev : %host-os-dyn-state)) => %host-os-dyn-state
   (let* ((ram-mb  (quotient mem-b 1048576))
          (mem-txt (%read-file-str "/proc/meminfo"))
          (avail-kb 0) (buf-kb 0) (cache-kb 0) (sw-tot-kb 0) (sw-free-kb 0) (anon-kb 0)
@@ -360,46 +360,65 @@
          (probe-ok? (> avail-kb 0))
          (eff-mib   (if probe-ok? (min ram-mb (quotient avail-kb 1024)) 0))
          (avail-b   (if probe-ok? (* avail-kb 1024) 0))
-         (dt        (if (> %prev-sample-ts 0.0) (- now-ts %prev-sample-ts) 0.0))
-         (sw-rate   (%compute-rate pswpout %prev-swapouts dt))
-         (po-rate   (%compute-rate pgmaj   %prev-pageouts dt))
-         (burn-rate (if (and (>= %prev-avail-mib 0) (> dt 0.01) (< eff-mib %prev-avail-mib))
-                      (inexact->exact (floor (/ (exact->inexact (- %prev-avail-mib eff-mib)) dt)))
+         (prev-ts   (%host-os-dyn-state-prev-sample-ts prev))
+         (prev-sw   (%host-os-dyn-state-prev-swapouts prev))
+         (prev-po   (%host-os-dyn-state-prev-pageouts prev))
+         (prev-av   (%host-os-dyn-state-prev-avail-mib prev))
+         (prev-pk   (%host-os-dyn-state-peak-kb prev))
+         (dt        (if (> prev-ts 0.0) (- now-ts prev-ts) 0.0))
+         (sw-rate   (%compute-rate pswpout prev-sw dt))
+         (po-rate   (%compute-rate pgmaj   prev-po dt))
+         (burn-rate (if (and (>= prev-av 0) (> dt 0.01) (< eff-mib prev-av))
+                      (inexact->exact (floor (/ (exact->inexact (- prev-av eff-mib)) dt)))
                       0))
          (kfree-pct (if (> ram-mb 0) (quotient (* eff-mib 100) ram-mb) 0))
-         (pres      (if probe-ok? 0 2)))
-    (set! %prev-sample-ts now-ts)
-    (set! %prev-swapouts  pswpout)
-    (set! %prev-pageouts  pgmaj)
-    (set! %prev-avail-mib eff-mib)
-    (when (> rss-kb %dyn-peak-kb) (set! %dyn-peak-kb rss-kb))
-    (values
-      (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) pgmaj)
-      (make-host-memory-telemetry
-        ram-mb eff-mib eff-mib 0 0 (quotient (+ buf-kb cache-kb) 1024) (quotient anon-kb 1024)
-        (quotient sw-tot-kb 1024) (quotient (max 0 (- sw-tot-kb sw-free-kb)) 1024)
-        pres kfree-pct (quotient (* ram-mb 85) 100)
-        sw-rate po-rate 0 burn-rate
-        (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f))))
+         (pres      (if probe-ok? 0 2))
+         (next-peak (max rss-kb prev-pk))
+         (dyn-vec   (vector avail-b pres rss-kb next-peak pgmaj))
+         (det-rec   (make-host-memory-telemetry
+                      ram-mb eff-mib eff-mib 0 0 (quotient (+ buf-kb cache-kb) 1024) (quotient anon-kb 1024)
+                      (quotient sw-tot-kb 1024) (quotient (max 0 (- sw-tot-kb sw-free-kb)) 1024)
+                      pres kfree-pct (quotient (* ram-mb 85) 100)
+                      sw-rate po-rate 0 burn-rate
+                      (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f)))
+    (make-%host-os-dyn-state
+      now-ts dyn-vec det-rec next-peak
+      now-ts pswpout pgmaj (%host-os-dyn-state-prev-decomp prev) eff-mib)))
 
 (def (%get-dyn-telemetry-pair st page-b mem-b)
-  (let ((now (time->seconds (current-time))))
-    (with-completion-fifo-gate %dyn-mu
-      (when (or (not %dyn-cache) (not %det-cache) (> (- now %dyn-ts) 0.2))
-        (let-values (((dyn det)
-                      (cond (+macos?+ (%probe-dyn-macos st page-b mem-b now))
-                            (+linux?+ (%probe-dyn-linux st page-b mem-b now))
-                            ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
-                            (else
-                             (values
-                               (vector 0 2 32768 32768 0)
-                               (make-host-memory-telemetry
-                                 0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 0
-                                 (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f))))))
-          (set! %dyn-cache dyn)
-          (set! %det-cache det)
-          (set! %dyn-ts now)))
-      (values %dyn-cache %det-cache))))
+  (let* ((now (time->seconds (current-time)))
+         (cur (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state)))
+    ;; Wait-free fast-path on warm 200ms TTL cache hits (zero gate acquisition).
+    (if (and (%host-os-dyn-state-dyn-cache cur)
+             (%host-os-dyn-state-det-cache cur)
+             (<= (- now (%host-os-dyn-state-ts cur)) 0.2))
+      (values (%host-os-dyn-state-dyn-cache cur) (%host-os-dyn-state-det-cache cur))
+      (with-completion-fifo-gate %dyn-mu
+        (let ((latest (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state)))
+          (if (and (%host-os-dyn-state-dyn-cache latest)
+                   (%host-os-dyn-state-det-cache latest)
+                   (<= (- now (%host-os-dyn-state-ts latest)) 0.2))
+            (values (%host-os-dyn-state-dyn-cache latest) (%host-os-dyn-state-det-cache latest))
+            (let ((nxt
+                   (cond (+macos?+ (%probe-dyn-macos st page-b mem-b now latest))
+                         (+linux?+ (%probe-dyn-linux st page-b mem-b now latest))
+                         ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
+                         (else
+                          (let ((pk (max 32768 (%host-os-dyn-state-peak-kb latest))))
+                            (make-%host-os-dyn-state
+                              now
+                              (vector 0 2 32768 pk 0)
+                              (make-host-memory-telemetry
+                                0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 0
+                                (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f)
+                              pk
+                              now
+                              (%host-os-dyn-state-prev-swapouts latest)
+                              (%host-os-dyn-state-prev-pageouts latest)
+                              (%host-os-dyn-state-prev-decomp latest)
+                              (%host-os-dyn-state-prev-avail-mib latest)))))))
+              (atomic-box-set! %dyn-state-box nxt (memory-order release))
+              (values (%host-os-dyn-state-dyn-cache nxt) (%host-os-dyn-state-det-cache nxt)))))))))
 
 ;; Optional deterministic probe overrides for multi-machine & swap-cliff tests:
 ;;   - `%mem-probe-override-box`: `(fn) -> (values total-ram-mib avail-ram-mib pressure-sym)`

@@ -69,11 +69,11 @@
 ;; Hot-path reads (`%lookup-server-ingress`, `%get-server-ingress`) hit a wait-free
 ;; `eq?` `ConcurrentTable` (`%ingress-reg-ct`) with ZERO global mutex contention;
 ;; `%ingress-reg-mu` is acquired ONLY on cold first-insert, eviction, or detach.
-(def %ingress-reg-ct   (new-eq-concurrent-table 64))
-(def %ingress-reg-mu   (make-completion-fifo-gate 'serve-ingress-registry))
-(def %ingress-reg-tbl  (make-table test: eq?))
-(def %ingress-fifo-hd  '())
-(def %ingress-fifo-tl  '())
+(defstruct %ingress-fifo-q (hd tl) final: #t)
+(def %ingress-reg-ct    (new-eq-concurrent-table 64))
+(def %ingress-reg-mu    (make-completion-fifo-gate 'serve-ingress-registry))
+(def %ingress-reg-tbl   (make-table test: eq?))
+(def %ingress-fifo-box  (make-atomic-box (make-%ingress-fifo-q '() '())))
 
 (def (%ig-inc-wake-sent! (ig : %server-ingress)) => :void
   (let lp ()
@@ -97,21 +97,30 @@
   (void))
 
 (def (%fifo-push! key) => :void
-  (set! %ingress-fifo-tl (cons key %ingress-fifo-tl))
+  (let ((q (:- (atomic-box-ref %ingress-fifo-box (memory-order acquire)) %ingress-fifo-q)))
+    (atomic-box-set! %ingress-fifo-box
+      (make-%ingress-fifo-q (%ingress-fifo-q-hd q) (cons key (%ingress-fifo-q-tl q)))
+      (memory-order release)))
   (void))
 
 (def (%fifo-pop-live!)
-  (let lp ()
-    (when (and (null? %ingress-fifo-hd) (pair? %ingress-fifo-tl))
-      (set! %ingress-fifo-hd (reverse %ingress-fifo-tl))
-      (set! %ingress-fifo-tl '()))
-    (if (null? %ingress-fifo-hd)
-      #f
-      (let ((k (car %ingress-fifo-hd)))
-        (set! %ingress-fifo-hd (cdr %ingress-fifo-hd))
-        (if (table-ref %ingress-reg-tbl k #f)
-          k
-          (lp))))))
+  (let ((q0 (:- (atomic-box-ref %ingress-fifo-box (memory-order acquire)) %ingress-fifo-q)))
+    (let lp ((hd (%ingress-fifo-q-hd q0))
+             (tl (%ingress-fifo-q-tl q0)))
+      (let-values (((f b) (if (and (null? hd) (pair? tl))
+                            (values (reverse tl) '())
+                            (values hd tl))))
+        (if (null? f)
+          (begin
+            (atomic-box-set! %ingress-fifo-box (make-%ingress-fifo-q '() '()) (memory-order release))
+            #f)
+          (let ((k (car f))
+                (rest (cdr f)))
+            (if (table-ref %ingress-reg-tbl k #f)
+              (begin
+                (atomic-box-set! %ingress-fifo-box (make-%ingress-fifo-q rest b) (memory-order release))
+                k)
+              (lp rest b))))))))
 
 (def (%evict-to-limit-locked! (cap : :fixnum)) => :void
   (let lp ()
