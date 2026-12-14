@@ -2,6 +2,7 @@ import LeanPoo.Quint.Emit
 import LeanPoo.Quint.Runner
 import QuintProjection.IcsRegistry
 import QuintProjection.CoreFamiliesRegistry
+import QuintProjection.EmmuAndSecurityRegistry
 import QuintProjection.PersistentCpsMimoRegistry
 
 /-!
@@ -26,6 +27,7 @@ open LeanPoo.Quint
 def allTargets : List LazyVerifyTarget :=
   IcsRegistry.targets ++
   CoreFamiliesRegistry.targets ++
+  EmmuAndSecurityRegistry.targets ++
   PersistentCpsMimoRegistry.targets
 
 def allLazyArtifacts : List LazyQntArtifact :=

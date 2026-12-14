@@ -1,0 +1,53 @@
+import QuintProjection.RegistryBase
+import QuintProjection.LockfreeArenaAndTierPoolSpec
+import QuintProjection.CartridgeRevocationCoherencySpec
+import QuintProjection.EmmuFederatedFabricSpec
+import QuintProjection.EmmuSlabArenaCowSsmSpec
+import QuintProjection.ActorOffheapLanePipelineSpec
+import QuintProjection.ActorTransportWireDirectReplySpec
+
+/-!
+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+`LeanPoo.Quint` sibling family registry for EMMU storage/memory, security
+coherency, and transport/off-heap Actor pipeline dual-projection specifications:
+- `LockfreeArenaAndTierPoolSpec` (multi-module `companionModules` overlay)
+- `CartridgeRevocationCoherencySpec`
+- `EmmuFederatedFabricSpec`
+- `EmmuSlabArenaCowSsmSpec`
+- `ActorOffheapLanePipelineSpec`
+- `ActorTransportWireDirectReplySpec`
+-/
+
+namespace Kontinuum.QuintProjection.EmmuAndSecurityRegistry
+
+open LeanPoo.Quint
+
+def targets : List LazyVerifyTarget :=
+  [ mkTarget
+      "dev/proofs/quint/lockfree_arena_and_tier_pool_adversarial.qnt"
+      "lockfree_arena_adversarial"
+      (fun _ => LockfreeArenaAndTierPool.artifact),
+    mkTarget
+      "dev/proofs/quint/cartridge_revocation_coherency_adversarial.qnt"
+      "cartridge_revocation_coherency_adversarial"
+      (fun _ => CartridgeRevocationCoherency.artifact),
+    mkTarget
+      "dev/proofs/quint/emmu_federated_fabric_adversarial.qnt"
+      "emmu_federated_fabric_adversarial"
+      (fun _ => EmmuFederatedFabric.artifact),
+    mkTarget
+      "dev/proofs/quint/emmu_slab_arena_cow_ssm_adversarial.qnt"
+      "emmu_slab_arena_cow_ssm_adversarial"
+      (fun _ => EmmuSlabArenaCowSsm.artifact),
+    mkTarget
+      "dev/proofs/quint/actor_offheap_lane_pipeline_adversarial.qnt"
+      "actor_offheap_lane_pipeline_adversarial"
+      (fun _ => ActorOffheapLanePipeline.artifact),
+    mkTarget
+      "dev/proofs/quint/actor_transport_wire_direct_reply_adversarial.qnt"
+      "actor_transport_wire_direct_reply_adversarial"
+      (fun _ => ActorTransportWireDirectReply.artifact) ]
+
+end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
