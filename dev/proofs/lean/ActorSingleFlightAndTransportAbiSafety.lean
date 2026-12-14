@@ -15,7 +15,7 @@
 
 namespace Kontinuum.Actor.SingleFlightAndTransportAbi
 
-/-! --- Lever H17: Single-Flight Continuation Forest --- -/
+/-! === Lever H17: Single-Flight Continuation Forest === -/
 
 inductive FlightState where
   | idle      -- 0
@@ -181,7 +181,7 @@ theorem sf_opcode14_wire_dominance :
     opcode14WireBytes * 1048576 = 67108864 := by
   decide
 
-/-! --- Lever H16a: Pluggable Kernel-Bypass Off-Heap Transport ABI --- -/
+/-! === Lever H16a: Pluggable Kernel-Bypass Off-Heap Transport ABI === -/
 
 inductive TransportDriver where
   | rejectNoAead  -- 0

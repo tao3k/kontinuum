@@ -54,7 +54,7 @@ theorem keqv_halving_monotone (nLayers globalEvery : Nat) :
   unfold tier3KvRetainBps
   split
   · omega
-  · simp only [ite_true, ite_false]
+  · simp only [ite_true]
     have hle : nLayers ≤ nLayers * 2 := by omega
     have hpos : 0 < nLayers := by omega
     exact Nat.div_le_div_left hle hpos
@@ -71,7 +71,7 @@ theorem tier3_retention_le_10000 (nLayers globalEvery : Nat) (kEqV : Bool)
   have hg : (if globalEvery ≤ 1 then nLayers else max 1 (nLayers / globalEvery)) ≤ nLayers := by
     split <;> omega
   cases kEqV
-  · simp only [ite_false]
+  · simp only [Bool.false_eq_true, ↓reduceIte]
     have hmul : 10000 * (if globalEvery ≤ 1 then nLayers else max 1 (nLayers / globalEvery)) ≤ 10000 * nLayers :=
       Nat.mul_le_mul_left 10000 hg
     have h1 : (10000 * (if globalEvery ≤ 1 then nLayers else max 1 (nLayers / globalEvery))) / nLayers ≤ (10000 * nLayers) / nLayers :=

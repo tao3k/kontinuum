@@ -28,7 +28,8 @@ theorem bucket_class_exact_partition (c : Nat) :
   · intro h
     unfold bucketForCount
     have h0 : (c == 0 || c > 64) = false := by
-      cases h1 : (c == 0) <;> cases h2 : (c > 64) <;> simp_all <;> omega
+      simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]
+      omega
     rw [h0]
     by_cases h4 : c <= 4
     · simp [h4]
@@ -70,7 +71,9 @@ theorem bucketed_groups_conservation (gs : List Nat)
         (if bucketForCount c = 2 then 1 else 0) +
         (if bucketForCount c = 3 then 1 else 0) +
         (if bucketForCount c = 4 then 1 else 0) = 1 := by
-      omega
+      match h : bucketForCount c with
+      | 0 | 1 | 2 | 3 | 4 => simp
+      | n + 5 => omega
     omega
 
 /-- Theorem 3: Zero-staging streaming SIMD GEMV `M1..4` uses `64 B` SRAM, fitting

@@ -40,8 +40,8 @@ theorem wave_packer_starvation_free
     canAdmitWave maxBatch maxUnion maxDefer curTok reqTok wait unionBits = true := by
   unfold canAdmitWave
   have hbad : (reqTok == 0 || curTok > maxBatch || reqTok > maxBatch - curTok) = false := by
-    cases h1 : (reqTok == 0) <;> cases h2 : (curTok > maxBatch) <;>
-    cases h3 : (reqTok > maxBatch - curTok) <;> simp_all <;> omega
+    simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]
+    omega
   rw [hbad]
   simp [hstarve]
 
@@ -54,16 +54,9 @@ theorem wave_packer_capacity_bound
   unfold canAdmitWave at hadmit
   by_cases hbad : (reqTok == 0 || curTok > maxBatch || reqTok > maxBatch - curTok) = true
   · simp [hbad] at hadmit
-  · have h1 : reqTok != 0 := by
-      cases h : (reqTok == 0) <;> simp_all
-    have h2 : ¬(curTok > maxBatch) := by
-      by_contra hc
-      have : (reqTok == 0 || curTok > maxBatch || reqTok > maxBatch - curTok) = true := by simp [hc]
-      exact hbad this
-    have h3 : ¬(reqTok > maxBatch - curTok) := by
-      by_contra hc
-      have : (reqTok == 0 || curTok > maxBatch || reqTok > maxBatch - curTok) = true := by simp [hc]
-      exact hbad this
+  · have hbadF : (reqTok == 0 || curTok > maxBatch || reqTok > maxBatch - curTok) = false :=
+      Bool.eq_false_iff.mpr hbad
+    simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not] at hbadF
     omega
 
 /-- Theorem 4: Cohesive affinity bound — for a non-empty wave admitting a non-starving
@@ -93,8 +86,8 @@ theorem wave_packer_anchor_progress
     canAdmitWave maxBatch maxUnion maxDefer 0 reqTok wait unionBits = true := by
   unfold canAdmitWave
   have hbad : (reqTok == 0 || (0 : Nat) > maxBatch || reqTok > maxBatch - 0) = false := by
-    cases h1 : (reqTok == 0) <;> cases h2 : ((0 : Nat) > maxBatch) <;>
-    cases h3 : (reqTok > maxBatch - 0) <;> simp_all <;> omega
+    simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]
+    omega
   rw [hbad]
   by_cases hs : wait >= maxDefer <;> simp [hs]
 

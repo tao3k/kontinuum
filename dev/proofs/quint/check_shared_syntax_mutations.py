@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 """Replay independent faults against the compiler and actor model assertions."""
 
+import os
 from pathlib import Path
 from shutil import copytree
 from subprocess import PIPE, STDOUT, run
@@ -252,6 +253,28 @@ TRANSITION_REUSE_FAULTS = [
 
 
 def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS, directory=MODELS):
+    lp_dir = os.environ.get("KONTINUUM_LEAN_POO_DIR", "../lean-poo")
+    lp_bin = Path(lp_dir) / ".lake" / "build" / "bin" / "leanpoo-quint"
+    if lp_bin.is_file() and os.access(lp_bin, os.X_OK):
+        with TemporaryDirectory() as temp:
+            manifest = Path(temp) / "faults.tsv"
+            manifest.write_text("\n".join(f"{c}\t{o}\t{m}" for c, o, m in faults) + "\n")
+            run(
+                [
+                    str(lp_bin),
+                    "--fault-check",
+                    "--spec",
+                    str(directory / model_name),
+                    "--manifest",
+                    str(manifest),
+                    "--match",
+                    pattern,
+                    "--backend",
+                    "typescript",
+                ],
+                check=True,
+            )
+        return
     source = (directory / model_name).read_text()
     command = ["quint", "test", "--backend=typescript", "--match"]
     run([*command, pattern, directory / model_name], check=True)

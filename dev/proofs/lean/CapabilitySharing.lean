@@ -169,7 +169,10 @@ example (d : Nat) (s : Nat × Nat) :
     search (fun x => (x.1+1, 2*x.2)) (fun x => (x.1+1, 2*x.2+1))
         (fun x => decide (x.1 ≥ 7)) d s =
     follow Nat.succ (fun n => decide (n ≥ 7)) d s.1 :=
-  fold_search Prod.fst _ _ _ _ _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) d s
+  fold_search Prod.fst
+    (fun x => (x.1+1, 2*x.2)) (fun x => (x.1+1, 2*x.2+1)) Nat.succ
+    (fun x => decide (x.1 ≥ 7)) (fun n => decide (n ≥ 7))
+    (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) d s
 
 /-- Eager reference expansion including the root. The folded path costs
 depth + 1 visits when each transition and the final judgment cost one. -/

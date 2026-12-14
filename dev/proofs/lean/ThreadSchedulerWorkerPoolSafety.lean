@@ -351,7 +351,7 @@ theorem blueTeamLeaseDrainBarrierReachesZeroBeforeClose
   by_cases hp : s.retiringPresent = true
   · by_cases hc : s.retiringClosed = false
     · by_cases hi : (s.retiringInflight == 0) = true
-      · exact ⟨Nat.eq_of_beq_eq_true hi, hp, hc⟩
+      · exact ⟨eq_of_beq hi, hp, hc⟩
       · have hif : (s.retiringInflight == 0) = false := Bool.eq_false_iff.mpr hi
         simp [hp, hc, hif] at h
     · simp [hp, hc] at h
@@ -436,7 +436,7 @@ theorem blueTeamIoJoinFinishRequiresZeroInflight
   by_cases hp : (s.phase == IoLanePhase.closing) = true
   · by_cases hi : (s.submitInflight == 0) = true
     · have hpeq : s.phase = IoLanePhase.closing := eq_of_beq hp
-      have hieq : s.submitInflight = 0 := Nat.eq_of_beq_eq_true hi
+      have hieq : s.submitInflight = 0 := eq_of_beq hi
       simp [hpeq, hieq]
     · have hif : (s.submitInflight == 0) = false := Bool.eq_false_iff.mpr hi
       simp [hp, hif] at h

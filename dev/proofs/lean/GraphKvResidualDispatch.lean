@@ -261,9 +261,24 @@ private theorem adversary {n : Nat} (p : Policy n) (g : Nat) (h : g+n=63) :
     simp only [worst]
     exact Nat.le_trans (ih (g+1) (by omega)) (Nat.le_max_right _ _)
 
+private theorem worst_buyIfRemaining_one (k : Nat) :
+    worst (buyIfRemaining (k + 1)) 1 = 10 + 2 * (k + 1) := by
+  simp only [buyIfRemaining, worst, regret]
+  omega
+
+private theorem worst_waitFirst_zero : ∀ n : Nat,
+    worst (waitFirst (n + 2)) 0 = 10 + 2 * (n + 1)
+  | 0 => rfl
+  | n + 1 => by
+      have ih := worst_waitFirst_zero n
+      have hbuy := worst_buyIfRemaining_one (n + 1)
+      show max (worst (waitFirst (n + 2)) 0) (worst (buyIfRemaining (n + 2)) 1) = 10 + 2 * (n + 2)
+      rw [ih, hbuy]
+      omega
+
 theorem online_minimax :
     worst (waitFirst 63) 0 = 134 ∧ ∀ p : Policy 63, 134 ≤ worst p 0 := by
-  exact ⟨by decide, fun p => adversary p 0 rfl⟩
+  exact ⟨worst_waitFirst_zero 61, fun p => adversary p 0 rfl⟩
 
 #print axioms worst_exact
 #print axioms online_minimax

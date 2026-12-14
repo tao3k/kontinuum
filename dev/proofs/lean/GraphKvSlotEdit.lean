@@ -22,7 +22,8 @@ theorem revise_eq_compile (p : Plan K V) (name : String)
       unfold Schema.reviseDeclaration at h
       split at h <;> cases h
       rfl
-    have ok : C4.linearize revised.graph p.root = .ok p.precedence := graphEq ▸ p.valid
+    have ok : revised.preparation.get.at p.root = .ok p.precedence :=
+      (revised.preparation.get.at_eq p.root).trans (graphEq ▸ p.valid)
     simp only [Bind.bind, Except.bind]
     unfold Object.compile
     split

@@ -149,7 +149,7 @@ theorem tile_lamport_overlap_strictly_dominates_completion_drain
     cases numTiles with
     | zero => omega
     | succ k =>
-      simp [Nat.succ_sub_one, Nat.succ_mul]
+      simp [Nat.succ_mul]
   have hPos : (numTiles - 1) * perTileUs > 0 := by
     have hGe1 : numTiles - 1 ≥ 1 := by omega
     exact Nat.mul_pos (by omega) hTileUs
@@ -286,9 +286,15 @@ theorem four_dim_envelope_blocks_all_reward_hacking_attacks
     admitDistortionRiskEnvelope c lim = false := by
   unfold admitDistortionRiskEnvelope
   rcases hHack with h1 | h2 | h3 | h4 | h5 | h6 | h7 | h8
-  · have hF : (c.batchUlpDiff == 0) = false := by cases c.batchUlpDiff <;> simp_all <;> omega
+  · have hF : (c.batchUlpDiff == 0) = false := by
+      cases h : c.batchUlpDiff with
+      | zero => omega
+      | succ _ => rfl
     simp [hF]
-  · have hF : (c.cowRollbackUlpDiff == 0) = false := by cases c.cowRollbackUlpDiff <;> simp_all <;> omega
+  · have hF : (c.cowRollbackUlpDiff == 0) = false := by
+      cases h : c.cowRollbackUlpDiff with
+      | zero => omega
+      | succ _ => rfl
     simp [hF]
   · have hF : ¬ (c.lnZDriftMilli ≤ lim.maxLnZDriftMilli) := by omega
     simp [hF]

@@ -199,7 +199,7 @@ theorem steal_branch_wire_dominance :
     stealWireBytes = 96 ∧ stealWireBytes * 42 ≤ 4096 ∧ stealWireBytes * 699050 < 67108864 := by
   decide
 
-/-! --- Lever H14b: Suffix-Only P/D Handoff & Prefix-Affinity Peer Selection --- -/
+/-! === Lever H14b: Suffix-Only P/D Handoff & Prefix-Affinity Peer Selection === -/
 
 /-- Exact reconstruction of a KV block sequence by reusing `peer.take m` and
     transmitting strictly the divergent suffix `src.drop m`. -/

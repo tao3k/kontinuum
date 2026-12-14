@@ -56,6 +56,7 @@ theorem residual_tokens_conserved (totalTokens thinkElided jumpFwd : Nat)
     1 ≤ residualNeuralTokens totalTokens thinkElided jumpFwd ∧
     residualNeuralTokens totalTokens thinkElided jumpFwd ≤ totalTokens := by
   unfold residualNeuralTokens
+  dsimp only
   split <;> omega
 
 /-- Theorem 4 (Exact Escape-Velocity >= 1,200 task-tok/s Witnesses on M2 Pro):

@@ -14,7 +14,7 @@
 
 namespace Kontinuum.Actor.SpecMemoTreeAndSinkPaging
 
-/-! --- Lever H19: Algebraic Speculative Memo-Trees --- -/
+/-! === Lever H19: Algebraic Speculative Memo-Trees === -/
 
 def maxDraftW : Nat := 63
 def graftHdrBytes : Nat := 32
@@ -144,7 +144,7 @@ theorem opcode15_graft_wire_fits_rx_scratch :
     (graftHdrBytes + 4 * maxDraftW) * 14 ≤ 4096 := by
   decide
 
-/-! --- Lever H20a: Dual-Custody Attention-Sink Delta KV Paging --- -/
+/-! === Lever H20a: Dual-Custody Attention-Sink Delta KV Paging === -/
 
 structure SinkPagePlan where
   sinkPages   : Nat -- [0 .. sinkPages): ALWAYS exact FP16/BF16

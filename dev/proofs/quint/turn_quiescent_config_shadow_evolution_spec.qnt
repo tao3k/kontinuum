@@ -439,7 +439,7 @@ module turn_quiescent_config_shadow_evolution_spec {
   action finalizeShadowTrial(candThinking: bool, candProjMode: int, candGdnTarget: int): bool =
     val isSafe = shadowVerified and (shadowJitterPct <= MAX_HOST_JITTER_PCT) and shadowParetoGain
     val casMatch = (shadowBaseGen == effectiveGen)
-    val admissible = shadowActive and isSafe and casMatch
+    val admissible = shadowActive and isSafe and casMatch and not(hasPending and pendingFromOperator)
     val nextGen = effectiveGen + 1
     val clamped = clampLimit(candGdnTarget)
     val prevSnap = {
@@ -448,7 +448,7 @@ module turn_quiescent_config_shadow_evolution_spec {
       gdnTarget: softSlotLimit,
       weightHandle: weightHandle,
     }
-    val clobberedOp = (admissible and hasPending and pendingFromOperator and (shadowBaseGen < effectiveGen))
+    val clobberedOp = (admissible and hasPending and pendingFromOperator)
     val unsafeProm = (admissible and not(isSafe))
     if (admissible and not(turnActive)) all {
       shadowActive' = false,

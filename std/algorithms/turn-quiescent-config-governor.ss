@@ -45,9 +45,11 @@
   turn-config-fence-phys-cap
   turn-config-fence-pinned-mask
   turn-config-fence-turn-active?
+  turn-config-fence-pinned-waves
   turn-config-fence-think-open?
   turn-config-fence-staged-tools
   turn-config-fence-pending?
+  turn-config-fence-pending-from-operator?
   turn-config-fence-live-thinking?
   turn-config-fence-pinned-thinking?
   turn-config-fence-live-proj-mode
@@ -188,32 +190,44 @@
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 1))
 (def (turn-config-fence-turn-active? s) => :boolean
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 3))
+(def (turn-config-fence-pinned-waves s) => :fixnum
+  (%tq-get-nibble (%tq-get s turn-config-cell-packed-flags-ref) 24))
 (def (turn-config-fence-think-open? s) => :boolean
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 4))
 (def (turn-config-fence-pending? s) => :boolean
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 5))
+(def (turn-config-fence-pending-from-operator? s) => :boolean
+  (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 9))
 (def (turn-config-fence-live-proj-mode s) => :fixnum
   (%tq-get-nibble (%tq-get s turn-config-cell-packed-flags-ref) 12))
 (def (turn-config-fence-pinned-proj-mode s) => :fixnum
   (%tq-get-nibble (%tq-get s turn-config-cell-packed-flags-ref) 16))
 
 (def (turn-config-fence-open-turn! s) => :boolean
-  (let* ((v  (turn-config-cell-slab-vec s))
-         (b  (turn-config-cell-slab-pad s))
-         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
-    (if (%tq-bit? fl 3)
-      #f
-      (let* ((live-th (%tq-bit? fl 0))
-             (live-pm (%tq-get-nibble fl 12))
-             (nfl     (%tq-set-bit fl 3 #t)))
-        (set! nfl (%tq-set-bit nfl 1 live-th))
-        (set! nfl (%tq-set-bit nfl 4 live-th))
-        (set! nfl (%tq-set-nibble nfl 16 live-pm))
-        (turn-config-cell-pinned-turn-gen-set!
-          v b (:- (turn-config-cell-live-gen-ref v b) :fixnum))
-        (turn-config-cell-staged-tools-mask-set! v b 0)
-        (turn-config-cell-packed-flags-set! v b nfl)
-        #t))))
+  (let* ((v     (turn-config-cell-slab-vec s))
+         (b     (turn-config-cell-slab-pad s))
+         (fl    (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
+         (waves (%tq-get-nibble fl 24)))
+    (cond
+      ((%tq-bit? fl 3)
+       (if (##fx>= waves 4)
+         #f
+         (begin
+           (turn-config-cell-packed-flags-set! v b (%tq-set-nibble fl 24 (##fx+ waves 1)))
+           #t)))
+      (else
+       (let* ((live-th (%tq-bit? fl 0))
+              (live-pm (%tq-get-nibble fl 12))
+              (nfl     (%tq-set-bit fl 3 #t)))
+         (set! nfl (%tq-set-bit nfl 1 live-th))
+         (set! nfl (%tq-set-bit nfl 4 live-th))
+         (set! nfl (%tq-set-nibble nfl 16 live-pm))
+         (set! nfl (%tq-set-nibble nfl 24 1))
+         (turn-config-cell-pinned-turn-gen-set!
+           v b (:- (turn-config-cell-live-gen-ref v b) :fixnum))
+         (turn-config-cell-staged-tools-mask-set! v b 0)
+         (turn-config-cell-packed-flags-set! v b nfl)
+         #t)))))
 
 (def (turn-config-fence-stage-tool! s (tool-bit : :fixnum)) => :boolean
   (let* ((v  (turn-config-cell-slab-vec s))
@@ -228,49 +242,62 @@
         #t))))
 
 (def (turn-config-fence-close-think! s) => :boolean
-  (let* ((v  (turn-config-cell-slab-vec s))
-         (b  (turn-config-cell-slab-pad s))
-         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
-    (if (not (%tq-bit? fl 3))
+  (let* ((v     (turn-config-cell-slab-vec s))
+         (b     (turn-config-cell-slab-pad s))
+         (fl    (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
+         (waves (%tq-get-nibble fl 24)))
+    (if (or (not (%tq-bit? fl 3))
+            (not (%tq-bit? fl 4))
+            (not (##fx= waves 1)))
       #f
       (begin
         (turn-config-cell-packed-flags-set! v b (%tq-set-bit fl 4 #f))
         #t))))
 
 (def (turn-config-fence-close-turn! s) => :boolean
-  (let* ((v  (turn-config-cell-slab-vec s))
-         (b  (turn-config-cell-slab-pad s))
-         (fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
-    (if (or (not (%tq-bit? fl 3)) (%tq-bit? fl 4))
-      #f
-      (let ((nfl (%tq-set-bit fl 3 #f)))
-        (turn-config-cell-staged-tools-mask-set! v b 0)
-        (if (%tq-bit? nfl 5)
-          (let* ((pgen (:- (turn-config-cell-pending-gen-ref v b) :fixnum))
-                 (pth  (%tq-bit? nfl 2))
-                 (ppm  (%tq-get-nibble nfl 20))
-                 (pcap (%tq-clamp-soft (:- (turn-config-cell-pending-gdn-target-ref v b) :fixnum)
-                                       (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))))
-            (set! nfl (%tq-set-bit nfl 0 pth))
-            (set! nfl (%tq-set-bit nfl 1 pth))
-            (set! nfl (%tq-set-bit nfl 5 #f))
-            (set! nfl (%tq-set-nibble nfl 12 ppm))
-            (set! nfl (%tq-set-nibble nfl 16 ppm))
-            (turn-config-cell-live-gen-set! v b pgen)
-            (turn-config-cell-pinned-turn-gen-set! v b pgen)
-            (turn-config-cell-soft-slot-limit-set! v b pcap)
-            (turn-config-cell-packed-flags-set! v b nfl)
-            (turn-config-cell-reloads-applied-set!
-              v b (##fx+ (:- (turn-config-cell-reloads-applied-ref v b) :fixnum) 1))
-            #t)
-          (begin
-            (turn-config-cell-packed-flags-set! v b nfl)
-            #t))))))
+  (let* ((v     (turn-config-cell-slab-vec s))
+         (b     (turn-config-cell-slab-pad s))
+         (fl    (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
+         (waves (%tq-get-nibble fl 24)))
+    (cond
+      ((or (not (%tq-bit? fl 3)) (##fx<= waves 0))
+       #f)
+      ((##fx> waves 1)
+       (turn-config-cell-packed-flags-set! v b (%tq-set-nibble fl 24 (##fx- waves 1)))
+       #t)
+      ((%tq-bit? fl 4)
+       #f)
+      (else
+       (let ((nfl (%tq-set-nibble (%tq-set-bit fl 3 #f) 24 0)))
+         (set! nfl (%tq-set-bit nfl 9 #f))
+         (turn-config-cell-staged-tools-mask-set! v b 0)
+         (if (%tq-bit? nfl 5)
+           (let* ((pgen (:- (turn-config-cell-pending-gen-ref v b) :fixnum))
+                  (pth  (%tq-bit? nfl 2))
+                  (ppm  (%tq-get-nibble nfl 20))
+                  (pcap (%tq-clamp-soft (:- (turn-config-cell-pending-gdn-target-ref v b) :fixnum)
+                                        (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))))
+             (set! nfl (%tq-set-bit nfl 0 pth))
+             (set! nfl (%tq-set-bit nfl 1 pth))
+             (set! nfl (%tq-set-bit nfl 5 #f))
+             (set! nfl (%tq-set-nibble nfl 12 ppm))
+             (set! nfl (%tq-set-nibble nfl 16 ppm))
+             (turn-config-cell-live-gen-set! v b pgen)
+             (turn-config-cell-pinned-turn-gen-set! v b pgen)
+             (turn-config-cell-soft-slot-limit-set! v b pcap)
+             (turn-config-cell-packed-flags-set! v b nfl)
+             (turn-config-cell-reloads-applied-set!
+               v b (##fx+ (:- (turn-config-cell-reloads-applied-ref v b) :fixnum) 1))
+             #t)
+           (begin
+             (turn-config-cell-packed-flags-set! v b nfl)
+             #t)))))))
 
-(def (turn-config-fence-apply-reload! s
-                                      (enable-thinking? : :boolean)
-                                      (proj-mode : :fixnum)
-                                      (gdn-target : :fixnum))
+(def (%tq-apply-reload-impl! s
+                             (enable-thinking? : :boolean)
+                             (proj-mode : :fixnum)
+                             (gdn-target : :fixnum)
+                             (from-operator? : :boolean))
   (let* ((v       (turn-config-cell-slab-vec s))
          (b       (turn-config-cell-slab-pad s))
          (fl      (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
@@ -282,6 +309,7 @@
     (if (%tq-bit? fl 3)
       (let ((nfl (%tq-set-bit fl 2 enable-thinking?)))
         (set! nfl (%tq-set-bit nfl 5 #t))
+        (set! nfl (%tq-set-bit nfl 9 from-operator?))
         (set! nfl (%tq-set-nibble nfl 20 pm))
         (turn-config-cell-pending-gen-set! v b next-g)
         (turn-config-cell-pending-gdn-target-set! v b clamped)
@@ -292,6 +320,7 @@
       (let ((nfl (%tq-set-bit fl 0 enable-thinking?)))
         (set! nfl (%tq-set-bit nfl 1 enable-thinking?))
         (set! nfl (%tq-set-bit nfl 5 #f))
+        (set! nfl (%tq-set-bit nfl 9 #f))
         (set! nfl (%tq-set-nibble nfl 12 pm))
         (set! nfl (%tq-set-nibble nfl 16 pm))
         (turn-config-cell-live-gen-set! v b next-g)
@@ -301,6 +330,12 @@
         (turn-config-cell-reloads-applied-set!
           v b (##fx+ (:- (turn-config-cell-reloads-applied-ref v b) :fixnum) 1))
         'applied))))
+
+(def (turn-config-fence-apply-reload! s
+                                      (enable-thinking? : :boolean)
+                                      (proj-mode : :fixnum)
+                                      (gdn-target : :fixnum))
+  (%tq-apply-reload-impl! s enable-thinking? proj-mode gdn-target #t))
 
 (def (turn-config-fence-begin-shadow! s
                                       (verified? : :boolean)
@@ -333,6 +368,7 @@
              (jit     (:- (turn-config-cell-shadow-jitter-pct-ref v b) :fixnum))
              (base-g  (:- (turn-config-cell-shadow-base-gen-ref v b) :fixnum))
              (eff-g   (%tq-effective-gen v b))
+             (op-pnd? (and (%tq-bit? fl 5) (%tq-bit? fl 9)))
              (cleared (%tq-set-bit fl 6 #f)))
         (turn-config-cell-packed-flags-set! v b cleared)
         (cond
@@ -340,13 +376,17 @@
            (turn-config-cell-shadow-cas-conflicts-set!
              v b (##fx+ (:- (turn-config-cell-shadow-cas-conflicts-ref v b) :fixnum) 1))
            'stale-base-gen-conflict)
+          (op-pnd?
+           (turn-config-cell-shadow-cas-conflicts-set!
+             v b (##fx+ (:- (turn-config-cell-shadow-cas-conflicts-ref v b) :fixnum) 1))
+           'operator-pending-conflict)
           ((or (not ver?) (##fx> jit +TQCE-MAX-HOST-JITTER-PCT+) (not gain?))
            (turn-config-cell-shadow-rejected-set!
              v b (##fx+ (:- (turn-config-cell-shadow-rejected-ref v b) :fixnum) 1))
            'rejected-unsafe)
           (else
-           (turn-config-fence-apply-reload!
-             s cand-thinking? cand-proj-mode cand-gdn-target)))))))
+           (%tq-apply-reload-impl!
+             s cand-thinking? cand-proj-mode cand-gdn-target #f)))))))
 
 (def (turn-config-fence-alloc-gdn-slot! s (slot : :fixnum)) => :boolean
   (let* ((v    (turn-config-cell-slab-vec s))
@@ -410,9 +450,13 @@
               (##fx>= soft 1)
               (##fx<= soft cap)
               (##fx= (##fxarithmetic-shift-right msk cap) 0)
+              (let ((waves (%tq-get-nibble fl 24)))
+                (and (##fx<= waves 4)
+                     (eq? (%tq-bit? fl 3) (##fx> waves 0))))
               (or (%tq-bit? fl 3)
                   (and (not (%tq-bit? fl 4))
                        (not (%tq-bit? fl 5))
+                       (not (%tq-bit? fl 9))
                        (##fx= st 0)))))))
 
 (def (turn-config-fence-stats s)
