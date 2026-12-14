@@ -160,7 +160,7 @@
           (begin
             (atomic-fxbox-fetch-add! (evolution-wire-guard-coalesced-disc-b g) 1 (memory-order relaxed))
             #f)
-          (if (atomic-box-compare-and-swap! box old (cons did old) (memory-order acquire-release))
+          (if (eq? (atomic-box-compare-and-swap! box old (cons did old) (memory-order acquire-release)) old)
             (begin
               (atomic-fxbox-fetch-add! (evolution-wire-guard-active-disc-b g) 1 (memory-order acquire-release))
               #t)
@@ -171,7 +171,7 @@
     (let lp ()
       (let* ((old (:- (atomic-box-ref box (memory-order acquire)) :list))
              (nxt (%did-remove old did)))
-        (if (atomic-box-compare-and-swap! box old nxt (memory-order acquire-release))
+        (if (eq? (atomic-box-compare-and-swap! box old nxt (memory-order acquire-release)) old)
           (atomic-fxbox-fetch-add! (evolution-wire-guard-active-disc-b g) -1 (memory-order release))
           (lp)))))
   (void))

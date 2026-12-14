@@ -171,6 +171,9 @@ def main() -> int:
     rx_top_level_ht = re.compile(r'^\(def\s+([^\s()\[\]{}";]+)\s+\(make-hash-table\b')
     rx_top_level_spinlock = re.compile(r'^\(def\s+([^\s()\[\]{}";]+)\s+\(SpinLock\b')
     rx_any_spinlock = re.compile(r'(?::std/sync/spinlock|\(SpinLock\b|\bwith-spin-lock\b)')
+    rx_raw_bool_cas = re.compile(
+        r'\(\s*(?:if|when|unless|not|and|or)\s+\(atomic-(?:fx)?box-compare-and-swap!'
+    )
     rx_ht_sync_gate = re.compile(
         r'\b(?:with-spin-lock|with-completion-fifo-gate|call-with-completion-fifo-gate|'
         r'make-spinlock|make-completion-fifo-gate|make-actor|actor-gate)\b'
@@ -185,6 +188,8 @@ def main() -> int:
     unsynchronized_top_level_hash_tables = []
     top_level_spinlock_globals = []
     kernel_profiles_spinlock_hits = []
+    runtime_spinlock_hits = []
+    raw_bool_cas_bugs = []
     host_path_hits = []
     over_800 = []
     getenv_boundary = 0
@@ -313,8 +318,12 @@ def main() -> int:
                         top_hts.append((idx0, m_ht.group(1)))
                     if not file_has_sync_gate and rx_ht_sync_gate.search(code0):
                         file_has_sync_gate = True
+                code_joined = "\n".join(strip_comments(x) for x in lines)
+                if "compare-and-swap!" in code_joined:
+                    for m_cas in rx_raw_bool_cas.finditer(code_joined):
+                        cas_ln = code_joined.count("\n", 0, m_cas.start()) + 1
+                        raw_bool_cas_bugs.append((p, cas_ln))
                 if top_hts and not file_has_sync_gate:
-                    code_joined = "\n".join(strip_comments(x) for x in lines)
                     for ht_ln, ht_nm in top_hts:
                         if re.search(
                             r'\bhash-(?:put!|remove!|clear!)\s+'
@@ -347,6 +356,11 @@ def main() -> int:
                         and rx_any_spinlock.search(code)
                     ):
                         kernel_profiles_spinlock_hits.append((p, idx))
+                    if (
+                        p.startswith(("compiler/", "models/", "runtime/", "reasoning/", "server/"))
+                        and rx_any_spinlock.search(code)
+                    ):
+                        runtime_spinlock_hits.append((p, idx))
                     if rx_host_path.search(code):
                         host_path_hits.append((p, idx))
                     if rx_bare_sc.search(code):
@@ -640,7 +654,9 @@ def main() -> int:
         f"TOP_LEVEL_MUTATED_GLOBALS={len(top_level_mutated_globals)} "
         f"UNSYNCHRONIZED_TOP_LEVEL_HASH_TABLES={len(unsynchronized_top_level_hash_tables)} "
         f"TOP_LEVEL_SPINLOCK_GLOBALS={len(top_level_spinlock_globals)} "
-        f"CORE_PLANES_SPINLOCK_HITS={len(kernel_profiles_spinlock_hits)}"
+        f"CORE_PLANES_SPINLOCK_HITS={len(kernel_profiles_spinlock_hits)} "
+        f"RUNTIME_SPINLOCK_HITS={len(runtime_spinlock_hits)} "
+        f"RAW_BOOL_CAS_BUGS={len(raw_bool_cas_bugs)}"
     )
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
@@ -705,6 +721,10 @@ def main() -> int:
         hard_failures.append(
             f"CORE_PLANES_SPINLOCK_HITS={kernel_profiles_spinlock_hits[:10]}"
         )
+    if runtime_spinlock_hits:
+        hard_failures.append(f"RUNTIME_SPINLOCK_HITS={runtime_spinlock_hits[:10]}")
+    if raw_bool_cas_bugs:
+        hard_failures.append(f"RAW_BOOL_CAS_BUGS={raw_bool_cas_bugs[:10]}")
     if sccs:
         hard_failures.append(f"GLOBAL_SCC={sccs}")
     if over_800:

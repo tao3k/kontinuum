@@ -83,7 +83,7 @@
   (let lp ()
     (let* ((old (atomic-box-ref %dh-star-root-cache-box (memory-order acquire)))
            (nxt (cons (cons tok entry) old)))
-      (unless (atomic-box-compare-and-swap! %dh-star-root-cache-box old nxt (memory-order acquire-release))
+      (unless (eq? (atomic-box-compare-and-swap! %dh-star-root-cache-box old nxt (memory-order acquire-release)) old)
         (lp)))))
 
 ;; Self-certifying Star-Root prefix/suffix token cache: verifies exact BPE

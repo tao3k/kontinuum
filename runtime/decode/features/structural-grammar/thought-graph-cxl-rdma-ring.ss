@@ -298,7 +298,7 @@
     (let ((cur (atomic-fxbox-ref cred-b (memory-order acquire))))
       (if (fx<= cur 0)
         -1
-        (if (atomic-fxbox-compare-and-swap! cred-b cur (fx- cur 1) (memory-order acquire-release))
+        (if (fx= (atomic-fxbox-compare-and-swap! cred-b cur (fx- cur 1) (memory-order acquire-release)) cur)
           (fx- cur 1)
           (lp))))))
 

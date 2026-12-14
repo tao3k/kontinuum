@@ -78,7 +78,7 @@
       (let* ((old (:- (atomic-box-ref tbox (memory-order acquire)) :list))
              (had? (%alist-has-id? old id))
              (nxt (cons (cons id slot) (if had? (%alist-remove-id old id) old))))
-        (if (atomic-box-compare-and-swap! tbox old nxt (memory-order acquire-release))
+        (if (eq? (atomic-box-compare-and-swap! tbox old nxt (memory-order acquire-release)) old)
           (unless had?
             (atomic-fxbox-fetch-add! lcnt 1 (memory-order release)))
           (begin
@@ -95,7 +95,7 @@
         (if (not (%alist-has-id? old id))
           #f
           (let ((nxt (%alist-remove-id old id)))
-            (if (atomic-box-compare-and-swap! tbox old nxt (memory-order acquire-release))
+            (if (eq? (atomic-box-compare-and-swap! tbox old nxt (memory-order acquire-release)) old)
               (begin
                 (atomic-fxbox-fetch-add! lcnt -1 (memory-order release))
                 #t)

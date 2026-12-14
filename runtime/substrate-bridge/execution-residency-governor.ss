@@ -307,16 +307,31 @@
 
 (defstruct device-handle-pool
   ((platform        : :t)
-   (state-b         : :t)      ;; atomic-box holding `#(next-buf free-list live-bufs live-w live-pso gen recycles denials)`
-   (slot-gens-b     : :t))     ;; atomic-box holding immutable alist `(slot-id . current-gen)`
+   (state-b         : :t))     ;; atomic-box holding `#(next-buf free-list live-bufs live-w live-pso gen recycles denials slot-gens)`
   final: #t)
+
+(def (%slot-gens-get (xs : :list) (sid : :fixnum)) => :fixnum
+  (let lp ((cur xs))
+    (cond
+      ((null? cur) -1)
+      ((fx= (:- (caar cur) :fixnum) sid) (:- (cdar cur) :fixnum))
+      (else (lp (cdr cur))))))
+
+(def (%slot-gens-put (xs : :list) (sid : :fixnum) (g : :fixnum)) => :list
+  (let lp ((cur xs) (acc '()) (found? #f))
+    (cond
+      ((null? cur)
+       (if found? (reverse acc) (cons (cons sid g) (reverse acc))))
+      ((fx= (:- (caar cur) :fixnum) sid)
+       (lp (cdr cur) (cons (cons sid g) acc) #t))
+      (else
+       (lp (cdr cur) (cons (car cur) acc) found?)))))
 
 (def (new-device-handle-pool (plat #f))
   (let ((p (or plat (active-execution-platform))))
     (make-device-handle-pool
       p
-      (make-atomic-box (vector 0 '() 0 0 0 1 0 0))
-      (make-cow-registry '()))))
+      (make-atomic-box (vector 0 '() 0 0 0 1 0 0 '())))))
 
 (def (%pool-record-denial! pool)
   (let ((sb (device-handle-pool-state-b pool)))
@@ -324,14 +339,16 @@
       (let* ((st  (atomic-box-ref sb (memory-order acquire)))
              (nxt (vector (vector-ref st 0) (vector-ref st 1) (vector-ref st 2)
                           (vector-ref st 3) (vector-ref st 4) (vector-ref st 5)
-                          (vector-ref st 6) (fx+ (vector-ref st 7) 1))))
-        (unless (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release))
+                          (vector-ref st 6) (fx+ (vector-ref st 7) 1)
+                          (vector-ref st 8))))
+        (unless (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
           (lp))))))
 
 ;; Acquire a generational logical buffer token:
 ;;   - Fails closed (`#f`) under residency breaker OPEN / memory deny
 ;;   - Reuses recycled free-list slots matching `>= n-bytes` (with monotonic `gen + 1`)
 ;;   - Bounds fresh allocations strictly by `(platform-max-device-bufs plat)`
+;;   - Updates `free-list`, `live-bufs`, `gen`, and `slot-gens` in ONE atomic CAS.
 (def (device-handle-pool-acquire-buf! (pool : device-handle-pool) (n-bytes : :fixnum))
   (if (or (fx<= n-bytes 0) (not (exec-residency-live-decode-wave-admit?)))
     (begin (%pool-record-denial! pool) #f)
@@ -346,7 +363,8 @@
                (livep (:- (vector-ref st 4) :fixnum))
                (gen   (:- (vector-ref st 5) :fixnum))
                (recyc (:- (vector-ref st 6) :fixnum))
-               (den   (:- (vector-ref st 7) :fixnum)))
+               (den   (:- (vector-ref st 7) :fixnum))
+               (sgens (:- (vector-ref st 8) :list)))
           (let find-fit ((xs flist) (acc '()))
             (cond
               ((pair? xs)
@@ -356,11 +374,10 @@
                  (if (fx>= esz n-bytes)
                    (let* ((rem (append (reverse acc) (cdr xs)))
                           (ng  (fx+ gen 1))
-                          (nxt (vector nextb rem (fx+ liveb 1) livew livep ng (fx+ recyc 1) den)))
-                     (if (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release))
-                       (begin
-                         (cow-registry-put! (device-handle-pool-slot-gens-b pool) esid ng)
-                         (make-device-handle-token esid ng esz))
+                          (nxt (vector nextb rem (fx+ liveb 1) livew livep ng (fx+ recyc 1) den
+                                       (%slot-gens-put sgens esid ng))))
+                     (if (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
+                       (make-device-handle-token esid ng esz)
                        (lp)))
                    (find-fit (cdr xs) (cons ent acc)))))
               ((fx>= nextb cap)
@@ -368,25 +385,26 @@
                #f)
               (else
                (let* ((ng  (fx+ gen 1))
-                      (nxt (vector (fx+ nextb 1) flist (fx+ liveb 1) livew livep ng recyc den)))
-                 (if (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release))
-                   (begin
-                     (cow-registry-put! (device-handle-pool-slot-gens-b pool) nextb ng)
-                     (make-device-handle-token nextb ng n-bytes))
+                      (nxt (vector (fx+ nextb 1) flist (fx+ liveb 1) livew livep ng recyc den
+                                   (%slot-gens-put sgens nextb ng))))
+                 (if (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
+                   (make-device-handle-token nextb ng n-bytes)
                    (lp)))))))))))
 
 ;; Release a generational token back into the free list (100% breaker-immune!).
-;; Invalidates the released generation immediately (prevents double-free & UAF).
+;; Verifies and advances `slot-gens` inside the SAME atomic CAS as `free-list`
+;; and `live-bufs`, closing concurrent double-release TOCTOU windows.
 (def (device-handle-pool-release-buf! (pool : device-handle-pool) (tok : device-handle-token)) => :boolean
-  (let* ((sid  (device-handle-token-slot-id tok))
-         (tgen (device-handle-token-generation tok))
-         (cur  (cow-registry-get (device-handle-pool-slot-gens-b pool) sid -1)))
-    (if (not (and (fixnum? cur) (fx= cur tgen)))
-      #f
-      (let ((sb (device-handle-pool-state-b pool)))
-        (let lp ()
-          (let* ((st    (atomic-box-ref sb (memory-order acquire)))
-                 (nextb (:- (vector-ref st 0) :fixnum))
+  (let ((sid  (device-handle-token-slot-id tok))
+        (tgen (device-handle-token-generation tok))
+        (sb   (device-handle-pool-state-b pool)))
+    (let lp ()
+      (let* ((st    (atomic-box-ref sb (memory-order acquire)))
+             (sgens (:- (vector-ref st 8) :list))
+             (cur   (%slot-gens-get sgens sid)))
+        (if (not (fx= cur tgen))
+          #f
+          (let* ((nextb (:- (vector-ref st 0) :fixnum))
                  (flist (vector-ref st 1))
                  (liveb (:- (vector-ref st 2) :fixnum))
                  (livew (:- (vector-ref st 3) :fixnum))
@@ -398,17 +416,17 @@
                  (nxt   (vector nextb
                                 (cons (cons sid (device-handle-token-n-bytes tok)) flist)
                                 (fxmax 0 (fx- liveb 1))
-                                livew livep ng recyc den)))
-            (if (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release))
-              (begin
-                (cow-registry-put! (device-handle-pool-slot-gens-b pool) sid ng)
-                #t)
+                                livew livep ng recyc den
+                                (%slot-gens-put sgens sid ng))))
+            (if (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
+              #t
               (lp))))))))
 
 (def (device-handle-pool-valid-token? (pool : device-handle-pool) (tok : device-handle-token)) => :boolean
-  (let ((cur (cow-registry-get (device-handle-pool-slot-gens-b pool)
-                               (device-handle-token-slot-id tok) -1)))
-    (and (fixnum? cur) (fx= cur (device-handle-token-generation tok)))))
+  (let* ((st    (atomic-box-ref (device-handle-pool-state-b pool) (memory-order acquire)))
+         (sgens (:- (vector-ref st 8) :list))
+         (cur   (%slot-gens-get sgens (device-handle-token-slot-id tok))))
+    (fx= cur (device-handle-token-generation tok))))
 
 (def (device-handle-pool-bind-weight! (pool : device-handle-pool)) => :fixnum
   (if (not (exec-residency-live-decode-wave-admit?))
@@ -422,8 +440,8 @@
             (begin (%pool-record-denial! pool) -1)
             (let ((nxt (vector (vector-ref st 0) (vector-ref st 1) (vector-ref st 2)
                                (fx+ livew 1) (vector-ref st 4) (vector-ref st 5)
-                               (vector-ref st 6) (vector-ref st 7))))
-              (if (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release))
+                               (vector-ref st 6) (vector-ref st 7) (vector-ref st 8))))
+              (if (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
                 livew
                 (lp)))))))))
 
@@ -439,8 +457,8 @@
             (begin (%pool-record-denial! pool) -1)
             (let ((nxt (vector (vector-ref st 0) (vector-ref st 1) (vector-ref st 2)
                                (vector-ref st 3) (fx+ livep 1) (vector-ref st 5)
-                               (vector-ref st 6) (vector-ref st 7))))
-              (if (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release))
+                               (vector-ref st 6) (vector-ref st 7) (vector-ref st 8))))
+              (if (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
                 livep
                 (lp)))))))))
 

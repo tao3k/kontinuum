@@ -85,7 +85,7 @@
   (let lp ()
     (let* ((old (atomic-box-ref reg (memory-order acquire)))
            (nxt (%alist-upsert-equal key val old)))
-      (if (atomic-box-compare-and-swap! reg old nxt (memory-order acquire-release))
+      (if (eq? (atomic-box-compare-and-swap! reg old nxt (memory-order acquire-release)) old)
         val
         (lp)))))
 

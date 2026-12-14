@@ -13,15 +13,16 @@
 ;;;   - Gate 4: Anti-replay deduplication & strict Pareto speedup gain.
 ;;;   - Gate 5: Zero-eval 5-backend `.emit-ast` shadow lowering & contract check.
 ;;;   - Gate 6: Turn-quiescent stage/commit (`0` tears) + `UserCase > Evolution` writeback.
-;;; Strictly ZERO raw mutexes (`:std/sync/atomic` + `SpinLock`), ZERO `Any`, ZERO `eval`.
+;;; Strictly ZERO raw mutexes / SpinLocks (`:std/sync/atomic` + CLH FIFO gate), ZERO `Any`, ZERO `eval`.
 
 (import :std/encoding/json
         :std/sync/atomic
-        :std/sync/spinlock
         (only-in :clan/poo/object .o .@ .cc .call .mix .slot? .has? object?)
         (only-in :clan/poo/type define-type Type. Record Symbol String Bool List element?)
         (only-in :clan/poo/number Real)
         :tao3k/kontinuum/std/contracts/types
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops fx-counter-max!)
+        :tao3k/kontinuum/std/ops/completion-gate
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         :tao3k/kontinuum/profiles/platforms/objects
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
@@ -587,14 +588,13 @@
         ("torn_reads"               (.@ r torn-reads))))
 
 ;; ---------------------------------------------------------------------------
-;; 4. Bounded SpinLock Federated Capsule Inbox & `CadenceStageProto.` Stage
+;; 4. Bounded Lock-Free CAS Federated Capsule Inbox & `CadenceStageProto.` Stage
 ;; ---------------------------------------------------------------------------
 
 (defstruct federated-tile-catalog-inbox
   ((local-did  : :string)
    (max-queue  : :fixnum)
-   (lock       : :object)
-   (queue      : :list)
+   (queue-box  : :object)
    (enqueued-b : :object)
    (dropped-b  : :object)
    (drained-b  : :object))
@@ -607,37 +607,39 @@
            (max-queue : :fixnum := 16))
     (struct-instance-init!
       self
-      local-did (fxmax 1 max-queue) (SpinLock) '()
+      local-did (fxmax 1 max-queue) (make-atomic-box '())
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (federated-catalog-inbox-enqueue! (inbox : federated-tile-catalog-inbox) raw-capsule)
   => :boolean
   (using (ib inbox :- federated-tile-catalog-inbox)
-    (:- (with-spin-lock ib.lock
-          (lambda ()
-            (if (fx>= (length ib.queue) ib.max-queue)
-              (begin (atomic-fxbox-fetch-add! ib.dropped-b 1 (memory-order relaxed)) #f)
-              (begin (set! ib.queue (append ib.queue (list raw-capsule)))
-                     (atomic-fxbox-fetch-add! ib.enqueued-b 1 (memory-order relaxed))
-                     #t))))
-        :boolean)))
+    (let ((qbox ib.queue-box)
+          (cap  ib.max-queue))
+      (let lp ()
+        (let ((cur (:- (atomic-box-ref qbox (memory-order acquire)) :list)))
+          (if (fx>= (length cur) cap)
+            (begin
+              (atomic-fxbox-fetch-add! ib.dropped-b 1 (memory-order relaxed))
+              #f)
+            (let ((nxt (append cur (list raw-capsule))))
+              (if (eq? (atomic-box-compare-and-swap! qbox cur nxt (memory-order acquire-release)) cur)
+                (begin
+                  (atomic-fxbox-fetch-add! ib.enqueued-b 1 (memory-order relaxed))
+                  #t)
+                (lp)))))))))
 
 (def (federated-catalog-inbox-drain! (inbox : federated-tile-catalog-inbox)) => :list
   (using (ib inbox :- federated-tile-catalog-inbox)
-    (:- (with-spin-lock ib.lock
-          (lambda ()
-            (let ((items ib.queue))
-              (set! ib.queue '())
-              (when (pair? items)
-                (atomic-fxbox-fetch-add! ib.drained-b (length items) (memory-order relaxed)))
-              items)))
-        :list)))
+    (let ((items (:- (atomic-box-swap! ib.queue-box '() (memory-order acquire-release)) :list)))
+      (when (pair? items)
+        (atomic-fxbox-fetch-add! ib.drained-b (length items) (memory-order relaxed)))
+      items)))
 
 (def (federated-catalog-inbox-stats (inbox : federated-tile-catalog-inbox))
   (using (ib inbox :- federated-tile-catalog-inbox)
     (hash ("local_did"      ib.local-did)
           ("max_queue"      ib.max-queue)
-          ("queued"         (with-spin-lock ib.lock (lambda () (length ib.queue))))
+          ("queued"         (length (:- (atomic-box-ref ib.queue-box (memory-order acquire)) :list)))
           ("enqueued_total" (atomic-fxbox-ref ib.enqueued-b (memory-order acquire)))
           ("dropped_total"  (atomic-fxbox-ref ib.dropped-b (memory-order acquire)))
           ("drained_total"  (atomic-fxbox-ref ib.drained-b (memory-order acquire))))))
@@ -654,7 +656,7 @@
   (let ((coord        (if (quiescent-catalog-coordinator? coord-opt)
                         coord-opt
                         (current-server-quiescent-crucible-coordinator)))
-        (lock         (SpinLock))
+        (lock         (make-completion-fifo-gate))
         (seen-seals   (make-hash-table))
         (best-bps-b   (make-atomic-fxbox (fxmax 10000 init-bps)))
         (admitted-b   (make-atomic-fxbox 0))
@@ -675,9 +677,8 @@
                               bundle-or-adapt
                               sender-did:         (federated-tile-catalog-inbox-local-did inbox-arg)
                               pareto-speedup-bps: speedup-bps epoch-id: ep-id)))
-                (with-spin-lock lock (lambda () (hash-put! seen-seals (.@ cap capsule-seal) #t)))
-                (when (fx> speedup-bps (atomic-fxbox-ref best-bps-b (memory-order acquire)))
-                  (atomic-fxbox-set! best-bps-b speedup-bps (memory-order release)))
+                (call-with-completion-fifo-gate lock (lambda () (hash-put! seen-seals (.@ cap capsule-seal) #t)))
+                (fx-counter-max! best-bps-b speedup-bps)
                 (when (procedure? broadcast-fn) (broadcast-fn cap))
                 (atomic-fxbox-fetch-add! published-b 1 (memory-order relaxed))
                 cap))
@@ -685,12 +686,12 @@
             (lambda (_ctx)
               (let ((items (federated-catalog-inbox-drain! inbox-arg)))
                 (if (null? items)
-                  (with-spin-lock lock (lambda () last-outcome))
+                  (call-with-completion-fifo-gate lock (lambda () last-outcome))
                   (let lp ((xs items) (final-out 'idle))
                     (if (null? xs)
                       final-out
                       (let* ((cur-bps (atomic-fxbox-ref best-bps-b (memory-order acquire)))
-                             (rcpt    (with-spin-lock lock
+                             (rcpt    (call-with-completion-fifo-gate lock
                                         (lambda ()
                                           (validate-and-admit-federated-tile-catalog-capsule!
                                             (car xs) coordinator: coord dynamic-config-rt: dyn-cfg-rt
@@ -701,7 +702,7 @@
                         (if (.@ rcpt admitted?)
                           (begin
                             (atomic-fxbox-fetch-add! admitted-b 1 (memory-order relaxed))
-                            (atomic-fxbox-set! best-bps-b (.@ rcpt peer-pareto-speedup-bps) (memory-order release)))
+                            (fx-counter-max! best-bps-b (.@ rcpt peer-pareto-speedup-bps)))
                           (begin
                             (atomic-fxbox-fetch-add! rejected-b 1 (memory-order relaxed))
                             (case outc
@@ -711,12 +712,12 @@
                                (atomic-fxbox-fetch-add! seal-rej-b 1 (memory-order relaxed)))
                               ((untrusted-ensemble-peer-did)
                                (atomic-fxbox-fetch-add! peer-rej-b 1 (memory-order relaxed))))))
-                        (with-spin-lock lock (lambda () (set! last-outcome outc) (set! last-seal (.@ rcpt capsule-seal))))
+                        (call-with-completion-fifo-gate lock (lambda () (set! last-outcome outc) (set! last-seal (.@ rcpt capsule-seal))))
                         (lp (cdr xs) outc)))))))
           .snapshot:
             (lambda ()
               (let ((tel (quiescent-coord-telemetry coord)))
-                (with-spin-lock lock
+                (call-with-completion-fifo-gate lock
                   (lambda ()
                     (hash ("stage"                        (symbol->string stage-name))
                           ("local_baseline_speedup_bps"   (atomic-fxbox-ref best-bps-b (memory-order acquire)))

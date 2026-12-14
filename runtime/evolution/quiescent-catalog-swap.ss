@@ -26,9 +26,9 @@
 ;;; Strictly ZERO `server/` imports, ZERO raw FFI, ZERO vendor tokens, ZERO `Any`.
 
 (import :std/sync/atomic
-        :std/sync/spinlock
         (only-in :clan/poo/object .def .o .@ .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly element?)
+        :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
@@ -116,7 +116,7 @@
        identity: 'kontinuum.runtime.evolution.quiescent-coordinator-telemetry))
 
 ;; ---------------------------------------------------------------------------
-;; 2. Lock-Free / SpinLock Coordinator State & Snapshot Helpers
+;; 2. Wait-Free Snapshot & CLH-Gate Coordinator State Helpers
 ;; ---------------------------------------------------------------------------
 
 (defstruct %staged-catalog-candidate
@@ -190,7 +190,7 @@
         (publish-authoritative-machine-profile! mach0))
       (struct-instance-init!
         self
-        (SpinLock)
+        (make-completion-fifo-gate)
         eng
         fence
         pub-global?
@@ -304,7 +304,7 @@
 ;; ---------------------------------------------------------------------------
 
 (def (quiescent-coord-open-turn! (coord : quiescent-catalog-coordinator))
-  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+  (call-with-completion-fifo-gate (quiescent-catalog-coordinator-lock coord)
     (lambda ()
       (let ((pinned (quiescent-coord-active-snapshot coord))
             (fence  (quiescent-catalog-coordinator-turn-fence coord)))
@@ -315,14 +315,14 @@
 
 (def (quiescent-coord-stage-tool! (coord : quiescent-catalog-coordinator)
                                   (tool-bit : :fixnum)) => :boolean
-  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+  (call-with-completion-fifo-gate (quiescent-catalog-coordinator-lock coord)
     (lambda ()
       (turn-config-fence-stage-tool!
         (quiescent-catalog-coordinator-turn-fence coord)
         tool-bit))))
 
 (def (quiescent-coord-close-think! (coord : quiescent-catalog-coordinator)) => :boolean
-  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+  (call-with-completion-fifo-gate (quiescent-catalog-coordinator-lock coord)
     (lambda ()
       ;; Preserve `<think>` while multiple concurrent serving waves remain pinned;
       ;; close `<think>` only when at most one final wave remains active.
@@ -365,7 +365,7 @@
 ;;   `<think>` is still open; otherwise transitions to exact quiescence and
 ;;   atomically commits any staged pending operator catalog!
 (def (quiescent-coord-close-turn! (coord : quiescent-catalog-coordinator))
-  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+  (call-with-completion-fifo-gate (quiescent-catalog-coordinator-lock coord)
     (lambda ()
       (let* ((fence (quiescent-catalog-coordinator-turn-fence coord))
              (wbox  (quiescent-catalog-coordinator-pinned-waves-box coord))
@@ -384,7 +384,7 @@
 ;; when this exiting wave is the final pinned wave so concurrent waves never
 ;; clobber each other's `<think>` state.
 (def (%quiescent-coord-exit-serving-turn! (coord : quiescent-catalog-coordinator))
-  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+  (call-with-completion-fifo-gate (quiescent-catalog-coordinator-lock coord)
     (lambda ()
       (let* ((fence (quiescent-catalog-coordinator-turn-fence coord))
              (wbox  (quiescent-catalog-coordinator-pinned-waves-box coord))
@@ -428,7 +428,7 @@
        producer-weights-id: (weights-id 1)
        kv-token-count:      (kv-toks 4096))
   (validate-machine-profile! candidate-mach)
-  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+  (call-with-completion-fifo-gate (quiescent-catalog-coordinator-lock coord)
     (lambda ()
       (let* ((fence    (quiescent-catalog-coordinator-turn-fence coord))
              (cur-snap (quiescent-coord-active-snapshot coord))
@@ -514,7 +514,7 @@
                   rcpt)))))))))
 
 (def (quiescent-coord-rollback! (coord : quiescent-catalog-coordinator))
-  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+  (call-with-completion-fifo-gate (quiescent-catalog-coordinator-lock coord)
     (lambda ()
       (let* ((ring-box (quiescent-catalog-coordinator-history-ring-box coord))
              (ring     (atomic-box-ref ring-box (memory-order acquire)))

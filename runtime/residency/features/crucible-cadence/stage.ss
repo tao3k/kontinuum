@@ -24,12 +24,12 @@
 ;;;      coefficients back to the `evolution` layer of `tile-catalog` (strictly
 ;;;      respecting `UserCase > Evolution` precedence).
 ;;;
-;;; Strictly ZERO raw mutexes (`:std/sync/atomic` + `SpinLock`), ZERO `Any`.
+;;; Strictly ZERO raw mutexes / SpinLocks (`:std/sync/atomic` + CLH FIFO gate), ZERO `Any`.
 
 (import :std/encoding/json
         :std/sync/atomic
-        :std/sync/spinlock
         (only-in :clan/poo/object .o .@ .call .mix .slot? object?)
+        :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/objects
@@ -182,7 +182,7 @@
        dynamic-config-rt:      (dyn-cfg-rt #f)
        warmup-iters:           (warmup 0)
        timed-iters:            (iters 1))
-  (let ((lock              (SpinLock))
+  (let ((lock              (make-completion-fifo-gate))
         (coord             (if (quiescent-catalog-coordinator? coord-opt)
                              coord-opt
                              (current-server-quiescent-crucible-coordinator)))
@@ -247,7 +247,7 @@
                (and (string? e) (fx> (string-length e) 0) e)))))))
 
     (def (maybe-persist-and-writeback-evolution! adpt) => :void
-      (let* ((hist (with-spin-lock lock
+      (let* ((hist (call-with-completion-fifo-gate lock
                      (lambda ()
                        (set! promoted-adapts
                              (%trim-recent-adapts (append promoted-adapts (list adpt)) 8))
@@ -263,7 +263,7 @@
             (lambda ()
               (let ((bundle (persist-crystallized-catalog-bundle! hist pdir)))
                 (atomic-fxbox-fetch-add! persisted-b 1 (memory-order relaxed))
-                (with-spin-lock lock
+                (call-with-completion-fifo-gate lock
                   (lambda ()
                     (set! last-bundle-dig (.@ bundle bundle-digest))
                     (set! last-persist-dir pdir)))))))
@@ -294,7 +294,7 @@
           (let ((swp (quiescent-coord-rollback! coord)))
             (when (.@ swp admitted?)
               (atomic-fxbox-fetch-add! rollbacks-b 1 (memory-order relaxed))
-              (with-spin-lock lock
+              (call-with-completion-fifo-gate lock
                 (lambda ()
                   (set! unconfirmed-adapt #f)
                   (set! last-outcome 'rolled-back))))))))
@@ -306,26 +306,26 @@
           .on-evolution-rollback!:
             (lambda (_failed-strat _regime-str)
               (let ((should-rb?
-                      (with-spin-lock lock (lambda () unconfirmed-adapt))))
+                      (call-with-completion-fifo-gate lock (lambda () unconfirmed-adapt))))
                 (if (not should-rb?)
                   #f
                   (if (quiescent-coord-quiescent? coord)
                     (let ((swp (quiescent-coord-rollback! coord)))
                       (when (.@ swp admitted?)
                         (atomic-fxbox-fetch-add! rollbacks-b 1 (memory-order relaxed))
-                        (with-spin-lock lock
+                        (call-with-completion-fifo-gate lock
                           (lambda ()
                             (set! unconfirmed-adapt #f)
                             (set! last-outcome 'rolled-back))))
                       (.@ swp admitted?))
                     (begin
                       (atomic-fxbox-set! pending-rb-b 1 (memory-order release))
-                      (with-spin-lock lock
+                      (call-with-completion-fifo-gate lock
                         (lambda () (set! last-outcome 'rollback-deferred-until-quiescent)))
                       #t)))))
           .confirm-active-adaptation!:
             (lambda ()
-              (with-spin-lock lock
+              (call-with-completion-fifo-gate lock
                 (lambda () (set! unconfirmed-adapt #f)))
               (void))
           .on-fire!:
@@ -350,7 +350,7 @@
                            (press     (probe-pressure-level))
                            (eff-drift (resolve-live-drift-bps))
                            (decision
-                             (with-spin-lock lock
+                             (call-with-completion-fifo-gate lock
                                (lambda ()
                                  (set! active-regime reg)
                                  (let* ((prev-ewma (hash-get ewma-tbl reg))
@@ -408,7 +408,7 @@
                                           (set! cooldown-rem eff-cool)
                                           (cons reg ewma-us))))))))))
                       (if (not decision)
-                        (with-spin-lock lock (lambda () last-outcome))
+                        (call-with-completion-fifo-gate lock (lambda () last-outcome))
                         (let* ((sel-reg  (car decision))
                                (obs-us   (cdr decision))
                                (spec     (preset-sel sel-reg toks))
@@ -433,7 +433,7 @@
                              (atomic-fxbox-fetch-add! deferrals-b 1 (memory-order relaxed))))
                           (when (.@ hs-rcpt admitted?)
                             (maybe-persist-and-writeback-evolution! adpt))
-                          (with-spin-lock lock
+                          (call-with-completion-fifo-gate lock
                             (lambda ()
                               (when (.@ hs-rcpt admitted?)
                                 (hash-put! base-tbl sel-reg obs-us)
@@ -446,7 +446,7 @@
             (lambda ()
               (let ((tel       (quiescent-coord-telemetry coord))
                     (eff-drift (resolve-live-drift-bps)))
-                (with-spin-lock lock
+                (call-with-completion-fifo-gate lock
                   (lambda ()
                     (hash ("stage"                  (symbol->string stage-name))
                           ("windows_observed"       (atomic-fxbox-ref windows-b (memory-order acquire)))

@@ -133,7 +133,7 @@
          (old-cb (atomic-box-ref (device-graph-span-handle-evict-cb-b dh) (memory-order acquire))))
     (when (and cb-val (not (eq? cb-val old-cb))
                (fx= (atomic-fxbox-ref (device-graph-span-handle-closed-b dh) (memory-order acquire)) 0))
-      (when (atomic-box-compare-and-swap! (device-graph-span-handle-evict-cb-b dh) old-cb cb-val)
+      (when (eq? (atomic-box-compare-and-swap! (device-graph-span-handle-evict-cb-b dh) old-cb cb-val (memory-order acquire-release)) old-cb)
         (when (residency-circuit-breaker? old-cb)
           (circuit-breaker-unregister-evict-hook!
             (:- old-cb residency-breaker) (device-graph-span-handle-evict-hook-id dh)))
