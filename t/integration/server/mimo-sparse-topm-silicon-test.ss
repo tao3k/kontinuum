@@ -504,4 +504,152 @@
               (holographic-router-tap-free! htap)
               (mimo-sparse-topm-bank-free! spmimo)
               (mimo-flash-bank-free! mimo)))
-          (finally (gpu-prog-close! prog)))))))
+          (finally (gpu-prog-close! prog)))))
+
+    (test-case "5. Adaptive tau(N,M) monotonicity/cap, borderline-rescuing waterfill & rollback guard"
+      ;; 5a. Pure adaptive tau monotonicity, quantization, and strict `< 2.0` cap (`[RED-NEG-AT-1]`)
+      (let ((t8k  (mimo-sparse-topm-adaptive-tau 1.20 1.85 0.25 256 16))
+            (t16k (mimo-sparse-topm-adaptive-tau 1.20 1.85 0.25 512 24))
+            (t32k (mimo-sparse-topm-adaptive-tau 1.20 1.85 0.25 1000 32))
+            (t1m  (mimo-sparse-topm-adaptive-tau 1.20 1.85 0.25 100000 16))
+            (tlo  (mimo-sparse-topm-adaptive-tau 1.20 1.85 0.25 64 16))
+            (t20  (mimo-sparse-topm-adaptive-tau 2.00 1.85 0.25 1000 32)))
+        (check (fl= tlo 1.20) => #t)
+        (check (fl<= 1.20 t8k) => #t)
+        (check (fl<= t8k t16k) => #t)
+        (check (fl<= t16k t32k) => #t)
+        (check (fl<= t32k t1m) => #t)
+        (check (fl<= t1m 1.85) => #t)
+        (check (fl< t1m 2.0) => #t)
+        ;; Explicit caller `base-tau >= cap` (ablation) is honored without clamping down
+        (check (fl= t20 2.00) => #t))
+      ;; 5b. Multi-layer Borderline-Rescuing Water-Filling conservation (`[RED-NEG-AT-2]`)
+      ;;     + Speculative rollback guard `indexed_n_kv <= pos0` (`[RED-NEG-AT-3]`)
+      (let* ((D 128) (h-q 8) (h-kv 2) (kv-cap 512) (prog (gpu-prog-create #f kv-cap)))
+        (try
+          (stage-graph-msl-libraries! prog)
+          (let-values (((q0 k0 v0 o0 _qv0 _kf0 _vf0) (%seed-f16-layer! prog h-q h-kv kv-cap D 16 0))
+                       ((q1 k1 v1 o1 _qv1 _kf1 _vf1) (%seed-f16-layer! prog h-q h-kv kv-cap D 16 0))
+                       ((q2 k2 v2 o2 _qv2 _kf2 _vf2) (%seed-f16-layer! prog h-q h-kv kv-cap D 16 0)))
+            (%add-gqa-op! prog q0 k0 v0 o0 h-q h-kv D kv-cap 0)
+            (%add-gqa-op! prog q1 k1 v1 o1 h-q h-kv D kv-cap 0)
+            (%add-gqa-op! prog q2 k2 v2 o2 h-q h-kv D kv-cap 0)
+            (let* ((act  (make-metal-wave-actuator prog))
+                   (tenc (.@ act tape-encoder))
+                   (bank (mimo-sparse-topm-bank-discover!
+                           prog default-top-m: 16 tau-l1: 1.20 adaptive-tau?: #f fixed-splits: 2))
+                   (base (mimo-sparse-topm-bank-base bank))
+                   (lvec (super-topm-bank-layers base)))
+              (try
+                ;; Seed GPU meta buffers: layer 0 sharp (`est_l1=0.10`), layer 1 borderline
+                ;; (`est_l1=1.35 > 1.20`), layer 2 far fallback (`est_l1=1.50 > 1.35`).
+                ;; Borderline waterfill MUST transfer -1 from layer 0 -> +1 to layer 1 (closest)!
+                (gpu-prog-write-f32! prog (super-topm-layer-slot-meta-bid (vector-ref lvec 0)) 0
+                                     (f32vector 0.95 0.10 0.95 0.10) 4)
+                (gpu-prog-write-f32! prog (super-topm-layer-slot-meta-bid (vector-ref lvec 1)) 0
+                                     (f32vector 0.325 1.35 0.325 1.35) 4)
+                (gpu-prog-write-f32! prog (super-topm-layer-slot-meta-bid (vector-ref lvec 2)) 0
+                                     (f32vector 0.25 1.50 0.25 1.50) 4)
+                (let ((bs (mimo-sparse-topm-rebalance-waterfill! bank m-min: 4 tenc: tenc)))
+                  (check bs => '(15 17 16))
+                  (check (apply + bs) => 48)
+                  (check (cdr (assq 'waterfill-shifts (mimo-sparse-topm-bank-stats bank))) => 1))
+                ;; Speculative rollback witness (`[RED-NEG-AT-3]`):
+                ;; First index `B = 1` at `seq-len = 260` (`indexed_n_kv = 260`), then roll back
+                ;; to `pos0 = 250` with `B = 16` (`seq-len = 266 >= 260`!). Strict guard MUST trip!
+                (mimo-sparse-topm-bank-prepare-wave! bank 260 1 tenc: tenc)
+                (let ((res (mimo-sparse-topm-bank-prepare-wave! bank 266 16 tenc: tenc)))
+                  (check (cdr (assq 'rollback-guard-tripped? res)) => #t)
+                  (check (cdr (assq 'rollback-syncs (mimo-sparse-topm-bank-stats bank))) => 1)
+                  ;; Every layer's `indexed-n-kv` MUST now be `<= pos0 = 250` (`hist-end = 224`)!
+                  (do ((i 0 (fx+ i 1))) ((fx>= i 3))
+                    (check (fx<= (super-topm-layer-slot-indexed-n-kv (vector-ref lvec i)) 250) => #t)))
+                (finally (mimo-sparse-topm-bank-free! bank)))))
+          (finally (gpu-prog-close! prog)))))
+
+    (test-case "6. Live GPU M-Cone (is_tree=2) Sparse-MIMO 3-way disjoint partition & B=1 fail-closed"
+      ;; Verifies `kont_gqa_mimo_sparse_f16_d{128,256,512}` in `cb_mode` (`is_tree = 2`):
+      ;;   Region A: deduplicated union `{0, 5}` of shared spine `[0 .. 256)`
+      ;;   Region B: odd shared spine tail `[256 .. 259)` (`cb_p = 259`)
+      ;;   Region C: distinct per-cone private suffixes `[259 + b*16 .. 259 + b*16 + depth_b + 1)`
+      ;; across `B = 4`, `P = 4`, AND lone trailing `B = 1` failing closed to exact `BRANCH 2`!
+      (for-each
+        (lambda (cfg)
+          (let* ((D      (list-ref cfg 0))
+                 (h-q    (list-ref cfg 1))
+                 (h-kv   (list-ref cfg 2))
+                 (cb-p   259)
+                 (cb-s   16)
+                 (B      4)
+                 (P      4)
+                 (kv-cap 512)
+                 (depths '(3 5 2 6))
+                 (prog   (gpu-prog-create #f kv-cap)))
+            (try
+              (stage-graph-msl-libraries! prog)
+              (let-values (((b-q b-k b-v b-o q-v k-f32 v-f32)
+                            (%seed-f16-layer! prog h-q h-kv kv-cap D 8 0)))
+                (%add-gqa-op! prog b-q b-k b-v b-o h-q h-kv D kv-cap 0)
+                (%write-plan! prog 2 B cb-p cb-s depths '(0 0 0 0))
+                (let* ((bank   (mimo-sparse-topm-bank-discover! prog default-top-m: 4 fixed-splits: P))
+                       (base   (mimo-sparse-topm-bank-base bank))
+                       (slot   (:- (vector-ref (super-topm-bank-layers base) 0) super-topm-layer-slot))
+                       (kstr   (super-topm-layer-slot-kept-stride slot))
+                       (kept-v (make-u32vector (fx* B h-kv kstr) 0)))
+                  (try
+                    ;; Overlap Sink `Block[0]` across cones `b=0..3` + `Block[5]` on odd cones
+                    ;; -> deduplicated union `U = {0, 5}` (`u_cnt = 2`).
+                    (do ((b 0 (fx+ b 1))) ((fx>= b B))
+                      (do ((h 0 (fx+ h 1))) ((fx>= h h-kv))
+                        (let ((off (fx* (fx+ (fx* b h-kv) h) kstr)))
+                          (if (fx= (fxmodulo b 2) 0)
+                            (begin (u32vector-set! kept-v off 1)
+                                   (u32vector-set! kept-v (fx+ off 1) 0))
+                            (begin (u32vector-set! kept-v off 2)
+                                   (u32vector-set! kept-v (fx+ off 1) 0)
+                                   (u32vector-set! kept-v (fx+ off 2) 5))))))
+                    (mimo-sparse-topm-bank-reset-stats! bank)
+                    (let* ((got    (%run-direct-sparse-kernel!
+                                     bank b-q b-k b-v b-o h-q h-kv D kv-cap 0 B cb-p P kept-v))
+                           (st     (mimo-sparse-topm-bank-stats bank))
+                           (u-toks (append (%blocks->toks '(0 5) cb-p) '(256 257 258))))
+                      ;; Confirm GPU actually took `BRANCH 1` sparse union (`blocks-skipped > 0`)!
+                      (check (> (cdr (assq 'blocks-skipped st)) 0) => #t)
+                      ;; Verify EVERY cone `b ∈ {0..3}` matches exact 3-region CPU reference!
+                      (do ((b 0 (fx+ b 1))) ((fx>= b B))
+                        (let* ((dep   (list-ref depths b))
+                               (ptoks (let lp ((k 0) (acc '()))
+                                        (if (fx> k dep) (reverse acc)
+                                          (lp (fx+ k 1) (cons (fx+ cb-p (fx* b cb-s) k) acc)))))
+                               (all-t (append u-toks ptoks))
+                               (ref   (%cpu-ref-attn-toks q-v k-f32 v-f32 h-q h-kv D 0 b 0 all-t))
+                               (slc   (make-f32vector D 0.0))
+                               (off   (fx* (fx* b h-q) D)))
+                          (do ((d 0 (fx+ d 1))) ((fx>= d D))
+                            (f32vector-set! slc d (f32vector-ref got (fx+ off d))))
+                          (let-values (((mx nans) (%max-diff-and-nans ref slc)))
+                            (check nans => 0)
+                            (check (< mx 2.0e-3) => #t)))))
+                    ;; Lone trailing M-Cone lane (`cb_mode = true, B = 1`, `[RED-NEG-AT-5]`):
+                    ;; MUST fail closed into exact `BRANCH 2` (`blocks-skipped == 0`) matching full spine+suffix!
+                    (let ((kept1 (make-u32vector (fx* 1 h-kv kstr) 0)))
+                      (do ((h 0 (fx+ h 1))) ((fx>= h h-kv))
+                        (let ((off (fx* h kstr)))
+                          (u32vector-set! kept1 off 1)
+                          (u32vector-set! kept1 (fx+ off 1) 0)))
+                      (mimo-sparse-topm-bank-reset-stats! bank)
+                      (let* ((got1   (%run-direct-sparse-kernel!
+                                       bank b-q b-k b-v b-o h-q h-kv D kv-cap 0 1 cb-p P kept1))
+                             (st1    (mimo-sparse-topm-bank-stats bank))
+                             (full-t (%range-toks 0 (fx+ cb-p (list-ref depths 0) 1)))
+                             (ref1   (%cpu-ref-attn-toks q-v k-f32 v-f32 h-q h-kv D 0 0 0 full-t))
+                             (slc1   (make-f32vector D 0.0)))
+                        (do ((d 0 (fx+ d 1))) ((fx>= d D))
+                          (f32vector-set! slc1 d (f32vector-ref got1 d)))
+                        (check (cdr (assq 'blocks-skipped st1)) => 0)
+                        (let-values (((mx nans) (%max-diff-and-nans ref1 slc1)))
+                          (check nans => 0)
+                          (check (< mx 2.0e-3) => #t))))
+                    (finally (mimo-sparse-topm-bank-free! bank)))))
+              (finally (gpu-prog-close! prog)))))
+        '((128 8 2) (256 16 4) (512 8 2))))))

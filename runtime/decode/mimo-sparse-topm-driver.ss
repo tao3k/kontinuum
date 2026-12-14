@@ -31,15 +31,21 @@
         "mimo-flash-rewriter.ss")
 
 (export
+  +mimo-sparse-default-tau-slope+
+  +mimo-sparse-default-tau-cap+
+  +mimo-sparse-default-tau-step+
   (struct-out mimo-sparse-topm-bank)
   mimo-sparse-topm-select-splits
+  mimo-sparse-topm-adaptive-tau
   mimo-sparse-topm-bank-discover!
   mimo-sparse-topm-bank-free!
   mimo-sparse-topm-bank-set-track!
   mimo-sparse-topm-bank-set-tau!
+  mimo-sparse-topm-bank-configure-adaptive-tau!
   mimo-sparse-topm-bank-set-ucb-beta!
   mimo-sparse-topm-bank-set-fixed-splits!
   mimo-sparse-topm-bank-configure-auto!
+  mimo-sparse-topm-rebalance-waterfill!
   mimo-sparse-topm-bank-reset-stats!
   mimo-sparse-topm-bank-prepare-wave!
   mimo-sparse-topm-bank-install-rewriter!
@@ -48,11 +54,44 @@
   mimo-sparse-topm-bank-stats
   MimoSparseTopmAttentionBank.)
 
+(def +mimo-sparse-default-tau-slope+ 0.25)
+(def +mimo-sparse-default-tau-cap+   1.85)
+(def +mimo-sparse-default-tau-step+  0.05)
+(def +mimo-sparse-ref-log2-ratio+    3.0)   ;; `log2(8)` = 8x compression reference
+
 (def (%h-dev (bid : :fixnum)) => :fixnum
   (bitwise-ior +dev-buf-device+ bid))
 
 (def (%ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
   (fxquotient (fx+ a (fx- b 1)) b))
+
+;; Length-calibrated adaptive `tau_eff(N_blocks, top_m)` grounded in Lean 4
+;; `AdaptiveTauMconeAndSpeculativeSafety.lean` (`adaptiveTauMilli_*`, `[RED-NEG-AT-1]`):
+;;   - Monotone in `N_blocks / top_m` beyond reference compression `8x`.
+;;   - Quantized onto `+mimo-sparse-default-tau-step+` (`0.05`) to prevent tape thrash.
+;;   - Strictly capped at `eff-cap < 2.0` whenever `base-tau < eff-cap` so `strict_fs`
+;;     NEVER disables itself on degenerate zero-mass uniform attention layers!
+(def (mimo-sparse-topm-adaptive-tau
+       (base-tau  : :flonum)
+       (tau-cap   : :flonum)
+       (tau-slope : :flonum)
+       (n-blocks  : :fixnum)
+       (top-m     : :fixnum)) => :flonum
+  (let ((safe-cap (flmin 1.95 (flmax 0.0 tau-cap))))
+    (if (or (fl>= base-tau safe-cap)
+            (fl<= tau-slope 0.0)
+            (fx<= n-blocks 0)
+            (fx<= top-m 0))
+      base-tau
+      (let ((ratio (fl/ (exact->inexact n-blocks) (exact->inexact top-m))))
+        (if (fl<= ratio 8.0)
+          base-tau
+          (let* ((lg2   (fl/ (fllog ratio) (fllog 2.0)))
+                 (exc   (flmax 0.0 (fl- lg2 +mimo-sparse-ref-log2-ratio+)))
+                 (raw-d (fl* tau-slope exc))
+                 (step  +mimo-sparse-default-tau-step+)
+                 (q-d   (fl* (flfloor (fl/ raw-d step)) step)))
+            (flmin safe-cap (flmax base-tau (fl+ base-tau q-d)))))))))
 
 ;; Select Split-K slab count `P ∈ {1, 2, 4, 8, 16}` balancing GPU core
 ;; saturation across both sparse union blocks (`u_cnt ~ 16..64`) and exact
@@ -68,18 +107,24 @@
       (else                (fxmin cap-p 8)))))
 
 (defstruct mimo-sparse-topm-bank
-  ((base          : super-topm-bank)
-   (p-sp-d128     : :fixnum)
-   (p-sp-d256     : :fixnum)
-   (p-sp-d512     : :fixnum)
-   (p-reduce      : :fixnum)
-   (part-o-bid    : :fixnum)
-   (part-ml-bid   : :fixnum)
-   (max-splits    : :fixnum)
-   (fixed-splits  : :fixnum)
-   (active-splits : :fixnum)
-   (scratch-bytes : :fixnum)
-   (freed?        : :boolean))
+  ((base             : super-topm-bank)
+   (p-sp-d128        : :fixnum)
+   (p-sp-d256        : :fixnum)
+   (p-sp-d512        : :fixnum)
+   (p-reduce         : :fixnum)
+   (part-o-bid       : :fixnum)
+   (part-ml-bid      : :fixnum)
+   (max-splits       : :fixnum)
+   (fixed-splits     : :fixnum)
+   (active-splits    : :fixnum)
+   (scratch-bytes    : :fixnum)
+   (adaptive-tau?    : :boolean)
+   (base-tau-l1      : :flonum)
+   (tau-slope        : :flonum)
+   (tau-cap          : :flonum)
+   (waterfill-shifts : :fixnum)
+   (rollback-syncs   : :fixnum)
+   (freed?           : :boolean))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#mimo-sparse-topm-bank)
@@ -107,15 +152,18 @@
 
 (def (mimo-sparse-topm-bank-discover!
        prog
-       default-top-m: (default-top-m : :fixnum := 16)
-       max-top-m:     (max-top-m     : :fixnum := +super-topm-default-max-m+)
-       routing-track: (routing-track : :symbol := 'star-causal-routed-top-m)
-       ucb-beta:      (ucb-beta      : :flonum := 0.15)
-       tau-l1:        (tau-l1        : :flonum := 1.20)
-       sink-blocks:   (sink-blks     : :fixnum := 2)
-       local-blocks:  (local-blks    : :fixnum := 2)
-       max-splits:    (max-splits    : :fixnum := +mimo-flash-max-splits+)
-       fixed-splits:  (fixed-splits  : :fixnum := 0)) => mimo-sparse-topm-bank
+       default-top-m: (default-top-m : :fixnum  := 16)
+       max-top-m:     (max-top-m     : :fixnum  := +super-topm-default-max-m+)
+       routing-track: (routing-track : :symbol  := 'star-causal-routed-top-m)
+       ucb-beta:      (ucb-beta      : :flonum  := 0.15)
+       tau-l1:        (tau-l1        : :flonum  := 1.20)
+       adaptive-tau?: (adaptive-tau? : :boolean := #t)
+       tau-slope:     (tau-slope     : :flonum  := +mimo-sparse-default-tau-slope+)
+       tau-cap:       (tau-cap       : :flonum  := +mimo-sparse-default-tau-cap+)
+       sink-blocks:   (sink-blks     : :fixnum  := 2)
+       local-blocks:  (local-blks    : :fixnum  := 2)
+       max-splits:    (max-splits    : :fixnum  := +mimo-flash-max-splits+)
+       fixed-splits:  (fixed-splits  : :fixnum  := 0)) => mimo-sparse-topm-bank
   (let* ((base (super-topm-bank-discover!
                  prog
                  default-top-m: default-top-m
@@ -147,7 +195,11 @@
             base p128 p256 p512 pred
             po-bid pml-bid eff-mp
             (fxmax 0 (fxmin eff-mp fixed-splits))
-            1 (fx+ po-bytes pml-bytes) #f))))))
+            1 (fx+ po-bytes pml-bytes)
+            adaptive-tau? tau-l1
+            (flmax 0.0 tau-slope)
+            (flmin 1.95 (flmax 0.0 tau-cap))
+            0 0 #f))))))
 
 (def (mimo-sparse-topm-bank-free! (bank : mimo-sparse-topm-bank)) => :void
   (using (b bank :- mimo-sparse-topm-bank)
@@ -162,16 +214,165 @@
 (def (mimo-sparse-topm-bank-set-track! (bank : mimo-sparse-topm-bank) (track : :symbol)) => :void
   (super-topm-bank-set-track! (mimo-sparse-topm-bank-base bank) track))
 
+(def (%mean-layer-top-m (base : super-topm-bank)) => :fixnum
+  (let* ((layers (super-topm-bank-layers base))
+         (nl     (vector-length layers)))
+    (if (fx<= nl 0)
+      (fxmax 1 (super-topm-bank-base-top-m base))
+      (let ((tot 0))
+        (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+          (set! tot (fx+ tot (super-topm-layer-slot-top-m
+                               (:- (vector-ref layers i) super-topm-layer-slot)))))
+        (fxmax 1 (fxquotient tot nl))))))
+
+(def (%sync-adaptive-tau!
+       (bank : mimo-sparse-topm-bank)
+       (seq-len : :fixnum)
+       (batch   : :fixnum)
+       tenc-opt) => :flonum
+  (using (b bank :- mimo-sparse-topm-bank)
+    (let* ((base   b.base)
+           (pos0   (fxmax 0 (fx- seq-len (fxmax 1 batch))))
+           (r-blks (if (fx> batch 1)
+                     (fxarithmetic-shift-right pos0 5)
+                     (fxquotient (fx+ (fxmax 1 seq-len) 31) 32)))
+           (eff-m  (%mean-layer-top-m base))
+           (want   (if b.adaptive-tau?
+                     (mimo-sparse-topm-adaptive-tau
+                       b.base-tau-l1 b.tau-cap b.tau-slope r-blks eff-m)
+                     b.base-tau-l1)))
+      (unless (fl= (super-topm-bank-tau-l1 base) want)
+        (super-topm-bank-set-tau! base want)
+        (when (graph-tape-encoder? tenc-opt)
+          (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder))))
+      want)))
+
+;; Strict speculative/branch rollback envelope guard (`[RED-NEG-AT-3]`):
+;; for `B >= 2`, requires `s.indexed-n-kv <= pos0` (NOT `<= seq-len`) so any
+;; branch/cartridge rollback past `indexed-n-kv` triggers an exact rebuild of
+;; committed historical envelopes `[0 .. (pos0 >> 5) * 32)`.
+(def (%enforce-batch-rollback-guard!
+       (bank : mimo-sparse-topm-bank)
+       (pos0 : :fixnum)
+       (batch : :fixnum)) => :boolean
+  (if (fx<= batch 1)
+    #f
+    (using (b bank :- mimo-sparse-topm-bank)
+      (let* ((layers (super-topm-bank-layers b.base))
+             (nl     (vector-length layers))
+             (tripped? #f))
+        (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+          (using (s (vector-ref layers i) :- super-topm-layer-slot)
+            (when (fx> s.indexed-n-kv pos0)
+              (set! s.indexed-n-kv 0)
+              (set! tripped? #t))))
+        (when tripped?
+          (set! b.rollback-syncs (fx+ b.rollback-syncs 1)))
+        tripped?))))
+
 (def (mimo-sparse-topm-bank-set-tau!
        (bank : mimo-sparse-topm-bank)
        (tau-l1 : :flonum)
        tenc: (tenc-opt #f)) => :void
-  (let ((base (mimo-sparse-topm-bank-base bank)))
-    (unless (fl= (super-topm-bank-tau-l1 base) tau-l1)
-      (super-topm-bank-set-tau! base tau-l1)
-      (when (graph-tape-encoder? tenc-opt)
-        (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))
+  (using (b bank :- mimo-sparse-topm-bank)
+    (set! b.base-tau-l1 tau-l1)
+    (let ((seq (super-topm-bank-active-seq-len b.base))
+          (bat (super-topm-bank-active-batch b.base)))
+      (if (fx> seq 0)
+        (%sync-adaptive-tau! bank seq bat tenc-opt)
+        (unless (fl= (super-topm-bank-tau-l1 b.base) tau-l1)
+          (super-topm-bank-set-tau! b.base tau-l1)
+          (when (graph-tape-encoder? tenc-opt)
+            (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))))
   (void))
+
+(def (mimo-sparse-topm-bank-configure-adaptive-tau!
+       (bank : mimo-sparse-topm-bank)
+       adaptive-tau?: (adaptive-tau? : :boolean := #t)
+       tau-slope:     (tau-slope     : :flonum  := +mimo-sparse-default-tau-slope+)
+       tau-cap:       (tau-cap       : :flonum  := +mimo-sparse-default-tau-cap+)
+       tenc:          (tenc-opt #f)) => :void
+  (using (b bank :- mimo-sparse-topm-bank)
+    (set! b.adaptive-tau? adaptive-tau?)
+    (set! b.tau-slope (flmax 0.0 tau-slope))
+    (set! b.tau-cap (flmin 1.95 (flmax 0.0 tau-cap)))
+    (let ((seq (super-topm-bank-active-seq-len b.base))
+          (bat (super-topm-bank-active-batch b.base)))
+      (if (fx> seq 0)
+        (%sync-adaptive-tau! bank seq bat tenc-opt)
+        (unless (fl= (super-topm-bank-tau-l1 b.base) b.base-tau-l1)
+          (super-topm-bank-set-tau! b.base b.base-tau-l1)
+          (when (graph-tape-encoder? tenc-opt)
+            (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))))
+  (void))
+
+;; Borderline-Rescuing Zero-Waste Water-Filling (`AdaptiveTauMconeAndSpeculativeSafety`):
+;; Shifts `-1` slot from sharpest donor (`min est_l1`, `top_m > m-min`) to the most
+;; rescuable borderline fallback layer (`eff_tau < est_l1 <= eff_tau + margin`,
+;; closest to `eff_tau`), or highest-error compliant layer if none are borderline.
+;; Strictly conserves `sum_l top_m(l) == total-sparse-bgt` (`[RED-NEG-AT-2]`).
+(def (mimo-sparse-topm-rebalance-waterfill!
+       (bank : mimo-sparse-topm-bank)
+       m-min:             (m-min  : :fixnum := 4)
+       tau-rescue-margin: (margin : :flonum := 0.35)
+       tenc:              (tenc-opt #f)) => :list
+  (using (b bank :- mimo-sparse-topm-bank)
+    (let* ((base   b.base)
+           (layers (super-topm-bank-layers base))
+           (nl     (vector-length layers)))
+      (if (or b.freed? (fx<= nl 1))
+        '()
+        (let ((l1s     (make-f64vector nl 0.0))
+              (prog    (super-topm-bank-prog base))
+              (eff-tau (super-topm-bank-tau-l1 base))
+              (max-m   (super-topm-bank-max-top-m base)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+            (using (s (vector-ref layers i) :- super-topm-layer-slot)
+              (let* ((nf  (fx* s.h-kv 2))
+                     (tmp (make-f32vector nf 0.0)))
+                (gpu-prog-read-f32! prog s.meta-bid 0 tmp nf)
+                (let ((skm 0.0) (sl1 0.0))
+                  (do ((h 0 (fx+ h 1))) ((fx>= h s.h-kv))
+                    (set! skm (fl+ skm (f32vector-ref tmp (fx* h 2))))
+                    (set! sl1 (fl+ sl1 (f32vector-ref tmp (fx+ (fx* h 2) 1)))))
+                  (let ((inv (fl/ 1.0 (exact->inexact (fxmax 1 s.h-kv)))))
+                    (set! s.last-kept-mass (fl* skm inv))
+                    (set! s.last-est-l1    (fl* sl1 inv))
+                    (f64vector-set! l1s i s.last-est-l1))))))
+          (let ((donor -1) (donor-l1 9.0)
+                (brecv -1) (brecv-gap 9.0)
+                (crecv -1) (crecv-l1 -1.0)
+                (rescue-hi (flmin 1.95 (fl+ eff-tau (flmax 0.0 margin)))))
+            (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+              (using (s (vector-ref layers i) :- super-topm-layer-slot)
+                (let ((el1 (f64vector-ref l1s i)))
+                  (when (and (fx> s.top-m m-min) (fl< el1 eff-tau) (fl< el1 donor-l1))
+                    (set! donor i) (set! donor-l1 el1))
+                  (when (and (fx< s.top-m max-m) (fl> el1 eff-tau) (fl<= el1 rescue-hi))
+                    (let ((gap (fl- el1 eff-tau)))
+                      (when (fl< gap brecv-gap)
+                        (set! brecv i) (set! brecv-gap gap))))
+                  (when (and (fx< s.top-m max-m) (fl<= el1 eff-tau) (fl> el1 crecv-l1))
+                    (set! crecv i) (set! crecv-l1 el1)))))
+            (let ((recv (cond
+                          ((fx>= brecv 0) brecv)
+                          ((and (fx>= crecv 0) (fl> (fl- crecv-l1 donor-l1) 0.05)) crecv)
+                          (else -1))))
+              (when (and (fx>= donor 0) (fx>= recv 0) (not (fx= donor recv)))
+                (let ((sd (:- (vector-ref layers donor) super-topm-layer-slot))
+                      (sr (:- (vector-ref layers recv)  super-topm-layer-slot)))
+                  (set! (super-topm-layer-slot-top-m sd) (fx- (super-topm-layer-slot-top-m sd) 1))
+                  (set! (super-topm-layer-slot-top-m sr) (fx+ (super-topm-layer-slot-top-m sr) 1))
+                  (set! b.waterfill-shifts (fx+ b.waterfill-shifts 1))
+                  (when (graph-tape-encoder? tenc-opt)
+                    (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))))
+          (let lp ((i 0) (acc '()))
+            (if (fx>= i nl)
+              (reverse acc)
+              (lp (fx+ i 1)
+                  (cons (super-topm-layer-slot-top-m
+                          (:- (vector-ref layers i) super-topm-layer-slot))
+                        acc)))))))))
 
 (def (mimo-sparse-topm-bank-set-ucb-beta!
        (bank : mimo-sparse-topm-bank)
@@ -218,15 +419,20 @@
   (using (b bank :- mimo-sparse-topm-bank)
     (if b.freed?
       `((wave-mode . bank-freed-bypass) (batch . ,batch) (seq-len . ,seq-len))
-      (let* ((want-p (if (fx> b.fixed-splits 0)
-                       b.fixed-splits
-                       (mimo-sparse-topm-select-splits seq-len b.max-splits)))
-             (res    (super-topm-bank-prepare-wave! b.base seq-len batch tenc: tenc-opt)))
+      (let* ((pos0    (fxmax 0 (fx- seq-len (fxmax 1 batch))))
+             (want-p  (if (fx> b.fixed-splits 0)
+                        b.fixed-splits
+                        (mimo-sparse-topm-select-splits seq-len b.max-splits)))
+             (eff-tau (%sync-adaptive-tau! bank seq-len batch tenc-opt))
+             (rb?     (%enforce-batch-rollback-guard! bank pos0 batch))
+             (res     (super-topm-bank-prepare-wave! b.base seq-len batch tenc: tenc-opt)))
         (unless (fx= want-p b.active-splits)
           (set! b.active-splits want-p)
           (when (graph-tape-encoder? tenc-opt)
             (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder))))
-        (cons (cons 'active-splits want-p) res)))))
+        (cons (cons 'active-splits want-p)
+              (cons (cons 'effective-tau-l1 eff-tau)
+                    (cons (cons 'rollback-guard-tripped? rb?) res)))))))
 
 (def (%auto-pre-submit!
        (bank : mimo-sparse-topm-bank)
@@ -235,7 +441,8 @@
        (pos0 : :fixnum)
        (run-lm? : :boolean)) => :void
   (using (b bank :- mimo-sparse-topm-bank)
-    (let ((prog (super-topm-bank-prog b.base)))
+    (let* ((base b.base)
+           (prog (super-topm-bank-prog base)))
       (when (and (not b.freed?)
                  (not (gpu-program-oopp-compacted? prog))
                  (fx>= B 1)
@@ -244,9 +451,23 @@
                (want-p  (if (fx> b.fixed-splits 0)
                           b.fixed-splits
                           (mimo-sparse-topm-select-splits seq-len b.max-splits))))
-          (if run-lm?
-            (super-topm-bank-auto-pre-submit! b.base tenc B pos0 #t)
-            (super-topm-bank-prepare-wave! b.base seq-len B tenc: tenc))
+          (when (and run-lm?
+                     (fx> (super-topm-bank-waterfill-interval base) 0)
+                     (fx> (super-topm-bank-auto-waves base) 0)
+                     (fx= (fxmodulo (super-topm-bank-auto-waves base)
+                                    (super-topm-bank-waterfill-interval base))
+                          0)
+                     (eq? (super-topm-bank-routing-track base) 'star-causal-routed-top-m))
+            (mimo-sparse-topm-rebalance-waterfill! bank tenc: tenc))
+          (when (and run-lm? (super-topm-bank-auto-sublinear? base))
+            (super-topm-bank-apply-sublinear-budget!
+              base seq-len base-m: (super-topm-bank-base-top-m base) tenc: tenc))
+          (%sync-adaptive-tau! bank seq-len B tenc)
+          (%enforce-batch-rollback-guard! bank pos0 B)
+          (super-topm-bank-prepare-wave! base seq-len B tenc: tenc)
+          (when run-lm?
+            (set! (super-topm-bank-auto-waves base)
+                  (fx+ (super-topm-bank-auto-waves base) 1)))
           (unless (fx= want-p b.active-splits)
             (set! b.active-splits want-p)
             (graph-tape-invalidate-tapes! tenc))))))
@@ -309,6 +530,7 @@
                                               (fx= s.bounds-epoch cur-ep)
                                               (fx= s.bounds-compaction-epoch cur-cep)
                                               (fx>= s.indexed-n-kv hist-end)
+                                              (fx<= s.indexed-n-kv pos0)
                                               (fx> hist-blks min-blks))))
                          (if (or b1-ok? bn-ok?)
                            (let* ((cap-blks (fxquotient (fx+ s.kv-cap 31) 32))
@@ -395,10 +617,17 @@
 
 (def (mimo-sparse-topm-bank-stats (bank : mimo-sparse-topm-bank)) => :list
   (using (b bank :- mimo-sparse-topm-bank)
-    (cons (cons 'active-splits b.active-splits)
-          (cons (cons 'fixed-splits b.fixed-splits)
-                (cons (cons 'scratch-bytes b.scratch-bytes)
-                      (super-topm-bank-stats b.base))))))
+    (append `((active-splits    . ,b.active-splits)
+              (fixed-splits     . ,b.fixed-splits)
+              (scratch-bytes    . ,b.scratch-bytes)
+              (adaptive-tau?    . ,b.adaptive-tau?)
+              (base-tau-l1      . ,b.base-tau-l1)
+              (effective-tau-l1 . ,(super-topm-bank-tau-l1 b.base))
+              (tau-slope        . ,b.tau-slope)
+              (tau-cap          . ,b.tau-cap)
+              (waterfill-shifts . ,b.waterfill-shifts)
+              (rollback-syncs   . ,b.rollback-syncs))
+            (super-topm-bank-stats b.base))))
 
 (.def (MimoSparseTopmAttentionBank. self [AlgorithmEngineBase.])
   feature-name:        'decode-fused-sparse-mimo-kv-shared-stage-two-attention

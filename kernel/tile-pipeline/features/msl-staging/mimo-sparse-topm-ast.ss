@@ -148,9 +148,12 @@
        (decl ulong kv_stride (* (call ulong n_kv) (ul ,D)))
        (decl ulong h_off     (* (call ulong hkv) (ul ,D)))
        (decl bool need_mod   (and (> kv_cap (u 0)) (or cb_mode (> shared_end kv_cap))))
-       ;; Threadgroup-uniform `all_sparse` gate (`Thm SM-8`, `[RED-NEG-SM-4]`):
+       ;; Threadgroup-uniform `all_sparse` gate (`Thm SM-8`, `AdaptiveTauMconeAndSpeculativeSafety`
+       ;; `[RED-NEG-AT-5]`): enables M-Cone (`cb_mode`) whenever `B > 1` and `pos0 == cb_p`
+       ;; so Stage-1's `wave_ctrl[5] == cb_p >> 5` matches the shared spine exactly, while
+       ;; lone trailing `B == 1` M-Cone lanes fail closed into exact MIMO Split-K!
        (decl bool all_sparse
-         (and (not cb_mode)
+         (and (or (not cb_mode) (and (> B (u 1)) (== pos0 cb_p)))
               (and (== swa_w (u 0))
                    (and (> routed_blocks (u 0))
                         (and (<= routed_blocks (u 1088))
@@ -205,7 +208,11 @@
           (decl uint tail_start (?: (> B (u 1)) (shl routed_blocks (u 5)) shared_end))
           (if (and (== p_idx (- P (u 1))) (< tail_start shared_end))
             (,(%emit-mimo-tile-loop t-tile d4 cs lks q-per-sg 'tail_start 'shared_end
-                                    qA-sym aA-sym qB-sym aB-sym k-sym v-sym))))
+                                    qA-sym aA-sym qB-sym aB-sym k-sym v-sym)))
+          ;; Disjoint exact private per-cone suffix (`is_tree == 2` M-Cone, `cb_mode`):
+          ;; Region C `[cb_p .. cb_p + cbd + 1)` at physical `cb_p + b*cb_s + (t - cb_p)`!
+          ,@(emit-mimo-cb-suffix "A" cs qA-sym aA-sym)
+          ,@(if (= q-per-sg 2) (emit-mimo-cb-suffix "B" cs qB-sym aB-sym) '()))
          ;; ====================================================================
          ;; BRANCH 2: SEAMLESS EXACT `0-ULP` DOUBLE-TILE MIMO SPLIT-K FALLBACK
          ;; (`Thm SM-8`, triggered on `strict_fs` sentinel `0` or `cb_mode`)

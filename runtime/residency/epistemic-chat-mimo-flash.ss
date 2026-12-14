@@ -161,15 +161,18 @@
 ;; onto `drv`'s canonical `C4RewriterStack.`.
 (def (epistemic-chat-attach-mimo-sparse-topm!
        (drv : epistemic-chat-driver)
-       routing-track:      (track    : :symbol  := 'star-causal-routed-top-m)
-       base-top-m:         (base-m   : :fixnum  := 16)
-       max-top-m:          (max-m    : :fixnum  := +super-topm-default-max-m+)
-       tau-l1:             (tau-l1   : :flonum  := 1.20)
-       ucb-beta:           (ucb-beta : :flonum  := 0.15)
+       routing-track:      (track     : :symbol  := 'star-causal-routed-top-m)
+       base-top-m:         (base-m    : :fixnum  := 16)
+       max-top-m:          (max-m     : :fixnum  := +super-topm-default-max-m+)
+       tau-l1:             (tau-l1    : :flonum  := 1.20)
+       adaptive-tau?:      (adap-tau? : :boolean := #t)
+       tau-slope:          (tau-slope : :flonum  := +mimo-sparse-default-tau-slope+)
+       tau-cap:            (tau-cap   : :flonum  := +mimo-sparse-default-tau-cap+)
+       ucb-beta:           (ucb-beta  : :flonum  := 0.15)
        auto-sublinear?:    (auto-sub? : :boolean := #t)
-       waterfill-interval: (wf-int   : :fixnum  := 16)
-       max-splits:         (max-sp   : :fixnum  := +mimo-flash-max-splits+)
-       fixed-splits:       (fix-sp   : :fixnum  := 0))
+       waterfill-interval: (wf-int    : :fixnum  := 16)
+       max-splits:         (max-sp    : :fixnum  := +mimo-flash-max-splits+)
+       fixed-splits:       (fix-sp    : :fixnum  := 0))
   (using (d drv :- epistemic-chat-driver)
     (let* ((prog (jacobi-metal-driver-prog d.jdrv))
            (tenc (jacobi-metal-driver-tenc d.jdrv))
@@ -182,6 +185,9 @@
                        routing-track: track
                        ucb-beta:      ucb-beta
                        tau-l1:        tau-l1
+                       adaptive-tau?: adap-tau?
+                       tau-slope:     tau-slope
+                       tau-cap:       tau-cap
                        max-splits:    max-sp
                        fixed-splits:  fix-sp))))
       (if (or (not (mimo-sparse-topm-bank? bank))
@@ -195,6 +201,8 @@
           #f)
         (let ((b (:- bank mimo-sparse-topm-bank)))
           (mimo-sparse-topm-bank-set-track! b track)
+          (mimo-sparse-topm-bank-configure-adaptive-tau!
+            b adaptive-tau?: adap-tau? tau-slope: tau-slope tau-cap: tau-cap tenc: tenc)
           (mimo-sparse-topm-bank-set-tau! b tau-l1 tenc: tenc)
           (mimo-sparse-topm-bank-set-ucb-beta! b ucb-beta tenc: tenc)
           (mimo-sparse-topm-bank-set-fixed-splits! b fix-sp tenc: tenc)
@@ -219,15 +227,19 @@
 (def (with-epistemic-chat-mimo-sparse-topm
        (drv : epistemic-chat-driver)
        thunk
-       routing-track:      (track    : :symbol  := 'star-causal-routed-top-m)
-       base-top-m:         (base-m   : :fixnum  := 16)
-       tau-l1:             (tau-l1   : :flonum  := 1.20)
-       ucb-beta:           (ucb-beta : :flonum  := 0.15)
+       routing-track:      (track     : :symbol  := 'star-causal-routed-top-m)
+       base-top-m:         (base-m    : :fixnum  := 16)
+       tau-l1:             (tau-l1    : :flonum  := 1.20)
+       adaptive-tau?:      (adap-tau? : :boolean := #t)
+       tau-slope:          (tau-slope : :flonum  := +mimo-sparse-default-tau-slope+)
+       tau-cap:            (tau-cap   : :flonum  := +mimo-sparse-default-tau-cap+)
+       ucb-beta:           (ucb-beta  : :flonum  := 0.15)
        auto-sublinear?:    (auto-sub? : :boolean := #t)
-       waterfill-interval: (wf-int   : :fixnum  := 16)
-       fixed-splits:       (fix-sp   : :fixnum  := 0))
+       waterfill-interval: (wf-int    : :fixnum  := 16)
+       fixed-splits:       (fix-sp    : :fixnum  := 0))
   (let ((bank (epistemic-chat-attach-mimo-sparse-topm!
                 drv routing-track: track base-top-m: base-m tau-l1: tau-l1
+                adaptive-tau?: adap-tau? tau-slope: tau-slope tau-cap: tau-cap
                 ucb-beta: ucb-beta auto-sublinear?: auto-sub?
                 waterfill-interval: wf-int fixed-splits: fix-sp)))
     (try
@@ -237,19 +249,23 @@
 
 (def (epistemic-chat-ics-attach-mimo-sparse-topm!
        (bridge : epistemic-chat-ics-bridge)
-       routing-track:      (track    : :symbol  := 'star-causal-routed-top-m)
-       base-top-m:         (base-m   : :fixnum  := 16)
-       tau-l1:             (tau-l1   : :flonum  := 1.20)
-       ucb-beta:           (ucb-beta : :flonum  := 0.15)
+       routing-track:      (track     : :symbol  := 'star-causal-routed-top-m)
+       base-top-m:         (base-m    : :fixnum  := 16)
+       tau-l1:             (tau-l1    : :flonum  := 1.20)
+       adaptive-tau?:      (adap-tau? : :boolean := #t)
+       tau-slope:          (tau-slope : :flonum  := +mimo-sparse-default-tau-slope+)
+       tau-cap:            (tau-cap   : :flonum  := +mimo-sparse-default-tau-cap+)
+       ucb-beta:           (ucb-beta  : :flonum  := 0.15)
        auto-sublinear?:    (auto-sub? : :boolean := #t)
-       waterfill-interval: (wf-int   : :fixnum  := 16)
-       fixed-splits:       (fix-sp   : :fixnum  := 0))
+       waterfill-interval: (wf-int    : :fixnum  := 16)
+       fixed-splits:       (fix-sp    : :fixnum  := 0))
   (let ((drv (epistemic-chat-ics-bridge-chat-drv-opt bridge)))
     (if (not (epistemic-chat-driver? drv))
       #f
       (epistemic-chat-attach-mimo-sparse-topm!
         (:- drv epistemic-chat-driver)
         routing-track: track base-top-m: base-m tau-l1: tau-l1
+        adaptive-tau?: adap-tau? tau-slope: tau-slope tau-cap: tau-cap
         ucb-beta: ucb-beta auto-sublinear?: auto-sub?
         waterfill-interval: wf-int fixed-splits: fix-sp))))
 
