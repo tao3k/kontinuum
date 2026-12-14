@@ -13,7 +13,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/std/ops/hash-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/std/algorithms/byte-dfa)
 

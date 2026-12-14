@@ -11,7 +11,7 @@
 
 (import
  :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
+        :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine

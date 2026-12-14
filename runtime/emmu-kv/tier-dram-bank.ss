@@ -16,7 +16,7 @@
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-live-dram-restore-admit?))

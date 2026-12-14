@@ -24,7 +24,7 @@
 ;;; Strictly ZERO dynamic Any types, ZERO blocking thread sleeps, ZERO env overrides.
 
 (import
- :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels 
+ :tao3k/kontinuum/std/ops/simd-kernels 
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 

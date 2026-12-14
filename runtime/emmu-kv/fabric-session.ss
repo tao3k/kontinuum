@@ -26,7 +26,7 @@
         "./offheap-tcp-lane.ss"
         "./delc-zero-trust-ensemble.ss"
         "./epistemic-arena.ss"
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-storage
+        :tao3k/kontinuum/std/lease/emmu-slab-storage
         "./tier-disk-store.ss"
         "./branch-steal-table.ss")
 

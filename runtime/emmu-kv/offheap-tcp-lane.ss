@@ -30,7 +30,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/ops/hash-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
+        :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-connect)

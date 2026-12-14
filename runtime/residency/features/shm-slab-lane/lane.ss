@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
+        :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan

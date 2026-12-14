@@ -15,7 +15,7 @@
                  silu-f64 swiglu-f32! softmax-f32! rope-neox-f32! matvec-f32!)
         (only-in :tao3k/kontinuum/std/algorithms/quant-codecs
                  looped-cd-hidden-eval-f32!)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects)

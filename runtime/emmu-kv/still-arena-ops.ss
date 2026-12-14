@@ -29,7 +29,7 @@
                  u8-ref-u64-le u8-put-u64-le!)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
+        (only-in :tao3k/kontinuum/std/lease/shm-slab-engine
                  make-shm-mmap-ops)
         :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?))

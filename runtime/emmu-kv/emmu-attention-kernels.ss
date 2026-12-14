@@ -6,7 +6,7 @@
 ;;; (`runtime/emmu-kv/emmu-attention-kernels.ss`, ADR-0191).
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
-        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels)
+        :tao3k/kontinuum/std/ops/simd-kernels)
 
 (export
   emmu-super32-attn-range!

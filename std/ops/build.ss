@@ -20,6 +20,7 @@
         "tensor-ops"
         "byte-codec-ops"
         "binary-cursor-ops"
+        "simd-kernels"
         "types"
         "objects"
         "interface")))

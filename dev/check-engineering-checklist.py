@@ -343,8 +343,12 @@ def main() -> int:
     non_substrate_imports_host_os_probe = []
     non_substrate_imports_substrate_isa_bridge = []
     non_substrate_imports_decoupled_substrate_modules = []
+    non_substrate_imports_non_adapter_substrate_bridge = []
     rx_sub_host_os_probe_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/host-os-probe\b")
     rx_sub_isa_bridge_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge\b")
+    rx_sub_any_mod_imp = re.compile(
+        r":tao3k/kontinuum/runtime/substrate-bridge/([A-Za-z0-9_-]+)(?=[\s()\[\]{}\";]|$)"
+    )
     rx_sub_decoupled_14_imp = re.compile(
         r":tao3k/kontinuum/runtime/substrate-bridge/(?:"
         r"host-os-probe|substrate-bridge|execution-residency-platforms|"
@@ -588,6 +592,9 @@ def main() -> int:
                             non_substrate_imports_substrate_isa_bridge.append((p, idx))
                         if rx_sub_decoupled_14_imp.search(code):
                             non_substrate_imports_decoupled_substrate_modules.append((p, idx))
+                        for sb_m in rx_sub_any_mod_imp.finditer(code):
+                            if sb_m.group(1) != "blind-gpu-device-adapter":
+                                non_substrate_imports_non_adapter_substrate_bridge.append((p, idx, sb_m.group(1)))
                     if rx_obsolete_sidecar.search(raw):
                         obsolete_sidecar_refs.append((p, idx))
                     if "with-catch" in code:
@@ -937,6 +944,7 @@ def main() -> int:
         f"NON_SUBSTRATE_IMPORTS_HOST_OS_PROBE={len(non_substrate_imports_host_os_probe)} "
         f"NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE={len(non_substrate_imports_substrate_isa_bridge)} "
         f"NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES={len(non_substrate_imports_decoupled_substrate_modules)} "
+        f"NON_SUBSTRATE_IMPORTS_NON_ADAPTER_SUBSTRATE_BRIDGE={len(non_substrate_imports_non_adapter_substrate_bridge)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1195,6 +1203,10 @@ def main() -> int:
     if non_substrate_imports_decoupled_substrate_modules:
         hard_failures.append(
             f"NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES={non_substrate_imports_decoupled_substrate_modules[:10]}"
+        )
+    if non_substrate_imports_non_adapter_substrate_bridge:
+        hard_failures.append(
+            f"NON_SUBSTRATE_IMPORTS_NON_ADAPTER_SUBSTRATE_BRIDGE={non_substrate_imports_non_adapter_substrate_bridge[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

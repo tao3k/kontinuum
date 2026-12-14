@@ -27,7 +27,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
                  host-crypto-aes-256-ctr-decrypt)
         :tao3k/kontinuum/std/ops/hash-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
+        :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-listen))
 

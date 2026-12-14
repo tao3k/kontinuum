@@ -7,7 +7,7 @@
 ;;; Delegates lock-free 3-state one-shot cells to `Runtime.concurrency`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena "./types.ss"
+        :tao3k/kontinuum/std/lease/emmu-slab-arena "./types.ss"
         :tao3k/kontinuum/runtime/concurrency/objects)
 (export with-finally
         with-cow-arena

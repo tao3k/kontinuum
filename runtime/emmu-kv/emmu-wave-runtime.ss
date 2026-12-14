@@ -17,14 +17,14 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/algorithms/byte-dfa
-        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
+        :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
 
-(export (import: :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels)
+(export (import: :tao3k/kontinuum/std/ops/simd-kernels)
         (import: :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels)
         (import: :tao3k/kontinuum/runtime/emmu-kv/wave-engine)
         (import: :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)

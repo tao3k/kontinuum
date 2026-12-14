@@ -25,7 +25,7 @@
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
 (import
- :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels 
+ :tao3k/kontinuum/std/ops/simd-kernels 
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 

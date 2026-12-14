@@ -190,6 +190,23 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    locked by the 37th permanent zero-escape hard gate
    =NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES=0= across all 14
    decoupled substrate modules.
+   Completing total pure-physical edge closure, the final 4 pure-Scheme slab
+   and SIMD modules are lifted as Single Sources of Truth into Tier-1
+   [[file:../../std/ops/simd-kernels.ss][std/ops/simd-kernels.ss]],
+   [[file:../../std/lease/shm-slab-engine.ss][std/lease/shm-slab-engine.ss]],
+   [[file:../../std/lease/emmu-slab-storage.ss][std/lease/emmu-slab-storage.ss]],
+   and [[file:../../std/lease/emmu-slab-arena.ss][std/lease/emmu-slab-arena.ss]]
+   (proven in
+   [[file:../../dev/proofs/lean/TotalSubstrateEdgePurePhysicalClosureSafety.lean][TotalSubstrateEdgePurePhysicalClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_substrate_edge_pure_physical_closure_negative_mutants.qnt][total_substrate_edge_pure_physical_closure_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-substrate-edge-pure-physical-closure.sysml][total-substrate-edge-pure-physical-closure.sysml]]),
+   locked by the 38th permanent zero-escape hard gate
+   =NON_SUBSTRATE_IMPORTS_NON_ADAPTER_SUBSTRATE_BRIDGE=0=. Across all 8
+   production planes outside =runtime/substrate-bridge/=, zero non-adapter
+   imports of =runtime/substrate-bridge/*= remain: =blind-gpu-device-adapter=
+   is the sole physical hardware docking edge, and is 100% overridden under
+   =with-total-hermetic-world=.
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
    completely excised with zero gradual retirement shims.
 

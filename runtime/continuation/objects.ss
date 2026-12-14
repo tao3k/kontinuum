@@ -8,7 +8,7 @@
 ;;; mechanics to `Runtime.fanout-primitives` and pure brackets to `funcs.ss`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena "./types.ss"
+        :tao3k/kontinuum/std/lease/emmu-slab-arena "./types.ss"
         (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
                  make-compiler-continuation-capability
                  register-compiler-continuation-capability!)

@@ -13,10 +13,10 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
-        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
+        :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        (rename-in :tao3k/kontinuum/std/lease/emmu-slab-arena
                    (emmu-arena-create %emmu-arena-create-raw))
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store

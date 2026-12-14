@@ -21,4 +21,7 @@
         "sparse-expert-residency"
         "execution-residency-governor"
         "profile-bundle"
+        "shm-slab-engine"
+        "emmu-slab-storage"
+        "emmu-slab-arena"
         "interface")))
