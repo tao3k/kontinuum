@@ -71,11 +71,9 @@ module ics_silicon_emmu_kv_slab_base {
       slotThermoPhase' = (if (admit) slotThermoPhase.set(sid, "plasma") else slotThermoPhase),
       usedSlabMb' = (if (admit) (usedSlabMb + sz) else usedSlabMb),
       lastRejected' = not(admit),
-      hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-      pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb,
-      slotTokLen' = slotTokLen, mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts,
-      crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount,
-      maxwellRegress' = maxwellRegress,
+      hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag,
+      slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen, mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts,
+      crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
     },
   }
 
@@ -86,11 +84,10 @@ module ics_silicon_emmu_kv_slab_base {
     dredInvalidSlots' = dredInvalidSlots.union(Set(sid)),
     slotThermoPhase' = slotThermoPhase.set(sid, "crystalline"),
     lastRejected' = false,
-    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-    usedSlabMb' = usedSlabMb, liveSlots' = liveSlots, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag,
-    slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen, mountedPos' = mountedPos,
-    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits,
-    strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
+    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, liveSlots' = liveSlots,
+    pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen, mountedPos' = mountedPos,
+    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount,
+    maxwellRegress' = maxwellRegress,
   }
 
   action actMountEmmuSlot(sid: int, isReorder: bool, tBlit: int, tPrefill: int): bool = all {
@@ -117,11 +114,9 @@ module ics_silicon_emmu_kv_slab_base {
       pinnedSlots' = (if (admit) pinnedSlots.union(Set(sid)) else pinnedSlots),
       prefillSavedToks' = (if (admit) (prefillSavedToks + len) else prefillSavedToks),
       lastRejected' = not(admit),
-      hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-      usedSlabMb' = usedSlabMb, liveSlots' = liveSlots, dredInvalidSlots' = dredInvalidSlots, slotDomainTag' = slotDomainTag,
-      slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
-      oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt,
-      pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
+      hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, liveSlots' = liveSlots,
+      dredInvalidSlots' = dredInvalidSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
+      oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
     },
   }
 
@@ -129,11 +124,10 @@ module ics_silicon_emmu_kv_slab_base {
     pinnedSlots' = Set(),
     mountedPos' = ANCHOR_LEN,
     lastRejected' = false,
-    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-    usedSlabMb' = usedSlabMb, liveSlots' = liveSlots, dredInvalidSlots' = dredInvalidSlots, slotDomainTag' = slotDomainTag,
-    slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
-    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits,
-    strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
+    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, liveSlots' = liveSlots,
+    dredInvalidSlots' = dredInvalidSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
+    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount,
+    maxwellRegress' = maxwellRegress,
   }
 
   action actEvictEmmuSlot(sid: int): bool = all {
@@ -147,11 +141,9 @@ module ics_silicon_emmu_kv_slab_base {
       slotThermoPhase' = (if (canEvict) slotThermoPhase.set(sid, "free") else slotThermoPhase),
       usedSlabMb' = (if (canEvict) (usedSlabMb - sz) else usedSlabMb),
       lastRejected' = not(canEvict),
-      hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-      pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb,
-      slotTokLen' = slotTokLen, mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts,
-      crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount,
-      maxwellRegress' = maxwellRegress,
+      hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag,
+      slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen, mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts,
+      crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
     },
   }
 
@@ -160,11 +152,10 @@ module ics_silicon_emmu_kv_slab_base {
     hasGdn' = nextGdn,
     mountedPos' = ANCHOR_LEN,
     lastRejected' = false,
-    verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb,
-    liveSlots' = liveSlots, dredInvalidSlots' = dredInvalidSlots, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag,
-    slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
-    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits,
-    strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
+    verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, liveSlots' = liveSlots, dredInvalidSlots' = dredInvalidSlots,
+    pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
+    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount,
+    maxwellRegress' = maxwellRegress,
   }
 
   action baseStep = any {
@@ -219,6 +210,7 @@ module ics_silicon_emmu_kv_slab_base {
 
 module ics_silicon_emmu_kv_slab_spec {
   import ics_silicon_emmu_kv_slab_base.*
+  export ics_silicon_emmu_kv_slab_base.*
 
   action step = baseStep
 
@@ -312,11 +304,10 @@ module neg1_evict_pinned_slab {
     pinnedSlots.contains(sid),
     liveSlots' = liveSlots.exclude(Set(sid)),
     pinnedEvictCount' = (pinnedEvictCount + 1),
-    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-    usedSlabMb' = usedSlabMb, dredInvalidSlots' = dredInvalidSlots, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag,
-    slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
-    mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks,
-    dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, maxwellRegress' = maxwellRegress, lastRejected' = lastRejected,
+    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, dredInvalidSlots' = dredInvalidSlots,
+    pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen,
+    mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt,
+    maxwellRegress' = maxwellRegress, lastRejected' = lastRejected,
   }
 
   action step = any {
@@ -337,11 +328,10 @@ module neg2_dred_invalidate_pinned {
     dredInvalidSlots' = dredInvalidSlots.union(Set(sid)),
     slotThermoPhase' = slotThermoPhase.set(sid, "crystalline"),
     lastRejected' = false,
-    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-    usedSlabMb' = usedSlabMb, liveSlots' = liveSlots, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag,
-    slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen, mountedPos' = mountedPos,
-    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits,
-    strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
+    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, liveSlots' = liveSlots,
+    pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotSizeMb' = slotSizeMb, slotTokLen' = slotTokLen, mountedPos' = mountedPos,
+    prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount,
+    maxwellRegress' = maxwellRegress,
   }
 
   action step = any {
@@ -378,12 +368,10 @@ module neg3_cross_domain_mount {
     liveSlots.contains(sid),
     (slotDomainTag.get(sid) != activeDomainTag),
     crossDomainLeaks' = (crossDomainLeaks + 1),
-    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-    usedSlabMb' = usedSlabMb, liveSlots' = liveSlots, dredInvalidSlots' = dredInvalidSlots, pinnedSlots' = pinnedSlots,
-    slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb,
-    slotTokLen' = slotTokLen, mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts,
-    dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress,
-    lastRejected' = lastRejected,
+    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, liveSlots' = liveSlots,
+    dredInvalidSlots' = dredInvalidSlots, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb,
+    slotTokLen' = slotTokLen, mountedPos' = mountedPos, prefillSavedToks' = prefillSavedToks, oobBlitAttempts' = oobBlitAttempts, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt,
+    pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress, lastRejected' = lastRejected,
   }
 
   action step = any {
@@ -402,11 +390,10 @@ module neg4_swa_overflow_blit {
     not(hasGdn),
     mountedPos' = (SWA_WIN + 160),
     oobBlitAttempts' = (oobBlitAttempts + 1),
-    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor,
-    usedSlabMb' = usedSlabMb, liveSlots' = liveSlots, dredInvalidSlots' = dredInvalidSlots, pinnedSlots' = pinnedSlots,
-    slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb,
-    slotTokLen' = slotTokLen, prefillSavedToks' = prefillSavedToks, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits,
-    strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount, maxwellRegress' = maxwellRegress, lastRejected' = lastRejected,
+    hasGdn' = hasGdn, verifyTrack' = verifyTrack, activeDomainTag' = activeDomainTag, activeAnchor' = activeAnchor, usedSlabMb' = usedSlabMb, liveSlots' = liveSlots,
+    dredInvalidSlots' = dredInvalidSlots, pinnedSlots' = pinnedSlots, slotDomainTag' = slotDomainTag, slotAnchor' = slotAnchor, slotThermoPhase' = slotThermoPhase, slotSizeMb' = slotSizeMb,
+    slotTokLen' = slotTokLen, prefillSavedToks' = prefillSavedToks, crossDomainLeaks' = crossDomainLeaks, dredGhostHits' = dredGhostHits, strictGdnCorrupt' = strictGdnCorrupt, pinnedEvictCount' = pinnedEvictCount,
+    maxwellRegress' = maxwellRegress, lastRejected' = lastRejected,
   }
 
   action step = any {

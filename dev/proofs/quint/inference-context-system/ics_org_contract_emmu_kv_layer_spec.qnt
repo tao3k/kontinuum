@@ -65,8 +65,8 @@ module ics_org_contract_emmu_kv_base {
     cachedDomain' = Map(0 -> dom, 1 -> dom, 2 -> dom, 3 -> dom),
     activeLayerDomain' = dom,
     lastMountAdmitted' = true,
-    dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, hasStratumZeroAnchor' = hasStratumZeroAnchor,
-    sectionVersion' = sectionVersion, staleGhostReadOccurred' = staleGhostReadOccurred, crossTenantBleedOccurred' = crossTenantBleedOccurred, hardViolationMountedGpu' = hardViolationMountedGpu,
+    dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, hasStratumZeroAnchor' = hasStratumZeroAnchor, sectionVersion' = sectionVersion, staleGhostReadOccurred' = staleGhostReadOccurred,
+    crossTenantBleedOccurred' = crossTenantBleedOccurred, hardViolationMountedGpu' = hardViolationMountedGpu,
   }
 
   action attemptMountWithContractFailure(acyc: bool, hardFails: int, hasAnc: bool): bool = {
@@ -77,9 +77,8 @@ module ics_org_contract_emmu_kv_base {
       hardContractFailures' = hardFails,
       hasStratumZeroAnchor' = hasAnc,
       lastMountAdmitted' = false,
-      uniqueGlobalIds' = uniqueGlobalIds, softContractAdvisories' = softContractAdvisories, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections,
-      sectionVersion' = sectionVersion, cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain,
-      staleGhostReadOccurred' = staleGhostReadOccurred, crossTenantBleedOccurred' = crossTenantBleedOccurred, hardViolationMountedGpu' = hardViolationMountedGpu,
+      uniqueGlobalIds' = uniqueGlobalIds, softContractAdvisories' = softContractAdvisories, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion, cachedVersion' = cachedVersion,
+      cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, staleGhostReadOccurred' = staleGhostReadOccurred, crossTenantBleedOccurred' = crossTenantBleedOccurred, hardViolationMountedGpu' = hardViolationMountedGpu,
     }
   }
 
@@ -88,9 +87,8 @@ module ics_org_contract_emmu_kv_base {
     uniqueGlobalIds' = true,
     hardContractFailures' = 0,
     hasStratumZeroAnchor' = true,
-    softContractAdvisories' = softContractAdvisories, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion,
-    cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, lastMountAdmitted' = lastMountAdmitted,
-    staleGhostReadOccurred' = staleGhostReadOccurred, crossTenantBleedOccurred' = crossTenantBleedOccurred, hardViolationMountedGpu' = hardViolationMountedGpu,
+    softContractAdvisories' = softContractAdvisories, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion, cachedVersion' = cachedVersion, cachedDomain' = cachedDomain,
+    activeLayerDomain' = activeLayerDomain, lastMountAdmitted' = lastMountAdmitted, staleGhostReadOccurred' = staleGhostReadOccurred, crossTenantBleedOccurred' = crossTenantBleedOccurred, hardViolationMountedGpu' = hardViolationMountedGpu,
   }
 
   action editSectionAndDredCascade(edited: int): bool = {
@@ -100,9 +98,8 @@ module ics_org_contract_emmu_kv_base {
       (edited != 0),
       sectionVersion' = ALL_SECTIONS.mapBy(s => (if (blast.contains(s)) (sectionVersion.get(s) + 1) else sectionVersion.get(s))),
       dredInvalidSections' = dredInvalidSections.union(blast.intersect(cachedSections)),
-      dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories,
-      hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections, cachedVersion' = cachedVersion, cachedDomain' = cachedDomain,
-      activeLayerDomain' = activeLayerDomain, lastMountAdmitted' = lastMountAdmitted, staleGhostReadOccurred' = staleGhostReadOccurred, crossTenantBleedOccurred' = crossTenantBleedOccurred,
+      dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories, hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections,
+      cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, lastMountAdmitted' = lastMountAdmitted, staleGhostReadOccurred' = staleGhostReadOccurred, crossTenantBleedOccurred' = crossTenantBleedOccurred,
       hardViolationMountedGpu' = hardViolationMountedGpu,
     }
   }
@@ -123,9 +120,8 @@ module ics_org_contract_emmu_kv_base {
       lastMountAdmitted' = planeAHit,
       staleGhostReadOccurred' = (staleGhostReadOccurred or isStaleGhost),
       crossTenantBleedOccurred' = (crossTenantBleedOccurred or isCrossTenant),
-      dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories,
-      hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion,
-      cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, hardViolationMountedGpu' = hardViolationMountedGpu,
+      dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories, hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections,
+      dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion, cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, hardViolationMountedGpu' = hardViolationMountedGpu,
     },
   }
 
@@ -165,6 +161,7 @@ module ics_org_contract_emmu_kv_base {
 
 module ics_org_contract_emmu_kv_layer_spec {
   import ics_org_contract_emmu_kv_base.*
+  export ics_org_contract_emmu_kv_base.*
 
   action step = baseStep
 
@@ -211,9 +208,8 @@ module neg1_skip_dred_cascade {
       ALL_SECTIONS.contains(edited),
       (edited != 0),
       sectionVersion' = ALL_SECTIONS.mapBy(s => (if (blast.contains(s)) (sectionVersion.get(s) + 1) else sectionVersion.get(s))),
-      dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories,
-      hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections, cachedVersion' = cachedVersion,
-      cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, lastMountAdmitted' = lastMountAdmitted, staleGhostReadOccurred' = staleGhostReadOccurred,
+      dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories, hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections,
+      dredInvalidSections' = dredInvalidSections, cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, lastMountAdmitted' = lastMountAdmitted, staleGhostReadOccurred' = staleGhostReadOccurred,
       crossTenantBleedOccurred' = crossTenantBleedOccurred, hardViolationMountedGpu' = hardViolationMountedGpu,
     }
   }
@@ -248,9 +244,8 @@ module neg2_bypass_tenant_domain_fence {
     (cachedDomain.get(sid) != reqDom),
     lastMountAdmitted' = true,
     crossTenantBleedOccurred' = true,
-    dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories,
-    hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion,
-    cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, staleGhostReadOccurred' = staleGhostReadOccurred,
+    dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories, hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections,
+    dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion, cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, staleGhostReadOccurred' = staleGhostReadOccurred,
     hardViolationMountedGpu' = hardViolationMountedGpu,
   }
 
@@ -271,9 +266,8 @@ module neg3_hard_violation_mounts_gpu {
     (hardContractFailures > 0),
     lastMountAdmitted' = true,
     hardViolationMountedGpu' = true,
-    dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories,
-    hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections, dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion,
-    cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, staleGhostReadOccurred' = staleGhostReadOccurred,
+    dagAcyclic' = dagAcyclic, uniqueGlobalIds' = uniqueGlobalIds, hardContractFailures' = hardContractFailures, softContractAdvisories' = softContractAdvisories, hasStratumZeroAnchor' = hasStratumZeroAnchor, cachedSections' = cachedSections,
+    dredInvalidSections' = dredInvalidSections, sectionVersion' = sectionVersion, cachedVersion' = cachedVersion, cachedDomain' = cachedDomain, activeLayerDomain' = activeLayerDomain, staleGhostReadOccurred' = staleGhostReadOccurred,
     crossTenantBleedOccurred' = crossTenantBleedOccurred,
   }
 

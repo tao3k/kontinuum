@@ -72,9 +72,8 @@ module ics_scale_free_org_gql_jump_base {
       retainedGqlEdges' = (if (admit) (retainedGqlEdges + 1) else retainedGqlEdges),
       c4Ranks' = (if (admit) c4Ranks.put(newId, newId) else c4Ranks),
       gqlEdges' = (if (admit) gqlEdges.union(Set(((newId - 1), newId))) else gqlEdges),
-      activeMountedNodes' = activeMountedNodes, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations,
-      lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount,
-      badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
+      activeMountedNodes' = activeMountedNodes, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount,
+      severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
     },
   }
 
@@ -91,9 +90,8 @@ module ics_scale_free_org_gql_jump_base {
       gqlEdges' = (if (canWriteEdge) gqlEdges.union(Set((src, dst))) else gqlEdges),
       totalGqlEdges' = (if (canWriteEdge) (totalGqlEdges + 1) else totalGqlEdges),
       retainedGqlEdges' = (if (canWriteEdge) (retainedGqlEdges + 1) else retainedGqlEdges),
-      totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, c4Ranks' = c4Ranks,
-      extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount,
-      severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
+      totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, c4Ranks' = c4Ranks, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations,
+      lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
     },
   }
 
@@ -103,9 +101,8 @@ module ics_scale_free_org_gql_jump_base {
     val adm = strictKvWitnessOk(gqlMatched, sameWeights, sameCut, sameOrigin, bpeSeamOk, discourseOk)
     all {
       activeMountedNodes' = (if (adm) newActiveNodes else activeMountedNodes),
-      totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges,
-      retainedGqlEdges' = retainedGqlEdges, c4Ranks' = c4Ranks, gqlEdges' = gqlEdges, implicitTargetHit' = implicitTargetHit,
-      extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount,
+      totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges, retainedGqlEdges' = retainedGqlEdges, c4Ranks' = c4Ranks,
+      gqlEdges' = gqlEdges, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount,
       severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
     },
   }
@@ -128,9 +125,8 @@ module ics_scale_free_org_gql_jump_base {
       gqlEdges' = (if (endorsed) gqlEdges.union(Set((src, dst))) else gqlEdges),
       totalGqlEdges' = (if (endorsed) (totalGqlEdges + 1) else totalGqlEdges),
       retainedGqlEdges' = (if (endorsed) (retainedGqlEdges + 1) else retainedGqlEdges),
-      totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, activeMountedNodes' = activeMountedNodes,
-      c4Ranks' = c4Ranks, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations,
-      lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount,
+      totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, activeMountedNodes' = activeMountedNodes, c4Ranks' = c4Ranks, implicitTargetHit' = implicitTargetHit,
+      extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount,
       badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
     }
   }
@@ -139,50 +135,44 @@ module ics_scale_free_org_gql_jump_base {
     retainedRawBytes' = (retainedRawBytes / 2),
     retainedGqlEdges' = (if ((retainedGqlEdges > 0)) (retainedGqlEdges - 1) else 0),
     lossyCompressionCount' = (lossyCompressionCount + 1),
-    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, totalGqlEdges' = totalGqlEdges, activeMountedNodes' = activeMountedNodes,
-    c4Ranks' = c4Ranks, gqlEdges' = gqlEdges, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls,
-    maxwellViolations' = maxwellViolations, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount,
+    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, totalGqlEdges' = totalGqlEdges, activeMountedNodes' = activeMountedNodes, c4Ranks' = c4Ranks, gqlEdges' = gqlEdges,
+    implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount,
     badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
   }
 
   action actBuggyGqlOnlyMissProse: bool = all {
     implicitTargetHit' = false,
-    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges,
-    retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes, c4Ranks' = c4Ranks, gqlEdges' = gqlEdges,
-    extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount,
+    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges, retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes,
+    c4Ranks' = c4Ranks, gqlEdges' = gqlEdges, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount,
     severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
   }
 
   action actBuggyUncertifiedGqlKvMount: bool = all {
     uncertifiedKvMountCount' = (uncertifiedKvMountCount + 1),
-    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges,
-    retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes, c4Ranks' = c4Ranks, gqlEdges' = gqlEdges,
-    implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount,
+    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges, retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes,
+    c4Ranks' = c4Ranks, gqlEdges' = gqlEdges, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount,
     severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
   }
 
   action actBuggySeverCoRef: bool = all {
     severedCoRefCount' = (severedCoRefCount + 1),
-    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges,
-    retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes, c4Ranks' = c4Ranks, gqlEdges' = gqlEdges,
-    implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount,
+    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges, retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes,
+    c4Ranks' = c4Ranks, gqlEdges' = gqlEdges, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount,
     uncertifiedKvMountCount' = uncertifiedKvMountCount, cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
   }
 
   action actBuggyHeavyLlmGraphRagIndex: bool = all {
     extraLlmIndexCalls' = (extraLlmIndexCalls + 1),
     maxwellViolations' = (maxwellViolations + 1),
-    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges,
-    retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes, c4Ranks' = c4Ranks, gqlEdges' = gqlEdges,
-    implicitTargetHit' = implicitTargetHit, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount,
+    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges, retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes,
+    c4Ranks' = c4Ranks, gqlEdges' = gqlEdges, implicitTargetHit' = implicitTargetHit, lossyCompressionCount' = lossyCompressionCount, uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount,
     cycleWritebackCount' = cycleWritebackCount, badHotTriggerAdmitCount' = badHotTriggerAdmitCount,
   }
 
   action actBuggyAdmitUnendorsedHotTrigger: bool = all {
     badHotTriggerAdmitCount' = (badHotTriggerAdmitCount + 1),
-    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges,
-    retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes, c4Ranks' = c4Ranks, gqlEdges' = gqlEdges,
-    implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount,
+    totalOrgNodes' = totalOrgNodes, totalRawBytes' = totalRawBytes, retainedRawBytes' = retainedRawBytes, totalGqlEdges' = totalGqlEdges, retainedGqlEdges' = retainedGqlEdges, activeMountedNodes' = activeMountedNodes,
+    c4Ranks' = c4Ranks, gqlEdges' = gqlEdges, implicitTargetHit' = implicitTargetHit, extraLlmIndexCalls' = extraLlmIndexCalls, maxwellViolations' = maxwellViolations, lossyCompressionCount' = lossyCompressionCount,
     uncertifiedKvMountCount' = uncertifiedKvMountCount, severedCoRefCount' = severedCoRefCount, cycleWritebackCount' = cycleWritebackCount,
   }
 
@@ -231,6 +221,7 @@ module ics_scale_free_org_gql_jump_base {
 
 module ics_scale_free_org_gql_jump_spec {
   import ics_scale_free_org_gql_jump_base.*
+  export ics_scale_free_org_gql_jump_base.*
 
   action step = baseStep
 

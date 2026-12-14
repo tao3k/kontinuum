@@ -102,14 +102,11 @@ module pruner_cegar_moe_lookahead_base {
       lastPrunerGammaSoftcap' = activeSoftcap,
       prunerFullFallbackCount' = (if (overflowed) (prunerFullFallbackCount + 1) else prunerFullFallbackCount),
       prunerFastPathCount' = (if (overflowed) prunerFastPathCount else (prunerFastPathCount + 1)),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer,
-      cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV,
-      activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount,
-      uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink,
-      roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots,
-      committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount,
-      gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount,
+      lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV,
+      activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget,
+      consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots,
+      committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
     }
   }
 
@@ -119,14 +116,11 @@ module pruner_cegar_moe_lookahead_base {
       lastPassSoftcap' = nextPassSoftcap,
       lastPrunerGammaSoftcap' = nextPassSoftcap,
       prunerFastPathCount' = (prunerFastPathCount + 1),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap,
-      lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount,
-      activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount,
-      moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi,
-      wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap,
-      lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount,
-      lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount,
+      prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount,
+      activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount,
+      lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap,
+      lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
     }
   }
 
@@ -143,26 +137,22 @@ module pruner_cegar_moe_lookahead_base {
     kvCommittedPos' = (if (rawMarginCertified) kvCommittedPos else (kvCommittedPos + 1)),
     cegarPendingTail' = (if (rawMarginCertified) (cegarPendingTail + 1) else cegarPendingTail),
     logicalTokenPos' = (logicalTokenPos + 1),
-    r1LazySyncPending' = r1LazySyncPending, prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount,
-    cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves,
-    moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget,
-    consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount,
-    lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots,
-    lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+    r1LazySyncPending' = r1LazySyncPending, prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV,
+    activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget,
+    consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots,
+    committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
   }
 
   action blueDrainCegarTail: bool = all {
     (cegarPendingTail > 0),
     kvCommittedPos' = (kvCommittedPos + cegarPendingTail),
     cegarPendingTail' = 0,
-    r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap,
-    prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount,
-    lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount,
-    cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves,
-    moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget,
-    consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount,
-    lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots,
-    lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+    r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap, prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount,
+    argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount,
+    cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount,
+    uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount,
+    lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount,
+    gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
   }
 
   action redInjectMoeCouponStorm(rowCertified: bool): bool = {
@@ -175,12 +165,10 @@ module pruner_cegar_moe_lookahead_base {
       moeUnionCappedCount' = (moeUnionCappedCount + 1),
       moeCertifiedSparseWaves' = (if (rowCertified) (moeCertifiedSparseWaves + 1) else moeCertifiedSparseWaves),
       moeSurgicalReverifyCount' = (if (rowCertified) moeSurgicalReverifyCount else (moeSurgicalReverifyCount + 1)),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap, prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount,
-      argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer,
-      cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount,
-      lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount,
-      roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap,
+      prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer,
+      cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi,
+      wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots,
       lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
     }
   }
@@ -209,11 +197,9 @@ module pruner_cegar_moe_lookahead_base {
       lastPassSoftcap' = FINAL_SOFTCAP,
       lastPrunerGammaSoftcap' = FINAL_SOFTCAP,
       prunerFastPathCount' = (prunerFastPathCount + 1),
-      prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap,
-      lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount,
-      activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount,
-      moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount,
-      gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+      prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits,
+      cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount,
+      moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
     }
   }
 
@@ -248,9 +234,8 @@ module pruner_cegar_moe_lookahead_base {
       lastPassSoftcap' = FINAL_SOFTCAP,
       lastPrunerGammaSoftcap' = FINAL_SOFTCAP,
       prunerFastPathCount' = (prunerFastPathCount + 1),
-      prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap,
-      lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount,
-      moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, roiShrinkCount' = roiShrinkCount,
+      prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits,
+      cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, roiShrinkCount' = roiShrinkCount,
       roiCanaryCount' = roiCanaryCount, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
     }
   }
@@ -310,6 +295,7 @@ module pruner_cegar_moe_lookahead_base {
 
 module pruner_cegar_moe_lookahead_spec {
   import pruner_cegar_moe_lookahead_base.*
+  export pruner_cegar_moe_lookahead_base.*
 
   action step = baseStep
 
@@ -400,14 +386,12 @@ module neg1_pruner_softcap_gamma_desync {
     all {
       lastPassSoftcap' = nextPassSoftcap,
       prunerFastPathCount' = (prunerFastPathCount + 1),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap, prunerFullFallbackCount' = prunerFullFallbackCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount,
-      lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount,
-      cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves,
-      moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget,
-      consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount,
-      lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots,
-      lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap, prunerFullFallbackCount' = prunerFullFallbackCount,
+      argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer, cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount,
+      cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount,
+      uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount,
+      lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount,
+      gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
     }
   }
 
@@ -432,14 +416,12 @@ module neg2_lookahead_extra_moe_experts {
   action buggyUnconfinedLookaheadExperts: bool = all {
     activeMoeExpertsV' = Set(0, 2),
     activeMoeExpertsJ' = Set(2, 13),
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-    lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap, prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount,
-    argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer,
-    cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, moeCertifiedSparseWaves' = moeCertifiedSparseWaves,
-    moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget,
-    consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount,
-    lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots,
-    lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap,
+    prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer,
+    cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount,
+    uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink, roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount,
+    lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, committedSlots' = committedSlots, lookaheadSlots' = lookaheadSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount,
+    gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
   }
 
   action step = any {
@@ -454,14 +436,12 @@ module neg3_lookahead_slot_contamination {
   action buggyOverlapCommittedAndLookahead: bool = all {
     committedSlots' = Set(0, 1),
     lookaheadSlots' = Set(1, 2),
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-    lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap, prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount,
-    argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer,
-    cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV,
-    activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves, moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount,
-    uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink,
-    roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots,
-    lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount, gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, lastPassSoftcap' = lastPassSoftcap, lastPrunerGammaSoftcap' = lastPrunerGammaSoftcap,
+    prunerFullFallbackCount' = prunerFullFallbackCount, prunerFastPathCount' = prunerFastPathCount, argmaxCorruptionCount' = argmaxCorruptionCount, prunerGammaSoftcapMismatchCount' = prunerGammaSoftcapMismatchCount, lastCegarProbeSoftcap' = lastCegarProbeSoftcap, lastCegarCutLayer' = lastCegarCutLayer,
+    cegarCertifiedExits' = cegarCertifiedExits, cegarTripCount' = cegarTripCount, cegarCappedProbeCount' = cegarCappedProbeCount, activeMoeExpertsV' = activeMoeExpertsV, activeMoeExpertsJ' = activeMoeExpertsJ, moeCertifiedSparseWaves' = moeCertifiedSparseWaves,
+    moeSurgicalReverifyCount' = moeSurgicalReverifyCount, moeUnionCappedCount' = moeUnionCappedCount, uncertifiedExpertDropCount' = uncertifiedExpertDropCount, lookaheadBudget' = lookaheadBudget, consecutiveNegRoi' = consecutiveNegRoi, wavesSinceShrink' = wavesSinceShrink,
+    roiShrinkCount' = roiShrinkCount, roiCanaryCount' = roiCanaryCount, lastWaveCap' = lastWaveCap, lastWaveTotalSlots' = lastWaveTotalSlots, lookaheadContaminationCount' = lookaheadContaminationCount, lookaheadExtraMoeExpertsCount' = lookaheadExtraMoeExpertsCount,
+    gdnZeroBlitOverflowCount' = gdnZeroBlitOverflowCount,
   }
 
   action step = any {

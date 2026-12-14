@@ -80,12 +80,10 @@ module global_spinlock_free_base {
     owner' = (if (((owner == 0) and (queue.length() == 0))) tid else owner),
     queue' = (if (((owner == 0) and (queue.length() == 0))) queue else queue.append(tid)),
     cancelled' = cancelled.exclude(Set(tid)),
-    handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase,
-    wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, seq' = seq,
-    free0' = free0, free1' = free1, leased0' = leased0, leased1' = leased1,
-    liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps,
-    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1,
-    rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
+    handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0,
+    wReq1' = wReq1, seq' = seq, free0' = free0, free1' = free1, leased0' = leased0, leased1' = leased1,
+    liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps, rState' = rState, rV0' = rV0,
+    rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
   }
 
   action writerCancelQueued(tid: int): bool = all {
@@ -94,12 +92,10 @@ module global_spinlock_free_base {
     inQueue(queue, tid),
     queue' = removeFromQueue(queue, tid),
     cancelled' = cancelled.union(Set(tid)),
-    owner' = owner, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
-    wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1,
-    seq' = seq, free0' = free0, free1' = free1, leased0' = leased0,
-    leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch,
-    committedOps' = committedOps, rState' = rState, rV0' = rV0, rFree0' = rFree0,
-    rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
+    owner' = owner, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp,
+    wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0, free1' = free1, leased0' = leased0,
+    leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps, rState' = rState,
+    rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
   }
 
   action ownerBeginAcquire: bool = all {
@@ -114,11 +110,10 @@ module global_spinlock_free_base {
     wOp' = "acquire",
     wReq0' = 2,
     wReq1' = 1,
-    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-    mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, leased0' = leased0, leased1' = leased1,
-    liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps,
-    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1,
-    rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
+    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+    leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps,
+    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
+    falseNegativeConserved' = falseNegativeConserved,
   }
 
   action ownerFinishAcquire: bool = all {
@@ -138,9 +133,8 @@ module global_spinlock_free_base {
     wReq1' = 0,
     owner' = (if ((queue.length() > 0)) queue.head() else 0),
     queue' = (if ((queue.length() > 0)) queue.tail() else []),
-    cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
-    free0' = free0, free1' = free1, rState' = rState, rV0' = rV0,
-    rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
+    cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, free0' = free0, free1' = free1,
+    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
     falseNegativeConserved' = falseNegativeConserved,
   }
 
@@ -157,11 +151,10 @@ module global_spinlock_free_base {
     wOp' = "release",
     wReq0' = 2,
     wReq1' = 1,
-    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-    mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, free0' = free0, free1' = free1,
-    liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps,
-    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1,
-    rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
+    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+    free0' = free0, free1' = free1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps,
+    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
+    falseNegativeConserved' = falseNegativeConserved,
   }
 
   action ownerFinishRelease: bool = all {
@@ -181,9 +174,8 @@ module global_spinlock_free_base {
     wReq1' = 0,
     owner' = (if ((queue.length() > 0)) queue.head() else 0),
     queue' = (if ((queue.length() > 0)) queue.tail() else []),
-    cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
-    leased0' = leased0, leased1' = leased1, rState' = rState, rV0' = rV0,
-    rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
+    cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, leased0' = leased0, leased1' = leased1,
+    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
     falseNegativeConserved' = falseNegativeConserved,
   }
 
@@ -194,12 +186,10 @@ module global_spinlock_free_base {
     rFree0' = (if (((seq % 2) == 1)) rFree0 else free0),
     rFree1' = (if (((seq % 2) == 1)) rFree1 else free1),
     rRetries' = (if (((seq % 2) == 1)) (if ((rRetries >= RETRY_CAP)) 0 else (rRetries + 1)) else rRetries),
-    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-    mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp,
-    wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
-    free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles,
-    handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps, tornReadObserved' = tornReadObserved,
-    falseNegativeConserved' = falseNegativeConserved,
+    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+    wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
+    free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch,
+    committedOps' = committedOps, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
   }
 
   action readerFinish: bool = {
@@ -211,12 +201,10 @@ module global_spinlock_free_base {
       rState' = 0,
       rRetries' = (if ((v1 == rV0)) 0 else (if ((rRetries >= RETRY_CAP)) 0 else (rRetries + 1))),
       tornReadObserved' = (if ((v1 == rV0)) (tornReadObserved or ((obs0 != TOTAL0) or (obs1 != TOTAL1))) else tornReadObserved),
-      owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-      mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp,
-      wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
-      free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles,
-      handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps, rV0' = rV0,
-      rFree0' = rFree0, rFree1' = rFree1, falseNegativeConserved' = falseNegativeConserved,
+      owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+      wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
+      free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch,
+      committedOps' = committedOps, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, falseNegativeConserved' = falseNegativeConserved,
     }
   }
 
@@ -265,6 +253,7 @@ module global_spinlock_free_base {
 
 module global_spinlock_free_positive {
   import global_spinlock_free_base.*
+  export global_spinlock_free_base.*
 
   action step = baseStep
 
@@ -301,12 +290,10 @@ module neg1_reader_skips_v1_recheck {
       rState' = 0,
       rRetries' = 0,
       tornReadObserved' = (tornReadObserved or ((obs0 != TOTAL0) or (obs1 != TOTAL1))),
-      owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-      mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp,
-      wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
-      free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles,
-      handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps, rV0' = rV0,
-      rFree0' = rFree0, rFree1' = rFree1, falseNegativeConserved' = falseNegativeConserved,
+      owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+      wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
+      free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch,
+      committedOps' = committedOps, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, falseNegativeConserved' = falseNegativeConserved,
     }
   }
 
@@ -330,11 +317,10 @@ module neg2_writer_forgets_odd_seqlock {
     wOp' = "acquire",
     wReq0' = 2,
     wReq1' = 1,
-    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-    mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, seq' = seq, leased0' = leased0,
-    leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch,
-    committedOps' = committedOps, rState' = rState, rV0' = rV0, rFree0' = rFree0,
-    rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
+    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+    seq' = seq, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch,
+    committedOps' = committedOps, rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries,
+    tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
   }
 
   action step = any {
@@ -361,12 +347,10 @@ module neg3_clh_bypass_mutex {
   action buggyBypassGate: bool = all {
     (owner != 0),
     mutexViolation' = true,
-    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-    fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0,
-    wReq1' = wReq1, seq' = seq, free0' = free0, free1' = free1,
-    leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased,
-    epoch' = epoch, committedOps' = committedOps, rState' = rState, rV0' = rV0,
-    rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
+    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, fifoViolation' = fifoViolation, wPhase' = wPhase,
+    wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0, free1' = free1,
+    leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps,
+    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
     falseNegativeConserved' = falseNegativeConserved,
   }
 
@@ -386,12 +370,10 @@ module neg4_cancel_drops_handoff {
     queue' = removeFromQueue(queue, tid),
     cancelled' = cancelled.union(Set(tid)),
     handoffBroken' = true,
-    owner' = owner, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase,
-    wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, seq' = seq,
-    free0' = free0, free1' = free1, leased0' = leased0, leased1' = leased1,
-    liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps,
-    rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1,
-    rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
+    owner' = owner, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0,
+    wReq1' = wReq1, seq' = seq, free0' = free0, free1' = free1, leased0' = leased0, leased1' = leased1,
+    liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps, rState' = rState, rV0' = rV0,
+    rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
   }
 
   action step = any {
@@ -415,12 +397,10 @@ module neg5_release_without_cas_double_credit {
     seq' = (seq + 2),
     epoch' = (epoch + 1),
     committedOps' = (committedOps + 1),
-    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-    mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp,
-    wReq0' = wReq0, wReq1' = wReq1, leased0' = leased0, leased1' = leased1,
-    liveHandles' = liveHandles, handleReleased' = handleReleased, rState' = rState, rV0' = rV0,
-    rFree0' = rFree0, rFree1' = rFree1, rRetries' = rRetries, tornReadObserved' = tornReadObserved,
-    falseNegativeConserved' = falseNegativeConserved,
+    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+    wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, leased0' = leased0, leased1' = leased1,
+    liveHandles' = liveHandles, handleReleased' = handleReleased, rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1,
+    rRetries' = rRetries, tornReadObserved' = tornReadObserved, falseNegativeConserved' = falseNegativeConserved,
   }
 
   action step = any {
@@ -438,12 +418,10 @@ module neg6_fallback_returns_false_on_retry_exhaust {
     (rRetries >= RETRY_CAP),
     rRetries' = 0,
     falseNegativeConserved' = true,
-    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken,
-    mutexViolation' = mutexViolation, fifoViolation' = fifoViolation, wPhase' = wPhase, wOp' = wOp,
-    wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
-    free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles,
-    handleReleased' = handleReleased, epoch' = epoch, committedOps' = committedOps, rState' = rState,
-    rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, tornReadObserved' = tornReadObserved,
+    owner' = owner, queue' = queue, cancelled' = cancelled, handoffBroken' = handoffBroken, mutexViolation' = mutexViolation, fifoViolation' = fifoViolation,
+    wPhase' = wPhase, wOp' = wOp, wReq0' = wReq0, wReq1' = wReq1, seq' = seq, free0' = free0,
+    free1' = free1, leased0' = leased0, leased1' = leased1, liveHandles' = liveHandles, handleReleased' = handleReleased, epoch' = epoch,
+    committedOps' = committedOps, rState' = rState, rV0' = rV0, rFree0' = rFree0, rFree1' = rFree1, tornReadObserved' = tornReadObserved,
   }
 
   action step = any {

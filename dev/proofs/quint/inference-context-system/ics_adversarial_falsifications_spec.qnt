@@ -52,9 +52,8 @@ module ics_adversarial_falsifications_spec {
     mountedRegions' = (mountedRegions + addN),
     maxObservedRopePos' = (ANCHOR_LEN + REGION_LEN),
     lastRejectedRed' = false,
-    snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology,
-    shardReceived' = shardReceived, reducedOrder' = reducedOrder, coldQuantAdmitted' = coldQuantAdmitted, staleShardAdmitted' = staleShardAdmitted,
-    gdnReorderStrict' = gdnReorderStrict,
+    snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology, shardReceived' = shardReceived, reducedOrder' = reducedOrder,
+    coldQuantAdmitted' = coldQuantAdmitted, staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
   }
 
   action receiveShardTile(sid: int, dig: int, ep: int): bool = all {
@@ -63,9 +62,8 @@ module ics_adversarial_falsifications_spec {
     (ep == snapEpoch),
     shardReceived' = shardReceived.union(Set(sid)),
     lastRejectedRed' = false,
-    snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology,
-    mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos, reducedOrder' = reducedOrder, coldQuantAdmitted' = coldQuantAdmitted,
-    staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
+    snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology, mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos,
+    reducedOrder' = reducedOrder, coldQuantAdmitted' = coldQuantAdmitted, staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
   }
 
   action commitCanonicalReduction: bool = all {
@@ -74,8 +72,8 @@ module ics_adversarial_falsifications_spec {
     shardReceived' = Set(),
     snapEpoch' = (snapEpoch + 1),
     lastRejectedRed' = false,
-    snapDigest' = snapDigest, verifyTrack' = verifyTrack, contextTopology' = contextTopology, mountedRegions' = mountedRegions,
-    maxObservedRopePos' = maxObservedRopePos, coldQuantAdmitted' = coldQuantAdmitted, staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
+    snapDigest' = snapDigest, verifyTrack' = verifyTrack, contextTopology' = contextTopology, mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos, coldQuantAdmitted' = coldQuantAdmitted,
+    staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
   }
 
   action fetchColdSlab(isQuantized: bool, epsMilli: int): bool = {
@@ -84,9 +82,8 @@ module ics_adversarial_falsifications_spec {
       allowed,
       coldQuantAdmitted' = isQuantized,
       lastRejectedRed' = false,
-      snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology,
-      mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos, shardReceived' = shardReceived, reducedOrder' = reducedOrder,
-      staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
+      snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology, mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos,
+      shardReceived' = shardReceived, reducedOrder' = reducedOrder, staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
     }
   }
 
@@ -95,9 +92,8 @@ module ics_adversarial_falsifications_spec {
     verifyTrack' = nextTrack,
     coldQuantAdmitted' = (if ((nextTrack == "strict-zero-ulp")) false else coldQuantAdmitted),
     lastRejectedRed' = false,
-    snapDigest' = snapDigest, snapEpoch' = snapEpoch, contextTopology' = contextTopology, mountedRegions' = mountedRegions,
-    maxObservedRopePos' = maxObservedRopePos, shardReceived' = shardReceived, reducedOrder' = reducedOrder, staleShardAdmitted' = staleShardAdmitted,
-    gdnReorderStrict' = gdnReorderStrict,
+    snapDigest' = snapDigest, snapEpoch' = snapEpoch, contextTopology' = contextTopology, mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos, shardReceived' = shardReceived,
+    reducedOrder' = reducedOrder, staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
   }
 
   action redRejectProbe(kind: str): bool = all {
@@ -108,9 +104,8 @@ module ics_adversarial_falsifications_spec {
     (kind == "stale-shard-epoch")
   },
     lastRejectedRed' = true,
-    snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology,
-    mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos, shardReceived' = shardReceived, reducedOrder' = reducedOrder,
-    coldQuantAdmitted' = coldQuantAdmitted, staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
+    snapDigest' = snapDigest, snapEpoch' = snapEpoch, verifyTrack' = verifyTrack, contextTopology' = contextTopology, mountedRegions' = mountedRegions, maxObservedRopePos' = maxObservedRopePos,
+    shardReceived' = shardReceived, reducedOrder' = reducedOrder, coldQuantAdmitted' = coldQuantAdmitted, staleShardAdmitted' = staleShardAdmitted, gdnReorderStrict' = gdnReorderStrict,
   }
 
   action step = any {

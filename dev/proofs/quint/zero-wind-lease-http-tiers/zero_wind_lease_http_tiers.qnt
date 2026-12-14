@@ -58,11 +58,9 @@ module zero_wind_lease_http_tiers {
     not(ledgerClosed),
     leaseLockOwner' = a,
     actorPhase' = actorPhase.set(a, 1),
-    freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
-    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch,
-    turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth,
-    turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites,
-    rewindViolations' = rewindViolations,
+    freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
+    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth,
+    turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
   action actorCommitAcquire(a: int): bool = {
@@ -76,9 +74,8 @@ module zero_wind_lease_http_tiers {
       actorHeld' = (if (canGrant) actorHeld.set(a, REQ_COST) else actorHeld),
       actorPhase' = (if (canGrant) actorPhase.set(a, 2) else actorPhase.set(a, 0)),
       overdrafts' = (if ((canGrant and ((freeSlots - REQ_COST) < 0))) (overdrafts + 1) else overdrafts),
-      ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, dredEpoch' = dredEpoch,
-      turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth,
-      turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites,
+      ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier,
+      turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites,
       rewindViolations' = rewindViolations,
     }
   }
@@ -86,11 +83,9 @@ module zero_wind_lease_http_tiers {
   action actorBodyRaises(a: int): bool = all {
     (actorPhase.get(a) == 2),
     actorPhase' = actorPhase.set(a, 3),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorHeld' = actorHeld,
-    ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts,
-    dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
-    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes,
-    postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc,
+    doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
+    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
   action actorReleaseLease(a: int): bool = {
@@ -107,9 +102,8 @@ module zero_wind_lease_http_tiers {
     (held == 0),
     not(ledgerClosed)
   }) (leakedOnExc + 1) else leakedOnExc),
-      leaseLockOwner' = leaseLockOwner, ledgerClosed' = ledgerClosed, doubleRelease' = doubleRelease, overdrafts' = overdrafts,
-      dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
-      turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes,
+      leaseLockOwner' = leaseLockOwner, ledgerClosed' = ledgerClosed, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnPhase' = turnPhase,
+      turnTier' = turnTier, turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes,
       postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
     }
   }
@@ -121,9 +115,8 @@ module zero_wind_lease_http_tiers {
     freeSlots' = TOTAL_SLOTS,
     leasedSlots' = 0,
     actorHeld' = ACTORS.mapBy(_ => 0),
-    leaseLockOwner' = leaseLockOwner, actorPhase' = actorPhase, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier,
-    turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount,
+    leaseLockOwner' = leaseLockOwner, actorPhase' = actorPhase, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch,
+    turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount,
     barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
@@ -133,9 +126,8 @@ module zero_wind_lease_http_tiers {
     turnPhase' = turnPhase.set(t, 1),
     turnTier' = turnTier.set(t, tier),
     turnStartEpoch' = turnStartEpoch.set(t, dredEpoch),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-    actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed,
     turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
@@ -145,11 +137,9 @@ module zero_wind_lease_http_tiers {
     ((turnTier.get(t) <= 1) or (turnStartEpoch.get(t) == dredEpoch)),
     turnPhase' = turnPhase.set(t, 2),
     turnBarrierDepth' = turnBarrierDepth.set(t, (turnBarrierDepth.get(t) + 1)),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-    actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
-    turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites,
-    rewindViolations' = rewindViolations,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
+    turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
   action httpFlushSseChunk(t: int): bool = all {
@@ -158,9 +148,8 @@ module zero_wind_lease_http_tiers {
     turnPhase' = turnPhase.set(t, 3),
     turnFlushed' = turnFlushed.set(t, (turnFlushed.get(t) + 4)),
     postDoneWrites' = (if ((turnDoneCount.get(t) > 0)) (postDoneWrites + 1) else postDoneWrites),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-    actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
     turnBarrierDepth' = turnBarrierDepth, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, rewindViolations' = rewindViolations,
   }
 
@@ -169,11 +158,9 @@ module zero_wind_lease_http_tiers {
     (turnBarrierDepth.get(t) > 0),
     turnPhase' = turnPhase.set(t, 1),
     turnBarrierDepth' = turnBarrierDepth.set(t, (turnBarrierDepth.get(t) - 1)),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-    actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
-    turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites,
-    rewindViolations' = rewindViolations,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
+    turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
   action httpAttemptShiftOrRewind(t: int, cutPos: int): bool = {
@@ -183,11 +170,9 @@ module zero_wind_lease_http_tiers {
       ((turnPhase.get(t) >= 1) and (turnPhase.get(t) <= 3)),
       barrierEscapes' = (if ((crossed and false)) (barrierEscapes + 1) else barrierEscapes),
       rewindViolations' = (if ((belowWm and false)) (rewindViolations + 1) else rewindViolations),
-      leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-      actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-      overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier,
-      turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount,
-      postDoneWrites' = postDoneWrites,
+      leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+      leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnPhase' = turnPhase, turnTier' = turnTier,
+      turnStartEpoch' = turnStartEpoch, turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, postDoneWrites' = postDoneWrites,
     }
   }
 
@@ -197,21 +182,17 @@ module zero_wind_lease_http_tiers {
     (turnDoneCount.get(t) == 0),
     turnPhase' = turnPhase.set(t, 4),
     turnDoneCount' = turnDoneCount.set(t, 1),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-    actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
-    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites,
-    rewindViolations' = rewindViolations,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
+    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
   action concurrentDredBump: bool = all {
     (dredEpoch < 4),
     dredEpoch' = (dredEpoch + 1),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-    actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
-    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes,
-    postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, turnPhase' = turnPhase, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
+    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
   action httpAbortStaleDred(t: int): bool = all {
@@ -222,11 +203,9 @@ module zero_wind_lease_http_tiers {
     (turnFlushed.get(t) == 0),
     (turnDoneCount.get(t) == 0),
     turnPhase' = turnPhase.set(t, 5),
-    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase,
-    actorHeld' = actorHeld, ledgerClosed' = ledgerClosed, leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease,
-    overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
-    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes,
-    postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
+    leaseLockOwner' = leaseLockOwner, freeSlots' = freeSlots, leasedSlots' = leasedSlots, actorPhase' = actorPhase, actorHeld' = actorHeld, ledgerClosed' = ledgerClosed,
+    leakedOnExc' = leakedOnExc, doubleRelease' = doubleRelease, overdrafts' = overdrafts, dredEpoch' = dredEpoch, turnTier' = turnTier, turnStartEpoch' = turnStartEpoch,
+    turnBarrierDepth' = turnBarrierDepth, turnFlushed' = turnFlushed, turnDoneCount' = turnDoneCount, barrierEscapes' = barrierEscapes, postDoneWrites' = postDoneWrites, rewindViolations' = rewindViolations,
   }
 
   action step = any {

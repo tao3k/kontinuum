@@ -29,6 +29,10 @@ verify-cbmc *args: (_formal "cbmc" args)
 
 [group('proofs')]
 verify-formal *args: (_formal "all" args)
+    @lp="{{ lean_poo_dir }}"; \
+    if [ -d "$lp/.lake/build/lib/lean" ]; then \
+      just --justfile "{{ justfile() }}" verify-leanpoo-quint; \
+    fi
 
 [group('proofs')]
 verify-quint-spec spec *args:
@@ -99,10 +103,10 @@ verify-shannon-adversarial:
 verify-openapi-contract-gate:
     @python3 "{{ justfile_directory() }}/dev/verify_openapi_contract_gate.py"
 
-# Build Kontinuum's `LeanPoo.Quint` POO single-source-of-truth specs (`-DwarningAsError=true`)
-# and deterministically emit changed `.qnt` files (mtime-preserving, supports `--only <substr>`).
-[group('proofs')]
-emit-leanpoo-quint *args:
+# Compile shared `LeanPoo.Quint` POO base/mixin and `*Spec.lean` modules into incremental `.olean`s
+# (`-DwarningAsError=true`), auto-invalidating whenever upstream `LeanPoo/Quint/*.olean` changes.
+[private]
+_build-leanpoo-quint-oleans:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; \
     lp="{{ lean_poo_dir }}"; \
@@ -110,14 +114,44 @@ emit-leanpoo-quint *args:
       echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing $lp/.lake/build/lib/lean)" >&2; exit 1; \
     fi; \
     olean="$root/.cache/leanpoo-quint-olean"; mkdir -p "$olean/QuintProjection"; \
-    for f in "$root"/dev/proofs/lean/QuintProjection/*Spec.lean; do \
-      m=$(basename "$f" .lean); \
-      out="$olean/QuintProjection/${m}.olean"; \
-      if [ ! -f "$out" ] || [ "$f" -nt "$out" ]; then \
+    upstream=$(find "$lp/.lake/build/lib/lean/LeanPoo" -maxdepth 2 -name '*.olean' -type f 2>/dev/null || true); \
+    needs_rebuild() { \
+      local src="$1" out="$2" u; \
+      [ ! -f "$out" ] && return 0; \
+      [ "$src" -nt "$out" ] && return 0; \
+      for u in $upstream; do [ "$u" -nt "$out" ] && return 0; done; \
+      return 1; \
+    }; \
+    for f in "$root"/dev/proofs/lean/QuintProjection/*Base.lean "$root"/dev/proofs/lean/QuintProjection/*Mixin.lean; do \
+      [ -f "$f" ] || continue; \
+      m=$(basename "$f" .lean); out="$olean/QuintProjection/${m}.olean"; \
+      if needs_rebuild "$f" "$out"; then \
         (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
           lean -R "$root/dev/proofs/lean" -DwarningAsError=true -o "$out" "$f"); \
       fi; \
+      upstream="$upstream $out"; \
     done; \
+    stale=(); \
+    for f in "$root"/dev/proofs/lean/QuintProjection/*Spec.lean; do \
+      [ -f "$f" ] || continue; \
+      m=$(basename "$f" .lean); out="$olean/QuintProjection/${m}.olean"; \
+      if needs_rebuild "$f" "$out"; then stale+=("$f"); fi; \
+    done; \
+    if [ "${#stale[@]}" -gt 0 ]; then \
+      lean_jobs="{{ formal_workers }}"; [ "$lean_jobs" -gt 4 ] && lean_jobs=4; \
+      printf '%s\n' "${stale[@]}" | xargs -P "$lean_jobs" -n 1 bash -c ' \
+        set -euo pipefail; lp="$1"; root="$2"; olean="$3"; f="$4"; \
+        m=$(basename "$f" .lean); out="$olean/QuintProjection/${m}.olean"; \
+        (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+          lean -R "$root/dev/proofs/lean" -DwarningAsError=true -o "$out" "$f")' _ "$lp" "$root" "$olean"; \
+    fi
+
+# Build Kontinuum's `LeanPoo.Quint` POO single-source-of-truth specs (`-DwarningAsError=true`)
+# and deterministically emit changed `.qnt` files (mtime-preserving, supports `--only <substr>`).
+[group('proofs')]
+emit-leanpoo-quint *args: _build-leanpoo-quint-oleans
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; olean="$root/.cache/leanpoo-quint-olean"; \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --emit "$root" {{ args }})
 
@@ -126,22 +160,9 @@ emit-leanpoo-quint *args:
 # verification via `LeanPoo.Quint.Runner` (default `--fast`: native Rust `quint test`
 # + `quint run` + red-team negative mutant refutation with 0 JVM startup).
 [group('proofs')]
-verify-leanpoo-quint *args:
+verify-leanpoo-quint *args: _build-leanpoo-quint-oleans
     @set -euo pipefail; \
-    root="{{ justfile_directory() }}"; \
-    lp="{{ lean_poo_dir }}"; \
-    if [ ! -d "$lp/.lake/build/lib/lean" ]; then \
-      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing $lp/.lake/build/lib/lean)" >&2; exit 1; \
-    fi; \
-    olean="$root/.cache/leanpoo-quint-olean"; mkdir -p "$olean/QuintProjection"; \
-    for f in "$root"/dev/proofs/lean/QuintProjection/*Spec.lean; do \
-      m=$(basename "$f" .lean); \
-      out="$olean/QuintProjection/${m}.olean"; \
-      if [ ! -f "$out" ] || [ "$f" -nt "$out" ]; then \
-        (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
-          lean -R "$root/dev/proofs/lean" -DwarningAsError=true -o "$out" "$f"); \
-      fi; \
-    done; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; olean="$root/.cache/leanpoo-quint-olean"; \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
@@ -153,22 +174,9 @@ verify-leanpoo-quint *args:
 # Bounded Apalache SMT model checking + red-team mutant refutation via
 # `LeanPoo.Quint.Runner`'s host-bounded multi-port server pool and receipt cache.
 [group('proofs')]
-verify-leanpoo-quint-bmc *args:
+verify-leanpoo-quint-bmc *args: _build-leanpoo-quint-oleans
     @set -euo pipefail; \
-    root="{{ justfile_directory() }}"; \
-    lp="{{ lean_poo_dir }}"; \
-    if [ ! -d "$lp/.lake/build/lib/lean" ]; then \
-      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing $lp/.lake/build/lib/lean)" >&2; exit 1; \
-    fi; \
-    olean="$root/.cache/leanpoo-quint-olean"; mkdir -p "$olean/QuintProjection"; \
-    for f in "$root"/dev/proofs/lean/QuintProjection/*Spec.lean; do \
-      m=$(basename "$f" .lean); \
-      out="$olean/QuintProjection/${m}.olean"; \
-      if [ ! -f "$out" ] || [ "$f" -nt "$out" ]; then \
-        (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
-          lean -R "$root/dev/proofs/lean" -DwarningAsError=true -o "$out" "$f"); \
-      fi; \
-    done; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; olean="$root/.cache/leanpoo-quint-olean"; \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \

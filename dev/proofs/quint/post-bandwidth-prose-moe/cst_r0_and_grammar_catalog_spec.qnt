@@ -91,14 +91,12 @@ module cst_r0_and_grammar_catalog_base {
     kvCommittedPos' = (if (rawMarginCertified) kvCommittedPos else (kvCommittedPos + 1)),
     cegarPendingTail' = (if (rawMarginCertified) (cegarPendingTail + 1) else cegarPendingTail),
     logicalTokenPos' = (logicalTokenPos + 1),
-    r1LazySyncPending' = r1LazySyncPending, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps,
-    worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch,
-    compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
-    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest,
-    pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete,
-    formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
-    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
-    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    r1LazySyncPending' = r1LazySyncPending, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch,
+    policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
+    activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
+    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
+    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action redInjectUncontractedR1Force: bool = {
@@ -107,14 +105,12 @@ module cst_r0_and_grammar_catalog_base {
     all {
       r1HardEmitCount' = (if (isContractedSingleton) (r1HardEmitCount + 1) else r1HardEmitCount),
       r1SoftTreeCount' = (if (isContractedSingleton) r1SoftTreeCount else (r1SoftTreeCount + 1)),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-      compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-      r0DirectEmitCount' = r0DirectEmitCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
-      activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage,
-      grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs,
-      grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount,
-      unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+      dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+      r0DirectEmitCount' = r0DirectEmitCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest,
+      turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs,
+      grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount,
+      oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
     }
   }
 
@@ -122,14 +118,12 @@ module cst_r0_and_grammar_catalog_base {
     r1HardEmitCount' = (r1HardEmitCount + 1),
     r1LazySyncPending' = (r1LazySyncPending + 1),
     logicalTokenPos' = (logicalTokenPos + 1),
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
-    dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch,
-    compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
-    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest,
-    pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete,
-    formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
-    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
-    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
+    compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
+    activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
+    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
+    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action blueEmitR0CleanCone: bool = all {
@@ -137,14 +131,12 @@ module cst_r0_and_grammar_catalog_base {
     r0DirectEmitCount' = (r0DirectEmitCount + 1),
     r1LazySyncPending' = (r1LazySyncPending + 2),
     logicalTokenPos' = (logicalTokenPos + 2),
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
-    dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch,
-    compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
-    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest,
-    pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete,
-    formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
-    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
-    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
+    compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
+    activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
+    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
+    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action redInjectDirtyConeAndFlushRace: bool = {
@@ -158,14 +150,11 @@ module cst_r0_and_grammar_catalog_base {
       kvCommittedPos' = (if (flushCegarNow) (kvCommittedPos + cegarPendingTail) else (if (flushR1Now) (kvCommittedPos + r1LazySyncPending) else kvCommittedPos)),
       cegarPendingTail' = (if (flushCegarNow) 0 else cegarPendingTail),
       r1LazySyncPending' = (if (flushR1Now) 0 else r1LazySyncPending),
-      logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, compiledWorldEpoch' = compiledWorldEpoch,
-      policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount,
-      r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount,
-      flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
-      activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
-      lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
-      grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
-      midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+      logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch,
+      compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount,
+      flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete,
+      formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
+      grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
     }
   }
 
@@ -175,28 +164,23 @@ module cst_r0_and_grammar_catalog_base {
     compiledPolicyEpoch' = policyEpoch,
     compiledGrammarDigest' = activeCatalogDigest,
     specComplete' = true,
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-    r0ConeDeps' = r0ConeDeps, worldEpoch' = worldEpoch, policyEpoch' = policyEpoch, r0DirectEmitCount' = r0DirectEmitCount,
-    r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount,
-    flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
-    activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
-    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
-    grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
-    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0ConeDeps' = r0ConeDeps, worldEpoch' = worldEpoch,
+    policyEpoch' = policyEpoch, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount,
+    flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete,
+    formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
+    grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action blueDrainCegarTail: bool = all {
     (cegarPendingTail > 0),
     kvCommittedPos' = (kvCommittedPos + cegarPendingTail),
     cegarPendingTail' = 0,
-    r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
-    dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch,
-    compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount,
-    r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
-    activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage,
-    grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs,
-    grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount,
-    unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
+    compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount,
+    r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest,
+    turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs,
+    grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount,
+    oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action blueDrainR1LazySync: bool = all {
@@ -205,14 +189,12 @@ module cst_r0_and_grammar_catalog_base {
     kvCommittedPos' = (kvCommittedPos + r1LazySyncPending),
     cegarPendingTail' = 0,
     r1LazySyncPending' = 0,
-    logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps,
-    worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch,
-    compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
-    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest,
-    pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete,
-    formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
-    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
-    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch,
+    policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
+    activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
+    grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
+    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action redInjectGrammarCompileDos(candStates: int, candMs: int): bool = {
@@ -221,14 +203,12 @@ module cst_r0_and_grammar_catalog_base {
       lastPublishedLrStates' = (if (withinBudget) candStates else lastPublishedLrStates),
       lastPublishedCompileMs' = (if (withinBudget) candMs else lastPublishedCompileMs),
       grammarCompileRejectedCount' = (if (withinBudget) grammarCompileRejectedCount else (grammarCompileRejectedCount + 1)),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-      compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount,
-      uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest,
-      turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount,
-      grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
-      bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+      dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
+      activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount,
+      grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
+      midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
     }
   }
 
@@ -238,14 +218,12 @@ module cst_r0_and_grammar_catalog_base {
     all {
       formatSeenCount' = 1,
       grammarSynthCompletedCount' = (if (allowSynth) (grammarSynthCompletedCount + 1) else grammarSynthCompletedCount),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-      compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount,
-      uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest,
-      turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, lastPublishedLrStates' = lastPublishedLrStates,
-      lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount,
-      unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+      dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
+      activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, lastPublishedLrStates' = lastPublishedLrStates,
+      lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount,
+      oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
     }
   }
 
@@ -260,12 +238,10 @@ module cst_r0_and_grammar_catalog_base {
       grammarSpecComplete' = (if (triggerSynth) false else grammarSpecComplete),
       lastPublishedLrStates' = (if (triggerSynth) 512 else lastPublishedLrStates),
       lastPublishedCompileMs' = (if (triggerSynth) 12 else lastPublishedCompileMs),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-      compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount,
-      uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
-      grammarCompileRejectedCount' = grammarCompileRejectedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+      dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
+      pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, grammarCompileRejectedCount' = grammarCompileRejectedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
       bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
     }
   }
@@ -277,14 +253,11 @@ module cst_r0_and_grammar_catalog_base {
       activeGrammarStage' = (if (canPromoteHard) "hard" else "soft"),
       r1HardPromotionsCount' = (if (canPromoteHard) (r1HardPromotionsCount + 1) else r1HardPromotionsCount),
       r1SoftTreeCount' = (if (canPromoteHard) r1SoftTreeCount else (r1SoftTreeCount + 1)),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-      specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-      compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount,
-      flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
-      formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
-      grammarSynthCompletedCount' = grammarSynthCompletedCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount,
-      oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+      dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+      r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest,
+      pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount,
+      grammarSynthCompletedCount' = grammarSynthCompletedCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
     }
   }
 
@@ -295,28 +268,22 @@ module cst_r0_and_grammar_catalog_base {
       r1SoftTreeCount' = (if (allowR1HardEmit) r1SoftTreeCount else (r1SoftTreeCount + 1)),
       r1LazySyncPending' = (if (allowR1HardEmit) (r1LazySyncPending + 1) else r1LazySyncPending),
       logicalTokenPos' = (if (allowR1HardEmit) (logicalTokenPos + 1) else logicalTokenPos),
-      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
-      dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch,
-      compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, staleR0EmitCount' = staleR0EmitCount,
-      uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest,
-      turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount,
-      lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount,
-      r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount,
-      oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+      kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
+      compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount, staleR0EmitCount' = staleR0EmitCount,
+      uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage,
+      grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount,
+      r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
     }
   }
 
   action redInjectMidTurnGrammarHotReload: bool = all {
     activeCatalogDigest' = (activeCatalogDigest + 1),
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-    specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-    compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount,
-    uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
-    activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
-    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
-    grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
-    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+    dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
+    pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
+    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
+    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action blueStartNewTurnPinningActiveGrammar: bool = all {
@@ -324,14 +291,12 @@ module cst_r0_and_grammar_catalog_base {
     (r1LazySyncPending == 0),
     pinnedTurnGrammarDigest' = activeCatalogDigest,
     turnActive' = true,
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-    specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-    compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount,
-    uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, activeGrammarStage' = activeGrammarStage,
-    grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs,
-    grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount,
-    unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+    dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
+    activeCatalogDigest' = activeCatalogDigest, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates, lastPublishedCompileMs' = lastPublishedCompileMs,
+    grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount,
+    oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action baseStep = any {
@@ -393,6 +358,7 @@ module cst_r0_and_grammar_catalog_base {
 
 module cst_r0_and_grammar_catalog_spec {
   import cst_r0_and_grammar_catalog_base.*
+  export cst_r0_and_grammar_catalog_base.*
 
   action step = baseStep
 
@@ -495,15 +461,12 @@ module neg1_unverified_hard_promote {
   action buggyPromoteUnverifiedHard: bool = all {
     not(grammarSpecComplete),
     activeGrammarStage' = "hard",
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-    specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-    compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount,
-    uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest,
-    turnActive' = turnActive, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
-    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
-    grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
-    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+    dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
+    activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
+    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
+    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action step = any {
@@ -517,15 +480,12 @@ module neg2_over_budget_grammar_publish {
 
   action buggyPublishDosGrammar: bool = all {
     lastPublishedLrStates' = (MAX_LR_STATES + 1024),
-    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos,
-    specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch,
-    compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
-    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount,
-    uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest,
-    turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount,
-    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
-    grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
-    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, cegarPendingTail' = cegarPendingTail, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps,
+    dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest,
+    r0DirectEmitCount' = r0DirectEmitCount, r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount,
+    activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount,
+    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
+    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action step = any {
@@ -540,15 +500,12 @@ module neg3_drop_cegar_drain_conservation {
   action blueDrainCegarTail__mut: bool = all {
     (cegarPendingTail > 0),
     cegarPendingTail' = 0,
-    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete,
-    r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps, worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch,
-    policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount,
-    r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount,
-    flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest, pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive,
-    activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
-    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount,
-    grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount, bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount,
-    midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
+    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, specComplete' = specComplete, r0ConeDeps' = r0ConeDeps, dirtyDeps' = dirtyDeps,
+    worldEpoch' = worldEpoch, compiledWorldEpoch' = compiledWorldEpoch, policyEpoch' = policyEpoch, compiledPolicyEpoch' = compiledPolicyEpoch, compiledGrammarDigest' = compiledGrammarDigest, r0DirectEmitCount' = r0DirectEmitCount,
+    r1HardEmitCount' = r1HardEmitCount, r1SoftTreeCount' = r1SoftTreeCount, staleR0EmitCount' = staleR0EmitCount, uncontractedR1ForcedCount' = uncontractedR1ForcedCount, flushOrderViolationCount' = flushOrderViolationCount, activeCatalogDigest' = activeCatalogDigest,
+    pinnedTurnGrammarDigest' = pinnedTurnGrammarDigest, turnActive' = turnActive, activeGrammarStage' = activeGrammarStage, grammarSpecComplete' = grammarSpecComplete, formatSeenCount' = formatSeenCount, lastPublishedLrStates' = lastPublishedLrStates,
+    lastPublishedCompileMs' = lastPublishedCompileMs, grammarCompileRejectedCount' = grammarCompileRejectedCount, grammarSynthCompletedCount' = grammarSynthCompletedCount, r1HardPromotionsCount' = r1HardPromotionsCount, grammarCompileOverBudgetPublishedCount' = grammarCompileOverBudgetPublishedCount, unverifiedR1HardPromoCount' = unverifiedR1HardPromoCount,
+    bpeMismatchR1HardCount' = bpeMismatchR1HardCount, oneShotGrammarSynthWasteCount' = oneShotGrammarSynthWasteCount, midTurnGrammarSkewCount' = midTurnGrammarSkewCount,
   }
 
   action step = any {

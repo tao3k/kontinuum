@@ -70,9 +70,8 @@ module asp_marlin_turn_overlay_base {
       r1SoftTreeCount' = (r1SoftTreeCount + 1),
       r1LazySyncPending' = (if (sixGuardsOk) (r1LazySyncPending + 2) else r1LazySyncPending),
       logicalTokenPos' = (if (sixGuardsOk) (logicalTokenPos + 2) else logicalTokenPos),
-      kvCommittedPos' = kvCommittedPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, aspGen' = aspGen, sealedKnowledgeTime' = sealedKnowledgeTime,
-      from0Ulp' = from0Ulp, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount,
-      lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
+      kvCommittedPos' = kvCommittedPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, aspGen' = aspGen, sealedKnowledgeTime' = sealedKnowledgeTime, from0Ulp' = from0Ulp, staleAspBypassCount' = staleAspBypassCount,
+      hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
     }
   }
 
@@ -81,9 +80,8 @@ module asp_marlin_turn_overlay_base {
     sealedKnowledgeTime' = latestKnowledgeTime,
     taintClean' = true,
     from0Ulp' = true,
-    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-    r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, curAspGen' = curAspGen, latestKnowledgeTime' = latestKnowledgeTime,
-    aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount,
+    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    curAspGen' = curAspGen, latestKnowledgeTime' = latestKnowledgeTime, aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount,
     lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
@@ -92,9 +90,8 @@ module asp_marlin_turn_overlay_base {
     r0DirectEmitCount' = (r0DirectEmitCount + 1),
     r1LazySyncPending' = (r1LazySyncPending + 2),
     logicalTokenPos' = (logicalTokenPos + 2),
-    kvCommittedPos' = kvCommittedPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen,
-    curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean,
-    from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount,
+    kvCommittedPos' = kvCommittedPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime,
+    latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount,
     fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
@@ -104,9 +101,8 @@ module asp_marlin_turn_overlay_base {
     all {
       lastCpuParseUs' = cachedCpuUs,
       lastGpuWaveUs' = safeGpuUs,
-      kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-      r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen,
-      sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
+      kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+      aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
       aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount,
     }
   }
@@ -115,9 +111,8 @@ module asp_marlin_turn_overlay_base {
     (r1LazySyncPending > 0),
     kvCommittedPos' = (kvCommittedPos + r1LazySyncPending),
     r1LazySyncPending' = 0,
-    logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
-    aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime,
-    taintClean' = taintClean, from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount,
+    logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen,
+    sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount,
     hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
@@ -153,6 +148,7 @@ module asp_marlin_turn_overlay_base {
 
 module asp_marlin_turn_overlay_spec {
   import asp_marlin_turn_overlay_base.*
+  export asp_marlin_turn_overlay_base.*
 
   action step = baseStep
 
@@ -196,11 +192,9 @@ module neg1_stale_asp_bypass {
   action buggyStaleAspR0Emit: bool = all {
     not(r0AllSixGuardsClean),
     staleAspBypassCount' = (staleAspBypassCount + 1),
-    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-    r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen,
-    sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
-    aspSymbolSeedCount' = aspSymbolSeedCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs,
-    lastGpuWaveUs' = lastGpuWaveUs,
+    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
+    aspSymbolSeedCount' = aspSymbolSeedCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
   action step = any {
@@ -215,9 +209,8 @@ module neg2_hot_path_ipc_leak {
   action buggySyncAspIpc: bool = all {
     hotPathIpcCount' = (hotPathIpcCount + 1),
     lastCpuParseUs' = (MAX_CACHED_LR_STEP_US + 100),
-    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean,
-    r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen,
-    sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
+    kvCommittedPos' = kvCommittedPos, r1LazySyncPending' = r1LazySyncPending, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount,
+    aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp,
     aspSymbolSeedCount' = aspSymbolSeedCount, staleAspBypassCount' = staleAspBypassCount, fullVocabScanCount' = fullVocabScanCount, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
@@ -233,11 +226,9 @@ module neg3_drop_r1_lazy_sync_conservation {
   action blueDrainR1LazySync__mut: bool = all {
     (r1LazySyncPending > 0),
     r1LazySyncPending' = 0,
-    kvCommittedPos' = kvCommittedPos, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount,
-    r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen, curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime,
-    latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount,
-    staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs,
-    lastGpuWaveUs' = lastGpuWaveUs,
+    kvCommittedPos' = kvCommittedPos, logicalTokenPos' = logicalTokenPos, r0AllFiveGuardsClean' = r0AllFiveGuardsClean, r0DirectEmitCount' = r0DirectEmitCount, r1SoftTreeCount' = r1SoftTreeCount, aspGen' = aspGen,
+    curAspGen' = curAspGen, sealedKnowledgeTime' = sealedKnowledgeTime, latestKnowledgeTime' = latestKnowledgeTime, taintClean' = taintClean, from0Ulp' = from0Ulp, aspSymbolSeedCount' = aspSymbolSeedCount,
+    staleAspBypassCount' = staleAspBypassCount, hotPathIpcCount' = hotPathIpcCount, fullVocabScanCount' = fullVocabScanCount, lastCpuParseUs' = lastCpuParseUs, lastGpuWaveUs' = lastGpuWaveUs,
   }
 
   action step = any {

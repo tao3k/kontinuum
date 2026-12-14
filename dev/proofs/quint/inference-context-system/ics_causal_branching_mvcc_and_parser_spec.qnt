@@ -64,9 +64,8 @@ module ics_causal_branching_mvcc_base {
     val ok = routingDropAllowed(track, droppedMass, qUlpFloor)
     all {
       lastRoutedSharePct' = (if ((ok and (track == "star_causal_routed_top_m"))) routedSharePct(zRel, zBg, topM) else (if (ok) flatSharePct(zRel, zBg, nBg) else lastRoutedSharePct)),
-      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-      agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
-      registeredPlugins' = registeredPlugins, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
+      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+      retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
       staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
     },
   }
@@ -78,9 +77,8 @@ module ics_causal_branching_mvcc_base {
     all {
       c4Ranks' = (if (admissible) c4Ranks.put(child, childRank) else c4Ranks),
       c4Edges' = (if (admissible) c4Edges.union(Set((parent, child))) else c4Edges),
-      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
-      retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct,
-      danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount,
+      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
+      registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount,
       lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
     },
   }
@@ -96,18 +94,16 @@ module ics_causal_branching_mvcc_base {
       agentSnapshots' = agentSnapshots.put(agent, prev.put(atom, newVer)),
       retiredSlabs' = retiredSlabs.put(slabId, currentEpoch),
       currentEpoch' = nextEp,
-      minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, activeReaderEpochs' = activeReaderEpochs,
-      reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount,
-      dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount,
+      minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, activeReaderEpochs' = activeReaderEpochs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins,
+      lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount,
       bpeSeamViolationCount' = bpeSeamViolationCount,
     },
   }
 
   action actAdvanceReaderEpochs: bool = all {
     activeReaderEpochs' = Set(currentEpoch),
-    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-    agentSnapshots' = agentSnapshots, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins,
-    lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
+    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, retiredSlabs' = retiredSlabs,
+    reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
     staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
   }
 
@@ -118,9 +114,8 @@ module ics_causal_branching_mvcc_base {
     val safe = qsbrSafeToReclaim(retireEp, activeReaderEpochs)
     all {
       reclaimedSlabs' = (if (safe) reclaimedSlabs.union(Set(slabId)) else reclaimedSlabs),
-      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-      agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, registeredPlugins' = registeredPlugins,
-      lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
+      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+      retiredSlabs' = retiredSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
       staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
     },
   }
@@ -129,9 +124,8 @@ module ics_causal_branching_mvcc_base {
     val valid = ((contiguous and (spanSum == totalLen)) and seamMergeFree)
     all {
       registeredPlugins' = (if (valid) registeredPlugins.union(Set(pluginId)) else registeredPlugins),
-      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-      agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
-      lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
+      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+      retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount,
       staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
     }
   }
@@ -144,18 +138,16 @@ module ics_causal_branching_mvcc_base {
     all {
       minValidEpoch' = (if (isRetract) currentEpoch else minValidEpoch),
       c4Edges' = (if (((not(isRetract) and acyclic) and fresh)) c4Edges.union(Set((src, dst))) else c4Edges),
-      currentEpoch' = currentEpoch, c4Ranks' = c4Ranks, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
-      retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct,
-      danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount,
+      currentEpoch' = currentEpoch, c4Ranks' = c4Ranks, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
+      registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount,
       lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
     },
   }
 
   action actBuggyStrictDrop: bool = all {
     dilutedStrictDropCount' = (dilutedStrictDropCount + 1),
-    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-    agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
-    registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, cycleViolationCount' = cycleViolationCount,
+    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+    retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, cycleViolationCount' = cycleViolationCount,
     staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
   }
 
@@ -164,9 +156,8 @@ module ics_causal_branching_mvcc_base {
     dst.in(c4Ranks.keys()),
     c4Edges' = c4Edges.union(Set((src, dst))),
     cycleViolationCount' = (cycleViolationCount + 1),
-    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, agentSnapshots' = agentSnapshots,
-    activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins,
-    lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, staleAscentAdmitCount' = staleAscentAdmitCount,
+    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs,
+    reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount, staleAscentAdmitCount' = staleAscentAdmitCount,
     lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
   }
 
@@ -176,34 +167,30 @@ module ics_causal_branching_mvcc_base {
     all {
       reclaimedSlabs' = (if (unsafe) reclaimedSlabs.union(Set(slabId)) else reclaimedSlabs),
       danglingReadCount' = (if (unsafe) (danglingReadCount + 1) else danglingReadCount),
-      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-      agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, registeredPlugins' = registeredPlugins,
-      lastRoutedSharePct' = lastRoutedSharePct, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount,
+      currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+      retiredSlabs' = retiredSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, dilutedStrictDropCount' = dilutedStrictDropCount, cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount,
       lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
     },
   }
 
   action actBuggyLossyParser: bool = all {
     lossyParserAdmitCount' = (lossyParserAdmitCount + 1),
-    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-    agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
-    registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount,
+    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+    retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount,
     cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
   }
 
   action actBuggyStaleAscent: bool = all {
     staleAscentAdmitCount' = (staleAscentAdmitCount + 1),
-    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-    agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
-    registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount,
+    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+    retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount,
     cycleViolationCount' = cycleViolationCount, lossyParserAdmitCount' = lossyParserAdmitCount, bpeSeamViolationCount' = bpeSeamViolationCount,
   }
 
   action actBuggyBpeSeamMerge: bool = all {
     bpeSeamViolationCount' = (bpeSeamViolationCount + 1),
-    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges,
-    agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs, retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs,
-    registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount,
+    currentEpoch' = currentEpoch, minValidEpoch' = minValidEpoch, c4Ranks' = c4Ranks, c4Edges' = c4Edges, agentSnapshots' = agentSnapshots, activeReaderEpochs' = activeReaderEpochs,
+    retiredSlabs' = retiredSlabs, reclaimedSlabs' = reclaimedSlabs, registeredPlugins' = registeredPlugins, lastRoutedSharePct' = lastRoutedSharePct, danglingReadCount' = danglingReadCount, dilutedStrictDropCount' = dilutedStrictDropCount,
     cycleViolationCount' = cycleViolationCount, staleAscentAdmitCount' = staleAscentAdmitCount, lossyParserAdmitCount' = lossyParserAdmitCount,
   }
 
@@ -257,6 +244,7 @@ module ics_causal_branching_mvcc_base {
 
 module ics_causal_branching_mvcc_and_parser_spec {
   import ics_causal_branching_mvcc_base.*
+  export ics_causal_branching_mvcc_base.*
 
   action step = baseStep
 

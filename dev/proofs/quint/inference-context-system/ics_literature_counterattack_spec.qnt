@@ -58,8 +58,7 @@ module ics_literature_counterattack_spec {
     kontActiveCxlNodes' = KONT_ACTIVE_CAP,
     lit2EvictorAmnesiaEvents' = (lit2EvictorAmnesiaEvents + 1),
     lit4FlatCxlScanNodes' = nStoredFacts,
-    nStoredFacts' = nStoredFacts, kontReorderHitPct' = kontReorderHitPct, lit1CompressorCollisions' = lit1CompressorCollisions, lit3ModelSaturationOrGhost' = lit3ModelSaturationOrGhost,
-    lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
+    nStoredFacts' = nStoredFacts, kontReorderHitPct' = kontReorderHitPct, lit1CompressorCollisions' = lit1CompressorCollisions, lit3ModelSaturationOrGhost' = lit3ModelSaturationOrGhost, lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
   }
 
   action actAscentRetractSupersededFact: bool = all {
@@ -70,8 +69,7 @@ module ics_literature_counterattack_spec {
     kontActiveCxlNodes' = (if ((nStoredFacts <= KONT_ACTIVE_CAP)) nStoredFacts else KONT_ACTIVE_CAP),
     lit3ModelSaturationOrGhost' = (lit3ModelSaturationOrGhost + 1),
     lit4FlatCxlScanNodes' = nStoredFacts,
-    nStoredFacts' = nStoredFacts, kontReorderHitPct' = kontReorderHitPct, lit1CompressorCollisions' = lit1CompressorCollisions, lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents,
-    lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
+    nStoredFacts' = nStoredFacts, kontReorderHitPct' = kontReorderHitPct, lit1CompressorCollisions' = lit1CompressorCollisions, lit2EvictorAmnesiaEvents' = lit2EvictorAmnesiaEvents, lit4FlatReorderHitPct' = lit4FlatReorderHitPct,
   }
 
   action actReorderOrthogonalDocuments: bool = all {

@@ -68,9 +68,8 @@ module ics_structural_kv_pyramidal_base {
     logicalContextToks' = newLen,
     coldPackPages' = (coldPackPages + 1024),
     lastRejectedRed' = false,
-    activeAnchorHash' = activeAnchorHash, hotPages' = hotPages, warmPages' = warmPages, regionTier' = regionTier,
-    regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos,
-    verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks, lastHitMode' = lastHitMode,
+    activeAnchorHash' = activeAnchorHash, hotPages' = hotPages, warmPages' = warmPages, regionTier' = regionTier, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal,
+    regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks, lastHitMode' = lastHitMode,
     agentLeakCount' = agentLeakCount,
   }
 
@@ -87,9 +86,8 @@ module ics_structural_kv_pyramidal_base {
     structuralHitToks' = (structuralHitToks + tokGain),
     lastHitMode' = "orthogonal-delta-rope",
     lastRejectedRed' = false,
-    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, coldPackPages' = coldPackPages,
-    regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, verifyTrack' = verifyTrack,
-    prefixHitToks' = prefixHitToks, agentLeakCount' = agentLeakCount,
+    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, coldPackPages' = coldPackPages, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal,
+    regionOrigPos' = regionOrigPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks, agentLeakCount' = agentLeakCount,
   }
 
   action hitOptInCausalSplice(rid: int, newPos: int, tokGain: int, klMilli: int): bool = all {
@@ -106,9 +104,8 @@ module ics_structural_kv_pyramidal_base {
     structuralHitToks' = (structuralHitToks + tokGain),
     lastHitMode' = "opt-in-causal-splice",
     lastRejectedRed' = false,
-    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, coldPackPages' = coldPackPages,
-    regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, verifyTrack' = verifyTrack,
-    prefixHitToks' = prefixHitToks, agentLeakCount' = agentLeakCount,
+    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, coldPackPages' = coldPackPages, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal,
+    regionOrigPos' = regionOrigPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks, agentLeakCount' = agentLeakCount,
   }
 
   action hitCausalDiffSplice(preservedToks: int): bool = all {
@@ -116,9 +113,8 @@ module ics_structural_kv_pyramidal_base {
     structuralHitToks' = (structuralHitToks + preservedToks),
     lastHitMode' = "causal-diff-splice",
     lastRejectedRed' = false,
-    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages,
-    coldPackPages' = coldPackPages, regionTier' = regionTier, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal,
-    regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks,
+    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages, coldPackPages' = coldPackPages, regionTier' = regionTier,
+    regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks,
     agentLeakCount' = agentLeakCount,
   }
 
@@ -133,9 +129,8 @@ module ics_structural_kv_pyramidal_base {
       hotPages' = (hotPages + deltaHot),
       coldPackPages' = (if (((nextTier == "tier3") and (curTier != "tier3"))) (coldPackPages + 16) else coldPackPages),
       lastRejectedRed' = false,
-      activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, regionAnchor' = regionAnchor,
-      regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack,
-      prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks, lastHitMode' = lastHitMode, agentLeakCount' = agentLeakCount,
+      activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos,
+      regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks, lastHitMode' = lastHitMode, agentLeakCount' = agentLeakCount,
     },
   }
 
@@ -143,9 +138,8 @@ module ics_structural_kv_pyramidal_base {
     ((nextTrack == "strict-zero-ulp") or (nextTrack == "measure-conserving-splice")),
     verifyTrack' = nextTrack,
     lastRejectedRed' = false,
-    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages,
-    coldPackPages' = coldPackPages, regionTier' = regionTier, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal,
-    regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks,
+    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages, coldPackPages' = coldPackPages, regionTier' = regionTier,
+    regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks,
     lastHitMode' = lastHitMode, agentLeakCount' = agentLeakCount,
   }
 
@@ -155,9 +149,8 @@ module ics_structural_kv_pyramidal_base {
     val badStrict = ((verifyTrack == "strict-zero-ulp") and not(regionOrthogonal.get(rid)))
     all {
       lastRejectedRed' = (if ((badAnchor or badStrict)) true else lastRejectedRed),
-      activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages,
-      coldPackPages' = coldPackPages, regionTier' = regionTier, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal,
-      regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks,
+      activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages, coldPackPages' = coldPackPages, regionTier' = regionTier,
+      regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks,
       structuralHitToks' = structuralHitToks, lastHitMode' = lastHitMode, agentLeakCount' = agentLeakCount,
     },
   }
@@ -211,6 +204,7 @@ module ics_structural_kv_pyramidal_base {
 
 module ics_structural_kv_hit_and_pyramidal_residency {
   import ics_structural_kv_pyramidal_base.*
+  export ics_structural_kv_pyramidal_base.*
 
   action step = baseStep
 
@@ -287,9 +281,8 @@ module neg1_naive_flat_tier1_overflow {
 
   action buggyNaiveFlatMount: bool = all {
     hotPages' = (MAX_HOT_PAGES + 256),
-    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, coldPackPages' = coldPackPages,
-    regionTier' = regionTier, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos,
-    regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks,
+    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, warmPages' = warmPages, coldPackPages' = coldPackPages, regionTier' = regionTier, regionAnchor' = regionAnchor,
+    regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks, structuralHitToks' = structuralHitToks,
     lastHitMode' = lastHitMode, lastRejectedRed' = lastRejectedRed, agentLeakCount' = agentLeakCount,
   }
 
@@ -304,9 +297,8 @@ module neg2_agent_boundary_leak {
 
   action buggyAgentInternalLeak: bool = all {
     agentLeakCount' = (agentLeakCount + 1),
-    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages,
-    coldPackPages' = coldPackPages, regionTier' = regionTier, regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal,
-    regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks,
+    activeAnchorHash' = activeAnchorHash, logicalContextToks' = logicalContextToks, hotPages' = hotPages, warmPages' = warmPages, coldPackPages' = coldPackPages, regionTier' = regionTier,
+    regionAnchor' = regionAnchor, regionOrthogonal' = regionOrthogonal, regionOrigPos' = regionOrigPos, regionLogicalPos' = regionLogicalPos, verifyTrack' = verifyTrack, prefixHitToks' = prefixHitToks,
     structuralHitToks' = structuralHitToks, lastHitMode' = lastHitMode, lastRejectedRed' = lastRejectedRed,
   }
 
