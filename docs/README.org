@@ -89,7 +89,7 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
   - [[file:00-09-rfcs/01.03-kernel-and-neuro-symbolic-moat-roadmap.org][01.03 RFC-0003: Kernel & Neuro-Symbolic Moat Roadmap]]
   - [[file:00-09-rfcs/01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04 RFC-0004: Beyond-Transformer Inference Engine Axioms & Epistemic MVCC]]
   - [[file:00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05 RFC-0005: Four-Dimensional MIMO Megakernel, Quotient Rate-Distortion & Ordered-Spine E-Graph Axioms]]
-  - [[file:00-09-rfcs/01.06-inference-context-system-algebra-and-structural-kv-hits.org][01.06 RFC-0006: Inference Context System (ICS): C4 Algebraic Context, Multi-Million-Token Pyramidal Residency & Non-Prefix Structural KV Hits]]
+  - [[file:00-09-rfcs/01.06-inference-context-system-algebra-and-structural-kv-hits.org][01.06 RFC-0006: Inference Context System (ICS): Scale-Free OrgContext × ISO GQL × ASCENT Residency & Non-Prefix Structural KV Hits]]
 
 ** 00.00.50 Settled Subsystem Specifications Plane (40-49)
 :PROPERTIES:
