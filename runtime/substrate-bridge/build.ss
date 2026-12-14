@@ -8,10 +8,10 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("blind-gpu-device-adapter"
+      '("host-os-probe"
+        "blind-gpu-device-adapter"
         "dispatch-residency-governor"
         "execution-residency-platforms"
-        "host-os-probe"
         "hybrid-compute-offload-router"
         "interface"
         "memory-floor-governor"

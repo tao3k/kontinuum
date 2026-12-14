@@ -13,7 +13,7 @@
 ;;; wrappers affected by Audit F7* (`superwave-unify.ss:71`, `vpt-megawave.ss:66`,
 ;;; `tiered-pyramid-ring.ss:64`).
 
-(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe tpr-cap-mask czw-cap-mask e2e-cap-mask)
+(import (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability tpr-cap-mask czw-cap-mask e2e-cap-mask)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
                  +microkernel-os-page-bytes-16k+
                  +microkernel-default-cbf-floor-mb+

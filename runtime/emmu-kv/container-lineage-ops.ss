@@ -11,7 +11,7 @@
 ;;; `subf32vector-move!`) and Tier-1 `HostOsTelemetryCap.`/`HostProcessCap.`
 ;;; with ZERO C FFI and ZERO legacy wrappers.
 
-(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe czw-cap-mask e2e-cap-mask tpr-cap-mask erw-cap-mask)
+(import (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability czw-cap-mask e2e-cap-mask tpr-cap-mask erw-cap-mask)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector

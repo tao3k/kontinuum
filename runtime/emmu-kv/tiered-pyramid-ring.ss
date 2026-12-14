@@ -16,7 +16,7 @@
 ;;;     Online GPU ExFold + Serpentine SLC, and Open `N`-Bank (`N in [2..4]`) Ring.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine

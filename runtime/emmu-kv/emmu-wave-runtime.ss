@@ -15,7 +15,7 @@
 (import
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels

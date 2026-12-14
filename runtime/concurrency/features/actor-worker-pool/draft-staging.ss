@@ -13,7 +13,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-silicon-lane-qos))
 
 (export +actor-pool-performance-lane+

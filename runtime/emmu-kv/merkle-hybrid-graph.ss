@@ -11,7 +11,7 @@
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0]).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator)
 

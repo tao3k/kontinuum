@@ -24,9 +24,9 @@
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-apply-tdp-qos-self!)
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/concurrency/ws-steal-pool)
 
 (export +dynamic-slab-vhist-cap+

@@ -10,14 +10,14 @@
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 
 (import
- :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+ :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler 
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 
 (export emmu-int8-i8mm-kv-2d-plan

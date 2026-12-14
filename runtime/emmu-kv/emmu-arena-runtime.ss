@@ -11,7 +11,7 @@
 ;;; queries (`runtime/inference-engine/bpe-tokenizer`) into `runtime/emmu-kv/`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
         :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab

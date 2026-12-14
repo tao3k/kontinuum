@@ -15,7 +15,7 @@
 ;;;   - `REQ-IDWR-68`: 16 KiB OS page-aligned `.kbp` 5D bit-plane zero-recompute upgrade
 ;;;   - `ADR-0120..0123`: 7 pairwise-disjoint SRFI-226 algebraic effects + 4 pressure effects
 
-(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe tpr-cap-mask)
+(import (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability tpr-cap-mask)
         (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-u32-low)
         (only-in :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront

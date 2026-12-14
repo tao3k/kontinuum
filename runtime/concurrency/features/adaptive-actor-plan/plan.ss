@@ -11,7 +11,7 @@
 ;;; ZERO hardcoded actor counts.
 
 (import (only-in :clan/poo/object .def .@)
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/telemetry/objects
         "./types.ss")
 

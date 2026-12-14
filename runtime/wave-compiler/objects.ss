@@ -5,7 +5,7 @@
 ;;; Published Core POO Scope Object for independent `Runtime.wave-compiler` DI Module (`ADR-0097`).
 
 (import (only-in :clan/poo/object .o)
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge)
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability)
 
 (export WaveCompilerExports.)
 

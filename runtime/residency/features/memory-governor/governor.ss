@@ -16,7 +16,7 @@
         (only-in :clan/poo/object .call .@ .has? object?)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
         :tao3k/kontinuum/runtime/residency/active-dram-fabric

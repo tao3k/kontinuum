@@ -17,7 +17,7 @@
 (import :clan/poo/object
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         "objects.ss"
         :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         "adaptive-circuit-breaker.ss")

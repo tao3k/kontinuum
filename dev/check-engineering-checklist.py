@@ -340,6 +340,10 @@ def main() -> int:
     raw_thread_prio_outside_port = []
     non_runtime_imports_substrate_bridge = []
     raw_hardcoded_os_prefix_path_outside_port = []
+    non_substrate_imports_host_os_probe = []
+    non_substrate_imports_substrate_isa_bridge = []
+    rx_sub_host_os_probe_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/host-os-probe\b")
+    rx_sub_isa_bridge_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge\b")
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -566,6 +570,11 @@ def main() -> int:
                     if p not in allowed_vm_intrinsic_files:
                         if rx_raw_vm_intrinsic.search(code):
                             raw_vm_intrinsic_outside_port.append((p, idx))
+                    if not p.startswith("runtime/substrate-bridge/"):
+                        if rx_sub_host_os_probe_imp.search(code):
+                            non_substrate_imports_host_os_probe.append((p, idx))
+                        if rx_sub_isa_bridge_imp.search(code):
+                            non_substrate_imports_substrate_isa_bridge.append((p, idx))
                     if rx_obsolete_sidecar.search(raw):
                         obsolete_sidecar_refs.append((p, idx))
                     if "with-catch" in code:
@@ -912,6 +921,8 @@ def main() -> int:
         f"RAW_THREAD_PRIORITY_OUTSIDE_PORT={len(raw_thread_prio_outside_port)} "
         f"NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE={len(non_runtime_imports_substrate_bridge)} "
         f"RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT={len(raw_hardcoded_os_prefix_path_outside_port)} "
+        f"NON_SUBSTRATE_IMPORTS_HOST_OS_PROBE={len(non_substrate_imports_host_os_probe)} "
+        f"NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE={len(non_substrate_imports_substrate_isa_bridge)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1158,6 +1169,14 @@ def main() -> int:
     if raw_hardcoded_os_prefix_path_outside_port:
         hard_failures.append(
             f"RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT={raw_hardcoded_os_prefix_path_outside_port[:10]}"
+        )
+    if non_substrate_imports_host_os_probe:
+        hard_failures.append(
+            f"NON_SUBSTRATE_IMPORTS_HOST_OS_PROBE={non_substrate_imports_host_os_probe[:10]}"
+        )
+    if non_substrate_imports_substrate_isa_bridge:
+        hard_failures.append(
+            f"NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE={non_substrate_imports_substrate_isa_bridge[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

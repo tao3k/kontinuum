@@ -37,10 +37,15 @@
         "host-device-port-capability.ss"
         "host-console-port-capability.ss"
         "host-http-port-capability.ss"
-        "host-crypto-ensemble-port-capability.ss")
+        "host-crypto-ensemble-port-capability.ss"
+        "substrate-residency-port-capability.ss"
+        "substrate-platform-port-capability.ss"
+        "host-os-probe-port-capability.ss"
+        "substrate-isa-caps-port-capability.ss")
 
 (export
   +physical-world-slice-names+
+  +total-hermetic-world-slice-names+
   HermeticWorldContract
   HermeticWorldCap.
   make-hermetic-world
@@ -48,7 +53,15 @@
   with-hermetic-world
   hermetic-world-audit-active-slices
   hermetic-world-all-slices-hermetic?
-  hermetic-world-snapshot)
+  hermetic-world-snapshot
+  TotalHermeticWorldContract
+  TotalHermeticWorldCap.
+  make-total-hermetic-world
+  total-hermetic-world?
+  with-total-hermetic-world
+  total-hermetic-world-audit-active-slices
+  total-hermetic-world-all-25-slices-hermetic?
+  total-hermetic-world-snapshot)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -237,3 +250,115 @@
         (cons 'stdout-text       (hermetic-host-console-stdout-text ((.@ world console))))
         (cons 'stderr-text       (hermetic-host-console-stderr-text ((.@ world console))))
         (cons 'active-slices     (hermetic-world-audit-active-slices))))
+
+;;; =========================================================================
+;;; Unified 25-Slice Total Hermetic World (15 Physical + 8 Substrate Control
+;;; + 2 Substrate Host-Probe & ISA Capability Slices)
+;;; =========================================================================
+
+(def +total-hermetic-world-slice-names+
+  (append +physical-world-slice-names+
+          +substrate-port-slice-names+
+          '(substrate.host-os-probe-port
+            substrate.isa-caps-port)))
+
+(define-type TotalHermeticWorldContract
+  (.mix (Record physical-world:  [ProcedureType]
+                substrate-ports: [ProcedureType]
+                host-os-probe:   [ProcedureType]
+                isa-caps:        [ProcedureType])
+        CapabilitySliceContract))
+
+(.def (TotalHermeticWorldCap. self [CapabilitySliceBase.])
+  feature-name: 'total-hermetic-world-capability
+  slice-name:   'world.total-hermetic
+  .contract:    TotalHermeticWorldContract)
+
+(def (make-total-hermetic-world
+       (id : :symbol := 'total-hermetic-world)
+       physical-world:  (%phys #f)
+       substrate-ports: (%sub  #f)
+       host-os-probe:   (%prb  #f)
+       isa-caps:        (%isa  #f)
+       start-clock-s:   (start-s   : :flonum  := 1000.0)
+       env-entries:     (env-alist : :list    := '())
+       vfs-entries:     (vfs-alist : :list    := '())
+       stdin-lines:     (stdin-ls  : :list    := '())
+       pid:             (vpid      : :fixnum  := 4242)
+       cwd:             (vcwd      : :string  := "/hermetic")
+       argv:            (vargv     : :list    := '("kontinuum-hermetic"))
+       os-kind:         (vos-kind  : :symbol  := 'portable)
+       cpus:            (vcpus     : :fixnum  := 8)
+       total-mb:        (vtot-mb   : :fixnum  := 32768)
+       avail-mb:        (vavail-mb : :fixnum  := 16384)
+       entropy-seed:    (vseed     : :integer := #x517cc1b727220a95)
+       isa-mask:        (visa-mask : :fixnum  := #xFFFFFFFF))
+  (let ((w-phys (or %phys (make-hermetic-world
+                            'hermetic-world
+                            start-clock-s: start-s
+                            env-entries:   env-alist
+                            vfs-entries:   vfs-alist
+                            stdin-lines:   stdin-ls
+                            pid:           vpid
+                            cwd:           vcwd
+                            argv:          vargv
+                            os-kind:       vos-kind
+                            cpus:          vcpus
+                            total-mb:      vtot-mb
+                            avail-mb:      vavail-mb
+                            entropy-seed:  vseed)))
+        (w-sub  (or %sub (make-hermetic-substrate-ports id: 'hermetic-substrate-ports)))
+        (w-prb  (or %prb (make-hermetic-host-os-probe-port
+                           'hermetic-host-os-probe-port
+                           os-kind:  vos-kind
+                           cpus:     vcpus
+                           total-mb: vtot-mb
+                           avail-mb: vavail-mb)))
+        (w-isa  (or %isa (make-hermetic-substrate-isa-caps-port
+                           'hermetic-substrate-isa-caps-port
+                           isa-mask:     visa-mask
+                           pool-threads: vcpus))))
+    (.mix (.o provider-id:     id
+              registered?:     #t
+              physical-world:  (lambda () w-phys)
+              substrate-ports: (lambda () w-sub)
+              host-os-probe:   (lambda () w-prb)
+              isa-caps:        (lambda () w-isa))
+          TotalHermeticWorldCap.)))
+
+(def (total-hermetic-world? x) => :boolean
+  (capability-slice-instance? x TotalHermeticWorldCap.))
+
+;; Atomically binds ALL 25 orthogonal slices (15 physical + 8 substrate-control
+;; + 2 substrate host-probe/ISA) with exact LIFO `dynamic-wind` unwind.
+(def (with-total-hermetic-world tw thunk)
+  (unless (total-hermetic-world? tw)
+    (error "with-total-hermetic-world: expected TotalHermeticWorldCap." tw))
+  (with-hermetic-world ((.@ tw physical-world))
+    (lambda ()
+      (with-hermetic-substrate-ports ((.@ tw substrate-ports))
+        (lambda ()
+          (with-host-os-probe-port-capability ((.@ tw host-os-probe))
+            (lambda ()
+              (with-substrate-isa-caps-port-capability ((.@ tw isa-caps))
+                thunk))))))))
+
+(def (total-hermetic-world-audit-active-slices) => :list
+  (map (lambda (s) (cons s (%slice-provider-id s)))
+       +total-hermetic-world-slice-names+))
+
+(def (total-hermetic-world-all-25-slices-hermetic? tw) => :boolean
+  (and (total-hermetic-world? tw)
+       (hermetic-world-all-slices-hermetic? ((.@ tw physical-world)))
+       (substrate-ports-all-hermetic?)
+       (eq? (active-capability-slice 'substrate.host-os-probe-port) ((.@ tw host-os-probe)))
+       (eq? (active-capability-slice 'substrate.isa-caps-port)      ((.@ tw isa-caps)))))
+
+(def (total-hermetic-world-snapshot tw) => :list
+  (list (cons 'world-id          (.@ tw provider-id))
+        (cons 'all-25-hermetic?  (total-hermetic-world-all-25-slices-hermetic? tw))
+        (cons 'slice-count       (length +total-hermetic-world-slice-names+))
+        (cons 'physical-snapshot (hermetic-world-snapshot ((.@ tw physical-world))))
+        (cons 'host-ram-mb       (host-hw-ram-mb))
+        (cons 'isa-pool-threads  (substrate-caps-pool-threads (active-substrate-caps)))
+        (cons 'active-slices     (total-hermetic-world-audit-active-slices))))

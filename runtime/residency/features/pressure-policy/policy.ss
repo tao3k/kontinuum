@@ -23,7 +23,7 @@
                  host-hw-ram-mb
                  host-hw-available-ram-bytes
                  host-hw-vm-pressure-level)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-process-rss-bytes)
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         "./types.ss"

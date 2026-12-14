@@ -26,7 +26,7 @@
 
 (import
  :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels 
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 
 (export +i8mm-mode-f32-exact+

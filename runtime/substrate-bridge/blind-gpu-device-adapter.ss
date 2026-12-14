@@ -20,7 +20,12 @@
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  make-blind-gpu-device-capability
                  active-blind-gpu-device-capability
-                 register-blind-gpu-device-capability!))
+                 register-blind-gpu-device-capability!)
+        ;; Lazily dock native host-os-probe onto Tier-1 `HostOsProbePortCap.`
+        ;; (zero OS forks at module load; overridden hermetically by
+        ;; `with-host-os-probe-port-capability` / `with-total-hermetic-world`).
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+                 dock-native-host-os-probe-port-capability!))
 
 (export NativeBlindGpuDeviceCap.
         dock-native-blind-gpu-device-capability!)
@@ -47,6 +52,7 @@
 (def (dock-native-blind-gpu-device-capability! (force? : :boolean := #f)) => :void
   (when (or force? (not (active-blind-gpu-device-capability)))
     (register-blind-gpu-device-capability! NativeBlindGpuDeviceCap.))
+  (dock-native-host-os-probe-port-capability! force?)
   (void))
 
 ;; Auto-dock once at substrate-edge module load so direct runtime callers work

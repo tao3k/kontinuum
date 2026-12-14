@@ -154,11 +154,29 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../dev/proofs/lean/TotalSubstrateBoundaryDecouplingSafety.lean][TotalSubstrateBoundaryDecouplingSafety.lean]]
    and
    [[file:../../dev/proofs/quint/total_substrate_boundary_decoupling_negative_mutants.qnt][total_substrate_boundary_decoupling_negative_mutants.qnt]]).
-   Two additional permanent mechanical gates bring the total zero-escape
-   closure to 34 gates: =NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE=0= (prohibiting
-   direct =runtime/substrate-bridge/*= imports across all 7 non-runtime planes)
-   and =RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT=0= (confining all POSIX tool
+   Two additional permanent mechanical gates enforce non-runtime substrate
+   isolation: =NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE=0= (prohibiting direct
+   =runtime/substrate-bridge/*= imports across all 7 non-runtime planes) and
+   =RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT=0= (confining all POSIX tool
    search prefixes strictly inside =HostProcessCap.=).
+   Inside =runtime/=, physical OS telemetry probing and ISA capability sensing
+   are likewise decoupled onto two orthogonal Tier-1 POO CLOS-MOP ports:
+   =substrate.host-os-probe-port= (=HostOsProbePortCap.= in
+   [[file:../../std/contracts/host-os-probe-port-capability.ss][std/contracts/host-os-probe-port-capability.ss]])
+   and =substrate.isa-caps-port= (=SubstrateIsaCapsPortCap.= in
+   [[file:../../std/contracts/substrate-isa-caps-port-capability.ss][std/contracts/substrate-isa-caps-port-capability.ss]]).
+   All 25 orthogonal slices (15 physical host/device + 8 substrate-control +
+   2 host-probe/ISA) compose atomically under =TotalHermeticWorldCap.=
+   (=with-total-hermetic-world= in
+   [[file:../../std/contracts/hermetic-world-capability.ss][std/contracts/hermetic-world-capability.ss]]),
+   proven in
+   [[file:../../dev/proofs/lean/TotalRuntimeHostProbeAndIsaDecouplingSafety.lean][TotalRuntimeHostProbeAndIsaDecouplingSafety.lean]],
+   [[file:../../dev/proofs/quint/total_runtime_host_probe_and_isa_decoupling_negative_mutants.qnt][total_runtime_host_probe_and_isa_decoupling_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-runtime-host-probe-and-isa-decoupling.sysml][total-runtime-host-probe-and-isa-decoupling.sysml]].
+   Two permanent mechanical gates bring the total zero-escape closure to 36
+   gates: =NON_SUBSTRATE_IMPORTS_HOST_OS_PROBE=0= and
+   =NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE=0=.
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
    completely excised with zero gradual retirement shims.
 
