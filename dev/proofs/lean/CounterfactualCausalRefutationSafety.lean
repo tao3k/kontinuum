@@ -14,6 +14,9 @@
   - Zero Wasted Build/Neural Cycles on Statically Refuted Proposals
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace CounterfactualCausalRefutationSafety
 
 /-- Theorem 1 (Universal No-Go: Correlated Self-Critique Impossibility):
@@ -226,5 +229,12 @@ theorem blueteam_witness_verified_clause_zero_censorship
       cases hTargetValid
     exact beq_false_of_ne hNe
   · simp [hAdmit, hCleanBefore]
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.counterfactualCausalRefutationEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense",
+                   LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress"]
+  proves:         [blueteam_refutation_strict_lyapunov_descent, blueteam_finite_convergence_bound, blueteam_unsat_core_monotone_zero_repeat_amnesia, blueteam_counterfactual_dominates_trial_and_error, blueteam_gated_admit_blocks_all_refuted_and_known_bad, blueteam_witness_verified_clause_zero_censorship]
 
 end CounterfactualCausalRefutationSafety

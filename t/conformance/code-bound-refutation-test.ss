@@ -7,7 +7,7 @@
 ;;;
 ;;; Direct `gxtest` bridge linking Kontinuum's real `t/` test suite with the
 ;;; six Quint/LeanPoo code-bound empirical refutation subsystems declared in
-;;; `t/conformance/refutation-suite.tsv` and `dev/proofs/lean/CodeBoundEmpiricalProtocols.lean`.
+;;; `t/conformance/refutation-suite.json` and `dev/proofs/lean/CodeBoundEmpiricalProtocols.lean`.
 ;;;
 ;;; Guards every concrete production defect caught during Red Phase live
 ;;; differential conformance:

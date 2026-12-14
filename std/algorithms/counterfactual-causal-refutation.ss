@@ -142,15 +142,15 @@
          (aslab (make-cccr-audit-cell-slab 1))
          (avec  (cccr-audit-cell-slab-vec aslab))
          (abase (cccr-audit-cell-slot-base (cccr-audit-cell-slab-pad aslab) 0))
-         (hbuf  (##still-copy (make-u8vector 24 0))))
+         (hbuf  (##still-copy (make-u8vector 24 0)))
+         (rus   (if (fx> refute-us 0) refute-us +CCCR-DEFAULT-REFUTE-US+))
+         (bus   (if (fx>= build-us rus) build-us (fxmax rus +CCCR-DEFAULT-BUILD-US+))))
     (make-cccr-store
       cap words fvec cvec wslab kslab aslab avec abase
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-completion-fifo-gate 'cccr-write-gate)
-      hbuf
-      (if (fx> refute-us 0) refute-us +CCCR-DEFAULT-REFUTE-US+)
-      (if (fx>= build-us refute-us) build-us +CCCR-DEFAULT-BUILD-US+))))
+      hbuf rus bus)))
 
 (def (cccr-epoch (st : cccr-store)) => :fixnum
   (cccr-audit-cell-epoch-ref (cccr-store-audit-vec st) (cccr-store-audit-base st)))
@@ -203,15 +203,14 @@
   ((_ seq-expr body-expr)
    (let ((seq seq-expr))
      (let lp ((spins 0))
-       (let ((v1 (atomic-fxbox-ref seq)))
+       (let ((v1 (atomic-fxbox-ref seq (memory-order acquire))))
          (if (fx= (fxand v1 1) 1)
-           (if (fx>= spins +CCCR-SEQLOCK-MAX-SPIN+)
-             body-expr
-             (begin
-               (when (fx= (fxand spins 63) 63) (host-thread-yield!))
-               (lp (fx+ spins 1))))
-           (let ((val body-expr)
-                 (v2  (atomic-fxbox-ref seq)))
+           (begin
+             (when (fx= (fxand spins 63) 63) (host-thread-yield!))
+             (lp (if (fx>= spins +CCCR-SEQLOCK-MAX-SPIN+) 0 (fx+ spins 1))))
+           (let* ((val body-expr)
+                  (_f  (atomic-fence (memory-order acquire)))
+                  (v2  (atomic-fxbox-ref seq (memory-order acquire))))
              (if (fx= v1 v2) val (lp (fx+ spins 1))))))))))
 
 (def (cccr-forbidden-fast? (st : cccr-store) (motif-id : :fixnum)) => :boolean
@@ -269,15 +268,16 @@
         (with-completion-fifo-gate (cccr-store-mu st)
           (let ((already? (%cccr-bit-get cvec motif-id)))
             (unless already?
-              (let ((v0 (atomic-fxbox-ref seq)))
-                (atomic-fxbox-set! seq (fx+ v0 1))
+              (let ((v0 (atomic-fxbox-ref seq (memory-order relaxed))))
+                (atomic-fxbox-set! seq (fx+ v0 1) (memory-order release))
+                (atomic-fence (memory-order release))
                 (%cccr-bit-set! cvec motif-id)
                 (let ((td (cccr-audit-cell-total-doomed-ref avec ab))
                       (rd (cccr-audit-cell-remaining-doomed-ref avec ab)))
                   (cccr-audit-cell-total-doomed-set! avec ab (fx+ td 1))
                   (unless (%cccr-bit-get fvec motif-id)
                     (cccr-audit-cell-remaining-doomed-set! avec ab (fx+ rd 1))))
-                (atomic-fxbox-set! seq (fx+ v0 2))))
+                (atomic-fxbox-set! seq (fx+ v0 2) (memory-order release))))
             (not already?)))))))
 
 ;; Internal writer helper: monotonically insert `motif-id` into `forbidden-words`
@@ -295,8 +295,9 @@
          (wmask (fxand witness-digest +CCCR-DIGEST-MASK+))
          (cmask (fxand cone-mask #xFFFFFFFF))
          (chash (%cccr-clause-mix-locked st motif-id cmask wmask))
-         (v0    (atomic-fxbox-ref seq)))
-    (atomic-fxbox-set! seq (fx+ v0 1))
+         (v0    (atomic-fxbox-ref seq (memory-order relaxed))))
+    (atomic-fxbox-set! seq (fx+ v0 1) (memory-order release))
+    (atomic-fence (memory-order release))
     (%cccr-bit-set! fvec motif-id)
     (##s64vector-set! wslab motif-id wmask)
     (##u32vector-set! kslab motif-id cmask)
@@ -318,7 +319,7 @@
                      (cccr-store-build-us st))))
     (cccr-audit-cell-epoch-set!
       avec ab (fxand (fx+ (cccr-audit-cell-epoch-ref avec ab) 1) +CCCR-EPOCH-MASK+))
-    (atomic-fxbox-set! seq (fx+ v0 2))))
+    (atomic-fxbox-set! seq (fx+ v0 2) (memory-order release))))
 
 ;; Zero-alloc (`0.00 B/op`, `dGC=0`) Counterfactual Causal-Graph Refutation Gate.
 ;; Enforces REQ-CCCR-1..4:
@@ -493,21 +494,17 @@
 ;; ============================================================================
 
 (def (cccr-safe? (st : cccr-store)) => :boolean
-  (let* ((avec  (cccr-store-audit-vec st))
-         (ab    (cccr-store-audit-base st))
-         (seq   (cccr-seqlock-version st))
-         (frej  (cccr-audit-cell-false-rejections-ref avec ab))
-         (wbld  (cccr-audit-cell-wasted-builds-ref avec ab))
-         (rem   (cccr-audit-cell-remaining-doomed-ref avec ab))
-         (tot   (cccr-audit-cell-total-doomed-ref avec ab))
-         (rus   (cccr-audit-cell-total-refute-us-ref avec ab))
-         (aus   (cccr-audit-cell-avoided-build-us-ref avec ab)))
-    (and (fx= (fxand seq 1) 0)
-         (fx= frej 0)
-         (fx= wbld 0)
-         (fx>= rem 0)
-         (fx<= rem tot)
-         (fx<= rus aus))))
+  (let ((avec (cccr-store-audit-vec st))
+        (ab   (cccr-store-audit-base st)))
+    (%seqlock-read
+      (cccr-store-seqlock st)
+      (let ((frej (cccr-audit-cell-false-rejections-ref avec ab))
+            (wbld (cccr-audit-cell-wasted-builds-ref avec ab))
+            (rem  (cccr-audit-cell-remaining-doomed-ref avec ab))
+            (tot  (cccr-audit-cell-total-doomed-ref avec ab))
+            (rus  (cccr-audit-cell-total-refute-us-ref avec ab))
+            (aus  (cccr-audit-cell-avoided-build-us-ref avec ab)))
+        (and (fx= frej 0) (fx= wbld 0) (fx>= rem 0) (fx<= rem tot) (fx<= rus aus))))))
 
 (def (cccr-telemetry (st : cccr-store)) => :list
   (let ((avec (cccr-store-audit-vec st))

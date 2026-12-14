@@ -63,9 +63,10 @@
 (def +edc-key-mask+ #x00FFFFFFFFFFFFFF) ;; 56-bit unboxed fixnum
 (def +edc-cone-mask-all+ #x000FFFFFFFFFFFFF) ;; 52-bit causal cone mask
 
+(def +EDC-MAX-CAPACITY+ (##fxarithmetic-shift-left 1 50))
 (def (%next-pow2 (n : :fixnum)) => :fixnum
-  (let lp ((p 16 :- :fixnum))
-    (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
+  (when (fx> n +EDC-MAX-CAPACITY+) (error "epistemic-decision-collapse capacity exceeds fixnum limit" n))
+  (let lp ((p 16 :- :fixnum)) (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
 
 (def (%prob->bp (p : :flonum)) => :fixnum
   (let ((scaled (##flonum->fixnum (flround (fl* p 10000.0)))))
@@ -274,27 +275,30 @@
                        (pbp  (u64vector-ref slab (fx+ wbase +EDC-OFF-PROB-BP+)))
                        (ns   (u64vector-ref slab (fx+ wbase +EDC-OFF-NAMESPACE+)))
                        (frev (u64vector-ref slab (fx+ wbase +EDC-OFF-REV-EPOCH+)))
+                       (_f   (atomic-fence (memory-order acquire)))
                        (s2   (atomic-fxbox-ref seq-box (memory-order acquire))))
                    (cond
                      ((not (fx= s1 s2)) (lp (fx+ probe 1)))
                      ((fx= k 0) -1)
                      ((fx= k key)
-                      (cond
-                        ((or (not (fx= pol cur-pol))
-                             (not (fx= pol (atomic-fxbox-ref pol-box (memory-order acquire)))))
-                         (if winner-mode? +EDC-FAST-POLICY-STALE+ -1))
-                        ((and (fx> ns 0)
-                              (or (not (fx= frev cur-frev))
-                                  (not (fx= frev (atomic-fxbox-ref frev-box (memory-order acquire))))))
-                         (if winner-mode? +EDC-FAST-FOREIGN-REVOKED+ -1))
-                        ((or (and (fx>= req-cone-mask 0) (not (fx= cone req-cone-mask)))
-                             (not (fx= (fxand cone dirty) 0))
-                             (not (fx= (fxand cone (atomic-fxbox-ref dir-box (memory-order acquire))) 0))
-                             (and (not (fx= cone 0)) (not (fx= wep cur-wep))
-                                  (not (%cone-bits-fresh? slab bit-base cone wep))))
-                         (if winner-mode? +EDC-FAST-CONE-DIRTY+ -1))
-                        ((fx< pbp min-bp) (if winner-mode? +EDC-FAST-BELOW-CONF+ -1))
-                        (else (if winner-mode? (fxand win #x3FFFFFFF) idx))))
+                      (let ((cur-wep2 (atomic-fxbox-ref wep-box (memory-order acquire))))
+                        (cond
+                          ((or (not (fx= pol cur-pol))
+                               (not (fx= pol (atomic-fxbox-ref pol-box (memory-order acquire)))))
+                           (if winner-mode? +EDC-FAST-POLICY-STALE+ -1))
+                          ((and (fx> ns 0)
+                                (or (not (fx= frev cur-frev))
+                                    (not (fx= frev (atomic-fxbox-ref frev-box (memory-order acquire))))))
+                           (if winner-mode? +EDC-FAST-FOREIGN-REVOKED+ -1))
+                          ((or (and (fx>= req-cone-mask 0) (not (fx= cone req-cone-mask)))
+                               (not (fx= (fxand cone dirty) 0))
+                               (not (fx= (fxand cone (atomic-fxbox-ref dir-box (memory-order acquire))) 0))
+                               (and (not (fx= cone 0))
+                                    (or (not (fx= wep cur-wep)) (not (fx= wep cur-wep2)))
+                                    (not (%cone-bits-fresh? slab bit-base cone wep))))
+                           (if winner-mode? +EDC-FAST-CONE-DIRTY+ -1))
+                          ((fx< pbp min-bp) (if winner-mode? +EDC-FAST-BELOW-CONF+ -1))
+                          (else (if winner-mode? (fxand win #x3FFFFFFF) idx)))))
                      (else (lp (fx+ probe 1))))))))))))))
 
 (def (epistemic-decision-collapse-probe-slot-fast! (dc : epistemic-decision-collapse)
@@ -490,7 +494,7 @@
              (frev     (if (fx> ns 0) (if (fixnum? foreign-rev-epoch-opt) foreign-rev-epoch-opt cur-frev) 0))
              (thr-bp   (if (flonum? seal-threshold-opt) (%prob->bp seal-threshold-opt)
                          (epistemic-decision-collapse-seal-threshold-bp dc))))
-        (if (or contaminated? (fx<= key 0) (not (fx= eval-world-epoch cur-wep))
+        (if (or contaminated? (fx<= key 0) (fx< winner 0) (not (fx= eval-world-epoch cur-wep))
                 (not (fx= eval-policy-epoch cur-pol))
                 (and (fx> ns 0) (not (fx= frev cur-frev)))
                 (not (fx= (fxand cone dirty) 0))

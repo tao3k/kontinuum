@@ -1,0 +1,269 @@
+{
+  "schema": "lean-poo.refutation-suite.v1",
+  "targets": [
+    {
+      "name": "turn-quiescent-config-governor",
+      "spec": "dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt",
+      "main": "turn_quiescent_config_shadow_evolution_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "std/algorithms/turn-quiescent-config-governor.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/turn-quiescent-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "pinnedWaves' = pinnedWaves + 1",
+        "mutant": "pinnedWaves' = pinnedWaves + 2"
+      }
+    },
+    {
+      "name": "banked-gdn-pool-and-safe-quotient",
+      "spec": "dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt",
+      "main": "banked_gdn_pool_and_safe_quotient_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "runtime/decode/banked-gdn-pool.ss",
+        "runtime/decode/canonical-quotient-verifier.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/banked-gdn-quotient-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "allocCount' = (if (isHit) allocCount else (allocCount + 1)),",
+        "mutant": "allocCount' = (if (isHit) allocCount else (allocCount + 2)),"
+      }
+    },
+    {
+      "name": "emmu-kv-branch-steal-table",
+      "spec": "dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt",
+      "main": "emmu_kv_branch_steal_table_lifecycle_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/emmu-kv/branch-steal-table.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/branch-steal-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "localQsbrPins' = localQsbrPins + 1,",
+        "mutant": "localQsbrPins' = localQsbrPins + 2,"
+      }
+    },
+    {
+      "name": "emmu-kv-tier-dram-bank",
+      "spec": "dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt",
+      "main": "emmu_kv_tier_dram_bank_offload_restore_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "runtime/emmu-kv/tier-dram-bank.ss",
+        "std/lease/emmu-slab-arena.ss",
+        "std/lease/emmu-slab-storage.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/tier-dram-bank-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "liveBlocks' = liveBlocks + 1,",
+        "mutant": "liveBlocks' = liveBlocks + 2,"
+      }
+    },
+    {
+      "name": "emmu-kv-tier-disk-store",
+      "spec": "dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt",
+      "main": "emmu_kv_tier_disk_store_persistence_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/emmu-kv/tier-disk-store.ss",
+        "std/lease/emmu-slab-arena.ss",
+        "std/lease/emmu-slab-storage.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/tier-disk-store-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "usedBytes' = usedAfterEvict + ENTRY_BYTES,",
+        "mutant": "usedBytes' = usedAfterEvict + ENTRY_BYTES + 1,"
+      }
+    },
+    {
+      "name": "emmu-kv-fabric-session",
+      "spec": "dev/proofs/quint/emmu_kv_fabric_session_spec.qnt",
+      "main": "emmu_kv_fabric_session_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "std/lease/profile-bundle.ss",
+        "runtime/emmu-kv/still-arena-ops.ss",
+        "runtime/emmu-kv/container-lineage-ops.ss",
+        "runtime/emmu-kv/spec-memo-index.ss",
+        "runtime/emmu-kv/epoch-continuation-ring.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/fabric-session-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "ringEpoch' = if (doDestroy or ringClosed) ringEpoch else ringEpoch + 1,",
+        "mutant": "ringEpoch' = if (doDestroy or ringClosed) ringEpoch else ringEpoch + 2,"
+      }
+    },
+    {
+      "name": "actor-data-plane-lifecycle",
+      "spec": "dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt",
+      "main": "actor_data_plane_lifecycle_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "runtime/emmu-kv/features/pd-slab-stage/stage.ss",
+        "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/actor-data-plane-lifecycle-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "stLiveCounter' = stLiveCounter + 1,",
+        "mutant": "stLiveCounter' = stLiveCounter + 2,"
+      }
+    },
+    {
+      "name": "cluster-router-epp-lifecycle",
+      "spec": "dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt",
+      "main": "cluster_router_epp_sync_lifecycle_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "server/idwr-mesh/cluster-router-epp-state.ss",
+        "server/idwr-mesh/cluster-router-epp-scoring.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/cluster-router-epp-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "atomicRequests' = atomicRequests + 1,",
+        "mutant": "atomicRequests' = atomicRequests + 2,"
+      }
+    },
+    {
+      "name": "byzantine-epistemic-mesh",
+      "spec": "dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt",
+      "main": "byzantine_proof_carrying_epistemic_mesh_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "std/algorithms/byzantine-epistemic-mesh.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/byzantine-epistemic-mesh-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "val clampedVerifyUs = if (verifyBurstUs <= MAX_VERIFY_BUDGET_US) verifyBurstUs else MAX_VERIFY_BUDGET_US",
+        "mutant": "val clampedVerifyUs = if (verifyBurstUs <= MAX_VERIFY_BUDGET_US) verifyBurstUs else MAX_VERIFY_BUDGET_US + 1"
+      }
+    },
+    {
+      "name": "lockfree-topic-and-affinity-directory",
+      "spec": "dev/proofs/quint/lockfree_engine_index_and_topic_directory_spec.qnt",
+      "main": "lockfree_engine_index_and_topic_directory_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/concurrency/topic-directory.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/topic-directory-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "affPubVer' = if (delayMirror) affPubVer else (if (nextVer > affPubVer) nextVer else affPubVer),",
+        "mutant": "affPubVer' = if (delayMirror) affPubVer else (if (nextVer > affPubVer) nextVer + 1 else affPubVer),"
+      }
+    },
+    {
+      "name": "cluster-traffic-governance-sync",
+      "spec": "dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt",
+      "main": "cluster_traffic_governance_sync_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "server/idwr-mesh/cluster-traffic-governance-state.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/cluster-traffic-governance-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "inflight' = inflight + 1,",
+        "mutant": "inflight' = inflight + 2,"
+      }
+    },
+    {
+      "name": "epistemic-decision-collapse",
+      "spec": "dev/proofs/quint/epistemic_decision_collapse_spec.qnt",
+      "main": "epistemic_decision_collapse_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "std/algorithms/epistemic-decision-collapse.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/epistemic-decision-collapse-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "l0Hits' = if (hit) l0Hits + 1 else l0Hits,",
+        "mutant": "l0Hits' = if (hit) l0Hits + 2 else l0Hits,"
+      }
+    },
+    {
+      "name": "cartridge-revocation-coherency",
+      "spec": "dev/proofs/quint/cartridge_revocation_coherency_spec.qnt",
+      "main": "cartridge_revocation_coherency_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "std/algorithms/proof-carrying-skill-cartridge.ss",
+        "std/algorithms/epistemic-decision-collapse.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/cartridge-revocation-coherency-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "val nextRev = trueForeignRevEpoch + 1",
+        "mutant": "val nextRev = trueForeignRevEpoch + 2"
+      }
+    },
+    {
+      "name": "counterfactual-causal-refutation",
+      "spec": "dev/proofs/quint/counterfactual_causal_refutation_spec.qnt",
+      "main": "counterfactual_causal_refutation_spec",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "std/algorithms/counterfactual-causal-refutation.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/counterfactual-causal-refutation-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "preExecRefutations' = if (not(alreadyForbidden) and isDoomed) preExecRefutations + 1 else preExecRefutations,",
+        "mutant": "preExecRefutations' = if (not(alreadyForbidden) and isDoomed) preExecRefutations + 2 else preExecRefutations,"
+      }
+    }
+  ]
+}

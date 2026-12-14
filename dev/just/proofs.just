@@ -95,7 +95,7 @@ verify-conformance *args:
     GERBIL_PATH="{{ GERBIL_PATH }}" \
     GERBIL_LOADPATH="{{ GERBIL_PATH }}/lib:{{ GERBIL_PATH }}/smp-home/lib" \
     "$lp/.lake/build/bin/leanpoo-verify" --refute-suite \
-      "$root/t/conformance/refutation-suite.tsv" \
+      "$root/t/conformance/refutation-suite.json" \
       --root "$root" \
       --cache-dir "$root/.cache/refutation-receipts" \
       --emit-receipts dev/proofs/lean/LiveRefutationReceipts.lean \

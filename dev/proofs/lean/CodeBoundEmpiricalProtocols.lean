@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Eleven Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+/-! ## 1. Fourteen Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -92,7 +92,25 @@ bind_code_protocol clusterTrafficGovernanceSyncProtocol (Nat × Nat, Bool)
   require_probes: [boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
                    concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eleven Live Subsystems -/
+bind_code_protocol epistemicDecisionCollapseProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          epistemicDecisionCollapseEntry
+  require_probes: [boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch",
+                   concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast"]
+
+bind_code_protocol cartridgeRevocationCoherencyProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          cartridgeRevocationCoherencyEntry
+  require_probes: [boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard",
+                   concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup"]
+
+bind_code_protocol counterfactualCausalRefutationProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          counterfactualCausalRefutationEntry
+  require_probes: [boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense",
+                   concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress"]
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fourteen Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

@@ -70,13 +70,12 @@
 (def (%pcc-slot-base (idx : :fixnum)) => :fixnum
   (fx+ +PCC-SLAB-PAD-WORDS+ (fxarithmetic-shift-left idx 4)))
 
+(def +PCC-MAX-CAPACITY+ (##fxarithmetic-shift-left 1 50))
 (def (%next-pow2 (n : :fixnum)) => :fixnum
-  (let lp ((p 16 :- :fixnum))
-    (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
+  (when (fx> n +PCC-MAX-CAPACITY+) (error "skill-cartridge-bank capacity exceeds fixnum limit" n))
+  (let lp ((p 16 :- :fixnum)) (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
 
-;; ============================================================================
 ;; 2. Pure Zero-Trust Admission Predicates (`REQ-CRPC-1`, `REQ-CRPC-2`)
-;; ============================================================================
 
 ;; `REQ-CRPC-1`: Strict capability subset confinement (0 B/op).
 (def (cartridge-cap-subset? (req-cap : :fixnum) (host-cap-ceiling : :fixnum)) => :boolean
@@ -100,9 +99,7 @@
        (string=? iface-digest expected-iface-digest)
        (string=? grammar-digest expected-grammar-digest)))
 
-;; ============================================================================
 ;; 3. Lock-Free Seqlock Still-Slab Skill Cartridge Bank (`REQ-CRPC-1..4`, `REQ-LCRC-1/4`)
-;; ============================================================================
 
 (defstruct skill-cartridge-bank
   ((cap                        : :fixnum)
@@ -133,18 +130,12 @@
    (seqlock-retries-box        : :t))
   final: #t)
 
-(defmethod {slab-vector skill-cartridge-bank}
-  (lambda (self) (skill-cartridge-bank-slab-u64 self)))
-(defmethod {slot-count skill-cartridge-bank}
-  (lambda (self) (skill-cartridge-bank-cap self)))
-(defmethod {pad-words skill-cartridge-bank}
-  (lambda (_self) +PCC-SLAB-PAD-WORDS+))
-(defmethod {stride-words skill-cartridge-bank}
-  (lambda (_self) +PCC-SLAB-STRIDE-WORDS+))
-(defmethod {byte-footprint skill-cartridge-bank}
-  (lambda (self) (fx* (u64vector-length (skill-cartridge-bank-slab-u64 self)) 8)))
-(defmethod {seqlock-version skill-cartridge-bank}
-  (lambda (self) (skill-cartridge-bank-foreign-revocation-epoch self)))
+(defmethod {slab-vector skill-cartridge-bank} (lambda (self) (skill-cartridge-bank-slab-u64 self)))
+(defmethod {slot-count skill-cartridge-bank} (lambda (self) (skill-cartridge-bank-cap self)))
+(defmethod {pad-words skill-cartridge-bank} (lambda (_self) +PCC-SLAB-PAD-WORDS+))
+(defmethod {stride-words skill-cartridge-bank} (lambda (_self) +PCC-SLAB-STRIDE-WORDS+))
+(defmethod {byte-footprint skill-cartridge-bank} (lambda (self) (fx* (u64vector-length (skill-cartridge-bank-slab-u64 self)) 8)))
+(defmethod {seqlock-version skill-cartridge-bank} (lambda (self) (skill-cartridge-bank-foreign-revocation-epoch self)))
 
 (def (skill-cartridge-bank-create (expected-schema-epoch : :fixnum)
                                   (expected-iface-digest : :string)
@@ -164,7 +155,7 @@
     (make-skill-cartridge-bank
       cap msk expected-schema-epoch expected-iface-digest expected-grammar-digest
       host-cap-ceiling (fxmax 0 (fxmin 10000 min-prob-bp))
-      (make-atomic-fxbox 1) slab seqs (make-vector cap "") (make-completion-fifo-gate 'pcc-write-gate) (box '())
+      (make-atomic-fxbox 1) slab seqs (make-vector cap "") (make-completion-fifo-gate 'pcc-write-gate) (make-atomic-box '())
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -178,22 +169,23 @@
 ;; `skill-cartridge-bank-revoke-foreign!` atomically fences BOTH slabs in O(1).
 (def (skill-cartridge-bank-attach-collapse! (bank : skill-cartridge-bank)
                                             (dc : epistemic-decision-collapse)) => :void
-  (let ((cur-rev (skill-cartridge-bank-foreign-revocation-epoch bank)))
-    (epistemic-decision-collapse-sync-foreign-rev-epoch! dc cur-rev)
-    (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
-      (lambda ()
-        (let* ((bx (skill-cartridge-bank-attached-collapses-box bank))
-               (xs (unbox bx)))
-          (unless (memq dc xs)
-            (set-box! bx (cons dc xs)))))))
+  (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
+    (lambda ()
+      (let* ((bx (skill-cartridge-bank-attached-collapses-box bank))
+             (xs (atomic-box-ref bx (memory-order acquire))))
+        (unless (memq dc xs)
+          (atomic-box-set! bx (cons dc xs) (memory-order release))))
+      (epistemic-decision-collapse-sync-foreign-rev-epoch!
+        dc (skill-cartridge-bank-foreign-revocation-epoch bank))))
   (void))
 
 (def (skill-cartridge-bank-detach-collapse! (bank : skill-cartridge-bank)
                                             (dc : epistemic-decision-collapse)) => :void
   (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
     (lambda ()
-      (let ((bx (skill-cartridge-bank-attached-collapses-box bank)))
-        (set-box! bx (filter (lambda (x) (not (eq? x dc))) (unbox bx))))))
+      (let* ((bx (skill-cartridge-bank-attached-collapses-box bank))
+             (xs (atomic-box-ref bx (memory-order acquire))))
+        (atomic-box-set! bx (filter (lambda (x) (not (eq? x dc))) xs) (memory-order release)))))
   (void))
 
 ;; Internal bounded linear probe (window <= 8 slots) inside monolithic `still` slab.
@@ -230,6 +222,10 @@
   (cond
     ((fx<= decision-key 0)
      (values #f 'invalid-key -1))
+    ((fx< namespace-id 0)
+     (values #f 'invalid-namespace -1))
+    ((fx< winner-idx 0)
+     (values #f 'invalid-winner -1))
     ((not (cartridge-cap-subset? cap-mask (skill-cartridge-bank-host-cap-ceiling bank)))
      (atomic-fxbox-fetch-add! (skill-cartridge-bank-rejected-cap-box bank) 1 (memory-order relaxed))
      (values #f 'rejected-cap-escalation -1))
@@ -259,7 +255,8 @@
                     (sb      (vector-ref (skill-cartridge-bank-slot-seqs bank) idx))
                     (s0      (atomic-fxbox-ref sb (memory-order relaxed))))
                (atomic-fxbox-set! sb (fx+ s0 1) (memory-order release))
-               (u64vector-set! slab (fx+ wb +PCC-OFF-NS+) (fxmax 0 namespace-id))
+               (atomic-fence (memory-order release))
+               (u64vector-set! slab (fx+ wb +PCC-OFF-NS+) namespace-id)
                (u64vector-set! slab (fx+ wb +PCC-OFF-REV-EPOCH+) rev-ep)
                (u64vector-set! slab (fx+ wb +PCC-OFF-CAP-MASK+) cap-mask)
                (u64vector-set! slab (fx+ wb +PCC-OFF-LOCAL-PROOFS+) lproofs)
@@ -283,6 +280,7 @@
          (sb   (vector-ref (skill-cartridge-bank-slot-seqs bank) idx))
          (s0   (atomic-fxbox-ref sb (memory-order relaxed))))
     (atomic-fxbox-set! sb (fx+ s0 1) (memory-order release))
+    (atomic-fence (memory-order release))
     (u64vector-set! slab (fx+ wb +PCC-OFF-STATE+) +PCC-STATE-REVOKED+)
     (atomic-fxbox-set! sb (fx+ s0 2) (memory-order release))))
 
@@ -308,7 +306,16 @@
         (cond
           ((or (fx= st +PCC-STATE-REVOKED+) (and (fx> ns 0) (not (fx= rev-ep cur-rev))))
            (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
-             (lambda () (%pcc-mark-revoked-locked! bank idx)))
+             (lambda ()
+               (let* ((slab (skill-cartridge-bank-slab-u64 bank)) (wb (%pcc-slot-base idx))
+                      (k2 (u64vector-ref slab (fx+ wb +PCC-OFF-KEY+)))
+                      (st2 (u64vector-ref slab (fx+ wb +PCC-OFF-STATE+)))
+                      (ns2 (u64vector-ref slab (fx+ wb +PCC-OFF-NS+)))
+                      (rev2 (u64vector-ref slab (fx+ wb +PCC-OFF-REV-EPOCH+)))
+                      (cur-r2 (skill-cartridge-bank-foreign-revocation-epoch bank)))
+                 (when (and (fx= k2 decision-key)
+                            (or (fx= st2 +PCC-STATE-REVOKED+) (and (fx> ns2 0) (not (fx= rev2 cur-r2)))))
+                   (%pcc-mark-revoked-locked! bank idx)))))
            (values #f 'foreign-revoked))
           ((not (verifier-fn decision-key cone wtxt)) (values #f 'local-verification-failed))
           (else
@@ -317,19 +324,25 @@
                (let* ((slab   (skill-cartridge-bank-slab-u64 bank))
                       (wb     (%pcc-slot-base idx))
                       (cur-r2 (skill-cartridge-bank-foreign-revocation-epoch bank))
+                      (k2     (u64vector-ref slab (fx+ wb +PCC-OFF-KEY+)))
+                      (st2    (u64vector-ref slab (fx+ wb +PCC-OFF-STATE+)))
                       (ns2    (u64vector-ref slab (fx+ wb +PCC-OFF-NS+)))
                       (rev2   (u64vector-ref slab (fx+ wb +PCC-OFF-REV-EPOCH+))))
-                 (if (and (fx> ns2 0) (not (fx= rev2 cur-r2)))
-                   (begin (%pcc-mark-revoked-locked! bank idx) (values #f 'foreign-revoked))
-                   (let* ((sb (vector-ref (skill-cartridge-bank-slot-seqs bank) idx))
-                          (s0 (atomic-fxbox-ref sb (memory-order relaxed)))
-                          (np (fx+ (u64vector-ref slab (fx+ wb +PCC-OFF-LOCAL-PROOFS+)) 1)))
-                     (atomic-fxbox-set! sb (fx+ s0 1) (memory-order release))
-                     (u64vector-set! slab (fx+ wb +PCC-OFF-LOCAL-PROOFS+) np)
-                     (u64vector-set! slab (fx+ wb +PCC-OFF-STATE+) +PCC-STATE-L0-ACTIVE+)
-                     (atomic-fxbox-set! sb (fx+ s0 2) (memory-order release))
-                     (atomic-fxbox-fetch-add! (skill-cartridge-bank-probation-promotions-box bank) 1 (memory-order release))
-                     (values #t 'promoted-l0-active))))))))))))
+                 (cond
+                   ((not (fx= k2 decision-key)) (values #f 'not-found))
+                   ((or (fx= st2 +PCC-STATE-REVOKED+) (and (fx> ns2 0) (not (fx= rev2 cur-r2))))
+                    (%pcc-mark-revoked-locked! bank idx) (values #f 'foreign-revoked))
+                   (else
+                    (let* ((sb (vector-ref (skill-cartridge-bank-slot-seqs bank) idx))
+                           (s0 (atomic-fxbox-ref sb (memory-order relaxed)))
+                           (np (fx+ (u64vector-ref slab (fx+ wb +PCC-OFF-LOCAL-PROOFS+)) 1)))
+                      (atomic-fxbox-set! sb (fx+ s0 1) (memory-order release))
+                      (atomic-fence (memory-order release))
+                      (u64vector-set! slab (fx+ wb +PCC-OFF-LOCAL-PROOFS+) np)
+                      (u64vector-set! slab (fx+ wb +PCC-OFF-STATE+) +PCC-STATE-L0-ACTIVE+)
+                      (atomic-fxbox-set! sb (fx+ s0 2) (memory-order release))
+                      (atomic-fxbox-fetch-add! (skill-cartridge-bank-probation-promotions-box bank) 1 (memory-order release))
+                      (values #t 'promoted-l0-active)))))))))))))
 
 ;; Zero-allocation (`0 B/op` compiled `-O`), lock-free SRFI-230 seqlock hot lookup!
 ;; Returns slot index >= 0 iff active + verified + unrevoked; else -1 miss, -2 probation, -3 foreign-revoked.
@@ -362,6 +375,7 @@
                            (rev-ep  (u64vector-ref slab (fx+ wb +PCC-OFF-REV-EPOCH+)))
                            (lproofs (u64vector-ref slab (fx+ wb +PCC-OFF-LOCAL-PROOFS+)))
                            (cur-rev (atomic-fxbox-ref frev-box (memory-order acquire)))
+                           (_f      (atomic-fence (memory-order acquire)))
                            (s2      (atomic-fxbox-ref sb (memory-order acquire))))
                       (if (not (fx= s1 s2))
                         (begin
@@ -380,10 +394,7 @@
                                (else idx))))
                           (else (lp (fx+ probe 1))))))))))))))))
 
-;; Full seqlock-consistent structured lookup returning
-;; `(values active? status ns local-proofs cone winner prob-bp winner-text)`.
-(def (skill-cartridge-bank-lookup (bank : skill-cartridge-bank)
-                                  (decision-key : :fixnum))
+(def (%bank-lookup-with-rev (bank : skill-cartridge-bank) (decision-key : :fixnum))
   (let ((idx (skill-cartridge-bank-lookup-fast bank decision-key)))
     (cond
       ((fx>= idx 0)
@@ -393,11 +404,13 @@
               (frev-box (skill-cartridge-bank-foreign-rev-epoch-box bank)))
          (let retry ((tries 0 :- :fixnum))
            (if (fx>= tries 4)
-             (values #f 'miss 0 0 0 -1 0 "")
+             (values #f 'miss 0 0 0 -1 0 "" 0)
              (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
                (if (fxodd? s1)
                  (retry (fx+ tries 1))
-                 (let* ((ns      (u64vector-ref slab (fx+ wb +PCC-OFF-NS+)))
+                 (let* ((k       (u64vector-ref slab (fx+ wb +PCC-OFF-KEY+)))
+                        (st      (u64vector-ref slab (fx+ wb +PCC-OFF-STATE+)))
+                        (ns      (u64vector-ref slab (fx+ wb +PCC-OFF-NS+)))
                         (rev-ep  (u64vector-ref slab (fx+ wb +PCC-OFF-REV-EPOCH+)))
                         (lproofs (u64vector-ref slab (fx+ wb +PCC-OFF-LOCAL-PROOFS+)))
                         (cone    (u64vector-ref slab (fx+ wb +PCC-OFF-CONE-MASK+)))
@@ -405,50 +418,54 @@
                         (pbp     (u64vector-ref slab (fx+ wb +PCC-OFF-PROB-BP+)))
                         (wtxt    (vector-ref (skill-cartridge-bank-slot-winner-texts bank) idx))
                         (cur-rev (atomic-fxbox-ref frev-box (memory-order acquire)))
+                        (_f      (atomic-fence (memory-order acquire)))
                         (s2      (atomic-fxbox-ref sb (memory-order acquire))))
                    (cond
                      ((not (fx= s1 s2)) (retry (fx+ tries 1)))
-                     ((and (fx> ns 0) (not (fx= rev-ep cur-rev)))
-                      (values #f 'foreign-revoked 0 0 0 -1 0 ""))
-                     (else
-                      (values #t 'l0-active ns lproofs cone winner pbp wtxt))))))))))
+                     ((not (fx= k decision-key)) (values #f 'miss 0 0 0 -1 0 "" 0))
+                     ((or (fx= st +PCC-STATE-REVOKED+)
+                          (and (fx> ns 0)
+                               (or (not (fx= rev-ep cur-rev))
+                                   (not (fx= rev-ep (atomic-fxbox-ref frev-box (memory-order acquire)))))))
+                      (values #f 'foreign-revoked 0 0 0 -1 0 "" 0))
+                     ((or (not (fx= st +PCC-STATE-L0-ACTIVE+)) (fx< lproofs 1))
+                      (atomic-fxbox-fetch-add! (skill-cartridge-bank-probation-blocks-box bank) 1 (memory-order relaxed))
+                      (values #f 'probation-blocked 0 0 0 -1 0 "" 0))
+                     (else (values #t 'l0-active ns lproofs cone winner pbp wtxt rev-ep))))))))))
       ((fx= idx -2)
        (atomic-fxbox-fetch-add! (skill-cartridge-bank-probation-blocks-box bank) 1 (memory-order relaxed))
-       (values #f 'probation-blocked 0 0 0 -1 0 ""))
-      ((fx= idx -3)
-       (values #f 'foreign-revoked 0 0 0 -1 0 ""))
-      (else
-       (values #f 'miss 0 0 0 -1 0 "")))))
+       (values #f 'probation-blocked 0 0 0 -1 0 "" 0))
+      ((fx= idx -3) (values #f 'foreign-revoked 0 0 0 -1 0 "" 0))
+      (else (values #f 'miss 0 0 0 -1 0 "" 0)))))
 
-;; `REQ-CRPC-4` & `REQ-LCRC-1`: Unified O(1) lock-free namespace-isolated foreign
-;; revocation across BOTH `bank` AND all attached `epistemic-decision-collapse` slabs!
+(def (skill-cartridge-bank-lookup (bank : skill-cartridge-bank) (decision-key : :fixnum))
+  (let-values (((ok? st ns lp cone win pbp wtxt _rev) (%bank-lookup-with-rev bank decision-key)))
+    (values ok? st ns lp cone win pbp wtxt)))
+
+;; `REQ-CRPC-4` & `REQ-LCRC-1`: Unified O(1) lock-free namespace-isolated foreign revocation.
 (def (skill-cartridge-bank-revoke-foreign! (bank : skill-cartridge-bank)) => :fixnum
   (atomic-fxbox-fetch-add! (skill-cartridge-bank-foreign-revocations-box bank) 1 (memory-order relaxed))
   (let ((new-rev (fx+ (atomic-fxbox-fetch-add! (skill-cartridge-bank-foreign-rev-epoch-box bank)
-                                               1 (memory-order acquire-release))
-                      1)))
+                                               1 (memory-order acquire-release)) 1)))
     (for-each (lambda (dc) (epistemic-decision-collapse-sync-foreign-rev-epoch! dc new-rev))
-              (unbox (skill-cartridge-bank-attached-collapses-box bank)))
+              (atomic-box-ref (skill-cartridge-bank-attached-collapses-box bank) (memory-order acquire)))
     new-rev))
 
-;; Unified Wave-25 Bridge (`REQ-LCRC-1`):
-;; Seeds `dc` preserving exact `(namespace-id, foreign-rev-epoch)` provenance and
-;; auto-attaching `dc` so subsequent `revoke-foreign!` fences both slabs in O(1)!
+;; Unified Bridge (`REQ-LCRC-1`): preserves exact captured `(ns, rev-ep)` provenance (zero laundering).
 (def (skill-cartridge-bank-seed-collapse! (bank : skill-cartridge-bank)
                                           (decision-key : :fixnum)
                                           (dc : epistemic-decision-collapse)) => :boolean
-  (let-values (((active? status ns _lp cone winner pbp wtxt)
-                (skill-cartridge-bank-lookup bank decision-key)))
+  (let-values (((active? _status ns _lp cone winner pbp wtxt slot-rev)
+                (%bank-lookup-with-rev bank decision-key)))
     (if (not active?)
       #f
-      (let* ((cur-rev (skill-cartridge-bank-foreign-revocation-epoch bank))
-             (prob    (fl/ (exact->inexact pbp) 10000.0))
-             (wep     (epistemic-decision-collapse-world-epoch dc))
-             (pep     (epistemic-decision-collapse-policy-epoch dc)))
+      (let* ((prob (fl/ (exact->inexact pbp) 10000.0))
+             (wep  (epistemic-decision-collapse-world-epoch dc))
+             (pep  (epistemic-decision-collapse-policy-epoch dc)))
         (skill-cartridge-bank-attach-collapse! bank dc)
         (let ((sealed? (epistemic-decision-collapse-seal!
                          dc decision-key cone wep pep winner prob wtxt
-                         #f #f #f ns (if (fx> ns 0) cur-rev 0))))
+                         #f #f #f ns (if (fx> ns 0) slot-rev 0))))
           (when sealed?
             (atomic-fxbox-fetch-add! (skill-cartridge-bank-l0-collapse-seeds-box bank) 1 (memory-order relaxed))
             (atomic-fxbox-fetch-add! (skill-cartridge-bank-cold-wakeups-saved-box bank) 1 (memory-order relaxed)))
@@ -479,9 +496,7 @@
     (seqlock-retries             . ,(atomic-fxbox-ref (skill-cartridge-bank-seqlock-retries-box bank) (memory-order acquire)))
     (safe?                       . ,(skill-cartridge-bank-safe? bank))))
 
-;; ============================================================================
 ;; 4. Declarative `Std.Codec` Portable Cartridge Wire Codec (Zero Raw JSON!)
-;; ============================================================================
 
 (defstaged-json-codec skill-cartridge-wire
   format: 'json
@@ -518,34 +533,17 @@
 
 (def (encode-skill-cartridge-manifest-into! (dst : :u8vector) (off : :fixnum) manifest) => :fixnum
   (skill-cartridge-wire-encode-into!
-    dst off
-    (.ref manifest 'schema-epoch)
-    (.ref manifest 'iface-digest)
-    (.ref manifest 'grammar-digest)
-    (.ref manifest 'cap-mask)
-    (.ref manifest 'namespace-id)
-    (.ref manifest 'signature-ok?)
-    (.ref manifest 'origin-hits)
-    (.ref manifest 'decision-key)
-    (.ref manifest 'cone-mask)
-    (.ref manifest 'winner-idx)
-    (.ref manifest 'prob-bp)
-    (.ref manifest 'winner-text)))
+    dst off (.ref manifest 'schema-epoch) (.ref manifest 'iface-digest) (.ref manifest 'grammar-digest)
+    (.ref manifest 'cap-mask) (.ref manifest 'namespace-id) (.ref manifest 'signature-ok?)
+    (.ref manifest 'origin-hits) (.ref manifest 'decision-key) (.ref manifest 'cone-mask)
+    (.ref manifest 'winner-idx) (.ref manifest 'prob-bp) (.ref manifest 'winner-text)))
 
 (def (encode-skill-cartridge-manifest-u8 manifest) => :u8vector
   (skill-cartridge-wire-encode-u8
-    (.ref manifest 'schema-epoch)
-    (.ref manifest 'iface-digest)
-    (.ref manifest 'grammar-digest)
-    (.ref manifest 'cap-mask)
-    (.ref manifest 'namespace-id)
-    (.ref manifest 'signature-ok?)
-    (.ref manifest 'origin-hits)
-    (.ref manifest 'decision-key)
-    (.ref manifest 'cone-mask)
-    (.ref manifest 'winner-idx)
-    (.ref manifest 'prob-bp)
-    (.ref manifest 'winner-text)))
+    (.ref manifest 'schema-epoch) (.ref manifest 'iface-digest) (.ref manifest 'grammar-digest)
+    (.ref manifest 'cap-mask) (.ref manifest 'namespace-id) (.ref manifest 'signature-ok?)
+    (.ref manifest 'origin-hits) (.ref manifest 'decision-key) (.ref manifest 'cone-mask)
+    (.ref manifest 'winner-idx) (.ref manifest 'prob-bp) (.ref manifest 'winner-text)))
 
 (def (decode-skill-cartridge-manifest-u8 (wire-u8 : :u8vector))
   (let* ((ht (string->json (utf8->string wire-u8) %pcc-json-read-opts))
@@ -564,9 +562,7 @@
                (hash-get ht "winner_text"))))
     m))
 
-;; ============================================================================
 ;; 5. Open CLOS-MOP Regime Gate + Lock-Free `Std.Protocols` & `Std.Telemetry`
-;; ============================================================================
 
 ;; Multi-arg CLOS generic dispatching cross-repo cartridge admission policy by
 ;; `ServingRegimeBase.` hierarchy (`defmethod/tracked` keeps atomic epoch synced!).
@@ -632,14 +628,9 @@
                                        (reject-slot : :fixnum := 1))
   (make-cartridge-admission-stage name component-id bank sink admit-slot reject-slot))
 
-(defmethod {stage-name cartridge-admission-stage}
-  (lambda (self) (cartridge-admission-stage-name self)))
-
-(defmethod {stage-component-id cartridge-admission-stage}
-  (lambda (self) (cartridge-admission-stage-component-id self)))
-
-(defmethod {stage-deterministic? cartridge-admission-stage}
-  (lambda (_self) #t))
+(defmethod {stage-name cartridge-admission-stage} (lambda (self) (cartridge-admission-stage-name self)))
+(defmethod {stage-component-id cartridge-admission-stage} (lambda (self) (cartridge-admission-stage-component-id self)))
+(defmethod {stage-deterministic? cartridge-admission-stage} (lambda (_self) #t))
 
 (defmethod {stage-run cartridge-admission-stage}
   (lambda (self manifest)
@@ -667,9 +658,7 @@
               (TelemetrySinkIface-record-slot! ts (cartridge-admission-stage-reject-slot self) 1)))))
       (values ok? status idx))))
 
-;; ============================================================================
 ;; 6. Native Sealed `:clan/poo/type` Contracts & POO Engine Prototype
-;; ============================================================================
 
 (define-type (SkillCartridgeBankType @ Type.)
   identity: 'std/proof-carrying-skill-cartridge-bank

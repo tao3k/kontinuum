@@ -11,6 +11,9 @@
   zero `sorry`, zero custom `axiom`, zero ASCII digits in public identifiers).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.CartridgeRevocationCoherency
 
 /-- Bit-exact 60-bit provenance packing used by `decision-packstore-slab->words`. -/
@@ -406,5 +409,12 @@ theorem thmBlueArchitecturalBoundaryFloor :
     } := by
   unfold boundaryFloorHolds
   exact ⟨rfl, by decide, by decide, rfl, rfl⟩
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.cartridgeRevocationCoherencyEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard",
+                   LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup"]
+  proves:         [thmBlueZeroForeignRevocationEscape, thmBlueZeroNativeCollateralEvictions, thmBlueBankForeignRevocationBlocksBankLookup, thmBluePackStoreHydrateNoLaundering, thmBlueBridgeMutatedReverifyBlocksZombies, thmBlueCartridgeSeqlockZeroTornReads]
 
 end Kontinuum.CartridgeRevocationCoherency

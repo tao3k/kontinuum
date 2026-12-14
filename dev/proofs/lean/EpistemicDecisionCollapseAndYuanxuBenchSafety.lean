@@ -12,6 +12,8 @@
 -/
 
 import LeanPoo.Proof.Patch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.EpistemicDecisionCollapseAndYuanxuBench
 
@@ -263,6 +265,13 @@ theorem thm_poo_patch_frame_preserves_bench_exclusion
     simp [recordL0HitPatch, LeanPoo.Proof.Patch.set]
   simpa [LeanPoo.Proof.Patch.then, sealBenchExclusionPatch,
          LeanPoo.Proof.Patch.set, LeanPoo.Proof.Patch.apply] using hFrame
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.epistemicDecisionCollapseEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch",
+                   LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast"]
+  proves:         [thm_l0_serve_never_stale, thm_surgical_retraction_blocks_intersecting_cone, thm_disjoint_retraction_preserves_l0_hit, thm_toctou_stale_epoch_never_seals, thm_policy_bump_invalidates_old_policy]
 
 end Kontinuum.EpistemicDecisionCollapseAndYuanxuBench
 

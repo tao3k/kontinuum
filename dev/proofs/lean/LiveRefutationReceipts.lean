@@ -512,18 +512,156 @@ theorem clusterTrafficGovernanceSync_receipt_admitted :
 theorem clusterTrafficGovernanceSync_subject_bound :
     clusterTrafficGovernanceSyncSubject.boundToRealCode = true :=
   CodeBoundEntry.admitted_implies_subject_bound clusterTrafficGovernanceSyncEntry clusterTrafficGovernanceSync_entry_admitted
+
+def epistemicDecisionCollapseSubject : CodeSubject :=
+  code_subject "epistemic-decision-collapse"
+    sources: ["std/algorithms/epistemic-decision-collapse.ss" @@ "3b7eacebb98980fba3c9b3b66f5a62a7"]
+    spec:    ("dev/proofs/quint/epistemic_decision_collapse_spec.qnt" @@ "f3a0a469f09962408ff21820057fe879")
+    oracle:  ("t/conformance/epistemic-decision-collapse-itf-conformance.ss" @@ "c4e8bd1ead19b0d305843dcbb3ecfc5c")
+
+def epistemicDecisionCollapseDigest : String :=
+  "1c9c368758f7f0bc65025feb6782ef09"
+
+def epistemicDecisionCollapseProbes : List AdversarialProbe :=
+  [ conformanceProbe "epistemic-decision-collapse:itf-conformance",
+    faultKillProbe "epistemic-decision-collapse:non-vacuity-fault-kill",
+    concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast",
+    boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch" ]
+
+def epistemicDecisionCollapseReceipt : RefutationReceipt :=
+  code_bound_receipt epistemicDecisionCollapseSubject
+    digest:       epistemicDecisionCollapseDigest
+    observations: [ observedPass (conformanceProbe "epistemic-decision-collapse:itf-conformance") epistemicDecisionCollapseDigest,
+                    observedPass (faultKillProbe "epistemic-decision-collapse:non-vacuity-fault-kill") epistemicDecisionCollapseDigest,
+                    observedPass (concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast") epistemicDecisionCollapseDigest,
+                    observedPass (boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch") epistemicDecisionCollapseDigest ]
+
+def epistemicDecisionCollapseEntry : CodeBoundEntry :=
+  { layerName := "epistemic-decision-collapse"
+    subject := epistemicDecisionCollapseSubject
+    probes := epistemicDecisionCollapseProbes
+    digest := epistemicDecisionCollapseDigest
+    receipt := epistemicDecisionCollapseReceipt }
+
+theorem epistemicDecisionCollapse_entry_admitted :
+    epistemicDecisionCollapseEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "epistemic-decision-collapse" ["CodeBoundRoot"]
+    epistemicDecisionCollapseSubject epistemicDecisionCollapseProbes epistemicDecisionCollapseDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem epistemicDecisionCollapse_receipt_admitted :
+    epistemicDecisionCollapseReceipt.admitted epistemicDecisionCollapseSubject epistemicDecisionCollapseDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted epistemicDecisionCollapseEntry epistemicDecisionCollapse_entry_admitted
+
+theorem epistemicDecisionCollapse_subject_bound :
+    epistemicDecisionCollapseSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound epistemicDecisionCollapseEntry epistemicDecisionCollapse_entry_admitted
+
+def cartridgeRevocationCoherencySubject : CodeSubject :=
+  code_subject "cartridge-revocation-coherency"
+    sources: [
+      "std/algorithms/proof-carrying-skill-cartridge.ss" @@ "4a80bb128112bb107a36c4ddb8dfa59a",
+      "std/algorithms/epistemic-decision-collapse.ss" @@ "3b7eacebb98980fba3c9b3b66f5a62a7"
+    ]
+    spec:    ("dev/proofs/quint/cartridge_revocation_coherency_spec.qnt" @@ "8d284d07cac86130954beb52b82a8561")
+    oracle:  ("t/conformance/cartridge-revocation-coherency-itf-conformance.ss" @@ "95282c6993bbbf3111f6e444c0fe8584")
+
+def cartridgeRevocationCoherencyDigest : String :=
+  "c35930c9965b922114438ae0d55d26f3"
+
+def cartridgeRevocationCoherencyProbes : List AdversarialProbe :=
+  [ conformanceProbe "cartridge-revocation-coherency:itf-conformance",
+    faultKillProbe "cartridge-revocation-coherency:non-vacuity-fault-kill",
+    concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup",
+    boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard" ]
+
+def cartridgeRevocationCoherencyReceipt : RefutationReceipt :=
+  code_bound_receipt cartridgeRevocationCoherencySubject
+    digest:       cartridgeRevocationCoherencyDigest
+    observations: [ observedPass (conformanceProbe "cartridge-revocation-coherency:itf-conformance") cartridgeRevocationCoherencyDigest,
+                    observedPass (faultKillProbe "cartridge-revocation-coherency:non-vacuity-fault-kill") cartridgeRevocationCoherencyDigest,
+                    observedPass (concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup") cartridgeRevocationCoherencyDigest,
+                    observedPass (boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard") cartridgeRevocationCoherencyDigest ]
+
+def cartridgeRevocationCoherencyEntry : CodeBoundEntry :=
+  { layerName := "cartridge-revocation-coherency"
+    subject := cartridgeRevocationCoherencySubject
+    probes := cartridgeRevocationCoherencyProbes
+    digest := cartridgeRevocationCoherencyDigest
+    receipt := cartridgeRevocationCoherencyReceipt }
+
+theorem cartridgeRevocationCoherency_entry_admitted :
+    cartridgeRevocationCoherencyEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "cartridge-revocation-coherency" ["CodeBoundRoot"]
+    cartridgeRevocationCoherencySubject cartridgeRevocationCoherencyProbes cartridgeRevocationCoherencyDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem cartridgeRevocationCoherency_receipt_admitted :
+    cartridgeRevocationCoherencyReceipt.admitted cartridgeRevocationCoherencySubject cartridgeRevocationCoherencyDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted cartridgeRevocationCoherencyEntry cartridgeRevocationCoherency_entry_admitted
+
+theorem cartridgeRevocationCoherency_subject_bound :
+    cartridgeRevocationCoherencySubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound cartridgeRevocationCoherencyEntry cartridgeRevocationCoherency_entry_admitted
+
+def counterfactualCausalRefutationSubject : CodeSubject :=
+  code_subject "counterfactual-causal-refutation"
+    sources: ["std/algorithms/counterfactual-causal-refutation.ss" @@ "7acbfb64afa72fdbbda8e5417743aa87"]
+    spec:    ("dev/proofs/quint/counterfactual_causal_refutation_spec.qnt" @@ "7fb50402e895a40409357f1b4aaaa248")
+    oracle:  ("t/conformance/counterfactual-causal-refutation-itf-conformance.ss" @@ "86c3417fad0963ee29a6ec91ac72a144")
+
+def counterfactualCausalRefutationDigest : String :=
+  "affe807dff52ca1127ddb40a2c7926db"
+
+def counterfactualCausalRefutationProbes : List AdversarialProbe :=
+  [ conformanceProbe "counterfactual-causal-refutation:itf-conformance",
+    faultKillProbe "counterfactual-causal-refutation:non-vacuity-fault-kill",
+    concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress",
+    boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense" ]
+
+def counterfactualCausalRefutationReceipt : RefutationReceipt :=
+  code_bound_receipt counterfactualCausalRefutationSubject
+    digest:       counterfactualCausalRefutationDigest
+    observations: [ observedPass (conformanceProbe "counterfactual-causal-refutation:itf-conformance") counterfactualCausalRefutationDigest,
+                    observedPass (faultKillProbe "counterfactual-causal-refutation:non-vacuity-fault-kill") counterfactualCausalRefutationDigest,
+                    observedPass (concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress") counterfactualCausalRefutationDigest,
+                    observedPass (boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense") counterfactualCausalRefutationDigest ]
+
+def counterfactualCausalRefutationEntry : CodeBoundEntry :=
+  { layerName := "counterfactual-causal-refutation"
+    subject := counterfactualCausalRefutationSubject
+    probes := counterfactualCausalRefutationProbes
+    digest := counterfactualCausalRefutationDigest
+    receipt := counterfactualCausalRefutationReceipt }
+
+theorem counterfactualCausalRefutation_entry_admitted :
+    counterfactualCausalRefutationEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "counterfactual-causal-refutation" ["CodeBoundRoot"]
+    counterfactualCausalRefutationSubject counterfactualCausalRefutationProbes counterfactualCausalRefutationDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem counterfactualCausalRefutation_receipt_admitted :
+    counterfactualCausalRefutationReceipt.admitted counterfactualCausalRefutationSubject counterfactualCausalRefutationDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted counterfactualCausalRefutationEntry counterfactualCausalRefutation_entry_admitted
+
+theorem counterfactualCausalRefutation_subject_bound :
+    counterfactualCausalRefutationSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound counterfactualCausalRefutationEntry counterfactualCausalRefutation_entry_admitted
 def allLiveSubjects : List CodeSubject :=
-  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject, clusterRouterEppLifecycleSubject, byzantineEpistemicMeshSubject, lockfreeTopicAndAffinityDirectorySubject, clusterTrafficGovernanceSyncSubject ]
+  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject, clusterRouterEppLifecycleSubject, byzantineEpistemicMeshSubject, lockfreeTopicAndAffinityDirectorySubject, clusterTrafficGovernanceSyncSubject, epistemicDecisionCollapseSubject, cartridgeRevocationCoherencySubject, counterfactualCausalRefutationSubject ]
 
 def allLiveEntries : List CodeBoundEntry :=
-  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry, clusterRouterEppLifecycleEntry, byzantineEpistemicMeshEntry, lockfreeTopicAndAffinityDirectoryEntry, clusterTrafficGovernanceSyncEntry ]
+  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry, clusterRouterEppLifecycleEntry, byzantineEpistemicMeshEntry, lockfreeTopicAndAffinityDirectoryEntry, clusterTrafficGovernanceSyncEntry, epistemicDecisionCollapseEntry, cartridgeRevocationCoherencyEntry, counterfactualCausalRefutationEntry ]
 
 theorem all_live_subjects_bound :
     allLiveSubjects.all CodeSubject.boundToRealCode = true := by
-  simp [allLiveSubjects, turnQuiescentConfigGovernor_subject_bound, bankedGdnPoolAndSafeQuotient_subject_bound, emmuKvBranchStealTable_subject_bound, emmuKvTierDramBank_subject_bound, emmuKvTierDiskStore_subject_bound, emmuKvFabricSession_subject_bound, actorDataPlaneLifecycle_subject_bound, clusterRouterEppLifecycle_subject_bound, byzantineEpistemicMesh_subject_bound, lockfreeTopicAndAffinityDirectory_subject_bound, clusterTrafficGovernanceSync_subject_bound]
+  simp [allLiveSubjects, turnQuiescentConfigGovernor_subject_bound, bankedGdnPoolAndSafeQuotient_subject_bound, emmuKvBranchStealTable_subject_bound, emmuKvTierDramBank_subject_bound, emmuKvTierDiskStore_subject_bound, emmuKvFabricSession_subject_bound, actorDataPlaneLifecycle_subject_bound, clusterRouterEppLifecycle_subject_bound, byzantineEpistemicMesh_subject_bound, lockfreeTopicAndAffinityDirectory_subject_bound, clusterTrafficGovernanceSync_subject_bound, epistemicDecisionCollapse_subject_bound, cartridgeRevocationCoherency_subject_bound, counterfactualCausalRefutation_subject_bound]
 
 theorem all_live_entries_admitted :
     allLiveEntries.all CodeBoundEntry.admitted = true := by
-  simp [allLiveEntries, turnQuiescentConfigGovernor_entry_admitted, bankedGdnPoolAndSafeQuotient_entry_admitted, emmuKvBranchStealTable_entry_admitted, emmuKvTierDramBank_entry_admitted, emmuKvTierDiskStore_entry_admitted, emmuKvFabricSession_entry_admitted, actorDataPlaneLifecycle_entry_admitted, clusterRouterEppLifecycle_entry_admitted, byzantineEpistemicMesh_entry_admitted, lockfreeTopicAndAffinityDirectory_entry_admitted, clusterTrafficGovernanceSync_entry_admitted]
+  simp [allLiveEntries, turnQuiescentConfigGovernor_entry_admitted, bankedGdnPoolAndSafeQuotient_entry_admitted, emmuKvBranchStealTable_entry_admitted, emmuKvTierDramBank_entry_admitted, emmuKvTierDiskStore_entry_admitted, emmuKvFabricSession_entry_admitted, actorDataPlaneLifecycle_entry_admitted, clusterRouterEppLifecycle_entry_admitted, byzantineEpistemicMesh_entry_admitted, lockfreeTopicAndAffinityDirectory_entry_admitted, clusterTrafficGovernanceSync_entry_admitted, epistemicDecisionCollapse_entry_admitted, cartridgeRevocationCoherency_entry_admitted, counterfactualCausalRefutation_entry_admitted]
 
 end Kontinuum.LiveRefutationReceipts
