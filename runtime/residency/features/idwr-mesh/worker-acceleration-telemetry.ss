@@ -21,10 +21,13 @@
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-layers
                  c4-rewriter-stack-active-certified-super32
-                 c4-rewriter-stack-active-logit-entropy-sensor)
+                 c4-rewriter-stack-active-logit-entropy-sensor
+                 c4-rewriter-stack-active-holographic-moe-corouter)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
                  certified-super32-bank? certified-super32-bank-stats
                  certified-super32-bank-read-silicon-stats!)
+        (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+                 holographic-moe-corouter? holographic-moe-corouter-stats)
         (only-in :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
                  logit-entropy-sensor? logit-entropy-sensor-stats)
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
@@ -57,7 +60,9 @@
 
 (def (worker-collect-acceleration-json c4-opt tjit-opt egov-opt
                                        (advised-mb : :fixnum)
-                                       (total-mb : :fixnum))
+                                       (total-mb : :fixnum)
+                                       (cursor-mb : :fixnum := -1)
+                                       (resumes : :fixnum := 0))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -66,6 +71,8 @@
                       (c4-rewriter-stack-active-certified-super32 c4-opt)))
          (sens   (and (c4-rewriter-stack? c4-opt)
                       (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
+         (hcr    (and (c4-rewriter-stack? c4-opt)
+                      (c4-rewriter-stack-active-holographic-moe-corouter c4-opt)))
          (hw-sk  0)
          (hw-ev  0)
          (hw-an  0)
@@ -108,14 +115,30 @@
                            ("live_draft_acc" (%alist-ref st 'live-draft-acc 0))
                            ("spans_promoted" (%alist-ref st 'spans-promoted 0))))
                    #f))
+         (holo-h (if (holographic-moe-corouter? hcr)
+                   (let ((st (holographic-moe-corouter-stats hcr)))
+                     (hash ("n_moe_layers" (%alist-ref st 'n-moe-layers 0))
+                           ("holo_coords" (%alist-ref st 'holo-coord-count 0))
+                           ("mask_uploads" (%alist-ref st 'mask-uploads 0))
+                           ("slc_ring_clears" (%alist-ref st 'slc-ring-clears 0))
+                           ("emitted_dispatches" (%alist-ref st 'emitted-dispatches 0))
+                           ("hw_raw_unique" (%alist-ref st 'hw-raw-unique 0))
+                           ("hw_kept_unique" (%alist-ref st 'hw-kept-unique 0))
+                           ("hw_holo_kept" (%alist-ref st 'hw-holo-kept 0))
+                           ("hw_slc_ring_kept" (%alist-ref st 'hw-slc-ring-kept 0))))
+                   #f))
+         (eff-cur (if (fx>= cursor-mb 0) cursor-mb advised-mb))
          (wire-h (hash ("advised_mb" advised-mb)
-                       ("total_mb" total-mb)))
+                       ("total_mb" total-mb)
+                       ("cursor_mb" eff-cur)
+                       ("resumes" resumes)))
          (root   (hash ("active_layers" layers)
                        ("weight_wiring" wire-h))))
     (when cs32-h (hash-put! root "certified_super32" cs32-h))
     (when sens-h (hash-put! root "entropy_sensor" sens-h))
     (when gov-h  (hash-put! root "entropy_governor" gov-h))
     (when tjit-h (hash-put! root "trace_jit" tjit-h))
+    (when holo-h (hash-put! root "holographic_moe" holo-h))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

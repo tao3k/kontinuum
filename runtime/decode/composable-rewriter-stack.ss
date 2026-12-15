@@ -33,6 +33,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
                  certified-attention-upgrade-admissible?
                  entropy-sensor-attach-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
+                 holographic-moe-attach-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
@@ -306,6 +308,7 @@
        (avail-ram-mb : :fixnum)
        (floor-ram-mb : :fixnum := 8192)
        allow-sync-pack?: (allow-pack? : :boolean := #t)) => :boolean
+  (when prog (gpu-prog-has-recurrent? prog))
   (using (st stack :- c4-rewriter-stack)
     (let* ((has-moe? (and prog (gpu-program-has-moe? prog)))
            (has-q4?  (and (vector? st.q4gpu-entry) #t))
@@ -361,10 +364,42 @@
                              (if (and (certified-super32-bank? cb)
                                       (fx> (vector-length (certified-super32-bank-layers cb)) 0))
                                (begin (c4-rewriter-stack-set-certified-super32! stack tenc cb) #t)
-                               (begin (when (certified-super32-bank? cb) (certified-super32-bank-free! cb)) #f))))))))
-      (or q4-ok? cs-ok?))))
+                               (begin (when (certified-super32-bank? cb) (certified-super32-bank-free! cb)) #f)))))))
+           (has-holo? (and (holographic-router-tap? st.holographic-tap)
+                           (holographic-moe-corouter? st.holographic-moe-cr)))
+           (admit-hm  (and prog
+                           (holographic-moe-attach-admissible?
+                             has-moe? has-holo? active-turns avail-ram-mb floor-ram-mb 8192)))
+           (hm-ok?    (if (not admit-hm)
+                        #f
+                        (with-catch
+                          (lambda (e)
+                            (display "[c4-stack] deferred holographic-moe attach skipped: " (host-console-error-port))
+                            (display-exception e (host-console-error-port))
+                            #f)
+                          (lambda ()
+                            (let* ((tap (holographic-router-tap-discover! prog))
+                                   (cr  (holographic-moe-corouter-discover!
+                                          prog certificate: ZeroUlpExactCert.
+                                          spine-rows: 1 slc-ring-enabled?: #t))
+                                   (tot (fx+ (if (holographic-router-tap? tap) (holographic-router-tap-tap-buf-bytes tap) 0)
+                                             (if (holographic-moe-corouter? cr) (holographic-moe-corouter-mask-buf-bytes cr) 0))))
+                              (if (and (holographic-router-tap? tap) (holographic-router-tap-supported? tap)
+                                       (holographic-moe-corouter? cr) (holographic-moe-corouter-supported? cr)
+                                       (holographic-moe-attach-admissible?
+                                         has-moe? has-holo? active-turns avail-ram-mb floor-ram-mb tot))
+                                (begin
+                                  (set! st.holographic-tap tap)
+                                  (set! st.holographic-moe-cr cr)
+                                  (c4-rewriter-stack-sync! stack tenc)
+                                  #t)
+                                (begin
+                                  (when (holographic-router-tap? tap) (holographic-router-tap-free! tap))
+                                  (when (holographic-moe-corouter? cr) (holographic-moe-corouter-free! cr))
+                                  #f))))))))
+      (or q4-ok? cs-ok? hm-ok?))))
 
-;; Deterministic owned-GPU teardown BEFORE `model-session-close!` (`Theorem FDLS-8`).
+;; Deterministic owned-GPU teardown BEFORE `model-session-close!` (`Theorem FDLS-8` & `RWH-7`).
 (def (c4-rewriter-stack-free-owned! (stack : c4-rewriter-stack)
                                     (tenc-opt #f)) => :void
   (using (st stack :- c4-rewriter-stack)
@@ -372,6 +407,8 @@
           (mimo st.mimo-flash-bank)
           (cs32 st.certified-super32)
           (les  st.logit-entropy-sens)
+          (htap st.holographic-tap)
+          (hcr  st.holographic-moe-cr)
           (q4   (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
       (set! st.superstage-bank #f)
       (set! st.q4gpu-entry #f)
@@ -379,8 +416,14 @@
       (set! st.mimo-flash-bank #f)
       (set! st.certified-super32 #f)
       (set! st.logit-entropy-sens #f)
+      (set! st.holographic-tap #f)
+      (set! st.holographic-moe-cr #f)
       (when (graph-tape-encoder? tenc-opt)
         (c4-rewriter-stack-sync! stack (:- tenc-opt graph-tape-encoder)))
+      (when (holographic-router-tap? htap)
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (holographic-router-tap-free! (:- htap holographic-router-tap)))))
+      (when (holographic-moe-corouter? hcr)
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (holographic-moe-corouter-free! (:- hcr holographic-moe-corouter)))))
       (when (certified-super32-bank? cs32)
         (with-catch %composable-rewriter-stack-record-fault! (lambda () (certified-super32-bank-free! (:- cs32 certified-super32-bank)))))
       (when (logit-entropy-sensor? les)

@@ -200,6 +200,7 @@
         "serving-acceleration-policy"
         "weight-wiring-and-attention-cert-policy"
         "entropy-feedback-telemetry-policy"
+        "resumable-wiring-and-holographic-moe-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

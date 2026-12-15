@@ -544,6 +544,7 @@ def _compiled_serve_ssi_paths() -> List[Path]:
         Path("std") / "algorithms" / "serving-acceleration-policy.ss",
         Path("std") / "algorithms" / "weight-wiring-and-attention-cert-policy.ss",
         Path("std") / "algorithms" / "entropy-feedback-telemetry-policy.ss",
+        Path("runtime") / "residency" / "features" / "idwr-mesh" / "weight-wiring-scheduler.ss",
         Path("runtime") / "residency" / "features" / "idwr-mesh" / "worker-acceleration-telemetry.ss",
         Path("std") / "algorithms" / "breaker-birth-and-sse-framing-policy.ss",
     )

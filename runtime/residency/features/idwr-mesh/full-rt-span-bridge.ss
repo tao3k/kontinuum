@@ -23,12 +23,7 @@
                  breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  trace-jit-slot-scope-valid?)
-        (only-in :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
-                 +weight-advise-default-slice-mb+
-                 prefetch-slice-admissible?
-                 session-close-admissible?
-                 weight-advise-slice-plan)
-        (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy wiring-progress-clamp-advised)
+        "weight-wiring-scheduler.ss"
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -70,6 +65,8 @@
   full-rt-worker-ensure-trace-jit-locked!
   full-rt-worker-cancel-and-drain-prefetch-locked!
   full-rt-worker-spawn-weight-wiring-locked!
+  full-rt-worker-resume-weight-wiring-locked!
+  full-rt-worker-wiring-stats
   full-rt-worker-upgrade-arena-locked!
   full-rt-worker-run-span-first-stream!
   full-rt-span-cleanup-fault-count
@@ -127,7 +124,7 @@
    trace-jit
    (trace-jit-slot    : :fixnum)
    (trace-jit-vocab   : :fixnum)
-   prefetch-gen prefetch-spawned-gen prefetch-active prefetch-thread prefetch-advised-mb prefetch-total-mb)
+   wiring)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -139,8 +136,7 @@
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
-      (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-box #f)
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+      (create-weight-wiring-state))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -738,50 +734,22 @@
 
 ;; Cancel active background PTE-wiring worker and join it before session close/swap.
 (def (full-rt-worker-cancel-and-drain-prefetch-locked! (st : full-rt-worker-ctx)) => :boolean
-  (using (w st :- full-rt-worker-ctx)
-    (atomic-fxbox-fetch-add! w.prefetch-gen 1 (memory-order acquire-release))
-    (let ((th (atomic-box-swap! w.prefetch-thread #f (memory-order acquire-release))))
-      (when th (%full-rt-span-cleanup-step! "join-weight-wiring" (lambda () (host-thread-join! th)))))
-    (session-close-admissible?
-      (:- (atomic-fxbox-ref w.prefetch-gen (memory-order acquire)) :fixnum)
-      (:- (atomic-fxbox-ref w.prefetch-spawned-gen (memory-order acquire)) :fixnum)
-      (:- (atomic-fxbox-ref w.prefetch-active (memory-order acquire)) :fixnum))))
+  (weight-wiring-cancel-and-drain! (full-rt-worker-ctx-wiring st)))
 
-;; Off-lock generation-guarded MAP_SHARED MADV_WILLNEED PTE pre-wiring over 32 MiB slices.
+;; Off-lock generation-guarded resumable MAP_SHARED MADV_WILLNEED PTE pre-wiring.
 (def (full-rt-worker-spawn-weight-wiring-locked!
-       (st : full-rt-worker-ctx) (gguf : :string) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)) => :void
-  (using (w st :- full-rt-worker-ctx)
-    (full-rt-worker-cancel-and-drain-prefetch-locked! w)
-    (let* ((prog (and w.rt (model-session-graph w.rt)))
-           (fbytes (if (and prog (host-storage-file-exists? gguf)) (host-storage-file-size gguf) 0))
-           (fmb (if (and (integer? fbytes) (> fbytes 0)) (:- (quotient fbytes 1048576) :fixnum) 0))
-           (bud-mb (full-rt-compute-async-prefetch-budget-mb (avail-ram-fn) floor-mb fmb))
-           (tot-mb (fxmin fmb (fxmax 0 bud-mb)))
-           (offs (weight-advise-slice-plan fmb bud-mb +weight-advise-default-slice-mb+)))
-      (atomic-fxbox-set! w.prefetch-advised-mb 0 (memory-order release))
-      (atomic-fxbox-set! w.prefetch-total-mb tot-mb (memory-order release))
-      (when (and prog (pair? offs))
-        (let ((my-gen (fx+ (:- (atomic-fxbox-fetch-add! w.prefetch-gen 1 (memory-order acquire-release)) :fixnum) 1)))
-          (atomic-fxbox-set! w.prefetch-spawned-gen my-gen (memory-order release))
-          (atomic-fxbox-fetch-add! w.prefetch-active 1 (memory-order acquire-release))
-          (atomic-box-set! w.prefetch-thread
-            (host-thread-spawn/name 'weight-pte-wiring
-              (lambda ()
-                (try
-                  (%full-rt-span-cleanup-step! "weight-pte-wiring"
-                    (lambda ()
-                      (let lp ((xs offs))
-                        (when (pair? xs)
-                          (let* ((off-mb (:- (car xs) :fixnum))
-                                 (len-mb (fxmin +weight-advise-default-slice-mb+ (fxmax 0 (fx- fmb off-mb)))))
-                            (when (prefetch-slice-admissible?
-                                    my-gen (:- (atomic-fxbox-ref w.prefetch-gen (memory-order acquire)) :fixnum)
-                                    (:- (active-turns-fn) :fixnum) (:- (avail-ram-fn) :fixnum) floor-mb fmb off-mb len-mb)
-                              (gpu-prog-advise-file-range! prog gguf (* off-mb 1048576) (* len-mb 1048576))
-                              (atomic-fxbox-update! w.prefetch-advised-mb (lambda (cur) (wiring-progress-clamp-advised cur len-mb tot-mb)))
-                              (lp (cdr xs))))))))
-                  (finally (atomic-fxbox-fetch-sub! w.prefetch-active 1 (memory-order acquire-release))))))
-            (memory-order release)))))) (void))
+       (st : full-rt-worker-ctx) (gguf : :string) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)) => :boolean
+  (let ((prog (and (full-rt-worker-ctx-rt st) (model-session-graph (full-rt-worker-ctx-rt st)))))
+    (weight-wiring-start! (full-rt-worker-ctx-wiring st) prog gguf active-turns-fn avail-ram-fn floor-mb)))
+
+;; Resume paused PTE wiring quiescently from the saved cursor when `active-turns == 0`.
+(def (full-rt-worker-resume-weight-wiring-locked!
+       (st : full-rt-worker-ctx) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)) => :boolean
+  (let ((prog (and (full-rt-worker-ctx-rt st) (model-session-graph (full-rt-worker-ctx-rt st)))))
+    (weight-wiring-resume! (full-rt-worker-ctx-wiring st) prog active-turns-fn avail-ram-fn floor-mb)))
+
+(def (full-rt-worker-wiring-stats (st : full-rt-worker-ctx))
+  (weight-wiring-stats (full-rt-worker-ctx-wiring st)))
 
 ;; Quiescent deferred weight-arena + megakernel + strict 0-ULP certified Super32 upgrade.
 (def (full-rt-worker-upgrade-arena-locked!

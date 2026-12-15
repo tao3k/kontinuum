@@ -399,9 +399,17 @@ def _print_acceleration_summary(base_url: str) -> None:
             f"tjit=(cart={tjit.get('active_cartridges', 0)}, hits={tjit.get('live_hits', 0)}, "
             f"acc={tjit.get('live_draft_acc', 0)})"
         )
+    holo = accel.get("holographic_moe")
+    if isinstance(holo, dict):
+        parts.append(
+            f"holo=(L={holo.get('n_moe_layers', 0)}, coords={holo.get('holo_coords', 0)}, "
+            f"up={holo.get('mask_uploads', 0)}, clr={holo.get('slc_ring_clears', 0)})"
+        )
     wire = accel.get("weight_wiring")
     if isinstance(wire, dict):
-        parts.append(f"wiring={wire.get('advised_mb', 0)}/{wire.get('total_mb', 0)}MiB")
+        res_n = wire.get("resumes", 0)
+        suffix = f" (res={res_n})" if res_n else ""
+        parts.append(f"wiring={wire.get('advised_mb', 0)}/{wire.get('total_mb', 0)}MiB{suffix}")
     print(f"[accel] {' | '.join(parts)}")
 
 

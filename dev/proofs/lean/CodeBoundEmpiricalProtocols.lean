@@ -492,9 +492,17 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "long-horizon-lineage-coordinator:goal:long-horizon-lineage-seal-and-excise-corner",
                      goalAttackProbe "long-horizon-lineage-coordinator:goal:long-horizon-lineage-master-safety",
                      theoreticalBoundRefuteProbe "long-horizon-lineage-coordinator:attack:long-horizon-flat-unsealed-drift-and-dead-branch-counterexample"]
+  bind: resumableWiringAndHolographicMoeProtocol entry: resumableWiringAndHolographicMoeEntry
+    require_probes: [goalAttackProbe "resumable-wiring-and-holographic-moe:goal:resumable-wiring-and-holographic-moe-master-invariants",
+                     goalAttackProbe "resumable-wiring-and-holographic-moe:goal:reach-resumed-wiring-holographic-sync-and-clean-close",
+                     backwardRefuteProbe "resumable-wiring-and-holographic-moe:attack:double-turn-release-underflow",
+                     backwardRefuteProbe "resumable-wiring-and-holographic-moe:attack:resume-wiring-during-active-turn-or-cancel",
+                     backwardRefuteProbe "resumable-wiring-and-holographic-moe:attack:dense-or-inflight-holographic-moe-attach",
+                     backwardRefuteProbe "resumable-wiring-and-holographic-moe:attack:session-close-leaks-holographic-buffers",
+                     backwardReachProbe "resumable-wiring-and-holographic-moe:attack:safe-resumable-wiring-and-holographic-moe"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Seven Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Eight Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

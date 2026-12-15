@@ -363,6 +363,7 @@
         "head-bank-budget-policy"
         "features/device-wave-drivers/mcone-wave-driver"
         "features/device-wave-drivers/stratum-actuator"
+        "features/idwr-mesh/weight-wiring-scheduler"
         "features/idwr-mesh/worker-acceleration-telemetry"
         "features/idwr-mesh/full-rt-span-bridge"
         "features/idwr-mesh/full-rt-rpc"

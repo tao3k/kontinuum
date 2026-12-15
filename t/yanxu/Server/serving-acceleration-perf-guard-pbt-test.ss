@@ -1,0 +1,210 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Native `std/testing` Algorithm, Complexity & Performance-Regression Guard
+;;; (`t/yanxu/Server/serving-acceleration-perf-guard-pbt-test.ss`).
+;;;
+;;; Guards against performance & lifecycle regressions across:
+;;;   1. `resumable-wiring-and-holographic-moe-policy` (`O-const`, `< 25 us/op`)
+;;;   2. `entropy-feedback-telemetry-policy` (`O-const`, `< 25 us/op`)
+;;;   3. `worker-collect-acceleration-json` / `worker-decode-acceleration-json`
+;;;      (`<= 4096 B`, zero silent faults, `< 500 us/op` hot-path ceiling)
+;;;   4. `weight-wiring-scheduler` pause/resume/cancel-and-drain monotonicity
+;;;   5. Real Metal 3 `HolographicRouterTap` + `HolographicMoeCoRouter` quiescent
+;;;      MoE attach, dense 0-B fail-closed, per-turn SLC reset, and leak-free
+;;;      `c4-rewriter-stack-free-owned!` teardown.
+
+(import :std/test
+        :std/sync/atomic
+        (only-in :clan/poo/object .def .@ .call)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/testing/macros
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+                 active-graph-pipeline-profile)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits)
+        :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
+        :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/decode/holographic-router-tap
+        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/weight-wiring-scheduler
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry)
+
+(export serving-acceleration-perf-guard-pbt-test
+        resumable-wiring-and-holographic-moe-perf-spec-test)
+
+(.def (ResumableWiringAndHolographicMoeEngine. self [AlgorithmEngineBase.])
+  feature-name: 'resumable-wiring-and-holographic-moe
+  implementation-name: 'resumable-wiring-and-holographic-moe-policy
+  zero-ffi?: #t
+  zero-ulp-exact?: #t
+  policy: ResumableWiringAndHolographicMoePolicy.)
+
+(define-algorithm-spec ResumableWiringAndHolographicMoePerfSpec. [AlgorithmVerificationSpec.]
+  (engine: ResumableWiringAndHolographicMoeEngine.)
+  (feature: 'resumable-wiring-and-holographic-moe)
+  (zero-ffi?: #t)
+  (zero-ulp?: #t)
+  (properties
+    (property "turn-release-once is idempotent and never underflows" (spec)
+      (trials: 64) (seed: 4201)
+      ((turns (gen-fixnum-range 0 16)))
+      (let-values (((r1 t1) (turn-release-once-next #f turns)))
+        (let-values (((r2 t2) (turn-release-once-next r1 t1)))
+          (and r1 r2 (= t1 t2) (>= t1 0) (= t1 (max 0 (- turns 1)))))))
+    (property "wiring-cursor-advance is monotonic and bounded by total-mb" (spec)
+      (trials: 64) (seed: 4202)
+      ((tot (gen-fixnum-range 0 8192))
+       (cur (gen-fixnum-range 0 8192))
+       (slc (gen-fixnum-range 0 256)))
+      (let* ((c0  (min cur tot))
+             (nxt (wiring-cursor-advance c0 slc tot)))
+        (and (>= nxt c0) (<= nxt tot))))
+    (property "dense models always fail closed for holographic MoE attach" (spec)
+      (trials: 64) (seed: 4203)
+      ((avail (gen-fixnum-range 0 65536))
+       (bytes (gen-fixnum-range 1 65536)))
+      (not (holographic-moe-attach-admissible? #f #f 0 avail 8192 bytes)))
+    (property "closed session forbids live holographic buffers" (spec)
+      (trials: 32) (seed: 4204)
+      ((tap? (gen-bool))
+       (cr?  (gen-bool)))
+      (eq? (holographic-teardown-complete? tap? cr? #f)
+           (and (not tap?) (not cr?)))))
+  (complexity
+    (complexity-law "policy admission and cursor advance are O(1)" (spec)
+      (class: 'O-const)
+      (sizes: (64 256 1024 4096))
+      (setup: (n) n)
+      (op: (n _sz)
+        (let ((ok1 (wiring-resume-admissible? #t 0 0 (+ 8704 n) 8192 32 (+ 64 n)))
+              (c1  (wiring-cursor-advance 32 32 (+ 64 n)))
+              (ok2 (holographic-moe-attach-admissible? #t #f 0 (+ 8704 n) 8192 6872)))
+          (and ok1 ok2 (> c1 32))))))
+  (benchmarks
+    (benchmark "resumable-wiring + holographic-moe policy hot path" (spec)
+      (iters: 2000) (warmup: 200) (samples: 5)
+      (max-us-per-op: 25.0)
+      (setup: () #f)
+      (op: (_fx)
+        (and (wiring-resume-admissible? #t 0 0 12288 8192 32 1465)
+             (= (wiring-cursor-advance 32 32 1465) 64)
+             (holographic-moe-attach-admissible? #t #f 0 12288 8192 6872))))
+    (benchmark "entropy-feedback-govern-gamma hot path" (spec)
+      (iters: 2000) (warmup: 200) (samples: 5)
+      (max-us-per-op: 25.0)
+      (setup: () #f)
+      (op: (_fx)
+        (let* ((fr (silicon-entropy-sample-fresh? 42 41))
+               (ew (silicon-entropy-ewma-step #t 800 400))
+               (gm (entropy-feedback-govern-gamma 4 3 5 15 fr ew 3000)))
+          (= gm 6))))
+    (benchmark "telemetry JSON encode + decode roundtrip <= 4096 B" (spec)
+      (iters: 200) (warmup: 20) (samples: 5)
+      (max-us-per-op: 500.0)
+      (setup: () #f)
+      (op: (_fx)
+        (let* ((u8  (worker-collect-acceleration-json #f #f #f 640 1465 640 2))
+               (obj (worker-decode-acceleration-json u8)))
+          (and (<= (u8vector-length u8) 4096)
+               (hash-table? obj)
+               (hash-table? (hash-get obj "weight_wiring"))))))))
+
+(def (%build-synth-moe-prog (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum))
+  (let ((prog (gpu-prog-create #f 256)))
+    (do ((l 0 (+ l 1))) ((>= l n-layers))
+      (let ((log-b (gpu-prog-alloc-raw-buf! prog (* 16 n-experts 4) 0))
+            (id-b  (gpu-prog-alloc-raw-buf! prog (* 16 top-k 4) 0))
+            (w-b   (gpu-prog-alloc-raw-buf! prog (* 16 top-k 4) 0)))
+        (gpu-prog-append-op!
+          prog +mg-op-router-topk+
+          (list log-b id-b w-b 0) '()
+          (list 256 n-experts top-k 0) '())))
+    (.call (active-graph-pipeline-profile) .stage-libraries! prog)
+    prog))
+
+(def (%build-synth-dense-prog)
+  (let* ((prog (gpu-prog-create #f 256))
+         (qb   (gpu-prog-alloc-raw-buf! prog (* 16 4 128 4) 0))
+         (kb   (gpu-prog-alloc-raw-buf! prog (* 256 2 128 2) 0))
+         (vb   (gpu-prog-alloc-raw-buf! prog (* 256 2 128 2) 0))
+         (ob   (gpu-prog-alloc-raw-buf! prog (* 16 4 128 4) 0))
+         (sc32 (f32->u32-bits (/ 1.0 (sqrt 128.0)))))
+    (gpu-prog-append-op! prog +mg-op-gqa-attn+ (list qb kb vb ob) '() (list 4 2 128 256 0 0) (list sc32))
+    prog))
+
+(define-algorithm-test-suite
+  resumable-wiring-and-holographic-moe-perf-spec-test
+  "Native std/testing Performance & Complexity Guards"
+  ResumableWiringAndHolographicMoePerfSpec.)
+
+(def serving-acceleration-perf-guard-pbt-test
+  (test-suite "Serving Acceleration Performance-Guard & Holographic MoE Lifecycle PBT"
+    (test-case "1. Real Metal 3 quiescent MoE holographic attach, turn reset, telemetry, and leak-free teardown"
+      (reset-worker-accel-telemetry-fault-count!)
+      (let* ((prog (begin (%build-synth-moe-prog 4 16 4)))
+             (tenc (make-metal-tape-encoder prog))
+             (c4   (create-c4-rewriter-stack)))
+        (dynamic-wind
+          void
+          (lambda ()
+            ;; Inflight turn (`active-turns = 1`) MUST NOT attach
+            (check (rewriter-stack-upgrade-deferred-arena! c4 prog tenc 1 16384 8192) => #f)
+            (check (c4-rewriter-stack-active-holographic-tap c4) => #f)
+            (check (c4-rewriter-stack-active-holographic-moe-corouter c4) => #f)
+            ;; Quiescent (`active-turns = 0`, RAM headroom ok) MUST attach BOTH tap + corouter
+            (check (rewriter-stack-upgrade-deferred-arena! c4 prog tenc 0 16384 8192) => #t)
+            (let ((tap (c4-rewriter-stack-active-holographic-tap c4))
+                  (cr  (c4-rewriter-stack-active-holographic-moe-corouter c4)))
+              (check (holographic-router-tap? tap) => #t)
+              (check (holographic-moe-corouter? cr) => #t)
+              ;; Zero-bleed turn reset clears SLC ring
+              (check (c4-rewriter-stack-on-turn-reset! c4) => #t)
+              ;; Telemetry JSON roundtrip carries holographic_moe + weight_wiring <= 4096 B
+              (let* ((u8  (worker-collect-acceleration-json c4 #f #f 512 1024 512 1))
+                     (obj (worker-decode-acceleration-json u8))
+                     (hm  (and (hash-table? obj) (hash-get obj "holographic_moe")))
+                     (ww  (and (hash-table? obj) (hash-get obj "weight_wiring"))))
+                (check (<= (u8vector-length u8) 4096) => #t)
+                (check (hash-table? hm) => #t)
+                (check (hash-get hm "n_moe_layers") => 4)
+                (check (>= (hash-get hm "slc_ring_clears") 1) => #t)
+                (check (hash-get ww "resumes") => 1)
+                (check (worker-accel-telemetry-fault-count) => 0))
+              ;; Leak-free teardown MUST free both tap and corouter BEFORE session close
+              (c4-rewriter-stack-free-owned! c4 tenc)
+              (check (holographic-router-tap-freed? tap) => #t)
+              (check (holographic-moe-corouter-freed? cr) => #t)
+              (check (c4-rewriter-stack-active-holographic-tap c4) => #f)
+              (check (c4-rewriter-stack-active-holographic-moe-corouter c4) => #f)))
+          (lambda ()
+            (c4-rewriter-stack-free-owned! c4 tenc)
+            (gpu-prog-close! prog)))))
+
+    (test-case "3. Dense model strictly allocates 0 B for holographic MoE (fail-closed)"
+      (let* ((prog (%build-synth-dense-prog))
+             (tenc (make-metal-tape-encoder prog))
+             (c4   (create-c4-rewriter-stack)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (rewriter-stack-upgrade-deferred-arena! c4 prog tenc 0 16384 8192)
+            (check (c4-rewriter-stack-active-holographic-tap c4) => #f)
+            (check (c4-rewriter-stack-active-holographic-moe-corouter c4) => #f))
+          (lambda ()
+            (c4-rewriter-stack-free-owned! c4 tenc)
+            (gpu-prog-close! prog)))))
+
+    (test-case "4. Weight wiring scheduler cancel-and-drain resets state fail-closed"
+      (let ((ws (create-weight-wiring-state)))
+        (check (weight-wiring-cancel-and-drain! ws) => #t)
+        (check (weight-wiring-resume! ws #f (lambda () 0) (lambda () 16384) 8192) => #f)
+        (let-values (((adv tot cur res) (weight-wiring-stats ws)))
+          (check adv => 0)
+          (check tot => 0)
+          (check cur => 0)
+          (check res => 0))))))

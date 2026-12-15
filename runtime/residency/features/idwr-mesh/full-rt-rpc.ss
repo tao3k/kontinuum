@@ -22,6 +22,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
                  full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
+                 turn-release-once-next)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl current-enable-thinking?)
@@ -37,6 +39,8 @@
                  c4-rewriter-stack? create-c4-rewriter-stack
                  c4-rewriter-stack-attach-live-four-dim!
                  c4-rewriter-stack-active-logit-entropy-sensor
+                 c4-rewriter-stack-on-turn-reset!
+                 c4-rewriter-stack-sync-hologram-after-prefill!
                  c4-rewriter-stack-free-owned!)
         "worker-acceleration-telemetry.ss"
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
@@ -421,7 +425,12 @@
           (begin
             (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
-          (begin
+          (let ((turn-rel? (make-atomic-fxbox 0)))
+            (def (release-turn-once!)
+              (if (fx= (atomic-fxbox-swap! turn-rel? 1 (memory-order acquire-release)) 0)
+                (let-values (((_r nxt) (turn-release-once-next #f (:- (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) :fixnum))))
+                  (atomic-fxbox-fetch-sub! %full-rt-active-turns 1 (memory-order acquire-release)) nxt)
+                (:- (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) :fixnum)))
             (atomic-fxbox-fetch-add! %full-rt-active-turns 1 (memory-order acquire-release))
             (try
               (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
@@ -431,13 +440,12 @@
                    (strat     (with-catch (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (resolve-decode-strategy "tree-spec"))
                                           (lambda () (resolve-decode-strategy strat-nm)))))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
-              ;; Attach 4D C4 stack BEFORE prefill so cold Turn 1 prefill runs fused (`Theorem FDLS-4`).
               (let ((bk (%ensure-slot-backend-locked! st strat use-span?)))
-              (let-values (((ntoks _saved)
-                            (parameterize ((current-enable-thinking? think-val))
-                              (full-rt-worker-begin-chat-lcp-locked! st turns-str))))
+              (let ((c4-pre (full-rt-worker-ctx-c4-stack st))) (when (c4-rewriter-stack? c4-pre) (c4-rewriter-stack-on-turn-reset! c4-pre)))
+              (let-values (((ntoks _saved) (parameterize ((current-enable-thinking? think-val)) (full-rt-worker-begin-chat-lcp-locked! st turns-str))))
                 (let* ((rt   (full-rt-worker-ctx-rt st))
                        (prog (model-session-graph rt))
+                       (_hs  (let ((c4-p (full-rt-worker-ctx-c4-stack st))) (when (and (> ntoks 0) (c4-rewriter-stack? c4-p)) (c4-rewriter-stack-sync-hologram-after-prefill! c4-p (make-metal-tape-encoder prog)))))
                        (vs   (model-session-vocab-size rt))
                        (dt   (max 1 (- (%now-us) t0)))
                        (rss0 (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
@@ -580,29 +588,21 @@
                                                  (memv (car em-rev) (model-session-eos-ids rt))))
                                  (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0))
                                  (egov-opt  (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
-                                 (meta-u8   (worker-collect-acceleration-json
-                                              (full-rt-worker-ctx-c4-stack st)
-                                              (full-rt-worker-ctx-trace-jit st)
-                                              egov-opt
-                                              (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefetch-advised-mb st) (memory-order acquire)) :fixnum)
-                                              (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefetch-total-mb st) (memory-order acquire)) :fixnum)))
+                                 (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st)))
+                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res)))
                                  (meta-len  (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn
                                 (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
-                                  (list emitted-n
-                                        (vector-ref tel-summary 1)
-                                        (vector-ref tel-summary 2)
-                                        (vector-ref tel-summary 3)
-                                        (vector-ref tel-summary 4)
-                                        (vector-ref tel-summary 5)
-                                        rss-end 0 fr-code meta-len))
+                                  (list emitted-n (vector-ref tel-summary 1) (vector-ref tel-summary 2)
+                                        (vector-ref tel-summary 3) (vector-ref tel-summary 4)
+                                        (vector-ref tel-summary 5) rss-end 0 fr-code meta-len))
                                 meta-u8 meta-len)
                               (force-output conn)))
-                            ;; Post-turn quiescent deferred dense arena upgrade (zero Turn-1 latency)
-                            (when (fx<= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 1)
-                              (full-rt-worker-upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192))))))))))))
-              (finally (atomic-fxbox-fetch-sub! %full-rt-active-turns 1 (memory-order acquire-release))))))))))
+                            (when (fx= (release-turn-once!) 0)
+                              (full-rt-worker-upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192)
+                              (full-rt-worker-resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192))))))))))))
+              (finally (release-turn-once!)))))))))
 
 (def (%client-next-seq! client) => :fixnum
   (fx+ (atomic-fxbox-fetch-add! (.@ client seq-box) 1 (memory-order relaxed)) 1))
