@@ -587,9 +587,10 @@
                                                   m
                                                   (bitwise-ior m (arithmetic-shift 1 b)))))))
                                (gdn-m   (mimo-normalize-gdn-mask amask eff-K))
-                               (_mask   (when (and installed? (not (fx= (atomic-box-ref mask-box) gdn-m)))
-                                          (atomic-box-set! mask-box gdn-m)
-                                          (graph-tape-invalidate-tapes! tenc)))
+                               (_mask   (when installed?
+                                          (let ((prev-m (atomic-box-swap! mask-box gdn-m (memory-order acquire-release))))
+                                            (unless (fx= prev-m gdn-m)
+                                              (graph-tape-invalidate-tapes! tenc)))))
                                (n-cmp   (if (fx< eff-K K) (fx+ compacts 1) compacts))
                                (wt0     (%now-ms))
                                (plan-u8 (stage-continuous-batch-plan! emmu eff-K P S min-cap depths active-mask: amask))

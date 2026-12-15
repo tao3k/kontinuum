@@ -45,7 +45,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-c-compiler)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old! atomic-box-try-set-once!))
 
 (export proto:/kontinuum-idwr-mesh
         (struct-out idwr-mesh-actor-handle)
@@ -238,8 +239,7 @@
          (t-rejs  (make-atomic-box 0)))
 
     (def (cleanup-runtime!)
-      (unless (atomic-box-ref closed?)
-        (atomic-box-set! closed? #t)
+      (when (atomic-box-try-set-once! closed? #t)
         (hash-for-each (lambda (_k v) (idwr-emmu-scope-close! (vector-ref v 0))) scopes)
         (hash-clear! scopes)
         (idwr-emmu-rt-close! rt)))

@@ -178,8 +178,8 @@
                 (not (fx= n-act prev-n))
                 (>= (- now prev-ms) 200))
           (begin
-            (atomic-fxbox-set! %last-tuner-tick-ms-b (if (fixnum? now) now 0) (memory-order release))
-            (atomic-fxbox-set! %last-tuner-active-n-b n-act (memory-order release))
+            (atomic-fxbox-swap! %last-tuner-tick-ms-b (if (fixnum? now) now 0) (memory-order acquire-release))
+            (atomic-fxbox-swap! %last-tuner-active-n-b n-act (memory-order acquire-release))
             (online-profile-tuner-tick! s active now (has-active-vm-programs? s)))
           (scheduler-fastpath-record-tuner-skip!))
         (cond

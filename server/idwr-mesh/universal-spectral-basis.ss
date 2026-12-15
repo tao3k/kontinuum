@@ -23,7 +23,8 @@
         universal-basis-try-http-route!
         universal-spectral-serve-contract-admitted?)
 
-(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -167,10 +168,9 @@
                   )))
 
 (def (close-universal-spectral-basis! ub)
-  (let ((b (atomic-box-ref (.@ ub basis-box))))
+  (let ((b (atomic-box-take! (.@ ub basis-box))))
     (when b
-      (close-spectral-bank! b)
-      (atomic-box-set! (.@ ub basis-box) #f))))
+      (close-spectral-bank! b))))
 
 (def (universal-basis-transfer! gw qwen-prompt gemma-prompt session-id tenant-dom)
   (mesh-with-owned-lock (.@ gw gpu-mutex)

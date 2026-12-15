@@ -329,15 +329,20 @@
     (let* ((want (fx- end start)))
       (if (or (fx<= want 0) (hermetic-byte-port-closed? port))
         0
-        (let* ((src (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
-               (len (u8vector-length src))
-               (pos (atomic-fxbox-ref (%hermetic-byte-port-pos-box port) (memory-order acquire)))
-               (avail (fxmax 0 (fx- len pos)))
-               (take  (fxmin want avail)))
-          (when (fx> take 0)
-            (subu8vector-move! src pos (fx+ pos take) buf start)
-            (atomic-fxbox-set! (%hermetic-byte-port-pos-box port) (fx+ pos take) (memory-order release)))
-          take)))
+        (let* ((src   (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
+               (len   (u8vector-length src))
+               (pbox  (%hermetic-byte-port-pos-box port)))
+          (let lp ()
+            (let* ((pos   (atomic-fxbox-ref pbox (memory-order acquire)))
+                   (avail (fxmax 0 (fx- len pos)))
+                   (take  (fxmin want avail)))
+              (if (fx<= take 0)
+                0
+                (if (fx= (atomic-fxbox-compare-and-swap! pbox pos (fx+ pos take) (memory-order acquire-release)) pos)
+                  (begin
+                    (subu8vector-move! src pos (fx+ pos take) buf start)
+                    take)
+                  (lp))))))))
     (:- (read-subu8vector buf start end port) :fixnum)))
 
 (def (host-port-write-subu8vector! (buf : :u8vector) (start : :fixnum) (end : :fixnum) port) => :fixnum

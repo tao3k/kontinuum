@@ -18,6 +18,7 @@
         mesh-emmu-feedback-contract-admitted?)
 
 (import :std/sync/atomic :std/interface
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "types.ss"
         :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
@@ -138,8 +139,8 @@
                   ))))
 
 (def (close-mesh-emmu-feedback! fb)
-  (let ((s (atomic-box-ref (.@ fb s32-box))))
-    (when s (interval-pruner-close! s) (atomic-box-set! (.@ fb s32-box) #f))))
+  (let ((s (atomic-box-take! (.@ fb s32-box))))
+    (when s (interval-pruner-close! s))))
 
 ;; 1. Online V_24 Absorption (`verdict = "absorb"`):
 ;;    Absorb CEGAR-escalated OOD wave into session's 24 EMMU spectral heads,
@@ -192,11 +193,11 @@
                  (s32ok (interval-pruner-build-block! slab 0 k128 1 dom 0)))
             (if (and (> gen 0) (= pok 1) (= s32ok 1))
               (begin
-                (when old-sb (close-spectral-bank! old-sb))
-                (atomic-box-set! (.@ ent sb-box) new-sb)
+                (let ((prev-sb (atomic-box-swap! (.@ ent sb-box) new-sb (memory-order acquire-release))))
+                  (when prev-sb (close-spectral-bank! prev-sb)))
                 (atomic-box-set! (.@ ent heads-box) merged)
                 (atomic-box-set! (.@ ent seam-box) seam)
-                (atomic-box-set! (.@ ent h-spine-box) hsp)
+                (atomic-box-swap! (.@ ent h-spine-box) hsp (memory-order acquire-release))
                 (atomic-box-set! (.@ ent epoch-box) gen)
                 (atomic-box-set! (.@ ent verified-hsp-box) hsp)
                 (atomic-box-set! (.@ ent verified-hds-box) (%copy-f32 merged))

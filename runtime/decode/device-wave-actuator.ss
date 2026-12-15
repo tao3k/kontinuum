@@ -41,7 +41,8 @@
         "prewarm-egraph-autolock.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old! atomic-box-take!))
 
 (export
   make-metal-tape-encoder
@@ -356,14 +357,12 @@
           (lambda ()
             (atomic-box-set! s32-on? #f)
             (c4-rewriter-stack-set-super32! rw-stack tenc #f)
-            (let ((b (atomic-box-ref s32-bank)))
+            (let ((b (atomic-box-take! s32-bank)))
               (when (super32-layer-bank? b)
-                (super32-layer-bank-free! (:- b super32-layer-bank))
-                (atomic-box-set! s32-bank #f)))
-            (let ((d (atomic-box-ref s32-drv)))
+                (super32-layer-bank-free! (:- b super32-layer-bank))))
+            (let ((d (atomic-box-take! s32-drv)))
               (when (device-gqa-super32-driver? d)
-                (device-gqa-super32-free! d)
-                (atomic-box-set! s32-drv #f)))
+                (device-gqa-super32-free! d)))
             (void))
         .super32-stats:
           (lambda ()
@@ -406,10 +405,9 @@
           (lambda ()
             (atomic-box-set! stopm-on? #f)
             (c4-rewriter-stack-set-super-topm! rw-stack tenc #f)
-            (let ((b (atomic-box-ref stopm-bank)))
+            (let ((b (atomic-box-take! stopm-bank)))
               (when (super-topm-bank? b)
-                (super-topm-bank-free! (:- b super-topm-bank))
-                (atomic-box-set! stopm-bank #f)))
+                (super-topm-bank-free! (:- b super-topm-bank))))
             (void))
         .super-topm-stats:
           (lambda ()
@@ -448,8 +446,8 @@
                                       (not (persistent-megakernel-bank-q4gpu-enabled?
                                              (:- cur persistent-megakernel-bank))))
                              (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
-                             (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank))
-                             (atomic-box-set! pvm-bank #f)))
+                             (when (eq? (atomic-box-compare-and-swap! pvm-bank cur #f (memory-order acquire-release)) cur)
+                               (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank)))))
                    (b      (or (atomic-box-ref pvm-bank)
                                (let ((nb (persistent-megakernel-bank-create!
                                            prog k-res: k-res q4gpu-arena: eff-q4)))
@@ -471,10 +469,9 @@
           (lambda ()
             (atomic-box-set! pvm-on? #f)
             (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
-            (let ((b (atomic-box-ref pvm-bank)))
+            (let ((b (atomic-box-take! pvm-bank)))
               (when (persistent-megakernel-bank? b)
-                (persistent-megakernel-bank-free! (:- b persistent-megakernel-bank))
-                (atomic-box-set! pvm-bank #f)))
+                (persistent-megakernel-bank-free! (:- b persistent-megakernel-bank))))
             (void))
         .persistent-megakernel-stats:
           (lambda ()
@@ -500,8 +497,8 @@
                                       (not (persistent-megakernel-bank-q4gpu-enabled?
                                              (:- cur persistent-megakernel-bank))))
                              (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
-                             (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank))
-                             (atomic-box-set! pvm-bank #f)))
+                             (when (eq? (atomic-box-compare-and-swap! pvm-bank cur #f (memory-order acquire-release)) cur)
+                               (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank)))))
                    (b      (or (atomic-box-ref pvm-bank)
                                (let ((nb (persistent-megakernel-bank-create!
                                            prog q4gpu-arena: eff-q4)))
@@ -596,17 +593,15 @@
                              (let ((v (ticket-matches-actuator? tk bid expected-epoch)))
                                (if (= v +ticket-completed+)
                                  (let ((rc (gpu-prog-wait-ticket! prog (wave-ticket-slot-id tk)))
-                                       (t0 (atomic-box-ref prn-tkt0)))
+                                       (t0 (atomic-box-swap! prn-tkt0 -1 (memory-order acquire-release))))
                                    (when (>= t0 0)
-                                     (atomic-box-set! prn-tkt0 -1)
                                      (gpu-prog-wait-ticket! prog t0))
                                    rc)
                                  v)))
         .release-tickets!: (lambda () (gpu-prog-release-tickets! prog))
         .end-wave!:        (lambda (bn lm adv out-preds meta4)
                              (let ((rc (gpu-prog-end-wave! prog bn lm adv out-preds meta4)))
-                               (when (atomic-box-ref prn-ran?)
-                                 (atomic-box-set! prn-ran? #f)
+                               (when (atomic-box-take! prn-ran?)
                                  (let ((p (atomic-box-ref prn-box)))
                                    (when p
                                      (%check-pruner-health! p prn-cd prn-streak)
@@ -641,7 +636,7 @@
                                            (atomic-box-update! roi-prn-s (lambda (cur) (+ cur dt))))))
                                      (atomic-box-update! roi-step (lambda (cur) (+ cur 1)))
                                      (when (and (= rs 7) (> (atomic-box-ref roi-prn-s) (* (atomic-box-ref roi-base-s) 1.02)))
-                                       (atomic-box-set! prn-on? #f)))
+                                       (atomic-box-take! prn-on?)))
                                    (when (and prn (= r 0))
                                      (%check-pruner-health! prn prn-cd prn-streak))
                                    (let ((p (and (atomic-box-ref prn-on?) (atomic-box-ref prn-box))))

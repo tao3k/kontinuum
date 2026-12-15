@@ -258,7 +258,14 @@
   (let* ((avec (graph-diff-morphism-audit-vec gdm))
          (ab   (graph-diff-morphism-audit-base gdm))
          (rbox (graph-diff-morphism-retry-box gdm))
-         (cur-r (atomic-fxbox-ref rbox (memory-order acquire)))
+         (cur-r (let lp ()
+                  (let* ((c (atomic-fxbox-ref rbox (memory-order acquire)))
+                         (n (if (fx>= c +GDM-MAX-RETRIES+) +GDM-MAX-RETRIES+ (fx+ c 1))))
+                    (if (fx= n c)
+                      c
+                      (if (fx= (atomic-fxbox-compare-and-swap! rbox c n (memory-order acquire-release)) c)
+                        c
+                        (lp))))))
          (next-r (fx+ cur-r 1)))
     (graph-diff-audit-cell-rejected-waves-set!
       avec ab (fx+ (graph-diff-audit-cell-rejected-waves-ref avec ab) 1))
@@ -277,7 +284,6 @@
          avec ab (fx+ (graph-diff-audit-cell-cardinality-rejects-ref avec ab) 1))))
     (if (fx> next-r +GDM-MAX-RETRIES+)
       (begin
-        (atomic-fxbox-set! rbox +GDM-MAX-RETRIES+ (memory-order release))
         (atomic-fxbox-set! (graph-diff-morphism-mode-box gdm)
                            +GDM-MODE-FALLBACK+ (memory-order release))
         (graph-diff-audit-cell-retry-streak-set! avec ab +GDM-MAX-RETRIES+)
@@ -285,7 +291,6 @@
           avec ab (fx+ (graph-diff-audit-cell-fallback-count-ref avec ab) 1))
         'fallback-symbolic)
       (begin
-        (atomic-fxbox-set! rbox next-r (memory-order release))
         (graph-diff-audit-cell-retry-streak-set! avec ab next-r)
         reason))))
 

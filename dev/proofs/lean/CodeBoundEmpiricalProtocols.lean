@@ -429,9 +429,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "entropy-feedback-telemetry:attack:high-surprisal-unthrottled-widening",
                      backwardRefuteProbe "entropy-feedback-telemetry:attack:oversized-or-overflow-telemetry",
                      backwardReachProbe "entropy-feedback-telemetry:attack:safe-entropy-feedback-and-telemetry"]
+  bind: globalAtomicToctouAndOwnershipTakeProtocol entry: globalAtomicToctouAndOwnershipTakeEntry
+    require_probes: [boundaryKillProbe "global-atomic-toctou-and-ownership-take:atomic-take-latch-watermark-and-lowered-bounds",
+                     concurrencyKillProbe "global-atomic-toctou-and-ownership-take:concurrent-8thread-double-free-and-signal-storm",
+                     goalAttackProbe "global-atomic-toctou-and-ownership-take:goal:take-latch-watermark-flag-and-snap-corner",
+                     goalAttackProbe "global-atomic-toctou-and-ownership-take:goal:zero-double-free-or-watermark-regression",
+                     backwardRefuteProbe "global-atomic-toctou-and-ownership-take:attack:unlocked-toctou-double-free-race"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Five Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Six Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

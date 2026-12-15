@@ -1910,7 +1910,7 @@ def main() -> int:
                 "remote-moe-worker-fault-count",
                 "reset-remote-moe-worker-fault-count!",
                 "(run-box (make-atomic-fxbox 1))",
-                "(atomic-fxbox-set! run-box 0 (memory-order release))",
+                "(atomic-fxbox-take-flag! run-box)",
                 "(atomic-fxbox-ref run-box (memory-order acquire))",
                 "seq-box:   (make-atomic-fxbox 100)",
             ),
@@ -2006,7 +2006,7 @@ def main() -> int:
             (
                 "(thr-b       (make-atomic-box #f))",
                 "(atomic-box-set! (.@ gw thread-box) th (memory-order release))",
-                "(atomic-box-ref (.@ gw thread-box) (memory-order acquire))",
+                "(atomic-box-take! (.@ gw thread-box))",
             ),
         ),
         (
@@ -2519,6 +2519,193 @@ def main() -> int:
             if found_unl:
                 global_prod_unlocked_lexical_atomic_box_rmw_violations.append((fp, "unlocked-lexical-atomic-box-rmw"))
 
+    # Global zero unlocked check-then-set atomic-box TOCTOU + unlocked atomic-fxbox TOCTOU/lexical-RMW gate
+    global_prod_unlocked_atomic_box_toctou_violations = []
+    global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations = []
+    def _c15_is_lock_head(hd):
+        if not isinstance(hd, str):
+            return False
+        return (("lock" in hd or "fifo-gate" in hd or "mutex" in hd) and
+                (hd.startswith("with-") or hd.startswith("%with-") or hd.startswith("call-with-") or hd.endswith("-lock")))
+    def _c15_is_locked_fname(fname):
+        return ("-locked" in fname or fname.endswith("locked!")) and "unlocked" not in fname
+    def _c15_is_lock_node(nd):
+        if not isinstance(nd, list) or not nd:
+            return False
+        hd = nd[0] if isinstance(nd[0], str) else None
+        if _c15_is_lock_head(hd):
+            return True
+        if hd == ".call" and len(nd) >= 3 and isinstance(nd[2], str) and _c15_is_lock_head(nd[2]):
+            return True
+        return False
+    def _c15_key(nd):
+        if isinstance(nd, str):
+            return nd
+        if isinstance(nd, list):
+            return "(" + " ".join(_c15_key(x) for x in nd) + ")"
+        return ""
+    def _c15_tainted(nd, ref_op, env):
+        cells = set()
+        if isinstance(nd, str):
+            if nd in env:
+                cells.update(env[nd])
+            return cells
+        if isinstance(nd, list) and nd:
+            if nd[0] == ref_op and len(nd) >= 2:
+                cells.add(_c15_key(nd[1]))
+                return cells
+            for sub in nd:
+                cells.update(_c15_tainted(sub, ref_op, env))
+        return cells
+    def _c15_collect_cas_owned(nd, out_set):
+        if isinstance(nd, list) and nd:
+            if nd[0] in ("atomic-fxbox-compare-and-swap!", "atomic-box-compare-and-swap!") and len(nd) >= 2:
+                out_set.add(_c15_key(nd[1]))
+            for sub in nd:
+                _c15_collect_cas_owned(sub, out_set)
+    def _c15_has_set(nd, targets, set_op, owned):
+        if not isinstance(nd, list) or not nd:
+            return False
+        hd = nd[0] if isinstance(nd[0], str) else None
+        if _c15_is_lock_node(nd):
+            return False
+        if hd in ("if", "when", "unless") and len(nd) >= 3:
+            cas_owned = set(owned)
+            _c15_collect_cas_owned(nd[1], cas_owned)
+            if _c15_has_set(nd[1], targets, set_op, owned):
+                return True
+            if _c15_has_set(nd[2], targets, set_op, cas_owned):
+                return True
+            return any(_c15_has_set(br, targets, set_op, owned) for br in nd[3:])
+        if hd == set_op and len(nd) >= 3:
+            k = _c15_key(nd[1])
+            if k in targets and k not in owned:
+                return True
+        return any(_c15_has_set(sub, targets, set_op, owned) for sub in nd)
+    for fp, full_code in _c10_code_cache:
+        has_bx = ("atomic-box-set!" in full_code and "atomic-box-ref" in full_code)
+        has_fx = ("atomic-fxbox-set!" in full_code and "atomic-fxbox-ref" in full_code)
+        if not has_bx and not has_fx:
+            continue
+        toks = _rx_raw_box_tok.findall(full_code)
+        ti, tn = 0, len(toks)
+        def _parse_c15():
+            nonlocal ti
+            t = toks[ti]
+            if t in ("(", "["):
+                cl = ")" if t == "(" else "]"
+                ti += 1
+                xs = []
+                while ti < tn and toks[ti] != cl:
+                    xs.append(_parse_c15())
+                if ti < tn:
+                    ti += 1
+                return xs
+            ti += 1
+            return t
+        roots_c15 = []
+        while ti < tn:
+            if toks[ti] in (")", "]"):
+                ti += 1
+                continue
+            roots_c15.append(_parse_c15())
+        found_bx_toctou = False
+        found_fx_toctou_rmw = False
+        def _walk_c15_seq(nodes, eb, ef, in_lock, owned):
+            ceb, cef = dict(eb), dict(ef)
+            for nd in nodes:
+                if found_bx_toctou and found_fx_toctou_rmw:
+                    return
+                if isinstance(nd, list) and len(nd) >= 3 and nd[0] in ("define", "def") and isinstance(nd[1], str):
+                    _walk_c15(nd[2], ceb, cef, in_lock, owned)
+                    tb = _c15_tainted(nd[2], "atomic-box-ref", ceb)
+                    tf = _c15_tainted(nd[2], "atomic-fxbox-ref", cef)
+                    if tb:
+                        ceb[nd[1]] = tb
+                    else:
+                        ceb.pop(nd[1], None)
+                    if tf:
+                        cef[nd[1]] = tf
+                    else:
+                        cef.pop(nd[1], None)
+                    continue
+                _walk_c15(nd, ceb, cef, in_lock, owned)
+        def _walk_c15(nd, eb, ef, in_lock, owned):
+            nonlocal found_bx_toctou, found_fx_toctou_rmw
+            if (found_bx_toctou and found_fx_toctou_rmw) or not isinstance(nd, list) or not nd:
+                return
+            hd = nd[0] if isinstance(nd[0], str) else None
+            if _c15_is_lock_node(nd):
+                _walk_c15_seq(nd[1:], eb, ef, True, owned)
+                return
+            if not in_lock and hd in ("when", "unless", "if") and len(nd) >= 3:
+                cas_owned = set(owned)
+                _c15_collect_cas_owned(nd[1], cas_owned)
+                if has_bx and not found_bx_toctou:
+                    tb = _c15_tainted(nd[1], "atomic-box-ref", eb) - cas_owned
+                    if tb and any(_c15_has_set(br, tb, "atomic-box-set!", cas_owned if bi == 0 else owned) for bi, br in enumerate(nd[2:])):
+                        found_bx_toctou = True
+                if has_fx and not found_fx_toctou_rmw:
+                    tf = _c15_tainted(nd[1], "atomic-fxbox-ref", ef) - cas_owned
+                    if tf and any(_c15_has_set(br, tf, "atomic-fxbox-set!", cas_owned if bi == 0 else owned) for bi, br in enumerate(nd[2:])):
+                        found_fx_toctou_rmw = True
+                _walk_c15(nd[1], eb, ef, in_lock, owned)
+                _walk_c15(nd[2], eb, ef, in_lock, cas_owned)
+                for br in nd[3:]:
+                    _walk_c15(br, eb, ef, in_lock, owned)
+                return
+            if has_fx and not in_lock and not found_fx_toctou_rmw and hd == "atomic-fxbox-set!" and len(nd) >= 3:
+                k = _c15_key(nd[1])
+                if k not in owned and k in _c15_tainted(nd[2], "atomic-fxbox-ref", ef):
+                    found_fx_toctou_rmw = True
+            if hd in ("let", "let*", "letrec", "letrec*") and len(nd) >= 3:
+                idx = 2 if (isinstance(nd[1], str) and len(nd) >= 4) else 1
+                bnds = nd[idx]
+                neb, nef = dict(eb), dict(ef)
+                if isinstance(bnds, list):
+                    for b in bnds:
+                        if isinstance(b, list) and len(b) == 2 and isinstance(b[0], str):
+                            bb = neb if hd == "let*" else eb
+                            bf = nef if hd == "let*" else ef
+                            _walk_c15(b[1], bb, bf, in_lock, owned)
+                            tb = _c15_tainted(b[1], "atomic-box-ref", bb)
+                            tf = _c15_tainted(b[1], "atomic-fxbox-ref", bf)
+                            if tb:
+                                neb[b[0]] = tb
+                            else:
+                                neb.pop(b[0], None)
+                            if tf:
+                                nef[b[0]] = tf
+                            else:
+                                nef.pop(b[0], None)
+                _walk_c15_seq(nd[idx + 1:], neb, nef, in_lock, owned)
+                return
+            if hd in ("def", "define") and len(nd) >= 3 and isinstance(nd[1], list) and nd[1]:
+                fname = nd[1][0] if isinstance(nd[1][0], str) else ""
+                fn_lock = in_lock or _c15_is_locked_fname(fname)
+                neb, nef = dict(eb), dict(ef)
+                for p in nd[1][1:]:
+                    if isinstance(p, str):
+                        neb.pop(p, None)
+                        nef.pop(p, None)
+                _walk_c15_seq(nd[2:], neb, nef, fn_lock, owned)
+                return
+            if hd == "lambda" and len(nd) >= 3 and isinstance(nd[1], list):
+                neb, nef = dict(eb), dict(ef)
+                for p in nd[1]:
+                    if isinstance(p, str):
+                        neb.pop(p, None)
+                        nef.pop(p, None)
+                _walk_c15_seq(nd[2:], neb, nef, in_lock, owned)
+                return
+            for sub in nd:
+                _walk_c15(sub, eb, ef, in_lock, owned)
+        _walk_c15_seq(roots_c15, {}, {}, False, set())
+        if found_bx_toctou:
+            global_prod_unlocked_atomic_box_toctou_violations.append((fp, "unlocked-atomic-box-toctou"))
+        if found_fx_toctou_rmw:
+            global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations.append((fp, "unlocked-atomic-fxbox-toctou-or-rmw"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2616,6 +2803,8 @@ def main() -> int:
         f"GLOBAL_PROD_ATOMIC_BOX_NONATOMIC_RMW_VIOLATIONS={len(global_prod_atomic_box_nonatomic_rmw_violations)} "
         f"GLOBAL_PROD_ATOMIC_FXBOX_DIRECT_RMW_VIOLATIONS={len(global_prod_atomic_fxbox_direct_rmw_violations)} "
         f"GLOBAL_PROD_UNLOCKED_LEXICAL_ATOMIC_BOX_RMW_VIOLATIONS={len(global_prod_unlocked_lexical_atomic_box_rmw_violations)} "
+        f"GLOBAL_PROD_UNLOCKED_ATOMIC_BOX_TOCTOU_VIOLATIONS={len(global_prod_unlocked_atomic_box_toctou_violations)} "
+        f"GLOBAL_PROD_UNLOCKED_ATOMIC_FXBOX_TOCTOU_AND_RMW_VIOLATIONS={len(global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -3033,6 +3222,14 @@ def main() -> int:
     if global_prod_unlocked_lexical_atomic_box_rmw_violations:
         hard_failures.append(
             f"GLOBAL_PROD_UNLOCKED_LEXICAL_ATOMIC_BOX_RMW_VIOLATIONS={global_prod_unlocked_lexical_atomic_box_rmw_violations[:10]}"
+        )
+    if global_prod_unlocked_atomic_box_toctou_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_UNLOCKED_ATOMIC_BOX_TOCTOU_VIOLATIONS={global_prod_unlocked_atomic_box_toctou_violations[:10]}"
+        )
+    if global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_UNLOCKED_ATOMIC_FXBOX_TOCTOU_AND_RMW_VIOLATIONS={global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

@@ -13,6 +13,7 @@
         :std/error
         :std/interface
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/std/telemetry/objects
@@ -237,9 +238,7 @@
         (atomic-fxbox-fetch-add! moe-pruned-b (moe-prune-decision-pruned-experts moe-d)
                                  (memory-order relaxed)))
       (when (local-depth-exit-decision-exited? ex-d)
-        (let ((el (local-depth-exit-decision-exit-layer ex-d)))
-          (when (fx< el (atomic-fxbox-ref min-exit-b (memory-order acquire)))
-            (atomic-fxbox-set! min-exit-b el (memory-order release)))))
+        (atomic-fxbox-min! min-exit-b (local-depth-exit-decision-exit-layer ex-d)))
       (atomic-fxbox-fetch-add! dram-read-b (msb-plane-probe-msb-bytes probe) (memory-order relaxed))
       (if (eq? prec 'msb-only)
         (begin

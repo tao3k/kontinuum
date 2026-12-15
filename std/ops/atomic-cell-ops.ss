@@ -22,10 +22,17 @@
         atomic-box-update!
         atomic-box-update/old!
         atomic-box-update/values!
+        atomic-box-take!
+        atomic-box-try-set-once!
+        atomic-box-max!
         atomic-fxbox-update!
         atomic-fxbox-update/old!
         atomic-fxbox-update/values!
         atomic-fxbox-xor!
+        atomic-fxbox-max!
+        atomic-fxbox-min!
+        atomic-fxbox-take-flag!
+        atomic-fxbox-try-transition!
         make-oneshot-cell
         oneshot-cell-state
         oneshot-cell-claim!
@@ -259,6 +266,65 @@
         (if (fx= (atomic-fxbox-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
           nxt
           (lp))))))
+
+;; Wait-free atomic ownership-transfer take-once (`cell := #f`, returning old
+;; handle) preventing double-free / double-close TOCTOU races on native handles.
+(def (atomic-box-take! cell)
+  (atomic-box-swap! cell #f (memory-order acquire-release)))
+
+;; Wait-free atomic one-shot latch / publish-once (`#f -> val`).
+;; Returns `#t` iff this caller won the transition.
+(def (atomic-box-try-set-once! cell val)
+  => :boolean
+  (eq? (atomic-box-compare-and-swap! cell #f val (memory-order acquire-release)) #f))
+
+;; Lock-free monotonic high-watermark update on an `atomic-box` holding a real
+;; number. Wait-free fast path when `(<= val cur)`; returns committed maximum.
+(def (atomic-box-max! cell val)
+  (let lp ()
+    (let ((cur (atomic-box-ref cell (memory-order acquire))))
+      (if (<= val cur)
+        cur
+        (if (eq? (atomic-box-compare-and-swap! cell cur val (memory-order acquire-release)) cur)
+          val
+          (lp))))))
+
+;; Lock-free monotonic high-watermark update on an `atomic-fxbox`.
+;; Wait-free fast path when `(fx<= val cur)`; returns committed maximum.
+(def (atomic-fxbox-max! cell (val : :fixnum))
+  => :fixnum
+  (let lp ()
+    (let ((cur (atomic-fxbox-ref cell (memory-order acquire))))
+      (if (fx<= val cur)
+        cur
+        (if (fx= (atomic-fxbox-compare-and-swap! cell cur val (memory-order acquire-release)) cur)
+          val
+          (lp))))))
+
+;; Lock-free monotonic low-watermark update on an `atomic-fxbox`.
+;; Wait-free fast path when `(fx>= val cur)`; returns committed minimum.
+(def (atomic-fxbox-min! cell (val : :fixnum))
+  => :fixnum
+  (let lp ()
+    (let ((cur (atomic-fxbox-ref cell (memory-order acquire))))
+      (if (fx>= val cur)
+        cur
+        (if (fx= (atomic-fxbox-compare-and-swap! cell cur val (memory-order acquire-release)) cur)
+          val
+          (lp))))))
+
+;; Wait-free atomic flag/signal consume (`cell := 0`, returning previous fixnum)
+;; eliminating lost-invalidation / lost-wakeup TOCTOU races.
+(def (atomic-fxbox-take-flag! cell)
+  => :fixnum
+  (atomic-fxbox-swap! cell 0 (memory-order acquire-release)))
+
+;; Wait-free single-step CAS state transition (`expected -> desired`) on an
+;; `atomic-fxbox`. Returns `#t` iff the transition succeeded.
+(def (atomic-fxbox-try-transition! cell (expected : :fixnum) (desired : :fixnum))
+  => :boolean
+  (fx= (atomic-fxbox-compare-and-swap! cell expected desired (memory-order acquire-release))
+       expected))
 
 (def (make-oneshot-cell)
   (make-atomic-fxbox +CELL-LIVE+))

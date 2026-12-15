@@ -221,10 +221,9 @@
                       (epistemic-fail! ctx #f))
                     (let ((ci popped))
                       ;; If outer commit-scope was previously parked on failure, recall parent in ~55 ms!
-                      (when (and commit? (atomic-box-ref parked-box))
+                      (when (and commit? (atomic-box-take! parked-box))
                         (unless (idwr-emmu-scope-recall-cartridge! parent-scope dom cpath)
-                          (error "epistemic-choose!: Tier-3 Cartridge recall failed" cpath))
-                        (atomic-box-set! parked-box #f))
+                          (error "epistemic-choose!: Tier-3 Cartridge recall failed" cpath)))
                       (let ((chosen-scope
                              (if commit?
                                (let* ((ch    (idwr-emmu-scope-fork parent-scope cslot))
@@ -245,20 +244,17 @@
                             (lambda (_conflict)
                               (vector-set! ctx 5 (fx+ (vector-ref ctx 5) 1))
                               (when commit?
-                                (let ((ch (atomic-box-ref active-ch)))
+                                (let ((ch (atomic-box-take! active-ch)))
                                   (when ch
                                     (idwr-emmu-scope-close! ch)
-                                    (atomic-box-set! active-ch #f)
                                     (vector-set! ctx 7 #f)))
                                 ;; Lazy on-failure write-once Tier-3 park / < 1 us symbolic repark!
                                 (when (pair? (atomic-box-ref rem-box))
-                                  (if (atomic-box-ref sealed-box)
+                                  (if (atomic-box-try-set-once! sealed-box #t)
+                                    (unless (idwr-emmu-scope-park-cartridge! parent-scope cpath verify-and-escape?: #t)
+                                      (error "epistemic-choose!: Tier-3 park failed" cpath))
                                     (unless (idwr-emmu-scope-repark-symbolic! parent-scope)
-                                      (error "epistemic-choose!: symbolic repark failed"))
-                                    (begin
-                                      (unless (idwr-emmu-scope-park-cartridge! parent-scope cpath verify-and-escape?: #t)
-                                        (error "epistemic-choose!: Tier-3 park failed" cpath))
-                                      (atomic-box-set! sealed-box #t)))
+                                      (error "epistemic-choose!: symbolic repark failed")))
                                   (atomic-box-set! parked-box #t)))
                               (try-next!))
                             (vector-ref ctx 0)))

@@ -39,7 +39,8 @@
         spectral-cluster-try-http-route!
         spectral-cluster-contract-admitted?)
 
-(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -307,8 +308,8 @@
                 )))
 
 (def (close-spectral-cluster-router! cr)
-  (let ((b (atomic-box-ref (.@ cr u24-box))))
-    (when b (close-spectral-bank! b) (atomic-box-set! (.@ cr u24-box) #f))))
+  (let ((b (atomic-box-take! (.@ cr u24-box))))
+    (when b (close-spectral-bank! b))))
 
 (def (spectral-cluster-bidirectional-transfer! gw dom-a-prompt dom-b-prompt dom-c-prompt
                                                session-prefix tenant-dom)

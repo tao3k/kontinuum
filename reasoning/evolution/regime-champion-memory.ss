@@ -19,6 +19,7 @@
 (import (only-in :clan/poo/object .o .@ .call .mix)
         :std/encoding/json
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/regime-markov-predictor
@@ -267,8 +268,8 @@
                                (lgen  (and (hash-table? h) (hash-get h "logical_gen")))
                                (epa   (and (hash-table? h) (hash-get h "effective_prestage_alpha")))
                                (cnt   0))
-                           (when (and (fixnum? lgen) (> lgen (cur-gen)))
-                             (atomic-fxbox-set! gen-b lgen (memory-order release)))
+                           (when (fixnum? lgen)
+                             (atomic-fxbox-max! gen-b lgen))
                            (when (and (integer? epa) (>= epa 0))
                              (atomic-fxbox-set! eff-pa-b (:- (min max-pa epa) :fixnum) (memory-order release)))
                            (let ((nowg (cur-gen)))

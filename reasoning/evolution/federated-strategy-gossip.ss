@@ -20,6 +20,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix .has?)
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/ops/completion-gate
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-u8vector)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
@@ -671,7 +672,10 @@
                              (n      (length all-ch)))
                         (if (fx> n 0)
                           (let* ((k    (if (fx< n ae-cap) n ae-cap))
-                                 (cur  (modulo (atomic-fxbox-ref ae-cursor-b (memory-order acquire)) n))
+                                 (cur  (modulo (atomic-fxbox-update/old!
+                                                 ae-cursor-b
+                                                 (lambda (c) (:- (modulo (+ c k) n) :fixnum)))
+                                               n))
                                  (vec  (list->vector all-ch)))
                             (let lp ((i 0))
                               (when (fx< i k)
@@ -692,7 +696,6 @@
                                   (when (procedure? broadcast-fn!) (broadcast-fn! prop))
                                   (set! last-prop prop))
                                 (lp (fx+ i 1))))
-                            (atomic-fxbox-set! ae-cursor-b (:- (modulo (+ cur k) n) :fixnum) (memory-order release))
                             last-prop)
                           last-prop)))
                      (else last-prop))))

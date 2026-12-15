@@ -49,7 +49,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
-        :std/sync/atomic)
+        :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops)
 
 (def *mesh-gateway-routes-fault-count* (make-atomic-fxbox 0))
 (def (mesh-gateway-routes-fault-count) (atomic-fxbox-ref *mesh-gateway-routes-fault-count* (memory-order acquire)))
@@ -270,10 +271,9 @@
               (let* ((hdr-sent (make-atomic-box #f))
                      (ensure-sse-hdr!
                        (lambda ()
-                         (unless (atomic-box-ref hdr-sent)
+                         (when (atomic-box-try-set-once! hdr-sent #t)
                            (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" conn)
-                           (force-output conn)
-                           (atomic-box-set! hdr-sent #t))))
+                           (force-output conn))))
                      (res (mesh-gateway-execute-inference!
                             gw model prompt max-tok sess req-dom
                             (lambda (piece idx)
@@ -514,9 +514,8 @@
   (let ((ctrl (.@ gw ctrl)))
     (when (mesh-gateway-try-begin-stop! ctrl)
       (atomic-box-set! (.@ gw running-box) #f)
-      (let ((srv (atomic-box-ref (.@ gw server-box))))
+      (let ((srv (atomic-box-take! (.@ gw server-box))))
         (when srv
-          (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (host-port-close! srv)))
-          (atomic-box-set! (.@ gw server-box) #f)))
+          (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (host-port-close! srv)))))
       (mesh-gateway-wait-drain! ctrl 200)
       (mesh-gateway-finish-stop! ctrl))))

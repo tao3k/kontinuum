@@ -16,6 +16,7 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/channel
         :std/sync/completion
         (only-in :clan/poo/object .call)
@@ -494,7 +495,7 @@
                            (set! ps.pf-cursor 0)
                            (set! ps.pf-total 0)
                            (atomic-fxbox-fetch-add! *kv-sliced-aborts* 1 (memory-order relaxed))
-                           (atomic-fxbox-set! ps.pf-state 0 (memory-order release))))
+                           (atomic-fxbox-take-flag! ps.pf-state)))
                        tbl))))
               (reclaim-ready! s.session-seqs)
               (reclaim-ready! s.spine-seqs)))

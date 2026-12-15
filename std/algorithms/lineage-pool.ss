@@ -109,7 +109,7 @@
               (vector-set! ci 1 dlen)
               (vector-set! ci 2 from-pool)
               (%lp-cand-copy-src! (vector-ref ci 3) src src-off dlen)
-              (atomic-fxbox-set! count-box (fx+ cnt 1) (memory-order relaxed))))
+              (atomic-fxbox-fetch-add! count-box 1 (memory-order release))))
            (else
             (let lp-w ((i 1) (worst 0))
               (if (fx>= i cnt)

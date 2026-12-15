@@ -186,8 +186,7 @@
              (if (fx= (atomic-fxbox-ref seq) v1) res (lp (fx+ spins 1))))))))))
 
 (def (%sev-seq-begin! (st : sev-store)) => :fixnum
-  (let* ((seq (sev-store-seqlock st)) (v (atomic-fxbox-ref seq)))
-    (atomic-fxbox-set! seq (fx+ v 1)) v))
+  (atomic-fxbox-fetch-add! (sev-store-seqlock st) 1 (memory-order acquire-release)))
 
 (def (%sev-seq-end! (st : sev-store) (v : :fixnum))
   (atomic-fxbox-set! (sev-store-seqlock st) (fx+ v 2)))

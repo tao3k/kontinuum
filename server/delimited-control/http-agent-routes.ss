@@ -20,6 +20,7 @@
 ;;;     - `POST /v1/search` -> 3-prompt COW pruned search + OS SIGKILL self-heal
 
 (import :std/sync/atomic :std/encoding/json
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :clan/poo/object .@ .has? object?)
@@ -294,7 +295,7 @@
                 (def (send-sse! obj)
                   (unless (atomic-box-ref disconn?)
                     (with-catch
-                      (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
+                      (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (def (stream-phase! slot model-id tok prompt-text ntoks)
                   (unless (atomic-box-ref disconn?)
@@ -374,7 +375,7 @@
                 (def (send-sse! obj)
                   (unless (atomic-box-ref disconn?)
                     (with-catch
-                      (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
+                      (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
                   (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))

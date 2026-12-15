@@ -34,7 +34,8 @@
         bundle-metrics-record
         scheme-bundle-serving-contract-admitted?)
 
-(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -168,12 +169,12 @@
 (def (close-scheme-model-bundle! b)
   (when b
     (close-spine-lda-wavefront! (.@ b spine-wf))
-    (let ((p (atomic-box-ref (.@ b pager-box))))
-      (when p (idwr-pager-close! p) (atomic-box-set! (.@ b pager-box) #f)))
+    (let ((p (atomic-box-take! (.@ b pager-box))))
+      (when p (idwr-pager-close! p)))
     (close-zerocopy-dense-router! (.@ b dense-router))
     (close-zerocopy-embd-head! (.@ b embd-head))
-    (let ((t (atomic-box-ref (.@ b tok-box))))
-      (when t (gguf-tok-close! t) (atomic-box-set! (.@ b tok-box) #f)))
+    (let ((t (atomic-box-take! (.@ b tok-box))))
+      (when t (gguf-tok-close! t)))
     (atomic-box-set! (.@ b spine-ring-box) #f)))
 
 ;; Pin initial Tier-0 Hot-Spine per layer AND initialize Scheme's AnchorFloor+Hysteresis ring.

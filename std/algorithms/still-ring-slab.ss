@@ -198,7 +198,7 @@
         (when (##fx> len 0)
           (subu8vector-move! src src-start (##fx+ src-start len)
                              buf (##fx+ base +ring-frame-hdr-bytes+)))
-        (atomic-fxbox-set! (still-byte-ring-tail-cursor r) (##fx+ tail 1) (memory-order release))
+        (atomic-fxbox-fetch-add! (still-byte-ring-tail-cursor r) 1 (memory-order release))
         (atomic-fxbox-fetch-add! (still-byte-ring-enqueued-total r) 1 (memory-order relaxed))
         #t))))
 
@@ -226,7 +226,7 @@
             (when (##fx> len 0)
               (let ((pay-off (##fx+ base +ring-frame-hdr-bytes+)))
                 (subu8vector-move! buf pay-off (##fx+ pay-off len) dst dst-start)))
-            (atomic-fxbox-set! (still-byte-ring-head-cursor r) (##fx+ head 1) (memory-order release))
+            (atomic-fxbox-fetch-add! (still-byte-ring-head-cursor r) 1 (memory-order release))
             (atomic-fxbox-fetch-add! (still-byte-ring-dequeued-total r) 1 (memory-order relaxed))
             (values #t len flags)))))))
 
@@ -258,7 +258,7 @@
           (begin
             (ring-slab-put-u32-le! buf base 0 n)
             (ring-slab-put-u32-le! buf base 4 flags)
-            (atomic-fxbox-set! (still-byte-ring-tail-cursor r) (##fx+ tail 1) (memory-order release))
+            (atomic-fxbox-fetch-add! (still-byte-ring-tail-cursor r) 1 (memory-order release))
             (atomic-fxbox-fetch-add! (still-byte-ring-enqueued-total r) 1 (memory-order relaxed))
             n))))))
 
@@ -280,7 +280,7 @@
              (flags   (ring-slab-get-u32-le buf base 4)))
         (when (##fx> len 0)
           (host-port-write-subu8vector! buf pay-off (##fx+ pay-off len) port))
-        (atomic-fxbox-set! (still-byte-ring-head-cursor r) (##fx+ head 1) (memory-order release))
+        (atomic-fxbox-fetch-add! (still-byte-ring-head-cursor r) 1 (memory-order release))
         (atomic-fxbox-fetch-add! (still-byte-ring-dequeued-total r) 1 (memory-order relaxed))
         (values #t len flags)))))
 

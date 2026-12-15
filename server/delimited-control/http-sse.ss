@@ -42,7 +42,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old! atomic-box-try-set-once! atomic-box-take!))
 
 (export
   idwr-openai-sse-admitted?
@@ -301,13 +302,12 @@
                       (with-catch %http-sse-record-fault-false!
                         (lambda () (pair? (remote-moe-stats client)))))))
     (unless alive?
-      (let ((old-proc (atomic-box-ref (.@ sess proc-box)))
+      (let ((old-proc (atomic-box-take! (.@ sess proc-box)))
             (new-port (atomic-box-update/old! (.@ eng next-port-box) (lambda (cur) (+ cur 1)))))
         (when old-proc
           (with-catch %http-sse-record-fault! (lambda () (host-process-handle-status old-proc)))
           (with-catch %http-sse-record-fault! (lambda () (host-port-close! old-proc))))
-        (atomic-box-set! (.@ sess proc-box) #f)
-        (atomic-box-set! (.@ sess client-box) #f)
+        (atomic-box-take! (.@ sess client-box))
         (session-open-worker! sess (car (host-process-command-line)) new-port)
         (atomic-box-update! (.@ eng crashes-recovered-box) (lambda (cur) (+ cur 1)))
         (atomic-box-set! (.@ eng resumed-ok-box) 1)))))
@@ -432,9 +432,10 @@
                          (fin-rsn       (make-atomic-box "stop"))
                          (send-sse-headers!
                            (lambda ()
-                             (unless (or (atomic-box-ref headers-sent?) (atomic-box-ref disconn?))
+                             (when (and (not (atomic-box-ref disconn?))
+                                        (atomic-box-try-set-once! headers-sent? #t))
                                (with-catch
-                                 (lambda (_e) (%http-sse-record-fault! _e) (atomic-box-set! disconn? #t))
+                                 (lambda (_e) (%http-sse-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                                  (lambda ()
                                    (let ((hdr (string->utf8
                                                 (string-append "HTTP/1.1 200 OK\r\n"
@@ -442,8 +443,7 @@
                                                                "Cache-Control: no-cache\r\n"
                                                                "Connection: close\r\n\r\n"))))
                                      (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
-                                     (force-output conn)
-                                     (atomic-box-set! headers-sent? #t))))))))
+                                     (force-output conn))))))))
                     (unless (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'pre-open) 'defer-headers)
                       (send-sse-headers!))
                     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
@@ -463,7 +463,7 @@
                                             (let ((done (string->utf8 "data: [DONE]\n\n")))
                                               (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
                                               (force-output conn)))))
-                                      (atomic-box-set! disconn? #t)
+                                      (atomic-box-try-set-once! disconn? #t)
                                       #f)))
                                 (lambda ()
                                   (with-idwr-commit-barrier
@@ -477,7 +477,7 @@
                                             (atomic-box-update! sent-cnt (lambda (cur) (+ cur 1)))
                                             (with-catch
                                               (lambda (_e)
-                                                (atomic-box-set! disconn? #t)
+                                                (atomic-box-try-set-once! disconn? #t)
                                                 (let ((sent-n (max 1 step))
                                                       (delta  (max 0 (- max-toks (+ step 1)))))
                                                   (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
@@ -702,9 +702,8 @@
   (delimited-gateway-flag-set! (.@ gw run-atomic) #f)
   (let ((srv (delimited-gateway-flag-ref (.@ gw srv-atomic))))
     (when srv (with-catch %http-sse-record-fault! (lambda () (host-port-close! srv)))))
-  (let ((th (atomic-box-ref (.@ gw thread-box) (memory-order acquire))))
+  (let ((th (atomic-box-take! (.@ gw thread-box))))
     (when (thread? th)
-      (atomic-box-set! (.@ gw thread-box) #f (memory-order release))
       (with-catch %http-sse-record-fault! (lambda () (host-thread-join! th 2.0)))))
   (stop-delimited-gateway-adaptive-pool! gw)
   (stop-delimited-gateway-config-actor! gw))

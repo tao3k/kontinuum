@@ -362,18 +362,14 @@
                    (when (lease-handle? lh)
                      (using (lg lease-if :- LeaseLedgerIface)
                        (lg.release! lh)))
-                   (let* ((tn   (atomic-box-ref tree-n-b))
+                   (let* ((tn   (atomic-box-swap! tree-n-b 0 (memory-order acquire-release)))
                           (wvec (if (and tree-act (fx> tn 1) (fx> gw.draft-n 0))
-                                  (begin
-                                    (atomic-box-set! tree-n-b 0)
-                                    (using (ta tree-act :- TreeWaveActuatorIface)
-                                      (ta.exec-tree-wave!
-                                        gw.sync-s32 gw.sync-n tree-toks tree-pars tn gw.mcde-certified?)))
-                                  (begin
-                                    (atomic-box-set! tree-n-b 0)
-                                    (using (act actuator :- WaveActuatorIface)
-                                      (act.exec-coalesced-wave!
-                                        gw.sync-s32 gw.sync-n gw.draft-s32 gw.draft-n gw.mcde-certified?)))))
+                                  (using (ta tree-act :- TreeWaveActuatorIface)
+                                    (ta.exec-tree-wave!
+                                      gw.sync-s32 gw.sync-n tree-toks tree-pars tn gw.mcde-certified?))
+                                  (using (act actuator :- WaveActuatorIface)
+                                    (act.exec-coalesced-wave!
+                                      gw.sync-s32 gw.sync-n gw.draft-s32 gw.draft-n gw.mcde-certified?))))
                           (acc  (fxmax 0 (fxmin gw.draft-n (:- (vector-ref wvec 0) :fixnum))))
                           (ntok (:- (vector-ref wvec 1) :fixnum))
                           (ecb  (:- (vector-ref wvec 2) :fixnum))

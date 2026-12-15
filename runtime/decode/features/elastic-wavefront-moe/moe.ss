@@ -6,6 +6,7 @@
 ;;; (`runtime/decode/features/elastic-wavefront-moe/moe.ss`).
 
 (import :std/sync/atomic :std/interface
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -48,10 +49,9 @@
       sw-box:       (make-atomic-box sw))))
 
 (def (close-elastic-wavefront! ew)
-  (let ((sw (atomic-box-ref (.@ ew sw-box))))
+  (let ((sw (atomic-box-take! (.@ ew sw-box))))
     (when sw
-      (close-spine-lda-wavefront! sw)
-      (atomic-box-set! (.@ ew sw-box) #f))))
+      (close-spine-lda-wavefront! sw))))
 
 (def (run-elastic-wavefront! ew eids-u32 wts-f32 k-max k-min tau-milli
                              (release-pages? #t) (out-act-f32 #f))

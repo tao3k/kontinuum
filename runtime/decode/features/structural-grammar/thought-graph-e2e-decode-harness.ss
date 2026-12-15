@@ -64,7 +64,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file host-storage-open-output-file)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath host-port-close-input! host-port-close-output! host-port-read-subu8vector! host-port-write-subu8vector!)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old! atomic-box-update/values!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old! atomic-box-update/values! atomic-box-try-set-once!))
 
 (export
   (struct-out unified-epistemic-turn-receipt)
@@ -371,11 +372,9 @@
                (lambda (cur (em : :fixnum))
                  (if (not (fx= em (atomic-box-ref emitted-b)))
                    (values '() #f 0 'spec-complete)
-                   (let ((inj (atomic-box-ref inject-b)))
+                   (let ((inj (atomic-box-swap! inject-b '() (memory-order acquire-release))))
                      (if (pair? inj)
-                       (begin
-                         (atomic-box-set! inject-b '())
-                         (values inj #f 0 'spec-complete))
+                       (values inj #f 0 'spec-complete)
                        (if (or (atomic-box-ref r1-sc-b) (not (SpanOracleIface? span-oif)))
                          (values '() #f 0 'spec-complete)
                          (let ((n (SpanOracleIface-probe-forced-span! span-oif cur fbuf 32)))
@@ -429,7 +428,7 @@
                              (if (eq? dact 'rewind-culprit-cone-r0) 'culprit-rewind 'wy-fold-commit)
                              lemma-token-vecs: lvecs))
                          (when (eq? dact 'force-close-think-r1-hard)
-                           (atomic-box-set! r1-sc-b #t)
+                           (atomic-box-try-set-once! r1-sc-b #t)
                            (atomic-box-set! ans-rem-b ans-len)
                            (atomic-box-set! inject-b ans-short)
                            (let ((cap-opt (epistemic-decode-step-directive-exported-capsule-opt dir)))

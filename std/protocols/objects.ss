@@ -130,12 +130,13 @@
 (.def (LoweredSnapshotMixin. self [ProtocolComponentBase.])
   %snap-box: (make-atomic-box #f)
   .lowered: (lambda ()
-              (let ((cur (atomic-box-ref (.@ self %snap-box))))
+              (let* ((cell (.@ self %snap-box))
+                     (cur  (atomic-box-ref cell (memory-order acquire))))
                 (if cur
                   cur
-                  (let ((s (.call self .lower)))
-                    (atomic-box-set! (.@ self %snap-box) s)
-                    s))))
+                  (let* ((s    (.call self .lower))
+                         (prev (atomic-box-compare-and-swap! cell #f s (memory-order acquire-release))))
+                    (or prev s)))))
   .invalidate-snapshot!: (lambda ()
                            (atomic-box-set! (.@ self %snap-box) #f)
                            (void)))

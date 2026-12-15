@@ -15,6 +15,7 @@
 ;;;     - `POST /v1/sessions/save`       - `POST /v1/sessions/load`
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
@@ -239,7 +240,7 @@
             (def (send-sse! obj)
               (unless (atomic-box-ref disconn?)
                 (with-catch
-                  (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
+                  (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                   (lambda () (http-send-sse-json! conn obj)))))
             (with-catch
               (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
@@ -423,10 +424,10 @@
                 (def (send-sse! obj)
                   (unless (atomic-box-ref disconn?)
                     (with-catch
-                      (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
+                      (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
-                  (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
+                  (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                   (lambda ()
                     (display (string-append "HTTP/1.1 200 OK\r\n"
                                             "Content-Type: text/event-stream\r\n"

@@ -12,6 +12,7 @@
 ;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom Actor wrappers, ZERO `Any`/`:t`.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
@@ -170,10 +171,10 @@
                (fx= (atomic-fxbox-ref r.fact-inv-flag (memory-order acquire)) 0))
         #f
         (let ((payload (:- (struct-atomic-swap! gen-req r fact-inv-payload '() sequentially-consistent) :list)))
-          ;; Dekker re-check: clear flag only when no concurrent producer published a newer payload.
-          (atomic-fxbox-set! r.fact-inv-flag 0 (memory-order sequentially-consistent))
+          ;; Dekker re-check: atomically clear flag and re-arm via CAS if a concurrent producer published a newer payload.
+          (atomic-fxbox-swap! r.fact-inv-flag 0 (memory-order sequentially-consistent))
           (when (pair? (:- (struct-atomic-ref gen-req r fact-inv-payload sequentially-consistent) :list))
-            (atomic-fxbox-set! r.fact-inv-flag 1 (memory-order release)))
+            (atomic-fxbox-try-transition! r.fact-inv-flag 0 1))
           (if (pair? payload)
             (begin
               (atomic-fxbox-fetch-add! %fact-inv-consumed-total 1 (memory-order relaxed))

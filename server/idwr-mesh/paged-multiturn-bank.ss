@@ -50,7 +50,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old! atomic-box-max!))
 
 (def PM-CLUSTER-RANK 24)
 (def PM-GHOST-RESONANCE-MAX-HAMMING 16)
@@ -528,8 +529,7 @@
                (nhot     (length hot1))
                (ntot     (+ nhot (length (atomic-box-ref (.@ sbk cold-box)))))
                (ent1     (emmu-cache-get-session ec (.@ bcl csid))))
-          (when (> nhot (atomic-box-ref (.@ sbk peak-hot-box)))
-            (atomic-box-set! (.@ sbk peak-hot-box) nhot))
+          (atomic-box-max! (.@ sbk peak-hot-box) nhot)
           (%pm-stat-add! st 0 1)
           (%pm-stat-set! st 1 cap)
           (%pm-stat-max! st 3 nhot)
@@ -628,8 +628,7 @@
                  (rep-ood   (if (null? hot0) (%alist-ref ev1 'union-ood) pre-ood))
                  (rep-dmask (if (null? hot0) (%alist-ref ev1 'union-dirty-mask) pre-dmask))
                  (rep-conf  (if (= rep-ood 0) 900 420)))
-            (when (> nhot (atomic-box-ref (.@ sbk peak-hot-box)))
-              (atomic-box-set! (.@ sbk peak-hot-box) nhot))
+            (atomic-box-max! (.@ sbk peak-hot-box) nhot)
             (%pm-stat-add! st 0 1)
             (%pm-stat-set! st 1 cap)
             (%pm-stat-max! st 3 nhot)

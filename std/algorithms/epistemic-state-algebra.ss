@@ -261,7 +261,7 @@
     (s64vector-set! av 8 (atomic-fxbox-ref (esa-store-bridge-hits-b st)))
     (s64vector-set! av 9 (atomic-fxbox-ref (esa-store-avoided-tokens-b st)))))
 
-(def (%esa-apply-drift-unlocked! (st : esa-store) (delta-bp : :fixnum))
+(def (%esa-apply-drift-locked! (st : esa-store) (delta-bp : :fixnum))
   (let* ((cur-d (atomic-fxbox-ref (esa-store-drift-acc-bp-b st)))
          (tau   (esa-store-tau-safe-bp st))
          (cand  (fx+ cur-d delta-bp)))
@@ -416,7 +416,7 @@
                                            (or defeater? (fx= target-state +ESA-STATE-REFUTED+)))
                    (let-values (((repaired? _nd new-ep)
                                  (if (fx> delta-bp 0)
-                                   (%esa-apply-drift-unlocked! st delta-bp)
+                                   (%esa-apply-drift-locked! st delta-bp)
                                    (values #f (esa-drift-acc-bp st) (esa-repair-epoch st)))))
                      (%esa-sync-audit-unlocked! st)
                      (values #t
@@ -441,7 +441,7 @@
          (let ((sb (esa-store-seq-box st)))
            (atomic-fxbox-fetch-add! sb 1 (memory-order acquire-release))
            (unwind-protect
-             (let-values (((repaired? new-drift new-ep) (%esa-apply-drift-unlocked! st delta-bp)))
+             (let-values (((repaired? new-drift new-ep) (%esa-apply-drift-locked! st delta-bp)))
                (%esa-sync-audit-unlocked! st)
                (values #t
                        (if repaired? 'demand-repair-triggered 'drift-within-tau)

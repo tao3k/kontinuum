@@ -42,7 +42,8 @@
                  active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-try-set-once!))
 
 (.def (MeshDistributedCacheAffinity. self)
   cache-engine: 'emmu-cache
@@ -132,7 +133,7 @@
          (hdr-sent   (make-atomic-box #f))
          (ensure-hdr!
            (lambda ()
-             (unless (atomic-box-ref hdr-sent)
+             (when (atomic-box-try-set-once! hdr-sent #t)
                (let ((extra-str
                        (let lp ((xs hdrs) (acc ""))
                          (if (null? xs) acc
@@ -145,7 +146,6 @@
                                          "Connection: close\r\n\r\n")
                           conn)
                  (force-output conn)
-                 (atomic-box-set! hdr-sent #t)
                  (let ((init-resp
                          (list->hash-table
                            (append `(("id"         . ,rid)

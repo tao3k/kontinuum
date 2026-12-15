@@ -54,7 +54,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-take!))
 
 (def *mesh-gateway-exec-fault-count* (make-atomic-fxbox 0))
 (def (mesh-gateway-exec-fault-count) (atomic-fxbox-ref *mesh-gateway-exec-fault-count* (memory-order acquire)))
@@ -262,10 +263,9 @@
     ;; Exact-once atomic terminal close: subsequent calls are safe no-ops.
     (when (mesh-gateway-try-begin-close! ctrl)
       (atomic-box-set! (.@ gw running-box) #f)
-      (let ((srv (atomic-box-ref (.@ gw server-box))))
+      (let ((srv (atomic-box-take! (.@ gw server-box))))
         (when srv
-          (with-exception-catcher %mesh-gateway-exec-record-fault-false! (lambda () (host-port-close! srv)))
-          (atomic-box-set! (.@ gw server-box) #f)))
+          (with-exception-catcher %mesh-gateway-exec-record-fault-false! (lambda () (host-port-close! srv)))))
       (mesh-gateway-wait-drain! ctrl 200)
       (let* ((slot-closes
                (if (.has? gw model-slots)

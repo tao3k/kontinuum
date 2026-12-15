@@ -24,7 +24,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
                  host-default-loopback-address host-port-close! host-port-write-subu8vector!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-try-set-once! atomic-box-take!))
 
 (export
   idwr-preemptible-handoff-admitted?
@@ -193,11 +194,10 @@
       (coord-rss-delta-mb . ,(- rss1 rss0)))))
 
 (def (session-close! sess)
-  (if (atomic-box-ref (.@ sess closed-box))
+  (if (not (atomic-box-try-set-once! (.@ sess closed-box) #t))
     0
-    (let ((client (atomic-box-ref (.@ sess client-box)))
-          (proc (atomic-box-ref (.@ sess proc-box))))
-      (atomic-box-set! (.@ sess closed-box) #t)
+    (let ((client (atomic-box-take! (.@ sess client-box)))
+          (proc (atomic-box-take! (.@ sess proc-box))))
       (when client (with-catch %worker-session-record-fault! (lambda () (remote-moe-shutdown! client))))
       (let ((st (if proc (host-process-handle-status proc) 0)))
         (when proc (with-catch %worker-session-record-fault! (lambda () (host-port-close! proc))))

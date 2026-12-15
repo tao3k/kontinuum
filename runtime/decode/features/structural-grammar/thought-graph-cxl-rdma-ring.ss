@@ -430,9 +430,9 @@
                  ;; Attach sideband immutable metadata for reconstructed capsule object & FWHT tokens
                  (vector-set! ep.slot->meta-vec sidx (cons cap feature-tokens))
                  (atomic-fxbox-fetch-add! ep.in-flight-b 1 (memory-order acquire-release))
-                 (atomic-fxbox-set! (still-byte-ring-tail-cursor dst-ring)
-                                    (fx+ tail 1)
-                                    (memory-order release))
+                 (atomic-fxbox-fetch-add! (still-byte-ring-tail-cursor dst-ring)
+                                          1
+                                          (memory-order release))
                  (efg-record-channel-tx! ep.fabric-gov (fx- 67108864 +cxl-rdma-wire-frame-bytes+))
                  (make-cxl-rdma-publish-receipt
                    #t

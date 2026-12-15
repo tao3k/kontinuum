@@ -26,6 +26,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
@@ -161,7 +162,7 @@
                   (set! ps.pf-done comp)
                   (set! ps.pf-cursor 0)
                   (set! ps.pf-total need)
-                  (atomic-fxbox-set! ps.pf-state 1 (memory-order release))
+                  (atomic-fxbox-try-transition! ps.pf-state 0 1)
                   (kv-mark-scan-needed!)
                   (atomic-fxbox-fetch-add! *kv-pf-started* 1 (memory-order relaxed))
                   (channel-put pf-ch
@@ -248,7 +249,7 @@
                 (step-table! s.session-seqs)
                 (when (and (not any-active?)
                            (fx= (atomic-fxbox-ref *kv-scan-gen* (memory-order acquire)) gen0))
-                  (atomic-fxbox-set! *kv-scan-needed* 0 (memory-order release)))))
+                  (atomic-fxbox-try-transition! *kv-scan-needed* 1 0))))
             ;; 2. Kick newly arrived hints & queued requests (subject to 1-slice pacing when victim active).
             (def (maybe-kick! sid sh scope-or-prod-key)
               (let ((sess-matched? #f)
@@ -276,7 +277,7 @@
                             (set! dispatched-slice? #t)))
                          ((fx= pst 3) (commit-ready-prefetch! s ps #f now)))))))))
             (when has-hints?
-              (atomic-fxbox-set! *kv-pending-hints* 0 (memory-order sequentially-consistent))
+              (atomic-fxbox-take-flag! *kv-pending-hints*)
               (let drain ()
                 (let ((h (channel-try-get *kv-pf-hint-ch*)))
                   (when (vector? h)
@@ -326,7 +327,7 @@
                          1)))
               (set! fin (if (fx= rc 1) 2 3))
               (set! ps.pf-cursor ps.pf-total)
-              (atomic-fxbox-set! ps.pf-state fin (memory-order release))))
+              (atomic-fxbox-swap! ps.pf-state fin (memory-order acquire-release))))
           (if (and (fx= fin 2) (commit-ready-prefetch! s ps is-session? now))
             (let ((dt (* (- (now-s) t0) 1000.0)))
               (delc-record-restore-ms! dt)
@@ -336,7 +337,7 @@
               (set! ps.pf-done #f)
               (set! ps.pf-cursor 0)
               (set! ps.pf-total 0)
-              (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
+              (atomic-fxbox-take-flag! ps.pf-state)
               (values #f #f 0.0)))))
        (ps.offload
         (let* ((need (emmu-offload-seq-block-count ps.offload))

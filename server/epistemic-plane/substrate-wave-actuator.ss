@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-fxbox-max!))
 
 (export
   ;; Re-exported KBP bilinear decoder & 128B still telemetry collector
@@ -112,9 +112,7 @@
   (when (fx> k 0)
     (atomic-fxbox-fetch-add! (dfa-substrate-oracle-staged-spans-b o) 1 (memory-order relaxed))
     (atomic-fxbox-fetch-add! (dfa-substrate-oracle-staged-toks-b o) k (memory-order relaxed))
-    (let ((mb (dfa-substrate-oracle-max-chunk-b o)))
-      (when (fx> k (atomic-fxbox-ref mb (memory-order acquire)))
-        (atomic-fxbox-set! mb k (memory-order release))))
+    (atomic-fxbox-max! (dfa-substrate-oracle-max-chunk-b o) k)
     (telemetry-sink-record-slot! default-substrate-telemetry-sink 0 1)
     (telemetry-sink-record-slot! default-substrate-telemetry-sink 1 k))
   (void))

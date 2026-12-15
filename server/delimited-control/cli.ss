@@ -51,7 +51,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout! host-console-read-line)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-models-root)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old! atomic-box-try-set-once! atomic-box-take!))
 
 (export
   idwr-control-plane-cli-admitted?
@@ -120,9 +121,8 @@
          (hib-pid      (make-atomic-box 0))
          (alive?       (make-atomic-box #f)))
     (def (ensure-worker!)
-      (unless (atomic-box-ref alive?)
-        (session-open-worker! (atomic-box-ref sess-box))
-        (atomic-box-set! alive? #t)))
+      (when (atomic-box-try-set-once! alive? #t)
+        (session-open-worker! (atomic-box-ref sess-box))))
     (def (bump-ab!)
       (let ((ab (atomic-box-ref (.@ (atomic-box-ref plane-box) max-active-big-box))))
         (atomic-box-update! max-ab (lambda (cur) (max cur ab)))))
@@ -637,9 +637,8 @@
                 (atomic-box-set! tok-box t)
                 t))))
       (lambda ()
-        (let ((t (atomic-box-ref tok-box)))
+        (let ((t (atomic-box-take! tok-box)))
           (when t
-            (atomic-box-set! tok-box #f)
             (gguf-tok-close! t)))))))
 
 (def (main . args)

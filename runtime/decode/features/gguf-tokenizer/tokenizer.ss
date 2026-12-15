@@ -11,6 +11,7 @@
 ;;;   model reclaimed cleanly on close). ZERO C tokenizer FFI!
 
 (import :std/sync/atomic :std/interface
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "types.ss"
         (only-in :clan/poo/object .def .o .@ .ref)
         :tao3k/kontinuum/std/ops/byte-codec-ops
@@ -406,9 +407,9 @@
 (def (gguf-tok-close! tok)
   (let ((gate (.@ tok closed-gate)))
     (when (if (mesh-oneshot-gate? gate)
-            (mesh-oneshot-gate-try-close! gate)
-            (and (atomic-box-ref (.@ tok tok-box)) #t))
-      (atomic-box-set! (.@ tok tok-box) #f)
+            (and (mesh-oneshot-gate-try-close! gate)
+                 (begin (atomic-box-take! (.@ tok tok-box)) #t))
+            (and (atomic-box-take! (.@ tok tok-box)) #t))
       (release-gguf-bpe-tables! (.@ tok source-path)))))
 
 ;; Canonical `:std/interface` adapter for `(decode +gguf-tokenizer)`.

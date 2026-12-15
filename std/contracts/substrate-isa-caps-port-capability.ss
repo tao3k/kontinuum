@@ -299,9 +299,12 @@
              (cur (atomic-box-ref cache-box (memory-order acquire))))
         (if (and (pair? cur) (fx= (car cur) thr) (substrate-caps? (cdr cur)))
           (:- (cdr cur) substrate-caps)
-          (let ((fresh (do-query)))
-            (atomic-box-set! cache-box (cons thr fresh) (memory-order release))
-            fresh))))
+          (let* ((fresh (do-query))
+                 (entry (cons thr fresh))
+                 (prev  (atomic-box-compare-and-swap! cache-box cur entry (memory-order acquire-release))))
+            (if (and (pair? prev) (fx= (car prev) thr) (substrate-caps? (cdr prev)))
+              (:- (cdr prev) substrate-caps)
+              fresh)))))
     (make-substrate-isa-caps-port-capability id do-query do-active)))
 
 (def %default-hermetic-substrate-isa-caps-port

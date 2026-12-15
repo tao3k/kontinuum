@@ -27,6 +27,7 @@
         idwr-spine-lda-admitted?)
 
 (import :std/sync/atomic :std/interface
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -98,10 +99,9 @@
 
 (def (close-spine-lda-wavefront! sw)
   (when sw
-    (let ((h (atomic-box-ref (.@ sw handle-box))))
+    (let ((h (atomic-box-take! (.@ sw handle-box))))
       (when h
-        (idwr-spine-lda-close! h)
-        (atomic-box-set! (.@ sw handle-box) #f)))))
+        (idwr-spine-lda-close! h)))))
 
 ;; runtime feature contract: BOTH entrypoints execute 100% through AOT Scheme Wavefront Runtime
 ;; over the razor-thin atomic Metal 3 AMX hardware primitives (ZERO C planner, ZERO C loop!).

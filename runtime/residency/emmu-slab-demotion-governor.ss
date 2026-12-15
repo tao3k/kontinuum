@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-max! atomic-box-try-set-once!))
 
 (export +slab-tier-ranks+
         slab-tier-rank
@@ -164,8 +165,7 @@
           (if (null? xs) acc (lp (cdr xs) (+ acc (vector-ref (car xs) 2))))))
       (def (note-peak! extra)
         (let ((cur (+ (atomic-box-ref act-pay-b) (atomic-box-ref act-scl-b) (retired-bytes-sum) extra)))
-          (when (> cur (atomic-box-ref peak-b))
-            (atomic-box-set! peak-b cur))))
+          (atomic-box-max! peak-b cur)))
       (def (ensure-plane-a! kf32)
         (if (and (atomic-box-ref kmin-b) (atomic-box-ref kmax-b))
           #t
@@ -174,15 +174,14 @@
             (if (not ok?)
               #f
               (begin
-                (atomic-box-set! kmin-b rmin)
-                (atomic-box-set! kmax-b rmax)
+                (atomic-box-try-set-once! kmin-b rmin)
+                (atomic-box-try-set-once! kmax-b rmax)
                 #t)))))
       (def (retire-current! rep (override-bytes #f) (clear-payload? #f))
         (let* ((old-tier (atomic-box-ref tier-b))
                (old-tot  (if override-bytes override-bytes (+ (atomic-box-ref act-pay-b) (atomic-box-ref act-scl-b))))
                (old-box  (make-atomic-box (if clear-payload? #f (atomic-box-ref slab-b)))))
-          (when (> rep (atomic-box-ref max-ret-b))
-            (atomic-box-set! max-ret-b rep))
+          (atomic-box-max! max-ret-b rep)
           (atomic-box-update! retired-b (lambda (cur) (cons (vector old-tier rep old-tot old-box) cur)))))
       (def (logical-mixed-payload hot warm)
         ;; Both K and V: `hot * bt * hd * 1 + warm * bt * (hd / 2)` times 2.

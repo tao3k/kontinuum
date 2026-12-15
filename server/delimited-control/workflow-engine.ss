@@ -26,7 +26,8 @@
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old!))
 
 (export
   execute-verified-epistemic-workflow!
@@ -122,14 +123,15 @@
                                   (lambda ()
                                     (timeline-verified-multishot-merge!
                                       store plane eng session-id "main" cur-t pfx pr max-toks vfn)))))
-                      (when (> (atomic-box-ref (.@ eng crashes-recovered-box)) (atomic-box-ref last-crash-b))
-                        (atomic-box-set! last-crash-b (atomic-box-ref (.@ eng crashes-recovered-box)))
-                        (when on-event!
-                          (on-event! 'worker-recovered
-                                     `((step-id . ,tid)
+                      (let* ((cur-c (atomic-box-ref (.@ eng crashes-recovered-box)))
+                             (prev-c (atomic-box-update/old! last-crash-b (lambda (c) (if (> cur-c c) cur-c c)))))
+                        (when (> cur-c prev-c)
+                          (when on-event!
+                            (on-event! 'worker-recovered
+                                       `((step-id . ,tid)
                                        (old-pid . ,pre-pid)
                                        (new-pid . ,(session-worker-pid sess))
-                                       (sigkill-recovered . ,(- (atomic-box-ref last-crash-b) crash0))))))
+                                       (sigkill-recovered . ,(- (atomic-box-ref last-crash-b) crash0)))))))
                       (when res
                         (atomic-box-update! v-steps (lambda (cur) (+ cur 1)))
                         (atomic-box-update! t-steps (lambda (cur) (+ cur 1)))
@@ -150,14 +152,15 @@
                                eng
                                (lambda ()
                                  (timeline-step! store plane session-id slot mid pr max-toks)))))
-                      (when (> (atomic-box-ref (.@ eng crashes-recovered-box)) (atomic-box-ref last-crash-b))
-                        (atomic-box-set! last-crash-b (atomic-box-ref (.@ eng crashes-recovered-box)))
-                        (when on-event!
-                          (on-event! 'worker-recovered
-                                     `((step-id . ,tid)
+                      (let* ((cur-c (atomic-box-ref (.@ eng crashes-recovered-box)))
+                             (prev-c (atomic-box-update/old! last-crash-b (lambda (c) (if (> cur-c c) cur-c c)))))
+                        (when (> cur-c prev-c)
+                          (when on-event!
+                            (on-event! 'worker-recovered
+                                       `((step-id . ,tid)
                                        (old-pid . ,pre-pid)
                                        (new-pid . ,(session-worker-pid sess))
-                                       (sigkill-recovered . ,(- (atomic-box-ref last-crash-b) crash0))))))
+                                       (sigkill-recovered . ,(- (atomic-box-ref last-crash-b) crash0)))))))
                       (atomic-box-update! t-steps (lambda (cur) (+ cur 1)))
                       (let ((rec `((id . ,tid) (kind . "turn")
                                    (model . ,mid)

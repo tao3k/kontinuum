@@ -96,14 +96,13 @@
 
 (defrules %with-efg-seqlock-write ()
   ((_ seq-b body ...)
-   (let* ((__sb seq-b)
-          (__s0 (atomic-fxbox-ref __sb (memory-order relaxed))))
-     (atomic-fxbox-set! __sb (fx+ __s0 1) (memory-order acquire-release))
+   (let ((__sb seq-b))
+     (atomic-fxbox-fetch-add! __sb 1 (memory-order acquire-release))
      (unwind-protect
        (begin body ...)
        (begin
          (atomic-fence (memory-order release))
-         (atomic-fxbox-set! __sb (fx+ __s0 2) (memory-order release)))))))
+         (atomic-fxbox-fetch-add! __sb 1 (memory-order release)))))))
 
 (def (%make-still-u64 (n : :fixnum)) => :u64vector
   (##still-copy (make-u64vector n 0)))

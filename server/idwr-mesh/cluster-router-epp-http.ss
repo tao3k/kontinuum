@@ -35,7 +35,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!)
-        :std/sync/atomic)
+        :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops)
 
 (def *cluster-router-epp-http-fault-count* (make-atomic-fxbox 0))
 (def (cluster-router-epp-http-fault-count) (atomic-fxbox-ref *cluster-router-epp-http-fault-count* (memory-order acquire)))
@@ -601,14 +602,12 @@
         (atomic-box-set! (.@ r running-box) #f (memory-order release))
         (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-health-watch-stop! r)))
         (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-state-snapshot-on-stop! r)))
-        (let ((srv (atomic-box-ref (.@ r srv-port-box))))
+        (let ((srv (atomic-box-take! (.@ r srv-port-box))))
           (when srv
-            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))
-            (atomic-box-set! (.@ r srv-port-box) #f)))
-        (let ((th (atomic-box-ref (.@ r srv-thread-box) (memory-order acquire))))
+            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))))
+        (let ((th (atomic-box-take! (.@ r srv-thread-box))))
           (when th
-            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-thread-join! th 1.0)))
-            (atomic-box-set! (.@ r srv-thread-box) #f (memory-order release))))
+            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-thread-join! th 1.0)))))
         #t)
       (lambda ()
         (cluster-router-finish-stop! r)))))

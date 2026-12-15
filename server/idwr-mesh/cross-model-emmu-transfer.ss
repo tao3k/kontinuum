@@ -38,7 +38,8 @@
         cross-model-transfer-try-http-route!
         cross-model-emmu-transfer-contract-admitted?)
 
-(import :std/sync/atomic :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import :std/sync/atomic :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-prefix)
@@ -277,8 +278,8 @@
                 )))
 
 (def (close-cross-model-emmu-transfer! cm)
-  (let ((b (atomic-box-ref (.@ cm u24-box))))
-    (when b (close-spectral-bank! b) (atomic-box-set! (.@ cm u24-box) #f))))
+  (let ((b (atomic-box-take! (.@ cm u24-box))))
+    (when b (close-spectral-bank! b))))
 
 (def (cross-model-emmu-transfer-run! gw domain-a-prompt domain-b-prompt target-sid tenant-dom verify-rollback?)
   (mesh-with-owned-lock (.@ gw gpu-mutex)

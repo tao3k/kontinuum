@@ -52,7 +52,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
                  host-thread-current host-thread-join! host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-fxbox-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-fxbox-update! atomic-fxbox-try-transition!))
 
 (export
   (struct-out full-rt-worker-ctx)
@@ -492,7 +493,7 @@
         (set! e.wave-pos 0)
         (with-catch
           (lambda (_ex)
-            (atomic-fxbox-set! e.broken-b 1 (memory-order release))
+            (atomic-fxbox-try-transition! e.broken-b 0 1)
             (atomic-fxbox-set! e.cancel-flag-b 1 (memory-order release)))
           (lambda ()
             (host-port-write-subu8vector! e.wave-buf 0 n e.conn)
@@ -518,7 +519,7 @@
           (if (fx> need (u8vector-length e.wave-buf))
             (with-catch
               (lambda (_ex)
-                (atomic-fxbox-set! e.broken-b 1 (memory-order release))
+                (atomic-fxbox-try-transition! e.broken-b 0 1)
                 (atomic-fxbox-set! e.cancel-flag-b 1 (memory-order release)))
               (lambda () (e.write-frame-fn e.conn hdr u8 plen) (force-output e.conn)))
             (let ((off e.wave-pos))

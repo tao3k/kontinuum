@@ -24,6 +24,7 @@
         :std/actor
         :std/encoding/json
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/completion
         :std/sync/threads
         (only-in :clan/poo/object .def .o .@ .has? object?)
@@ -458,9 +459,8 @@
 (def (stop-delimited-gateway-config-actor! gw)
   (let ((ab (%gw-config-actor-box gw)))
     (when ab
-      (let ((peer (atomic-box-ref ab (memory-order acquire))))
+      (let ((peer (atomic-box-take! ab)))
         (when (LocalActor? peer)
-          (atomic-box-set! ab #f (memory-order release))
           (with-catch %gateway-dynamic-config-record-fault!
             (lambda ()
               (actor-call peer 'stop proto:/kontinuum-delimited-gateway-config timeout: 5.0)))

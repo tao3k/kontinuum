@@ -14,7 +14,8 @@
 ;;;   Stage 5: Fused ARM64 NEON `vdotq_s32` 16 MiB Tiled LM-Head + `V_short=4096`
 ;;;   Stage 6: GGUF Native BPE Decode -> UTF-8 output pieces + 4-Metric Darwin Audit.
 
-(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
@@ -66,14 +67,14 @@
 
 (def (close-epistemic-pipeline! pipe)
   (when pipe
-    (let ((sw (atomic-box-ref (.@ pipe sw-box))))
-      (when sw (close-spine-lda-wavefront! sw) (atomic-box-set! (.@ pipe sw-box) #f)))
-    (let ((zh (atomic-box-ref (.@ pipe zh-box))))
-      (when zh (close-zerocopy-embd-head! zh) (atomic-box-set! (.@ pipe zh-box) #f)))
-    (let ((pg (atomic-box-ref (.@ pipe pager-box))))
-      (when pg (idwr-pager-close! pg) (atomic-box-set! (.@ pipe pager-box) #f)))
-    (let ((tk (atomic-box-ref (.@ pipe tok-box))))
-      (when tk (gguf-tok-close! tk) (atomic-box-set! (.@ pipe tok-box) #f)))))
+    (let ((sw (atomic-box-take! (.@ pipe sw-box))))
+      (when sw (close-spine-lda-wavefront! sw)))
+    (let ((zh (atomic-box-take! (.@ pipe zh-box))))
+      (when zh (close-zerocopy-embd-head! zh)))
+    (let ((pg (atomic-box-take! (.@ pipe pager-box))))
+      (when pg (idwr-pager-close! pg)))
+    (let ((tk (atomic-box-take! (.@ pipe tok-box))))
+      (when tk (gguf-tok-close! tk)))))
 
 (def (%rms-norm-wave! act-f32 wave-toks H)
   ;; Standard transformer final RMSNorm (`output_norm`) per token row -> unit RMS!

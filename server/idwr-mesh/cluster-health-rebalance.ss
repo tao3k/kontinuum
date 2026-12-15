@@ -52,7 +52,8 @@
                  create-event-latch
                  event-latch-wait-predicate!)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-update/old! atomic-box-take!))
 
 (def *cluster-health-rebalance-fault-count* (make-atomic-fxbox 0))
 (def (cluster-health-rebalance-fault-count) (atomic-fxbox-ref *cluster-health-rebalance-fault-count* (memory-order acquire)))
@@ -362,10 +363,9 @@
 
 (def (cluster-health-watch-stop! r)
   (let* ((hr (%hr-state r))
-         (th (atomic-box-ref (.@ hr watch-thread-box) (memory-order acquire))))
+         (th (atomic-box-take! (.@ hr watch-thread-box))))
     (when th
-      (with-exception-catcher %cluster-health-rebalance-record-fault-false! (lambda () (host-thread-join! th 1.0)))
-      (atomic-box-set! (.@ hr watch-thread-box) #f (memory-order release)))
+      (with-exception-catcher %cluster-health-rebalance-record-fault-false! (lambda () (host-thread-join! th 1.0))))
     #t))
 
 (def (%compute-skew entries)

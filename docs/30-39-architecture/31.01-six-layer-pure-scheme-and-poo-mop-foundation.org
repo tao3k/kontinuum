@@ -177,3 +177,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/runtime/global-atomic-cell-zero-raw-box-safety.sysml][global-atomic-cell-zero-raw-box-safety.sysml]]
 - [[file:../../dev/sysml/std/global-atomic-box-cas-rmw-safety.sysml][global-atomic-box-cas-rmw-safety.sysml]]
 - [[file:../../dev/sysml/std/global-atomic-fxbox-and-lexical-cas-rmw-safety.sysml][global-atomic-fxbox-and-lexical-cas-rmw-safety.sysml]]
+- [[file:../../dev/sysml/std/global-atomic-toctou-and-ownership-take-safety.sysml][global-atomic-toctou-and-ownership-take-safety.sysml]]

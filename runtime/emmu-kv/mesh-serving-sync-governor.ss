@@ -35,7 +35,8 @@
                  serving-cell-get-or-init!
                  serving-with-owned-lock)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-try-set-once! atomic-box-take!))
 
 (def *mesh-serving-sync-governor-fault-count* (make-atomic-fxbox 0))
 (def (mesh-serving-sync-governor-fault-count) (atomic-fxbox-ref *mesh-serving-sync-governor-fault-count* (memory-order acquire)))
@@ -312,11 +313,7 @@
     #f
     (let ((claimed?
            (%mesh-lock mtx
-             (if (atomic-box-ref running-box)
-               #f
-               (begin
-                 (atomic-box-set! running-box #t)
-                 #t)))))
+             (atomic-box-try-set-once! running-box #t))))
       (if (not claimed?)
         #f
         (let ((ok? #f))
@@ -328,8 +325,8 @@
                   #t)
                 (unless ok?
                   (%mesh-lock mtx
-                    (atomic-box-set! running-box #f)
-                    (atomic-box-set! thread-box #f))))
+                    (atomic-box-take! running-box)
+                    (atomic-box-take! thread-box))))
               :boolean))))))
 
 ;; Signals stop and detaches thread handle under `mtx`, then joins strictly

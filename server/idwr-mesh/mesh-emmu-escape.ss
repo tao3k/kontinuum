@@ -17,7 +17,8 @@
         emmu-escape-try-http-route!
         mesh-emmu-escape-contract-admitted?)
 
-(import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
+(import :std/sync/atomic :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@)
@@ -153,8 +154,8 @@
                    )))
 
 (def (close-mesh-emmu-escape! esc)
-  (let ((bp (atomic-box-ref (.@ esc bp-box))))
-    (when bp (close-bitplane-pager! bp) (atomic-box-set! (.@ esc bp-box) #f))))
+  (let ((bp (atomic-box-take! (.@ esc bp-box))))
+    (when bp (close-bitplane-pager! bp))))
 
 ;; 1. Live EMMU Escape Velocity Turn Execution
 (def (emmu-escape-execute-session! ec fb esc session-id tenant-domain)

@@ -12,6 +12,7 @@
 ;;;     - `POST /v1/sessions/diff-snapshots`     - `POST /v1/sessions/reverify-cone`
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
@@ -311,7 +312,7 @@
                     (def (send-sse! obj)
                       (unless (atomic-box-ref disconn?)
                         (with-catch
-                          (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
+                          (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                           (lambda () (http-send-sse-json! conn obj)))))
                     (with-catch
                       (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
@@ -483,7 +484,7 @@
                     (def (send-sse! obj)
                       (unless (atomic-box-ref disconn?)
                         (with-catch
-                          (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
+                          (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
                           (lambda () (http-send-sse-json! conn obj)))))
                     (with-catch
                       (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))

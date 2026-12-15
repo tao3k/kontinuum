@@ -31,7 +31,8 @@
         :tao3k/kontinuum/reasoning/evolution/wave-window-meter
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-fxbox-update!))
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/wave-window-meter)
         CadenceStageProto.
@@ -341,11 +342,12 @@
                          .record-action!:
                            (lambda ((action : :symbol))
                              (let* ((streak (if (eq? action 'keep-incumbent)
-                                              (fx+ 1 (atomic-fxbox-ref streak-b (memory-order acquire)))
-                                              0))
+                                              (atomic-fxbox-update! streak-b (lambda (cur) (fx+ cur 1)))
+                                              (begin
+                                                (atomic-fxbox-set! streak-b 0 (memory-order release))
+                                                0)))
                                     (period (compute-adaptive-cadence-period base streak hi))
                                     (seq    (atomic-fxbox-ref last-seq-b (memory-order acquire))))
-                               (atomic-fxbox-set! streak-b streak (memory-order release))
                                (atomic-fxbox-set! period-b period (memory-order release))
                                (atomic-fxbox-set! next-b (fx+ seq period) (memory-order release))
                                period))

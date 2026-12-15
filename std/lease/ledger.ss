@@ -250,8 +250,7 @@
 ;; Single-writer seqlock bracket helpers (invoked while holding the CLH FIFO gate)
 ;; so lock-free readers (`lease-ledger-conserved-fast?`) observe 0-B/op consistent snapshots.
 (def (%ledger-seq-begin! (lg : resource-lease-ledger)) => :fixnum
-  (let* ((sb (resource-lease-ledger-seq-box lg)) (v0 (atomic-fxbox-ref sb (memory-order relaxed))))
-    (atomic-fxbox-set! sb (##fx+ v0 1) (memory-order release)) v0))
+  (atomic-fxbox-fetch-add! (resource-lease-ledger-seq-box lg) 1 (memory-order acquire-release)))
 (def (%ledger-seq-end! (lg : resource-lease-ledger) (v0 : :fixnum)) => :void
   (atomic-fxbox-set! (resource-lease-ledger-seq-box lg) (##fx+ v0 2) (memory-order release)) (void))
 

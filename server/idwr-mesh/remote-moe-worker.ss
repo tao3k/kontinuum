@@ -24,7 +24,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-open-tcp-client host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-update! atomic-box-take! atomic-fxbox-take-flag!))
 
 (export
   +moe-rpc-magic+
@@ -202,10 +203,10 @@
     step-cnt-box:     (make-atomic-box 0)))
 
 (def (moe-host-close-sliding-only! host)
-  (let ((sc (atomic-box-ref (.@ host sched-box)))
-        (pp (atomic-box-ref (.@ host ple-pager-box))))
-    (when sc (sliding-moe-close! sc) (atomic-box-set! (.@ host sched-box) #f))
-    (when pp (idwr-pager-close! pp) (atomic-box-set! (.@ host ple-pager-box) #f)))
+  (let ((sc (atomic-box-take! (.@ host sched-box)))
+        (pp (atomic-box-take! (.@ host ple-pager-box))))
+    (when sc (sliding-moe-close! sc))
+    (when pp (idwr-pager-close! pp)))
   (atomic-box-set! (.@ host active-slot-box) 0)
   (atomic-box-set! (.@ host active-spec-box) #f))
 
@@ -575,7 +576,7 @@
                                                          (* 65536 (modulo (cdr (assq 'last-token-id r)) 65536)))))))
                                            ((= op +op-idwr-moe-shutdown+)
                                             (set! shutdown? #t)
-                                            (atomic-fxbox-set! run-box 0 (memory-order release))
+                                            (atomic-fxbox-take-flag! run-box)
                                             (%encode-frame op seq 1 '(1)))
                                             (else
                                              (%encode-frame op seq 2 '(0))))))

@@ -37,7 +37,7 @@
         :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-max!))
 
 (export (struct-out kv-layer-pair-fold-result)
         (struct-out kv-span-descriptor)
@@ -301,8 +301,7 @@
        (record-peak!
          (lambda ()
            (let ((tot (+ b-floor (atomic-box-ref kv-quota-b) (atomic-box-ref exp-quota-b))))
-             (when (> tot (atomic-box-ref max-observed-tot))
-               (atomic-box-set! max-observed-tot tot)))))
+             (atomic-box-max! max-observed-tot tot))))
        (kv-free
          (lambda ()
            (max 0 (- (atomic-box-ref kv-quota-b) (atomic-box-ref kv-used-b))))))
