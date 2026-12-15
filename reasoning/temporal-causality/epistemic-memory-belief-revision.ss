@@ -34,6 +34,8 @@
   EpistemicMemoryBeliefReviser.
   memory-admits-direct-defeat?  memory-admits-direct-defeat?$clos-generic
   memory-compute-dred-revision  memory-compute-dred-revision$clos-generic
+  memory-compute-dred-revision-with-external
+  memory-compute-dred-revision-with-external$clos-generic
   epistemic-memory-node-has-witness?
   epistemic-memory-admits-direct-defeat?
   epistemic-memory-compute-dred-revision)
@@ -83,6 +85,7 @@
 
 (.defgeneric memory-admits-direct-defeat? (reviser challenger target rel))
 (.defgeneric memory-compute-dred-revision (reviser idx ctx))
+(.defgeneric memory-compute-dred-revision-with-external (reviser idx ctx external-defeats))
 
 ;; ============================================================================
 ;; 2. Pure Witness & Direct-Defeat Authority Dominance (`Theorems ME-1a..1c`)
@@ -269,6 +272,16 @@
     (.defmethod (memory-compute-dred-revision
                   (reviser (prototype EpistemicMemoryBeliefReviser.))
                   idx ctx)
+      (memory-compute-dred-revision-with-external reviser idx ctx '()))
+
+    ;; Constitutional Law 12 Joint `Proto-Ascent-TC × DRed` Belief Revision:
+    ;; Accepts optional `external-defeats` — a syntax-agnostic list of
+    ;; `(target-id rule-authority reason rule-id)` tuples emitted ONLY by
+    ;; graduated `'active-persistent` `Proto-Ascent-TC` rules — enforcing
+    ;; Rule-Authority Dominance (`Theorem SE-3a`: `rule-authority >= authority(target)`).
+    (.defmethod (memory-compute-dred-revision-with-external
+                  (reviser (prototype EpistemicMemoryBeliefReviser.))
+                  idx ctx external-defeats)
       (using ((ix idx :- epistemic-org-graph-index)
               (c  ctx :- epistemic-mvcc-query-ctx))
         (let* ((nvec       ix.nodes-vec)
@@ -317,6 +330,35 @@
                                     (set! rej-unwit (fx+ rej-unwit 1))))))))))
                     (hash-ref ix.out-adj cid '()))))
               vis-ids)
+            ;; Law 12 `Theorem SE-3a`: Apply active graduated `Proto-Ascent-TC` derived
+            ;; defeats strictly subject to Rule-Authority Dominance (`rule-auth >= target.auth`).
+            (for-each
+              (lambda (edef)
+                (when (and (list? edef) (fx>= (length edef) 4))
+                  (let ((tid   (car edef))
+                        (rauth (cadr edef))
+                        (rsn   (caddr edef))
+                        (rid   (cadddr edef)))
+                    (when (and (string? tid) (fixnum? rauth) (hash-key? vis-ht tid))
+                      (let* ((tnd   (hash-ref vis-ht tid))
+                             (tauth (epistemic-org-node-authority tnd)))
+                        (if (fx>= rauth tauth)
+                          (begin
+                            (unless (hash-key? def-ht tid)
+                              (hash-put! def-ht tid #t)
+                              (hash-put! reason-ht tid
+                                         (cons (if (symbol? rsn) rsn 'proto-ascent-derived-defeat)
+                                               (if (string? rid) rid "proto-ascent-rule")))
+                              (set! def-ids-r (cons tid def-ids-r)))
+                            (when (string? rid)
+                              (set! chal-ids-r (cons rid chal-ids-r))))
+                          (begin
+                            (set! rej-r (cons (list (if (string? rid) rid "proto-ascent-rule")
+                                                    tid 'derived-open-defeater
+                                                    'low-authority-rule-defeat-blocked)
+                                              rej-r))
+                            (set! rej-low (fx+ rej-low 1)))))))))
+              (if (list? external-defeats) external-defeats '()))
             (let ((direct-def-ids (reverse def-ids-r)))
               (let-values (((mitigates-ht depends-ht fwd-support-ht)
                             (%build-visible-support-tables ix ctx vis-ht)))
@@ -368,5 +410,8 @@
 (def (epistemic-memory-compute-dred-revision
        (idx : epistemic-org-graph-index)
        (ctx : epistemic-mvcc-query-ctx)
+       external-defeats: (external-defeats : :list := '())
        reviser: (reviser EpistemicMemoryBeliefReviser.)) => memory-revision-receipt
-  (memory-compute-dred-revision reviser idx ctx))
+  (if (null? external-defeats)
+    (memory-compute-dred-revision reviser idx ctx)
+    (memory-compute-dred-revision-with-external reviser idx ctx external-defeats)))

@@ -4,18 +4,19 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/epistemic-chat-memory-evolution
 ;;;
-;;; Constitutional Law 11 — Live GPU `EMUU-KV` Temporal-Entropy Decoupled Epistemic
-;;; Memory × `DRed` Self-Healing × Self-Evolution Closed-Loop Session Controller
+;;; Constitutional Laws 11 & 12 — Live GPU `EMUU-KV` Temporal-Entropy Decoupled
+;;; Epistemic Memory × Homoiconic Self-Evolving Narrow-Waist 3-DSL Organism
 ;;; (`epistemic-chat-memory-evolution.ss`).
 ;;;
-;;; Unifies:
-;;;   1. `Runtime.InferenceContext` CLOS-MOP `orgize` AST `.org` SSOT (`0` sidecars,
-;;;      `0` destructive overwrites, `0` lossy summarization!),
-;;;   2. `Reasoning.temporal-causality` `EpistemicMemoryBeliefReviser.` (`DRed` LFP
-;;;      transitive workaround healing + alternative-support preservation + authority
-;;;      dominance + upstream-fix witness gate),
-;;;   3. `Reasoning.evolution` `EpistemicMemorySelfEvolutionController.` +
-;;;      `EpistemicMemoryPurityGuard.` attached directly to `self-evolution-controller`,
+;;; Unifies (ZERO built-in or injected prompts, ZERO sidecars, ZERO `eval`):
+;;;   1. `Runtime.InferenceContext` CLOS-MOP `orgize` AST `.org` SSOT +
+;;;      `OrgHomoiconicDslSsot.` (`#+TODO:` workflows + `#+BEGIN_SRC ascent` rules),
+;;;   2. `Reasoning.evolution` `EpistemicHomoiconicRuleEngine.` (`SymbioticDslCalibrator.`
+;;;      + `StrictFourGateCompiler.` + Quarantined Shadow Isolation + independent
+;;;      `Rank-3` `Proposer != Endorser` graduation + 0-byte Probationary GC),
+;;;   3. `Reasoning.temporal-causality` `EpistemicMemoryBeliefReviser.` (joint
+;;;      `Proto-Ascent-TC × Well-Founded DRed` LFP + Rule-Authority Dominance +
+;;;      Witness Gate + alternative-support preservation),
 ;;;   4. `Runtime.Residency` `EpistemicChatLazyC4Session.` live uncompressed GPU
 ;;;      `EMUU-KV` mounting (`0` stale workaround tokens on Metal 3 / `M-Cone`!).
 ;;;
@@ -24,24 +25,35 @@
 (import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
+        :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-poo-lazy-causal-cut
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/epistemic-memory-evolution
+        :tao3k/kontinuum/reasoning/evolution/epistemic-dsl-self-evolution
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-temporal-memory-dsl
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-homoiconic-dsl-ssot
         "epistemic-chat-ics-emmu-kv.ss"
-        "epistemic-chat-lazy-causal-cut.ss")
+        "epistemic-chat-causal-cut.ss")
 
 (export
   EpistemicMemoryEvolutionSession.
   (struct-out epistemic-memory-live-session)
   (struct-out epistemic-memory-query-result)
+  (struct-out epistemic-dsl-ingest-receipt)
   epistemic-memory-session-open!
   epistemic-memory-session-append-entry!
   epistemic-memory-session-close-entry!
+  epistemic-memory-session-ingest-llm-dsl!
+  epistemic-memory-session-endorse-rule!
+  epistemic-memory-session-refute-rule!
+  epistemic-memory-session-gc-rules!
+  epistemic-memory-session-evaluate-rules
+  epistemic-memory-session-rule-telemetry
+  epistemic-memory-session-hydration-receipt
   epistemic-memory-session-query!
   epistemic-memory-session-execute-mcone!
   epistemic-memory-session-audit-revision
@@ -50,22 +62,38 @@
   epistemic-memory-session-release!)
 
 (defstruct epistemic-memory-live-session
-  ((lazy-session : lazy-c4-logical-session)
-   (evo-state    : epistemic-memory-evolution-state)
-   (org-text     : :string)
-   (source-id    : :string)
-   (reviser      : :t)
-   (emitter      : :t)
-   (controller   : :t))
+  ((cut-session       : epistemic-causal-cut-session)
+   (evo-state         : epistemic-memory-evolution-state)
+   (rule-engine       : epistemic-homoiconic-rule-engine)
+   (hydration-receipt : org-dsl-hydration-receipt)
+   (org-text          : :string)
+   (source-id         : :string)
+   (reviser           : :t)
+   (emitter           : :t)
+   (controller        : :t))
   transparent: #t
   final: #t)
 
 (defstruct epistemic-memory-query-result
-  ((query-report : lazy-c4-query-report)
+  ((query-report : epistemic-causal-cut-query-report)
    (rev-receipt  : memory-revision-receipt)
    (evo-obs      : memory-evolution-observation)
    (evo-snap     : memory-evolution-snapshot)
-   (stale-in-cut : :fixnum))   ;; ALWAYS `0` (`Theorem ME-3b`!)
+   (stale-in-cut : :fixnum)    ;; ALWAYS `0` (`Theorems ME-3b & SE-3b`!)
+   (rule-eval    : homoiconic-rule-eval-receipt))
+  transparent: #t
+  final: #t)
+
+(defstruct epistemic-dsl-ingest-receipt
+  ((admitted?   : :boolean)
+   (kind        : :symbol)     ;; 'proto-rule | 'org-workflow | 'rejected
+   (reason      : :symbol)
+   (repaired?   : :boolean)
+   (added-parens : :fixnum)
+   (rule-id     : :t)          ;; `#f` or admitted rule ID string
+   (lifecycle   : :symbol)     ;; 'quarantined | 'workflow-updated | 'rejected
+   (cal-receipt : dsl-calibration-receipt)
+   (verdict-opt : :t))
   transparent: #t
   final: #t)
 
@@ -76,26 +104,27 @@
     c))
 
 ;; Open an immutable `.org` SSOT memory corpus on a live Metal 3 `EpistemicChatLazyC4Session.`
-;; (`0 B` GPU VRAM on open!) and attach `EpistemicMemorySelfEvolutionController.` +
-;; `EpistemicMemoryPurityGuard.` directly to `evo-ctrl-opt` (if provided).
+;; (`0 B` GPU VRAM on open!), attach `EpistemicMemorySelfEvolutionController.`, and
+;; automatically hydrate & 4-Gate re-verify ALL persisted `#+BEGIN_SRC ascent` rules
+;; and `#+TODO:` workflows directly from the single `.org` SSOT (`Theorem SE-6a`, `0` sidecars!).
 (def (epistemic-memory-session-open!
        (ekv : epistemic-chat-ics-emmu-kv)
        (org-text : :string)
        source-id:    (source-id : :string := "session/law11-memory-ssot.org")
        evo-ctrl-opt: (evo-ctrl-opt #f)
        reviser:      (reviser EpistemicMemoryBeliefReviser.)
-       emitter:      (emitter OrgSymbioticEnrichPersister.)
-       controller:   (controller EpistemicMemorySelfEvolutionController.)) => epistemic-memory-live-session
-  (let* ((lsess (epistemic-chat-lazy-c4-open-corpus! ekv org-text source-id: source-id))
-         (est   (make-epistemic-memory-evolution-controller evo-ctrl-opt: evo-ctrl-opt)))
+       emitter:      (emitter OrgHomoiconicRuleEmitter.)
+       controller:   (controller EpistemicMemorySelfEvolutionController.)
+       compiler:     (compiler StrictFourGateCompiler.)) => epistemic-memory-live-session
+  (let* ((csess (epistemic-chat-causal-cut-open-corpus! ekv org-text source-id: source-id))
+         (est   (make-epistemic-memory-evolution-controller evo-ctrl-opt: evo-ctrl-opt))
+         (reng  (create-epistemic-homoiconic-rule-engine))
+         (hrec  (ics-org-hydrate-homoiconic-dsl-ssot! reng org-text compiler: compiler)))
     (make-epistemic-memory-live-session
-      lsess est org-text source-id reviser emitter controller)))
+      csess est reng hrec org-text source-id reviser emitter controller)))
 
-;; Non-destructively append a typed `memory-entry-descriptor` (user rectification,
-;; bug report, workaround, derived tactic, or verified upstream fix) to `.org` SSOT
-;; strictly via CLOS-MOP `orgize` AST (`0` `display` Org builders, `0` sidecars!),
-;; rebuild `OrgGraphSearchIndex.`, run Law 11 Well-Founded `DRed` self-healing at
-;; `(query-vt, query-kt)`, and record the anti-entropy evolution delta!
+;; Non-destructively append a typed `memory-entry-descriptor` to `.org` SSOT strictly
+;; via CLOS-MOP `orgize` AST (`0` sidecars), reload index, evaluate active rules + `DRed`.
 (def (epistemic-memory-session-append-entry!
        (msess : epistemic-memory-live-session)
        (desc : memory-entry-descriptor)
@@ -107,18 +136,22 @@
   (using (ms msess :- epistemic-memory-live-session)
     (let* ((updated-org (ics-org-append-memory-entry ms.org-text desc level: level emitter: ms.emitter)))
       (set! ms.org-text updated-org)
-      (epistemic-chat-lazy-c4-reload-corpus! ms.lazy-session updated-org source-id: ms.source-id)
-      (let* ((idx (lazy-c4-logical-session-graph-index ms.lazy-session))
-             (ctx (make-epistemic-mvcc-query-ctx
-                    query-vt query-kt 0 (ics-tenant-scope-domain-id tenant) 4))
-             (rev (epistemic-memory-compute-dred-revision idx ctx reviser: ms.reviser))
-             (ek  (if (eq? event-kind 'audit-query)
-                    (case (memory-entry-descriptor-memory-kind desc)
-                      ((user-rectification) 'user-rectification)
-                      ((upstream-fix)       'upstream-fix-heal)
-                      ((bug-report)         'bug-registered)
-                      (else                 'audit-query))
-                    event-kind)))
+      (epistemic-chat-causal-cut-reload-corpus! ms.cut-session updated-org source-id: ms.source-id)
+      (let* ((idx  (epistemic-causal-cut-session-graph-index ms.cut-session))
+             (ctx  (make-epistemic-mvcc-query-ctx
+                     query-vt query-kt 0 (ics-tenant-scope-domain-id tenant) 4))
+             (reval (epistemic-rule-engine-evaluate! ms.rule-engine idx ctx))
+             (rev   (epistemic-memory-compute-dred-revision
+                      idx ctx
+                      external-defeats: (homoiconic-rule-eval-receipt-active-external-defeats reval)
+                      reviser: ms.reviser))
+             (ek   (if (eq? event-kind 'audit-query)
+                     (case (memory-entry-descriptor-memory-kind desc)
+                       ((user-rectification) 'user-rectification)
+                       ((upstream-fix)       'upstream-fix-heal)
+                       ((bug-report)         'bug-registered)
+                       (else                 'audit-query))
+                     event-kind)))
         (let-values (((obs snap)
                       (epistemic-memory-evolution-record-revision!
                         ms.evo-state idx rev
@@ -127,9 +160,8 @@
                         controller: ms.controller)))
           (values rev obs snap updated-org))))))
 
-;; Transition an existing `.org` SSOT memory headline to native closed status (`DONE` / `OBSOLETE`)
-;; with an inactive `CLOSED: [YYYY-MM-DD HH:MM]` timestamp via `orgize`, reload `OrgGraphSearchIndex.`,
-;; and trigger `DRed` cascading retirement of dependent workarounds (`Theorem ME-5b`)!
+;; Transition an existing `.org` SSOT memory headline to native closed status (`DONE` / etc.)
+;; with `CLOSED: [YYYY-MM-DD HH:MM]` via `orgize`, reload index, and run joint `DRed`.
 (def (epistemic-memory-session-close-entry!
        (msess : epistemic-memory-live-session)
        (target-id : :string)
@@ -142,11 +174,15 @@
     (let ((updated-org (ics-org-close-headline-with-timestamp
                          ms.org-text target-id closed-ts done-keyword: done-kw)))
       (set! ms.org-text updated-org)
-      (epistemic-chat-lazy-c4-reload-corpus! ms.lazy-session updated-org source-id: ms.source-id)
-      (let* ((idx (lazy-c4-logical-session-graph-index ms.lazy-session))
-             (ctx (make-epistemic-mvcc-query-ctx
-                    query-vt query-kt 0 (ics-tenant-scope-domain-id tenant) 4))
-             (rev (epistemic-memory-compute-dred-revision idx ctx reviser: ms.reviser)))
+      (epistemic-chat-causal-cut-reload-corpus! ms.cut-session updated-org source-id: ms.source-id)
+      (let* ((idx   (epistemic-causal-cut-session-graph-index ms.cut-session))
+             (ctx   (make-epistemic-mvcc-query-ctx
+                      query-vt query-kt 0 (ics-tenant-scope-domain-id tenant) 4))
+             (reval (epistemic-rule-engine-evaluate! ms.rule-engine idx ctx))
+             (rev   (epistemic-memory-compute-dred-revision
+                      idx ctx
+                      external-defeats: (homoiconic-rule-eval-receipt-active-external-defeats reval)
+                      reviser: ms.reviser)))
         (let-values (((obs snap)
                       (epistemic-memory-evolution-record-revision!
                         ms.evo-state idx rev
@@ -155,22 +191,163 @@
                         controller: ms.controller)))
           (values rev obs snap updated-org))))))
 
-;; Audit the Well-Founded `DRed` belief-revision frontier at any bitemporal `(query-vt, query-kt)`
-;; without triggering GPU prefill (useful for unit/time-travel verification).
+;; Law 12 Autonomous Narrow-Waist 3-DSL Ingestion:
+;; Accepts raw live LLM token output (ZERO prompt injection, ZERO `eval`!),
+;; runs `SymbioticDslCalibrator.` (deterministic 1..4 missing-paren repair):
+;;   - `(org-workflow ...)` -> compiles POO `.mix` policy & upserts `#+TODO:` in `.org` SSOT!
+;;   - `(proto-rule ...)` -> runs 4-Gate Static Meta-Compiler -> admits strictly into
+;;     `'quarantined` (ZERO live `DRed`/KV mutation until independent `Rank-3` endorsement!)
+;;     and persists homoiconically as `#+BEGIN_SRC ascent` in `.org` SSOT via `orgize`!
+;;   - Malformed / `eval` / `sensor/*` / negative cycle -> FAILS CLOSED (`0` SSOT mutation)!
+(def (epistemic-memory-session-ingest-llm-dsl!
+       (msess : epistemic-memory-live-session)
+       (raw-llm-text : :string)
+       proposer:         (proposer : :string := "llm/self-evolve")
+       witness-digest:   (witness-digest #f)
+       level:            (level : :fixnum := 2)
+       golden-snapshots: (golden-snapshots : :list := '())
+       compiler:         (compiler StrictFourGateCompiler.)) => epistemic-dsl-ingest-receipt
+  (using (ms msess :- epistemic-memory-live-session)
+    (let ((cal (epistemic-dsl-scan-and-calibrate-sexpr raw-llm-text)))
+      (cond
+        ((not (dsl-calibration-receipt-admitted? cal))
+         (make-epistemic-dsl-ingest-receipt
+           #f 'rejected (dsl-calibration-receipt-reason cal)
+           #f 0 #f 'rejected cal #f))
+        ((eq? (dsl-calibration-receipt-head-kind cal) 'org-workflow)
+         (let-values (((_policy updated-org)
+                       (ics-org-upsert-workflow-todo-header
+                         ms.org-text (dsl-calibration-receipt-parsed-form cal))))
+           (set! ms.org-text updated-org)
+           (epistemic-chat-causal-cut-reload-corpus! ms.cut-session updated-org source-id: ms.source-id)
+           (make-epistemic-dsl-ingest-receipt
+             #t 'org-workflow (dsl-calibration-receipt-reason cal)
+             (dsl-calibration-receipt-repaired? cal)
+             (dsl-calibration-receipt-added-parens cal)
+             #f 'workflow-updated cal #f)))
+        ((eq? (dsl-calibration-receipt-head-kind cal) 'proto-rule)
+         (let-values (((ok? rsn _cal2 verdict meta)
+                       (epistemic-rule-engine-admit-sexpr!
+                         ms.rule-engine (dsl-calibration-receipt-canonical-text cal)
+                         proposer: proposer
+                         witness-digest: witness-digest
+                         golden-snapshots: golden-snapshots
+                         compiler: compiler)))
+           (if (not ok?)
+             (make-epistemic-dsl-ingest-receipt
+               #f 'rejected rsn
+               (dsl-calibration-receipt-repaired? cal)
+               (dsl-calibration-receipt-added-parens cal)
+               #f 'rejected cal verdict)
+             (let* ((rid (homoiconic-rule-meta-rule-id meta))
+                    (upd (ics-org-append-homoiconic-rule
+                           ms.org-text meta
+                           lifecycle: 'quarantined level: level emitter: ms.emitter)))
+               (set! ms.org-text upd)
+               (epistemic-chat-causal-cut-reload-corpus! ms.cut-session upd source-id: ms.source-id)
+               (make-epistemic-dsl-ingest-receipt
+                 #t 'proto-rule 'admitted-to-quarantine
+                 (dsl-calibration-receipt-repaired? cal)
+                 (dsl-calibration-receipt-added-parens cal)
+                 rid 'quarantined cal verdict)))))
+        (else
+         (make-epistemic-dsl-ingest-receipt
+           #f 'rejected 'unsupported-dsl-kind #f 0 #f 'rejected cal #f))))))
+
+;; Independent `Rank-3` Graduation (`Theorem SE-1b`: `proposer != endorser` & `rank >= 3`).
+;; Persists `:RULE_LIFECYCLE: active-persistent` & `:ENDORSER:` into `.org` SSOT and
+;; invalidates cached GPU cut so the next query immediately reflects the graduated rule!
+(def (epistemic-memory-session-endorse-rule!
+       (msess : epistemic-memory-live-session)
+       (rule-id : :string)
+       (endorser : :string)
+       rank:                  (rank : :fixnum := 3)
+       golden-false-prunings: (gfp : :fixnum := 0)
+       compiler:              (compiler StrictFourGateCompiler.)) => :boolean
+  (using (ms msess :- epistemic-memory-live-session)
+    (let ((ok? (epistemic-rule-engine-endorse!
+                 ms.rule-engine rule-id endorser
+                 rank: rank golden-false-prunings: gfp compiler: compiler)))
+      (when ok?
+        (let ((upd (ics-org-update-homoiconic-rule-lifecycle
+                     ms.org-text rule-id 'active-persistent
+                     endorser: endorser endorser-rank: rank)))
+          (set! ms.org-text upd)
+          (epistemic-chat-causal-cut-reload-corpus! ms.cut-session upd source-id: ms.source-id)))
+      ok?)))
+
+;; Immediate `Rank-3` Refutation -> `'excised-zero-byte` (`active-bytes = 0`, `0` ghost defeats!).
+(def (epistemic-memory-session-refute-rule!
+       (msess : epistemic-memory-live-session)
+       (rule-id : :string)) => :boolean
+  (using (ms msess :- epistemic-memory-live-session)
+    (let ((ok? (epistemic-rule-engine-refute! ms.rule-engine rule-id)))
+      (when ok?
+        (let ((upd (ics-org-update-homoiconic-rule-lifecycle
+                     ms.org-text rule-id 'excised-zero-byte)))
+          (set! ms.org-text upd)
+          (epistemic-chat-causal-cut-reload-corpus! ms.cut-session upd source-id: ms.source-id)))
+      ok?)))
+
+;; Advance idle Probationary Rule GC (`Theorem SE-4b`: idle quarantined rules -> 0 bytes!).
+(def (epistemic-memory-session-gc-rules!
+       (msess : epistemic-memory-live-session)
+       max-idle-epochs: (max-idle : :fixnum := +PATC-DEFAULT-MAX-IDLE-EPOCHS+)) => :fixnum
+  (using (ms msess :- epistemic-memory-live-session)
+    (let ((excised (epistemic-rule-engine-gc! ms.rule-engine max-idle-epochs: max-idle)))
+      (when (fx> excised 0)
+        (let ((reg (epistemic-homoiconic-rule-engine-registry ms.rule-engine)))
+          (for-each
+            (lambda (meta)
+              (let* ((rid (homoiconic-rule-meta-rule-id meta))
+                     (ent (proto-registry-get-entry reg rid)))
+                (when (and ent (eq? (proto-rule-entry-lifecycle ent) 'excised-zero-byte))
+                  (let ((upd (ics-org-update-homoiconic-rule-lifecycle
+                               ms.org-text rid 'excised-zero-byte)))
+                    (set! ms.org-text upd)))))
+            (epistemic-rule-engine-all-metas ms.rule-engine))
+          (epistemic-chat-causal-cut-reload-corpus! ms.cut-session ms.org-text source-id: ms.source-id)))
+      excised)))
+
+;; Evaluate live 60-bit `ProtoSlotSlab` rules at `(query-vt, query-kt)` without GPU prefill.
+(def (epistemic-memory-session-evaluate-rules
+       (msess : epistemic-memory-live-session)
+       query-vt: (query-vt : :fixnum := 25)
+       query-kt: (query-kt : :fixnum := 25)
+       tenant:   (tenant (make-default-ics-tenant-scope))) => homoiconic-rule-eval-receipt
+  (using (ms msess :- epistemic-memory-live-session)
+    (let ((idx (epistemic-causal-cut-session-graph-index ms.cut-session))
+          (ctx (make-epistemic-mvcc-query-ctx
+                 query-vt query-kt 0 (ics-tenant-scope-domain-id tenant) 4)))
+      (epistemic-rule-engine-evaluate! ms.rule-engine idx ctx))))
+
+(def (epistemic-memory-session-rule-telemetry (msess : epistemic-memory-live-session))
+  (epistemic-rule-engine-telemetry (epistemic-memory-live-session-rule-engine msess)))
+
+(def (epistemic-memory-session-hydration-receipt
+       (msess : epistemic-memory-live-session)) => org-dsl-hydration-receipt
+  (epistemic-memory-live-session-hydration-receipt msess))
+
+;; Audit joint `Proto-Ascent-TC × Well-Founded DRed` belief-revision frontier at `(vt, kt)`.
 (def (epistemic-memory-session-audit-revision
        (msess : epistemic-memory-live-session)
        query-vt: (query-vt : :fixnum := 25)
        query-kt: (query-kt : :fixnum := 25)
        tenant:   (tenant (make-default-ics-tenant-scope))) => memory-revision-receipt
   (using (ms msess :- epistemic-memory-live-session)
-    (let ((idx (lazy-c4-logical-session-graph-index ms.lazy-session))
-          (ctx (make-epistemic-mvcc-query-ctx
-                 query-vt query-kt 0 (ics-tenant-scope-domain-id tenant) 4)))
-      (epistemic-memory-compute-dred-revision idx ctx reviser: ms.reviser))))
+    (let* ((idx   (epistemic-causal-cut-session-graph-index ms.cut-session))
+           (ctx   (make-epistemic-mvcc-query-ctx
+                    query-vt query-kt 0 (ics-tenant-scope-domain-id tenant) 4))
+           (reval (epistemic-rule-engine-evaluate! ms.rule-engine idx ctx)))
+      (epistemic-memory-compute-dred-revision
+        idx ctx
+        external-defeats: (homoiconic-rule-eval-receipt-active-external-defeats reval)
+        reviser: ms.reviser))))
 
 ;; Execute a live Metal 3 GPU `EMUU-KV` query at exact bitemporal `(query-vt, query-kt)`:
-;; mounts ONLY the grounded non-retired POO `C4` causal cut (`0` defeated/stale workaround
-;; leakage!) and records the closed-loop Self-Evolution observation!
+;; evaluates active graduated `Proto-Ascent-TC` rules (strictly `0` mutations from
+;; `'quarantined` shadow rules!), runs joint `DRed`, mounts ONLY grounded non-retired
+;; POO `C4` cut tokens (`0` stale leakage!), and records Self-Evolution observation!
 (def (epistemic-memory-session-query!
        (msess : epistemic-memory-live-session)
        raw-query
@@ -184,28 +361,32 @@
        certificate:   (cert ArgmaxInvariantCert.)
        evict-turn-chatter?: (evict-chatter? : :boolean := #t)) => epistemic-memory-query-result
   (using (ms msess :- epistemic-memory-live-session)
-    (let* ((idx  (lazy-c4-logical-session-graph-index ms.lazy-session))
-           (ctx  (make-epistemic-mvcc-query-ctx
-                   query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
-           (rev  (epistemic-memory-compute-dred-revision idx ctx reviser: ms.reviser))
-           (qrep (epistemic-chat-lazy-c4-query!
-                   ms.lazy-session raw-query prompt-text max-tokens
-                   query-vt: query-vt query-kt: query-kt
-                   active-branch: active-branch max-hops: max-hops
-                   tenant: tenant certificate: cert
-                   evict-turn-chatter?: evict-chatter?))
-           (mnt  (poo-c4-lazy-cut-plan-mount-order-ids (lazy-c4-query-report-cut-plan qrep)))
-           (leak (%count-overlap mnt (memory-revision-receipt-all-retired-ids rev))))
+    (let* ((idx   (epistemic-causal-cut-session-graph-index ms.cut-session))
+           (ctx   (make-epistemic-mvcc-query-ctx
+                    query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
+           (reval (epistemic-rule-engine-evaluate! ms.rule-engine idx ctx))
+           (edefs (homoiconic-rule-eval-receipt-active-external-defeats reval))
+           (rev   (epistemic-memory-compute-dred-revision
+                    idx ctx external-defeats: edefs reviser: ms.reviser))
+           (qrep  (epistemic-chat-causal-cut-query!
+                    ms.cut-session raw-query prompt-text max-tokens
+                    query-vt: query-vt query-kt: query-kt
+                    active-branch: active-branch max-hops: max-hops
+                    tenant: tenant certificate: cert
+                    external-defeats: edefs
+                    evict-turn-chatter?: evict-chatter?))
+           (mnt   (epistemic-causal-cut-plan-mount-order-ids (epistemic-causal-cut-query-report-cut-plan qrep)))
+           (leak  (%count-overlap mnt (memory-revision-receipt-all-retired-ids rev))))
       (let-values (((obs snap)
                     (epistemic-memory-evolution-record-revision!
                       ms.evo-state idx rev
                       event-kind: 'audit-query
                       active-cut-ids: mnt
                       controller: ms.controller)))
-        (make-epistemic-memory-query-result qrep rev obs snap leak)))))
+        (make-epistemic-memory-query-result qrep rev obs snap leak reval)))))
 
-;; Execute parallel `M-Cone` single-request inference directly over the self-healed
-;; Law 11 POO `C4` cut (`K = 1` multi-hole throughput + `0` stale workaround leakage!).
+;; Execute parallel `M-Cone` single-request inference directly over the Law 11 + Law 12
+;; self-evolved grounded POO `C4` cut (`K = 1` multi-hole throughput + `0` stale leakage!).
 (def (epistemic-memory-session-execute-mcone!
        (msess : epistemic-memory-live-session)
        raw-query
@@ -216,14 +397,20 @@
        active-branch: (active-branch : :fixnum := 0)
        max-hops:      (max-hops : :fixnum := 4)
        tenant:        (tenant (make-default-ics-tenant-scope))
-       certificate:   (cert ArgmaxInvariantCert.)) => lazy-c4-mcone-report
+       certificate:   (cert ArgmaxInvariantCert.)) => epistemic-causal-cut-mcone-report
   (using (ms msess :- epistemic-memory-live-session)
-    (epistemic-chat-lazy-c4-execute-mcone!
-      ms.lazy-session raw-query hole-stems
-      max-gen-per-hole: max-toks-per-hole
-      query-vt: query-vt query-kt: query-kt
-      active-branch: active-branch max-hops: max-hops
-      tenant: tenant certificate: cert)))
+    (let* ((idx   (epistemic-causal-cut-session-graph-index ms.cut-session))
+           (ctx   (make-epistemic-mvcc-query-ctx
+                    query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
+           (reval (epistemic-rule-engine-evaluate! ms.rule-engine idx ctx))
+           (edefs (homoiconic-rule-eval-receipt-active-external-defeats reval)))
+      (epistemic-chat-causal-cut-execute-mcone!
+        ms.cut-session raw-query hole-stems
+        max-gen-per-hole: max-toks-per-hole
+        query-vt: query-vt query-kt: query-kt
+        active-branch: active-branch max-hops: max-hops
+        tenant: tenant certificate: cert
+        external-defeats: edefs))))
 
 (def (epistemic-memory-session-evolution-snapshot
        (msess : epistemic-memory-live-session)) => memory-evolution-snapshot
@@ -234,17 +421,25 @@
   (epistemic-memory-live-session-org-text msess))
 
 (def (epistemic-memory-session-release! (msess : epistemic-memory-live-session)) => :void
-  (epistemic-chat-lazy-c4-release! (epistemic-memory-live-session-lazy-session msess)))
+  (epistemic-chat-causal-cut-release! (epistemic-memory-live-session-cut-session msess)))
 
 (.def EpistemicMemoryEvolutionSession.
-  feature-name:           'law11-live-emmu-kv-temporal-entropy-memory-evolution-session
-  implementation-name:    'poo-mop-dred-self-healing-org-ssot-and-self-evolution-session
+  feature-name:           'law12-homoiconic-self-evolving-emmu-kv-memory-session
+  implementation-name:    'poo-mop-3dsl-proto-ascent-dred-org-babel-ssot-session
   zero-sidecars?:         #t
   zero-stale-kv-leakage?: #t
   zero-lossy-summary?:    #t
+  zero-prompt-injection?: #t
   open!:                  epistemic-memory-session-open!
   append-entry!:          epistemic-memory-session-append-entry!
   close-entry!:           epistemic-memory-session-close-entry!
+  ingest-llm-dsl!:        epistemic-memory-session-ingest-llm-dsl!
+  endorse-rule!:          epistemic-memory-session-endorse-rule!
+  refute-rule!:           epistemic-memory-session-refute-rule!
+  gc-rules!:              epistemic-memory-session-gc-rules!
+  evaluate-rules:         epistemic-memory-session-evaluate-rules
+  rule-telemetry:         epistemic-memory-session-rule-telemetry
+  hydration-receipt:      epistemic-memory-session-hydration-receipt
   query!:                 epistemic-memory-session-query!
   execute-mcone!:         epistemic-memory-session-execute-mcone!
   audit-revision:         epistemic-memory-session-audit-revision

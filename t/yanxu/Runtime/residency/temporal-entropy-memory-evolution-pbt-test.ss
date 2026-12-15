@@ -15,7 +15,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-poo-lazy-causal-cut
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
@@ -214,9 +214,9 @@
         ;;    AUTOMATICALLY expires `temp-cache-pin` AND `DRed` cascades retirement to `tactic-temp-stride`!
         (check (member "temp-cache-pin" (memory-revision-receipt-grounded-visible-ids rev-exp)) => #f)
         (check (member "tactic-temp-stride" (memory-revision-receipt-grounded-visible-ids rev-exp)) => #f)
-        (let ((plan-exp (epistemic-poo-c4-resolve-lazy-cut idx ctx-exp '(id "tactic-temp-stride"))))
-          (check (member "temp-cache-pin" (poo-c4-lazy-cut-plan-mount-order-ids plan-exp)) => #f)
-          (check (member "tactic-temp-stride" (poo-c4-lazy-cut-plan-mount-order-ids plan-exp)) => #f))
+        (let ((plan-exp (epistemic-resolve-causal-cut idx ctx-exp '(id "tactic-temp-stride"))))
+          (check (member "temp-cache-pin" (epistemic-causal-cut-plan-mount-order-ids plan-exp)) => #f)
+          (check (member "tactic-temp-stride" (epistemic-causal-cut-plan-mount-order-ids plan-exp)) => #f))
 
         ;; 7. [Theorem ME-5b] Native Org dynamic `RETIRED` (declared in `#+TODO:`, ZERO hardcoded!) +
         ;;    `CLOSED: [2026-12-19 Sat 10:00]` transition via `orgize` on `bug-crlf-99`:
@@ -233,16 +233,16 @@
           (check (member "bug-crlf-99" (memory-revision-receipt-grounded-visible-ids rev-after-close)) => #f)
           (check (member "work-normalize-io" (memory-revision-receipt-grounded-visible-ids rev-after-close)) => #f))
 
-        ;; 8. POO C4 Lazy Causal Cut (`Theorems ME-3a & ME-3b`):
-        (let ((plan-fix (epistemic-poo-c4-resolve-lazy-cut idx ctx-fix '(id "tactic-ascii-only"))))
-          (check (poo-c4-lazy-cut-plan-admitted? plan-fix) => #t)
-          (check (and (member "fix-bom-upstream" (poo-c4-lazy-cut-plan-mount-order-ids plan-fix)) #t) => #t)
-          (check (member "bug-bom-42" (poo-c4-lazy-cut-plan-mount-order-ids plan-fix)) => #f)
-          (check (member "work-strip-bom" (poo-c4-lazy-cut-plan-mount-order-ids plan-fix)) => #f)
-          (check (member "tactic-ascii-only" (poo-c4-lazy-cut-plan-mount-order-ids plan-fix)) => #f))
-        (let* ((plan-pre (epistemic-poo-c4-resolve-lazy-cut idx ctx-pre '(id "tactic-ascii-only")))
-               (mnt-pre  (poo-c4-lazy-cut-plan-mount-order-ids plan-pre)))
-          (check (poo-c4-lazy-cut-plan-admitted? plan-pre) => #t)
+        ;; 8. Epistemic Causal Cut (`Theorems ME-3a & ME-3b`):
+        (let ((plan-fix (epistemic-resolve-causal-cut idx ctx-fix '(id "tactic-ascii-only"))))
+          (check (epistemic-causal-cut-plan-admitted? plan-fix) => #t)
+          (check (and (member "fix-bom-upstream" (epistemic-causal-cut-plan-mount-order-ids plan-fix)) #t) => #t)
+          (check (member "bug-bom-42" (epistemic-causal-cut-plan-mount-order-ids plan-fix)) => #f)
+          (check (member "work-strip-bom" (epistemic-causal-cut-plan-mount-order-ids plan-fix)) => #f)
+          (check (member "tactic-ascii-only" (epistemic-causal-cut-plan-mount-order-ids plan-fix)) => #f))
+        (let* ((plan-pre (epistemic-resolve-causal-cut idx ctx-pre '(id "tactic-ascii-only")))
+               (mnt-pre  (epistemic-causal-cut-plan-mount-order-ids plan-pre)))
+          (check (epistemic-causal-cut-plan-admitted? plan-pre) => #t)
           (check (and (member "bug-bom-42" mnt-pre) #t) => #t)
           (check (and (member "work-strip-bom" mnt-pre) #t) => #t)
           (check (and (member "tactic-ascii-only" mnt-pre) #t) => #t)

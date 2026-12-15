@@ -21,9 +21,9 @@
 ;;;     from GPU `EMUU-KV` (`chatter-in-gpu-kv-tokens = 0`)!
 ;;;
 ;;; Formal Proofs:
-;;;   - Lean 4: `C4LazyCausalCutAndAntiChatterAdmissionSafety.lean`
+;;;   - Lean 4: `EpistemicCausalCutAdmissionSafety.lean`
 ;;;     (Theorems `LC-3a..3c`, `[RED-NEG-LC-5]`)
-;;;   - Two-Layer `LeanPoo.Quint`: `IcsC4LazyCausalCutAdmissionSpec.lean` (7/7 PASS).
+;;;   - Two-Layer `LeanPoo.Quint`: `IcsEpistemicCausalCutAdmissionSpec.lean` (7/7 PASS).
 
 (import (only-in :clan/poo/object .def)
         (only-in :clan/poo/mop .defgeneric .defmethod)

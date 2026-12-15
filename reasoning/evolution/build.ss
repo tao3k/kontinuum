@@ -17,6 +17,8 @@
         "regime-markov-predictor"
         "self-evolution-loop"
         "epistemic-memory-evolution"
+        "epistemic-dsl-sexpr-codec"
+        "epistemic-dsl-self-evolution"
         "federated-strategy-gossip"
         "regime-champion-memory"
         "transport-interface"

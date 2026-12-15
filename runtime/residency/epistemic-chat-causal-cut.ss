@@ -2,23 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/epistemic-chat-lazy-causal-cut
+;;; Namespace: :tao3k/kontinuum/runtime/residency/epistemic-chat-causal-cut
 ;;;
-;;; Constitutional Law 10 — Scale-Free `1M / 10M / ∞` Logical Context ->
-;;; Native POO `C4` Lazy Uncompressed `EMUU-KV` Working-Set Controller ×
-;;; `K = 1` `M-Cone` × Anti-Chatter Output Admission Gate
-;;; (`epistemic-chat-lazy-causal-cut.ss`).
+;;; Constitutional Law 10 — Scale-Free Uncompressed Epistemic Causal-Cut
+;;; `EMUU-KV` Working-Set Controller × `K = 1` `M-Cone` × Anti-Chatter Admission Gate
+;;; (`epistemic-chat-causal-cut.ss`).
 ;;;
 ;;; Formal Proofs:
-;;;   - Lean 4: `C4LazyCausalCutAndAntiChatterAdmissionSafety.lean`
+;;;   - Lean 4: `EpistemicCausalCutAdmissionSafety.lean`
 ;;;     (Theorems `LC-1a..1c`, `LC-2a..2c`, `LC-3a..3c`, `[RED-NEG-LC-1..5]`)
-;;;   - Two-Layer `LeanPoo.Quint`: `IcsC4LazyCausalCutAdmissionSpec.lean` (7/7 PASS).
+;;;   - Two-Layer `LeanPoo.Quint`: `IcsEpistemicCausalCutAdmissionSpec.lean` (7/7 PASS).
 ;;;
 ;;; Architectural Properties:
-;;;   - `0 B` GPU VRAM on open (`epistemic-chat-lazy-c4-open-corpus!`): a `1M+`
-;;;     logical token Org+GQL corpus stays lazily indexed in RAM/SSOT!
-;;;   - Native `:clan/poo/object` `.mix` C4 linearization + lazy slot evaluation
-;;;     demands ONLY the minimal, non-shadowed, premise-before-dependent causal cut
+;;;   - `0 B` GPU VRAM on open (`epistemic-chat-causal-cut-open-corpus!`): a `1M+`
+;;;     logical token Org+GQL corpus stays indexed in RAM/SSOT!
+;;;   - `:clan/poo/object` precedence linearization & on-demand slot materialization
+;;;     mount ONLY the minimal, non-shadowed, premise-before-dependent causal cut
 ;;;     (`< 0.5%` of `1M` logical tokens) 100% VERBATIM UNCOMPRESSED (`0` summary loss!).
 ;;;   - Output-side `CausalExperienceAdmissionGate.` immediately strips non-causal
 ;;;     chatter/duplicates from GPU `EMUU-KV` (`chatter-in-gpu-kv = 0`) while admitting
@@ -77,7 +76,7 @@
                  thought-mcone-report-hole-outputs)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-poo-lazy-causal-cut
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
@@ -90,17 +89,17 @@
         "epistemic-chat-emmu-kv-gdn-chain.ss")
 
 (export
-  EpistemicChatLazyC4Session.
-  (struct-out lazy-c4-logical-session)
-  (struct-out lazy-c4-query-report)
-  (struct-out lazy-c4-mcone-report)
-  epistemic-chat-lazy-c4-open-corpus!
-  epistemic-chat-lazy-c4-open-graph!
-  epistemic-chat-lazy-c4-reload-corpus!
-  epistemic-chat-lazy-c4-query!
-  epistemic-chat-lazy-c4-commit-turn-output!
-  epistemic-chat-lazy-c4-execute-mcone!
-  epistemic-chat-lazy-c4-release!)
+  EpistemicChatCausalCutSession.
+  (struct-out epistemic-causal-cut-session)
+  (struct-out epistemic-causal-cut-query-report)
+  (struct-out epistemic-causal-cut-mcone-report)
+  epistemic-chat-causal-cut-open-corpus!
+  epistemic-chat-causal-cut-open-graph!
+  epistemic-chat-causal-cut-reload-corpus!
+  epistemic-chat-causal-cut-query!
+  epistemic-chat-causal-cut-commit-turn-output!
+  epistemic-chat-causal-cut-execute-mcone!
+  epistemic-chat-causal-cut-release!)
 
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
@@ -140,7 +139,7 @@
 ;; 1. Records: Lazy `1M+` Logical Session & Query / `M-Cone` Reports
 ;; ============================================================================
 
-(defstruct lazy-c4-logical-session
+(defstruct epistemic-causal-cut-session
   ((ekv                     : epistemic-chat-ics-emmu-kv)
    (drv                     : epistemic-chat-driver)
    (graph-index             : epistemic-org-graph-index)
@@ -152,19 +151,19 @@
    (active-cut-tokens       : :list)
    (active-cut-len          : :fixnum)  ;; `0` on open (`0 B` GPU VRAM!)
    (gdn-tip-slot-id         : :fixnum)
-   (lazy-eval-count         : :fixnum)
+   (demand-eval-count       : :fixnum)
    (total-evicted-chatter-b : :fixnum)
    (total-admitted-causal-n : :fixnum))
   transparent: #t
   final: #t)
 
-(defstruct lazy-c4-query-report
+(defstruct epistemic-causal-cut-query-report
   ((admitted?              : :boolean)
    (reason                 : :symbol)
-   (cut-plan               : poo-c4-lazy-cut-plan)
+   (cut-plan               : epistemic-causal-cut-plan)
    (cut-cache-hit?         : :boolean)
-   (c4-resolve-ms          : :flonum)
-   (lazy-mount-ms          : :flonum)
+   (cut-resolve-ms         : :flonum)
+   (cut-mount-ms           : :flonum)
    (query-prefill-ms       : :flonum)
    (decode-ms              : :flonum)
    (logical-est-tokens     : :fixnum)
@@ -172,7 +171,7 @@
    (logical-skip-pct       : :flonum)
    (prefill-tokens-spent   : :fixnum)
    (shadowed-node-count    : :fixnum)
-   (lazy-thunks-evaluated  : :fixnum)
+   (slabs-demanded         : :fixnum)
    (gen-tokens             : :fixnum)
    (tok-per-sec            : :flonum)
    (summary-loss-tokens    : :fixnum)   ;; ALWAYS `0`
@@ -182,12 +181,12 @@
   transparent: #t
   final: #t)
 
-(defstruct lazy-c4-mcone-report
+(defstruct epistemic-causal-cut-mcone-report
   ((admitted?              : :boolean)
    (reason                 : :symbol)
-   (cut-plan               : poo-c4-lazy-cut-plan)
+   (cut-plan               : epistemic-causal-cut-plan)
    (cut-cache-hit?         : :boolean)
-   (c4-resolve-ms          : :flonum)
+   (cut-resolve-ms         : :flonum)
    (holes-completed        : :fixnum)
    (total-gen-tokens       : :fixnum)
    (decode-ms              : :flonum)
@@ -205,15 +204,13 @@
   final: #t)
 
 ;; ============================================================================
-;; 2. Zero-GPU-VRAM Lazy Logical Corpus Open (`1M / 10M+` Logical -> `0` GPU KV!)
+;; 2. Zero-GPU-VRAM Logical Corpus Open (`1M / 10M+` Logical -> `0` GPU KV!)
 ;; ============================================================================
 
-;; Open a pre-constructed `epistemic-org-graph` + `raw-text-by-id` hash-table lazily:
-;; builds `OrgGraphSearchIndex.` in RAM (`0 B` GPU VRAM, `0` prefill tokens!).
-(def (epistemic-chat-lazy-c4-open-graph!
+(def (epistemic-chat-causal-cut-open-graph!
        (ekv : epistemic-chat-ics-emmu-kv)
        (graph : epistemic-org-graph)
-       raw-text-by-id) => lazy-c4-logical-session
+       raw-text-by-id) => epistemic-causal-cut-session
   (using (e ekv :- epistemic-chat-ics-emmu-kv)
     (let* ((br   (:- e.bridge-opt epistemic-chat-ics-bridge))
            (drv  (:- (epistemic-chat-ics-bridge-chat-drv-opt br) epistemic-chat-driver))
@@ -221,29 +218,26 @@
            (idx  (epistemic-build-org-graph-index graph))
            (ms   (flmax 0.0 (fl- (%now-ms) t0)))
            (dht  (make-hash-table)))
-      (make-lazy-c4-logical-session
+      (make-epistemic-causal-cut-session
         ekv drv idx raw-text-by-id dht ms 0 '() '() 0 -1 0 0 0))))
 
-;; Open a raw `.org` document string lazily (`0 B` GPU VRAM on open!).
-(def (epistemic-chat-lazy-c4-open-corpus!
+(def (epistemic-chat-causal-cut-open-corpus!
        (ekv : epistemic-chat-ics-emmu-kv)
        (org-text : :string)
-       source-id: (source-id : :string := "session/law10-lazy.org")) => lazy-c4-logical-session
+       source-id: (source-id : :string := "session/causal-cut.org")) => epistemic-causal-cut-session
   (let* ((scn (org-scan-projection-document org-text))
          (ext (ics-extract-org-epistemic-graph-from-scanned scn source-id)))
-    (epistemic-chat-lazy-c4-open-graph!
+    (epistemic-chat-causal-cut-open-graph!
       ekv
       (ics-org-sexpr-extracted-doc-epistemic-graph ext)
       (ics-org-sexpr-extracted-doc-raw-text-by-id ext))))
 
-;; Ensure ONLY the active POO C4 `mount-order-ids` are materialized 100% VERBATIM
-;; UNCOMPRESSED into GPU `EMUU-KV` (with lazy POO thunk demand + PackStore cut memoization!).
-(def (%ensure-lazy-cut-mounted!
-       (lsess : lazy-c4-logical-session)
-       (cplan : poo-c4-lazy-cut-plan)
+(def (%ensure-causal-cut-mounted!
+       (csess : epistemic-causal-cut-session)
+       (cplan : epistemic-causal-cut-plan)
        cert)
-  (using (ls lsess :- lazy-c4-logical-session)
-    (let* ((mnt-ids (poo-c4-lazy-cut-plan-mount-order-ids cplan))
+  (using (ls csess :- epistemic-causal-cut-session)
+    (let* ((mnt-ids (epistemic-causal-cut-plan-mount-order-ids cplan))
            (cut-key (epistemic-fnv1a-64-normalized (string-join mnt-ids "|")))
            (drv     ls.drv)
            (sess    (epistemic-chat-driver-sess drv))
@@ -253,7 +247,6 @@
            (has-gdn? (ics-gpu-topology-has-gdn-layers? topo))
            (bk      (%active-super32-bank drv)))
       (if (and (fx> ls.active-cut-len 0) (= cut-key ls.active-cut-digest))
-        ;; Theorem LC-2c: 100% Lazy Cut Cache Hit (`0` prefill tokens, `0` thunk evaluations!)
         (begin
           (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
           (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
@@ -261,17 +254,15 @@
           (when (and pool (fx>= ls.gdn-tip-slot-id 0))
             (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))
               (unless (fx= rc 0)
-                (error "epistemic-chat-lazy-c4: gdn restore failed" rc))))
+                (error "epistemic-chat-causal-cut: gdn restore failed" rc))))
           (values #t 0.0 0 0))
-        ;; Demand ONLY the active cut's POO lazy slots (`0` non-cut / shadowed evaluations!)
         (let ((tm0 (%now-ms))
               (toks-acc '())
               (evals 0))
           (let lp ((xs mnt-ids) (first? #t))
             (when (pair? xs)
               (let* ((sid  (car xs))
-                     ;; Demand POO native lazy thunk (`(.@ proto lazy-materialized-slab)`)!
-                     (slab (epistemic-poo-c4-demand-node-slab! cplan sid))
+                     (slab (epistemic-demand-causal-node-slab! cplan sid))
                      (txt  (if (and (pair? slab) (string? (cdr slab)))
                              (cdr slab)
                              (hash-ref ls.raw-text-by-id sid "")))
@@ -287,8 +278,6 @@
             (when (and pool (fx>= ls.gdn-tip-slot-id 0))
               (gdn-pool-release-slot! pool ls.gdn-tip-slot-id)
               (set! ls.gdn-tip-slot-id -1))
-            ;; Full canonical turn reset (`epistemic-chat-reset!`): resets GPU KV +
-            ;; `emuu-kv-prefix-epoch` + `HolographicMoeCoRouter` SLC ring + `pb-session` cursor!
             (epistemic-chat-reset! drv)
             (when (fx> clen 0)
               (with-six-law-oopp-context
@@ -305,40 +294,42 @@
             (set! ls.active-cut-ids mnt-ids)
             (set! ls.active-cut-tokens toks-acc)
             (set! ls.active-cut-len clen)
-            (set! ls.lazy-eval-count (fx+ ls.lazy-eval-count evals))
+            (set! ls.demand-eval-count (fx+ ls.demand-eval-count evals))
             (values #f (flmax 0.0 (fl- (%now-ms) tm0)) clen evals)))))))
 
 ;; ============================================================================
-;; 3. Scale-Free Lazy POO `C4` Query + Anti-Chatter Turn Output Commit
+;; 3. Scale-Free Epistemic Causal-Cut Query + Anti-Chatter Turn Output Commit
 ;; ============================================================================
 
-(def (epistemic-chat-lazy-c4-query!
-       (lsess : lazy-c4-logical-session)
+(def (epistemic-chat-causal-cut-query!
+       (csess : epistemic-causal-cut-session)
        raw-query
        (prompt-text : :string)
        (max-tokens : :fixnum)
-       query-vt:      (query-vt : :fixnum := 10)
-       query-kt:      (query-kt : :fixnum := 10)
-       active-branch: (active-branch : :fixnum := 0)
-       max-hops:      (max-hops : :fixnum := 4)
-       tenant:        (tenant (make-default-ics-tenant-scope))
-       certificate:   (cert ArgmaxInvariantCert.)
-       evict-turn-chatter?: (evict-chatter? : :boolean := #t)) => lazy-c4-query-report
-  (using (ls lsess :- lazy-c4-logical-session)
+       query-vt:         (query-vt : :fixnum := 10)
+       query-kt:         (query-kt : :fixnum := 10)
+       active-branch:    (active-branch : :fixnum := 0)
+       max-hops:         (max-hops : :fixnum := 4)
+       tenant:           (tenant (make-default-ics-tenant-scope))
+       certificate:      (cert ArgmaxInvariantCert.)
+       external-defeats: (external-defeats : :list := '())
+       evict-turn-chatter?: (evict-chatter? : :boolean := #t)) => epistemic-causal-cut-query-report
+  (using (ls csess :- epistemic-causal-cut-session)
     (let* ((ctx    (make-epistemic-mvcc-query-ctx
                      query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
            (tc0    (%now-ms))
-           (cplan  (epistemic-poo-c4-resolve-lazy-cut
+           (cplan  (epistemic-resolve-causal-cut
                      ls.graph-index ctx raw-query
                      max-hops: max-hops
+                     external-defeats: external-defeats
                      materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid "")))))
            (c4-ms  (flmax 0.0 (fl- (%now-ms) tc0)))
-           (log-t  (poo-c4-lazy-cut-plan-logical-est-tokens cplan)))
-      (if (not (poo-c4-lazy-cut-plan-admitted? cplan))
-        (make-lazy-c4-query-report
-          #f (poo-c4-lazy-cut-plan-reason cplan) cplan #f c4-ms 0.0 0.0 0.0
-          log-t 0 100.0 0 (length (poo-c4-lazy-cut-plan-shadowed-ids cplan)) 0 0 0.0 0 0 #f "")
-        (let-values (((hit? mnt-ms pf-base evals) (%ensure-lazy-cut-mounted! lsess cplan cert)))
+           (log-t  (epistemic-causal-cut-plan-logical-est-tokens cplan)))
+      (if (not (epistemic-causal-cut-plan-admitted? cplan))
+        (make-epistemic-causal-cut-query-report
+          #f (epistemic-causal-cut-plan-reason cplan) cplan #f c4-ms 0.0 0.0 0.0
+          log-t 0 100.0 0 (length (epistemic-causal-cut-plan-shadowed-ids cplan)) 0 0 0.0 0 0 #f "")
+        (let-values (((hit? mnt-ms pf-base evals) (%ensure-causal-cut-mounted! csess cplan cert)))
           (let* ((drv    ls.drv)
                  (sess   (epistemic-chat-driver-sess drv))
                  (prog   (model-session-graph sess))
@@ -363,7 +354,6 @@
               (set! (epistemic-chat-driver-tape-ids drv) ftape)
               (%seed-drafters! drv ftape)
               (let-values (((rtxt rids dms _nanc) (epistemic-chat-generate-turn! drv max-tokens)))
-                ;; Theorem LC-3a: Anti-chatter gate + immediate rewind of transient turn scratch!
                 (let* ((arec (and evict-chatter?
                                   (epistemic-admit-turn-output-verbatim
                                     rtxt known-digests-ht: ls.known-digests-ht)))
@@ -375,18 +365,15 @@
                     (gpu-prog-set-pos! prog ls.active-cut-len)
                     (when (and pool (fx>= ls.gdn-tip-slot-id 0))
                       (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))
-                  (make-lazy-c4-query-report
-                    #t 'poo-c4-lazy-cut-executed cplan hit? c4-ms mnt-ms qpf-ms dms
-                    log-t ls.active-cut-len (poo-c4-lazy-cut-plan-skipped-logical-pct cplan)
+                  (make-epistemic-causal-cut-query-report
+                    #t 'epistemic-causal-cut-executed cplan hit? c4-ms mnt-ms qpf-ms dms
+                    log-t ls.active-cut-len (epistemic-causal-cut-plan-skipped-logical-pct cplan)
                     (fx+ pf-base q-pf-n)
-                    (length (poo-c4-lazy-cut-plan-shadowed-ids cplan))
+                    (length (epistemic-causal-cut-plan-shadowed-ids cplan))
                     evals ntoks tps 0 0 arec rtxt))))))))))
 
-;; Commit a turn's raw LLM output through `CausalExperienceAdmissionGate.` (`Theorem LC-3a/3b`):
-;; evicts 100% of pure chatter/duplicates (`0` GPU KV tokens!) and appends ONLY verbatim
-;; causal-experience segments as a new node in the live `OrgGraphSearchIndex.`!
-(def (epistemic-chat-lazy-c4-commit-turn-output!
-       (lsess : lazy-c4-logical-session)
+(def (epistemic-chat-causal-cut-commit-turn-output!
+       (csess : epistemic-causal-cut-session)
        (raw-output : :string)
        (new-section-id : :string)
        parent-section-id: (parent-id #f)
@@ -394,7 +381,7 @@
        supports-ids:      (supports-ids : :list := '())
        authority:         (authority : :fixnum := 2)
        tenant:            (tenant (make-default-ics-tenant-scope))) => causal-admission-receipt
-  (using (ls lsess :- lazy-c4-logical-session)
+  (using (ls csess :- epistemic-causal-cut-session)
     (let ((arec (epistemic-admit-turn-output-verbatim
                   raw-output
                   known-digests-ht: ls.known-digests-ht
@@ -442,11 +429,11 @@
       arec)))
 
 ;; ============================================================================
-;; 4. `1M+` Logical Context -> Lazy POO `C4` Cut × `K = 1` `M-Cone` Multi-Hole Acceleration
+;; 4. Scale-Free Causal Cut × `K = 1` `M-Cone` Multi-Hole Acceleration
 ;; ============================================================================
 
-(def (epistemic-chat-lazy-c4-execute-mcone!
-       (lsess : lazy-c4-logical-session)
+(def (epistemic-chat-causal-cut-execute-mcone!
+       (csess : epistemic-causal-cut-session)
        raw-query
        (hole-prompts-alist : :list)
        max-gen-per-hole: (max-gen-per-hole : :fixnum := 28)
@@ -456,22 +443,24 @@
        active-branch:    (active-branch : :fixnum := 0)
        max-hops:         (max-hops : :fixnum := 4)
        tenant:           (tenant (make-default-ics-tenant-scope))
-       certificate:      (cert ArgmaxInvariantCert.)) => lazy-c4-mcone-report
-  (using (ls lsess :- lazy-c4-logical-session)
+       certificate:      (cert ArgmaxInvariantCert.)
+       external-defeats: (external-defeats : :list := '())) => epistemic-causal-cut-mcone-report
+  (using (ls csess :- epistemic-causal-cut-session)
     (let* ((ctx   (make-epistemic-mvcc-query-ctx
                     query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
            (tc0   (%now-ms))
-           (cplan (epistemic-poo-c4-resolve-lazy-cut
+           (cplan (epistemic-resolve-causal-cut
                     ls.graph-index ctx raw-query
                     max-hops: max-hops
+                    external-defeats: external-defeats
                     materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid "")))))
            (c4-ms (flmax 0.0 (fl- (%now-ms) tc0)))
-           (log-t (poo-c4-lazy-cut-plan-logical-est-tokens cplan)))
-      (if (not (poo-c4-lazy-cut-plan-admitted? cplan))
-        (make-lazy-c4-mcone-report
-          #f (poo-c4-lazy-cut-plan-reason cplan) cplan #f c4-ms 0 0 0.0 0.0 0.0 1.0 0
+           (log-t (epistemic-causal-cut-plan-logical-est-tokens cplan)))
+      (if (not (epistemic-causal-cut-plan-admitted? cplan))
+        (make-epistemic-causal-cut-mcone-report
+          #f (epistemic-causal-cut-plan-reason cplan) cplan #f c4-ms 0 0 0.0 0.0 0.0 1.0 0
           log-t 0 100.0 0 0 '())
-        (let-values (((hit? _mnt-ms pf-base _evals) (%ensure-lazy-cut-mounted! lsess cplan cert)))
+        (let-values (((hit? _mnt-ms pf-base _evals) (%ensure-causal-cut-mounted! csess cplan cert)))
           (let* ((drv   ls.drv)
                  (sess  (epistemic-chat-driver-sess drv))
                  (prog  (model-session-graph sess))
@@ -496,23 +485,20 @@
                  (toks  (thought-mcone-report-total-tokens rep))
                  (dms   (flmax 0.01 (thought-mcone-report-decode-ms rep)))
                  (tps   (fl/ (fl* (exact->inexact toks) 1000.0) dms)))
-            (make-lazy-c4-mcone-report
-              (thought-mcone-report-converged? rep) 'poo-c4-lazy-mcone-executed
+            (make-epistemic-causal-cut-mcone-report
+              (thought-mcone-report-converged? rep) 'epistemic-causal-cut-mcone-executed
               cplan hit? c4-ms (length stems) toks dms tps
               (thought-mcone-report-bpat-gb rep)
               (thought-mcone-report-bpat-reduction-x rep)
               (thought-mcone-report-nan-count rep)
-              log-t ls.active-cut-len (poo-c4-lazy-cut-plan-skipped-logical-pct cplan)
+              log-t ls.active-cut-len (epistemic-causal-cut-plan-skipped-logical-pct cplan)
               pf-base 0 (thought-mcone-report-hole-outputs rep))))))))
 
-;; Reload an updated immutable `.org` SSOT string into an open lazy C4 session
-;; (`0` sidecars, invalidates cached GPU cut digest so the next query mounts the
-;; freshly revised POO C4 cut with `0` stale memory leakage!).
-(def (epistemic-chat-lazy-c4-reload-corpus!
-       (lsess : lazy-c4-logical-session)
+(def (epistemic-chat-causal-cut-reload-corpus!
+       (csess : epistemic-causal-cut-session)
        (org-text : :string)
-       source-id: (source-id : :string := "session/law10-lazy.org")) => :void
-  (using (ls lsess :- lazy-c4-logical-session)
+       source-id: (source-id : :string := "session/causal-cut.org")) => :void
+  (using (ls csess :- epistemic-causal-cut-session)
     (let* ((t0  (%now-ms))
            (scn (org-scan-projection-document org-text))
            (ext (ics-extract-org-epistemic-graph-from-scanned scn source-id))
@@ -523,23 +509,23 @@
       (set! ls.active-cut-digest 0)))
   (void))
 
-(def (epistemic-chat-lazy-c4-release! (lsess : lazy-c4-logical-session)) => :void
-  (using (ls lsess :- lazy-c4-logical-session)
+(def (epistemic-chat-causal-cut-release! (csess : epistemic-causal-cut-session)) => :void
+  (using (ls csess :- epistemic-causal-cut-session)
     (let ((pool (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge ls.drv))))
       (when (and pool (fx>= ls.gdn-tip-slot-id 0))
         (gdn-pool-release-slot! pool ls.gdn-tip-slot-id)
         (set! ls.gdn-tip-slot-id -1))))
   (void))
 
-(.def EpistemicChatLazyC4Session.
-  feature-name:          'law10-scale-free-poo-c4-lazy-uncompressed-emmu-kv-session
-  implementation-name:   'native-poo-c4-lazy-cut-mcone-and-anti-chatter-admission-gate
-  uses-native-poo-c4?:   #t
+(.def EpistemicChatCausalCutSession.
+  feature-name:          'law10-epistemic-causal-cut-emmu-kv-session
+  implementation-name:   'uncompressed-causal-cut-mcone-and-anti-chatter-session
   zero-lossy-summary?:   #t
   zero-chatter-kv?:      #t
-  open-corpus!:          epistemic-chat-lazy-c4-open-corpus!
-  open-graph!:           epistemic-chat-lazy-c4-open-graph!
-  query!:                epistemic-chat-lazy-c4-query!
-  commit-turn-output!:   epistemic-chat-lazy-c4-commit-turn-output!
-  execute-mcone!:        epistemic-chat-lazy-c4-execute-mcone!
-  release!:              epistemic-chat-lazy-c4-release!)
+  open-corpus!:          epistemic-chat-causal-cut-open-corpus!
+  open-graph!:           epistemic-chat-causal-cut-open-graph!
+  reload-corpus!:        epistemic-chat-causal-cut-reload-corpus!
+  query!:                epistemic-chat-causal-cut-query!
+  commit-turn-output!:   epistemic-chat-causal-cut-commit-turn-output!
+  execute-mcone!:        epistemic-chat-causal-cut-execute-mcone!
+  release!:              epistemic-chat-causal-cut-release!)

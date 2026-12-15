@@ -20,13 +20,13 @@
         (only-in :clan/poo/object/slot-observation without-observation)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-poo-lazy-causal-cut
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document))
 
-(export poo-lazy-causal-cut-admission-pbt-test)
+(export epistemic-causal-cut-admission-pbt-test)
 
 ;; Build a real `1,000,000+` logical token (`> 4,000,000` raw bytes across `2,500+` sections)
 ;; hierarchical + lateral causal graph with:
@@ -73,43 +73,36 @@
     (let ((g (make-epistemic-org-graph (reverse nodes) (reverse edges) nht)))
       (epistemic-build-org-graph-index g))))
 
-(def poo-lazy-causal-cut-admission-pbt-test
-  (test-suite "Constitutional Law 10 — Native POO C4 Lazy Causal Cut (1M+ Logical) & Anti-Chatter Gate"
+(def epistemic-causal-cut-admission-pbt-test
+  (test-suite "Constitutional Law 10 — Epistemic Causal Cut (1M+ Logical) & Anti-Chatter Gate"
 
-    (test-case "Theorems LC-1a..1c & LC-2a..2b: 1,050,000+ logical tokens -> O(|Cut|) native POO C4 cut, diamond Nodup, shadowing, & lazy thunks"
+    (test-case "Theorems LC-1a..1c & LC-2a..2b: 1,050,000+ logical tokens -> O(|Cut|) uncompressed causal cut, diamond Nodup, shadowing, & on-demand materialization"
       (let* ((idx   (%build-one-million-token-logical-graph))
              (ctx   (make-epistemic-mvcc-query-ctx 10 10 0 "tenant-alpha" 4))
              (evals '())
-             (plan  (epistemic-poo-c4-resolve-lazy-cut
+             (plan  (epistemic-resolve-causal-cut
                       idx ctx "MATCH (n:OrgHeadline) WHERE n.id = 'sec-conclusion' RETURN n.id"
                       max-hops: 4
                       materialize-fn: (lambda (uid _nd)
                                         (set! evals (cons uid evals))
                                         (cons uid "verbatim-uncompressed")))))
-        ;; 1. Plan admitted with > 1,000,000 logical tokens!
-        (check (poo-c4-lazy-cut-plan-admitted? plan) => #t)
-        (check (fx>= (poo-c4-lazy-cut-plan-logical-est-tokens plan) 1000000) => #t)
-        ;; 2. Native POO Lazy Thunk Guarantee (`Theorem LC-2a`): `0` evaluations BEFORE demand!
+        (check (epistemic-causal-cut-plan-admitted? plan) => #t)
+        (check (fx>= (epistemic-causal-cut-plan-logical-est-tokens plan) 1000000) => #t)
         (check evals => '())
-        ;; 3. Active cut skips > 99.9% of 1M+ logical tokens with `0` summary loss!
-        (check (fl> (poo-c4-lazy-cut-plan-skipped-logical-pct plan) 99.9) => #t)
-        (check (fx< (poo-c4-lazy-cut-plan-active-cut-est-tokens plan) 1000) => #t)
-        (check (poo-c4-lazy-cut-plan-summary-loss-tokens plan) => 0)
-        ;; 4. Diamond `sec-shared-root` appears STRICTLY ONCE (`Theorem LC-1a` Nodup!)
-        (let ((mnt (poo-c4-lazy-cut-plan-mount-order-ids plan)))
+        (check (fl> (epistemic-causal-cut-plan-skipped-logical-pct plan) 99.9) => #t)
+        (check (fx< (epistemic-causal-cut-plan-active-cut-est-tokens plan) 1000) => #t)
+        (check (epistemic-causal-cut-plan-summary-loss-tokens plan) => 0)
+        (let ((mnt (epistemic-causal-cut-plan-mount-order-ids plan)))
           (check (length (filter (lambda (id) (string=? id "sec-shared-root")) mnt)) => 1)
-          ;; 5. `:SUPERSEDES:`-dominated obsolete `sec-draft-v1` is SHADOWED (`0` GPU KV, `Theorem LC-1c` / `[RED-NEG-LC-4]`)!
-          (check (and (member "sec-draft-v1" (poo-c4-lazy-cut-plan-shadowed-ids plan)) #t) => #t)
+          (check (and (member "sec-draft-v1" (epistemic-causal-cut-plan-shadowed-ids plan)) #t) => #t)
           (check (not (member "sec-draft-v1" mnt)) => #t)
-          ;; 6. Authoritative `sec-override-v2` and both diamond limbs ARE present in exact causal order (`Theorem LC-1b`!)
           (check (and (member "sec-override-v2" mnt) #t) => #t)
           (check (and (member "sec-branch-l" mnt) #t) => #t)
           (check (and (member "sec-branch-r" mnt) #t) => #t)
           (check (and (member "sec-conclusion" mnt) #t) => #t)
-          (check (epistemic-poo-c4-verify-mount-order mnt (poo-c4-lazy-cut-plan-causal-edges-in-cut plan)) => #t)
-          ;; 7. Demand ONLY active cut nodes -> POO memoizes each strictly ONCE, NEVER evaluates shadowed or archive nodes!
-          (for-each (lambda (id) (epistemic-poo-c4-demand-node-slab! plan id)) mnt)
-          (for-each (lambda (id) (epistemic-poo-c4-demand-node-slab! plan id)) mnt) ;; second call = memoized!
+          (check (epistemic-verify-causal-mount-order mnt (epistemic-causal-cut-plan-causal-edges-in-cut plan)) => #t)
+          (for-each (lambda (id) (epistemic-demand-causal-node-slab! plan id)) mnt)
+          (for-each (lambda (id) (epistemic-demand-causal-node-slab! plan id)) mnt)
           (check (length evals) => (length mnt))
           (check (not (member "sec-draft-v1" evals)) => #t)
           (check (not (member "sec-archive-0" evals)) => #t))))

@@ -2,8 +2,8 @@
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-Constitutional Law 10 — `C4`-Linearized Lazy Uncompressed Context & Anti-Chatter
-Causal Admission Law (`C4LazyCausalCutAndAntiChatterAdmissionSafety.lean`).
+Constitutional Law 10 — Epistemic Causal Cut & Anti-Chatter
+Causal Admission Law (`EpistemicCausalCutAdmissionSafety.lean`).
 
 Breaks the mainstream flat `O(N)` (`1M`-token) KV buffer and lossy-summarization
 shackle by decoupling an arbitrarily large logical epistemic corpus (`1M / 10M / ∞`

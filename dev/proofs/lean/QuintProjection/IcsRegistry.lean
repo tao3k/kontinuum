@@ -20,14 +20,15 @@ import QuintProjection.IcsOrgNativeUnifiedMetadataSpec
 import QuintProjection.IcsOrgSexprLateralMvccMconeSpec
 import QuintProjection.IcsFoldedTreeIndexSymbioticKvSpec
 import QuintProjection.IcsHardwareExcludeMconeOrgEnrichSpec
-import QuintProjection.IcsC4LazyCausalCutAdmissionSpec
+import QuintProjection.IcsEpistemicCausalCutAdmissionSpec
 import QuintProjection.IcsTemporalEntropyMemoryEvolutionSpec
+import QuintProjection.IcsHomoiconicDslSelfEvolutionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (23/23 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (24/24 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -120,12 +121,16 @@ def targets : List LazyVerifyTarget :=
       "ics_hardware_exclude_mcone_org_enrich_spec"
       (fun _ => IcsHardwareExcludeMconeOrgEnrich.artifact),
     mkTarget
-      "dev/proofs/quint/inference-context-system/ics_c4_lazy_causal_cut_admission_spec.qnt"
-      "ics_c4_lazy_causal_cut_admission_spec"
-      (fun _ => IcsC4LazyCausalCutAdmission.artifact),
+      "dev/proofs/quint/inference-context-system/ics_epistemic_causal_cut_admission_spec.qnt"
+      "ics_epistemic_causal_cut_admission_spec"
+      (fun _ => IcsEpistemicCausalCutAdmission.artifact),
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_temporal_entropy_memory_evolution_spec.qnt"
       "ics_temporal_entropy_memory_evolution_spec"
-      (fun _ => IcsTemporalEntropyMemoryEvolution.artifact) ]
+      (fun _ => IcsTemporalEntropyMemoryEvolution.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_homoiconic_dsl_self_evolution_spec.qnt"
+      "ics_homoiconic_dsl_self_evolution_spec"
+      (fun _ => IcsHomoiconicDslSelfEvolution.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

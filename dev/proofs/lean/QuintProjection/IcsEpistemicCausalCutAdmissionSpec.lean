@@ -8,12 +8,12 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 Two-Layer `LeanPoo.Quint` POO Single-Source-of-Truth Specification & Unbounded
 `LeanPoo.Proof.Protocol` Proof for Constitutional Law 10:
-`C4-Linearized Lazy Uncompressed Context (1M / 10M / ∞ Logical -> O(|CausalCut|)
+`Epistemic Causal Cut (1M / 10M / ∞ Logical -> O(|CausalCut|)
 GPU EMUU-KV) × Output-Side Anti-Chatter Causal Admission Gate`
-(`IcsC4LazyCausalCutAdmissionSpec.lean`).
+(`IcsEpistemicCausalCutAdmissionSpec.lean`).
 -/
 
-namespace Kontinuum.QuintProjection.IcsC4LazyCausalCutAdmission
+namespace Kontinuum.QuintProjection.IcsEpistemicCausalCutAdmission
 
 open LeanPoo.Quint
 open LeanPoo.Proof
@@ -38,7 +38,7 @@ structure Law10State where
 
 inductive Law10Effect where
   | ingestLogicalArchive (kToks : Nat)
-  | resolveC4LazyCausalCut (cutToks : Nat) (shadowed : Nat)
+  | resolveEpistemicCausalCut (cutToks : Nat) (shadowed : Nat)
   | commitTurnOutput (causalNodes : Nat) (chatterKToks : Nat)
   | packStoreCacheHitQuery
 
@@ -52,14 +52,14 @@ def law10Inv (s : Law10State) : Prop :=
 
 def law10Auth (s : Law10State) : Law10Effect → Prop
   | .ingestLogicalArchive _ => True
-  | .resolveC4LazyCausalCut cutToks _ => s.logicalCorpusKToks > 0 ∧ cutToks ≤ 4096
+  | .resolveEpistemicCausalCut cutToks _ => s.logicalCorpusKToks > 0 ∧ cutToks ≤ 4096
   | .commitTurnOutput _ _ => True
   | .packStoreCacheHitQuery => s.c4Linearized = true
 
 def law10Next (s : Law10State) : Law10Effect → Law10State
   | .ingestLogicalArchive kToks =>
       { s with logicalCorpusKToks := s.logicalCorpusKToks + kToks }
-  | .resolveC4LazyCausalCut cutToks shadowed =>
+  | .resolveEpistemicCausalCut cutToks shadowed =>
       { s with
         activeGpuCutToks := cutToks,
         c4Linearized := true,
@@ -82,7 +82,7 @@ def law10Protocol : Protocol Law10State Law10Effect where
     rcases hInv with ⟨hbud, h1, h2, h3, h4, h5⟩
     cases e with
     | ingestLogicalArchive _ => exact ⟨hbud, h1, h2, h3, h4, h5⟩
-    | resolveC4LazyCausalCut cutToks _ =>
+    | resolveEpistemicCausalCut cutToks _ =>
         exact ⟨hAuth.2, h1, h2, h3, h4, h5⟩
     | commitTurnOutput _ _ => exact ⟨hbud, h1, h2, h3, h4, h5⟩
     | packStoreCacheHitQuery => exact ⟨hbud, h1, h2, h3, h4, h5⟩
@@ -103,7 +103,7 @@ def law10Init : Law10State where
 theorem law10Init_inv : law10Inv law10Init := by
   simp [law10Inv, law10Init]
 
-theorem c4LazyCausalCutAdmission_unbounded_trace_sound
+theorem epistemicCausalCutAdmission_unbounded_trace_sound
     {s0 s1 : Law10State} {tr : List Law10Effect}
     (hinit : law10Protocol.inv s0)
     (htr : AuthorizedTrace law10Protocol.toEffectSystem s0 tr s1) :
@@ -115,11 +115,11 @@ theorem c4LazyCausalCutAdmission_unbounded_trace_sound
 def positiveSpec : QntSpec :=
   QntSpec.stack
     [ QntSpec.addRuns
-        [ { name := "oneMillionLogicalToLazyC4CutAndAntiChatterRun",
+        [ { name := "oneMillionLogicalToEpistemicCausalCutAndAntiChatterRun",
             steps :=
               [ .call "actIngestOneMillionLogicalTokens" [],
                 .expect (.conj [(v "logicalCorpusKToks").eq (.int 1000), (v "activeGpuCutToks").eq (.int 0), v "invAll"]),
-                .call "actResolveC4LazyCausalCut" [],
+                .call "actResolveEpistemicCausalCut" [],
                 .expect (.conj [(v "c4Linearized").eq (.int 1), (v "activeGpuCutToks").eq (.int 2048), (v "shadowedStrippedCnt").eq (.int 3), v "invAll"]),
                 .call "actCommitTurnWithAntiChatterGate" [],
                 .expect (.conj [(v "admittedCausalNodes").eq (.int 2), (v "evictedChatterKToks").eq (.int 4), (v "chatterInGpuKvErr").eq (.int 0), v "invAll"]),
@@ -143,7 +143,7 @@ def positiveSpec : QntSpec :=
             guards := [(v "logicalCorpusKToks").lt (.int 10000)],
             updates :=
               [ ("logicalCorpusKToks", (v "logicalCorpusKToks").add (.int 1000)) ] },
-          { name := "actResolveC4LazyCausalCut",
+          { name := "actResolveEpistemicCausalCut",
             guards :=
               [ (v "logicalCorpusKToks").gt (.int 0),
                 (v "shadowedStrippedCnt").lt (.int 32) ],
@@ -174,7 +174,7 @@ def positiveSpec : QntSpec :=
           { name := "c4OrderViolationErr",  ty := .int, init := .int 0 },
           { name := "shadowedLeakErr",      ty := .int, init := .int 0 },
           { name := "gpuBudgetOverflowErr", ty := .int, init := .int 0 } ] ]
-    (QntSpec.empty "ics_c4_lazy_causal_cut_admission_spec")
+    (QntSpec.empty "ics_epistemic_causal_cut_admission_spec")
 
 /-! ## 3. Five Kernel-Checked Oracle-Preserving Red-Team Delta Mutants (`neg1..neg5`) -/
 
@@ -270,12 +270,12 @@ theorem neg5_preserves_oracle :
   · exact QntSpec.injectAction_oraclePreserving _
 
 def artifact : QntArtifact where
-  relPath := "dev/proofs/quint/inference-context-system/ics_c4_lazy_causal_cut_admission_spec.qnt"
+  relPath := "dev/proofs/quint/inference-context-system/ics_epistemic_causal_cut_admission_spec.qnt"
   header :=
     "// SPDX-FileCopyrightText: 2026 tao3k team and Contributors\n" ++
     "// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" ++
     "//\n" ++
-    "// GENERATED FROM `dev/proofs/lean/QuintProjection/IcsC4LazyCausalCutAdmissionSpec.lean`\n" ++
+    "// GENERATED FROM `dev/proofs/lean/QuintProjection/IcsEpistemicCausalCutAdmissionSpec.lean`\n" ++
     "// via `LeanPoo.Quint` (native Lean 4 POO prototype projection + delta mutants).\n" ++
     "// Do not hand-edit; run `just emit-leanpoo-quint`."
   positive := positiveSpec
@@ -285,6 +285,6 @@ def artifact : QntArtifact where
       neg3UnreversedC4PremiseOrderViolation,
       neg4ShadowedSupersededDraftLeak,
       neg5RawChatterAccumulatedInGpuKv ]
-  deltaBase := some "ics_c4_lazy_causal_cut_admission_base"
+  deltaBase := some "ics_epistemic_causal_cut_admission_base"
 
-end Kontinuum.QuintProjection.IcsC4LazyCausalCutAdmission
+end Kontinuum.QuintProjection.IcsEpistemicCausalCutAdmission

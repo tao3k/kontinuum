@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// GENERATED FROM `dev/proofs/lean/QuintProjection/IcsC4LazyCausalCutAdmissionSpec.lean`
+// GENERATED FROM `dev/proofs/lean/QuintProjection/IcsEpistemicCausalCutAdmissionSpec.lean`
 // via `LeanPoo.Quint` (native Lean 4 POO prototype projection + delta mutants).
 // Do not hand-edit; run `just emit-leanpoo-quint`.
 
-module ics_c4_lazy_causal_cut_admission_base {
+module ics_epistemic_causal_cut_admission_base {
   var logicalCorpusKToks: int
   var activeGpuCutToks: int
   var c4Linearized: int
@@ -39,7 +39,7 @@ module ics_c4_lazy_causal_cut_admission_base {
     chatterInGpuKvErr' = chatterInGpuKvErr, c4OrderViolationErr' = c4OrderViolationErr, shadowedLeakErr' = shadowedLeakErr, gpuBudgetOverflowErr' = gpuBudgetOverflowErr,
   }
 
-  action actResolveC4LazyCausalCut: bool = all {
+  action actResolveEpistemicCausalCut: bool = all {
     (logicalCorpusKToks > 0),
     (shadowedStrippedCnt < 32),
     activeGpuCutToks' = 2048,
@@ -67,7 +67,7 @@ module ics_c4_lazy_causal_cut_admission_base {
 
   action baseStep = any {
     actIngestOneMillionLogicalTokens,
-    actResolveC4LazyCausalCut,
+    actResolveEpistemicCausalCut,
     actCommitTurnWithAntiChatterGate,
     actPackStoreCacheHitQuery,
   }
@@ -87,13 +87,13 @@ module ics_c4_lazy_causal_cut_admission_base {
   }
 }
 
-module ics_c4_lazy_causal_cut_admission_spec {
-  import ics_c4_lazy_causal_cut_admission_base.*
-  export ics_c4_lazy_causal_cut_admission_base.*
+module ics_epistemic_causal_cut_admission_spec {
+  import ics_epistemic_causal_cut_admission_base.*
+  export ics_epistemic_causal_cut_admission_base.*
 
   action step = baseStep
 
-  run oneMillionLogicalToLazyC4CutAndAntiChatterRun =
+  run oneMillionLogicalToEpistemicCausalCutAndAntiChatterRun =
     init
       .then(actIngestOneMillionLogicalTokens)
       .expect(and {
@@ -101,7 +101,7 @@ module ics_c4_lazy_causal_cut_admission_spec {
     (activeGpuCutToks == 0),
     invAll
   })
-      .then(actResolveC4LazyCausalCut)
+      .then(actResolveEpistemicCausalCut)
       .expect(and {
     (c4Linearized == 1),
     (activeGpuCutToks == 2048),
@@ -129,7 +129,7 @@ module ics_c4_lazy_causal_cut_admission_spec {
 }
 
 module neg1_eager_flat_1m_mount_overflow {
-  import ics_c4_lazy_causal_cut_admission_base.*
+  import ics_epistemic_causal_cut_admission_base.*
 
   action buggyEagerFlatMountAllOneMillionTokens: bool = all {
     (gpuBudgetOverflowErr == 0),
@@ -146,7 +146,7 @@ module neg1_eager_flat_1m_mount_overflow {
 }
 
 module neg2_lossy_prose_summary_compression {
-  import ics_c4_lazy_causal_cut_admission_base.*
+  import ics_epistemic_causal_cut_admission_base.*
 
   action buggyRoughSummaryReplacesVerbatimFacts: bool = all {
     (summaryLossErr == 0),
@@ -162,7 +162,7 @@ module neg2_lossy_prose_summary_compression {
 }
 
 module neg3_unreversed_c4_premise_order_violation {
-  import ics_c4_lazy_causal_cut_admission_base.*
+  import ics_epistemic_causal_cut_admission_base.*
 
   action buggyMountDependentBeforePremise: bool = all {
     (c4OrderViolationErr == 0),
@@ -178,7 +178,7 @@ module neg3_unreversed_c4_premise_order_violation {
 }
 
 module neg4_shadowed_superseded_draft_leak {
-  import ics_c4_lazy_causal_cut_admission_base.*
+  import ics_epistemic_causal_cut_admission_base.*
 
   action buggyMountSupersededObsoleteDraftIntoGpuKv: bool = all {
     (shadowedLeakErr == 0),
@@ -194,7 +194,7 @@ module neg4_shadowed_superseded_draft_leak {
 }
 
 module neg5_raw_chatter_accumulated_in_gpu_kv {
-  import ics_c4_lazy_causal_cut_admission_base.*
+  import ics_epistemic_causal_cut_admission_base.*
 
   action buggyDumpUnfilteredLlmChatterIntoGpuKv: bool = all {
     (chatterInGpuKvErr == 0),
