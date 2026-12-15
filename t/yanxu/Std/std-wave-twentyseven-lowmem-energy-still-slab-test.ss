@@ -343,4 +343,11 @@
         (check (fx= (fxand (lowmem-seqlock-version st) 1) 0) => #t)
         (check (fx> (lowmem-steps-admitted-fast st) 0) => #t)
         (check (fx>= (lowmem-rejected-total-fast st) 3000) => #t)
-        (check (fx<= (lowmem-active-anchors-fast st) +KEYLESS-MAX-ANCHORS+) => #t)))))
+        (check (fx<= (lowmem-active-anchors-fast st) +KEYLESS-MAX-ANCHORS+) => #t)
+        ;; Verify thermal TDP ceiling clamp and keyless anchor-bank capacity clamp
+        (check (lowmem-thermal-cap-fast (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ 20000)) => 20000)
+        (check (lowmem-thermal-cap-fast (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ 50000)) => +SILICON-TDP-CAP-MW+)
+        (let ((cs-lo (keyless-chat-state-create +KEYLESS-RAM-CAP-KIB+ 131072 1048576 65536 2048 8))
+              (cs-hi (keyless-chat-state-create +KEYLESS-RAM-CAP-KIB+ 131072 1048576 65536 2048 64)))
+          (check (s64vector-ref (keyless-chat-state-meta cs-lo) 3) => 8)
+          (check (s64vector-ref (keyless-chat-state-meta cs-hi) 3) => +KEYLESS-MAX-ANCHORS+))))))

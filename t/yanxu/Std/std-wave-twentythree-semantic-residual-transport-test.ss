@@ -338,4 +338,6 @@
           (check (srt-accepted-frames-fast st) => 400)
           (check (srt-entailed-zero-frames-fast st) => 200)
           (check (srt-nonzero-residual-frames-fast st) => 200)
-          (check (srt-rejected-lossy-fast st) => 200))))))
+          (check (srt-rejected-lossy-fast st) => 200)
+          ;; Non-power-of-two ring capacity must round up to next power of 2
+          (check (srt-ring-cap (srt-store-create 8 10)) => 16))))))

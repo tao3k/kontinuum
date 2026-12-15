@@ -19,6 +19,9 @@
       and POO mixin composition soundness.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace SingleNodeLowmemEnergyStillSlab
 
 def keylessRamCapKib : Nat := 2097152
@@ -745,5 +748,13 @@ theorem multi_step_tdp_never_exceeds_cap (s : UnifiedLowmemStore)
 
 theorem int_nonneg_energy_delta (n : Nat) : (0 : Int) ≤ (n : Int) :=
   Int.natCast_nonneg n
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  lowmemEnergyStillSlabEntry
+  proves: [route_island_energy_dominates_vector, thermal_throttle_blocks_cube,
+           defect_mfour_blocks_same_bank, defect_mfive_blocks_active_read_slot,
+           multi_step_ram_never_exceeds_cap, multi_step_seqlock_always_even]
 
 end SingleNodeLowmemEnergyStillSlab

@@ -11,6 +11,9 @@
   strictly alphanumeric-clean Lean identifiers (no digit-bearing names).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace MarginCertifiedDepthExitStillSlab
 
 def checkMaxUs : Nat := 40
@@ -523,5 +526,13 @@ theorem srt_bridge_bijective_residual_roundtrip (rawVal predVal : Int) :
     residualDecode (residualEncode rawVal predVal) predVal = rawVal := by
   unfold residualDecode residualEncode
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  marginCertifiedDepthExitEntry
+  proves: [certified_margin_preserves_argmax, tight_margin_blocks_early_exit,
+           recurrent_barrier_monotone_in_depth, commit_full_depth_preserves_safety,
+           sev_bridge_blocks_unverified_profile]
 
 end MarginCertifiedDepthExitStillSlab

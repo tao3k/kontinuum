@@ -1,3 +1,6 @@
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 # Still-Slab Bijective Semantic Residual Compression & Zero-Redundancy Transport Safety (Wave-23, ADR-0213)
 
@@ -589,5 +592,13 @@ theorem bridge_reversible_blocks_lossy_mutation (st : SrtState) (cellVal : Int) 
     res.2.2 = false ∧ res.2.1 = cellVal ∧ res.1.recDeltasApplied = st.recDeltasApplied := by
   unfold bridgeReversibleStep admitScalarStep
   simp [hlossy]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  semanticResidualTransportEntry
+  proves: [admit_rejects_lossy_forged_residual, admit_rejects_mdl_overbudget,
+           admit_preserves_srt_safe, bridge_sev_preserves_safe,
+           bridge_reversible_exact_invertible]
 
 end SemanticResidualTransportStillSlabSafety

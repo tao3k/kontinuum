@@ -276,7 +276,11 @@
           (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 6 +MCDE-FLAG-VSYNC-OK+)
                  => 'continue-recurrent-barrier)
           (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 16 ok-flags)
-                 => 'admit-slc-early-exit))
+                 => 'admit-slc-early-exit)
+          (check (clos-gen-cache-call-fast! cache 'default-regime 16 ok-flags)
+                 => 'admit-certified-early-exit)
+          (check (clos-gen-cache-call-fast! cache 'default-regime +MCDE-DEFAULT-LAYERS+ ok-flags)
+                 => 'admit-full-depth-exact))
         ;; Native EpistemicStage + Still Telemetry Sink + TelemetryCollector
         (let* ((sink  (make-still-telemetry-sink 2 '(early fallback)))
                (stage (make-mcde-stage st sink 0 1))

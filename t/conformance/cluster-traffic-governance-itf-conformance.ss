@@ -25,8 +25,10 @@
 (include "itf-harness.ss")
 
 (def (make-gov-router (max-buckets 3))
-  (let ((st (make-cluster-traffic-governance-state max-buckets: max-buckets)))
-    (.o traffic-gov-state: st)))
+  (let* ((st (make-cluster-traffic-governance-state max-buckets: max-buckets))
+         (r  (.o traffic-gov-state: st)))
+    (.@ r traffic-gov-state)
+    r))
 
 (def (make-proto-with-burst burst-tokens max-rpm canary-w)
   (let ((base (cluster-traffic-governance-proto-default)))

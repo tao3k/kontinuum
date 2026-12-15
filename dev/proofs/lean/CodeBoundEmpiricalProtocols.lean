@@ -63,7 +63,9 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence"]
   bind: clusterTrafficGovernanceSyncProtocol entry: clusterTrafficGovernanceSyncEntry
     require_probes: [boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
-                     concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
+                     concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot",
+                     goalAttackProbe "cluster-traffic-governance-sync:goal:overflow-and-shed-corner",
+                     goalAttackProbe "cluster-traffic-governance-sync:goal:lossless-bounded-fifo-safety"]
   bind: epistemicDecisionCollapseProtocol entry: epistemicDecisionCollapseEntry
     require_probes: [boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch",
                      concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast"]
@@ -102,13 +104,17 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      concurrencyKillProbe "lazy-overclock-governance:concurrent-pin-shed-drain-and-destroy-freeze"]
   bind: actorDirectForwardDispatchProtocol entry: actorDirectForwardDispatchEntry
     require_probes: [boundaryKillProbe "actor-direct-forward-dispatch:adaptive-sizing-drain-before-stop-and-seqno-cas",
-                     concurrencyKillProbe "actor-direct-forward-dispatch:concurrent-admit-vs-drain-close-and-dup-cas-storm"]
+                     concurrencyKillProbe "actor-direct-forward-dispatch:concurrent-admit-vs-drain-close-and-dup-cas-storm",
+                     goalAttackProbe "actor-direct-forward-dispatch:goal:close-under-flight-corner",
+                     goalAttackProbe "actor-direct-forward-dispatch:goal:zero-thread-conservation-safety"]
   bind: adaptiveSupervisedActorProtocol entry: adaptiveSupervisedActorEntry
     require_probes: [boundaryKillProbe "adaptive-supervised-actor:sizing-antitonicity-restart-escalation-and-burst-actor",
                      concurrencyKillProbe "adaptive-supervised-actor:concurrent-cas-rescale-monotonic-gen-and-credit-conservation"]
   bind: emmuSeqlockDirectoryAtomicHydrateProtocol entry: emmuSeqlockDirectoryAtomicHydrateEntry
     require_probes: [boundaryKillProbe "emmu-seqlock-directory:knuth-backward-shift-exact-once-grad-and-boot-barrier",
-                     concurrencyKillProbe "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate"]
+                     concurrencyKillProbe "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate",
+                     goalAttackProbe "emmu-seqlock-directory-atomic-hydrate:goal:dense-probe-backward-shift-corner",
+                     goalAttackProbe "emmu-seqlock-directory-atomic-hydrate:goal:zero-torn-read-and-double-grad"]
   bind: meshResidencyGovernorProtocol   entry: meshResidencyGovernorEntry
     require_probes: [boundaryKillProbe "mesh-residency-governor:antitone-branch-lease-open-and-clamp-bounds",
                      concurrencyKillProbe "mesh-residency-governor:concurrent-eager-poo-telemetry-and-reset",
@@ -129,9 +135,12 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "dispatch-residency-governor:goal:zero-hydrate-orphan-or-leak"]
   bind: graphDiffMorphismProtocol       entry: graphDiffMorphismEntry
   bind: epistemicSiliconSynthesisProtocol entry: epistemicSiliconSynthesisEntry
+  bind: semanticResidualTransportProtocol entry: semanticResidualTransportEntry
+  bind: marginCertifiedDepthExitProtocol  entry: marginCertifiedDepthExitEntry
+  bind: lowmemEnergyStillSlabProtocol     entry: lowmemEnergyStillSlabEntry
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Two Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Five Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

@@ -1,5 +1,30 @@
 {
   "schema": "lean-poo.refutation-suite.v1",
+  "overlayAdapters": {
+    ".ss": {
+      "buildCmd": "gxc",
+      "buildArgs": [
+        "-d",
+        "{lib}",
+        "{shadow}"
+      ],
+      "envPrepend": {
+        "GERBIL_LOADPATH": "{lib}"
+      }
+    }
+  },
+  "commandAdapters": {
+    "gxtest": {
+      "oraclePrefixArgs": [
+        "--cache-dir",
+        "{case}/gxtest-cache",
+        "--cas-dir",
+        "{case}/gxtest-cas",
+        "--no-daemon",
+        "--no-zygote"
+      ]
+    }
+  },
   "targets": [
     {
       "name": "turn-quiescent-config-governor",
@@ -209,7 +234,23 @@
       "fault": {
         "anchor": "inflight' = inflight + 1,",
         "mutant": "inflight' = inflight + 2,"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "overflow-and-shed-corner",
+          "predicate": "overflowHits >= 1 and shedCount >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "lossless-bounded-fifo-safety",
+          "predicate": "not(throttledVictimLost) and bucketOrder.length() <= MAX_BUCKETS and overflowMilli >= 0",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
     },
     {
       "name": "epistemic-decision-collapse",
@@ -459,7 +500,23 @@
       "fault": {
         "anchor": "if (poolClosed) all {",
         "mutant": "if (false) all {"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "close-under-flight-corner",
+          "predicate": "poolClosed and poolRejectedClosed >= 1 and poolSettledOk + poolSettledErr >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 30
+        },
+        {
+          "name": "zero-thread-conservation-safety",
+          "predicate": "fwdThreadSpawns == 0 and poolInFlight >= 0 and (poolSettledOk + poolSettledErr + poolInFlight == poolAdmitted)",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 30
+        }
+      ]
     },
     {
       "name": "adaptive-supervised-actor",
@@ -501,7 +558,23 @@
       "fault": {
         "anchor": "val nextCount = if (step2.added) cAfterOldKey + 1 else cAfterOldKey",
         "mutant": "val nextCount = if (step2.added) cAfterOldKey + 2 else cAfterOldKey"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "dense-probe-backward-shift-corner",
+          "predicate": "dirCount >= 3 and dirSeq >= 4",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 30
+        },
+        {
+          "name": "zero-torn-read-and-double-grad",
+          "predicate": "tornReads == 0 and doubleGraduations == 0 and ghostL2Bypasses == 0 and dirCount <= SLAB_CAP",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 30
+        }
+      ]
     },
     {
       "name": "mesh-residency-governor",
@@ -638,26 +711,7 @@
       "implCmd": "gxtest",
       "implArgs": [
         "t/yanxu/Std/std-wave-twenty-graph-diff-morphism-test.ss"
-      ],
-      "overlay": {
-        "buildCmd": "gxc",
-        "buildArgs": [
-          "-d",
-          "{lib}",
-          "{shadow}"
-        ],
-        "envPrepend": {
-          "GERBIL_LOADPATH": "{lib}"
-        },
-        "oraclePrefixArgs": [
-          "--cache-dir",
-          "{case}/gxtest-cache",
-          "--cas-dir",
-          "{case}/gxtest-cas",
-          "--no-daemon",
-          "--no-zygote"
-        ]
-      }
+      ]
     },
     {
       "name": "epistemic-silicon-synthesis",
@@ -669,26 +723,47 @@
       "implCmd": "gxtest",
       "implArgs": [
         "t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss"
+      ]
+    },
+    {
+      "name": "semantic-residual-transport",
+      "kind": "native-test",
+      "spec": "dev/proofs/lean/SemanticResidualTransportStillSlabSafety.lean",
+      "sources": [
+        "std/algorithms/semantic-residual-transport.ss"
       ],
-      "overlay": {
-        "buildCmd": "gxc",
-        "buildArgs": [
-          "-d",
-          "{lib}",
-          "{shadow}"
-        ],
-        "envPrepend": {
-          "GERBIL_LOADPATH": "{lib}"
-        },
-        "oraclePrefixArgs": [
-          "--cache-dir",
-          "{case}/gxtest-cache",
-          "--cas-dir",
-          "{case}/gxtest-cas",
-          "--no-daemon",
-          "--no-zygote"
-        ]
-      }
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss"
+      ]
+    },
+    {
+      "name": "margin-certified-depth-exit",
+      "kind": "native-test",
+      "spec": "dev/proofs/lean/MarginCertifiedDepthExitStillSlabSafety.lean",
+      "sources": [
+        "std/algorithms/margin-certified-depth-exit.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss"
+      ]
+    },
+    {
+      "name": "lowmem-energy-still-slab",
+      "kind": "native-test",
+      "spec": "dev/proofs/lean/SingleNodeLowmemEnergyStillSlabSafety.lean",
+      "sources": [
+        "std/algorithms/lowmem-energy-store.ss",
+        "std/algorithms/lowmem-keyless-folding.ss",
+        "std/algorithms/lowmem-asymmetric-silicon.ss",
+        "std/algorithms/lowmem-pingpong-stream.ss",
+        "std/algorithms/single-node-lowmem-energy-engine.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/std-wave-twentyseven-lowmem-energy-still-slab-test.ss"
+      ]
     }
   ]
 }

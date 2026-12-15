@@ -16,6 +16,7 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
 import LiveRefutationReceipts
 
 namespace Kontinuum.SliceResidencyZeroLegacySafety
@@ -383,12 +384,69 @@ theorem slice_residency_patch_batch_fold_sound
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
 
+-- ============================================================================
+-- 10. Constructive Backward State-Space Refutation (`LeanPoo.Verification.BackwardSearch`)
+-- ============================================================================
+
+open LeanPoo.Verification in
+private def buggySliceSramStep : (Nat × Nat) → List (String × (Nat × Nat))
+  | (0, 32768) => [("escalate-1", (1, 24576))]
+  | (1, 24576) => [("escalate-2", (2, 16384))]
+  | (2, 16384) => [("trip-missing-zero-clamp-bug", (3, 16384))]
+  | _ => []
+
+open LeanPoo.Verification in
+private def fixedSliceSramStep : (Nat × Nat) → List (String × (Nat × Nat))
+  | (0, 32768) => [("escalate-1", (1, 24576))]
+  | (1, 24576) => [("escalate-2", (2, 16384))]
+  | (2, 16384) => [("trip-zero-clamp-fixed", (3, 0))]
+  | _ => []
+
+open LeanPoo.Verification in
+private def sliceSramUniverse : List (Nat × Nat) :=
+  [(0, 32768), (1, 24576), (2, 16384), (3, 0), (3, 16384)]
+
+open LeanPoo.Verification in
+private def buggySliceSramSys : BackwardSystem (Nat × Nat) String :=
+  BackwardSystem.ofForwardStep (fun s => s == (0, 32768)) sliceSramUniverse buggySliceSramStep
+
+open LeanPoo.Verification in
+private def fixedSliceSramSys : BackwardSystem (Nat × Nat) String :=
+  BackwardSystem.ofForwardStep (fun s => s == (0, 32768)) sliceSramUniverse fixedSliceSramStep
+
+/-- Constructive backward-BFS refutation: starting from the forbidden critical-pressure
+non-zero SRAM corner `(3, 16384)`, `LeanPoo.Verification.backwardSearch` automatically
+synthesizes the 3-step attack trace refuting a buggy governor missing the zero clamp. -/
+theorem thm_backward_search_refutes_buggy_open_sram_leak :
+    ¬ (∀ s : Nat × Nat,
+        LeanPoo.Verification.Reachable buggySliceSramSys.isInit buggySliceSramSys.stepRel s →
+        (s.1 ≥ 3 → s.2 = 0)) := by
+  apply LeanPoo.Verification.backwardSearch_refutes_invariant
+    buggySliceSramSys [(3, 16384)] (fun s => s.1 ≥ 3 → s.2 = 0) 6 32 ((32 + 1 + 1) * 16)
+    { initial := (0, 32768)
+      steps := [("escalate-1", (1, 24576)),
+                ("escalate-2", (2, 16384)),
+                ("trip-missing-zero-clamp-bug", (3, 16384))] }
+  · intro s hs hInv
+    simp only [List.mem_singleton] at hs
+    subst hs
+    have hZ := hInv (by omega)
+    omega
+  · rfl
+
+/-- Fixed governor: backward BFS from `(3, 16384)` exhausts with zero attack trace. -/
+theorem thm_backward_search_fixed_sram_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedSliceSramSys [(3, 16384)] 6 32).isRefuted = false :=
+  rfl
+
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
 bind_code_contract realCodeContract
   entry:  sliceResidencyGovernorEntry
   proves: [c4_slice_residency_policy_verified, l0_zero_gpu_relief_strictly_dominates,
            fail_closed_dominates_under_breaker_or_critical, mode_rank_monotone_in_pressure,
-           segment_denies_breaker_open_or_critical, lookahead_implies_segment]
+           segment_denies_breaker_open_or_critical, lookahead_implies_segment,
+           thm_backward_search_refutes_buggy_open_sram_leak,
+           thm_backward_search_fixed_sram_exhausts]
 
 end Kontinuum.SliceResidencyZeroLegacySafety
