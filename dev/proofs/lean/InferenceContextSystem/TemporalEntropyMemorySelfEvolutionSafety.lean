@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -519,5 +523,43 @@ theorem red_neg_mem6_ignoring_org_deadline_leaks_expired_memory :
     orgAgendaVisibleAt donePlan 202612100000 = true ∧
     orgAgendaVisibleAt donePlan 202612151430 = false := by
   decide
+
+/-! ## 6. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def dredAltSupportPreserved (hasAltLiveBug : Bool) : Bool :=
+  hasAltLiveBug
+
+def naiveSinglePassOverdeletePreserved (_hasAltLiveBug : Bool) : Bool :=
+  false
+
+theorem memory_blind_overdelete_refuted_constructively :
+    ¬ (∀ hasAlt : Bool,
+      (dredAltSupportPreserved hasAlt == naiveSinglePassOverdeletePreserved hasAlt) = true) :=
+  refuteOptimization_disproves [true]
+    dredAltSupportPreserved
+    naiveSinglePassOverdeletePreserved
+    (fun _ a b => a == b)
+    true rfl
+
+bind_code_contract epistemicMemoryBeliefRevisionContract
+  entry: epistemicMemoryBeliefRevisionEntry
+  require_probes: [conformanceProbe "epistemic-memory-belief-revision:quint-loader-check",
+                   goalAttackProbe "epistemic-memory-belief-revision:goal:memory-dred-heal-and-alt-preserve-corner",
+                   goalAttackProbe "epistemic-memory-belief-revision:goal:temporal-entropy-memory-evolution-safety",
+                   optimizationRefuteProbe "epistemic-memory-belief-revision:attack:memory-blind-overdelete-counterexample"]
+  proves: [me1a_authority_dominance_blocks_low_auth_defeat,
+           me2a_direct_defeat_and_transitive_workaround_collapse,
+           me2b_dred_preserves_workaround_with_alternate_active_bug,
+           me2c_cyclic_stale_zombies_never_grounded,
+           me3a_bitemporal_time_travel_exact_fidelity,
+           memory_blind_overdelete_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.Law11

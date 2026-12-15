@@ -39,6 +39,7 @@
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
+        :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/std/lease/memory-floor-governor)
 
 (export main)
@@ -522,6 +523,94 @@
         (displayln "[WITNESS-UNREJECTED] admitted=" (floor-admission-verdict-admitted? ver) " reason=" (floor-admission-verdict-reason ver))
         (exit 0)))))
 
+;; Witness #19 (Law 11): Naive single-pass overdelete falsely evicts an alt-supported
+;; workaround (`wa-alt`), whereas well-founded DRed LFP preserves `wa-alt` and retires `wa-stale`.
+(def (replay-memory-blind-overdelete wit)
+  (let* ((bug1 (jref wit "fixedBug"))
+         (bug2 (jref wit "survivingBug"))
+         (wa-a (jref wit "altSupportedWorkaround"))
+         (wa-s (jref wit "singleSourceWorkaround"))
+         (mk-n (lambda (id vs auth props)
+                 (make-epistemic-org-node
+                   id #f id 1 1 id '() props '() '() '() #t
+                   +EPISTEMIC-MODE-COMMITTED+ 0 vs 1000 vs auth "tenant-w19"
+                   200 120 60 '())))
+         (mk-e (lambda (s d rel vs)
+                 (make-epistemic-lateral-edge s d rel +EPISTEMIC-MODE-COMMITTED+ 0 vs 1000 vs)))
+         (nodes (list (mk-n bug1 1 1 '())
+                      (mk-n bug2 1 1 '())
+                      (mk-n "fix-1" 50 1 '(("WITNESS_DIGEST" . "sha256:w19")))
+                      (mk-n wa-a 1 1 '())
+                      (mk-n wa-s 1 1 '())))
+         (edges (list (mk-e "fix-1" bug1 'resolves 50)
+                      (mk-e bug1 wa-a 'mitigates 1)
+                      (mk-e bug2 wa-a 'mitigates 1)
+                      (mk-e bug1 wa-s 'mitigates 1)))
+         (nht (make-hash-table)))
+    (for-each (lambda (n) (hash-put! nht (epistemic-org-node-id n) n)) nodes)
+    (let* ((idx  (epistemic-build-org-graph-index (make-epistemic-org-graph nodes edges nht)))
+           (ctx  (make-epistemic-mvcc-query-ctx 100 100 0 "tenant-w19" 4))
+           (rcpt (epistemic-memory-compute-dred-revision idx ctx))
+           (ret  (memory-revision-receipt-all-retired-ids rcpt))
+           (grd  (memory-revision-receipt-grounded-visible-ids rcpt)))
+      (if (and (member wa-a grd) (not (member wa-a ret)) (member wa-s ret))
+        (begin
+          (displayln "[WITNESS-REJECTED] memory-dred preserved alt-supported=" wa-a " retired=" wa-s)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] grounded=" grd " retired=" ret)
+          (exit 0))))))
+
+;; Witness #20 (Law 9): Naive MVCC read leaks ephemeral-whatif branch-2 into committed (0)
+;; and sibling (3) contexts and allows committed writeback; real MVCC interlock blocks all three.
+(def (replay-mvcc-whatif-committed-leak wit)
+  (let* ((b-node (jint (jref wit "nodeBranchId")))
+         (b-comm (jint (jref wit "committedQueryBranch")))
+         (b-sib  (jint (jref wit "siblingQueryBranch")))
+         (hypo   (make-epistemic-org-node
+                   "hypo-w20" #f "hypo-w20" 2 1 "Ephemeral Hypothesis" '("whatif") '() '() '() '() #t
+                   +EPISTEMIC-MODE-EPHEMERAL-WHATIF+ b-node 1 1000 1 0 "tenant-w20"
+                   280 90 36 '()))
+         (ctx-c  (make-epistemic-mvcc-query-ctx 10 10 b-comm "tenant-w20" 4))
+         (ctx-s  (make-epistemic-mvcc-query-ctx 10 10 b-sib "tenant-w20" 4))
+         (v-c    (epistemic-mvcc-node-visible? hypo ctx-c))
+         (v-s    (epistemic-mvcc-node-visible? hypo ctx-s))
+         (wb     (epistemic-mvcc-committed-writeback-admitted? +EPISTEMIC-MODE-EPHEMERAL-WHATIF+ b-node)))
+    (if (and (not v-c) (not v-s) (not wb))
+      (begin
+        (displayln "[WITNESS-REJECTED] mvcc-interlock isolated whatif branch=" b-node " from committed=" b-comm " sibling=" b-sib)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] vis-committed=" v-c " vis-sibling=" v-s " writeback=" wb)
+        (exit 0)))))
+
+;; Witness #21 (Fabric Governor): Naive Sink-Tail eviction below 3.95x floor and burn-lease
+;; overdraw both fail closed under real `epistemic-fabric-governor`.
+(def (replay-fabric-naive-sink-tail-evict wit)
+  (let* ((tot (jint (jref wit "totalPages")))
+         (sk  (jint (jref wit "sinkPages")))
+         (tl  (jint (jref wit "tailPages")))
+         (br  (jint (jref wit "bridgePages")))
+         (lim (jint (jref wit "leaseLimit")))
+         (c1  (jint (jref wit "debitStep1")))
+         (c2  (jint (jref wit "debitStep2")))
+         (st  (efg-store-create 16)))
+    (efg-register-tenant-lease! st 1 1 10 lim)
+    (let* ((rcpt (efg-certify-sink-tail-paging! st tot sk tl br 4096))
+           (d1   (efg-debit-lease-atomic! st 1 1 1 c1))
+           (d2   (efg-debit-lease-atomic! st 1 1 1 c2)))
+      (efg-close! st)
+      (if (and (not (efg-sink-tail-receipt-ratio-certified? rcpt))
+               (eq? (efg-sink-tail-receipt-reason rcpt) 'ratio-below-floor)
+               (eq? d1 'ok)
+               (eq? d2 'burn-exhausted))
+        (begin
+          (displayln "[WITNESS-REJECTED] fabric-governor rejected ratio=" (efg-sink-tail-receipt-ratio-bp rcpt) "bp and overdraw=" d2)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] cert=" (efg-sink-tail-receipt-ratio-certified? rcpt) " d1=" d1 " d2=" d2)
+          (exit 0))))))
+
 (def (main . args)
   (when (null? args)
     (displayln "Usage: gxi algorithmic-witness-replay.ss <counterexample.json>")
@@ -573,6 +662,12 @@
        (replay-epistemic-affine-commutativity wit))
       ((string=? prop "naive-static-oversubscribe-preserves-memory-floor-and-pinning-reserve")
        (replay-memory-floor-oversubscribe wit))
+      ((string=? prop "naive-single-pass-overdelete-preserves-alt-supported-workaround")
+       (replay-memory-blind-overdelete wit))
+      ((string=? prop "naive-mvcc-read-preserves-ephemeral-whatif-branch-isolation")
+       (replay-mvcc-whatif-committed-leak wit))
+      ((string=? prop "naive-sink-tail-eviction-satisfies-ratio-floor-and-lease-conservation")
+       (replay-fabric-naive-sink-tail-evict wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

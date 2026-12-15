@@ -1,0 +1,44 @@
+{
+  "name": "epistemic-memory-belief-revision",
+  "extends": "native-gxtest",
+  "domains": [
+    "algorithmic-convergence",
+    "theoretical-bound",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_temporal_entropy_memory_evolution_spec.qnt",
+  "main": "ics_temporal_entropy_memory_evolution_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-memory-belief-revision.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-memory-belief-revision-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "memory-dred-heal-and-alt-preserve-corner",
+      "predicate": "healedStaleWorkarounds >= 1 and preservedAltWorkarounds >= 1 and bitemporalHistoryIntact == 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "temporal-entropy-memory-evolution-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "memory-blind-overdelete-counterexample",
+      "traceFile": "dev/proofs/attacks/memory-blind-overdelete-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}

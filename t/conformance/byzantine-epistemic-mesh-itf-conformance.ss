@@ -18,6 +18,7 @@
         :std/misc/ports
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
+        :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh)
 
 (def (jref obj key)
@@ -220,9 +221,26 @@
 (def (run-epoch-saturation-and-pow2-guard-probe!)
   ;; 1. Slot capacity rounding & overflow fail-closed guard
   (let ((m128 (byzantine-mesh-create "m128" 3 1 128))
-        (m200 (byzantine-mesh-create "m200" 3 1 200)))
+        (m200 (byzantine-mesh-create "m200" 3 1 200))
+        (bank (skill-cartridge-bank-create 1 "if-d" "gr-d" 7)))
     (assert-eq! 'slot-cap-128 (byzantine-epistemic-mesh-slot-cap m128) 128)
-    (assert-eq! 'slot-cap-256 (byzantine-epistemic-mesh-slot-cap m200) 256))
+    (assert-eq! 'slot-cap-256 (byzantine-epistemic-mesh-slot-cap m200) 256)
+    (assert-eq! 'contains-in-range (byzantine-mesh-contains-fx m128 0) 0)
+    (assert-eq! 'contains-at-cap (byzantine-mesh-contains-fx m128 128) -1)
+    (assert-eq! 'contains-neg (byzantine-mesh-contains-fx m128 -1) -1)
+    (let-values (((imp-ok? _imp-st _imp-sl)
+                  (skill-cartridge-bank-import! bank 1 "if-d" "gr-d" 3 0 #t 2 7 1 0 9000 "ok")))
+      (assert-eq! 'cartridge-import-ok imp-ok? #t))
+    (let-values (((ver-ok? _ver-st)
+                  (skill-cartridge-bank-verify-local! bank 7 (lambda (_k _c _w) #t))))
+      (assert-eq! 'cartridge-verify-ok ver-ok? #t))
+    (byzantine-mesh-begin-frame! m128 1000)
+    (let-values (((ok-present? _st1 _sl1)
+                  (byzantine-mesh-admit-from-cartridge! m128 bank 7 3 1 0 10))
+                 ((ok-missing? _st2 _sl2)
+                  (byzantine-mesh-admit-from-cartridge! m128 bank 99 3 1 0 10)))
+      (assert-eq! 'admit-from-present-cartridge ok-present? #t)
+      (assert-eq! 'reject-missing-cartridge ok-missing? #f)))
   (let ((caught? #f))
     (with-catch
       (lambda (_e) (set! caught? #t))

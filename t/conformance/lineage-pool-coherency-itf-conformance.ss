@@ -342,10 +342,36 @@
                   (else (lp (cdr xs)))))
           #t))
       (assert-eq! 'race-close-once (lineage-pool-close! pool) #t)))
+  ;; Verify reverse multi-token extension (`m >= 3`) + `s32vector` `out-meta2` writeback
+  (let* ((mpool (lineage-pool-create 4 64))
+         (seq   (s32vector 101 102 103 104 105 106))
+         (h3    (s32vector 101 102 103))
+         (out3  (make-s32vector 4 0))
+         (meta2 (make-s32vector 2 0)))
+    (unwind-protect
+      (begin
+        (lineage-pool-append! mpool 77 seq 6 1)
+        (assert-eq! 'ngram3-propose-len (lineage-pool-propose-ex! mpool 77 h3 3 3 3 out3 0 meta2) 3)
+        (assert-eq! 'ngram3-draft-0 (s32vector-ref out3 0) 104)
+        (assert-eq! 'ngram3-meta-mlen (s32vector-ref meta2 0) 3))
+      (lineage-pool-close! mpool)))
+  ;; Verify `lineage-session-publish-trajectory!` keeps prompt tail (`plen > 6` -> `p-start = plen - 6`)
   (let ((led (lineage-session-create 4)))
     (unwind-protect
-      (assert-eq! 'seam-publish-pos
-        (fx> (lineage-session-publish-prompt-gen-seam! led 101 '#(10 20 30) 3 '(40 50) 4) 0) #t)
+      (begin
+        (assert-eq! 'seam-publish-pos
+          (fx> (lineage-session-publish-prompt-gen-seam! led 101 '#(10 20 30) 3 '(40 50) 4) 0) #t)
+        (assert-eq! 'traj-publish-tail
+          (fx> (lineage-session-publish-trajectory!
+                 led "req-tail" 202 '#(501 502 503 504 505 506 507 508) 8 '(509 510) #t #f)
+               0)
+          #t)
+        (let ((out-t (make-s32vector 4 0)))
+          (assert-eq! 'traj-tail-match-len
+            (lineage-pool-propose-ngram!
+              (lineage-session-ledger-pool led) 202 (s32vector 507 508) 2 2 2 out-t)
+            2)
+          (assert-eq! 'traj-tail-draft-0 (s32vector-ref out-t 0) 509)))
       (lineage-session-close! led)))
   (assert-eq! 'lp-contract-ok
     (engine-contract-admissible? LineagePoolDrafter. '((ring-cap . 64))) #t)

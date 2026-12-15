@@ -405,6 +405,19 @@
         (check (cache-store-evict-one! st-ttl 600) => #t)
         (check (cache-store-live-count st-ttl) => 0)
         (check (cache-store-evict-one! st-ttl 600) => #f)
-        (cache-store-close! st-ttl)))
+        (cache-store-close! st-ttl))
+      ;; 5. `TtlFirstLruEvictionPolicy.` evicts TTL-expired entry (`now-ms >= tex`) ahead of older live LRU
+      ;;    and advances `current-epoch` monotonically on the evict-then-insert path
+      (let ((st-tlru (make-bounded-cache-store 2 policy: TtlFirstLruEvictionPolicy. auto-evict?: #t)))
+        (cache-store-insert! st-tlru 'k-live "s" 'v-live 10 0 1)
+        (cache-store-insert! st-tlru 'k-exp "s" 'v-exp 20 100 1)
+        (cache-store-insert! st-tlru 'k-new "s" 'v-new 100 0 7)
+        (check (cache-store-lookup! st-tlru 'k-exp 100) => #f)
+        (check (cache-store-lookup! st-tlru 'k-live 100) => 'v-live)
+        (check (cache-store-lookup! st-tlru 'k-new 100) => 'v-new)
+        (check (cache-store-current-epoch st-tlru) => 7)
+        (cache-store-insert! st-tlru 'k-older-ep "s" 'v-old 110 0 3)
+        (check (cache-store-current-epoch st-tlru) => 7)
+        (cache-store-close! st-tlru)))
 
     (verify-spec-in-test-suite! PinSafeDeferredRetireCacheSpec.)))

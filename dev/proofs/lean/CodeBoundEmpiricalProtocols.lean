@@ -311,9 +311,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-aux-hibernate-and-primary-corner",
                      goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-master-safety",
                      theoreticalBoundRefuteProbe "single-machine-memory-floor-residency:attack:memory-floor-naive-static-oversubscribe-counterexample"]
+  bind: epistemicMemoryBeliefRevisionProtocol entry: epistemicMemoryBeliefRevisionEntry
+    require_probes: [conformanceProbe "epistemic-memory-belief-revision:quint-loader-check",
+                     goalAttackProbe "epistemic-memory-belief-revision:goal:memory-dred-heal-and-alt-preserve-corner",
+                     goalAttackProbe "epistemic-memory-belief-revision:goal:temporal-entropy-memory-evolution-safety",
+                     optimizationRefuteProbe "epistemic-memory-belief-revision:attack:memory-blind-overdelete-counterexample"]
+  bind: epistemicMvccSexprInterlockProtocol entry: epistemicMvccSexprInterlockEntry
+    require_probes: [conformanceProbe "epistemic-mvcc-sexpr-interlock:quint-loader-check",
+                     goalAttackProbe "epistemic-mvcc-sexpr-interlock:goal:mvcc-lateral-witness-and-whatif-skip-corner",
+                     goalAttackProbe "epistemic-mvcc-sexpr-interlock:goal:org-sexpr-lateral-mvcc-mcone-safety",
+                     algebraicLawRefuteProbe "epistemic-mvcc-sexpr-interlock:attack:mvcc-whatif-committed-leak-counterexample"]
+  bind: epistemicFabricGovernorProtocol entry: epistemicFabricGovernorEntry
+    require_probes: [conformanceProbe "epistemic-fabric-governor:quint-loader-check",
+                     goalAttackProbe "epistemic-fabric-governor:goal:fabric-graft-replay-and-sink-tail-corner",
+                     goalAttackProbe "epistemic-fabric-governor:goal:epistemic-fabric-governor-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-fabric-governor:attack:fabric-naive-sink-tail-evict-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty-Three Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty-Six Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

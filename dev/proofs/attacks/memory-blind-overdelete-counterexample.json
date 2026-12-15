@@ -1,0 +1,23 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "naive-single-pass-overdelete-preserves-alt-supported-workaround",
+  "module": "Kontinuum.InferenceContextSystem.Law11",
+  "theorem": "memory_blind_overdelete_refuted_constructively",
+  "witness": {
+    "fixedBug": "bug-1",
+    "survivingBug": "bug-2",
+    "altSupportedWorkaround": "wa-alt",
+    "singleSourceWorkaround": "wa-stale"
+  },
+  "expected": {
+    "altWorkaroundPreserved": true,
+    "singleSourceRetired": true,
+    "falseEvictions": 0
+  },
+  "actual": {
+    "altWorkaroundPreserved": false,
+    "singleSourceRetired": true,
+    "falseEvictions": 1
+  }
+}

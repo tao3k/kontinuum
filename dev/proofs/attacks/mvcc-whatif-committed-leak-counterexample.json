@@ -1,0 +1,23 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "algebraic-law",
+  "property": "naive-mvcc-read-preserves-ephemeral-whatif-branch-isolation",
+  "module": "Kontinuum.InferenceContextSystem.OrgSexprLateralMvccMconeInterlock",
+  "theorem": "mvcc_whatif_committed_leak_refuted_constructively",
+  "witness": {
+    "nodeMode": "ephemeral-whatif",
+    "nodeBranchId": 2,
+    "committedQueryBranch": 0,
+    "siblingQueryBranch": 3
+  },
+  "expected": {
+    "visibleInCommitted": false,
+    "visibleInSibling": false,
+    "committedWritebackAdmitted": false
+  },
+  "actual": {
+    "visibleInCommitted": true,
+    "visibleInSibling": true,
+    "committedWritebackAdmitted": true
+  }
+}

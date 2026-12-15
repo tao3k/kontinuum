@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -454,6 +458,50 @@ theorem red_neg_lm4_intrawave_cycle_and_authority_override_refuted :
   intro h
   have h0 := h 1 2 ⟨rfl, rfl⟩
   exact Nat.lt_irrefl 0 h0
+
+/-! ## 5. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def mvccWhatIfWitnessNode : OrgElemNode :=
+  { id := 9, subtreeId := 1, isAnchor := false, mode := .ephemeralWhatIf, branchId := 2,
+    validStart := 1, validEnd := 100, txTime := 1, authority := 0, tenant := 1,
+    rawBytes := 280, l2Bytes := 90, l1Bytes := 36, hasMaterializedResults := true,
+    l1LeRaw := by decide, l2LeRaw := by decide }
+
+def mvccCommittedCtx : MvccQueryCtx :=
+  { queryVt := 10, queryKt := 10, activeBranch := 0, tenant := 1 }
+
+def naiveModeBlindVisible (nd : OrgElemNode) (ctx : MvccQueryCtx) : Bool :=
+  decide (nd.tenant = ctx.tenant ∧ nd.validStart ≤ ctx.queryVt ∧ ctx.queryVt < nd.validEnd)
+
+theorem mvcc_whatif_committed_leak_refuted_constructively :
+    ¬ (∀ p : OrgElemNode × MvccQueryCtx,
+      (isNodeVisible p.1 p.2 == naiveModeBlindVisible p.1 p.2) = true) :=
+  refuteOptimization_disproves [(mvccWhatIfWitnessNode, mvccCommittedCtx)]
+    (fun p => isNodeVisible p.1 p.2)
+    (fun p => naiveModeBlindVisible p.1 p.2)
+    (fun _ a b => a == b)
+    (mvccWhatIfWitnessNode, mvccCommittedCtx) rfl
+
+bind_code_contract epistemicMvccSexprInterlockContract
+  entry: epistemicMvccSexprInterlockEntry
+  require_probes: [conformanceProbe "epistemic-mvcc-sexpr-interlock:quint-loader-check",
+                   goalAttackProbe "epistemic-mvcc-sexpr-interlock:goal:mvcc-lateral-witness-and-whatif-skip-corner",
+                   goalAttackProbe "epistemic-mvcc-sexpr-interlock:goal:org-sexpr-lateral-mvcc-mcone-safety",
+                   algebraicLawRefuteProbe "epistemic-mvcc-sexpr-interlock:attack:mvcc-whatif-committed-leak-counterexample"]
+  proves: [lm1a_universal_byte_monotonicity,
+           lm2a_retracted_excised_before_tokenization,
+           lm2b_whatif_invisible_to_committed_and_siblings,
+           lm2b_whatif_cannot_pollute_committed_or_plane0,
+           lm3a_mcone_antichain_no_intrawave_dependency,
+           mvcc_whatif_committed_leak_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.OrgSexprLateralMvccMconeInterlock
 

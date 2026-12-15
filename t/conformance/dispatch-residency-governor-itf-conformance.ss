@@ -9,7 +9,7 @@
 
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
-        (only-in :clan/poo/object .@ .call)
+        (only-in :clan/poo/object .@ .+ .o .call)
         :tao3k/kontinuum/std/lease/dispatch-residency-governor)
 
 (include "itf-harness.ss")
@@ -129,8 +129,12 @@
   (assert-eq! 'tape-evict-below (dispatch-residency-tape-cache-evict? 255 256) #f)
   (assert-eq! 'tape-evict-at (dispatch-residency-tape-cache-evict? 256 256) #t)
   (let* ((base-lm (.@ DefaultDispatchPolicy. lm-spec-max-batch))
-         (p1 (derive-adaptive-dispatch-policy DefaultDispatchPolicy. #t 1)))
-    (assert-true! 'pressure1-halves-lm-batch (<= (.@ p1 lm-spec-max-batch) (max 8 (quotient base-lm 2)))))
+         (p1 (derive-adaptive-dispatch-policy DefaultDispatchPolicy. #t 1))
+         (p1-low-gdn (derive-adaptive-dispatch-policy
+                       (.+ DefaultDispatchPolicy. (.o gdn-readonly-max-b: 1))
+                       #t 1)))
+    (assert-true! 'pressure1-halves-lm-batch (<= (.@ p1 lm-spec-max-batch) (max 8 (quotient base-lm 2))))
+    (assert-eq! 'pressure1-gdn-clamps-to-base (.@ p1-low-gdn gdn-readonly-max-b) 1))
   (emit-refute-probe! "boundary" "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp")
 
   ;; Probe 2 (concurrency): 4 concurrent threads hammering a fresh DispatchResidencyGovernor's

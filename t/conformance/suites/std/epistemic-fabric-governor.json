@@ -1,0 +1,44 @@
+{
+  "name": "epistemic-fabric-governor",
+  "extends": "native-gxtest",
+  "domains": [
+    "theoretical-bound",
+    "optimization-refinement",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/epistemic_fabric_governor_spec.qnt",
+  "main": "epistemic_fabric_governor_spec",
+  "sources": [
+    "std/algorithms/epistemic-fabric-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/epistemic-fabric-governor-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "fabric-graft-replay-and-sink-tail-corner",
+      "predicate": "graftsAdmitted >= 1 and sinkTailPlans >= 1 and fabricClosed",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "epistemic-fabric-governor-master-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "fabric-naive-sink-tail-evict-counterexample",
+      "traceFile": "dev/proofs/attacks/fabric-naive-sink-tail-evict-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}

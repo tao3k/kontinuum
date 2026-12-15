@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -583,5 +587,47 @@ theorem endToEndFabricClosePreservesInvariant
       refine ⟨rfl, rfl, rfl, ?_⟩
       unfold safeCoordinatorClose
       split <;> simp [*]
+
+/-! ## Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def fabricSinkTailWitnessGeom : Nat × Nat × Nat × Nat :=
+  (100, 4, 24, 4)
+
+def fabricCertifiesSinkTail (g : Nat × Nat × Nat × Nat) : Bool :=
+  let (tot, sk, tl, br) := g
+  sinkTailRatioCertified (planSinkTailPaging tot sk tl br)
+
+def naiveAlwaysCertifiesSinkTail (_g : Nat × Nat × Nat × Nat) : Bool :=
+  true
+
+theorem fabric_naive_sink_tail_evict_refuted_constructively :
+    ¬ (∀ g : Nat × Nat × Nat × Nat,
+      (fabricCertifiesSinkTail g == naiveAlwaysCertifiesSinkTail g) = true) :=
+  refuteOptimization_disproves [fabricSinkTailWitnessGeom]
+    fabricCertifiesSinkTail
+    naiveAlwaysCertifiesSinkTail
+    (fun _ a b => a == b)
+    fabricSinkTailWitnessGeom rfl
+
+bind_code_contract epistemicFabricGovernorContract
+  entry: epistemicFabricGovernorEntry
+  require_probes: [conformanceProbe "epistemic-fabric-governor:quint-loader-check",
+                   goalAttackProbe "epistemic-fabric-governor:goal:fabric-graft-replay-and-sink-tail-corner",
+                   goalAttackProbe "epistemic-fabric-governor:goal:epistemic-fabric-governor-master-safety",
+                   theoreticalBoundRefuteProbe "epistemic-fabric-governor:attack:fabric-naive-sink-tail-evict-counterexample"]
+  proves: [atomicLeaseDebitConservesBudget,
+           epochFenceRejectsStaleOrRewoundGraft,
+           replayRingBlocksDuplicateDigest,
+           sinkTailPagingConservesPagesAndPreservesSink,
+           endToEndFabricAdmitPreservesInvariant,
+           fabric_naive_sink_tail_evict_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.EpistemicFabricGovernor
