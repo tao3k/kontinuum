@@ -24,7 +24,9 @@
                  still-wire-ring-release-slot!)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/wire/epistemic-wire-codec :std/sync/atomic)
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-cow-hash-put! atomic-cow-hash-get))
 
 (export now-s
         now-ms
@@ -563,24 +565,26 @@
     ht))
 
 (def *chat-dialect-registry*
-  (let ((ht (make-hash-table)))
-    (hash-put! ht "chatml"    +chat-dialect-chatml+)
-    (hash-put! ht "qwen2"     +chat-dialect-chatml+)
-    (hash-put! ht "qwen3"     +chat-dialect-chatml+)
-    (hash-put! ht "qwen35"    +chat-dialect-qwen35+)
-    (hash-put! ht "deepseek2" +chat-dialect-chatml+)
-    (hash-put! ht "llama"     +chat-dialect-llama3+)
-    (hash-put! ht "llama3"    +chat-dialect-llama3+)
-    ht))
+  (make-atomic-box
+    (let ((ht (make-hash-table)))
+      (hash-put! ht "chatml"    +chat-dialect-chatml+)
+      (hash-put! ht "qwen2"     +chat-dialect-chatml+)
+      (hash-put! ht "qwen3"     +chat-dialect-chatml+)
+      (hash-put! ht "qwen35"    +chat-dialect-qwen35+)
+      (hash-put! ht "deepseek2" +chat-dialect-chatml+)
+      (hash-put! ht "llama"     +chat-dialect-llama3+)
+      (hash-put! ht "llama3"    +chat-dialect-llama3+)
+      ht)))
 
 (def (register-chat-dialect! (arch-key : :string) (dialect : chat-dialect))
   => :void
-  (hash-put! *chat-dialect-registry* arch-key dialect)
+  (atomic-cow-hash-put! *chat-dialect-registry* arch-key dialect)
   (void))
 
 (def (resolve-chat-dialect arch-name)
   => chat-dialect
-  (let ((found (and (string? arch-name) (hash-get *chat-dialect-registry* arch-name))))
+  (let ((found (and (string? arch-name)
+                    (atomic-cow-hash-get *chat-dialect-registry* arch-name #f))))
     (if (chat-dialect? found) found +chat-dialect-chatml+)))
 
 (def (format-chat-prompt messages (tools-block #f) (arch-name "qwen2"))

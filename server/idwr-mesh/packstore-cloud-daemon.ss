@@ -33,6 +33,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *packstore-cloud-daemon-fault-count* (make-atomic-fxbox 0))
@@ -128,19 +129,23 @@
                 ("cache_engine"       . "emmu-cache")))))))
 
 (def (%purge-cluster-from-paged-bank! pb csid)
-  (table-for-each
-    (lambda (_k sbk)
-      (let ((keep (lambda (lst)
-                    (let lp ((xs lst) (acc '()))
-                      (if (null? xs)
-                        (reverse acc)
-                        (lp (cdr xs)
-                            (if (string=? (.@ (car xs) csid) csid)
-                              acc
-                              (cons (car xs) acc))))))))
-        (atomic-box-update! (.@ sbk hot-box) (lambda (cur) (keep cur)))
-        (atomic-box-update! (.@ sbk cold-box) (lambda (cur) (keep cur)))))
-    (.@ pb sessions)))
+  (let ((sbks (with-completion-fifo-gate (.@ pb bank-gate)
+                (let ((acc '()))
+                  (table-for-each (lambda (_k sbk) (set! acc (cons sbk acc))) (.@ pb sessions))
+                  acc))))
+    (for-each
+      (lambda (sbk)
+        (let ((keep (lambda (lst)
+                      (let lp ((xs lst) (acc '()))
+                        (if (null? xs)
+                          (reverse acc)
+                          (lp (cdr xs)
+                              (if (string=? (.@ (car xs) csid) csid)
+                                acc
+                                (cons (car xs) acc))))))))
+          (atomic-box-update! (.@ sbk hot-box) (lambda (cur) (keep cur)))
+          (atomic-box-update! (.@ sbk cold-box) (lambda (cur) (keep cur)))))
+      sbks)))
 
 ;; Lazy DRed retraction (without immediate compaction) so tombstones accumulate
 ;; until `--auto-compact-retracted-threshold N` triggers automatic compaction.

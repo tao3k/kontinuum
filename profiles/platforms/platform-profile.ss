@@ -19,6 +19,8 @@
 ;;;   - Quint:  `dev/proofs/quint/plas-cjk-multiplatform/` (inv11-12, inv14-18)
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-cow-hash-put! atomic-cow-hash-get atomic-cow-hash-keys)
         (only-in :clan/poo/object .def .o .@ .+ .call .cc object? force-object)
         (only-in :clan/poo/type define-type Record String Bool)
         (only-in :clan/poo/number Integer)
@@ -147,18 +149,19 @@
   (json-proto AcceleratorProfileContract "./specs/cpu-simd.json"))
 
 (def *accelerator-profile-registry*
-  (list->hash-table
-    (list (cons "unified-amx"     UnifiedAmxProfile.)
-          (cons "discrete-tensor" DiscreteTensorProfile.)
-          (cons "discrete-matrix" DiscreteMatrixProfile.)
-          (cons "discrete-cube"   DiscreteCubeProfile.)
-          (cons "vulkan-compute"  VulkanComputeProfile.)
-          (cons "cpu-simd"        CpuSimdProfile.))))
+  (make-atomic-box
+    (list->hash-table
+      (list (cons "unified-amx"     UnifiedAmxProfile.)
+            (cons "discrete-tensor" DiscreteTensorProfile.)
+            (cons "discrete-matrix" DiscreteMatrixProfile.)
+            (cons "discrete-cube"   DiscreteCubeProfile.)
+            (cons "vulkan-compute"  VulkanComputeProfile.)
+            (cons "cpu-simd"        CpuSimdProfile.)))))
 
 (def (register-accelerator-profile! name profile-proto)
   (when (object? profile-proto)
     (force-object profile-proto))
-  (hash-put! *accelerator-profile-registry* name profile-proto)
+  (atomic-cow-hash-put! *accelerator-profile-registry* name profile-proto)
   profile-proto)
 
 (def (register-accelerator-profile-json! path (dir "."))
@@ -167,12 +170,12 @@
     (register-accelerator-profile! name p)))
 
 (def (registered-accelerator-profiles)
-  (hash-keys *accelerator-profile-registry*))
+  (atomic-cow-hash-keys *accelerator-profile-registry*))
 
 (def (resolve-accelerator-profile name-or-proto)
   (cond
    ((string? name-or-proto)
-    (or (hash-get *accelerator-profile-registry* name-or-proto)
+    (or (atomic-cow-hash-get *accelerator-profile-registry* name-or-proto #f)
         (error "Unknown accelerator profile" name-or-proto)))
    ((symbol? name-or-proto)
     (resolve-accelerator-profile (symbol->string name-or-proto)))

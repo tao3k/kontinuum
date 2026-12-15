@@ -36,6 +36,18 @@
         atomic-fxbox-min!
         atomic-fxbox-take-flag!
         atomic-fxbox-try-transition!
+        ;; Wait-free atomic fixnum counter vectors (telemetry / stats single authority)
+        make-atomic-fx-vector
+        atomic-fx-vector-ref
+        atomic-fx-vector-set!
+        atomic-fx-vector-fetch-add!
+        atomic-fx-vector-add!
+        atomic-fx-vector-max!
+        atomic-fx-vector-min!
+        ;; Wait-free copy-on-write immutable hash registry backed by `atomic-box`
+        atomic-cow-hash-put!
+        atomic-cow-hash-get
+        atomic-cow-hash-keys
         make-oneshot-cell
         oneshot-cell-state
         oneshot-cell-claim!
@@ -387,3 +399,59 @@
   (let ((prev (atomic-fxbox-compare-and-swap!
                 cell +CELL-LIVE+ +CELL-MULTISHOT+ (memory-order acquire-release))))
     (or (fx= prev +CELL-LIVE+) (fx= prev +CELL-MULTISHOT+))))
+
+;; Wait-free atomic fixnum counter vector: allocates a fixed-length vector of
+;; SRFI-230 `atomic-fxbox` cells initialized from `init-vals`.
+(def (make-atomic-fx-vector . init-vals)
+  => :vector
+  (let* ((n (length init-vals))
+         (v (make-vector n #f)))
+    (let lp ((i 0) (xs init-vals))
+      (when (pair? xs)
+        (vector-set! v i (make-atomic-fxbox (car xs)))
+        (lp (fx+ i 1) (cdr xs))))
+    v))
+
+(def (atomic-fx-vector-ref (v : :vector) (idx : :fixnum))
+  => :fixnum
+  (atomic-fxbox-ref (vector-ref v idx) (memory-order acquire)))
+
+(def (atomic-fx-vector-set! (v : :vector) (idx : :fixnum) (val : :fixnum))
+  => :void
+  (atomic-fxbox-set! (vector-ref v idx) val (memory-order release))
+  (void))
+
+(def (atomic-fx-vector-fetch-add! (v : :vector) (idx : :fixnum) (delta : :fixnum))
+  => :fixnum
+  (atomic-fxbox-fetch-add! (vector-ref v idx) delta (memory-order acquire-release)))
+
+(def (atomic-fx-vector-add! (v : :vector) (idx : :fixnum) (delta : :fixnum))
+  => :fixnum
+  (fx+ (atomic-fxbox-fetch-add! (vector-ref v idx) delta (memory-order acquire-release))
+       delta))
+
+(def (atomic-fx-vector-max! (v : :vector) (idx : :fixnum) (val : :fixnum))
+  => :fixnum
+  (atomic-fxbox-max! (vector-ref v idx) val))
+
+(def (atomic-fx-vector-min! (v : :vector) (idx : :fixnum) (val : :fixnum))
+  => :fixnum
+  (atomic-fxbox-min! (vector-ref v idx) val))
+
+;; Lock-free copy-on-write immutable hash-table publication backed by `atomic-box`.
+;; Writers copy the current table, insert `(key -> val)` into the private copy, and
+;; publish atomically with acquire-release CAS; readers perform wait-free acquire loads.
+(def (atomic-cow-hash-put! cell key val)
+  (atomic-box-update!
+    cell
+    (lambda (cur)
+      (let ((nxt (hash-copy cur)))
+        (hash-put! nxt key val)
+        nxt)))
+  val)
+
+(def (atomic-cow-hash-get cell key (default #f))
+  (hash-ref (atomic-box-ref cell (memory-order acquire)) key default))
+
+(def (atomic-cow-hash-keys cell)
+  (hash-keys (atomic-box-ref cell (memory-order acquire))))

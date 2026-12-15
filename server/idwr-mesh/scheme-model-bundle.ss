@@ -164,7 +164,7 @@
         dw-ctrl:          ctr
         pinned-box:       (make-atomic-box #f)
         spine-ring-box:   (make-atomic-box #f)
-        stats-vec:        (vector 0 0 0 0)))) ;; 0:migs 1:hysk 2:wf-calls 3:hds-calls
+        stats-vec:        (make-atomic-fx-vector 0 0 0 0)))) ;; 0:migs 1:hysk 2:wf-calls 3:hds-calls
 
 (def (close-scheme-model-bundle! b)
   (when b
@@ -206,26 +206,26 @@
       (let ((prop (scheme-spine-ring-propose-migration! sr layer-idx candidate-eid emergency?)))
         (let-values (((ep1 _m1 sk1) (scheme-spine-ring-stats sr)))
           (when (> sk1 sk0)
-            (vector-set! st 1 (+ (vector-ref st 1) (- sk1 sk0))))
+            (atomic-fx-vector-add! st 1 (- sk1 sk0)))
           (if prop
             (let ((victim-slot (car prop))
                   (new-eid     (cdr prop)))
               (let-values (((rc qsbr) (migrate-layer-spine-slot!
                                         (.@ b spine-wf) layer-idx victim-slot new-eid 0 #t)))
                 (when (= rc 1)
-                  (vector-set! st 0 (+ (vector-ref st 0) 1)))
+                  (atomic-fx-vector-add! st 0 1))
                 `((migrated . ,(= rc 1))
                   (victim-slot . ,victim-slot)
                   (new-eid . ,new-eid)
                   (qsbr-guards . ,qsbr)
                   (epoch . ,ep1)
-                  (hysteresis-skips . ,(vector-ref st 1)))))
+                  (hysteresis-skips . ,(atomic-fx-vector-ref st 1)))))
             `((migrated . #f)
               (victim-slot . -1)
               (new-eid . ,candidate-eid)
               (qsbr-guards . 0)
               (epoch . ,ep1)
-              (hysteresis-skips . ,(vector-ref st 1)))))))))
+              (hysteresis-skips . ,(atomic-fx-vector-ref st 1)))))))))
 
 ;; Run 100% AOT Scheme-Planned MoE Wavefront (ZERO C planner calls!).
 (def (bundle-run-scheme-wavefront! b eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
@@ -234,7 +234,7 @@
          (r  (run-spine-lda-wavefront-scheme-planned!
                (.@ b spine-wf) eids-u32 wts-f32 k-max k-min tau-milli
                max-cold align-mode release-cold? out-act-f32)))
-    (vector-set! st 2 (+ (vector-ref st 2) 1))
+    (atomic-fx-vector-add! st 2 1)
     r))
 
 ;; Pure-Scheme Fiber-Native Beam-2 Hierarchical Epistemic Decision (`scheme-hds-decide-hier`).
@@ -244,7 +244,7 @@
   (let ((st (.@ b stats-vec)))
     (let-values (((leaf esc? jprob depth exp b2)
                   (scheme-hds-decide-hier root-node score-fn policy)))
-      (vector-set! st 3 (+ (vector-ref st 3) 1))
+      (atomic-fx-vector-add! st 3 1)
       `((leaf-id    . ,leaf)
         (escaped?   . ,esc?)
         (joint-prob . ,jprob)
@@ -264,10 +264,10 @@
                   layers:                 (.@ b layers)
                   hidden_dim:             (.@ b hidden-dim)
                   vocab_size:             (.@ b vocab-size)
-                  spine_migrations:       (vector-ref st 0)
-                  hysteresis_skips:       (vector-ref st 1)
-                  scheme_wavefront_calls: (vector-ref st 2)
-                  fiber_hds_calls:        (vector-ref st 3)))))
+                  spine_migrations:       (atomic-fx-vector-ref st 0)
+                  hysteresis_skips:       (atomic-fx-vector-ref st 1)
+                  scheme_wavefront_calls: (atomic-fx-vector-ref st 2)
+                  fiber_hds_calls:        (atomic-fx-vector-ref st 3)))))
 
 (def (scheme-bundle-serving-contract-admitted?
        native-only c-ast-ok single-parse-models max-parses-per-model

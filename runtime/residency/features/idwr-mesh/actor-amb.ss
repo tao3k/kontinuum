@@ -111,16 +111,16 @@
           (or cstore (make-cdcl-clause-store))
           dom
           mssm
-          0   ;; active nesting depth
-          0   ;; total backtracks (Scheme + GPU rewinds)
-          0   ;; total CDCL-skipped siblings
-          #f  ;; committed child scope (at most 1 -> live_ssm <= 2!)
+          0                     ;; active nesting depth
+          (make-atomic-fxbox 0) ;; total backtracks (Scheme + GPU rewinds)
+          (make-atomic-fxbox 0) ;; total CDCL-skipped siblings
+          #f                    ;; committed child scope (at most 1 -> live_ssm <= 2!)
           '())) ;; cartridge files to clean on exit
 
 (def (epistemic-amb-stats ctx)
   `((depth          . ,(vector-ref ctx 4))
-    (backtracks     . ,(vector-ref ctx 5))
-    (cdcl-skipped   . ,(vector-ref ctx 6))
+    (backtracks     . ,(atomic-fxbox-ref (vector-ref ctx 5) (memory-order acquire)))
+    (cdcl-skipped   . ,(atomic-fxbox-ref (vector-ref ctx 6) (memory-order acquire)))
     (learned-tags   . ,(cdcl-store-conflicts (vector-ref ctx 1)))
     (max-ssm-slots  . ,(vector-ref ctx 3))))
 
@@ -208,7 +208,7 @@
                                    (let-values (((sv _lg) (.call pruner prune-candidates cur-rem dummy-prov '())))
                                      (let ((sk (fx- (length cur-rem) (length sv))))
                                        (when (fx> sk 0)
-                                         (vector-set! ctx 6 (fx+ (vector-ref ctx 6) sk))))
+                                         (atomic-fxbox-fetch-add! (vector-ref ctx 6) sk (memory-order acquire-release))))
                                      sv)
                                    cur-rem))
                                 (next-rem (if (pair? filtered) (cdr filtered) '())))
@@ -242,7 +242,7 @@
                         (vector-set! ctx 0
                           (cons
                             (lambda (_conflict)
-                              (vector-set! ctx 5 (fx+ (vector-ref ctx 5) 1))
+                              (atomic-fxbox-fetch-add! (vector-ref ctx 5) 1 (memory-order acquire-release))
                               (when commit?
                                 (let ((ch (atomic-box-take! active-ch)))
                                   (when ch

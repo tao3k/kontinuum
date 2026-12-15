@@ -49,6 +49,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
+        (only-in :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+                 mesh-gateway-record-probe-stats!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def MC-UNIVERSAL-DIM 1024)
@@ -287,7 +289,7 @@
 (def (open-spectral-cluster-router!)
   (.o (:: @ MeshSpectralClusterRouter.)
       u24-box: (make-atomic-box #f)
-      stats:   (vector
+      stats:   (make-atomic-fx-vector
                 0 ;; 0: cluster-transfer-runs
                 0 ;; 1: last-total-unique-subwords
                 0 ;; 2: last-active-clusters-gemma
@@ -398,27 +400,26 @@
                                           (%alist-ref qa1 'nan-inf) (%alist-ref qb1 'nan-inf) (%alist-ref qc1 'nan-inf)
                                           (%alist-ref ga-rc 'nan-inf)))
                               (mem     (memory-audit-4metric (.@ gslot spine-wf)))
-                              (gst     (.@ gw stats))
                               (cst     (.@ cr stats)))
-                         (vector-set! gst 6 (+ (vector-ref gst 6) 1))
-                         (vector-set! gst 7 (+ (vector-ref gst 7) 1))
-                         (vector-set! gst 8 (max (vector-ref gst 8) (%alist-ref mem 'phys-footprint-mb)))
-                         (vector-set! gst 9 (max (vector-ref gst 9) (%alist-ref mem 'mtl-alloc-mb)))
-                         (vector-set! gst 10 (min (vector-ref gst 10) (%alist-ref mem 'darwin-headroom-mb)))
-                         (vector-set! gst 11 (%alist-ref mem 'resident-mb))
-                         (vector-set! gst 13 (+ (vector-ref gst 13) nan-tot))
-                         (vector-set! cst 0 (+ (vector-ref cst 0) 1))
-                         (vector-set! cst 1 g-uniq)
-                         (vector-set! cst 2 k-g)
-                         (vector-set! cst 3 k-q)
-                         (vector-set! cst 4 sc-ovf)
-                         (vector-set! cst 5 g-ood0)
-                         (vector-set! cst 6 (+ g-a-ood g-b-ood g-c-ood))
-                         (vector-set! cst 7 q-ood0)
-                         (vector-set! cst 8 (+ q-a-ood q-b-ood q-c-ood))
-                         (vector-set! cst 9 rc-ok)
-                         (vector-set! cst 10 rc-sys)
-                         (vector-set! cst 12 (+ (vector-ref cst 12) nan-tot))
+                         (mesh-gateway-record-probe-stats!
+                           (.@ gw ctrl) 1 1
+                           (%alist-ref mem 'phys-footprint-mb)
+                           (%alist-ref mem 'mtl-alloc-mb)
+                           (%alist-ref mem 'darwin-headroom-mb)
+                           (%alist-ref mem 'resident-mb)
+                           nan-tot)
+                         (atomic-fx-vector-add! cst 0 1)
+                         (atomic-fx-vector-set! cst 1 g-uniq)
+                         (atomic-fx-vector-set! cst 2 k-g)
+                         (atomic-fx-vector-set! cst 3 k-q)
+                         (atomic-fx-vector-set! cst 4 sc-ovf)
+                         (atomic-fx-vector-set! cst 5 g-ood0)
+                         (atomic-fx-vector-set! cst 6 (+ g-a-ood g-b-ood g-c-ood))
+                         (atomic-fx-vector-set! cst 7 q-ood0)
+                         (atomic-fx-vector-set! cst 8 (+ q-a-ood q-b-ood q-c-ood))
+                         (atomic-fx-vector-set! cst 9 rc-ok)
+                         (atomic-fx-vector-set! cst 10 rc-sys)
+                         (atomic-fx-vector-add! cst 12 nan-tot)
                          `((ok                          . #t)
                            (emmu-cache-native-only      . 1)
                            (planes-disjoint             . 1)
@@ -453,19 +454,19 @@
 
 (def (spectral-cluster-telemetry-alist cr)
   (let ((st (.@ cr stats)))
-    `((mc-transfer-runs          . ,(vector-ref st 0))
-      (mc-total-unique-subwords  . ,(vector-ref st 1))
-      (mc-active-clusters-gemma  . ,(vector-ref st 2))
-      (mc-active-clusters-qwen   . ,(vector-ref st 3))
-      (mc-single-overflow-ood    . ,(vector-ref st 4))
-      (mc-gemma-ood-before       . ,(vector-ref st 5))
-      (mc-gemma-all3-ood-after   . ,(vector-ref st 6))
-      (mc-qwen-ood-before        . ,(vector-ref st 7))
-      (mc-qwen-all3-ood-after    . ,(vector-ref st 8))
-      (mc-cluster-recall-ok      . ,(vector-ref st 9))
-      (mc-cluster-recall-syscalls . ,(vector-ref st 10))
-      (mc-disk-gguf-reads        . ,(vector-ref st 11))
-      (mc-nan-inf                . ,(vector-ref st 12)))))
+    `((mc-transfer-runs          . ,(atomic-fx-vector-ref st 0))
+      (mc-total-unique-subwords  . ,(atomic-fx-vector-ref st 1))
+      (mc-active-clusters-gemma  . ,(atomic-fx-vector-ref st 2))
+      (mc-active-clusters-qwen   . ,(atomic-fx-vector-ref st 3))
+      (mc-single-overflow-ood    . ,(atomic-fx-vector-ref st 4))
+      (mc-gemma-ood-before       . ,(atomic-fx-vector-ref st 5))
+      (mc-gemma-all3-ood-after   . ,(atomic-fx-vector-ref st 6))
+      (mc-qwen-ood-before        . ,(atomic-fx-vector-ref st 7))
+      (mc-qwen-all3-ood-after    . ,(atomic-fx-vector-ref st 8))
+      (mc-cluster-recall-ok      . ,(atomic-fx-vector-ref st 9))
+      (mc-cluster-recall-syscalls . ,(atomic-fx-vector-ref st 10))
+      (mc-disk-gguf-reads        . ,(atomic-fx-vector-ref st 11))
+      (mc-nan-inf                . ,(atomic-fx-vector-ref st 12)))))
 
 ;; Pure `:std/encoding/json` HTTP route: `POST /v1/mesh/emmu/cluster-transfer`.
 (def (spectral-cluster-try-http-route! gw rl body default-sid default-dom)

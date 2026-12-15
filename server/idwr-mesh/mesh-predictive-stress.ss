@@ -14,7 +14,8 @@
         predictive-try-http-route!
         mesh-predictive-stress-contract-admitted?)
 
-(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -22,6 +23,8 @@
         :tao3k/kontinuum/runtime/decode/features/dense-router/router
         :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager
         :tao3k/kontinuum/server/wire/route-contract
+        (only-in :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+                 mesh-gateway-record-probe-stats!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def (%alist-ref a k)
@@ -36,7 +39,7 @@
 
 (def (open-unified-8d-predictive!)
   (.o (:: @ UnifiedMeshPredictivePager.)
-      stats: (vector
+      stats: (make-atomic-fx-vector
               0 ;; 0: pred-calls
               0 ;; 1: pred-experts-total
               0 ;; 2: pred-min-mincore-after-pct (first call initializes)
@@ -78,27 +81,22 @@
                       (pgsz      (.@ pp os-page-size))
                       (nan       (.@ pp nan-inf))
                       (pst       (.@ (.@ gw predictive) stats))
-                      (gw-st     (.@ gw stats))
                       (ma        (memory-audit-4metric (.@ slot spine-wf)))
                       (phys      (%alist-ref ma 'phys-footprint-mb))
                       (mtl       (%alist-ref ma 'mtl-alloc-mb))
                       (hr        (%alist-ref ma 'darwin-headroom-mb))
                       (resm      (%alist-ref ma 'resident-mb)))
-                 (if is-gemma?
-                   (vector-set! gw-st 7 (+ (vector-ref gw-st 7) 1))
-                   (vector-set! gw-st 6 (+ (vector-ref gw-st 6) 1)))
-                 (when (> phys (vector-ref gw-st 8)) (vector-set! gw-st 8 phys))
-                 (when (> mtl  (vector-ref gw-st 9)) (vector-set! gw-st 9 mtl))
-                 (when (< hr   (vector-ref gw-st 10)) (vector-set! gw-st 10 hr))
-                 (vector-set! gw-st 11 resm)
-                 (let ((prev-calls (vector-ref pst 0)))
-                   (vector-set! pst 0 (+ prev-calls 1))
-                   (vector-set! pst 1 (+ (vector-ref pst 1) exps))
-                   (vector-set! pst 2 (if (= prev-calls 0) mc-pct (min (vector-ref pst 2) mc-pct)))
-                   (vector-set! pst 3 (+ (vector-ref pst 3) evict))
-                   (vector-set! pst 4 (+ (vector-ref pst 4) anon))
-                   (vector-set! pst 5 pgsz)
-                   (vector-set! pst 6 (+ (vector-ref pst 6) nan)))
+                 (mesh-gateway-record-probe-stats!
+                   (.@ gw ctrl) (if is-gemma? 0 1) (if is-gemma? 1 0) phys mtl hr resm 0)
+                 (let ((prev-calls (atomic-fx-vector-fetch-add! pst 0 1)))
+                   (atomic-fx-vector-add! pst 1 exps)
+                   (if (= prev-calls 0)
+                     (atomic-fx-vector-set! pst 2 mc-pct)
+                     (atomic-fx-vector-min! pst 2 mc-pct))
+                   (atomic-fx-vector-add! pst 3 evict)
+                   (atomic-fx-vector-add! pst 4 anon)
+                   (atomic-fx-vector-set! pst 5 pgsz)
+                   (atomic-fx-vector-add! pst 6 nan))
                  `((ok . #t) (status . 200) (model . ,(.@ slot id))
                    (experts-prefetched . ,exps)
                    (mincore-after-pct . ,mc-pct)
@@ -110,13 +108,13 @@
 
 (def (predictive-telemetry-alist pd)
   (let ((st (.@ pd stats)))
-    `((pred-calls             . ,(vector-ref st 0))
-      (pred-experts-total     . ,(vector-ref st 1))
-      (pred-mincore-after-pct . ,(vector-ref st 2))
-      (pred-evicted-pages     . ,(vector-ref st 3))
-      (pred-anon-bytes        . ,(vector-ref st 4))
-      (pred-os-page-size      . ,(vector-ref st 5))
-      (pred-nan-inf           . ,(vector-ref st 6)))))
+    `((pred-calls             . ,(atomic-fx-vector-ref st 0))
+      (pred-experts-total     . ,(atomic-fx-vector-ref st 1))
+      (pred-mincore-after-pct . ,(atomic-fx-vector-ref st 2))
+      (pred-evicted-pages     . ,(atomic-fx-vector-ref st 3))
+      (pred-anon-bytes        . ,(atomic-fx-vector-ref st 4))
+      (pred-os-page-size      . ,(atomic-fx-vector-ref st 5))
+      (pred-nan-inf           . ,(atomic-fx-vector-ref st 6)))))
 
 (def (predictive-try-http-route! gw rl model prompt)
   (if (http-rl-match? rl "POST" "/v1/8d/emmu/predictive-prefetch")

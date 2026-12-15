@@ -515,9 +515,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "bitemporal-cone-eval:goal:bitemporal-mcone-rewind-and-frontier-corner",
                      goalAttackProbe "bitemporal-cone-eval:goal:bitemporal-mcone-master-safety",
                      algebraicLawRefuteProbe "bitemporal-cone-eval:attack:bitemporal-cone-single-axis-and-unobserved-bypass-counterexample"]
+  bind: globalSharedTableAndAtomicStatsSafetyProtocol entry: globalSharedTableAndAtomicStatsSafetyEntry
+    require_probes: [boundaryKillProbe "global-shared-table-and-atomic-stats-safety:cow-gated-table-and-atomic-stats-bounds",
+                     concurrencyKillProbe "global-shared-table-and-atomic-stats-safety:concurrent-8thread-table-and-stats-storm",
+                     goalAttackProbe "global-shared-table-and-atomic-stats-safety:goal:cow-gated-table-and-atomic-stats-corner",
+                     goalAttackProbe "global-shared-table-and-atomic-stats-safety:goal:zero-lost-increments-or-bucket-corruption",
+                     backwardRefuteProbe "global-shared-table-and-atomic-stats-safety:attack:unlocked-stats-vector-rmw-lost-increment"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred One Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Two Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

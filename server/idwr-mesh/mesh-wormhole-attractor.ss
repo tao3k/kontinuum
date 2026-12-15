@@ -37,6 +37,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/wire/route-contract
+        (only-in :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+                 mesh-gateway-record-probe-stats!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def (%alist-ref a k)
@@ -75,7 +77,7 @@
 
 (def (open-unified-8d-wormhole!)
   (.o (:: @ UnifiedMeshWormholeAttractor.)
-      stats: (vector
+      stats: (make-atomic-fx-vector
               0 ;; 0: loop-routes
               0 ;; 1: loop-iters-total
               0 ;; 2: loop-cold-mmaps (MUST stay 0!)
@@ -137,12 +139,7 @@
                       (par       (%alist-ref ee 'final-parity))
                       (hpark     (make-f32vector (* wave H) 0.0))
                       (_         (continuation-park! (.@ slot spine-wf) stop-l par hpark))
-                      (wh-st     (.@ (.@ gw wormhole) stats))
-                      (gw-st     (.@ gw stats)))
-                 ;; Update gateway distinct-model counter
-                 (if is-gemma?
-                   (vector-set! gw-st 7 (+ (vector-ref gw-st 7) 1))
-                   (vector-set! gw-st 6 (+ (vector-ref gw-st 6) 1)))
+                      (wh-st     (.@ (.@ gw wormhole) stats)))
                  ;; 4. 6D Cognitive Bifurcation:
                  ;;    - `ndirt == 0` -> Reasoning-Depth Deficit -> Hot-Spine Wormhole Attractor Loop (`max_cold = 0`, `tail = 0`)!
                  ;;    - `ndirt > 0`  -> Epistemic Knowledge Deficit -> Surgical CEGAR Cold-Tail Escalation!
@@ -159,11 +156,11 @@
                                  (cmmap  (.@ lp-res cold-mmaps))
                                  (rho-m  (max 1 (inexact->exact (round (* 1000.0 (.@ lp-res rho-ratio))))))
                                  (nan    (+ (.@ eg nan-inf) (.@ lp-res nan-inf))))
-                            (vector-set! wh-st 0 (+ (vector-ref wh-st 0) 1))
-                            (vector-set! wh-st 1 (+ (vector-ref wh-st 1) iters))
-                            (vector-set! wh-st 2 (+ (vector-ref wh-st 2) cmmap))
-                            (vector-set! wh-st 4 rho-m)
-                            (vector-set! wh-st 11 (+ (vector-ref wh-st 11) nan))
+                            (atomic-fx-vector-add! wh-st 0 1)
+                            (atomic-fx-vector-add! wh-st 1 iters)
+                            (atomic-fx-vector-add! wh-st 2 cmmap)
+                            (atomic-fx-vector-set! wh-st 4 rho-m)
+                            (atomic-fx-vector-add! wh-st 11 nan)
                             `((route              . "wormhole-attractor-loop")
                               (epistemic-deficit  . 0)
                               (ood-flagged        . 0)
@@ -185,13 +182,13 @@
                                  (cs     (.@ cg clean-slots))
                                  (cppm   (inexact->exact (round (.@ cg clean-max-diff-ppm))))
                                  (nan    (+ (.@ eg nan-inf) (.@ cg nan-inf))))
-                            (vector-set! wh-st 5 (+ (vector-ref wh-st 5) 1))
-                            (vector-set! wh-st 6 ndirt)
-                            (vector-set! wh-st 7 tl)
-                            (vector-set! wh-st 8 ds)
-                            (vector-set! wh-st 9 cs)
-                            (when (> cppm (vector-ref wh-st 10)) (vector-set! wh-st 10 cppm))
-                            (vector-set! wh-st 11 (+ (vector-ref wh-st 11) nan))
+                            (atomic-fx-vector-add! wh-st 5 1)
+                            (atomic-fx-vector-set! wh-st 6 ndirt)
+                            (atomic-fx-vector-set! wh-st 7 tl)
+                            (atomic-fx-vector-set! wh-st 8 ds)
+                            (atomic-fx-vector-set! wh-st 9 cs)
+                            (atomic-fx-vector-max! wh-st 10 cppm)
+                            (atomic-fx-vector-add! wh-st 11 nan)
                             `((route              . "cegar-tail-cold-escalation")
                               (epistemic-deficit  . 1)
                               (ood-flagged        . ,ndirt)
@@ -209,28 +206,26 @@
                           (mtl  (%alist-ref ma 'mtl-alloc-mb))
                           (hr   (%alist-ref ma 'darwin-headroom-mb))
                           (resm (%alist-ref ma 'resident-mb)))
-                     (when (> phys (vector-ref gw-st 8)) (vector-set! gw-st 8 phys))
-                     (when (> mtl  (vector-ref gw-st 9)) (vector-set! gw-st 9 mtl))
-                     (when (< hr   (vector-ref gw-st 10)) (vector-set! gw-st 10 hr))
-                     (vector-set! gw-st 11 resm)
+                     (mesh-gateway-record-probe-stats!
+                       (.@ gw ctrl) (if is-gemma? 0 1) (if is-gemma? 1 0) phys mtl hr resm 0)
                      (append `((ok . #t) (status . 200) (model . ,(.@ slot id))
                                (phys-mb . ,phys) (mtl-mb . ,mtl))
                              branch-res)))))))
 
 (def (wormhole-telemetry-alist wh)
   (let ((st (.@ wh stats)))
-    `((wh-loop-routes           . ,(vector-ref st 0))
-      (wh-loop-iters-total      . ,(vector-ref st 1))
-      (wh-loop-cold-mmaps       . ,(vector-ref st 2))
-      (wh-loop-tail-layers-woken . ,(vector-ref st 3))
-      (wh-loop-last-rho-milli   . ,(vector-ref st 4))
-      (wh-tail-routes           . ,(vector-ref st 5))
-      (wh-tail-last-ood-flagged . ,(vector-ref st 6))
-      (wh-tail-last-layers      . ,(vector-ref st 7))
-      (wh-tail-last-dirty-slots . ,(vector-ref st 8))
-      (wh-tail-last-clean-slots . ,(vector-ref st 9))
-      (wh-tail-max-clean-ppm    . ,(vector-ref st 10))
-      (wh-nan-inf               . ,(vector-ref st 11)))))
+    `((wh-loop-routes           . ,(atomic-fx-vector-ref st 0))
+      (wh-loop-iters-total      . ,(atomic-fx-vector-ref st 1))
+      (wh-loop-cold-mmaps       . ,(atomic-fx-vector-ref st 2))
+      (wh-loop-tail-layers-woken . ,(atomic-fx-vector-ref st 3))
+      (wh-loop-last-rho-milli   . ,(atomic-fx-vector-ref st 4))
+      (wh-tail-routes           . ,(atomic-fx-vector-ref st 5))
+      (wh-tail-last-ood-flagged . ,(atomic-fx-vector-ref st 6))
+      (wh-tail-last-layers      . ,(atomic-fx-vector-ref st 7))
+      (wh-tail-last-dirty-slots . ,(atomic-fx-vector-ref st 8))
+      (wh-tail-last-clean-slots . ,(atomic-fx-vector-ref st 9))
+      (wh-tail-max-clean-ppm    . ,(atomic-fx-vector-ref st 10))
+      (wh-nan-inf               . ,(atomic-fx-vector-ref st 11)))))
 
 (def (wormhole-try-http-route! gw rl model prompt sid dom)
   (if (http-rl-match? rl "POST" "/v1/8d/emmu/wormhole-route")

@@ -39,6 +39,8 @@
         paged-multiturn-contract-admitted?)
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@ .call)
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
@@ -269,23 +271,29 @@
         (vector-set! st i (make-atomic-fxbox (if (fx= i 1) 2 0)))
         (lp (fx+ i 1))))
     (.o (:: @ MeshPagedMultiturnBank.)
+        bank-gate:      (make-completion-fifo-gate 'paged-multiturn-bank)
         sessions:       (make-table)
         session-owners: (make-table)
         tenants:        (make-table)
         stats:          st)))
 
 (def (close-paged-multiturn-bank! pb)
-  (table-for-each
-    (lambda (_k sbk)
-      (atomic-box-set! (.@ sbk hot-box) '())
-      (atomic-box-set! (.@ sbk cold-box) '()))
-    (.@ pb sessions)))
+  (let ((sbks (with-completion-fifo-gate (.@ pb bank-gate)
+                (let ((acc '()))
+                  (table-for-each (lambda (_k sbk) (set! acc (cons sbk acc))) (.@ pb sessions))
+                  acc))))
+    (for-each
+      (lambda (sbk)
+        (atomic-box-set! (.@ sbk hot-box) '())
+        (atomic-box-set! (.@ sbk cold-box) '()))
+      sbks)))
 
 ;; Strict Weaver Tenant Ownership Check (`REQ-IDWR-82`):
 ;; enforces session-level tenant domain binding BEFORE any tensor/PackStore access!
 (def (paged-multiturn-check-tenant! pb ec session-id tenant-dom _model-id)
   (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
-         (owner (table-ref (.@ pb session-owners) session-id #f)))
+         (owner (with-completion-fifo-gate (.@ pb bank-gate)
+                  (table-ref (.@ pb session-owners) session-id #f))))
     (if (and owner (not (= owner dom)))
       (let ((st (.@ pb stats)))
         (emmu-cache-record-tenant-reject! ec)
@@ -297,25 +305,27 @@
 (def (paged-multiturn-tenant-cluster-count pb tenant-dom)
   (let ((dom (if (> tenant-dom 0) tenant-dom 1001))
         (tot 0))
-    (table-for-each
-      (lambda (_k sbk)
-        (when (= (.@ sbk owner-domain) dom)
-          (set! tot (+ tot
-                       (length (atomic-box-ref (.@ sbk hot-box)))
-                       (length (atomic-box-ref (.@ sbk cold-box)))))))
-      (.@ pb sessions))
+    (with-completion-fifo-gate (.@ pb bank-gate)
+      (table-for-each
+        (lambda (_k sbk)
+          (when (= (.@ sbk owner-domain) dom)
+            (set! tot (+ tot
+                         (length (atomic-box-ref (.@ sbk hot-box)))
+                         (length (atomic-box-ref (.@ sbk cold-box)))))))
+        (.@ pb sessions)))
     tot))
 
 ;; Return alist `((tenant-dom . live-cluster-count) ...)` across all active tenants.
 (def (paged-multiturn-all-tenant-counts pb)
   (let ((tbl (make-table)))
-    (table-for-each
-      (lambda (_k sbk)
-        (let* ((d (.@ sbk owner-domain))
-               (n (+ (length (atomic-box-ref (.@ sbk hot-box)))
-                     (length (atomic-box-ref (.@ sbk cold-box))))))
-          (table-set! tbl d (+ (table-ref tbl d 0) n))))
-      (.@ pb sessions))
+    (with-completion-fifo-gate (.@ pb bank-gate)
+      (table-for-each
+        (lambda (_k sbk)
+          (let* ((d (.@ sbk owner-domain))
+                 (n (+ (length (atomic-box-ref (.@ sbk hot-box)))
+                       (length (atomic-box-ref (.@ sbk cold-box))))))
+            (table-set! tbl d (+ (table-ref tbl d 0) n))))
+        (.@ pb sessions)))
     (let ((out '()))
       (table-for-each (lambda (k v) (set! out (cons (cons k v) out))) tbl)
       out)))
@@ -332,7 +342,8 @@
     (if (not (paged-multiturn-check-tenant! pb ec session-id dom model-id))
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch") (session-id . ,session-id))
       (let* ((p-key (string-append session-id "|" model-id))
-             (sbk   (table-ref (.@ pb sessions) p-key #f)))
+             (sbk   (with-completion-fifo-gate (.@ pb bank-gate)
+                      (table-ref (.@ pb sessions) p-key #f))))
         (if (not sbk)
           `((ok . #f) (status . 404) (error . "session_not_found") (session-id . ,session-id))
           (let ((n-ret 0) (last-gen 0) (last-live 0) (last-retracted 0))
@@ -362,15 +373,16 @@
                 (atomic-box-set! (.@ cl mat-box) #f)
                 (atomic-box-set! (.@ cl phase-box) 'retracted))
               (atomic-box-swap! (.@ sbk hot-box) '() (memory-order acquire-release)))
-            (table-set! (.@ pb sessions) p-key)
-            (let ((still-owned? #f))
-              (table-for-each
-                (lambda (_k obk)
-                  (when (string=? (.@ obk session-id) session-id)
-                    (set! still-owned? #t)))
-                (.@ pb sessions))
-              (unless still-owned?
-                (table-set! (.@ pb session-owners) session-id)))
+            (with-completion-fifo-gate (.@ pb bank-gate)
+              (table-set! (.@ pb sessions) p-key)
+              (let ((still-owned? #f))
+                (table-for-each
+                  (lambda (_k obk)
+                    (when (string=? (.@ obk session-id) session-id)
+                      (set! still-owned? #t)))
+                  (.@ pb sessions))
+                (unless still-owned?
+                  (table-set! (.@ pb session-owners) session-id))))
             (let ((st (.@ pb stats)))
               (%pm-stat-add! st 16 1)
               (%pm-stat-add! st 17 n-ret)
@@ -386,31 +398,32 @@
               (retracted-entries  . ,last-retracted))))))))
 
 (def (%get-or-create-session-bank! pb p-session-id p-dom p-model-id k-max-cap)
-  (let* ((p-key (string-append p-session-id "|" p-model-id))
-         (cur   (table-ref (.@ pb sessions) p-key #f)))
-    (if cur
-      cur
-      (let* ((p-cap (max 2 (min 4 k-max-cap)))
-             (sbk   (.o key:                 p-key
-                        session-id:          p-session-id
-                        owner-domain:        p-dom
-                        model-id:            p-model-id
-                        k-max:               p-cap
-                        clock-box:           (make-atomic-box 0)
-                        next-cid-box:        (make-atomic-box 0)
-                        hot-box:             (make-atomic-box '())
-                        cold-box:            (make-atomic-box '())
-                        uniq-rows-box:       (make-atomic-box 0)
-                        evictions-box:       (make-atomic-box 0)
-                        recalls-box:         (make-atomic-box 0)
-                        recall-syscalls-box: (make-atomic-box 0)
-                        peak-hot-box:        (make-atomic-box 0))))
-        (table-set! (.@ pb sessions) p-key sbk)
-        (unless (table-ref (.@ pb session-owners) p-session-id #f)
-          (table-set! (.@ pb session-owners) p-session-id p-dom))
-        (table-set! (.@ pb tenants) p-dom #t)
-        (%pm-stat-set! (.@ pb stats) 15 (table-length (.@ pb tenants)))
-        sbk))))
+  (let ((p-key (string-append p-session-id "|" p-model-id)))
+    (with-completion-fifo-gate (.@ pb bank-gate)
+      (let ((cur (table-ref (.@ pb sessions) p-key #f)))
+        (if cur
+          cur
+          (let* ((p-cap (max 2 (min 4 k-max-cap)))
+                 (sbk   (.o key:                 p-key
+                            session-id:          p-session-id
+                            owner-domain:        p-dom
+                            model-id:            p-model-id
+                            k-max:               p-cap
+                            clock-box:           (make-atomic-box 0)
+                            next-cid-box:        (make-atomic-box 0)
+                            hot-box:             (make-atomic-box '())
+                            cold-box:            (make-atomic-box '())
+                            uniq-rows-box:       (make-atomic-box 0)
+                            evictions-box:       (make-atomic-box 0)
+                            recalls-box:         (make-atomic-box 0)
+                            recall-syscalls-box: (make-atomic-box 0)
+                            peak-hot-box:        (make-atomic-box 0))))
+            (table-set! (.@ pb sessions) p-key sbk)
+            (unless (table-ref (.@ pb session-owners) p-session-id #f)
+              (table-set! (.@ pb session-owners) p-session-id p-dom))
+            (table-set! (.@ pb tenants) p-dom #t)
+            (%pm-stat-set! (.@ pb stats) 15 (table-length (.@ pb tenants)))
+            sbk))))))
 
 (def (%find-best-cold cold-list in-gh)
   (let lp ((xs cold-list) (best-cl #f) (best-d 129))

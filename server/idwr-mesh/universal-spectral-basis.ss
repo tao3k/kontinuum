@@ -33,6 +33,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
+        (only-in :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+                 mesh-gateway-record-probe-stats!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def UB-DIM 1024)
@@ -157,7 +159,7 @@
 (def (open-universal-spectral-basis!)
   (.o (:: @ MeshUniversalSpectralBasis.)
       basis-box: (make-atomic-box #f)
-      stats:     (vector
+      stats:     (make-atomic-fx-vector
                   0 ;; 0: transfer-calls
                   0 ;; 1: last-qwen-capture-bps
                   0 ;; 2: last-gemma-capture-bps
@@ -207,25 +209,19 @@
                                                           (string-append qwen-prompt " || " gemma-prompt)))
                         (valid? (and (>= q-cap 8000) (>= g-cap 8000) (> ood-off 2500) (= nan-tot 0)))
                         (ust    (.@ ub stats))
-                        (gw-st  (.@ gw stats))
                         (ma     (memory-audit-4metric (.@ (.@ gw gemma-slot) spine-wf)))
                         (phys   (%alist-ref ma 'phys-footprint-mb))
                         (mtl    (%alist-ref ma 'mtl-alloc-mb))
                         (hr     (%alist-ref ma 'darwin-headroom-mb))
                         (resm   (%alist-ref ma 'resident-mb)))
-                   (vector-set! gw-st 6 (+ (vector-ref gw-st 6) 1))
-                   (vector-set! gw-st 7 (+ (vector-ref gw-st 7) 1))
-                   (when (> phys (vector-ref gw-st 8)) (vector-set! gw-st 8 phys))
-                   (when (> mtl  (vector-ref gw-st 9)) (vector-set! gw-st 9 mtl))
-                   (when (< hr   (vector-ref gw-st 10)) (vector-set! gw-st 10 hr))
-                   (vector-set! gw-st 11 resm)
-                   (vector-set! ust 0 (+ (vector-ref ust 0) 1))
-                   (vector-set! ust 1 q-cap)
-                   (vector-set! ust 2 g-cap)
-                   (vector-set! ust 3 ood-off)
-                   (vector-set! ust 4 0)
-                   (vector-set! ust 5 (+ (vector-ref ust 5) nan-tot))
-                   (vector-set! ust 6 ortho-ppm)
+                   (mesh-gateway-record-probe-stats! (.@ gw ctrl) 1 1 phys mtl hr resm 0)
+                   (atomic-fx-vector-add! ust 0 1)
+                   (atomic-fx-vector-set! ust 1 q-cap)
+                   (atomic-fx-vector-set! ust 2 g-cap)
+                   (atomic-fx-vector-set! ust 3 ood-off)
+                   (atomic-fx-vector-set! ust 4 0)
+                   (atomic-fx-vector-add! ust 5 nan-tot)
+                   (atomic-fx-vector-set! ust 6 ortho-ppm)
                    `((ok . #t) (status . 200)
                      (universal-dim . ,UB-DIM)
                      (basis-rank . ,(.@ u24 rank-r))
@@ -246,13 +242,13 @@
 
 (def (universal-basis-telemetry-alist ub)
   (let ((st (.@ ub stats)))
-    `((ub-transfers         . ,(vector-ref st 0))
-      (ub-qwen-capture-bps  . ,(vector-ref st 1))
-      (ub-gemma-capture-bps . ,(vector-ref st 2))
-      (ub-ood-offset-bps    . ,(vector-ref st 3))
-      (ub-disk-reads        . ,(vector-ref st 4))
-      (ub-nan-inf           . ,(vector-ref st 5))
-      (ub-ortho-ppm         . ,(vector-ref st 6)))))
+    `((ub-transfers         . ,(atomic-fx-vector-ref st 0))
+      (ub-qwen-capture-bps  . ,(atomic-fx-vector-ref st 1))
+      (ub-gemma-capture-bps . ,(atomic-fx-vector-ref st 2))
+      (ub-ood-offset-bps    . ,(atomic-fx-vector-ref st 3))
+      (ub-disk-reads        . ,(atomic-fx-vector-ref st 4))
+      (ub-nan-inf           . ,(atomic-fx-vector-ref st 5))
+      (ub-ortho-ppm         . ,(atomic-fx-vector-ref st 6)))))
 
 (def (universal-basis-try-http-route! gw rl body sid dom)
   (if (http-rl-match? rl "POST" "/v1/8d/emmu/universal-transfer")

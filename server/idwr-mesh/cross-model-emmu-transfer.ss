@@ -54,6 +54,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/feedback
+        (only-in :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+                 mesh-gateway-record-probe-stats!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def CM-UNIVERSAL-DIM 1024)
@@ -252,7 +254,7 @@
     (when commit-verified?
       (atomic-box-set! (.@ ent verified-hsp-box) hsp)
       (atomic-box-set! (.@ ent verified-hds-box) (%copy-f32 merged)))
-    (vector-set! (.@ ec stats) 2 (+ (vector-ref (.@ ec stats) 2) 1))
+    (atomic-fx-vector-add! (.@ ec stats) 2 1)
     (values new-sb (%u8->hex hsp 8) gen)))
 
 (.def (CrossModelEmmuTransfer. self)
@@ -262,7 +264,7 @@
 (def (open-cross-model-emmu-transfer!)
   (.o (:: @ CrossModelEmmuTransfer.)
       u24-box: (make-atomic-box #f)
-      stats:   (vector
+      stats:   (make-atomic-fx-vector
                 0 ;; 0: transfer-runs
                 0 ;; 1: last-gemma-ood-before
                 0 ;; 2: last-gemma-ood-after
@@ -387,24 +389,18 @@
                                   (mtl    (%alist-ref ma 'mtl-alloc-mb))
                                   (hr     (%alist-ref ma 'darwin-headroom-mb))
                                   (resm   (%alist-ref ma 'resident-mb))
-                                  (cst    (.@ cm stats))
-                                  (gw-st  (.@ gw stats)))
-                             (vector-set! gw-st 6 (+ (vector-ref gw-st 6) 1))
-                             (vector-set! gw-st 7 (+ (vector-ref gw-st 7) 1))
-                             (when (> phys (vector-ref gw-st 8)) (vector-set! gw-st 8 phys))
-                             (when (> mtl  (vector-ref gw-st 9)) (vector-set! gw-st 9 mtl))
-                             (when (< hr   (vector-ref gw-st 10)) (vector-set! gw-st 10 hr))
-                             (vector-set! gw-st 11 resm)
-                             (vector-set! cst 0 (+ (vector-ref cst 0) 1))
-                             (vector-set! cst 1 b-ood0)
-                             (vector-set! cst 2 b-ood1)
-                             (vector-set! cst 3 a-ood1)
-                             (vector-set! cst 4 ee-unl)
-                             (vector-set! cst 5 (%alist-ref rb-res 'rollback-ok))
-                             (vector-set! cst 6 (%alist-ref rb-res 'rollback-syscalls))
-                             (vector-set! cst 7 (%alist-ref rb-res 'rollback-reverts-ood))
-                             (vector-set! cst 8 0)
-                             (vector-set! cst 9 (+ (vector-ref cst 9) nan-tot))
+                                  (cst    (.@ cm stats)))
+                             (mesh-gateway-record-probe-stats! (.@ gw ctrl) 1 1 phys mtl hr resm 0)
+                             (atomic-fx-vector-add! cst 0 1)
+                             (atomic-fx-vector-set! cst 1 b-ood0)
+                             (atomic-fx-vector-set! cst 2 b-ood1)
+                             (atomic-fx-vector-set! cst 3 a-ood1)
+                             (atomic-fx-vector-set! cst 4 ee-unl)
+                             (atomic-fx-vector-set! cst 5 (%alist-ref rb-res 'rollback-ok))
+                             (atomic-fx-vector-set! cst 6 (%alist-ref rb-res 'rollback-syscalls))
+                             (atomic-fx-vector-set! cst 7 (%alist-ref rb-res 'rollback-reverts-ood))
+                             (atomic-fx-vector-set! cst 8 0)
+                             (atomic-fx-vector-add! cst 9 nan-tot)
                              `((ok . #t) (status . 200)
                                (source-model . ,(.@ qslot id))
                                (target-model . ,(.@ gslot id))
@@ -439,16 +435,16 @@
 
 (def (cross-model-transfer-telemetry-alist cm)
   (let ((st (.@ cm stats)))
-    `((cm-transfer-runs          . ,(vector-ref st 0))
-      (cm-gemma-ood-before       . ,(vector-ref st 1))
-      (cm-gemma-ood-after        . ,(vector-ref st 2))
-      (cm-domain-a-retain-ood    . ,(vector-ref st 3))
-      (cm-early-exit-unlocked    . ,(vector-ref st 4))
-      (cm-rollback-ok            . ,(vector-ref st 5))
-      (cm-rollback-syscalls      . ,(vector-ref st 6))
-      (cm-rollback-reverts-ood   . ,(vector-ref st 7))
-      (cm-disk-gguf-reads        . ,(vector-ref st 8))
-      (cm-nan-inf                . ,(vector-ref st 9)))))
+    `((cm-transfer-runs          . ,(atomic-fx-vector-ref st 0))
+      (cm-gemma-ood-before       . ,(atomic-fx-vector-ref st 1))
+      (cm-gemma-ood-after        . ,(atomic-fx-vector-ref st 2))
+      (cm-domain-a-retain-ood    . ,(atomic-fx-vector-ref st 3))
+      (cm-early-exit-unlocked    . ,(atomic-fx-vector-ref st 4))
+      (cm-rollback-ok            . ,(atomic-fx-vector-ref st 5))
+      (cm-rollback-syscalls      . ,(atomic-fx-vector-ref st 6))
+      (cm-rollback-reverts-ood   . ,(atomic-fx-vector-ref st 7))
+      (cm-disk-gguf-reads        . ,(atomic-fx-vector-ref st 8))
+      (cm-nan-inf                . ,(atomic-fx-vector-ref st 9)))))
 
 (def (cross-model-transfer-try-http-route! gw rl body sid dom)
   (if (http-rl-match? rl "POST" "/v1/mesh/emmu/cross-model-transfer")

@@ -80,6 +80,7 @@
         mesh-gateway-record-sse-offlock-chunks!
         mesh-gateway-stats-snapshot
         mesh-gateway-record-inference-stats!
+        mesh-gateway-record-probe-stats!
         mesh-gateway-sync-telemetry-alist
         mesh-gateway-unwind-resources!
         UnifiedMeshServingGateway.
@@ -487,7 +488,7 @@
 ;; ============================================================================
 
 (def (mesh-gateway-stats-snapshot ctrl)
-  (atomic-box-ref (mesh-gateway-ctrl-stats-snap-ab ctrl)))
+  (atomic-box-ref (mesh-gateway-ctrl-stats-snap-ab ctrl) (memory-order acquire)))
 
 (def (%alist-inc-model alist model-id)
   (let lp ((xs alist) (acc '()) (found? #f))
@@ -537,7 +538,34 @@
                      tot toks einv eext eesc reld sqw sgm by-mdl
                      pph pmt mhr resm anon ninf neon endo-us)))
       ;; Atomically publish the consistent immutable snapshot as sole authority.
-      (atomic-box-set! (mesh-gateway-ctrl-stats-snap-ab ctrl) nxt)
+      (atomic-box-set! (mesh-gateway-ctrl-stats-snap-ab ctrl) nxt (memory-order release))
+      nxt)))
+
+(def (mesh-gateway-record-probe-stats! ctrl qwen-delta gemma-delta phys mtl hr resm nan-delta)
+  (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
+    (let* ((old  (atomic-box-ref (mesh-gateway-ctrl-stats-snap-ab ctrl) (memory-order acquire)))
+           (sqw  (+ (mesh-gateway-stats-snap-served-qwen old) qwen-delta))
+           (sgm  (+ (mesh-gateway-stats-snap-served-gemma old) gemma-delta))
+           (pph  (max (mesh-gateway-stats-snap-peak-phys-mb old) phys))
+           (pmt  (max (mesh-gateway-stats-snap-peak-mtl-mb old) mtl))
+           (mhr  (let ((prev (mesh-gateway-stats-snap-min-headroom-mb old)))
+                   (if (or (<= prev 0) (< hr prev)) hr prev)))
+           (ninf (+ (mesh-gateway-stats-snap-total-nan-inf old) nan-delta))
+           (nxt  (make-mesh-gateway-stats-snap
+                   (mesh-gateway-stats-snap-total-requests old)
+                   (mesh-gateway-stats-snap-total-tokens old)
+                   (mesh-gateway-stats-snap-endo-invocations old)
+                   (mesh-gateway-stats-snap-endo-early-exits old)
+                   (mesh-gateway-stats-snap-endo-escalations old)
+                   (mesh-gateway-stats-snap-model-reloads old)
+                   sqw sgm
+                   (mesh-gateway-stats-snap-served-by-model old)
+                   pph pmt mhr resm
+                   (mesh-gateway-stats-snap-anon-slab-bytes old)
+                   ninf
+                   (mesh-gateway-stats-snap-neon-lm-head-used old)
+                   (mesh-gateway-stats-snap-last-endo-us old))))
+      (atomic-box-set! (mesh-gateway-ctrl-stats-snap-ab ctrl) nxt (memory-order release))
       nxt)))
 
 (def (mesh-gateway-sync-telemetry-alist ctrl)

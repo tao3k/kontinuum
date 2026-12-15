@@ -15,6 +15,8 @@
 ;;;     receiving node's 16 KiB-aligned Tier-1 `oc_amx_pretrans` hot-expert pool!
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host)
 
@@ -91,7 +93,8 @@
         (values total fnv64 n-chunks)))))
 
 (defstruct expert-raw-slab-reassembler
-  ((inflight       : :t) ;; hash: tag -> #(buf seen-vec received-chunks received-bytes)
+  ((gate           : :t)
+   (inflight       : :t) ;; hash: tag -> #(buf seen-vec received-chunks received-bytes)
    (chunks-rx      : :t)
    (slabs-complete : :t)
    (chunks-rejected : :t))
@@ -99,6 +102,7 @@
 
 (def (new-expert-raw-slab-reassembler) => expert-raw-slab-reassembler
   (make-expert-raw-slab-reassembler
+    (make-completion-fifo-gate 'expert-raw-slab-reassembler)
     (make-hash-table)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -132,24 +136,25 @@
             (begin
               (atomic-fxbox-fetch-add! r.chunks-rejected 1 (memory-order relaxed))
               #f)
-            (let ((st (or (hash-get r.inflight tag)
-                          (let ((v (vector (make-u8vector total 0) (make-vector nch #f) 0 0)))
-                            (hash-put! r.inflight tag v)
-                            v))))
-              (atomic-fxbox-fetch-add! r.chunks-rx 1 (memory-order relaxed))
-              (let ((seen (:- (vector-ref st 1) :vector)))
-                (unless (vector-ref seen ci)
-                  (subu8vector-move! bytes 0 clen (:- (vector-ref st 0) :u8vector) off)
-                  (vector-set! seen ci #t)
-                  (vector-set! st 2 (fx+ (:- (vector-ref st 2) :fixnum) 1))
-                  (vector-set! st 3 (+ (vector-ref st 3) clen))))
-              (if (and (fx= (:- (vector-ref st 2) :fixnum) nch)
-                       (= (vector-ref st 3) total))
-                (let ((full-u8 (vector-ref st 0)))
-                  (hash-remove! r.inflight tag)
-                  (atomic-fxbox-fetch-add! r.slabs-complete 1 (memory-order relaxed))
-                  (vector mid layer expert total fnv64 full-u8))
-                #f))))))))
+            (with-completion-fifo-gate r.gate
+              (let ((st (or (hash-get r.inflight tag)
+                            (let ((v (vector (make-u8vector total 0) (make-vector nch #f) 0 0)))
+                              (hash-put! r.inflight tag v)
+                              v))))
+                (atomic-fxbox-fetch-add! r.chunks-rx 1 (memory-order relaxed))
+                (let ((seen (:- (vector-ref st 1) :vector)))
+                  (unless (vector-ref seen ci)
+                    (subu8vector-move! bytes 0 clen (:- (vector-ref st 0) :u8vector) off)
+                    (vector-set! seen ci #t)
+                    (vector-set! st 2 (fx+ (:- (vector-ref st 2) :fixnum) 1))
+                    (vector-set! st 3 (+ (vector-ref st 3) clen))))
+                (if (and (fx= (:- (vector-ref st 2) :fixnum) nch)
+                         (= (vector-ref st 3) total))
+                  (let ((full-u8 (vector-ref st 0)))
+                    (hash-remove! r.inflight tag)
+                    (atomic-fxbox-fetch-add! r.slabs-complete 1 (memory-order relaxed))
+                    (vector mid layer expert total fnv64 full-u8))
+                  #f)))))))))
 
 ;; Fail-closed 0-ULP import of a completed cross-host raw slab directly into Tier-1 AMX hot pool!
 ;; Returns `2` (Tier-1 hot pool), `1` (HOT_RESIDENT), or `0` (rejected on digest/size/memcmp mismatch).

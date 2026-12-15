@@ -2875,6 +2875,52 @@ def main() -> int:
                         and re.search(r"^\s*\((?:s2|v2)\s+\(atomic-fxbox-ref", ln_txt)):
                     global_prod_seqlock_missing_memory_fence_violations.append((fp, f"reader-parallel-let-L{idx_l + 1}"))
 
+    # Zero-allowlist global AST hard gate: unlocked top-level mutated hash/Gambit tables,
+    # unlocked shared Gambit `table-set!` on object slots, stale `(.@ gw stats)` writes,
+    # and unlocked shared telemetry/stats vector RMWs across all production planes.
+    global_prod_unlocked_shared_table_or_stats_rmw_violations = []
+    _shared_tbl_gate_toks = (
+        "with-completion-fifo-gate",
+        "call-with-completion-fifo-gate",
+        "with-fifo-gate",
+        "with-io-lock",
+        "%with-",
+        "-locked!",
+        "-locked ",
+    )
+    _tl_mut_re = re.compile(
+        r"\((table-set!|hash-put!|hash-remove!|hash-clear!|hash-update!)\s+(\*[a-zA-Z0-9_%!?.:<>=+/-]+\*|%[a-zA-Z0-9_%!?.:<>=+/-]+)\b"
+    )
+    _obj_table_set_re = re.compile(r"\(table-set!\s+\(\.@\s+")
+    _stats_vec_rmw_re = re.compile(
+        r"\(vector-set!\s+(\(\.@\s+\S+\s+stats(?:-vec)?\)|[a-zA-Z0-9_%*!?.:<>=+/-]+)\s+\S+\s+\((?:##)?(?:fx)?\+\s+\(vector-ref\s+\1\b"
+    )
+    _stats_bind_re = re.compile(r"\(\s*([a-zA-Z0-9_%*!?.:<>=+/-]+)\s+\(\.@\s+[^\)]*\bstats(?:-vec)?\)\s*\)")
+    for fp, raw_txt in _c10_code_cache:
+        clines = raw_txt.splitlines()
+        stats_vars = set(_stats_bind_re.findall("\n".join(clines)))
+        for idx_l, ln_txt in enumerate(clines):
+            if "(.@ gw stats)" in ln_txt:
+                global_prod_unlocked_shared_table_or_stats_rmw_violations.append((fp, f"stale-gw-stats-L{idx_l + 1}"))
+            ctx_window = "\n".join(clines[max(0, idx_l - 38):idx_l + 1])
+            has_enclosing_gate = any(tok in ctx_window for tok in _shared_tbl_gate_toks)
+            m_tl = _tl_mut_re.search(ln_txt)
+            if m_tl and not has_enclosing_gate:
+                global_prod_unlocked_shared_table_or_stats_rmw_violations.append(
+                    (fp, f"unlocked-global-table-{m_tl.group(2)}-L{idx_l + 1}")
+                )
+            if _obj_table_set_re.search(ln_txt) and not has_enclosing_gate:
+                global_prod_unlocked_shared_table_or_stats_rmw_violations.append(
+                    (fp, f"unlocked-slot-table-set-L{idx_l + 1}")
+                )
+            m_rmw = _stats_vec_rmw_re.search(ln_txt)
+            if m_rmw:
+                tgt_v = m_rmw.group(1)
+                if tgt_v.startswith("(.@") or tgt_v in stats_vars:
+                    global_prod_unlocked_shared_table_or_stats_rmw_violations.append(
+                        (fp, f"unlocked-stats-vec-rmw-{tgt_v}-L{idx_l + 1}")
+                    )
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2977,6 +3023,7 @@ def main() -> int:
         f"GLOBAL_PROD_UNLOCKED_SAME_FN_ATOMIC_REF_SET_VIOLATIONS={len(global_prod_unlocked_same_fn_atomic_ref_set_violations)} "
         f"GLOBAL_PROD_RELAXED_ATOMIC_BOX_OR_FXBOX_WRITE_VIOLATIONS={len(global_prod_relaxed_atomic_box_or_fxbox_write_violations)} "
         f"GLOBAL_PROD_SEQLOCK_MISSING_MEMORY_FENCE_VIOLATIONS={len(global_prod_seqlock_missing_memory_fence_violations)} "
+        f"GLOBAL_PROD_UNLOCKED_SHARED_TABLE_OR_STATS_RMW_VIOLATIONS={len(global_prod_unlocked_shared_table_or_stats_rmw_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -3414,6 +3461,10 @@ def main() -> int:
     if global_prod_seqlock_missing_memory_fence_violations:
         hard_failures.append(
             f"GLOBAL_PROD_SEQLOCK_MISSING_MEMORY_FENCE_VIOLATIONS={global_prod_seqlock_missing_memory_fence_violations[:10]}"
+        )
+    if global_prod_unlocked_shared_table_or_stats_rmw_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_UNLOCKED_SHARED_TABLE_OR_STATS_RMW_VIOLATIONS={global_prod_unlocked_shared_table_or_stats_rmw_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(
