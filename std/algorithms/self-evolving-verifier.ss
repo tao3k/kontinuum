@@ -52,6 +52,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/byte-codec-ops
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "counterfactual-causal-refutation.ss"
         "byzantine-epistemic-mesh.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
@@ -312,9 +313,8 @@
                   (##u32vector-set! (sev-store-root-epoch-slab st) state-id ep)
                   (sev-audit-cell-fast-covered-count-set!
                     av ab (fx+ (sev-audit-cell-fast-covered-count-ref av ab) 1))
-                  (atomic-fxbox-set!
-                    box (fxxor (atomic-fxbox-ref box)
-                               (%sev-hash-state-epoch (sev-store-hash-scratch st) ep state-id)))
+                  (atomic-fxbox-xor!
+                    box (%sev-hash-state-epoch (sev-store-hash-scratch st) ep state-id))
                   (%sev-seq-end! st v) #t)))))))))
 
 (def (sev-compose-tactic-word! (st : sev-store) (widx : :fixnum) (tmask : :fixnum)
@@ -373,16 +373,17 @@
                                  (box  (sev-store-xor-digest-box st))
                                  (base (fxarithmetic-shift-left widx 5)))
                             (##u32vector-set! fb widx (fxior old-f added))
-                            (atomic-fxbox-set!
-                              box (let lp ((b 0) (m added) (dg (atomic-fxbox-ref box)))
-                                    (if (fx= m 0) dg
-                                      (lp (fx+ b 1) (fxarithmetic-shift-right m 1)
-                                          (if (not (fx= (fxand m 1) 0))
-                                            (let ((sid (fx+ base b)))
-                                              (##u32vector-set! gs sid ng)
-                                              (##u32vector-set! es sid ep)
-                                              (fxxor dg (%sev-hash-state-epoch hb ep sid)))
-                                            dg)))))
+                            (let ((delta-dg
+                                   (let lp ((b 0) (m added) (dg 0))
+                                     (if (fx= m 0) dg
+                                       (lp (fx+ b 1) (fxarithmetic-shift-right m 1)
+                                           (if (not (fx= (fxand m 1) 0))
+                                             (let ((sid (fx+ base b)))
+                                               (##u32vector-set! gs sid ng)
+                                               (##u32vector-set! es sid ep)
+                                               (fxxor dg (%sev-hash-state-epoch hb ep sid)))
+                                             dg))))))
+                              (atomic-fxbox-xor! box delta-dg))
                             (sev-audit-cell-autonomous-gen-set! av ab ng)
                             (sev-audit-cell-fast-covered-count-set!
                               av ab (fx+ (sev-audit-cell-fast-covered-count-ref av ab) (%u32-popcount added)))

@@ -174,8 +174,7 @@
          (V       (max 1 (cdr (assq 'vocab-size st))))
          (max-pct (if (eq? (exact-lmhead-pruner-w-dtype prn) 'q4_0) 20 24)))
     (if (or ovf (> (* surv 100) (* V max-pct)))
-      (let ((ns (+ (atomic-box-ref streak-box) 1)))
-        (atomic-box-set! streak-box ns)
+      (let ((ns (atomic-box-update! streak-box (lambda (cur) (+ cur 1)))))
         (when (>= ns 3)
           (atomic-box-set! cooldown-box 16)
           (atomic-box-set! streak-box 0)))
@@ -231,10 +230,11 @@
         inline-recur-snap?: #t
         .enable-exact-lmhead-pruner!:
           (lambda ()
-            (let ((p (or (atomic-box-ref prn-box) (exact-lmhead-pruner-create prog))))
+            (let ((p (or (atomic-box-ref prn-box)
+                         (let ((np (exact-lmhead-pruner-create prog)))
+                           (and np (atomic-box-update! prn-box (lambda (cur) (or cur np))))))))
               (if p
                 (begin
-                  (atomic-box-set! prn-box p)
                   (atomic-box-set! prn-on? #t)
                   (atomic-box-set! prn-seeded? #t)
                   (atomic-box-set! prn-streak 0)
@@ -259,22 +259,23 @@
                            (exact-lmhead-pruner-last-stats p)))))
         .enable-certified-moe-sparse!:
           (lambda ((active-k 4) (strict-0ulp? #t))
-            (let ((p (or (atomic-box-ref prn-box) (exact-lmhead-pruner-create prog))))
+            (let ((p (or (atomic-box-ref prn-box)
+                         (let ((np (exact-lmhead-pruner-create prog)))
+                           (and np (atomic-box-update! prn-box (lambda (cur) (or cur np))))))))
               (if (not p)
                 #f
                 (begin
-                  (atomic-box-set! prn-box p)
                   (atomic-box-set! prn-on? #t)
                   (atomic-box-set! prn-seeded? #t)
                   (let ((d (or (atomic-box-ref moe-drv)
-                               (moe-sparse-driver-create prog tenc p active-k))))
+                               (let ((nd (moe-sparse-driver-create prog tenc p active-k)))
+                                 (and nd (atomic-box-update! moe-drv (lambda (cur) (or cur nd))))))))
                     (if (not d)
                       #f
                       (begin
                         (moe-sparse-driver-set-active-k! d active-k)
                         (moe-sparse-driver-set-strict-0ulp! d strict-0ulp?)
                         (moe-sparse-driver-reset-stats! d)
-                        (atomic-box-set! moe-drv d)
                         (atomic-box-set! moe-on? #t)
                         #t)))))))
         .disable-certified-moe-sparse!:
@@ -342,9 +343,8 @@
               (if (or (not (super32-layer-bank? b))
                       (fx<= (vector-length (super32-layer-bank-layers (:- b super32-layer-bank))) 0))
                 #f
-                (begin
-                  (atomic-box-set! s32-bank b)
-                  (c4-rewriter-stack-set-super32! rw-stack tenc b)
+                (let ((live-b (atomic-box-update! s32-bank (lambda (cur) (or cur b)))))
+                  (c4-rewriter-stack-set-super32! rw-stack tenc live-b)
                   (atomic-box-set! s32-on? #t)
                   #t))))
         .disable-super32-annihilation!:
@@ -386,11 +386,10 @@
               (if (or (not (super-topm-bank? b))
                       (fx<= (vector-length (super-topm-bank-layers (:- b super-topm-bank))) 0))
                 #f
-                (begin
-                  (atomic-box-set! stopm-bank b)
-                  (super-topm-bank-set-track! (:- b super-topm-bank) track)
-                  (super-topm-bank-set-tau! (:- b super-topm-bank) (exact->inexact tau))
-                  (super-topm-bank-set-ucb-beta! (:- b super-topm-bank) (exact->inexact beta))
+                (let ((live-b (atomic-box-update! stopm-bank (lambda (cur) (or cur b)))))
+                  (super-topm-bank-set-track! (:- live-b super-topm-bank) track)
+                  (super-topm-bank-set-tau! (:- live-b super-topm-bank) (exact->inexact tau))
+                  (super-topm-bank-set-ucb-beta! (:- live-b super-topm-bank) (exact->inexact beta))
                   (super-topm-bank-set-cutoff! (:- b super-topm-bank) (exact->inexact cut))
                   (super-topm-bank-configure-auto!
                     (:- b super-topm-bank) auto-sublinear?: auto-sub?

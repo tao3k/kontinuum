@@ -190,8 +190,8 @@
                           (newline p)
                           (force-output p))
                         (host-port-close! p)))
-                    (atomic-box-set! (.@ lc audit-seq-box) seq)
-                    (atomic-box-set! (.@ lc audit-last-hash-box) ehash)
+                    (atomic-box-update! (.@ lc audit-seq-box) (lambda (c) (max (+ c 1) seq)))
+                    (atomic-box-update! (.@ lc audit-last-hash-box) (lambda (_cur) ehash))
                     (atomic-box-update! (.@ lc audit-events-box) (lambda (cur) (+ cur 1)))
                     #t))))))))))
 

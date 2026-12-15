@@ -208,7 +208,7 @@
                   (drain-orphans!))))
             '() (list 'kont-idwr-mesh-actor aname) tg)))
     (let ((hdl (make-idwr-mesh-actor-handle (LocalActor th) th 0)))
-      (atomic-box-set! hdl-b hdl (memory-order release))
+      (atomic-box-compare-and-swap! hdl-b #f hdl (memory-order release))
       (completion-wait! ready)
       hdl)))
 

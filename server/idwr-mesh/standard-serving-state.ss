@@ -84,18 +84,20 @@
                                             (cons item (lc-fifo-queue-back q))))))
 
 (def (%lc-fifo-pop! fifo-ab)
-  (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))
-         (f (lc-fifo-queue-front q))
-         (b (lc-fifo-queue-back q)))
-    (if (pair? f)
-      (begin
-        (atomic-box-set! fifo-ab (make-lc-fifo-queue (cdr f) b) (memory-order release))
-        (car f))
-      (if (null? b)
-        #f
-        (let ((rev (reverse b)))
-          (atomic-box-set! fifo-ab (make-lc-fifo-queue (cdr rev) '()) (memory-order release))
-          (car rev))))))
+  (let lp ()
+    (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))
+           (f (lc-fifo-queue-front q))
+           (b (lc-fifo-queue-back q)))
+      (if (pair? f)
+        (if (eq? (atomic-box-compare-and-swap! fifo-ab q (make-lc-fifo-queue (cdr f) b) (memory-order acquire-release)) q)
+          (car f)
+          (lp))
+        (if (null? b)
+          #f
+          (let ((rev (reverse b)))
+            (if (eq? (atomic-box-compare-and-swap! fifo-ab q (make-lc-fifo-queue (cdr rev) '()) (memory-order acquire-release)) q)
+              (car rev)
+              (lp))))))))
 
 (def (%state-for-lc lc)
   (with-completion-fifo-gate %lc-state-mu

@@ -207,7 +207,7 @@
            (sup  (make-bitplane-fw-kernel-supervisor
                    peer th fw-iface fw-raw pruner lg-if ledger bb creg ms owns-m?
                    1 0 '() '() 0 0 dpool)))
-      (atomic-box-set! sup-box sup (memory-order release))
+      (atomic-box-compare-and-swap! sup-box #f sup (memory-order release))
       (completion-try-post! sup-ready #t)
       (completion-wait! ready-c)
       sup)))

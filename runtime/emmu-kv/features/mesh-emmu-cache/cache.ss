@@ -40,6 +40,7 @@
         mesh-emmu-cache-fault-count reset-mesh-emmu-cache-fault-count!)
 
 (import :std/interface
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "types.ss"
         :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
@@ -214,9 +215,7 @@
   (table-ref (.@ ec sessions) session-id #f))
 
 (def (emmu-cache-next-dred-epoch! ec)
-  (let ((ep (+ (atomic-box-ref (.@ ec dred-epoch-box)) 1)))
-    (atomic-box-set! (.@ ec dred-epoch-box) ep)
-    ep))
+  (atomic-box-update! (.@ ec dred-epoch-box) (lambda (cur) (+ cur 1))))
 
 (def (emmu-cache-record-tenant-reject! ec)
   (let ((st (.@ ec stats)))
@@ -287,7 +286,7 @@
         (if ent0
           ;; Existing live session: reuse stable V_24 spectral basis for OOD detection,
           ;; bump Split-Merkle publish + Plane-B shadow pricing sweep + P-core read check.
-          (let* ((turn (+ (atomic-box-ref (.@ ent0 turn-box)) 1))
+          (let* ((turn (atomic-box-update! (.@ ent0 turn-box) (lambda (cur) (+ cur 1))))
                  (slot (.@ ent0 slot-idx))
                  (sig  (%str->u8 (string-append session-id ":" model-id ":t" (number->string turn))))
                  (bdy  (%str->u8 prompt-text))
@@ -302,17 +301,15 @@
                  (rok  (emmu-pcore-read-direct arena slot dom 8 rsp rm4)))
             (unless (and (> gen 0) (= rok 1))
               (error "EMMU Cache: turn publish/pcore-read failed" session-id))
-            (atomic-box-set! (.@ ent0 turn-box) turn)
             (atomic-box-set! (.@ ent0 epoch-box) gen)
             (atomic-box-set! (.@ ent0 h-spine-box) hsp)
             (atomic-box-set! (.@ ent0 ghost-box) gh)
             (atomic-box-set! (.@ ent0 heads-box) heads)
             (atomic-box-set! (.@ ent0 seam-box) seam)
             (vector-set! st 2 (+ (vector-ref st 2) 1))
-            (let ((sb (atomic-box-ref (.@ ent0 sb-box))))
-              (unless sb
-                (set! sb (build-spectral-basis-only! wemb wave hdim EMMU-CACHE-SPEC-RANK))
-                (atomic-box-set! (.@ ent0 sb-box) sb))
+            (let ((sb (or (atomic-box-ref (.@ ent0 sb-box))
+                          (let ((nsb (build-spectral-basis-only! wemb wave hdim EMMU-CACHE-SPEC-RANK)))
+                            (atomic-box-update! (.@ ent0 sb-box) (lambda (cur) (or cur nsb)))))))
               `((spectral-bank . ,sb)
                 (slot-idx      . ,slot)
                 (epoch-gen     . ,gen)
@@ -519,8 +516,7 @@
       (vector-set! st 14 (+ (vector-ref st 14) 1))
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
      (else
-      (let* ((ep    (+ (atomic-box-ref (.@ ec dred-epoch-box)) 1))
-             (_     (atomic-box-set! (.@ ec dred-epoch-box) ep))
+      (let* ((ep    (atomic-box-update! (.@ ec dred-epoch-box) (lambda (cur) (+ cur 1))))
              (_     (emmu-dred-invalidate-direct! arena (.@ ent slot-idx) ep))
              (_     (atomic-box-set! (.@ ent packed-hsp-box) #f))
              (rok   (packstore-dred-retract! pack dom (atomic-box-ref (.@ ent h-spine-box))))
@@ -557,8 +553,7 @@
       (vector-set! st 14 (+ (vector-ref st 14) 1))
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
      (else
-      (let* ((ep  (+ (atomic-box-ref (.@ ec dred-epoch-box)) 1))
-             (_   (atomic-box-set! (.@ ec dred-epoch-box) ep))
+      (let* ((ep  (atomic-box-update! (.@ ec dred-epoch-box) (lambda (cur) (+ cur 1))))
              (_   (emmu-dred-invalidate-direct! arena (.@ ent slot-idx) ep))
              (_   (atomic-box-set! (.@ ent packed-hsp-box) #f))
              (rok (packstore-dred-retract! pack dom (atomic-box-ref (.@ ent h-spine-box)))))

@@ -19,6 +19,7 @@
 
 (import (only-in :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
                  sampler-uniform)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
                  vocab-bitset?
                  vocab-bitset-words
@@ -124,10 +125,12 @@
 
 (def (%topk-insert! top-vals top-ids cnt-box (cap : :fixnum) (val : :flonum) (id : :fixnum))
   (when (fx> cap 0)
-    (let ((n (atomic-box-ref cnt-box)))
+    (let-values (((n n1)
+                  (atomic-box-update/values! cnt-box
+                    (lambda (cur) (if (fx< cur cap) (fx+ cur 1) cur)))))
       (let ((admit?
              (if (fx< n cap)
-               (begin (atomic-box-set! cnt-box (fx+ n 1)) #t)
+               #t
                (let* ((last-i (fx- n 1))
                       (lv     (f64vector-ref top-vals last-i))
                       (lid    (s32vector-ref top-ids last-i)))

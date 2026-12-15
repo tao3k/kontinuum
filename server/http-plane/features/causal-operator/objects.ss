@@ -19,6 +19,7 @@
 
 (import :std/format
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .mix .o force-object)
@@ -119,7 +120,7 @@
          (next  (cons entry (%drop-digest cur schema-digest)))
          (kept  (%take-first-n next cap))
          (evict (%drop-first-n next cap)))
-    (atomic-box-set! (star-root-prefix-pool-entries-box pool) kept 'release)
+    (atomic-box-update! (star-root-prefix-pool-entries-box pool) (lambda (_cur) kept))
     (when (pair? evict)
       (atomic-fxbox-fetch-add! (star-root-prefix-pool-evicts-box pool) (length evict) 'relaxed))
     (if old (cons old evict) evict)))

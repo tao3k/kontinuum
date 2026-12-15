@@ -28,6 +28,7 @@
 (declare (not safe) (block))
 
 (import :std/interface
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
@@ -301,7 +302,7 @@
     (%cccr-bit-set! fvec motif-id)
     (##s64vector-set! wslab motif-id wmask)
     (##u32vector-set! kslab motif-id cmask)
-    (atomic-fxbox-set! xblk (fxxor (atomic-fxbox-ref xblk) chash))
+    (atomic-fxbox-xor! xblk chash)
     (cccr-audit-cell-forbidden-count-set!
       avec ab (fx+ (cccr-audit-cell-forbidden-count-ref avec ab) 1))
     (when (%cccr-bit-get cvec motif-id)

@@ -10,6 +10,7 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/algorithm/graph
         :std/algorithm/witness
         (only-in :clan/poo/object .call)
@@ -100,7 +101,7 @@
                 (hash-remove! ht (car ord))
                 (atomic-fxbox-fetch-add! (snapshot-audit-cache-rec-evictions-b c) 1 (memory-order relaxed))
                 (ev-lp (cdr ord)))
-              (atomic-box-set! ob (append ord (list key)) (memory-order release)))))
+              (atomic-box-update! ob (lambda (_cur) (append ord (list key)))))))
         (hash-put! ht key val)))))
 
 (def (%sort-fixnums-asc (xs : :list))

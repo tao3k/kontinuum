@@ -636,7 +636,7 @@
             (lp-b (fx+ b 1))))
         (atomic-fxbox-set! (epistemic-decision-collapse-occupied-count-box dc) 0 (memory-order release))
         (atomic-fxbox-set! (epistemic-decision-collapse-dirty-mask-box dc) 0 (memory-order release))
-        (atomic-fxbox-set! wep-box (fx+ (atomic-fxbox-ref wep-box (memory-order acquire)) 1) (memory-order release))
+        (atomic-fxbox-fetch-add! wep-box 1 (memory-order acquire-release))
         #t))))
 
 (def (epistemic-decision-collapse-safe? (dc : epistemic-decision-collapse)) => :boolean

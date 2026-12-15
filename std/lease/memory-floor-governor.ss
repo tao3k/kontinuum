@@ -14,6 +14,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO unsafe `Any`.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :clan/poo/object
         (only-in :clan/poo/mop .defgeneric prototype)
@@ -499,7 +500,7 @@
                         (%credit-live-avail-locked! gov rel-mib)
                         (when was-active?
                           (let ((pb (memory-floor-gov-pinned-mib-box gov)))
-                            (atomic-fxbox-set! pb (fxmax 0 (fx- (atomic-fxbox-ref pb (memory-order acquire)) e.weight-spine-mib)) (memory-order release)))))
+                            (atomic-fxbox-update! pb (lambda (cur) (fxmax 0 (fx- cur e.weight-spine-mib)))))))
                       rel?)))))))
         :boolean)))
 

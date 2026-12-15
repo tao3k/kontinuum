@@ -370,9 +370,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "weight-wiring-and-attention-cert:attack:non-zero-ulp-or-active-turn-cert-upgrade",
                      backwardRefuteProbe "weight-wiring-and-attention-cert:attack:oversized-entropy-sensor-or-invalid-map",
                      backwardReachProbe "weight-wiring-and-attention-cert:attack:safe-shared-wiring-and-cert-convergence"]
+  bind: globalAtomicFxboxAndLexicalCasRmwProtocol entry: globalAtomicFxboxAndLexicalCasRmwEntry
+    require_probes: [boundaryKillProbe "global-atomic-fxbox-and-lexical-cas-rmw:fxbox-cas-and-route-dispatch-bounds",
+                     concurrencyKillProbe "global-atomic-fxbox-and-lexical-cas-rmw:concurrent-8thread-fxbox-xor-and-route-storm",
+                     goalAttackProbe "global-atomic-fxbox-and-lexical-cas-rmw:goal:fxbox-xor-clamp-route-and-fifo-corner",
+                     goalAttackProbe "global-atomic-fxbox-and-lexical-cas-rmw:goal:zero-lost-xor-or-double-pop-regression",
+                     backwardRefuteProbe "global-atomic-fxbox-and-lexical-cas-rmw:attack:fxbox-xor-lost-digest-race"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Four Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Five Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

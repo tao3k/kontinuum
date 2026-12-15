@@ -8,6 +8,7 @@
 ;;;            Per-Turn Token Cache (`0` mutexes, `O(1)` amortized turn encode).
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
                  gemma4-template-opens-thinking? qwen4-template-opens-thinking?)
         :tao3k/kontinuum/models/mtl-graph/dsl)
@@ -48,14 +49,16 @@
       (let* ((cur (atomic-box-ref ht-ab (memory-order acquire)))
              (hit (hash-get cur key)))
         (or hit
-            (let* ((val (thunk))
-                   (nxt (if (fx>= (hash-length cur) cap)
-                          (make-hash-table)
-                          (let ((c (make-hash-table)))
-                            (hash-for-each (lambda (k v) (hash-put! c k v)) cur)
-                            c))))
-              (hash-put! nxt key val)
-              (atomic-box-set! ht-ab nxt (memory-order release))
+            (let ((val (thunk)))
+              (atomic-box-update! ht-ab
+                (lambda (snap)
+                  (let ((nxt (if (fx>= (hash-length snap) cap)
+                               (make-hash-table)
+                               (let ((c (make-hash-table)))
+                                 (hash-for-each (lambda (k v) (hash-put! c k v)) snap)
+                                 c))))
+                    (hash-put! nxt key val)
+                    nxt)))
               val))))))
 
 (def (mtl-graph-make-turn-encoder tmpl-kind t-toks bos-id)

@@ -24,6 +24,7 @@
 ;;;     `(llm-episode-fn episode-idx sealed-summary dirty-mask world-epoch)`.
 
 (import :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
@@ -222,14 +223,15 @@
                   (resume-ring-radix-fold! ring 4))
                 (s64vector-set! t 7 (fx+ (s64vector-ref t 7) 1))
                 (when (string? summary-text)
-                  (let* ((hb   (%lh-rt-hist-box rt))
-                         (cur  (cons summary-text (atomic-box-ref hb)))
-                         (keep (min 4 (length cur))))
-                    (atomic-box-set! hb
-                      (let take-k ((xs cur) (k keep) (acc '()))
-                        (if (or (fx<= k 0) (null? xs))
-                          (reverse acc)
-                          (take-k (cdr xs) (fx- k 1) (cons (car xs) acc)))))))
+                  (let ((hb (%lh-rt-hist-box rt)))
+                    (atomic-box-update! hb
+                      (lambda (prev)
+                        (let* ((cur  (cons summary-text prev))
+                               (keep (min 4 (length cur))))
+                          (let take-k ((xs cur) (k keep) (acc '()))
+                            (if (or (fx<= k 0) (null? xs))
+                              (reverse acc)
+                              (take-k (cdr xs) (fx- k 1) (cons (car xs) acc)))))))))
                 #t))))))))
 
 ;; M16 Closed-Think Milestone Seal Gate (`REQ-TCLR-4` / Lean Thm 9-10):

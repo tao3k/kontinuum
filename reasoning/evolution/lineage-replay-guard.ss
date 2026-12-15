@@ -698,10 +698,9 @@
                         (hash-put! (%lineage-replay-guard-tenant-last-ckpts g)
                                    tid (.@ snap chain_digest))
                         (atomic-box-set! (%lineage-replay-guard-chain-tip-box g) last-dig (memory-order release))
-                        (atomic-fxbox-set! (%lineage-replay-guard-total-entries-box g)
-                                           (+ (- (atomic-fxbox-ref (%lineage-replay-guard-total-entries-box g) (memory-order acquire)) old-cnt)
-                                              cnt)
-                                           (memory-order release)))))
+                        (atomic-fxbox-fetch-add! (%lineage-replay-guard-total-entries-box g)
+                                                 (fx- cnt old-cnt)
+                                                 (memory-order acquire-release)))))
                   (%inc-box! (%lineage-replay-guard-replays-verified-box g))
                   (%make-replay-report #t tid cnt #t #f revs max-ep
                                        (if hydrate?

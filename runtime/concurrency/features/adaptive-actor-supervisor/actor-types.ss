@@ -12,6 +12,7 @@
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO raw mutex ops.
 
 (import :std/actor
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/actor/state
         :std/control
         :std/error
@@ -263,17 +264,18 @@
           (lambda ()
             (with-handler
               ((tail: (fx-actor-reduce cost)
-                 (let* ((c (if (##fixnum? cost) (##fxmax 1 cost) 1))
-                        (r (##fx- (atomic-box-ref rem-box) c)))
-                   (if (##fx<= r 0)
-                     (begin
-                       (atomic-box-set! rem-box q)
-                       (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
-                       (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 8 1)
-                       (host-thread-yield!)
-                       'yielded)
-                     (begin
-                       (atomic-box-set! rem-box r)
+                 (let ((c (if (##fixnum? cost) (##fxmax 1 cost) 1)))
+                   (let-values (((old _r)
+                                 (atomic-box-update/values! rem-box
+                                   (lambda (cur)
+                                     (let ((nxt (##fx- cur c)))
+                                       (if (##fx<= nxt 0) q nxt))))))
+                     (if (##fx<= (##fx- old c) 0)
+                       (begin
+                         (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
+                         (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 8 1)
+                         (host-thread-yield!)
+                         'yielded)
                        'ok))))
                (tail: (fx-actor-telemetry slot delta)
                  (when (and (fixnum? slot) (fx>= slot 0) (fx< slot 12))
@@ -282,13 +284,14 @@
                      (if (fixnum? delta) delta 1)))
                  'recorded)
                (tail: (fx-actor-rpc peer msg proto timeo)
-                 (let ((r (##fx- (atomic-box-ref rem-box) 1)))
-                   (if (##fx<= r 0)
-                     (begin
-                       (atomic-box-set! rem-box q)
-                       (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
-                       (host-thread-yield!))
-                     (atomic-box-set! rem-box r)))
+                 (let-values (((old _r)
+                               (atomic-box-update/values! rem-box
+                                 (lambda (cur)
+                                   (let ((nxt (##fx- cur 1)))
+                                     (if (##fx<= nxt 0) q nxt))))))
+                   (when (##fx<= (##fx- old 1) 0)
+                     (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
+                     (host-thread-yield!)))
                  (actor-direct-call (:- peer Peer) msg (:- proto :string)
                                            timeout: (if (real? timeo) timeo 10.0))))
               (thunk)))))

@@ -9,6 +9,7 @@
 ;;; Pure runtime owner with zero `server/` imports and zero raw mutexes.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
@@ -284,7 +285,7 @@
             (hash-remove! cht (car ord))
             (atomic-fxbox-fetch-add! (gdn-cartridge-bank-rec-evictions-b bank) 1 (memory-order relaxed))
             (ev (cdr ord)))
-          (atomic-box-set! ob (append ord (list key)) (memory-order release)))))
+          (atomic-box-update! ob (lambda (_cur) (append ord (list key)))))))
     (hash-put! cht key entry)))
 
 ;; Compose ANY non-prefix ordered list of registered atomic module cartridges

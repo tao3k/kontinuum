@@ -1965,7 +1965,7 @@ def main() -> int:
             (
                 "(sup-box   (make-atomic-box #f))",
                 "(atomic-box-ref sup-box (memory-order acquire))",
-                "(atomic-box-set! sup-box sup (memory-order release))",
+                "(atomic-box-compare-and-swap! sup-box #f sup (memory-order release))",
             ),
         ),
         (
@@ -2385,6 +2385,140 @@ def main() -> int:
         if found_rmw:
             global_prod_atomic_box_nonatomic_rmw_violations.append((fp, "nonatomic-atomic-box-rmw"))
 
+    # Global zero direct non-atomic atomic-fxbox RMW + unlocked lexical-dataflow atomic-box RMW gate
+    global_prod_atomic_fxbox_direct_rmw_violations = []
+    global_prod_unlocked_lexical_atomic_box_rmw_violations = []
+    _lock_forms_rmw = {"with-completion-fifo-gate", "with-lock", "with-mutex", "with-clh-lock"}
+    for fp, full_code in _c10_code_cache:
+        has_fx = ("atomic-fxbox-set!" in full_code and "atomic-fxbox-ref" in full_code)
+        has_bx = ("atomic-box-set!" in full_code and "atomic-box-ref" in full_code)
+        if not has_fx and not has_bx:
+            continue
+        toks = _rx_raw_box_tok.findall(full_code)
+        ti, tn = 0, len(toks)
+        def _parse_c14():
+            nonlocal ti
+            t = toks[ti]
+            if t in ("(", "["):
+                cl = ")" if t == "(" else "]"
+                ti += 1
+                xs = []
+                while ti < tn and toks[ti] != cl:
+                    xs.append(_parse_c14())
+                if ti < tn:
+                    ti += 1
+                return xs
+            ti += 1
+            return t
+        def _c14_key(nd):
+            if isinstance(nd, str):
+                return nd
+            if isinstance(nd, list):
+                return "(" + " ".join(_c14_key(x) for x in nd) + ")"
+            return ""
+        def _c14_has_direct(nd, ref_op, tkey):
+            if not isinstance(nd, list) or not nd:
+                return False
+            if nd[0] == ref_op and len(nd) >= 2 and _c14_key(nd[1]) == tkey:
+                return True
+            return any(_c14_has_direct(sub, ref_op, tkey) for sub in nd)
+        def _c14_tainted(nd, ref_op, env):
+            cells = set()
+            if isinstance(nd, str):
+                if nd in env:
+                    cells.update(env[nd])
+                return cells
+            if isinstance(nd, list) and nd:
+                if nd[0] == ref_op and len(nd) >= 2:
+                    cells.add(_c14_key(nd[1]))
+                    return cells
+                for sub in nd:
+                    cells.update(_c14_tainted(sub, ref_op, env))
+            return cells
+        roots_c14 = []
+        while ti < tn:
+            if toks[ti] in (")", "]"):
+                ti += 1
+                continue
+            roots_c14.append(_parse_c14())
+        if has_fx:
+            def _walk_fx(nd):
+                if not isinstance(nd, list) or not nd:
+                    return False
+                if nd[0] == "atomic-fxbox-set!" and len(nd) >= 3:
+                    if _c14_has_direct(nd[2], "atomic-fxbox-ref", _c14_key(nd[1])):
+                        return True
+                return any(_walk_fx(sub) for sub in nd)
+            if any(_walk_fx(r) for r in roots_c14):
+                global_prod_atomic_fxbox_direct_rmw_violations.append((fp, "nonatomic-atomic-fxbox-rmw"))
+        if has_bx:
+            found_unl = False
+            def _walk_bx_seq(nodes, env, in_lock):
+                nonlocal found_unl
+                cur_env = dict(env)
+                for nd in nodes:
+                    if found_unl:
+                        return
+                    if isinstance(nd, list) and len(nd) >= 3 and nd[0] == "define" and isinstance(nd[1], str):
+                        _walk_bx(nd[2], cur_env, in_lock)
+                        tc = _c14_tainted(nd[2], "atomic-box-ref", cur_env)
+                        if tc:
+                            cur_env[nd[1]] = tc
+                        else:
+                            cur_env.pop(nd[1], None)
+                        continue
+                    _walk_bx(nd, cur_env, in_lock)
+            def _walk_bx(nd, env, in_lock):
+                nonlocal found_unl
+                if found_unl or not isinstance(nd, list) or not nd:
+                    return
+                hd = nd[0] if isinstance(nd[0], str) else None
+                if hd in _lock_forms_rmw:
+                    _walk_bx_seq(nd[1:], env, True)
+                    return
+                if hd == "atomic-box-set!" and len(nd) >= 3 and not in_lock:
+                    tkey = _c14_key(nd[1])
+                    if tkey in _c14_tainted(nd[2], "atomic-box-ref", env):
+                        found_unl = True
+                        return
+                if hd in ("let", "let*", "letrec", "letrec*") and len(nd) >= 3:
+                    idx = 2 if (isinstance(nd[1], str) and len(nd) >= 4) else 1
+                    bnds = nd[idx]
+                    nenv = dict(env)
+                    if isinstance(bnds, list):
+                        for b in bnds:
+                            if isinstance(b, list) and len(b) == 2 and isinstance(b[0], str):
+                                base = nenv if hd == "let*" else env
+                                _walk_bx(b[1], base, in_lock)
+                                tc = _c14_tainted(b[1], "atomic-box-ref", base)
+                                if tc:
+                                    nenv[b[0]] = tc
+                                else:
+                                    nenv.pop(b[0], None)
+                    _walk_bx_seq(nd[idx + 1:], nenv, in_lock)
+                    return
+                if hd in ("def", "define") and len(nd) >= 3 and isinstance(nd[1], list) and nd[1]:
+                    fname = nd[1][0] if isinstance(nd[1][0], str) else ""
+                    fn_lock = in_lock or ("locked" in fname)
+                    nenv = dict(env)
+                    for p in nd[1][1:]:
+                        if isinstance(p, str):
+                            nenv.pop(p, None)
+                    _walk_bx_seq(nd[2:], nenv, fn_lock)
+                    return
+                if hd == "lambda" and len(nd) >= 3 and isinstance(nd[1], list):
+                    nenv = dict(env)
+                    for p in nd[1]:
+                        if isinstance(p, str):
+                            nenv.pop(p, None)
+                    _walk_bx_seq(nd[2:], nenv, in_lock)
+                    return
+                for sub in nd:
+                    _walk_bx(sub, env, in_lock)
+            _walk_bx_seq(roots_c14, {}, False)
+            if found_unl:
+                global_prod_unlocked_lexical_atomic_box_rmw_violations.append((fp, "unlocked-lexical-atomic-box-rmw"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2480,6 +2614,8 @@ def main() -> int:
         f"GLOBAL_PROD_POO_SLOT_ATOMIC_CELL_VIOLATIONS={len(global_prod_poo_slot_atomic_cell_violations)} "
         f"GLOBAL_PROD_RAW_BOX_VIOLATIONS={len(global_prod_raw_box_violations)} "
         f"GLOBAL_PROD_ATOMIC_BOX_NONATOMIC_RMW_VIOLATIONS={len(global_prod_atomic_box_nonatomic_rmw_violations)} "
+        f"GLOBAL_PROD_ATOMIC_FXBOX_DIRECT_RMW_VIOLATIONS={len(global_prod_atomic_fxbox_direct_rmw_violations)} "
+        f"GLOBAL_PROD_UNLOCKED_LEXICAL_ATOMIC_BOX_RMW_VIOLATIONS={len(global_prod_unlocked_lexical_atomic_box_rmw_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2889,6 +3025,14 @@ def main() -> int:
     if global_prod_atomic_box_nonatomic_rmw_violations:
         hard_failures.append(
             f"GLOBAL_PROD_ATOMIC_BOX_NONATOMIC_RMW_VIOLATIONS={global_prod_atomic_box_nonatomic_rmw_violations[:10]}"
+        )
+    if global_prod_atomic_fxbox_direct_rmw_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_ATOMIC_FXBOX_DIRECT_RMW_VIOLATIONS={global_prod_atomic_fxbox_direct_rmw_violations[:10]}"
+        )
+    if global_prod_unlocked_lexical_atomic_box_rmw_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_UNLOCKED_LEXICAL_ATOMIC_BOX_RMW_VIOLATIONS={global_prod_unlocked_lexical_atomic_box_rmw_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

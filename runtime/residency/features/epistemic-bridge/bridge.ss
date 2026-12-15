@@ -14,6 +14,7 @@
 
 (import :std/interface
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defmethod .defmethod-bundle)
         :tao3k/kontinuum/std/types/objects
@@ -168,12 +169,14 @@
          (cbuf      (make-s32vector 16 0))
          (advance-token!
           (lambda (tid)
-            (let ((st (atomic-box-ref state-box)))
-              (when (and dfa tok (fx>= st 0) (fx>= tid 0)
-                         (or (fx< eos-id 0) (not (fx= tid eos-id))))
-                (let ((ns (byte-dfa-step-token ops dfa tok st tid)))
-                  (when (fx>= ns 0)
-                    (atomic-box-set! state-box ns)))))))
+            (when (and dfa tok (fx>= tid 0)
+                       (or (fx< eos-id 0) (not (fx= tid eos-id))))
+              (atomic-box-update! state-box
+                (lambda (st)
+                  (if (fx>= st 0)
+                    (let ((ns (byte-dfa-step-token ops dfa tok st tid)))
+                      (if (fx>= ns 0) ns st))
+                    st))))))
          (reset-state!
           (lambda ((st : :fixnum := start-state))
             (atomic-box-set! state-box st)))

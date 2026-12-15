@@ -64,7 +64,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file host-storage-open-output-file)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath host-port-close-input! host-port-close-output! host-port-read-subu8vector! host-port-write-subu8vector!)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old! atomic-box-update/values!))
 
 (export
   (struct-out unified-epistemic-turn-receipt)
@@ -195,10 +195,9 @@
              ;; step-fn: consumes 1 input token at `rel = pos - prompt-len`, advances `pos`,
              ;; and returns `tape[rel]` (`rel = 0` consumes `first-tok` -> predicts `tape[0]`).
              (lambda (_tok _temp _seed)
-               (let* ((p   (atomic-box-ref pos-b))
+               (let* ((p   (atomic-box-update/old! pos-b (lambda (cur) (fx+ cur 1))))
                       (rel (fx- p prompt-len))
                       (nxt (oracle-at rel)))
-                 (atomic-box-set! pos-b (fx+ p 1))
                  (values nxt 0)))
              ;; verify-batch-fn: exact mirror of `EmmuKvLinearChain.` batch verification
              (lambda (toks-s32 n _temp _seed out-s32)
@@ -206,7 +205,7 @@
                  (let lp ((i 0))
                    (if (fx>= i n)
                      (begin
-                       (atomic-box-set! pos-b (fx+ p0 n))
+                       (atomic-box-update! pos-b (lambda (cur) (fx+ cur n)))
                        (values n 0))
                      (let ((pred (oracle-at (fx+ (fx- p0 prompt-len) i))))
                        (s32vector-set! out-s32 i pred)
@@ -214,7 +213,7 @@
                                 (fx= pred (s32vector-ref toks-s32 (fx+ i 1))))
                          (lp (fx+ i 1))
                          (let ((na (fx+ i 1)))
-                           (atomic-box-set! pos-b (fx+ p0 na))
+                           (atomic-box-update! pos-b (lambda (cur) (fx+ cur na)))
                            (values na 0))))))))
              #f #f #f
              (lambda () (atomic-box-ref pos-b))
@@ -224,9 +223,7 @@
          ;; skips LM-Head (`0 B` vocab DRAM) when `run-lmhead == 0`!
          (sync-fn
            (lambda (_toks-s32 (n : :fixnum) (run-lmhead : :fixnum))
-             (let* ((p0 (atomic-box-ref pos-b))
-                    (p1 (fx+ p0 n)))
-               (atomic-box-set! pos-b p1)
+             (let ((p1 (atomic-box-update! pos-b (lambda (cur) (fx+ cur n)))))
                (if (fx= run-lmhead 0)
                  (begin
                    (atomic-box-update! lm0-b (lambda (cur) (fx+ cur 1)))
@@ -396,11 +393,11 @@
                (lambda ((tk : :fixnum))
                  (atomic-box-update! emitted-b (lambda (cur) (fx+ cur 1)))
                  (atomic-box-update! min-hr-b (lambda (cur) (fxmin cur (frame-bank-ui-headroom-us bank))))
-                 (when (fx> (atomic-box-ref ans-rem-b) 0)
-                   (let ((rem1 (fx- (atomic-box-ref ans-rem-b) 1)))
-                     (atomic-box-set! ans-rem-b rem1)
-                     (when (fx= rem1 0)
-                       (atomic-box-set! done-b #t))))
+                 (let-values (((old-rem rem1)
+                               (atomic-box-update/values! ans-rem-b
+                                 (lambda (cur) (if (fx> cur 0) (fx- cur 1) cur)))))
+                   (when (and (fx> old-rem 0) (fx= rem1 0))
+                     (atomic-box-set! done-b #t)))
                  (let ((ch-str (dec-fn (list tk))))
                    (set! out-chars (cons ch-str out-chars))
                    (when (and (not (atomic-box-ref l0-sc-b)) (not (atomic-box-ref r1-sc-b)))

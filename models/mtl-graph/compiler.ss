@@ -11,6 +11,7 @@
 ;;; Zero per-model C/ObjC code and zero duplicated per-version graph loops!
 
 (import (only-in :clan/poo/object .@ .+ .call)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :clan/poo/type validate)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
@@ -244,7 +245,7 @@
                        (dakb (*mtp-draft-topk*)))
                   ;; If `n-acc > dr` (full draft accept or suffix/B=1 step), sync the missing bonus KV slot (`run_lm=0`)
                   ;; so `blk.40` RoPE position NEVER drifts behind the main model!
-                  (let ((np
+                  (let ((bonus
                           (if (and (> n-acc keep) (< (+ np0 2) max-seq-len)
                                    (pair? rest) (pair? (car rest)) (>= (length (car rest)) n-acc))
                             (let* ((toks (car rest))
@@ -257,9 +258,10 @@
                                      (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 np0 0 dakb) -1))
                                      (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
                                      (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
-                                (if (= rc2 0) (min (- max-seq-len 2) (+ np0 1)) np0)))
-                            np0)))
-                    (atomic-box-set! base-pos-box np)
+                                (if (= rc2 0) 1 0)))
+                            0)))
+                    (atomic-box-update! base-pos-box
+                      (lambda (cur) (min (- max-seq-len 2) (+ cur keep bonus))))
                     (atomic-box-set! last-slot-box (max 0 last-slot))
                     (atomic-box-set! last-drafted-box 0)
                     (when (and sl-st (pair? rest) (pair? (car rest)))

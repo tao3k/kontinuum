@@ -206,8 +206,7 @@
               (void))
           .on-fire!:
             (lambda (_ctx)
-              (let ((run-seq (+ (atomic-box-ref runs-b) 1)))
-                (atomic-box-set! runs-b run-seq)
+              (let ((run-seq (atomic-box-update! runs-b (lambda (cur) (+ cur 1)))))
                 (let ((cands    (if (procedure? candidates-fn) (candidates-fn) '()))
                       (gpu-ep   (if (procedure? epoch-fn) (epoch-fn) 1))
                       (stage-fn (.@ port-obj vpt-stage-pte-fn))

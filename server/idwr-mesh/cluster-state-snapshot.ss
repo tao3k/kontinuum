@@ -268,7 +268,7 @@
                                      ("seal_hex"       . ,seal-hex)
                                      ("payload_json"   . ,pay-str)))))
                      (bak-made (%ss-write-atomic-ab! target env-str (.ref proto 'keep-backup-generation))))
-                (atomic-box-set! (.@ ss gen-box) next-gen)
+                (atomic-box-update! (.@ ss gen-box) (lambda (cur) (max (+ cur 1) next-gen)))
                 (atomic-box-update! (.@ ss checkpoints-box) (lambda (cur) (+ cur 1)))
                 (atomic-box-set! (.@ ss last-seal-box) seal-hex)
                 (when (= (string-length (atomic-box-ref (.@ ss state-file-box))) 0)

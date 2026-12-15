@@ -28,6 +28,7 @@
 (declare (not safe) (block))
 
 (import :std/interface
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
@@ -161,11 +162,11 @@
 
 (def (%srt-write-begin! st)
   (let ((sq (srt-store-seqlock st)))
-    (atomic-fxbox-set! sq (##fx+ (atomic-fxbox-ref sq) 1))))
+    (atomic-fxbox-fetch-add! sq 1 (memory-order acquire-release))))
 
 (def (%srt-write-end! st)
   (let ((sq (srt-store-seqlock st)))
-    (atomic-fxbox-set! sq (##fx+ (atomic-fxbox-ref sq) 1))))
+    (atomic-fxbox-fetch-add! sq 1 (memory-order acquire-release))))
 
 (defrules %seqlock-read ()
   ((_ st body ...)
@@ -323,8 +324,7 @@
     (srt-audit-cell-total-sem-bits-set! av ab (##fx+ (srt-audit-cell-total-sem-bits-ref av ab) sem-bits))
     (srt-audit-cell-total-raw-bits-set! av ab (##fx+ (srt-audit-cell-total-raw-bits-ref av ab) raw-bits))
     (srt-audit-cell-total-energy-saved-set! av ab (##fx+ (srt-audit-cell-total-energy-saved-ref av ab) saved-e))
-    (atomic-fxbox-set! (srt-store-xor-digest-box st)
-      (##fxxor (atomic-fxbox-ref (srt-store-xor-digest-box st)) dig))))
+    (atomic-fxbox-xor! (srt-store-xor-digest-box st) dig)))
 
 (def (srt-admit-scalar-frame! (st : srt-store) (lane : :fixnum) (raw-val : :fixnum) (sent-res : :fixnum)
                               (proof-bits : :fixnum := +SRT-DEFAULT-PROOF-BITS+)

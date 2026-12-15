@@ -85,18 +85,20 @@
                                                     (cons item (handoff-lc-fifo-queue-back q))))))
 
 (def (%handoff-lc-fifo-pop! fifo-ab)
-  (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))
-         (f (handoff-lc-fifo-queue-front q))
-         (b (handoff-lc-fifo-queue-back q)))
-    (if (pair? f)
-      (begin
-        (atomic-box-set! fifo-ab (make-handoff-lc-fifo-queue (cdr f) b) (memory-order release))
-        (car f))
-      (if (null? b)
-        #f
-        (let ((rev (reverse b)))
-          (atomic-box-set! fifo-ab (make-handoff-lc-fifo-queue (cdr rev) '()) (memory-order release))
-          (car rev))))))
+  (let lp ()
+    (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))
+           (f (handoff-lc-fifo-queue-front q))
+           (b (handoff-lc-fifo-queue-back q)))
+      (if (pair? f)
+        (if (eq? (atomic-box-compare-and-swap! fifo-ab q (make-handoff-lc-fifo-queue (cdr f) b) (memory-order acquire-release)) q)
+          (car f)
+          (lp))
+        (if (null? b)
+          #f
+          (let ((rev (reverse b)))
+            (if (eq? (atomic-box-compare-and-swap! fifo-ab q (make-handoff-lc-fifo-queue (cdr rev) '()) (memory-order acquire-release)) q)
+              (car rev)
+              (lp))))))))
 
 ;; ABA-free O(1) FIFO eviction under `(.@ lc mtx)`: trims oldest live entries
 ;; until `(hash-length store) <= target-max`, skipping stale FIFO entries from

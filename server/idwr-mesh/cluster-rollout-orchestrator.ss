@@ -359,9 +359,8 @@
                           `((ok . #f) (status . 400) (error . ,(router-aref cset 'error "canary_init_failed")))
                           (let ((rid (.call ClusterRolloutOrchestrator. with-lock r
                                        (lambda ()
-                                         (let* ((seq (+ (atomic-box-ref (.@ st seq-box)) 1))
+                                         (let* ((seq (atomic-box-update! (.@ st seq-box) (lambda (c) (+ c 1))))
                                                 (id  (string-append "rollout-" (number->string seq))))
-                                           (atomic-box-set! (.@ st seq-box) seq)
                                            (atomic-box-set! (.@ st phase-box) "progressing")
                                            (atomic-box-set! (.@ st rollout-id-box) id)
                                            (atomic-box-set! (.@ st baseline-url-box) res-b-url)
@@ -436,7 +435,7 @@
                     (begin
                       (.call ClusterRolloutOrchestrator. with-lock r
                         (lambda ()
-                          (atomic-box-set! (.@ st step-index-box) nxt-idx)
+                          (atomic-box-update! (.@ st step-index-box) (lambda (c) (+ c 1)))
                           (atomic-box-set! (.@ st current-weight-box) nxt-w)
                           (atomic-box-set! (.@ st last-reason-box) "stepped")))
                       `((ok . #t) (status . 200) (action . "stepped")

@@ -11,6 +11,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO unsafe `Any`.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/ops/completion-gate call-with-completion-fifo-gate)
         (only-in "types.ss" lease-handle-held-vec)
         (only-in "objects.ss"
@@ -141,7 +142,7 @@
 (def (%debit-live-avail-locked! (gov : memory-floor-gov) (delta-mib : :fixnum))
   (when (fx> delta-mib 0)
     (let ((b (memory-floor-gov-live-avail-box gov)))
-      (atomic-fxbox-set! b (fxmax 0 (fx- (atomic-fxbox-ref b (memory-order acquire)) delta-mib)) (memory-order release)))))
+      (atomic-fxbox-update! b (lambda (cur) (fxmax 0 (fx- cur delta-mib)))))))
 
 ;; Only credit synthetic `live-avail` headroom outside `'critical` pressure; under `'critical`
 ;; (or OS probe failure), ONLY a verified OS telemetry sample may restore `live-avail-mib`.
@@ -149,7 +150,7 @@
   (when (and (fx> delta-mib 0)
              (not (eq? (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)) 'critical)))
     (let ((b (memory-floor-gov-live-avail-box gov)))
-      (atomic-fxbox-set! b (fxmin (memory-floor-gov-total-ram-mib gov) (fx+ (atomic-fxbox-ref b (memory-order acquire)) delta-mib)) (memory-order release)))))
+      (atomic-fxbox-update! b (lambda (cur) (fxmin (memory-floor-gov-total-ram-mib gov) (fx+ cur delta-mib)))))))
 
 (def (%inc-box! b (delta : :fixnum := 1))
   (atomic-fxbox-fetch-add! b delta (memory-order relaxed)))
@@ -265,7 +266,7 @@
           (begin
             (set! (%model-entry-state ent) 'hibernated)
             (let ((pb (memory-floor-gov-pinned-mib-box gov)))
-              (atomic-fxbox-set! pb (fxmax 0 (fx- (atomic-fxbox-ref pb (memory-order acquire)) e.weight-spine-mib)) (memory-order release)))
+              (atomic-fxbox-update! pb (lambda (cur) (fxmax 0 (fx- cur e.weight-spine-mib)))))
             (let ((tot-f (fx+ slice-f tot-m)))
               (%inc-box! (memory-floor-gov-reclaim-aux-box gov) tot-f)
               tot-f))

@@ -19,6 +19,7 @@
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO raw `mutex-lock!`.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :clan/poo/object .def .mix .o)
         (only-in :clan/poo/mop .defgeneric prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -66,11 +67,12 @@
                                       (handler : :procedure)
                                       (max-body-bytes : :fixnum := +DEFAULT-MAX-HTTP-BODY-BYTES+)
                                       (require-memory-admit? : :boolean := #t))
-  (let* ((desc (make-route-backend-descriptor
-                 backend-id (fxmax 256 max-body-bytes) require-memory-admit? handler))
-         (cur  (atomic-box-ref (unified-route-dispatcher-backends-box disp) 'acquire))
-         (rest (filter (lambda (d) (not (eq? (route-backend-descriptor-backend-id d) backend-id))) cur)))
-    (atomic-box-set! (unified-route-dispatcher-backends-box disp) (cons desc rest) 'release)
+  (let ((desc (make-route-backend-descriptor
+                backend-id (fxmax 256 max-body-bytes) require-memory-admit? handler)))
+    (atomic-box-update! (unified-route-dispatcher-backends-box disp)
+      (lambda (cur)
+        (cons desc
+              (filter (lambda (d) (not (eq? (route-backend-descriptor-backend-id d) backend-id))) cur))))
     desc))
 
 (def (lookup-unified-route-backend (disp : unified-route-dispatcher)

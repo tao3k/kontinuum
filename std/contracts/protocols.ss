@@ -347,9 +347,14 @@
             #f
             (begin
               (clos-compose-method-bundle (clos-generic-binding-current generic-binding) bundle)
-              (atomic-box-set! %activated-bundle-snapshot-box
-                               (cons bundle-id cur)
-                               (memory-order release))
+              (let lp ()
+                (let* ((snap (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire)))
+                       (nxt  (if (memq bundle-id snap) snap (cons bundle-id snap))))
+                  (unless (or (eq? nxt snap)
+                              (eq? (atomic-box-compare-and-swap!
+                                     %activated-bundle-snapshot-box snap nxt (memory-order acquire-release))
+                                   snap))
+                    (lp))))
               #t)))))))
 
 (def (contract-bundle-activated? (bundle-id : :symbol)) => :boolean

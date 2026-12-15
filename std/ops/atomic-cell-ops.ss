@@ -22,6 +22,10 @@
         atomic-box-update!
         atomic-box-update/old!
         atomic-box-update/values!
+        atomic-fxbox-update!
+        atomic-fxbox-update/old!
+        atomic-fxbox-update/values!
+        atomic-fxbox-xor!
         make-oneshot-cell
         oneshot-cell-state
         oneshot-cell-claim!
@@ -202,6 +206,58 @@
         (values cur cur)
         (if (eq? (atomic-box-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
           (values cur nxt)
+          (lp))))))
+
+;; Lock-free CAS-loop read-modify-write for an `atomic-fxbox`.
+;; Short-circuits with zero write traffic when `(fx= nxt cur)` and returns the
+;; committed fixnum.
+(def (atomic-fxbox-update! cell (fn : :procedure))
+  => :fixnum
+  (let lp ()
+    (let* ((cur (atomic-fxbox-ref cell (memory-order acquire)))
+           (nxt (fn cur)))
+      (if (fx= nxt cur)
+        cur
+        (if (fx= (atomic-fxbox-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
+          nxt
+          (lp))))))
+
+;; Lock-free CAS-loop read-modify-write for an `atomic-fxbox` returning the
+;; previous fixnum snapshot observed immediately before the winning CAS.
+(def (atomic-fxbox-update/old! cell (fn : :procedure))
+  => :fixnum
+  (let lp ()
+    (let* ((cur (atomic-fxbox-ref cell (memory-order acquire)))
+           (nxt (fn cur)))
+      (if (fx= nxt cur)
+        cur
+        (if (fx= (atomic-fxbox-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
+          cur
+          (lp))))))
+
+;; Lock-free CAS-loop read-modify-write for an `atomic-fxbox` returning
+;; `(values old-val new-val)` from a single winning CAS transition.
+(def (atomic-fxbox-update/values! cell (fn : :procedure))
+  (let lp ()
+    (let* ((cur (atomic-fxbox-ref cell (memory-order acquire)))
+           (nxt (fn cur)))
+      (if (fx= nxt cur)
+        (values cur cur)
+        (if (fx= (atomic-fxbox-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
+          (values cur nxt)
+          (lp))))))
+
+;; Lock-free CAS-loop bitwise XOR for an `atomic-fxbox` returning the new
+;; fixnum digest. Short-circuits with zero write traffic when `mask` is `0`.
+(def (atomic-fxbox-xor! cell (mask : :fixnum))
+  => :fixnum
+  (if (fx= mask 0)
+    (atomic-fxbox-ref cell (memory-order acquire))
+    (let lp ()
+      (let* ((cur (atomic-fxbox-ref cell (memory-order acquire)))
+             (nxt (fxxor cur mask)))
+        (if (fx= (atomic-fxbox-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
+          nxt
           (lp))))))
 
 (def (make-oneshot-cell)

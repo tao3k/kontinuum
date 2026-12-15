@@ -170,7 +170,7 @@
                                            (cons (cons 'version new-ver) (cdr parsed)))))
                          (atomic-box-set! (.@ lc auth-policy-box) committed)
                          (atomic-box-set! (.@ lc auth-policy-path-box) path)
-                         (atomic-box-set! (.@ lc auth-policy-version-box) new-ver)
+                         (atomic-box-update! (.@ lc auth-policy-version-box) (lambda (c) (max (+ c 1) new-ver)))
                          (when (or (eq? p-src 'http) (eq? p-src 'sighup))
                            (atomic-box-update! (.@ lc auth-policy-reloads-box) (lambda (cur) (+ cur 1))))
                          (when (eq? p-src 'sighup)

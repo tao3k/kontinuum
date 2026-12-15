@@ -15,6 +15,7 @@
 ;;;   Swapping execution semantics requires ZERO edits to the wave body and ZERO C lines.
 
 (import (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/std/lease/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
@@ -103,8 +104,7 @@
                   (abort-effect-k! ek)
                   (list 'lease-quota-exceeded billed)))
                (else
-                (let ((nxt (+ cur n)))
-                  (atomic-box-set! exec-b nxt)
+                (let ((nxt (atomic-box-update! exec-b (lambda (c) (+ c n)))))
                   (atomic-box-set! settled-box nxt)
                   (resume-effect-k! ek nxt)))))))))
 

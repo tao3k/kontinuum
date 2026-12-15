@@ -97,8 +97,7 @@
           (lambda ()
             (for-each
               (lambda (t)
-                (let* ((idx   (+ (atomic-box-ref step-idx) 1))
-                       (_     (atomic-box-set! step-idx idx))
+                (let* ((idx   (atomic-box-update! step-idx (lambda (cur) (+ cur 1))))
                        (tid   (cdr (assq 'id t)))
                        (mid   (cdr (assq 'model t)))
                        (pr    (cdr (assq 'prompt t)))

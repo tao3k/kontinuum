@@ -17,6 +17,7 @@
 ;;;     fail-closed HTTP `503 Service Unavailable` (`too-many-connections`) under flood.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/encoding/json
@@ -257,9 +258,8 @@
          (release-slot!
            (lambda ()
              (with-completion-fifo-gate st-mtx
-               (atomic-fxbox-set! active-b
-                 (fxmax 0 (fx- (atomic-fxbox-ref active-b (memory-order acquire)) 1))
-                 (memory-order release)))))
+               (atomic-fxbox-update! active-b
+                 (lambda (cur) (fxmax 0 (fx- cur 1)))))))
          (stats-fn
            (lambda ()
              (let-values (((act pk)

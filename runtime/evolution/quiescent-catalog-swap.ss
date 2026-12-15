@@ -26,6 +26,7 @@
 ;;; Strictly ZERO `server/` imports, ZERO raw FFI, ZERO vendor tokens, ZERO `Any`.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :clan/poo/object .def .o .@ .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly element?)
         :tao3k/kontinuum/std/ops/completion-gate
@@ -277,11 +278,11 @@
                (f-gen     (turn-config-fence-active-gen fence))
                (evo-ep    (hash-ref adm-res "published_epoch" (.@ prev-snap evo-epoch)))
                (next-snap (%make-snapshot next-ep f-gen evo-ep digest promoted-cnt mach)))
-          (let* ((ring-box  (quiescent-catalog-coordinator-history-ring-box coord))
-                 (cur-ring  (atomic-box-ref ring-box (memory-order acquire)))
-                 (next-ring (%trim-history (cons prev-snap cur-ring)
-                                           +quiescent-catalog-max-history+)))
-            (atomic-box-set! ring-box next-ring (memory-order release)))
+          (let ((ring-box (quiescent-catalog-coordinator-history-ring-box coord)))
+            (atomic-box-update! ring-box
+              (lambda (cur-ring)
+                (%trim-history (cons prev-snap cur-ring)
+                               +quiescent-catalog-max-history+))))
           (atomic-box-set! (quiescent-catalog-coordinator-pending-box coord) #f (memory-order release))
           (atomic-box-set! (quiescent-catalog-coordinator-head-box coord) next-snap (memory-order release))
           (when (quiescent-catalog-coordinator-publish-global? coord)
@@ -549,9 +550,9 @@
                pending?:       (turn-config-fence-pending? fence)
                snapshot:       cur-snap))
           (else
-           (let* ((prev-snap (car ring))
+           (let* ((prev-snap (car (atomic-box-update/old! ring-box
+                                    (lambda (cur) (if (pair? cur) (cdr cur) cur)))))
                   (prev-mach (.@ prev-snap machine-profile)))
-             (atomic-box-set! ring-box (cdr ring) (memory-order release))
              (turn-config-fence-apply-reload!
                fence
                (turn-config-fence-active-thinking? fence)

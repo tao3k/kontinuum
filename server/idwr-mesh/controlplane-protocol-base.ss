@@ -15,6 +15,7 @@
 (export ControlPlaneProtocolBase.)
 
 (import :std/sync/atomic (only-in :clan/poo/object .def .o .@ .ref .+ .call)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
@@ -87,15 +88,15 @@
                      `((ok . #f) (status . 400)
                        (error . ,(with-output-to-string (lambda () (display e))))))
                    (lambda ()
-                     (let* ((st   (.ref r (.@ self state-slot)))
-                            (base (atomic-box-ref (.@ st proto-box)))
-                            (nxt  (cond
-                                   ((and (string? path) (> (string-length path) 0))
-                                    (.call self load-file path base))
-                                   ((hash-table? datum)
-                                    (.call self load-datum datum base "admin-http"))
-                                   (else (error "missing_path_or_spec")))))
-                       (atomic-box-set! (.@ st proto-box) nxt)
+                     (let* ((st  (.ref r (.@ self state-slot)))
+                            (nxt (atomic-box-update! (.@ st proto-box)
+                                   (lambda (base)
+                                     (cond
+                                      ((and (string? path) (> (string-length path) 0))
+                                       (.call self load-file path base))
+                                      ((hash-table? datum)
+                                       (.call self load-datum datum base "admin-http"))
+                                      (else (error "missing_path_or_spec")))))))
                        `((ok . #t) (status . 200)
                          (proto-id . ,(.ref nxt (.@ self id-slot)))
                          (proto-json . ,(.call self ->json nxt)))))))))

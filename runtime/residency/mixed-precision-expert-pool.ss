@@ -319,9 +319,8 @@
          ;; Closed-loop anti-thrash EMA update (alpha = 25% = 1/4, pure integer bps).
          (update-ema!
            (lambda (sample-bps)
-             (let* ((cur  (atomic-box-ref hit-ema-b))
-                    (next (quotient (+ (* cur 3) sample-bps) 4)))
-               (atomic-box-set! hit-ema-b next)
+             (let ((next (atomic-box-update! hit-ema-b
+                           (lambda (cur) (quotient (+ (* cur 3) sample-bps) 4)))))
                (let ((pr (atomic-box-ref pressure-b)))
                  (cond
                   ((>= pr 1) (atomic-box-set! horizon-b 0))

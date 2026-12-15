@@ -14,6 +14,7 @@
 ;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO condition variables, ZERO `Any`/`:t`.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/completion
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/completion-gate
@@ -98,10 +99,10 @@
   (void))
 
 (def (%fifo-push! key) => :void
-  (let ((q (:- (atomic-box-ref %ingress-fifo-box (memory-order acquire)) %ingress-fifo-q)))
-    (atomic-box-set! %ingress-fifo-box
-      (make-%ingress-fifo-q (%ingress-fifo-q-hd q) (cons key (%ingress-fifo-q-tl q)))
-      (memory-order release)))
+  (atomic-box-update! %ingress-fifo-box
+    (lambda (q)
+      (let ((q (:- q %ingress-fifo-q)))
+        (make-%ingress-fifo-q (%ingress-fifo-q-hd q) (cons key (%ingress-fifo-q-tl q))))))
   (void))
 
 (def (%fifo-pop-live!)

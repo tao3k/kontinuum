@@ -23,6 +23,7 @@
                  u8-ref-u16-le u8-put-u16-le! u8-put-f32-le!
                  fnv64-mix-u16-le fnv64-mix-u32-le fnv64-f32vector)
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn f16->f32)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/algorithms/quant-codecs
                  fp8-e4m3-pack fp8-e4m3-dequant
                  q8-0-kv-quantize-dequant-f32! ptq1-quantize-dequant-f32!
@@ -124,14 +125,17 @@
       (make-f32vector count 0.0)
       (let ((out (make-f32vector count 0.0))
             (sc  (exact->inexact scale)))
-        (let lp ((i 0) (st st0))
-          (if (fx>= i count)
-            (begin (atomic-box-set! rng-box st) out)
-            (let-values (((val nxt) (splitmix64-step st)))
-              (let* ((r (arithmetic-shift val -40))
-                     (u (fl- (fl* (fl/ (exact->inexact r) 16777216.0) 2.0) 1.0)))
-                (f32vector-set! out i (fl* u sc))
-                (lp (fx+ i 1) nxt)))))))))
+        (atomic-box-update! rng-box
+          (lambda (seed0)
+            (let lp ((i 0) (st seed0))
+              (if (fx>= i count)
+                st
+                (let-values (((val nxt) (splitmix64-step st)))
+                  (let* ((r (arithmetic-shift val -40))
+                         (u (fl- (fl* (fl/ (exact->inexact r) 16777216.0) 2.0) 1.0)))
+                    (f32vector-set! out i (fl* u sc))
+                    (lp (fx+ i 1) nxt)))))))
+        out))))
 
 (def (alloc-ones-f32 count)
   (make-f32vector count 1.0))

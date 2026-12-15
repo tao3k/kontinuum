@@ -22,6 +22,7 @@
 
 (import (only-in :clan/poo/object .o .@ .call .has? force-object)
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
@@ -199,22 +200,26 @@
                   (active-ch   (make-atomic-box #f)))
               (def (try-next!)
                 ;; Re-filter remaining candidates through `:gerbil-ascent` CDCL pruner!
-                (let* ((cur-rem (atomic-box-ref rem-box))
-                       (filtered
-                        (if (and pruner (pair? cur-rem))
-                          (let-values (((sv _lg) (.call pruner prune-candidates cur-rem dummy-prov '())))
-                            (let ((sk (fx- (length cur-rem) (length sv))))
-                              (when (fx> sk 0)
-                                (vector-set! ctx 6 (fx+ (vector-ref ctx 6) sk))))
-                            sv)
-                          cur-rem)))
-                  (atomic-box-set! rem-box filtered)
-                  (if (null? filtered)
+                (let ((popped
+                       (let lp ()
+                         (let* ((cur-rem (atomic-box-ref rem-box))
+                                (filtered
+                                 (if (and pruner (pair? cur-rem))
+                                   (let-values (((sv _lg) (.call pruner prune-candidates cur-rem dummy-prov '())))
+                                     (let ((sk (fx- (length cur-rem) (length sv))))
+                                       (when (fx> sk 0)
+                                         (vector-set! ctx 6 (fx+ (vector-ref ctx 6) sk))))
+                                     sv)
+                                   cur-rem))
+                                (next-rem (if (pair? filtered) (cdr filtered) '())))
+                           (if (eq? (atomic-box-compare-and-swap! rem-box cur-rem next-rem (memory-order acquire-release)) cur-rem)
+                             (if (pair? filtered) (car filtered) #f)
+                             (lp))))))
+                  (if (not popped)
                     (begin
                       (vector-set! ctx 4 (fx- cur-dep 1))
                       (epistemic-fail! ctx #f))
-                    (let ((ci (car filtered)))
-                      (atomic-box-set! rem-box (cdr filtered))
+                    (let ((ci popped))
                       ;; If outer commit-scope was previously parked on failure, recall parent in ~55 ms!
                       (when (and commit? (atomic-box-ref parked-box))
                         (unless (idwr-emmu-scope-recall-cartridge! parent-scope dom cpath)

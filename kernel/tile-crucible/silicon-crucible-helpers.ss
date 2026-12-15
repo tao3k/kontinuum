@@ -13,6 +13,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO hardcoded hardware core counts, ZERO mutexes.
 
 (import (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u16-le!)
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn)
         (only-in :tao3k/kontinuum/profiles/platforms/platform-profile
@@ -53,12 +54,15 @@
   (inexact->exact (floor (* (host-clock-now-s) 1000000.0))))
 
 (def (crucible-xorshift32! state-b)
-  (let* ((x  (atomic-box-ref state-b))
-         (x1 (bitwise-and (bitwise-xor x (arithmetic-shift x 13)) #xFFFFFFFF))
-         (x2 (bitwise-and (bitwise-xor x1 (arithmetic-shift x1 -17)) #xFFFFFFFF))
-         (x3 (bitwise-and (bitwise-xor x2 (arithmetic-shift x2 5)) #xFFFFFFFF)))
-    (atomic-box-set! state-b (if (= x3 0) #x9E3779B9 x3))
-    x3))
+  (let ((x3-out #f))
+    (atomic-box-update! state-b
+      (lambda (x)
+        (let* ((x1 (bitwise-and (bitwise-xor x (arithmetic-shift x 13)) #xFFFFFFFF))
+               (x2 (bitwise-and (bitwise-xor x1 (arithmetic-shift x1 -17)) #xFFFFFFFF))
+               (x3 (bitwise-and (bitwise-xor x2 (arithmetic-shift x2 5)) #xFFFFFFFF)))
+          (set! x3-out x3)
+          (if (= x3 0) #x9E3779B9 x3))))
+    x3-out))
 
 (def (crucible-seed-f32-vec n scale rng-b)
   (let ((v (make-f32vector n 0.0)))

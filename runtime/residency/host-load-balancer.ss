@@ -109,16 +109,18 @@
       (append base extras))))
 
 (def (%resolve-or-bind-c11-lane! reg-box (lane-id : :symbol))
-  (let* ((al   (:- (atomic-box-ref reg-box) :list))
-         (hit  (assq lane-id al)))
-    (if hit
-      (cdr hit)
-      (let ((next-slot (length al)))
-        (if (fx< next-slot +oc-max-lanes+)
-          (begin
-            (atomic-box-set! reg-box (append al (list (cons lane-id next-slot))))
-            next-slot)
-          #f)))))
+  (let lp ()
+    (let* ((al  (:- (atomic-box-ref reg-box) :list))
+           (hit (assq lane-id al)))
+      (if hit
+        (cdr hit)
+        (let ((next-slot (length al)))
+          (if (fx< next-slot +oc-max-lanes+)
+            (let ((nxt (append al (list (cons lane-id next-slot)))))
+              (if (eq? (atomic-box-compare-and-swap! reg-box al nxt (memory-order acquire-release)) al)
+                next-slot
+                (lp)))
+            #f))))))
 
 (.def (CausalAscentGovernorProto. self [HeadroomGovernorProto.])
   host-reserve-bytes: (* 4 1024 1048576)
