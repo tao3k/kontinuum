@@ -42,6 +42,7 @@
         "features/org-gql-jump-materializer/residency-resonance"
         "features/org-gql-jump-materializer/holographic-corouting"
         "features/org-gql-jump-materializer/org-metadata-ssot"
+        "features/org-gql-jump-materializer/org-elements-sexpr-search"
         "features/org-gql-jump-materializer/types"
         "features/org-gql-jump-materializer/objects"
         "features/org-gql-jump-materializer/interface"

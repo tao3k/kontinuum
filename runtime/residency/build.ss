@@ -379,5 +379,6 @@
         "epistemic-chat-org-gql-mcone"
         "epistemic-chat-org-babel-gql"
         "epistemic-chat-org-metadata-hydration"
+        "epistemic-chat-mvcc-mcone-interlock"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

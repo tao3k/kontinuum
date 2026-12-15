@@ -25,12 +25,15 @@
         "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
         "./holographic-corouting.ss"
-        "./org-metadata-ssot.ss")
+        "./org-metadata-ssot.ss"
+        "./org-elements-sexpr-search.ss")
 
 (export
   OrgGqlJumpMaterializer.
   OrgBabelGqlCompressor.
   OrgMetadataSsot.
+  OrgElementsSexprSearcher.
+  EpistemicMvccOrgInterlock.
   MultiTierResidencyAllocator.
   ContextDecodeResonanceBus.
   HolographicCoRouting.
@@ -76,6 +79,12 @@
   query-sections-by-meta: ics-org-query-sections-by-meta
   org-layer-from-pure-org: ics-org-layer-from-pure-org
   resolve-pure-org-layer-dag: ics-resolve-pure-org-layer-dag
+  ;; Native POO Law 9 Adaptive Org-Elements S-Expr Searcher × Tri-Modal MVCC × ISO GQL Interlock
+  sexpr-searcher: OrgElementsSexprSearcher.
+  mvcc-interlock: EpistemicMvccOrgInterlock.
+  extract-epistemic-graph: ics-extract-org-epistemic-graph
+  project-sexpr-mvcc-interlock: ics-project-org-sexpr-mvcc-interlock
+  unified-dred-blast-radius: ics-org-sexpr-unified-dred-blast-radius
   make-org-layer: make-org-context-layer
   extend-org-layer: extend-org-context-layer
   org-layer-from-json: org-context-layer-from-json-string

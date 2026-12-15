@@ -13,6 +13,8 @@
         "causal-ir-kernel"
         "causal-dag-planner"
         "causal-abduction-loop"
+        "epistemic-mvcc-sexpr-interlock"
+        "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"
         "think-risk-semiring"
