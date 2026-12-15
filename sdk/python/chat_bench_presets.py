@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -539,11 +540,15 @@ def _compiled_serve_ssi_paths() -> List[Path]:
         Path("runtime") / "decode" / "composable-rewriter-stack.ss",
         Path("runtime") / "decode" / "device-program.ss",
         Path("runtime") / "decode" / "engine.ss",
+        Path("runtime") / "decode" / "entropy-certificate-bridge.ss",
+        Path("runtime") / "decode" / "trace-jit-wave-bridge.ss",
         Path("runtime") / "inference-engine" / "bpe-tokenizer.ss",
         Path("kernel") / "tile-pipeline" / "features" / "graph-ast" / "graph-pipeline-objects.ss",
         Path("std") / "algorithms" / "serving-acceleration-policy.ss",
         Path("std") / "algorithms" / "weight-wiring-and-attention-cert-policy.ss",
         Path("std") / "algorithms" / "entropy-feedback-telemetry-policy.ss",
+        Path("std") / "algorithms" / "resumable-wiring-and-holographic-moe-policy.ss",
+        Path("std") / "algorithms" / "certificate-morph-and-swap-guard-policy.ss",
         Path("runtime") / "residency" / "features" / "idwr-mesh" / "weight-wiring-scheduler.ss",
         Path("runtime") / "residency" / "features" / "idwr-mesh" / "worker-acceleration-telemetry.ss",
         Path("std") / "algorithms" / "breaker-birth-and-sse-framing-policy.ss",
@@ -564,15 +569,57 @@ def _compiled_serve_ssi_paths() -> List[Path]:
     return found
 
 
-def should_use_serve_dev(serve_bin: Path, explicit_bin: bool, force_serve_dev: bool) -> bool:
+def compute_serve_sources_sha256() -> str:
+    """Deterministic SHA-256 content digest over critical AOT server sources & substrate dylib."""
+    h = hashlib.sha256()
+    for p in _compiled_serve_ssi_paths():
+        try:
+            rel = str(p.relative_to(REPO_ROOT))
+        except ValueError:
+            rel = str(p)
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def serve_bin_fingerprint_path(serve_bin: Path) -> Path:
+    return serve_bin.with_name(serve_bin.name + ".sha256")
+
+
+def write_serve_bin_fingerprint(serve_bin: Path) -> Path:
+    fp = serve_bin_fingerprint_path(serve_bin)
+    fp.write_text(compute_serve_sources_sha256() + "\n", encoding="utf-8")
+    return fp
+
+
+def serve_bin_staleness_reason(
+    serve_bin: Path,
+    explicit_bin: bool,
+    force_serve_dev: bool,
+) -> Optional[str]:
     if force_serve_dev:
-        return True
+        return "--serve-dev"
     if explicit_bin:
-        return False
-    compiled_ssis = _compiled_serve_ssi_paths()
+        return None
     if not serve_bin.is_file():
-        return True
+        return f"missing {serve_bin.name}"
+    fp = serve_bin_fingerprint_path(serve_bin)
+    if fp.is_file():
+        recorded = fp.read_text(encoding="utf-8", errors="ignore").strip()
+        if recorded and recorded == compute_serve_sources_sha256():
+            return None
+        return "source content changed since AOT build"
+    compiled_ssis = _compiled_serve_ssi_paths()
     bin_mtime = serve_bin.stat().st_mtime
-    if any(p.stat().st_mtime > bin_mtime for p in compiled_ssis):
-        return True
-    return False
+    newer = [p for p in compiled_ssis if p.stat().st_mtime > bin_mtime]
+    if newer:
+        sample = newer[0].name
+        extra = f" (+{len(newer) - 1} more)" if len(newer) > 1 else ""
+        return f"mtime newer: {sample}{extra}"
+    return None
+
+
+def should_use_serve_dev(serve_bin: Path, explicit_bin: bool, force_serve_dev: bool) -> bool:
+    return serve_bin_staleness_reason(serve_bin, explicit_bin, force_serve_dev) is not None

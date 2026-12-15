@@ -25,12 +25,16 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits)
         :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
         :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+        :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
+        :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/holographic-router-tap
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/weight-wiring-scheduler
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry)
 
@@ -103,6 +107,17 @@
                (ew (silicon-entropy-ewma-step #t 800 400))
                (gm (entropy-feedback-govern-gamma 4 3 5 15 fr ew 3000)))
           (= gm 6))))
+    (benchmark "certificate-morph + swap-guard policy hot path" (spec)
+      (iters: 2000) (warmup: 200) (samples: 5)
+      (max-us-per-op: 25.0)
+      (setup: () #f)
+      (op: (_fx)
+        (let-values (((g e d) (certificate-morph-next-rank 2 1 2 #t 350 3920)))
+          (and (= g 1) (= e 1) (= d 0)
+               (certificate-morph-sync-pair? e 1 1 #t #t)
+               (not (swap-guard-admit-arena-pack? 16384 2400 8192 6700 0))
+               (swap-guard-admit-wiring? 12288 8192 6700 0)
+               (trace-jit-stage-commit-decision #t #f #f #t)))))
     (benchmark "telemetry JSON encode + decode roundtrip <= 4096 B" (spec)
       (iters: 200) (warmup: 20) (samples: 5)
       (max-us-per-op: 500.0)
@@ -207,4 +222,56 @@
           (check adv => 0)
           (check tot => 0)
           (check cur => 0)
-          (check res => 0))))))
+          (check res => 0))))
+
+    (test-case "5. Closed-loop EntropyCertificateBridge zero-recompile Metal 3 morph & instant snap-back"
+      (let* ((prog (%build-synth-moe-prog 4 32 4))
+             (tenc (make-metal-tape-encoder prog))
+             (c4   (create-c4-rewriter-stack)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (check (rewriter-stack-upgrade-deferred-arena! c4 prog tenc 0 16384 8192) => #t)
+            (let* ((cr (c4-rewriter-stack-active-holographic-moe-corouter c4))
+                   (cb (create-entropy-certificate-bridge
+                         caller-floor: ArgmaxInvariantCert.
+                         holo-opt: cr
+                         tenc-opt: tenc)))
+              (entropy-certificate-bridge-reset! cb)
+              ;; Initial state: ZeroUlpExactCert -> alpha_q16 == 0
+              (check (cert-moe-corouting-alpha-q16 (holographic-moe-corouter-certificate cr)) => 0)
+              ;; Dwell 0 -> 1 -> 2: first two calm waves stay ZeroUlpExact (anti-thrash dwell)
+              (let-values (((r1 m1) (entropy-certificate-bridge-observe-wave! cb #t 350 3920)))
+                (check r1 => +cert-rank-zero-ulp+) (check m1 => #f))
+              (let-values (((r2 m2) (entropy-certificate-bridge-observe-wave! cb #t 350 3920)))
+                (check r2 => +cert-rank-zero-ulp+) (check m2 => #f))
+              ;; 3rd calm wave morphs in-place to ArgmaxInvariantCert -> alpha_q16 > 0!
+              (let-values (((r3 m3) (entropy-certificate-bridge-observe-wave! cb #t 350 3920)))
+                (check r3 => +cert-rank-argmax+) (check m3 => #t)
+                (check (> (cert-moe-corouting-alpha-q16 (holographic-moe-corouter-certificate cr)) 0) => #t))
+              ;; Narrow margin (< 0.25) snaps back in 0 waves to ZeroUlpExact -> alpha_q16 == 0!
+              (let-values (((r4 m4) (entropy-certificate-bridge-observe-wave! cb #t 200 120)))
+                (check r4 => +cert-rank-zero-ulp+) (check m4 => #t)
+                (check (cert-moe-corouting-alpha-q16 (holographic-moe-corouter-certificate cr)) => 0))
+              ;; Telemetry encodes certificate_morph + swap_guard cleanly <= 4096 B
+              (let* ((u8  (worker-collect-acceleration-json c4 #f #f 512 1024 512 1 cb 6700 0))
+                     (obj (worker-decode-acceleration-json u8))
+                     (cm  (and (hash-table? obj) (hash-get obj "certificate_morph")))
+                     (sg  (and (hash-table? obj) (hash-get obj "swap_guard"))))
+                (check (<= (u8vector-length u8) 4096) => #t)
+                (check (hash-get cm "morph_count") => 2)
+                (check (hash-get cm "relax_count") => 1)
+                (check (hash-get cm "tighten_count") => 1)
+                (check (hash-get cm "dual_parity") => #t)
+                (check (hash-get sg "swap_mb") => 6700))))
+          (lambda ()
+            (c4-rewriter-stack-free-owned! c4 tenc)
+            (gpu-prog-close! prog)))))
+
+    (test-case "6. TraceJitWaveBridge record-hit accurately tracks hi6 and lo4 commits"
+      (let ((tjb (create-trace-jit-wave-bridge promote-hits: 2)))
+        (trace-jit-bridge-record-hit! tjb 'hi6)
+        (trace-jit-bridge-record-hit! tjb 'lo4)
+        (let ((st (trace-jit-bridge-stats tjb)))
+          (check (cdr (assq 'live-hits st)) => 2)
+          (check (cdr (assq 'lo-hits st)) => 1))))))

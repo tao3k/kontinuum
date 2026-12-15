@@ -1,0 +1,174 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Closed-Loop Entropy-to-Certificate Bridge (`runtime/decode/entropy-certificate-bridge.ss`).
+;;;
+;;; Connects live `LogitEntropySensor.` wave readings into `EntropyCertificateContinuumGovernor.`
+;;; and drives zero-recompile in-place GPU certificate morphing across BOTH:
+;;;   - Dim 1 `CertifiedSuper32AttentionBank.` (`wave_ctrl` in-place write)
+;;;   - Dim 3 `HolographicMoeCoRouter.` (`16 B` `ctrl_buf` in-place write)
+;;; with immediate 0-wave snap-back to `ZeroUlpExactCert.` on any stale reading,
+;;; surprisal spike (`H > 3.50b`), or narrow top1-top2 logit margin (`< 0.25`),
+;;; strictly enforcing the immutable caller floor and dual-accelerator parity
+;;; proved in `CertificateMorphAndSwapGuardSafety.lean`.
+
+(import (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
+        :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+        :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
+        "certified-mimo-splitk-plan.ss"
+        "certified-super32-driver.ss"
+        "holographic-moe-corouter.ss"
+        "graph-dispatch-encoder.ss")
+
+(export
+  (struct-out entropy-certificate-bridge)
+  create-entropy-certificate-bridge
+  entropy-certificate-bridge-reset!
+  entropy-certificate-bridge-observe-wave!
+  entropy-certificate-bridge-stats
+  EntropyCertificateBridge.)
+
+(def (%rank->cert (rank : :fixnum))
+  (cond
+    ((fx>= rank +cert-rank-zero-ulp+) ZeroUlpExactCert.)
+    ((fx= rank +cert-rank-argmax+)    ArgmaxInvariantCert.)
+    (else                             BoundedKlCert.)))
+
+(def (%rank->symbol (rank : :fixnum)) => :symbol
+  (cond
+    ((fx>= rank +cert-rank-zero-ulp+) 'zero-ulp-exact)
+    ((fx= rank +cert-rank-argmax+)    'argmax-invariant)
+    (else                             'bounded-kl)))
+
+(defstruct entropy-certificate-bridge
+  ((governor       : entropy-cert-governor)
+   (floor-rank     : :fixnum)
+   (gov-rank       : :fixnum)
+   (eff-rank       : :fixnum)
+   (calm-dwell     : :fixnum)
+   (cs32-opt       : :t)
+   (holo-opt       : :t)
+   (tenc-opt       : :t)
+   (waves-observed : :fixnum)
+   (morph-count    : :fixnum)
+   (tighten-count  : :fixnum)
+   (relax-count    : :fixnum)
+   (tape-promos    : :fixnum)
+   (margin-snaps   : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#entropy-certificate-bridge)
+
+(def (%apply-cert-in-place! (b : entropy-certificate-bridge) (rank : :fixnum)) => :void
+  (let ((cert (%rank->cert rank)))
+    (when (certified-super32-bank? b.cs32-opt)
+      (let* ((cs   (:- b.cs32-opt certified-super32-bank))
+             (pr?  (certified-super32-bank-set-certificate! cs cert)))
+        (when pr?
+          (let ((sb (certified-super32-bank-splitk-bundle cs)))
+            (when (certified-mimo-splitk-bundle? sb)
+              (set! (certified-mimo-splitk-bundle-unified-cert-tape?
+                      (:- sb certified-mimo-splitk-bundle)) #t)))
+          (when (graph-tape-encoder? b.tenc-opt)
+            (graph-tape-invalidate-tapes! (:- b.tenc-opt graph-tape-encoder)))
+          (set! b.tape-promos (fx+ b.tape-promos 1)))))
+    (when (holographic-moe-corouter? b.holo-opt)
+      (holographic-moe-corouter-set-certificate!
+        (:- b.holo-opt holographic-moe-corouter) cert)))
+  (void))
+
+(def (create-entropy-certificate-bridge
+       caller-floor: (caller-floor ArgmaxInvariantCert.)
+       cs32-opt:     (cs32-opt #f)
+       holo-opt:     (holo-opt #f)
+       tenc-opt:     (tenc-opt #f)) => entropy-certificate-bridge
+  (let* ((cf   (coerce-information-certificate caller-floor))
+         (flr  (cert-strictness-rank cf))
+         (gov  (create-entropy-cert-governor
+                 caller-floor: cf
+                 initial-cert: ZeroUlpExactCert.
+                 prose-cert:   ArgmaxInvariantCert.
+                 calm-cert:    BoundedKlCert.)))
+    (make-entropy-certificate-bridge
+      gov flr +cert-rank-zero-ulp+ +cert-rank-zero-ulp+ 0
+      (and (certified-super32-bank? cs32-opt) cs32-opt)
+      (and (holographic-moe-corouter? holo-opt) holo-opt)
+      (and (graph-tape-encoder? tenc-opt) tenc-opt)
+      0 0 0 0 0 0)))
+
+(def (entropy-certificate-bridge-reset! (bridge : entropy-certificate-bridge)) => :void
+  (using (b bridge :- entropy-certificate-bridge)
+    (entropy-cert-governor-reset! b.governor initial-cert: ZeroUlpExactCert.)
+    (set! b.gov-rank +cert-rank-zero-ulp+)
+    (set! b.eff-rank +cert-rank-zero-ulp+)
+    (set! b.calm-dwell 0)
+    (%apply-cert-in-place! b +cert-rank-zero-ulp+))
+  (void))
+
+;; Feed one wave's `(fresh? h-mbits margin-milli)` from `LogitEntropySensor.` into
+;; the SSOT certificate morph policy and update attached Dim 1 + Dim 3 accelerators
+;; in-place whenever the effective certificate rank changes.
+;; Returns `(values eff-rank morphed?)`.
+(def (entropy-certificate-bridge-observe-wave!
+       (bridge : entropy-certificate-bridge)
+       (fresh? : :boolean)
+       (h-mbits : :fixnum)
+       (margin-milli : :fixnum))
+  (using (b bridge :- entropy-certificate-bridge)
+    (let ((old-eff b.eff-rank))
+      (let-values (((nxt-gov nxt-eff nxt-dw)
+                    (certificate-morph-next-rank
+                      b.gov-rank b.floor-rank b.calm-dwell fresh? h-mbits margin-milli)))
+        (when (and fresh? (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)
+                   (fx< margin-milli +cert-morph-min-margin-milli+))
+          (set! b.margin-snaps (fx+ b.margin-snaps 1)))
+        (let ((h-bits (if (and fresh? (fx>= h-mbits 0))
+                        (fl/ (exact->inexact h-mbits) 1000.0)
+                        +entropy-cert-default-h-hi-bits+)))
+          (entropy-cert-governor-observe-entropy! b.governor h-bits))
+        (set! b.gov-rank nxt-gov)
+        (set! b.eff-rank nxt-eff)
+        (set! b.calm-dwell nxt-dw)
+        (set! b.waves-observed (fx+ b.waves-observed 1))
+        (let ((morphed? (not (fx= nxt-eff old-eff))))
+          (when morphed?
+            (set! b.morph-count (fx+ b.morph-count 1))
+            (if (fx> nxt-eff old-eff)
+              (set! b.tighten-count (fx+ b.tighten-count 1))
+              (set! b.relax-count (fx+ b.relax-count 1)))
+            (%apply-cert-in-place! b nxt-eff))
+          (values nxt-eff morphed?))))))
+
+(def (entropy-certificate-bridge-stats (bridge : entropy-certificate-bridge)) => :list
+  (using (b bridge :- entropy-certificate-bridge)
+    (let* ((cs-on? (and (certified-super32-bank? b.cs32-opt) #t))
+           (ho-on? (and (holographic-moe-corouter? b.holo-opt) #t))
+           (cs-rk  (if cs-on?
+                     (cert-strictness-rank
+                       (certified-super32-bank-certificate (:- b.cs32-opt certified-super32-bank)))
+                     b.eff-rank))
+           (ho-rk  (if ho-on?
+                     (cert-strictness-rank
+                       (holographic-moe-corouter-certificate (:- b.holo-opt holographic-moe-corouter)))
+                     b.eff-rank)))
+      `((floor-cert     . ,(%rank->symbol b.floor-rank))
+        (effective-cert . ,(%rank->symbol b.eff-rank))
+        (gov-rank       . ,b.gov-rank)
+        (eff-rank       . ,b.eff-rank)
+        (calm-dwell     . ,b.calm-dwell)
+        (waves-observed . ,b.waves-observed)
+        (morph-count    . ,b.morph-count)
+        (tighten-count  . ,b.tighten-count)
+        (relax-count    . ,b.relax-count)
+        (tape-promos    . ,b.tape-promos)
+        (margin-snaps   . ,b.margin-snaps)
+        (dual-parity?   . ,(certificate-morph-sync-pair? b.eff-rank cs-rk ho-rk cs-on? ho-on?))))))
+
+(.def (EntropyCertificateBridge. self [])
+  role:          'closed-loop-entropy-certificate-morph-bridge
+  create:        create-entropy-certificate-bridge
+  reset!:        entropy-certificate-bridge-reset!
+  observe-wave!: entropy-certificate-bridge-observe-wave!
+  stats:         entropy-certificate-bridge-stats)

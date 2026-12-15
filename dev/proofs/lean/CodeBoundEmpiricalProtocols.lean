@@ -547,9 +547,17 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-mixed-atomic-struct-and-latch-ordering-safety:goal:monotonic-clos-ordered-latch-and-gated-residency-corner",
                      goalAttackProbe "global-mixed-atomic-struct-and-latch-ordering-safety:goal:zero-epoch-regression-latch-reorder-or-budget-breach",
                      backwardRefuteProbe "global-mixed-atomic-struct-and-latch-ordering-safety:attack:unlocked-clos-fast-fn-epoch-regression"]
+  bind: certificateMorphAndSwapGuardProtocol entry: certificateMorphAndSwapGuardEntry
+    require_probes: [goalAttackProbe "certificate-morph-and-swap-guard:goal:certificate-morph-and-swap-guard-master-invariants",
+                     goalAttackProbe "certificate-morph-and-swap-guard:goal:reach-relaxed-cert-swap-guarded-wiring-and-tjit-commit",
+                     backwardRefuteProbe "certificate-morph-and-swap-guard:attack:spike-or-low-margin-fails-to-snap-zero-ulp",
+                     backwardRefuteProbe "certificate-morph-and-swap-guard:attack:caller-floor-weakened-under-calm-entropy",
+                     backwardRefuteProbe "certificate-morph-and-swap-guard:attack:heavy-arena-pack-under-swap-pressure",
+                     backwardRefuteProbe "certificate-morph-and-swap-guard:attack:split-brain-dual-accelerator-cert-or-dropped-tjit-hit",
+                     backwardReachProbe "certificate-morph-and-swap-guard:attack:safe-certificate-morph-and-swap-guard"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Seven Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Eight Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

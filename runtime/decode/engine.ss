@@ -24,12 +24,17 @@
                  trace-jit-graft-budget trace-jit-observe-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
                  silicon-entropy-sanitize-mbits entropy-feedback-govern-gamma)
+        (only-in :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
+                 trace-jit-stage-commit-decision)
         (only-in "logit-entropy-sensor.ss"
                  logit-entropy-sensor? logit-entropy-sensor-poll-wave!)
+        (only-in "entropy-certificate-bridge.ss"
+                 entropy-certificate-bridge? entropy-certificate-bridge-observe-wave!)
         (only-in "trace-jit-wave-bridge.ss"
                  trace-jit-wave-bridge? trace-jit-bridge-reset-context!
                  trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
-                 trace-jit-bridge-observe-committed! trace-jit-bridge-flush-tail!)
+                 trace-jit-bridge-record-hit! trace-jit-bridge-observe-committed!
+                 trace-jit-bridge-flush-tail!)
         (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  make-cow-registry cow-registry-get cow-registry-put! cow-registry-keys platform-max-batch-cap)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
@@ -75,31 +80,17 @@
   decode-engine-trace-jit-bridge
   decode-engine-attach-entropy-sensor!
   decode-engine-entropy-sensor
+  decode-engine-attach-cert-bridge!
+  decode-engine-cert-bridge
   decode-engine-reset!
   decode-engine-run!)
 
-;; -------------------------------------------------------------------------
-;; 1. POO + L1 json-proto Strategy Hierarchy (Zero-Boilerplate Extensibility)
-;; -------------------------------------------------------------------------
-
+;; 1. POO + L1 json-proto Strategy Hierarchy
 (.def DecodeBase.
-  name:               "decode-base"
-  mode:               "spec-tree"
-  lossless?:          #t
-  max-batch:          32
-  max-gamma:          15
-  init-gamma:         4
-  enable-suffix?:     #t
-  suffix-min-n:       2
-  suffix-max-n:       8
-  enable-mtp?:        #f
-  enable-tree?:       #f
-  tree-branch:        2
-  expert-budget:      0
-  use-ascent-causal?: #t
-  use-scheme-amx?:    #t
-  persistent-rpc?:    #t
-  description:        "Base prototype for Kontinuum model-blind lossless Shannon-entropy-governed decode strategies")
+  name: "decode-base" mode: "spec-tree" lossless?: #t max-batch: 32 max-gamma: 15 init-gamma: 4
+  enable-suffix?: #t suffix-min-n: 2 suffix-max-n: 8 enable-mtp?: #f enable-tree?: #f tree-branch: 2
+  expert-budget: 0 use-ascent-causal?: #t use-scheme-amx?: #t persistent-rpc?: #t
+  description: "Base prototype for Kontinuum model-blind lossless Shannon-entropy-governed decode strategies")
 
 (def *salvage-graft-enabled* (make-parameter #t))
 
@@ -365,7 +356,8 @@
    l2-prop
    entropy-gov
    trace-jit
-   entropy-sens)
+   entropy-sens
+   cert-bridge)
   transparent: #t
   id: tao3k/kontinuum#decode-engine)
 
@@ -375,12 +367,15 @@
 (def decode-engine-l2-propagator %decode-engine-l2-prop)
 (def decode-engine-trace-jit-bridge %decode-engine-trace-jit)
 (def decode-engine-entropy-sensor %decode-engine-entropy-sens)
+(def decode-engine-cert-bridge %decode-engine-cert-bridge)
 (def (decode-engine-bpat-stats (eng : %decode-engine)) (entropy-governor-stats (%decode-engine-entropy-gov eng)))
 (def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop) (set! (%decode-engine-l2-prop eng) prop) eng)
 (def (decode-engine-attach-trace-jit-bridge! (eng : %decode-engine) bridge)
   (set! (%decode-engine-trace-jit eng) (and (trace-jit-wave-bridge? bridge) bridge)) eng)
 (def (decode-engine-attach-entropy-sensor! (eng : %decode-engine) sens)
   (set! (%decode-engine-entropy-sens eng) (and (logit-entropy-sensor? sens) sens)) eng)
+(def (decode-engine-attach-cert-bridge! (eng : %decode-engine) bridge)
+  (set! (%decode-engine-cert-bridge eng) (and (entropy-certificate-bridge? bridge) bridge)) eng)
 
 (def (make-decode-engine strategy-or-name (backend : decode-backend)
                          entropy-gov: (egov #f))
@@ -396,20 +391,10 @@
                    egov
                    (create-entropy-tree-governor
                      2380000000.0 #f (decode-backend-recurrent? backend)))))
-      (make-%decode-engine strat
-                           backend
-                           (make-suffix-drafter smin smax 8192)
-                           ig
-                           (make-s32vector (max 1 mb) 0)
-                           (make-s32vector (max 1 mb) -1)
-                           (make-s32vector (max 1 mb) 0)
-                           0
-                           0
-                           (make-empty-hot-suffix 0)
-                           #f
-                           gov
-                           #f
-                           #f))))
+      (make-%decode-engine strat backend (make-suffix-drafter smin smax 8192) ig
+                           (make-s32vector (max 1 mb) 0) (make-s32vector (max 1 mb) -1)
+                           (make-s32vector (max 1 mb) 0) 0 0 (make-empty-hot-suffix 0)
+                           #f gov #f #f #f))))
 
 (def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
   (let ((strat (%decode-engine-strategy eng))
@@ -536,15 +521,19 @@
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
 
 (def (%poll-entropy-sensor! (eng : %decode-engine) egov (B : :fixnum))
-  (let ((sens (%decode-engine-entropy-sens eng)))
+  (let ((sens (%decode-engine-entropy-sens eng))
+        (cb   (%decode-engine-cert-bridge eng)))
     (if (logit-entropy-sensor? sens)
       (let-values (((fresh? _mx sh mm) (logit-entropy-sensor-poll-wave! sens B)))
         (if fresh?
           (let* ((ew (entropy-governor-observe-silicon-entropy! egov sh))
                  (hm (silicon-entropy-sanitize-mbits (flfinite? ew) (inexact->exact (round (* ew 1000.0)))))
                  (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (* mm 1000.0))) 0)))
+            (when (entropy-certificate-bridge? cb) (entropy-certificate-bridge-observe-wave! cb #t hm mg))
             (values #t hm mg))
-          (values #f 0 0)))
+          (begin
+            (when (entropy-certificate-bridge? cb) (entropy-certificate-bridge-observe-wave! cb #f 0 0))
+            (values #f 0 0))))
       (values #f 0 0))))
 
 (def (%decode-finish strat emitted waves d-prop d-acc full-acc rollbacks gamma t0)
@@ -645,33 +634,36 @@
                                                        (.@ strat lossless?) #f))
                               '())))
                  (graft-cap (if (and rec? (not lin-only?)) (min (+ 1 cap-g) 8) (+ 1 cap-g)))
-                 (tjit-xs
+                 (tjit-pair
                    (if (and tjb-ok? (.@ strat lossless?) (not stoch?) (> cap-g 0))
-                     (let-values (((_wl td _tr _ml)
+                     (let-values (((_wl td tr _ml)
                                    (trace-jit-bridge-peek-chain! tjb cur (+ 1 cap-g) rec? #f #f (+ 1 cap-g))))
                        (if (u32vector? td)
                          (let ((n (trace-jit-graft-budget #t stoch? cap-g 1 (+ 1 cap-g) (u32vector-length td))))
-                           (let cp ((i (- n 1)) (acc '())) (if (< i 0) acc (cp (- i 1) (cons (u32vector-ref td i) acc)))))
-                         '()))
-                     '()))
-                 (tree-n
-                   (let* ((tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
-                                            (or (> tree-n0 1) (pair? sal-xs) (pair? tjit-xs))
-                                            (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
-                                     (let* ((rem-room (- graft-cap tree-n0))
-                                            (mtp-xs   (if (> rem-room 0) ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room)) '())))
-                                       (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
-                                     tree-n0))
-                          (tree-n2 (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
-                                     (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs) tree-n1))
-                          (tjit-bud (trace-jit-graft-budget (.@ strat lossless?) stoch? cap-g tree-n2 graft-cap (length tjit-xs))))
-                     (if (and use-tree? (> tjit-bud 0))
-                       (begin (when (<= tree-n2 1) (s32vector-set! toks-in 0 cur) (s32vector-set! pars-in 0 -1))
-                              (%graft-tree-branch! toks-in pars-in (max 1 tree-n2) graft-cap
-                                (let take ((xs tjit-xs) (k tjit-bud) (acc '()))
-                                  (if (or (<= k 0) (null? xs)) (reverse acc) (take (cdr xs) (- k 1) (cons (car xs) acc))))))
-                       tree-n2)))
-                 (used-tjit? (and (pair? tjit-xs) (> tree-n tree-n0)))
+                           (cons tr (let cp ((i (- n 1)) (acc '())) (if (< i 0) acc (cp (- i 1) (cons (u32vector-ref td i) acc))))))
+                         '(#f)))
+                     '(#f)))
+                 (tjit-tier (car tjit-pair))
+                 (tjit-xs   (cdr tjit-pair))
+                 (tree-n2
+                   (let ((tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
+                                           (or (> tree-n0 1) (pair? sal-xs) (pair? tjit-xs))
+                                           (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
+                                    (let* ((rem-room (- graft-cap tree-n0))
+                                           (mtp-xs   (if (> rem-room 0) ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room)) '())))
+                                      (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
+                                    tree-n0)))
+                     (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
+                       (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs) tree-n1)))
+                 (tjit-bud  (trace-jit-graft-budget (.@ strat lossless?) stoch? cap-g tree-n2 graft-cap (length tjit-xs)))
+                 (tree-n    (if (and use-tree? (> tjit-bud 0))
+                              (begin (when (<= tree-n2 1) (s32vector-set! toks-in 0 cur) (s32vector-set! pars-in 0 -1))
+                                     (%graft-tree-branch! toks-in pars-in (max 1 tree-n2) graft-cap
+                                       (let take ((xs tjit-xs) (k tjit-bud) (acc '()))
+                                         (if (or (<= k 0) (null? xs)) (reverse acc) (take (cdr xs) (- k 1) (cons (car xs) acc))))))
+                              tree-n2))
+                 (used-tjit? (trace-jit-stage-commit-decision (pair? tjit-xs) use-tree? (> tree-n tree-n2) (and (not use-tree?) (pair? tjit-xs))))
+                 (_rec-tjit  (when (and used-tjit? tjb-ok? (symbol? tjit-tier)) (trace-jit-bridge-record-hit! tjb tjit-tier)))
                  (from-suffix? (> tree-n0 1)))
             (let-values (((draft lin-suf?) (cond ((> tree-n 1) (values '() from-suffix?))
                                                  ((and (not use-tree?) (pair? tjit-xs)) (values tjit-xs #f))

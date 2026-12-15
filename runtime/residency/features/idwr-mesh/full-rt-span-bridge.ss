@@ -738,24 +738,29 @@
 
 ;; Off-lock generation-guarded resumable MAP_SHARED MADV_WILLNEED PTE pre-wiring.
 (def (full-rt-worker-spawn-weight-wiring-locked!
-       (st : full-rt-worker-ctx) (gguf : :string) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)) => :boolean
+       (st : full-rt-worker-ctx) (gguf : :string) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)
+       (swap-pressure-fn (lambda () (values 0 0)))) => :boolean
   (let ((prog (and (full-rt-worker-ctx-rt st) (model-session-graph (full-rt-worker-ctx-rt st)))))
-    (weight-wiring-start! (full-rt-worker-ctx-wiring st) prog gguf active-turns-fn avail-ram-fn floor-mb)))
+    (weight-wiring-start! (full-rt-worker-ctx-wiring st) prog gguf active-turns-fn avail-ram-fn floor-mb swap-pressure-fn)))
 
 ;; Resume paused PTE wiring quiescently from the saved cursor when `active-turns == 0`.
 (def (full-rt-worker-resume-weight-wiring-locked!
-       (st : full-rt-worker-ctx) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)) => :boolean
+       (st : full-rt-worker-ctx) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)
+       (swap-pressure-fn (lambda () (values 0 0)))) => :boolean
   (let ((prog (and (full-rt-worker-ctx-rt st) (model-session-graph (full-rt-worker-ctx-rt st)))))
-    (weight-wiring-resume! (full-rt-worker-ctx-wiring st) prog active-turns-fn avail-ram-fn floor-mb)))
+    (weight-wiring-resume! (full-rt-worker-ctx-wiring st) prog active-turns-fn avail-ram-fn floor-mb swap-pressure-fn)))
 
 (def (full-rt-worker-wiring-stats (st : full-rt-worker-ctx))
   (weight-wiring-stats (full-rt-worker-ctx-wiring st)))
 
-;; Quiescent deferred weight-arena + megakernel + strict 0-ULP certified Super32 upgrade.
+;; Quiescent deferred weight-arena + megakernel + certified Super32 + MoE holographic upgrade.
 (def (full-rt-worker-upgrade-arena-locked!
-       (st : full-rt-worker-ctx) (active-turns : :fixnum) (avail-ram-mb : :fixnum) (floor-ram-mb : :fixnum := 8192)) => :boolean
+       (st : full-rt-worker-ctx) (active-turns : :fixnum) (avail-ram-mb : :fixnum) (floor-ram-mb : :fixnum := 8192)
+       (swap-used-mb : :fixnum := 0) (pressure-level : :fixnum := 0)) => :boolean
   (let ((rt (full-rt-worker-ctx-rt st)) (c4 (full-rt-worker-ctx-c4-stack st)))
     (if (and rt (c4-rewriter-stack? c4))
       (let ((prog (model-session-graph rt)))
-        (rewriter-stack-upgrade-deferred-arena! c4 prog (make-metal-tape-encoder prog) active-turns avail-ram-mb floor-ram-mb allow-sync-pack?: #t))
+        (rewriter-stack-upgrade-deferred-arena!
+          c4 prog (make-metal-tape-encoder prog) active-turns avail-ram-mb floor-ram-mb
+          allow-sync-pack?: #t swap-used-mb: swap-used-mb pressure-level: pressure-level))
       #f)))

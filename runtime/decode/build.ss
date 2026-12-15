@@ -175,6 +175,7 @@
         "holographic-router-tap"
         "holographic-moe-corouter"
         "logit-entropy-sensor"
+        "entropy-certificate-bridge"
         "routed-attention-driver"
         "speculative-draft-engine"
         "super32-graph-rewriter"

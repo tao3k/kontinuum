@@ -54,6 +54,7 @@
   trace-jit-bridge-reset-context!
   trace-jit-bridge-seed-tokens!
   trace-jit-bridge-peek-chain!
+  trace-jit-bridge-record-hit!
   trace-jit-bridge-stage-proposal!
   trace-jit-bridge-propose-chain!
   trace-jit-bridge-observe-committed!
@@ -562,6 +563,16 @@
                   (if (fx<= dn 0)
                     (values 1 #f 'miss max-len)
                     (values (fx+ 1 dn) draft tier max-len)))))))))))
+
+;; Record a committed Trace-JIT proposal hit for callers that graft `peek-chain!`
+;; results directly into a multi-branch tree or linear draft chain.
+(def (trace-jit-bridge-record-hit! (bridge : trace-jit-wave-bridge) (tier : :symbol)) => :void
+  (using (b bridge :- trace-jit-wave-bridge)
+    (set! b.last-hit-tier tier)
+    (set! b.live-hits (fx+ b.live-hits 1))
+    (when b.canonical-active? (set! b.quotient-hits (fx+ b.quotient-hits 1)))
+    (when (eq? tier 'lo4) (set! b.lo-hits (fx+ b.lo-hits 1))))
+  (void))
 
 ;; Commit a winning Trace-JIT proposal returned by `trace-jit-bridge-peek-chain!`
 ;; into `out-toks`/`out-pars` and record hit telemetry (ALWAYS GPU `0-ULP` verified).

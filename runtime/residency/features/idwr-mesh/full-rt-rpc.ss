@@ -36,12 +36,13 @@
         (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
                  graph-tape-compile-or-patch-range!)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-                 c4-rewriter-stack? create-c4-rewriter-stack
-                 c4-rewriter-stack-attach-live-four-dim!
-                 c4-rewriter-stack-active-logit-entropy-sensor
-                 c4-rewriter-stack-on-turn-reset!
-                 c4-rewriter-stack-sync-hologram-after-prefill!
-                 c4-rewriter-stack-free-owned!)
+                 c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
+                 c4-rewriter-stack-active-logit-entropy-sensor c4-rewriter-stack-active-certified-super32
+                 c4-rewriter-stack-active-holographic-moe-corouter c4-rewriter-stack-on-turn-reset!
+                 c4-rewriter-stack-sync-hologram-after-prefill! c4-rewriter-stack-free-owned!)
+        (only-in :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
+                 create-entropy-certificate-bridge entropy-certificate-bridge-reset!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate ArgmaxInvariantCert.)
         "worker-acceleration-telemetry.ss"
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
@@ -49,7 +50,9 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-available-ram-bytes)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-hw-available-ram-bytes host-os-detailed-memory-telemetry
+                 host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-file-exists?
                  host-storage-path-expand host-transport-open-tcp-client)
@@ -131,6 +134,9 @@
 (def (%live-avail-ram-mb) => :fixnum
   (let ((b (host-hw-available-ram-bytes)))
     (if (and (integer? b) (> b 0)) (:- (quotient b 1048576) :fixnum) 16384)))
+(def (%live-swap-pressure)
+  (let ((t (host-os-detailed-memory-telemetry)))
+    (values (host-memory-telemetry-swap-used-mib t) (host-memory-telemetry-kernel-pressure-level t))))
 (def (%resolve-session-max-seq) => :fixnum (if (fx>= (%live-avail-ram-mb) 10240) 8192 4096))
 (def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
 (def %full-rt-active-turns (make-atomic-fxbox 0))
@@ -202,9 +208,10 @@
           (.call pp .stage-libraries! prog))
         (let* ((tenc (make-metal-tape-encoder prog))
                (c4   (create-c4-rewriter-stack))
-               (_4d  (c4-rewriter-stack-attach-live-four-dim!
-                       c4 prog tenc (%live-avail-ram-mb) 8192
-                       allow-sync-arena-pack?: allow-sync-pack?))
+               (_4d  (let-values (((swp prs) (%live-swap-pressure)))
+                       (c4-rewriter-stack-attach-live-four-dim!
+                         c4 prog tenc (%live-avail-ram-mb) 8192
+                         allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
                (act  (make-metal-wave-actuator prog))
                (b    (make-actuator-decode-backend
                        act
@@ -265,8 +272,9 @@
                 (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
                 (%ensure-slot-backend-locked! st strat #f
                   (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))
-                (full-rt-worker-upgrade-arena-locked!
-                  st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192)
+                (let-values (((swp prs) (%live-swap-pressure)))
+                  (full-rt-worker-upgrade-arena-locked!
+                    st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192 swp prs))
                 ;; Minimal-lock pure-CPU PSO pre-resolution (`B=1` decode + `B=16` prefill):
                 ;; cuts warm FIFO lock hold time so Turn 1 never stalls behind `B=2/4/8`.
                 (unless was-warm?
@@ -303,7 +311,7 @@
                     (full-rt-worker-spawn-weight-wiring-locked!
                       st prefetch-gguf
                       (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
-                      %live-avail-ram-mb 8192))
+                      %live-avail-ram-mb 8192 %live-swap-pressure))
                   (host-port-write-subu8vector!
                     (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss))
                     0 64 conn)
@@ -544,26 +552,23 @@
                                 (else
                                  (let* ((eng (make-decode-engine strat bk))
                                         (c4  (full-rt-worker-ctx-c4-stack st))
-                                        (_tj (decode-engine-attach-trace-jit-bridge!
-                                               eng (full-rt-worker-ensure-trace-jit-locked! st)))
+                                        (cb  (and (c4-rewriter-stack? c4)
+                                                  (create-entropy-certificate-bridge
+                                                    caller-floor: ArgmaxInvariantCert.
+                                                    cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
+                                                    holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
+                                                    tenc-opt: (make-metal-tape-encoder prog))))
+                                        (_tj (decode-engine-attach-trace-jit-bridge! eng (full-rt-worker-ensure-trace-jit-locked! st)))
                                         (_es (when (c4-rewriter-stack? c4)
-                                               (decode-engine-attach-entropy-sensor!
-                                                 eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
-                                        (tel (decode-engine-run!
-                                               eng
-                                               (model-session-next-input-tok rt)
-                                               (model-session-last-prompt-ids rt)
-                                               max-toks temp seed
-                                               emit-token!
-                                               flush-wave!)))
-                                   (vector
-                                     (decode-telemetry-tokens-emitted tel)
-                                     (decode-telemetry-waves tel)
-                                     (decode-telemetry-draft-proposed tel)
-                                     (decode-telemetry-draft-accepted tel)
-                                     (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
-                                     (inexact->exact (round (decode-telemetry-elapsed-ms tel)))
-                                     (decode-engine-entropy-governor eng))))))
+                                               (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
+                                        (_cb (when cb (entropy-certificate-bridge-reset! cb) (decode-engine-attach-cert-bridge! eng cb)))
+                                        (tel (decode-engine-run! eng (model-session-next-input-tok rt) (model-session-last-prompt-ids rt)
+                                                                 max-toks temp seed emit-token! flush-wave!)))
+                                   (vector (decode-telemetry-tokens-emitted tel) (decode-telemetry-waves tel)
+                                           (decode-telemetry-draft-proposed tel) (decode-telemetry-draft-accepted tel)
+                                           (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
+                                           (inexact->exact (round (decode-telemetry-elapsed-ms tel)))
+                                           (decode-engine-entropy-governor eng) cb)))))
                              ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
                              (_kv-sync (unless use-span?
                                          (%sync-stream-live-kv-locked!
@@ -588,8 +593,10 @@
                                                  (memv (car em-rev) (model-session-eos-ids rt))))
                                  (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0))
                                  (egov-opt  (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
-                                 (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st)))
-                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res)))
+                                 (cb-opt    (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
+                                 (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st))
+                                                         ((swp prs) (%live-swap-pressure)))
+                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs)))
                                  (meta-len  (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn
@@ -600,8 +607,9 @@
                                 meta-u8 meta-len)
                               (force-output conn)))
                             (when (fx= (release-turn-once!) 0)
-                              (full-rt-worker-upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192)
-                              (full-rt-worker-resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192))))))))))))
+                              (let-values (((swp prs) (%live-swap-pressure)))
+                                (full-rt-worker-upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192 swp prs))
+                              (full-rt-worker-resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure))))))))))))
               (finally (release-turn-once!)))))))))
 
 (def (%client-next-seq! client) => :fixnum

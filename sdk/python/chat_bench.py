@@ -97,6 +97,7 @@ try:
         print_presets,
         resolve_default_serve_bin,
         resolve_repo_path,
+        serve_bin_staleness_reason,
         should_use_serve_dev,
     )
 except ImportError:
@@ -115,6 +116,7 @@ except ImportError:
         print_presets,
         resolve_default_serve_bin,
         resolve_repo_path,
+        serve_bin_staleness_reason,
         should_use_serve_dev,
     )
 
@@ -197,8 +199,8 @@ class ManagedServer:
             )
             gemma_gguf = str(resolve_repo_path(GEMMA4_GGUF))
             qwen_gguf = str(resolve_repo_path(QWEN4_GGUF))
-            use_dev = should_use_serve_dev(self.serve_bin, self.explicit_bin, self.force_serve_dev)
-            if not use_dev and self.serve_bin.is_file() and self.serve_bin.name == "kontinuum":
+            stale_reason = serve_bin_staleness_reason(self.serve_bin, self.explicit_bin, self.force_serve_dev)
+            if stale_reason is None and self.serve_bin.is_file() and self.serve_bin.name == "kontinuum":
                 cmd = [
                     str(self.serve_bin),
                     self.gambit_opts,
@@ -222,7 +224,8 @@ class ManagedServer:
                 f'(main "serve" "{self.port}" "--model-root" {json.dumps(models_root)} '
                 f'"--gemma-gguf" {json.dumps(gemma_gguf)} "--qwen-gguf" {json.dumps(qwen_gguf)})'
             )
-            return [gxi, self.gambit_opts, "-e", expr], f"idwr-sse ({self.spec.default_model}, worker_port={self.port + 1})"
+            fb_tag = f"gxi-fallback: {stale_reason}" if stale_reason else "gxi-fallback"
+            return [gxi, self.gambit_opts, "-e", expr], f"idwr-sse [{fb_tag}] ({self.spec.default_model}, worker_port={self.port + 1})"
 
         model_rel = self.env.get("KONTINUUM_MODEL_DIR", "")
         model_path = resolve_repo_path(model_rel)
@@ -401,10 +404,22 @@ def _print_acceleration_summary(base_url: str) -> None:
         )
     holo = accel.get("holographic_moe")
     if isinstance(holo, dict):
+        kept_raw = ""
+        if holo.get("hw_raw_unique", 0) > 0:
+            kept_raw = f", kept={holo.get('hw_kept_unique', 0)}/{holo.get('hw_raw_unique', 0)}"
         parts.append(
             f"holo=(L={holo.get('n_moe_layers', 0)}, coords={holo.get('holo_coords', 0)}, "
-            f"up={holo.get('mask_uploads', 0)}, clr={holo.get('slc_ring_clears', 0)})"
+            f"up={holo.get('mask_uploads', 0)}, clr={holo.get('slc_ring_clears', 0)}{kept_raw})"
         )
+    cmor = accel.get("certificate_morph")
+    if isinstance(cmor, dict):
+        parts.append(
+            f"cert=({cmor.get('effective_cert')}, m={cmor.get('morph_count', 0)}, "
+            f"r={cmor.get('relax_count', 0)}/t={cmor.get('tighten_count', 0)}, pr={cmor.get('tape_promos', 0)})"
+        )
+    swp = accel.get("swap_guard")
+    if isinstance(swp, dict):
+        parts.append(f"swap=({swp.get('swap_mb', 0)}MiB, p={swp.get('pressure', 0)})")
     wire = accel.get("weight_wiring")
     if isinstance(wire, dict):
         res_n = wire.get("resumes", 0)

@@ -35,6 +35,8 @@
                  entropy-sensor-attach-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
                  holographic-moe-attach-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
+                 swap-guard-admit-arena-pack?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
@@ -228,7 +230,9 @@
                                               (tenc : graph-tape-encoder)
                                               (avail-ram-mb : :fixnum)
                                               (floor-ram-mb : :fixnum := 8192)
-                                              allow-sync-arena-pack?: (allow-pack? : :boolean := #t)) => :list
+                                              allow-sync-arena-pack?: (allow-pack? : :boolean := #t)
+                                              swap-used-mb: (swap-used-mb : :fixnum := 0)
+                                              pressure-level: (pressure-level : :fixnum := 0)) => :list
   (when prog (gpu-prog-has-recurrent? prog))
   (let* ((ssf      (c4-rewriter-stack-attach-superstage! stack tenc))
          (g-layers (if prog (super-topm-discover-global-layers prog) '()))
@@ -248,7 +252,8 @@
          (admit-q4 (and (not has-moe?)
                         (> est-b 0)
                         (<= est-b +q4gpu-auto-max-dense-bytes+)
-                        (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-mb floor-ram-mb)))
+                        (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-mb floor-ram-mb)
+                        (swap-guard-admit-arena-pack? avail-ram-mb est-mb floor-ram-mb swap-used-mb pressure-level)))
          (q4ar     (and admit-q4
                         (with-catch
                           (lambda (e)
@@ -307,7 +312,9 @@
        (active-turns : :fixnum)
        (avail-ram-mb : :fixnum)
        (floor-ram-mb : :fixnum := 8192)
-       allow-sync-pack?: (allow-pack? : :boolean := #t)) => :boolean
+       allow-sync-pack?: (allow-pack? : :boolean := #t)
+       swap-used-mb: (swap-used-mb : :fixnum := 0)
+       pressure-level: (pressure-level : :fixnum := 0)) => :boolean
   (when prog (gpu-prog-has-recurrent? prog))
   (using (st stack :- c4-rewriter-stack)
     (let* ((has-moe? (and prog (gpu-program-has-moe? prog)))
@@ -319,7 +326,9 @@
            (admit-q4 (and (<= est-b +q4gpu-auto-max-dense-bytes+)
                           (deferred-arena-upgrade-admissible?
                             has-moe? has-q4? allow-pack? active-turns
-                            avail-ram-mb est-mb floor-ram-mb)))
+                            avail-ram-mb est-mb floor-ram-mb)
+                          (swap-guard-admit-arena-pack?
+                            avail-ram-mb est-mb floor-ram-mb swap-used-mb pressure-level)))
            (q4-ok?   (if (not admit-q4)
                        #f
                        (let* ((q4ar (with-catch
