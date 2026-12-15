@@ -173,8 +173,8 @@
 (def %cluster-down-hook-ct (new-eq-concurrent-table 32))
 
 (def (cluster-set-worker-down-hook! (cs : cluster-state) hook) => :void
-  (let ((b (eq-ct-get-or-create! %cluster-down-hook-ct cs (lambda () (box #f)))))
-    (set-box! b hook)))
+  (let ((b (eq-ct-get-or-create! %cluster-down-hook-ct cs (lambda () (make-atomic-box #f)))))
+    (atomic-box-set! b hook (memory-order release))))
 
 (def (mark-worker-down! (cs : cluster-state) (node-id-or-did : :string))
   => :fixnum
@@ -187,7 +187,7 @@
                (_      (atomic-fxbox-fetch-add! s.failover-events-b 1 (memory-order relaxed)))
                (new-ep (bump-cluster-epoch-locked! s wid))
                (b      (eq-ct-ref %cluster-down-hook-ct cs))
-               (hook   (and (box? b) (unbox b))))
+               (hook   (and b (atomic-box-ref b (memory-order acquire)))))
           (when (procedure? hook)
             (with-catch
               (lambda (e)

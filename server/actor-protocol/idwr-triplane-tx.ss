@@ -263,13 +263,15 @@
 (def (make-gpu-proposer-engine eid prof ptoks mapper
                                       max-new-tokens: (max-new 4)
                                       eos-token-id: (eos -1))
-  (.o (:: @ GpuModelProposerEngine.)
-      engine-id: eid
-      profile: prof
-      prompt-tokens: ptoks
-      max-new-tokens: max-new
-      eos-token-id: eos
-      tokens->cands: mapper))
+  (let ((inst (.o (:: @ GpuModelProposerEngine.)
+                  engine-id: eid
+                  profile: prof
+                  prompt-tokens: ptoks
+                  max-new-tokens: max-new
+                  eos-token-id: eos
+                  tokens->cands: mapper)))
+    (force-object inst)
+    inst))
 
 (.def (RemoteFastRpcEvaluatorEngine. self [EpistemicEngine.])
   engine-id:  'remote-fastrpc-evaluator
@@ -301,11 +303,13 @@
           (list GpuModelProposerEngine. RemoteFastRpcEvaluatorEngine.))
 
 (def (make-remote-fastrpc-evaluator-engine eid tcp-port actor-name: (aname "idwr-remote-eval"))
-  (.o (:: @ RemoteFastRpcEvaluatorEngine.)
-      engine-id: eid
-      actor-name: aname
-      port: tcp-port
-      seq-box: (make-atomic-fxbox 2000)))
+  (let ((inst (.o (:: @ RemoteFastRpcEvaluatorEngine.)
+                  engine-id: eid
+                  actor-name: aname
+                  port: tcp-port
+                  seq-box: (make-atomic-fxbox 2000))))
+    (force-object inst)
+    inst))
 
 ;;; =========================================================================
 ;;; 3. Workspace-Aware Real Formal Oracles (clang + cbmc --z3 + sysml)

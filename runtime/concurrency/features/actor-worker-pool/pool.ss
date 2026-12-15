@@ -30,6 +30,8 @@
   (struct-out lane-scratch-registry)
   actor-worker-pool-epoch
   actor-worker-pool-closed?
+  actor-worker-pool-teardown-fault-count
+  reset-actor-worker-pool-teardown-fault-count!
   actor-worker-pool-register-start-hook!
   create-actor-worker-pool
   actor-worker-pool-close!
@@ -97,6 +99,24 @@
   (using (p pool :- actor-worker-pool)
     (fx= (:- (atomic-fxbox-ref p.closed-b (memory-order acquire)) :fixnum) 1)))
 
+(def %actor-worker-pool-teardown-faults (make-atomic-fxbox 0))
+
+(def (actor-worker-pool-teardown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %actor-worker-pool-teardown-faults (memory-order acquire)) :fixnum))
+
+(def (reset-actor-worker-pool-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %actor-worker-pool-teardown-faults 0 (memory-order release))
+  (void))
+
+(def (%pool-teardown-step! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %actor-worker-pool-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda ()
+      (thunk)
+      (void))))
+
 (def (%rollback-partial-spawn! (req-chs : :vector)
                                (actors : :vector)
                                done-ch
@@ -106,18 +126,18 @@
     (when (fx< k started)
       (let ((rch (vector-ref req-chs k)))
         (when rch
-          (with-catch void (lambda () (channel-put rch 'shutdown)))))
+          (%pool-teardown-step! (lambda () (channel-put rch 'shutdown)))))
       (slp (fx+ k 1))))
   (let jlp ((k 0))
     (when (fx< k started)
       (let ((act (vector-ref actors k)))
         (when act
-          (with-catch void (lambda () (host-thread-join! act)))))
+          (%pool-teardown-step! (lambda () (host-thread-join! act)))))
       (let ((rch (vector-ref req-chs k)))
         (when rch
-          (with-catch void (lambda () (channel-close rch)))))
+          (%pool-teardown-step! (lambda () (channel-close rch)))))
       (jlp (fx+ k 1))))
-  (with-catch void (lambda () (channel-close done-ch)))
+  (%pool-teardown-step! (lambda () (channel-close done-ch)))
   (void))
 
 ;; Spawn a persistent Gerbil actor worker pool with `workers >= 1` total lanes
@@ -207,17 +227,17 @@
         (let ((bg (vector-length p.req-chs)))
           (let slp ((k 0))
             (when (fx< k bg)
-              (with-catch void
+              (%pool-teardown-step!
                 (lambda () (channel-put (vector-ref p.req-chs k) 'shutdown)))
               (slp (fx+ k 1))))
           (let jlp ((k 0))
             (when (fx< k bg)
-              (with-catch void
+              (%pool-teardown-step!
                 (lambda () (host-thread-join! (vector-ref p.actors k))))
-              (with-catch void
+              (%pool-teardown-step!
                 (lambda () (channel-close (vector-ref p.req-chs k))))
               (jlp (fx+ k 1))))
-          (with-catch void (lambda () (channel-close p.done-ch)))))
+          (%pool-teardown-step! (lambda () (channel-close p.done-ch)))))
       (void))))
 
 ;; Drain `dispatched` completion tokens from `done-ch` for wave `ep`.
@@ -521,7 +541,7 @@
                     (let-values (((new-cell old-cell old-drain)
                                   (with-catch
                                     (lambda (e)
-                                      (with-catch void (lambda () (actor-worker-pool-close! np)))
+                                      (%pool-teardown-step! (lambda () (actor-worker-pool-close! np)))
                                       (raise e))
                                     (lambda ()
                                       (with-completion-fifo-gate s.mu

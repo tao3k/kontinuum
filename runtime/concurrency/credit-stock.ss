@@ -454,7 +454,8 @@
 (defstruct takeover-tracker
   ((flights-ct : :object) (by-node-ct : :object)
    (stat-registered-b : :object) (stat-completed-b : :object)
-   (stat-taken-over-b : :object) (stat-late-blocked-b : :object) (stat-wakeups-b : :object))
+   (stat-taken-over-b : :object) (stat-late-blocked-b : :object)
+   (stat-wakeups-b : :object) (stat-wakeup-faults-b : :object))
   final: #t)
 
 (def (new-takeover-tracker (min-buckets : :fixnum := 128)) => takeover-tracker
@@ -462,7 +463,7 @@
     (make-concurrent-table (fxmax 16 min-buckets) equal? equal?-hash)
     (make-concurrent-table 64 equal? equal?-hash)
     (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
-    (make-fx-counter 0) (make-fx-counter 0)))
+    (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)))
 
 (def (%unlink-node-flight! (tr : takeover-tracker) (node-id : :string) (fid : :string)) => :void
   (let ((raw (concurrent-table-ref (takeover-tracker-by-node-ct tr) node-id #f)))
@@ -506,8 +507,14 @@
 
 (def (%notify-waiters! (tr : takeover-tracker) (ths : :list) msg) => :void
   (for-each (lambda (th)
-              (with-catch void (lambda () (host-thread-send th msg)))
-              (fx-counter-add! (takeover-tracker-stat-wakeups-b tr) 1))
+              (with-catch
+                (lambda (_e)
+                  (fx-counter-add! (takeover-tracker-stat-wakeup-faults-b tr) 1)
+                  (void))
+                (lambda ()
+                  (host-thread-send th msg)
+                  (fx-counter-add! (takeover-tracker-stat-wakeups-b tr) 1)
+                  (void))))
             ths))
 
 (def (flight-register-waiter! (tr : takeover-tracker) (flight-id : :string) th) => :boolean
@@ -601,4 +608,5 @@
       (completed . ,(fx-counter-ref t.stat-completed-b))
       (taken-over . ,(fx-counter-ref t.stat-taken-over-b))
       (late-or-duplicate-blocked . ,(fx-counter-ref t.stat-late-blocked-b))
-      (zero-sleep-wakeups . ,(fx-counter-ref t.stat-wakeups-b)))))
+      (zero-sleep-wakeups . ,(fx-counter-ref t.stat-wakeups-b))
+      (wakeup-faults . ,(fx-counter-ref t.stat-wakeup-faults-b)))))

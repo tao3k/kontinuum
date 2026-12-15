@@ -43,11 +43,54 @@
         (only-in :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
                  MarkovExpertTrajectoryPredictor.
                  ZeroCopyMetalMoeActuator.
-                 SlidingWindowMoeScheduler.)
+                 SlidingWindowMoeScheduler.
+                 make-markov-expert-predictor
+                 markov-predictor-observe-wave!
+                 markov-predictor-predict-layer
+                 markov-predictor-stats
+                 make-zero-copy-metal-moe-actuator
+                 metal-moe-actuator-close!
+                 make-sliding-window-moe-scheduler
+                 sliding-moe-close!)
         (only-in :tao3k/kontinuum/server/actor-protocol/serve-ensemble
                  serve-ensemble-teardown-fault-count
                  reset-serve-ensemble-teardown-fault-count!
-                 stop-serve-ensemble-listener!))
+                 stop-serve-ensemble-listener!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+                 actor-worker-pool-teardown-fault-count
+                 reset-actor-worker-pool-teardown-fault-count!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 ws-steal-pool-teardown-fault-count
+                 reset-ws-steal-pool-teardown-fault-count!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 cont-word-pack
+                 +CONT-STATE-PENDING+
+                 +CONT-MODE-ONE-SHOT+)
+        (only-in :tao3k/kontinuum/runtime/concurrency/continuation-core
+                 make-continuation-resource
+                 make-frame-demand-descriptor)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+                 +FIBER-PENDING+
+                 make-suspended-fiber
+                 suspended-fiber-state
+                 create-kont-fiber-scheduler
+                 actor-exec-clone-fiber!
+                 actor-exec-lane-c-rollback-drop-faults
+                 actor-exec-continuation-metrics-alist
+                 actor-exec-continuation-scheduler-close!)
+        (only-in :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
+                 engine-companion-teardown-fault-count
+                 reset-engine-companion-teardown-fault-count!
+                 stop-engine-companion-thread!)
+        (only-in :tao3k/kontinuum/server/actor-protocol/cluster-race-quorum-dispatch
+                 cluster-waiter-cancel-fault-count
+                 reset-cluster-waiter-cancel-fault-count!)
+        (only-in :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
+                 idwr-mesh-actor-teardown-fault-count
+                 reset-idwr-mesh-actor-teardown-fault-count!)
+        (only-in :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles
+                 idwr-tcp-teardown-fault-count
+                 reset-idwr-tcp-teardown-fault-count!))
 
 (def (%al/nadfdp al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
@@ -412,4 +455,69 @@
       ;; 3. Ensemble listener teardown fault counter resets cleanly and stays zero on benign null stop
       (reset-serve-ensemble-teardown-fault-count!)
       (stop-serve-ensemble-listener! #f)
-      (check (serve-ensemble-teardown-fault-count) => 0))))
+      (check (serve-ensemble-teardown-fault-count) => 0))
+
+    (test-case "concurrency pool, fiber clone rollback, and actor-protocol atomic teardown and state invariants"
+      ;; 1. Resettable atomic teardown fault counters across concurrency pools & actor-protocol
+      (reset-actor-worker-pool-teardown-fault-count!)
+      (reset-ws-steal-pool-teardown-fault-count!)
+      (reset-engine-companion-teardown-fault-count!)
+      (reset-cluster-waiter-cancel-fault-count!)
+      (reset-idwr-mesh-actor-teardown-fault-count!)
+      (reset-idwr-tcp-teardown-fault-count!)
+      (check (actor-worker-pool-teardown-fault-count) => 0)
+      (check (ws-steal-pool-teardown-fault-count) => 0)
+      (check (cluster-waiter-cancel-fault-count) => 0)
+      (check (idwr-mesh-actor-teardown-fault-count) => 0)
+      (check (idwr-tcp-teardown-fault-count) => 0)
+      ;; Passing a malformed thread target to `stop-engine-companion-thread!` accounts teardown faults (no silent swallow)
+      (stop-engine-companion-thread! 'not-a-thread)
+      (check (fx>= (engine-companion-teardown-fault-count) 1) => #t)
+      (reset-engine-companion-teardown-fault-count!)
+      ;; 2. Fiber clone rollback drop fault accounts telemetry AND still restores fiber header to PENDING
+      (let* ((sched (create-kont-fiber-scheduler 'rollback-fault-test 8))
+             (before (actor-exec-lane-c-rollback-drop-faults))
+             (bad-res (make-continuation-resource
+                        'bad-drop-res 'h
+                        (lambda (_h) (void))
+                        (lambda (_h) (error "boom-rollback-drop"))))
+             (hdr (cont-word-pack +CONT-STATE-PENDING+ +CONT-MODE-ONE-SHOT+ #f 0 1))
+             (fb  (make-suspended-fiber
+                    999 0 'test-yield #f hdr
+                    (lambda (_v) (void))
+                    (lambda () (error "boom-promote"))
+                    (list bad-res)
+                    (make-frame-demand-descriptor '() #f 0 0 0 "" 0 '() '()))))
+        (unwind-protect
+          (begin
+            (check-exception (actor-exec-clone-fiber! sched fb) true)
+            (check (suspended-fiber-state fb) => +FIBER-PENDING+)
+            (check (fx= (actor-exec-lane-c-rollback-drop-faults) (fx+ before 1)) => #t)
+            (check (fx>= (cdr (assoc "lane_c_rollback_drop_faults" (actor-exec-continuation-metrics-alist)))
+                         (fx+ before 1))
+                   => #t))
+          (actor-exec-continuation-scheduler-close! sched)))
+      ;; 3. Markov predictor atomic obs/pred counters & actuator/scheduler idempotent atomic-swap close
+      (let* ((pred (make-markov-expert-predictor 0.85))
+             (ths  (map (lambda (_tid)
+                          (spawn
+                            (lambda ()
+                              (let lp ((k 0))
+                                (when (fx< k 20)
+                                  (markov-predictor-predict-layer pred 'code 0 4)
+                                  (lp (fx+ k 1)))))))
+                        '(0 1 2 3 4 5 6 7))))
+        (for-each thread-join! ths)
+        (markov-predictor-observe-wave! pred 'code '((0 1 2 3)))
+        (let ((st (markov-predictor-stats pred)))
+          (check (%al/nadfdp st 'observations -1) => 1)
+          (check (%al/nadfdp st 'predictions -1) => 160)))
+      (let ((act (make-zero-copy-metal-moe-actuator "t-act" "" ""))
+            (sc  (make-sliding-window-moe-scheduler "t-sc" "" "" 4 64)))
+        (metal-moe-actuator-close! act)
+        (metal-moe-actuator-close! act)
+        (sliding-moe-close! sc)
+        (sliding-moe-close! sc)
+        (check (atomic-fxbox-ref (.@ act active-big-box) (memory-order acquire)) => 0)
+        (check (atomic-box-ref (.@ act exec-box) (memory-order acquire)) => #f)
+        (check (atomic-box-ref (.@ sc sched-box) (memory-order acquire)) => #f)))))

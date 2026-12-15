@@ -162,3 +162,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/proofs/lean/ConcurrencyLaneFaultAccountingAndAtomicRpcSequencingSafety.lean][ConcurrencyLaneFaultAccountingAndAtomicRpcSequencingSafety.lean]]
 - [[file:../../dev/proofs/quint/concurrency_lane_fault_accounting_and_atomic_rpc_sequencing_negative_mutants.qnt][concurrency_lane_fault_accounting_and_atomic_rpc_sequencing_negative_mutants.qnt]]
 - [[file:../../dev/sysml/runtime/thread-scheduler/concurrency-lane-fault-accounting-and-atomic-rpc-sequencing.sysml][concurrency-lane-fault-accounting-and-atomic-rpc-sequencing.sysml]]
+- [[file:../../dev/sysml/runtime/thread-scheduler/concurrency-pool-actor-teardown-and-atomic-state.sysml][concurrency-pool-actor-teardown-and-atomic-state.sysml]]

@@ -382,4 +382,18 @@
                 (fx-counter-add! split-brains 1)))
             (rlp (fx+ r 1))))
         (check (fx-counter-ref split-brains) => 0)
-        (check (fx-counter-ref total-wins) => 50)))))
+        (check (fx-counter-ref total-wins) => 50)))
+
+    ;; ------------------------------------------------------------------------
+    (test-case "6. Takeover waiter notification separates wakeup faults from successful wakeups"
+      (let ((tr (new-takeover-tracker 16)))
+        (flight-register! tr "wf-1" "node-a" 1 #f)
+        (check (flight-register-waiter! tr "wf-1" (current-thread)) => #t)
+        ;; Register an invalid waiter target so `host-thread-send` faults during completion.
+        (check (flight-register-waiter! tr "wf-1" 'not-a-thread) => #t)
+        (check (flight-try-complete! tr "wf-1" "node-a") => #t)
+        (let ((msg (thread-receive 1.0 #f)))
+          (check (and (pair? msg) (eq? (car msg) 'flight-completed)) => #t))
+        (let ((st (takeover-tracker-stats tr)))
+          (check (%al st 'zero-sleep-wakeups) => 1)
+          (check (%al st 'wakeup-faults) => 1))))))

@@ -36,6 +36,8 @@
         ws-pool-submit-async!
         ws-pool-await-async!
         ws-steal-pool-stats
+        ws-steal-pool-teardown-fault-count
+        reset-ws-steal-pool-teardown-fault-count!
         ensure-default-ws-pool!
         with-default-ws-pool
         default-ws-pool-for-each-range!
@@ -73,12 +75,40 @@
    (active-rem     :- :fixnum)
    (active-bg      :- :fixnum)
    (closed-slot    :- :fixnum)
-   (stat-waves     :- :fixnum)
-   (stat-chunks    :- :fixnum)
-   (stat-steals    :- :fixnum)
-   (stat-overflows :- :fixnum))
+   (stat-waves           :- :fixnum)
+   (stat-chunks          :- :fixnum)
+   (stat-steals          :- :fixnum)
+   (stat-overflows       :- :fixnum)
+   (stat-teardown-faults :- :fixnum))
   final: #t
   id: tao3k/kontinuum#ws-steal-pool)
+
+(def %ws-steal-pool-teardown-faults (make-atomic-fxbox 0))
+
+(def (ws-steal-pool-teardown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %ws-steal-pool-teardown-faults (memory-order acquire)) :fixnum))
+
+(def (reset-ws-steal-pool-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %ws-steal-pool-teardown-faults 0 (memory-order release))
+  (void))
+
+(def (%ws-inc-teardown-faults! pool-opt) => :void
+  (atomic-fxbox-fetch-add! %ws-steal-pool-teardown-faults 1 (memory-order relaxed))
+  (when (ws-steal-pool? pool-opt)
+    (let ((p (:- pool-opt ws-steal-pool)))
+      (let lp ()
+        (let* ((cur  (:- (struct-atomic-ref ws-steal-pool p stat-teardown-faults relaxed) :fixnum))
+               (prev (:- (struct-atomic-cas! ws-steal-pool p stat-teardown-faults cur (fx+ cur 1) relaxed) :fixnum)))
+          (unless (fx= prev cur) (lp))))))
+  (void))
+
+(def (%ws-teardown-step! pool-opt (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (%ws-inc-teardown-faults! pool-opt))
+    (lambda ()
+      (thunk)
+      (void))))
 
 (def (%ws-add-rem! (p : ws-steal-pool) (d : :fixnum)) => :void
   (let lp ()
@@ -159,18 +189,18 @@
                 (lp (fx+ misses 1)))))))))
   (void))
 
-(def (%ws-rollback-threads! (ths : :vector) (started : :fixnum)) => :void
+(def (%ws-rollback-threads! pool-opt (ths : :vector) (started : :fixnum)) => :void
   (let slp ((k 0 :- :fixnum))
     (when (fx< k started)
       (let ((th (vector-ref ths k)))
         (when (thread? th)
-          (with-catch void (lambda () (thread-send-fast! (:- th :thread) 'shutdown)))))
+          (%ws-teardown-step! pool-opt (lambda () (thread-send-fast! (:- th :thread) 'shutdown)))))
       (slp (fx+ k 1))))
   (let jlp ((k 0 :- :fixnum))
     (when (fx< k started)
       (let ((th (vector-ref ths k)))
         (when (thread? th)
-          (with-catch void (lambda () (host-thread-join! (:- th :thread))))))
+          (%ws-teardown-step! pool-opt (lambda () (host-thread-join! (:- th :thread))))))
       (jlp (fx+ k 1))))
   (void))
 
@@ -192,7 +222,7 @@
                  dch
                  0 #f
                  0 0 0 0 0 0 0 0
-                 #f #f 0 0 0 0 0 0 0)))
+                 #f #f 0 0 0 0 0 0 0 0)))
     (let ilp ((i 0 :- :fixnum))
       (when (fx< i w)
         (vector-set! dqs i (%new-ws-deque cap))
@@ -201,7 +231,7 @@
     (let ((started 0))
       (with-catch
         (lambda (e)
-          (%ws-rollback-threads! ths started)
+          (%ws-rollback-threads! pool ths started)
           (raise e))
         (lambda ()
           (let blp ((k 0 :- :fixnum))
@@ -237,11 +267,11 @@
         (let ((bg (vector-length p.threads)))
           (let slp ((k 0 :- :fixnum))
             (when (fx< k bg)
-              (with-catch void (lambda () (thread-send-fast! (vector-ref p.threads k) 'shutdown)))
+              (%ws-teardown-step! p (lambda () (thread-send-fast! (vector-ref p.threads k) 'shutdown)))
               (slp (fx+ k 1))))
           (let jlp ((k 0 :- :fixnum))
             (when (fx< k bg)
-              (with-catch void (lambda () (host-thread-join! (vector-ref p.threads k))))
+              (%ws-teardown-step! p (lambda () (host-thread-join! (vector-ref p.threads k))))
               (jlp (fx+ k 1))))))))
   (void))
 
@@ -337,7 +367,8 @@
       (waves_total . ,(:- (struct-atomic-ref ws-steal-pool p stat-waves acquire) :fixnum))
       (chunks_total . ,(:- (struct-atomic-ref ws-steal-pool p stat-chunks acquire) :fixnum))
       (steals_total . ,(:- (struct-atomic-ref ws-steal-pool p stat-steals acquire) :fixnum))
-      (overflow_chunks_total . ,(:- (struct-atomic-ref ws-steal-pool p stat-overflows acquire) :fixnum)))))
+      (overflow_chunks_total . ,(:- (struct-atomic-ref ws-steal-pool p stat-overflows acquire) :fixnum))
+      (teardown_faults_total . ,(:- (struct-atomic-ref ws-steal-pool p stat-teardown-faults acquire) :fixnum)))))
 
 ;; Borrow-fenced default work-stealing actor pool slot (inline MOP atomics + Completion):
 ;; drains every inflight sync and async wave to `inflight == 0` via `:std/sync/completion`

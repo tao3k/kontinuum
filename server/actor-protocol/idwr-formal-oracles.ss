@@ -42,7 +42,9 @@
         memtree-journal-consolidate-episode!
         spawn-idwr-tcp-bridge!
         idwr-tcp-exchange-frame
-        stop-idwr-tcp-bridge!)
+        stop-idwr-tcp-bridge!
+        idwr-tcp-teardown-fault-count
+        reset-idwr-tcp-teardown-fault-count!)
 
 ;;; =========================================================================
 ;;; 1. Pure-Scheme Process Output Helpers
@@ -232,6 +234,24 @@
 ;; Handler callback `(on-req decoded-alist) -> framed-reply-pair`.
 ;; Fail-closed frame length cap (`ADR-0176`, `REQ-JPROTO-89`): rejects zero or
 ;; oversized frames BEFORE heap allocation (`<= +idwr-tcp-max-frame-bytes+`).
+(def %idwr-tcp-teardown-faults (make-atomic-fxbox 0))
+
+(def (idwr-tcp-teardown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %idwr-tcp-teardown-faults (memory-order acquire)) :fixnum))
+
+(def (reset-idwr-tcp-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %idwr-tcp-teardown-faults 0 (memory-order release))
+  (void))
+
+(def (%idwr-tcp-teardown-step! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %idwr-tcp-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda ()
+      (thunk)
+      (void))))
+
 (def (spawn-idwr-tcp-bridge! (port-num : :fixnum) on-req-fn
                              max-frame-bytes: (max-bytes : :fixnum := +idwr-tcp-max-frame-bytes+))
   (let* ((cap     (if (and (fx> max-bytes 0) (fx<= max-bytes +idwr-tcp-max-frame-bytes+))
@@ -240,11 +260,11 @@
          (srv     (host-transport-open-tcp-server (list port-number: port-num
                                          local-address: (host-default-loopback-address)
                                          reuse-address: #t)))
-         (run-box (box #t))
+         (run-box (make-atomic-fxbox 1))
          (th      (host-thread-make
                     (lambda ()
                       (let loop ()
-                        (when (unbox run-box)
+                        (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1)
                           (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
                             (when (and conn (port? conn))
                               (try
@@ -255,7 +275,7 @@
                                            (raw (cdr rep)))
                                       (host-port-write-subu8vector! raw 0 (u8vector-length raw) conn)
                                       (force-output conn))))
-                                (finally (with-catch void (lambda () (host-port-close! conn)))))
+                                (finally (%idwr-tcp-teardown-step! (lambda () (host-port-close! conn)))))
                               (loop))))))
                     (list 'kont-idwr-tcp-bridge port-num))))
     (host-thread-start! th)
@@ -271,10 +291,10 @@
       (let ((rep (%read-framed-u8 conn max-bytes)))
         (unless rep (error "idwr-tcp-exchange-frame: truncated or oversized TCP reply"))
         (decode-idwr-mesh-fast-rpc (host-default-loopback-address) rep))
-      (finally (with-catch void (lambda () (host-port-close! conn)))))))
+      (finally (%idwr-tcp-teardown-step! (lambda () (host-port-close! conn)))))))
 
 (def (stop-idwr-tcp-bridge! bridge)
-  (set-box! (vector-ref bridge 1) #f)
-  (with-catch void (lambda () (host-port-close! (vector-ref bridge 0))))
-  (with-catch void (lambda () (host-thread-join! (vector-ref bridge 2) 1.0)))
+  (atomic-fxbox-set! (vector-ref bridge 1) 0 (memory-order release))
+  (%idwr-tcp-teardown-step! (lambda () (host-port-close! (vector-ref bridge 0))))
+  (%idwr-tcp-teardown-step! (lambda () (host-thread-join! (vector-ref bridge 2) 1.0)))
   'stopped)

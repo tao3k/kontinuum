@@ -1571,6 +1571,101 @@ def main() -> int:
                 ("server/actor-protocol/idwr-triplane-tx.ss", "non-atomic-seq-box")
             )
 
+    # Hard Gate: Concurrency Pool, Fiber Lane & Actor-Protocol Teardown Fault Accounting
+    # and Lock-Free Atomic State Visibility (living runtime invariants only).
+    concurrency_pool_actor_teardown_and_atomic_state_violations = []
+    for zero_silent_tree in ("runtime/concurrency", "server/actor-protocol"):
+        if os.path.isdir(zero_silent_tree):
+            for rdir, _dirs, fnames in os.walk(zero_silent_tree):
+                for fn in sorted(fnames):
+                    if not fn.endswith(".ss"):
+                        continue
+                    relp = os.path.join(rdir, fn)
+                    with open(relp, "r", encoding="utf-8", errors="replace") as rf:
+                        if re.search(r"\(with-catch\s+void\b", rf.read()):
+                            concurrency_pool_actor_teardown_and_atomic_state_violations.append(
+                                (relp, "silent-with-catch-void")
+                            )
+
+    for req_rel, req_tokens in (
+        (
+            "runtime/concurrency/features/actor-worker-pool/pool.ss",
+            ("actor-worker-pool-teardown-fault-count", "%pool-teardown-step!"),
+        ),
+        (
+            "runtime/concurrency/ws-steal-pool.ss",
+            ("stat-teardown-faults", "ws-steal-pool-teardown-fault-count", "(teardown_faults_total ."),
+        ),
+        (
+            "runtime/concurrency/credit-stock.ss",
+            ("stat-wakeup-faults-b", "(wakeup-faults ."),
+        ),
+        (
+            "runtime/concurrency/features/fiber-continuation-lane/lane.ss",
+            ("%lane-c-slot-rollback-drop-fault", "actor-exec-lane-c-rollback-drop-faults", '"lane_c_rollback_drop_faults"'),
+        ),
+        (
+            "server/actor-protocol/idwr-formal-oracles.ss",
+            ("idwr-tcp-teardown-fault-count", "(run-box (make-atomic-fxbox 1))", "%idwr-tcp-teardown-step!"),
+        ),
+        (
+            "server/actor-protocol/idwr-mesh-actor.ss",
+            ("idwr-mesh-actor-teardown-fault-count", "(hdl-b (make-atomic-box #f))", "%idwr-mesh-actor-fault-step!"),
+        ),
+        (
+            "server/actor-protocol/engine-fast-lanes.ss",
+            ("engine-companion-teardown-fault-count", "%engine-companion-teardown-step!"),
+        ),
+        (
+            "server/actor-protocol/cluster-race-quorum-dispatch.ss",
+            ("cluster-waiter-cancel-fault-count", "(win-node-box (make-atomic-box #f))", '(win-json-box (make-atomic-box ""))'),
+        ),
+        (
+            "server/actor-protocol/cluster-placement.ss",
+            ("(make-atomic-box #f)", "atomic-box-set! b hook"),
+        ),
+        (
+            "server/actor-protocol/serving-convergence-actor.ss",
+            ("(sup-box   (make-atomic-box #f))", "atomic-box-set! sup-box sup"),
+        ),
+        (
+            "server/actor-protocol/idwr-markov-moe-mesh.ss",
+            (
+                "obs-box:       (make-atomic-fxbox 0)",
+                "pred-box:      (make-atomic-fxbox 0)",
+                "atomic-box-swap! (.@ act exec-box) #f",
+                "atomic-box-swap! (.@ sc sched-box) #f",
+                "(force-object inst)",
+            ),
+        ),
+        (
+            "server/actor-protocol/idwr-triplane-tx.ss",
+            ("(force-object inst)",),
+        ),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    concurrency_pool_actor_teardown_and_atomic_state_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            concurrency_pool_actor_teardown_and_atomic_state_violations.append((req_rel, "missing:file"))
+
+    for non_atomic_rel, bad_pat in (
+        ("server/actor-protocol/idwr-formal-oracles.ss", r"\(run-box\s+\(box\b"),
+        ("server/actor-protocol/idwr-mesh-actor.ss", r"\(hdl-b\s+\(box\b"),
+        ("server/actor-protocol/cluster-race-quorum-dispatch.ss", r"\(win-(?:node|json)-box\s+\(box\b"),
+        ("server/actor-protocol/serving-convergence-actor.ss", r"\(sup-box\s+\(box\b"),
+        ("server/actor-protocol/idwr-markov-moe-mesh.ss", r"(?:obs|pred|pager|exec|active-big|sched)-box:\s*\(box\b"),
+    ):
+        if os.path.exists(non_atomic_rel):
+            with open(non_atomic_rel, "r", encoding="utf-8", errors="replace") as rf:
+                if re.search(bad_pat, rf.read()):
+                    concurrency_pool_actor_teardown_and_atomic_state_violations.append(
+                        (non_atomic_rel, "non-atomic-shared-box")
+                    )
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1654,6 +1749,7 @@ def main() -> int:
         f"TRANSITIVE_REGISTRY_MATERIALIZATION_AND_REGIME_LOAD_FAULT_VIOLATIONS={len(transitive_registry_mat_and_regime_load_fault_violations)} "
         f"ACTOR_CONTROL_PLANE_FAULT_ACCOUNTING_AND_MATERIALIZATION_VIOLATIONS={len(actor_ctrl_fault_acct_and_mat_violations)} "
         f"CONCURRENCY_LANE_FAULT_ACCOUNTING_AND_ATOMIC_RPC_VIOLATIONS={len(concurrency_lane_fault_and_atomic_rpc_violations)} "
+        f"CONCURRENCY_POOL_ACTOR_TEARDOWN_AND_ATOMIC_STATE_VIOLATIONS={len(concurrency_pool_actor_teardown_and_atomic_state_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2015,6 +2111,10 @@ def main() -> int:
     if concurrency_lane_fault_and_atomic_rpc_violations:
         hard_failures.append(
             f"CONCURRENCY_LANE_FAULT_ACCOUNTING_AND_ATOMIC_RPC_VIOLATIONS={concurrency_lane_fault_and_atomic_rpc_violations[:10]}"
+        )
+    if concurrency_pool_actor_teardown_and_atomic_state_violations:
+        hard_failures.append(
+            f"CONCURRENCY_POOL_ACTOR_TEARDOWN_AND_ATOMIC_STATE_VIOLATIONS={concurrency_pool_actor_teardown_and_atomic_state_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

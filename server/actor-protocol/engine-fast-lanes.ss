@@ -29,6 +29,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export engine-shm-audit-rejects
+        engine-companion-teardown-fault-count
+        reset-engine-companion-teardown-fault-count!
         spawn-engine-kv-sink!
         spawn-engine-ctrl-fast-lane!
         stop-engine-companion-thread!
@@ -39,9 +41,26 @@
         engine-actor-fast-expert-hint!)
 
 (def *engine-shm-audit-rejects* (make-atomic-fxbox 0))
+(def *engine-companion-teardown-faults* (make-atomic-fxbox 0))
 
 (def (engine-shm-audit-rejects) => :fixnum
   (atomic-fxbox-ref *engine-shm-audit-rejects* (memory-order acquire)))
+
+(def (engine-companion-teardown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref *engine-companion-teardown-faults* (memory-order acquire)) :fixnum))
+
+(def (reset-engine-companion-teardown-fault-count!) => :void
+  (atomic-fxbox-set! *engine-companion-teardown-faults* 0 (memory-order release))
+  (void))
+
+(def (%engine-companion-teardown-step! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! *engine-companion-teardown-faults* 1 (memory-order relaxed))
+      (void))
+    (lambda ()
+      (thunk)
+      (void))))
 
 (def (spawn-engine-kv-sink! (eff-host : ActorHost) (aname : :string)
                             (stage-id : :string) (audit-0ulp? : :boolean)
@@ -185,8 +204,8 @@
 
 (def (stop-engine-companion-thread! th) => :void
   (when th
-    (with-catch void (lambda () (thread-send-fast! th 'stop)))
-    (with-catch void (lambda () (host-thread-join! th 1.0))))
+    (%engine-companion-teardown-step! (lambda () (thread-send-fast! th 'stop)))
+    (%engine-companion-teardown-step! (lambda () (host-thread-join! th 1.0))))
   (void))
 
 ;; --- Bit-30 zero-serde client helpers targeting `<aname>/ctrl` on Lane 0 ---

@@ -77,12 +77,14 @@
   pred-box:      #f)
 
 (def (make-markov-expert-predictor (p-decay 0.85))
-  (.o (:: @ MarkovExpertTrajectoryPredictor.)
-    decay:         p-decay
-    regime-tables: (make-hash-table)
-    trans-tables:  (make-hash-table)
-    obs-box:       (box 0)
-    pred-box:      (box 0)))
+  (let ((inst (.o (:: @ MarkovExpertTrajectoryPredictor.)
+                decay:         p-decay
+                regime-tables: (make-hash-table)
+                trans-tables:  (make-hash-table)
+                obs-box:       (make-atomic-fxbox 0)
+                pred-box:      (make-atomic-fxbox 0))))
+    (force-object inst)
+    inst))
 
 (def (%bump-weighted-table! tbl decay expert-ids boost)
   (hash-for-each (lambda (k v) (hash-put! tbl k (* v decay))) tbl)
@@ -108,7 +110,7 @@
                              (let ((h (make-hash-table))) (hash-put! tt tkey h) h))))
               (%bump-weighted-table! ttbl dec eids 1.5))))
         (loop (cdr ls) (+ layer 1))))
-    (set-box! (.@ pred obs-box) (+ (unbox (.@ pred obs-box)) 1))))
+    (atomic-fxbox-fetch-add! (.@ pred obs-box) 1 (memory-order relaxed))))
 
 (def (%insert-desc p sorted)
   (if (or (null? sorted) (> (cdr p) (cdar sorted)))
@@ -134,7 +136,7 @@
         (when ttbl
           (hash-for-each (lambda (k v) (hash-put! scores k (+ (hash-ref scores k 0.0) (* 1.25 v))))
                          ttbl))))
-    (set-box! (.@ pred pred-box) (+ (unbox (.@ pred pred-box)) 1))
+    (atomic-fxbox-fetch-add! (.@ pred pred-box) 1 (memory-order relaxed))
     (if (= (hash-length scores) 0)
       (let take-fb ((xs fallback-eids) (n top-k) (acc '()))
         (if (or (<= n 0) (null? xs)) (reverse acc)
@@ -146,8 +148,8 @@
             (take-k (cdr xs) (- n 1) (cons (caar xs) acc))))))))
 
 (def (markov-predictor-stats pred)
-  `((observations       . ,(unbox (.@ pred obs-box)))
-    (predictions        . ,(unbox (.@ pred pred-box)))
+  `((observations       . ,(atomic-fxbox-ref (.@ pred obs-box) (memory-order acquire)))
+    (predictions        . ,(atomic-fxbox-ref (.@ pred pred-box) (memory-order acquire)))
     (regime-entries     . ,(hash-length (.@ pred regime-tables)))
     (transition-entries . ,(hash-length (.@ pred trans-tables)))))
 
@@ -259,18 +261,20 @@
 (def (make-zero-copy-metal-moe-actuator p-label p-gguf p-kidx
                                         (p-nl 8) (p-l1 256)
                                         (p-bt 8) (p-tk 8))
-  (.o (:: @ ZeroCopyMetalMoeActuator.)
-    engine-id:      (string->symbol (string-append "moe-" p-label))
-    model-label:    p-label
-    gguf-path:      p-gguf
-    kidx-path:      p-kidx
-    n-layers:       p-nl
-    l1-cap-mb:      p-l1
-    batch-tokens:   p-bt
-    top-k:          p-tk
-    pager-box:      (box #f)
-    exec-box:       (box #f)
-    active-big-box: (box 0)))
+  (let ((inst (.o (:: @ ZeroCopyMetalMoeActuator.)
+                engine-id:      (string->symbol (string-append "moe-" p-label))
+                model-label:    p-label
+                gguf-path:      p-gguf
+                kidx-path:      p-kidx
+                n-layers:       p-nl
+                l1-cap-mb:      p-l1
+                batch-tokens:   p-bt
+                top-k:          p-tk
+                pager-box:      (make-atomic-box #f)
+                exec-box:       (make-atomic-box #f)
+                active-big-box: (make-atomic-fxbox 0))))
+    (force-object inst)
+    inst))
 
 (def (%broadcast-layer-eids-wts layer-lists bt tk)
   (let* ((nl    (length layer-lists))
@@ -296,7 +300,7 @@
 ;; REQ-IDWR-108: 100% Scheme-foundation Zero-Copy Metal 3 AMX MoE Actuator
 ;; (replaces excised 788L legacy `csrc/core/idwr_metal_moe_executor.c`!).
 (def (metal-moe-actuator-open! act)
-  (when (unbox (.@ act exec-box))
+  (when (atomic-box-ref (.@ act exec-box) (memory-order acquire))
     (metal-moe-actuator-close! act))
   (let-values (((pg open-us kidx-hit?)
                 (%open-sparse-pager-cached (.@ act gguf-path)
@@ -307,22 +311,20 @@
            (sw (open-spine-lda-wavefront!
                  pg (.@ act model-label) (.@ act n-layers)
                  (.@ act batch-tokens) (.@ act top-k) max-sp)))
-      (set-box! (.@ act pager-box) pg)
-      (set-box! (.@ act exec-box) sw)
-      (set-box! (.@ act active-big-box) 1)
+      (atomic-box-set! (.@ act pager-box) pg (memory-order release))
+      (atomic-box-set! (.@ act exec-box) sw (memory-order release))
+      (atomic-fxbox-set! (.@ act active-big-box) 1 (memory-order release))
       `((open-us  . ,open-us)
         (kidx-hit . ,kidx-hit?)))))
 
 (def (metal-moe-actuator-close! act)
-  (let ((sw (unbox (.@ act exec-box)))
-        (pg (unbox (.@ act pager-box))))
+  (let ((sw (atomic-box-swap! (.@ act exec-box) #f (memory-order acquire-release)))
+        (pg (atomic-box-swap! (.@ act pager-box) #f (memory-order acquire-release))))
     (when sw
-      (close-spine-lda-wavefront! sw)
-      (set-box! (.@ act exec-box) #f))
+      (close-spine-lda-wavefront! sw))
     (when pg
-      (idwr-pager-close! pg)
-      (set-box! (.@ act pager-box) #f))
-    (set-box! (.@ act active-big-box) 0)))
+      (idwr-pager-close! pg))
+    (atomic-fxbox-set! (.@ act active-big-box) 0 (memory-order release))))
 
 (def (%list->u32vector xs)
   (let* ((n (length xs))
@@ -335,7 +337,7 @@
 
 (def (metal-moe-actuator-prewarm-regime! act pred regime-sym
                                          (prev-regime-sym #f))
-  (let* ((sw (unbox (.@ act exec-box)))
+  (let* ((sw (atomic-box-ref (.@ act exec-box) (memory-order acquire)))
          (nl (.@ act n-layers))
          (tk (.@ act top-k))
          (max-sp (.@ sw max-spine))
@@ -358,7 +360,7 @@
 
 (def (metal-moe-actuator-run-wave! act layer-expert-lists
                                    (overlap? #t) (promote-l1? #t))
-  (let* ((sw (unbox (.@ act exec-box)))
+  (let* ((sw (atomic-box-ref (.@ act exec-box) (memory-order acquire)))
          (nl (length layer-expert-lists))
          (tk (length (car layer-expert-lists)))
          (bt (.@ act batch-tokens)))
@@ -396,7 +398,7 @@
                                          (promote-l1? #t)
                                          (journal-domain-match? #t)
                                          (journal-seal-ok? #t))
-  (let* ((sw (unbox (.@ act exec-box)))
+  (let* ((sw (atomic-box-ref (.@ act exec-box) (memory-order acquire)))
          (nl (length layer-expert-lists))
          (tk (length (car layer-expert-lists)))
          (bt (.@ act batch-tokens)))
@@ -477,20 +479,22 @@
 
 (def (make-sliding-window-moe-scheduler p-label p-gguf p-kidx p-total-layers p-slab-mb
                                         (p-bt 8) (p-tk 8))
-  (.o (:: @ SlidingWindowMoeScheduler.)
-    engine-id:    (string->symbol (string-append "slide-" p-label))
-    model-label:  p-label
-    gguf-path:    p-gguf
-    kidx-path:    p-kidx
-    total-layers: p-total-layers
-    slab-cap-mb:  p-slab-mb
-    batch-tokens: p-bt
-    top-k:        p-tk
-    pager-box:    (box #f)
-    sched-box:    (box #f)))
+  (let ((inst (.o (:: @ SlidingWindowMoeScheduler.)
+                engine-id:    (string->symbol (string-append "slide-" p-label))
+                model-label:  p-label
+                gguf-path:    p-gguf
+                kidx-path:    p-kidx
+                total-layers: p-total-layers
+                slab-cap-mb:  p-slab-mb
+                batch-tokens: p-bt
+                top-k:        p-tk
+                pager-box:    (make-atomic-box #f)
+                sched-box:    (make-atomic-box #f))))
+    (force-object inst)
+    inst))
 
 (def (sliding-moe-open! sc)
-  (when (unbox (.@ sc sched-box)) (sliding-moe-close! sc))
+  (when (atomic-box-ref (.@ sc sched-box) (memory-order acquire)) (sliding-moe-close! sc))
   (let-values (((pg open-us kidx-hit?)
                 (%open-sparse-pager-cached (.@ sc gguf-path)
                                           (.@ sc kidx-path)
@@ -499,18 +503,18 @@
     (let ((sw (open-spine-lda-wavefront!
                 pg (.@ sc model-label) (.@ sc total-layers)
                 (.@ sc batch-tokens) (.@ sc top-k) 2)))
-      (set-box! (.@ sc pager-box) pg)
-      (set-box! (.@ sc sched-box) sw)
+      (atomic-box-set! (.@ sc pager-box) pg (memory-order release))
+      (atomic-box-set! (.@ sc sched-box) sw (memory-order release))
       `((open-us . ,open-us) (kidx-hit . ,kidx-hit?)))))
 
 (def (sliding-moe-close! sc)
-  (let ((sw (unbox (.@ sc sched-box)))
-        (pg (unbox (.@ sc pager-box))))
-    (when sw (close-spine-lda-wavefront! sw) (set-box! (.@ sc sched-box) #f))
-    (when pg (idwr-pager-close! pg) (set-box! (.@ sc pager-box) #f))))
+  (let ((sw (atomic-box-swap! (.@ sc sched-box) #f (memory-order acquire-release)))
+        (pg (atomic-box-swap! (.@ sc pager-box) #f (memory-order acquire-release))))
+    (when sw (close-spine-lda-wavefront! sw))
+    (when pg (idwr-pager-close! pg))))
 
 (def (sliding-moe-run! sc layer-expert-lists win-layers (mode 'sliding))
-  (let* ((sw (unbox (.@ sc sched-box)))
+  (let* ((sw (atomic-box-ref (.@ sc sched-box) (memory-order acquire)))
          (nl (min (.@ sc total-layers) (length layer-expert-lists)))
          (tk (length (car layer-expert-lists)))
          (bt (.@ sc batch-tokens)))

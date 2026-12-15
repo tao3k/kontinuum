@@ -63,6 +63,7 @@
   actor-exec-tail-handler
   actor-exec-lane-c-dirty-drain-aborts
   actor-exec-lane-c-closed-rejects
+  actor-exec-lane-c-rollback-drop-faults
   actor-exec-continuation-metrics-alist
   actor-exec-continuation-telemetry-entries
   actor-exec-reset-continuation-counters!
@@ -84,20 +85,22 @@
 (def %lane-c-tags
   '(lane-c-yields lane-c-resumes lane-c-mem-preemptions lane-c-aborts
     lane-c-clones lane-c-invalidations lane-c-resource-drops
-    lane-c-barrier-rejections lane-c-dirty-drain-aborts lane-c-closed-rejections))
+    lane-c-barrier-rejections lane-c-dirty-drain-aborts lane-c-closed-rejections
+    lane-c-rollback-drop-faults))
 (def (%make-lane-c-sink) (make-still-telemetry-sink 16 %lane-c-tags))
 (def %lane-c-sink-box (make-atomic-box (%make-lane-c-sink)))
 (def (%lane-c-sink) (atomic-box-ref %lane-c-sink-box (memory-order acquire)))
-(def %lane-c-slot-yields            0)
-(def %lane-c-slot-resumes           1)
-(def %lane-c-slot-preempts          2)
-(def %lane-c-slot-aborts            3)
-(def %lane-c-slot-clones            4)
-(def %lane-c-slot-invalidations     5)
-(def %lane-c-slot-res-drops         6)
-(def %lane-c-slot-barriers          7)
-(def %lane-c-slot-dirty-drain-abort 8)
-(def %lane-c-slot-closed-rejects    9)
+(def %lane-c-slot-yields              0)
+(def %lane-c-slot-resumes             1)
+(def %lane-c-slot-preempts            2)
+(def %lane-c-slot-aborts              3)
+(def %lane-c-slot-clones              4)
+(def %lane-c-slot-invalidations       5)
+(def %lane-c-slot-res-drops           6)
+(def %lane-c-slot-barriers            7)
+(def %lane-c-slot-dirty-drain-abort   8)
+(def %lane-c-slot-closed-rejects      9)
+(def %lane-c-slot-rollback-drop-fault 10)
 
 (def (%lane-c-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
@@ -490,7 +493,11 @@
                 (lambda ()
                   (when rollback-rs?
                     (set! rollback-rs? #f)
-                    (with-catch void (lambda () (drop-continuation-resources! rs))))
+                    (with-catch
+                      (lambda (_drop-err)
+                        (%lane-c-add! %lane-c-slot-rollback-drop-fault 1)
+                        (void))
+                      (lambda () (drop-continuation-resources! rs))))
                   (struct-atomic-fx-set! suspended-fiber fiber header
                                          (cont-word-promote-pending lw orig-mode)
                                          release)))
@@ -633,6 +640,9 @@
 (def (actor-exec-lane-c-closed-rejects) => :fixnum
   (%lane-c-sum %lane-c-slot-closed-rejects))
 
+(def (actor-exec-lane-c-rollback-drop-faults) => :fixnum
+  (%lane-c-sum %lane-c-slot-rollback-drop-fault))
+
 (def (actor-exec-continuation-metrics-alist) => :list
   (list (cons "lane_c_yields" (%lane-c-sum %lane-c-slot-yields))
         (cons "lane_c_resumes" (%lane-c-sum %lane-c-slot-resumes))
@@ -643,7 +653,8 @@
         (cons "lane_c_resource_drops" (%lane-c-sum %lane-c-slot-res-drops))
         (cons "lane_c_barrier_rejections" (%lane-c-sum %lane-c-slot-barriers))
         (cons "lane_c_dirty_drain_aborts" (%lane-c-sum %lane-c-slot-dirty-drain-abort))
-        (cons "lane_c_closed_rejections" (%lane-c-sum %lane-c-slot-closed-rejects))))
+        (cons "lane_c_closed_rejections" (%lane-c-sum %lane-c-slot-closed-rejects))
+        (cons "lane_c_rollback_drop_faults" (%lane-c-sum %lane-c-slot-rollback-drop-fault))))
 
 (def (actor-exec-continuation-telemetry-entries) => :list
   (telemetry-sink-snapshot (%lane-c-sink)))

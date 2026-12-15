@@ -38,6 +38,8 @@
 (export cluster-set-fast-ctrl!
         cluster-fast-ctrl?
         cluster-fast-ctrl-sends
+        cluster-waiter-cancel-fault-count
+        reset-cluster-waiter-cancel-fault-count!
         dispatch-distributed-tree-race!
         dispatch-calm-quorum!)
 
@@ -48,6 +50,14 @@
 (def %cluster-fast-ctrl-ct (new-eq-concurrent-table 32))
 (def %cluster-fallback-pool-ct (new-eq-concurrent-table 32))
 (def *cluster-fast-ctrl-sends* (make-atomic-fxbox 0))
+(def *cluster-waiter-cancel-faults* (make-atomic-fxbox 0))
+
+(def (cluster-waiter-cancel-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref *cluster-waiter-cancel-faults* (memory-order acquire)) :fixnum))
+
+(def (reset-cluster-waiter-cancel-fault-count!) => :void
+  (atomic-fxbox-set! *cluster-waiter-cancel-faults* 0 (memory-order release))
+  (void))
 
 ;; Lazy persistent `actor-dispatch-pool` installed via lock-free inline CAS
 ;; on `cluster-state.fallback-pool` (zero raw mutexes, exact-once winner).
@@ -71,7 +81,10 @@
         (let ((rn (vector-ref rnames i)))
           (when (string? rn)
             (vector-set! rnames i #f)
-            (with-catch void
+            (with-catch
+              (lambda (_e)
+                (atomic-fxbox-fetch-add! *cluster-waiter-cancel-faults* 1 (memory-order relaxed))
+                (void))
               (lambda () (ensemble-host-cancel-reply-waiter! eh (:- rn :string))))))
         (lp (fx+ i 1)))))
   (void))
@@ -126,8 +139,8 @@
              (wbr (and (pair? brs) (fx< widx (length brs)) (list-ref brs widx)))
              (wtxt (if wbr (%alist-get/rqd wbr 'full-text "") "")))
         (when (stream-race-propose! arb idx launch-ep (cons (cluster-worker-node-id w) wtxt))
-          (set-box! win-node-box (cluster-worker-node-id w))
-          (set-box! win-json-box wtxt)))))
+          (atomic-box-set! win-node-box (cluster-worker-node-id w) (memory-order release))
+          (atomic-box-set! win-json-box wtxt (memory-order release))))))
   (void))
 
 (def (%race-direct-reply-cb (tgt : %race-direct-target) _seqno msg) => :void
@@ -250,8 +263,8 @@
                       (lp (fx+ i 1) (cdr cfgs) (cons (cons (vector-ref wvec i) (car cfgs)) acc)))))
                  (results (make-vector n-shards #f))
                  (tracked-rnames (make-vector n-shards #f))
-                 (win-node-box (box #f))
-                 (win-json-box (box ""))
+                 (win-node-box (make-atomic-box #f))
+                 (win-json-box (make-atomic-box ""))
                  (cancel-bcast-box (make-atomic-fxbox 0))
                  (dead-shards-box (make-atomic-fxbox 0))
                  (bcast-cancel!
@@ -365,8 +378,8 @@
                 (unless early-return?
                   (stream-race-await-drained! arb 30.0))
                 (let* ((res-list (filter list? (vector->list results)))
-                       (win-node (if (pair? wpl) (car wpl) (unbox win-node-box)))
-                       (win-json (if (pair? wpl) (cdr wpl) (unbox win-json-box)))
+                       (win-node (if (pair? wpl) (car wpl) (atomic-box-ref win-node-box (memory-order acquire))))
+                       (win-json (if (pair? wpl) (cdr wpl) (atomic-box-ref win-json-box (memory-order acquire))))
                        (dead-n  (atomic-fxbox-ref dead-shards-box (memory-order acquire)))
                        (cancelled-n
                         (length (filter (lambda (r) (eq? (%alist-get/rqd r 'cancelled-by-coordinator #f) #t))

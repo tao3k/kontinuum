@@ -211,7 +211,8 @@
               (check bad => 0))
             (let ((st (ws-steal-pool-stats pool)))
               (check (cdr (assq 'chunks_total st)) => 128)
-              (check (fx> (cdr (assq 'overflow_chunks_total st)) 0) => #t))
+              (check (fx> (cdr (assq 'overflow_chunks_total st)) 0) => #t)
+              (check (cdr (assq 'teardown_faults_total st)) => 0))
             ;; Pure in-deque skewed wave (no overflow) to verify live Chase-Lev theft across threads.
             (let ((hits2 (make-s32vector 64 0)))
               (let repeat ((r 0))

@@ -136,7 +136,7 @@
            (stale-b   (make-atomic-fxbox 0))
            (admit-b   (make-atomic-fxbox 0))
            (cls-b     (make-atomic-fxbox 0))
-           (sup-box   (box #f))
+           (sup-box   (make-atomic-box #f))
            (sup-ready (make-completion 'serving-conv-sup-published))
            ;; Hardware-adaptive native `spawn-actor` Lane-B distillation mesh
            (spawn-lb!
@@ -192,7 +192,7 @@
                               (actor-local-state)
                               (completion-post! rdy #t)
                               (completion-wait! sup-ready)
-                              (let ((sp (:- (unbox sup-box) serving-convergence-supervisor)))
+                              (let ((sp (:- (atomic-box-ref sup-box (memory-order acquire)) serving-convergence-supervisor)))
                                 (let loop ()
                                   (<- protocol: proto:/kontinuum-serving-convergence
                                     (['serve-turn treq]
@@ -262,7 +262,7 @@
                   co-peer co-th s-peers s-ths rr-b lb-peer lb-th lb-peers lb-ths lb-rr-b
                   br owns-br? sp-sup owns-sp? wf-sup owns-wf?
                   ledger lg-if turns-b enq-b done-b stale-b admit-b cls-b dpool)))
-      (set-box! sup-box sup)
+      (atomic-box-set! sup-box sup (memory-order release))
       (completion-try-post! sup-ready #t)
       (epistemic-register-bridge-observer!
         br 'serving-convergence-dred-sync

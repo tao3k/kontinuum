@@ -53,6 +53,8 @@
         idwr-mesh-actor-call
         idwr-mesh-actor-call-async
         stop-idwr-mesh-actor!
+        idwr-mesh-actor-teardown-fault-count
+        reset-idwr-mesh-actor-teardown-fault-count!
         make-clang-syntax-verifier-engine)
 
 (def proto:/kontinuum-idwr-mesh "/tao3k/kontinuum/idwr-mesh/v1")
@@ -71,8 +73,26 @@
   ((error : :t))
   final: #t)
 
+(def %idwr-mesh-actor-teardown-faults (make-atomic-fxbox 0))
+
+(def (idwr-mesh-actor-teardown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %idwr-mesh-actor-teardown-faults (memory-order acquire)) :fixnum))
+
+(def (reset-idwr-mesh-actor-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %idwr-mesh-actor-teardown-faults 0 (memory-order release))
+  (void))
+
+(def (%idwr-mesh-actor-fault-step! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %idwr-mesh-actor-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda ()
+      (thunk)
+      (void))))
+
 (def (%deliver-envelope-reply! env ok? val) => :void
-  (with-catch void
+  (%idwr-mesh-actor-fault-step!
     (lambda ()
       (send-reply! (if ok? val (make-idwr-mesh-error-reply val)) env)))
   (void))
@@ -120,7 +140,7 @@
   => idwr-mesh-actor-handle
   (let* ((ready (make-completion 'idwr-mesh-actor-ready))
          (tg    (make-detached-thread-group (list 'kont-idwr-mesh-actor aname)))
-         (hdl-b (box #f))
+         (hdl-b (make-atomic-box #f))
          (drain-compatible!
           (lambda (first-item sid0 dom0)
             (let ((deadline (if (and (> cwait 0.0) (fx> max-m 1))
@@ -180,14 +200,14 @@
                        (let ((keep? (single-fn op args @envelope)))
                          (when keep? (loop))))))
                 (begin
-                  (let ((h (unbox hdl-b)))
+                  (let ((h (atomic-box-ref hdl-b (memory-order acquire))))
                     (when (idwr-mesh-actor-handle? h)
                       (struct-atomic-fx-set! idwr-mesh-actor-handle h closed-slot 1 release)))
-                  (with-catch void on-stop!)
+                  (%idwr-mesh-actor-fault-step! on-stop!)
                   (drain-orphans!))))
             '() (list 'kont-idwr-mesh-actor aname) tg)))
     (let ((hdl (make-idwr-mesh-actor-handle (LocalActor th) th 0)))
-      (set-box! hdl-b hdl)
+      (atomic-box-set! hdl-b hdl (memory-order release))
       (completion-wait! ready)
       hdl)))
 
@@ -426,7 +446,7 @@
   (let ((res (with-catch
                (lambda (_e) 'stopped)
                (lambda () (idwr-mesh-actor-call hdl 'stop)))))
-    (with-catch void (lambda () (host-thread-join! (&idwr-mesh-actor-handle-thread hdl))))
+    (%idwr-mesh-actor-fault-step! (lambda () (host-thread-join! (&idwr-mesh-actor-handle-thread hdl))))
     res))
 
 ;; ============================================================================
