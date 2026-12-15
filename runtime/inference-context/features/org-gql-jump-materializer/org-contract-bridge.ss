@@ -67,6 +67,9 @@
   (struct-out ics-org-element-section-spec)
   (struct-out ics-org-layer-resolution)
   (struct-out ics-progressive-projection-receipt)
+  ics-org-emmu-meta-key?
+  ics-org-emmu-meta-strip-spans
+  ics-org-slice-stripping-emmu-meta
   ics-canonicalize-org-section-sep
   ics-disclosure-tagged-digest
   ics-extract-org-element-sections
@@ -229,6 +232,110 @@
 (def (ics-disclosure-tagged-digest (dlev : :symbol) (tx : :string)) => :string
   (number->string (c4-fnv1a-64-string (string-append (symbol->string dlev) "|" tx))))
 
+;; ============================================================================
+;; Org-Native Unified Metadata AST Byte-Span Stripping (`Theorems OM-1a / OM-2a`)
+;; ============================================================================
+;; Engine-persisted `:EMUU_META_*:` property lines and `:EMUU_META: ... :END:`
+;; drawers live natively inside canonical `.org` CST for cold-start hydration
+;; and ISO GQL queryability, while being stripped strictly by exact Orgize AST
+;; UTF-8 byte spans before prompt tokenization (`0` token tax) and semantic raw
+;; digesting (`0` spurious `EMUU-KV` `DRed` invalidations!).
+
+(def (ics-org-emmu-meta-key? key) => :boolean
+  (and (string? key)
+       (fx>= (string-length key) 10)
+       (string-ci=? (substring key 0 10) "EMUU_META_")))
+
+(def (%line-start-in-bytes (bytes : :u8vector) (pos : :fixnum) (lo : :fixnum)) => :fixnum
+  (let lp ((i (fxmax lo pos)))
+    (if (or (fx<= i lo) (fx= (u8vector-ref bytes (fx- i 1)) 10))
+      i
+      (lp (fx- i 1)))))
+
+(def (%line-end-with-nl-in-bytes (bytes : :u8vector) (pos : :fixnum) (hi : :fixnum)) => :fixnum
+  (let lp ((i (fxmin hi pos)))
+    (cond
+      ((fx>= i hi) hi)
+      ((fx= (u8vector-ref bytes i) 10) (fx+ i 1))
+      ((fx= (u8vector-ref bytes i) 13)
+       (if (and (fx< (fx+ i 1) hi) (fx= (u8vector-ref bytes (fx+ i 1)) 10))
+         (fx+ i 2)
+         (fx+ i 1)))
+      (else (lp (fx+ i 1))))))
+
+(def (%merge-sorted-byte-spans (spans : :list)) => :list
+  (if (null? spans)
+    '()
+    (let ((sorted (c4-stable-sort
+                    spans
+                    (lambda (a b)
+                      (or (fx< (car a) (car b))
+                          (and (fx= (car a) (car b)) (fx< (cdr a) (cdr b))))))))
+      (let lp ((xs (cdr sorted)) (cur (car sorted)) (acc '()))
+        (if (null? xs)
+          (reverse (cons cur acc))
+          (let ((nxt (car xs)))
+            (if (fx<= (car nxt) (cdr cur))
+              (lp (cdr xs) (cons (car cur) (fxmax (cdr cur) (cdr nxt))) acc)
+              (lp (cdr xs) nxt (cons cur acc)))))))))
+
+;; Collect sorted non-overlapping UTF-8 byte spans `(start . end)` inside `[bs .. be)`
+;; belonging to `:EMUU_META_*:` property lines or `:EMUU_META:` drawers from a
+;; single-pass `org-scan-projection-document` object (text inside `#+BEGIN_SRC`
+;; is NEVER treated as a property or drawer).
+(def (ics-org-emmu-meta-strip-spans scanned (bs : :fixnum) (be : :fixnum)) => :list
+  (let* ((bytes   (.ref scanned 'bytes))
+         (entries (.ref scanned 'prop-entries))
+         (drawers (.ref scanned 'drawers-and-specials))
+         (spans   '()))
+    (for-each
+      (lambda (e)
+        (when (and (vector? e) (fx>= (vector-length e) 9))
+          (let* ((ks (:- (vector-ref e 5) :fixnum))
+                 (ke (:- (vector-ref e 6) :fixnum))
+                 (ve (:- (vector-ref e 8) :fixnum)))
+            (when (and (fx>= ks bs) (fx<= ve be) (fx< ks ke))
+              (let ((kstr (utf8-byte-slice bytes ks ke)))
+                (when (ics-org-emmu-meta-key? kstr)
+                  (let ((ls (%line-start-in-bytes bytes ks bs))
+                        (le (%line-end-with-nl-in-bytes bytes ve be)))
+                    (when (fx< ls le)
+                      (set! spans (cons (cons ls le) spans))))))))))
+      entries)
+    (for-each
+      (lambda (d)
+        (when (and (object? d) (.slot? d 'kind) (.slot? d 'name)
+                   (string-ci=? (:- (.ref d 'kind) :string) "drawer")
+                   (string-ci=? (:- (.ref d 'name) :string) "EMUU_META"))
+          (let* ((ds (:- (.ref d 'start) :fixnum))
+                 (de (:- (.ref d 'end) :fixnum)))
+            (when (and (fx>= ds bs) (fx<= de be) (fx< ds de))
+              (let ((le (if (and (fx< de be) (fx= (u8vector-ref bytes de) 10))
+                          (fx+ de 1)
+                          (if (and (fx< (fx+ de 1) be)
+                                   (fx= (u8vector-ref bytes de) 13)
+                                   (fx= (u8vector-ref bytes (fx+ de 1)) 10))
+                            (fx+ de 2)
+                            de))))
+                (set! spans (cons (cons ds le) spans)))))))
+      drawers)
+    (%merge-sorted-byte-spans spans)))
+
+;; Slice UTF-8 byte range `[bs .. be)` removing sorted disjoint `strip-spans`.
+(def (ics-org-slice-stripping-emmu-meta
+       (bytes : :u8vector) (bs : :fixnum) (be : :fixnum) (strip-spans : :list)) => :string
+  (if (null? strip-spans)
+    (utf8-byte-slice bytes bs be)
+    (let lp ((rem strip-spans) (cursor bs) (parts '()))
+      (if (null? rem)
+        (let ((tail (if (fx< cursor be) (utf8-byte-slice bytes cursor be) "")))
+          (string-join (reverse (cons tail parts)) ""))
+        (let* ((sp  (car rem))
+               (ss  (fxmax cursor (:- (car sp) :fixnum)))
+               (se  (fxmin be (:- (cdr sp) :fixnum)))
+               (pre (if (fx< cursor ss) (utf8-byte-slice bytes cursor ss) "")))
+          (lp (cdr rem) (fxmax cursor se) (cons pre parts)))))))
+
 ;; Canonicalize inter-section trailing newline separator (`\n+` -> `"\n\n"`) for
 ;; position-independent C4-commutative `EMUU-KV` slab identity while preserving
 ;; 100% lossless raw UTF-8 `byte-start..byte-end` spans in the Org Elements CST.
@@ -316,7 +423,9 @@
                (supps (%split-id-list (%prop-assoc-ci props "SUPPORTS")))
                (dlev  (%parse-disclosure-sym (%prop-assoc-ci props "DISCLOSURE_LEVEL")))
                (tdom  (%prop-assoc-ci props "TENANT_DOMAIN"))
-               (tx    (ics-canonicalize-org-section-sep (utf8-byte-slice bytes bs be)))
+               (msp   (ics-org-emmu-meta-strip-spans scanned bs be))
+               (tx    (ics-canonicalize-org-section-sep
+                        (ics-org-slice-stripping-emmu-meta bytes bs be msp)))
                (rdg   (number->string (c4-fnv1a-64-string tx)))
                (dg    (ics-disclosure-tagged-digest 'L3 tx)))
           (lp (cdr xs)

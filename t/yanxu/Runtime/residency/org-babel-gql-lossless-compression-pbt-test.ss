@@ -292,7 +292,7 @@
               (check (not (member "orth-a" blast)) => #t)
               (check (fx>= h-inv 2) => #t)
               ;; Orthogonal `orth-a` EMUU-KV slab stays 100% WARM (`dred-inval == 0`) while `cal-sec` + `target-synthesis` are invalidated!
-              (let* ((dv (emmu-native-arena-dred-inval (epistemic-chat-ics-emmu-kv-arena ekv)))
+              (let* ((dv (emmu-direct-arena-dred-inval (epistemic-chat-ics-emmu-kv-arena ekv)))
                      (st (epistemic-chat-ics-emmu-kv-state-box ekv))
                      (bs (vector-ref (atomic-box-ref st (memory-order acquire)) 0))
                      (dred-of (lambda (sid)

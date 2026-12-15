@@ -16,12 +16,13 @@ import QuintProjection.IcsIncrementalEnvelopeDualSensorSpec
 import QuintProjection.IcsZeroRecompileMorphOrgGqlMconeSpec
 import QuintProjection.IcsOrgGqlHoloMconeMultiWaveSpec
 import QuintProjection.IcsOrgBabelGqlCompressionSpec
+import QuintProjection.IcsOrgNativeUnifiedMetadataSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (17/17 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (18/18 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -96,6 +97,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_org_babel_gql_compression_spec.qnt"
       "ics_org_babel_gql_compression_spec"
-      (fun _ => IcsOrgBabelGqlCompression.artifact) ]
+      (fun _ => IcsOrgBabelGqlCompression.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_org_native_unified_metadata_spec.qnt"
+      "ics_org_native_unified_metadata_spec"
+      (fun _ => IcsOrgNativeUnifiedMetadata.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

@@ -106,7 +106,8 @@
        (sec : ics-org-element-section-spec)
        (doc-bytes : :u8vector)
        (sec-blocks : :list)
-       compressor: (compressor OrgBabelGqlCompressor.))
+       compressor: (compressor OrgBabelGqlCompressor.)
+       strip-spans: (strip-spans : :list := '()))
   (using (sp sec :- ics-org-element-section-spec)
     (let* ((foldable
             (c4-stable-sort
@@ -121,25 +122,39 @@
                                  (ics-org-babel-block-byte-start b))))))
       (if (null? foldable)
         (values sp.raw-text 0)
-        (let lp ((rem foldable) (cursor sp.byte-start) (parts '()) (folded 0))
-          (if (null? rem)
-            (let* ((tail   (if (fx< cursor sp.byte-end)
-                             (utf8-byte-slice doc-bytes cursor sp.byte-end) ""))
-                   (joined (ics-canonicalize-org-section-sep
-                             (string-join (reverse (cons tail parts)) "")))
-                   (raw-b  (u8vector-length (string->utf8 sp.raw-text)))
-                   (new-b  (u8vector-length (string->utf8 joined))))
-              (if (fx<= new-b raw-b) (values joined folded) (values sp.raw-text 0)))
-            (let* ((blk  (:- (car rem) ics-org-babel-block))
-                   (bs   (ics-org-babel-block-byte-start blk))
-                   (be   (ics-org-babel-block-byte-end blk))
-                   (pre  (if (fx< cursor bs) (utf8-byte-slice doc-bytes cursor bs) ""))
-                   (orig (utf8-byte-slice doc-bytes bs be))
-                   (stub (babel-render-l2-fold-stub compressor blk sp.id)))
-              (if (fx< (u8vector-length (string->utf8 stub))
-                       (u8vector-length (string->utf8 orig)))
-                (lp (cdr rem) be (cons stub (cons pre parts)) (fx+ folded 1))
-                (lp (cdr rem) be (cons orig (cons pre parts)) folded)))))))))
+        (let* ((ops
+                (c4-stable-sort
+                  (append
+                    (map (lambda (m) (list (car m) (cdr m) 'strip)) strip-spans)
+                    (map (lambda (b)
+                           (list (ics-org-babel-block-byte-start b)
+                                 (ics-org-babel-block-byte-end b)
+                                 b))
+                         foldable))
+                  (lambda (a b) (fx< (car a) (car b))))))
+          (let lp ((rem ops) (cursor sp.byte-start) (parts '()) (folded 0))
+            (if (null? rem)
+              (let* ((tail   (if (fx< cursor sp.byte-end)
+                               (utf8-byte-slice doc-bytes cursor sp.byte-end) ""))
+                     (joined (ics-canonicalize-org-section-sep
+                               (string-join (reverse (cons tail parts)) "")))
+                     (raw-b  (u8vector-length (string->utf8 sp.raw-text)))
+                     (new-b  (u8vector-length (string->utf8 joined))))
+                (if (fx<= new-b raw-b) (values joined folded) (values sp.raw-text 0)))
+              (let* ((op   (car rem))
+                     (bs   (fxmax cursor (:- (list-ref op 0) :fixnum)))
+                     (be   (fxmin sp.byte-end (:- (list-ref op 1) :fixnum)))
+                     (tag  (list-ref op 2))
+                     (pre  (if (fx< cursor bs) (utf8-byte-slice doc-bytes cursor bs) "")))
+                (if (eq? tag 'strip)
+                  (lp (cdr rem) (fxmax cursor be) (cons pre parts) folded)
+                  (let* ((blk  (:- tag ics-org-babel-block))
+                         (orig (utf8-byte-slice doc-bytes bs be))
+                         (stub (babel-render-l2-fold-stub compressor blk sp.id)))
+                    (if (fx< (u8vector-length (string->utf8 stub))
+                             (u8vector-length (string->utf8 orig)))
+                      (lp (cdr rem) be (cons stub (cons pre parts)) (fx+ folded 1))
+                      (lp (cdr rem) be (cons orig (cons pre parts)) folded))))))))))))
 
 ;; `L1` Org-Babel Interface & Result-Digest Skeleton (100% topology + GQL drill pointer).
 (def (ics-format-babel-l1-stub
@@ -253,7 +268,9 @@
         0 0 0 1.0 0 (length (ics-org-babel-graph-blocks bgraph)) 0
         (length (ics-org-babel-graph-babel-edges bgraph))
         (ics-org-babel-graph-unified-causal-edges bgraph) 0 bgraph)
-      (let* ((bytes-by-path (let ((ht (make-hash-table)))
+      (let* ((scanned-by-path (let ((ht (make-hash-table)))
+                                (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) scanned-pairs) ht))
+             (bytes-by-path (let ((ht (make-hash-table)))
                               (for-each (lambda (p) (hash-put! ht (car p) (.ref (cdr p) 'bytes))) scanned-pairs) ht))
              (by-sec-ht     (let ((ht (make-hash-table)))
                               (for-each (lambda (kv) (hash-put! ht (car kv) (cdr kv)))
@@ -317,11 +334,17 @@
                                         (case tier
                                           ((L3) (values sp.raw-text 'L3 0))
                                           ((L2)
-                                           (let ((dbv (hash-get bytes-by-path sp.source-path)))
+                                           (let ((dbv (hash-get bytes-by-path sp.source-path))
+                                                 (scn (hash-get scanned-by-path sp.source-path)))
                                              (if dbv
                                                (let-values (((txt nf)
                                                              (ics-fold-section-babel-bodies-l2
-                                                               sp dbv sblks compressor: compressor)))
+                                                               sp dbv sblks
+                                                               compressor: compressor
+                                                               strip-spans: (if scn
+                                                                              (ics-org-emmu-meta-strip-spans
+                                                                                scn sp.byte-start sp.byte-end)
+                                                                              '()))))
                                                  (values txt (if (fx> nf 0) 'L2 'L3) nf))
                                                (values sp.raw-text 'L3 0))))
                                           ((L1) (values (ics-format-babel-l1-stub sp sblks merged-dep) 'L1 0))

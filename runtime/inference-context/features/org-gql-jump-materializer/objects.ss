@@ -24,11 +24,13 @@
         "./org-contract-bridge.ss"
         "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
-        "./holographic-corouting.ss")
+        "./holographic-corouting.ss"
+        "./org-metadata-ssot.ss")
 
 (export
   OrgGqlJumpMaterializer.
   OrgBabelGqlCompressor.
+  OrgMetadataSsot.
   MultiTierResidencyAllocator.
   ContextDecodeResonanceBus.
   HolographicCoRouting.
@@ -64,6 +66,16 @@
   compress-babel-gql: ics-compress-org-babel-gql
   babel-dred-blast-radius: ics-babel-compute-dred-blast-radius
   upsert-babel-results: ics-org-babel-upsert-results-certified
+  ;; Native POO Org-Native Unified Metadata SSOT (`Rule 8` × `Law 1` × `Law 8`)
+  metadata-ssot: OrgMetadataSsot.
+  extract-section-metadata: ics-org-extract-section-metadata-from-scanned
+  extract-root-layer-directives: ics-org-extract-root-layer-directives
+  upsert-section-metadata: ics-org-upsert-section-metadata-certified
+  strip-all-emmu-meta: ics-org-strip-all-emmu-meta-certified
+  hydrate-certified-metadata: ics-org-hydrate-certified-metadata
+  query-sections-by-meta: ics-org-query-sections-by-meta
+  org-layer-from-pure-org: ics-org-layer-from-pure-org
+  resolve-pure-org-layer-dag: ics-resolve-pure-org-layer-dag
   make-org-layer: make-org-context-layer
   extend-org-layer: extend-org-context-layer
   org-layer-from-json: org-context-layer-from-json-string

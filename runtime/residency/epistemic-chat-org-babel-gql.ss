@@ -21,7 +21,7 @@
         (only-in :std/list/list filter find)
         (only-in :std/sync/atomic atomic-box-ref memory-order)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-                 emmu-native-arena-dred-inval)
+                 emmu-direct-arena-dred-inval)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
@@ -101,7 +101,7 @@
   (let* ((st    (atomic-box-ref (epistemic-chat-ics-emmu-kv-state-box ekv) (memory-order acquire)))
          (dtag  (ics-tenant-domain-tag-u32 tenant))
          (bs    (vector-ref st 0))
-         (dv    (emmu-native-arena-dred-inval (epistemic-chat-ics-emmu-kv-arena ekv)))
+         (dv    (emmu-direct-arena-dred-inval (epistemic-chat-ics-emmu-kv-arena ekv)))
          (raw-by-sec (let ((ht (make-hash-table)))
                        (for-each (lambda (s)
                                    (hash-put! ht (ics-org-element-section-spec-id s)
