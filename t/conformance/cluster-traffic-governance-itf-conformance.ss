@@ -22,36 +22,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state)
 
-(def (jref obj key)
-  (cond
-   ((hash-table? obj) (hash-get obj key))
-   ((pair? obj)
-    (let ((p (assoc key obj)))
-      (if p (cdr p) #f)))
-   ((object? obj)
-    (let ((p (assoc key (json->alist obj))))
-      (if p (cdr p) #f)))
-   (else #f)))
-
-(def (jint v)
-  (cond
-   ((integer? v) (inexact->exact v))
-   ((string? v) (string->number v))
-   ((or (hash-table? v) (pair? v) (object? v))
-    (let ((bi (jref v "#bigint")))
-      (if (string? bi) (string->number bi) (if (integer? bi) bi 0))))
-   (else 0)))
-
-(def (fail! msg . args)
-  (display "CONFORMANCE-FAIL: ")
-  (display msg)
-  (for-each (lambda (a) (display " ") (write a)) args)
-  (newline)
-  (exit 1))
-
-(def (assert-eq! label actual expected)
-  (unless (equal? actual expected)
-    (fail! label 'actual actual 'expected expected)))
+(include "itf-harness.ss")
 
 (def (make-gov-router (max-buckets 3))
   (let ((st (make-cluster-traffic-governance-state max-buckets: max-buckets)))
@@ -264,12 +235,29 @@
       (let ((snap (traffic-governance-telemetry-snapshot r)))
         (assert-eq! 'post-race-inflight-nonneg (fx>= (snap-ref snap 'active-inflight) 0) #t)
         (assert-eq! 'post-race-buckets-bounded (fx<= (snap-ref snap 'bucket-count) 4) #t))))
-  (displayln "[REFUTE-PROBE] kind=concurrency id=cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"))
+  ;; Verify atomic read-modify-install (`traffic-governance-update-proto!`) loses zero disjoint updates
+  (let* ((r2 (make-gov-router 4))
+         (u1 (make-thread
+               (lambda ()
+                 (traffic-governance-update-proto!
+                   r2 (lambda (base) (.+ base (.o tenant-cluster-burst: 17)))))))
+         (u2 (make-thread
+               (lambda ()
+                 (traffic-governance-update-proto!
+                   r2 (lambda (base) (.+ base (.o tenant-cluster-max-rpm: 777))))))))
+    (thread-start! u1)
+    (thread-start! u2)
+    (thread-join! u1)
+    (thread-join! u2)
+    (let ((cur (traffic-governance-current-proto r2)))
+      (assert-eq! 'atomic-update-kept-burst (.ref cur 'tenant-cluster-burst) 17)
+      (assert-eq! 'atomic-update-kept-rpm (.ref cur 'tenant-cluster-max-rpm) 777)))
+  (emit-refute-probe! "concurrency" "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"))
 
 (def (main . args)
-  (when (null? args)
-    (fail! "usage: cluster-traffic-governance-itf-conformance.ss <trace.itf.json>"))
-  (replay-itf-trace! (car args))
-  (run-canary-clamp-and-lossless-reclaim-probe!)
-  (run-concurrent-proto-clamp-and-snapshot-probe!)
-  (displayln "CONFORMANCE-OK cluster-traffic-governance-sync"))
+  (run-itf-batch!
+    args
+    replay-itf-trace!
+    (lambda ()
+      (run-canary-clamp-and-lossless-reclaim-probe!)
+      (run-concurrent-proto-clamp-and-snapshot-probe!))))

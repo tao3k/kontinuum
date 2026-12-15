@@ -6,6 +6,9 @@
 --   exception-safe mutex locking, off-lock SSE streaming, bounded connection admission,
 --   tear-free atomic telemetry snapshots, and fail-closed feedback verdict validation.
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace MeshGatewaySyncLifecycleSafety
 
 inductive GatewayPhase where
@@ -512,5 +515,13 @@ theorem invalidVerdict_neverMutatesState (s : GatewayState) (code : Nat)
     · exact hNe0 (of_decide_eq_true hEq0)
   simp only [hFalse]
   split <;> rfl
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  meshGatewaySyncLifecycleEntry
+  proves: [initGatewayState_satisfiesInv, applyGatewayAction_preservesInv,
+           gatewayTrace_preservesInv, reachableGatewayState_satisfiesInv,
+           closedGateway_neverResurrectsOnStart]
 
 end MeshGatewaySyncLifecycleSafety

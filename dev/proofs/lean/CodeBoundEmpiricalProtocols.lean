@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Twenty-Six Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+/-! ## 1. Thirty Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -109,9 +109,21 @@ def_code_protocol_suite (Nat × Nat, Bool)
   bind: emmuSeqlockDirectoryAtomicHydrateProtocol entry: emmuSeqlockDirectoryAtomicHydrateEntry
     require_probes: [boundaryKillProbe "emmu-seqlock-directory:knuth-backward-shift-exact-once-grad-and-boot-barrier",
                      concurrencyKillProbe "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate"]
+  bind: meshResidencyGovernorProtocol   entry: meshResidencyGovernorEntry
+    require_probes: [boundaryKillProbe "mesh-residency-governor:antitone-branch-lease-open-and-clamp-bounds",
+                     concurrencyKillProbe "mesh-residency-governor:concurrent-eager-poo-telemetry-and-reset"]
+  bind: meshGatewaySyncLifecycleProtocol entry: meshGatewaySyncLifecycleEntry
+    require_probes: [boundaryKillProbe "mesh-gateway-sync-lifecycle:codec-validation-dynamic-config-sync-and-unwind",
+                     concurrencyKillProbe "mesh-gateway-sync-lifecycle:concurrent-cas-lifecycle-conns-and-stats-storm"]
+  bind: sliceResidencyGovernorProtocol  entry: sliceResidencyGovernorEntry
+    require_probes: [boundaryKillProbe "slice-residency-governor:footprint-guard-mode-lattice-and-caps",
+                     concurrencyKillProbe "slice-residency-governor:concurrent-telemetry-and-horizon-probe-swap"]
+  bind: dispatchResidencyGovernorProtocol entry: dispatchResidencyGovernorEntry
+    require_probes: [boundaryKillProbe "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp",
+                     concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Twenty-Six Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

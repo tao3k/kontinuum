@@ -144,7 +144,7 @@
     (cond
       ((fx<= base-ms 0) 0)
       ((or (not admit-gpu?) (not mem-admit?) (fx>= cl 3))
-       (fxmin base-ms +mrg-branch-lease-open-cap-ms+))
+       (fxmin (fxmax 1 (fxmin base-ms (fxquotient base-ms 4))) +mrg-branch-lease-open-cap-ms+))
       ((fx= cl 2) (fxmax 1 (fxmin base-ms (fxquotient base-ms 4))))
       ((fx= cl 1) (fxmax 1 (fxquotient base-ms 2)))
       (else base-ms))))
@@ -343,15 +343,27 @@
   zero-gpu-bypasses-b:           #f)
 
 (def (make-mesh-residency-governor (pol DefaultMeshResidencyPolicy.))
-  (.o (:: @ MeshResidencyGovernorProto.)
-      policy: pol
-      branch-steal-suppressions-b:   (make-atomic-fxbox 0)
-      triple-overlap-suppressions-b: (make-atomic-fxbox 0)
-      spec-memo-suppressions-b:      (make-atomic-fxbox 0)
-      sf-breaker-denials-b:          (make-atomic-fxbox 0)
-      offheap-suppressions-b:        (make-atomic-fxbox 0)
-      lineage-suppressions-b:        (make-atomic-fxbox 0)
-      zero-gpu-bypasses-b:           (make-atomic-fxbox 0)))
+  (let ((g (.o (:: @ MeshResidencyGovernorProto.)
+               policy: pol
+               branch-steal-suppressions-b:   (make-atomic-fxbox 0)
+               triple-overlap-suppressions-b: (make-atomic-fxbox 0)
+               spec-memo-suppressions-b:      (make-atomic-fxbox 0)
+               sf-breaker-denials-b:          (make-atomic-fxbox 0)
+               offheap-suppressions-b:        (make-atomic-fxbox 0)
+               lineage-suppressions-b:        (make-atomic-fxbox 0)
+               zero-gpu-bypasses-b:           (make-atomic-fxbox 0))))
+    ;; Eagerly materialize POO slots at construction so concurrent multi-thread
+    ;; telemetry updates never race on lazy slot caches.
+    (.@ g feature-name)
+    (.@ g policy)
+    (.@ g branch-steal-suppressions-b)
+    (.@ g triple-overlap-suppressions-b)
+    (.@ g spec-memo-suppressions-b)
+    (.@ g sf-breaker-denials-b)
+    (.@ g offheap-suppressions-b)
+    (.@ g lineage-suppressions-b)
+    (.@ g zero-gpu-bypasses-b)
+    g))
 
 (def *default-mesh-residency-governor*
   (make-mesh-residency-governor DefaultMeshResidencyPolicy.))

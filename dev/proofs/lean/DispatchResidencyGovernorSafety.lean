@@ -16,6 +16,8 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.DispatchResidencyZeroLegacySafety
 
@@ -329,5 +331,13 @@ theorem dispatch_residency_patch_batch_fold_sound
     (patches : List (Patch DispatchSlot DispatchSlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  dispatchResidencyGovernorEntry
+  proves: [c4_dispatch_residency_policy_verified, zero_gpu_bypass_highest_priority,
+           fail_closed_when_denied_or_critical, replay_denied_when_breaker_critical_or_mem_denied,
+           disk_hydrate_denied_under_high_pressure, disk_prefetch_limit_monotone]
 
 end Kontinuum.DispatchResidencyZeroLegacySafety

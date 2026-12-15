@@ -198,24 +198,31 @@
 (def (mesh-gateway-dynamic-config-syncs ctrl)
   (atomic-fxbox-ref (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) (memory-order acquire)))
 
-;; Wait-free generation check: refreshes active model catalog iff `models` domain gen flipped.
+;; Serialized monotonic generation check: refreshes active model catalog iff
+;; `models` domain gen strictly advanced, preventing concurrent stale-model overwrites.
 (def (mesh-gateway-sync-dynamic-config! ctrl (path-bindings '())) => :boolean
   (let ((rt (mesh-gateway-dynamic-config ctrl)))
     (if (not (dynamic-config-runtime? rt))
       #f
       (let ((cur-gen (dynamic-config-active-gen rt 'models))
             (old-gen (mesh-gateway-dynamic-config-gen ctrl)))
-        (if (fx= cur-gen old-gen)
+        (if (fx<= cur-gen old-gen)
           #f
-          (let ((next-models (mesh-gateway-models-from-dynamic-config
-                               rt path-bindings (mesh-gateway-active-models ctrl))))
-            (if (pair? next-models)
-              (begin
-                (mesh-gateway-set-active-models! ctrl next-models)
-                (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) cur-gen (memory-order release))
-                (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) 1 (memory-order relaxed))
-                #t)
-              #f)))))))
+          (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
+            (let* ((rt2      (mesh-gateway-dynamic-config ctrl))
+                   (cur-gen2 (if (dynamic-config-runtime? rt2) (dynamic-config-active-gen rt2 'models) -1))
+                   (old-gen2 (mesh-gateway-dynamic-config-gen ctrl)))
+              (if (or (not (dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
+                #f
+                (let ((next-models (mesh-gateway-models-from-dynamic-config
+                                     rt2 path-bindings (mesh-gateway-active-models ctrl))))
+                  (if (pair? next-models)
+                    (begin
+                      (mesh-gateway-set-active-models! ctrl next-models)
+                      (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) cur-gen2 (memory-order release))
+                      (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) 1 (memory-order relaxed))
+                      #t)
+                    #f))))))))))
 
 (def (mesh-gateway-attach-dynamic-config! ctrl rt (path-bindings '())) => :boolean
   (if (not (dynamic-config-runtime? rt))

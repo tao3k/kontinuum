@@ -16,6 +16,8 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.MeshResidencyGovernorSafety
 
@@ -50,10 +52,11 @@ def modeRank : MeshMode → Nat
 def dispatchAdmissible (admitGpu memAdmit : Bool) (lvl : Nat) : Bool :=
   admitGpu && memAdmit && (clampLvl lvl < 3)
 
--- RT-181: Antitone branch-steal lease contraction (ms)
+-- RT-181: Strictly antitone branch-steal lease contraction (ms) across ALL levels incl. OPEN
 def branchLeaseMs (baseMs : Nat) (admitGpu memAdmit : Bool) (lvl : Nat) : Nat :=
   if baseMs == 0 then 0
-  else if !admitGpu || !memAdmit || clampLvl lvl >= 3 then min baseMs 250
+  else if !admitGpu || !memAdmit || clampLvl lvl >= 3 then
+    min (max 1 (min baseMs (baseMs / 4))) 250
   else if clampLvl lvl == 2 then max 1 (min baseMs (baseMs / 4))
   else if clampLvl lvl == 1 then max 1 (baseMs / 2)
   else baseMs
@@ -161,6 +164,12 @@ theorem thm08_branch_lease_open_cap
 
 theorem thm09_branch_lease_antitone_pressure
     (baseMs l1 l2 : Nat) (h12 : l1 ≤ l2) (hopen : l2 < 3) :
+    branchLeaseMs baseMs true true l2 ≤ branchLeaseMs baseMs true true l1 := by
+  simp [branchLeaseMs, clampLvl]
+  repeat (any_goals (first | split | omega))
+
+theorem thm09b_branch_lease_antitone_pressure_all
+    (baseMs l1 l2 : Nat) (h12 : l1 ≤ l2) :
     branchLeaseMs baseMs true true l2 ≤ branchLeaseMs baseMs true true l1 := by
   simp [branchLeaseMs, clampLvl]
   repeat (any_goals (first | split | omega))
@@ -311,5 +320,13 @@ theorem thm24_mesh_patch_batch_fold_sound
     (patches : List (Patch MeshResidencySlot MeshResidencySlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  meshResidencyGovernorEntry
+  proves: [thm01_zero_gpu_bypass_always_top, thm02_reclaim_always_immune_to_breaker,
+           thm03_breaker_open_always_fail_closed, thm07_branch_lease_bounded_by_base,
+           thm08_branch_lease_open_cap, thm09b_branch_lease_antitone_pressure_all]
 
 end Kontinuum.MeshResidencyGovernorSafety

@@ -30,6 +30,7 @@
   traffic-governance-step-canary-bresenham!
   traffic-governance-install-canary!
   traffic-governance-install-proto!
+  traffic-governance-update-proto!
   traffic-governance-telemetry-snapshot
   cluster-traffic-governance-stats-alist)
 
@@ -341,6 +342,43 @@
         (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) nsnap (memory-order release))
         nsnap))))
 
+(def (%traffic-governance-install-proto-locked! ctrl new-proto reset-buckets? sync-canary-weight?)
+  (let* ((new-burst-mt (* (.ref new-proto 'tenant-cluster-burst) +traffic-governance-token-unit-milli+))
+         (tbl          (traffic-governance-ctrl-buckets-tbl ctrl))
+         (new-pe       (%atomic-fx-inc! (traffic-governance-ctrl-proto-epoch-atom ctrl))))
+    (atomic-box-set! (traffic-governance-ctrl-proto-atom ctrl) new-proto)
+    (if reset-buckets?
+      (begin
+        (hash-clear! tbl)
+        (%fifo-clear! ctrl)
+        (set! (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
+        (set! (traffic-governance-ctrl-overflow-last-ms ctrl) (%now-ms))
+        (set! (traffic-governance-ctrl-overflow-rem ctrl) 0))
+      (begin
+        ;; Clamp existing bucket balances to new burst limit without losing throttled state.
+        (hash-for-each
+          (lambda (k v)
+            (when (and (vector? v) (> (vector-ref v 0) new-burst-mt))
+              (hash-put! tbl k (vector new-burst-mt (vector-ref v 1) 0))))
+          tbl)
+        (when (> (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
+          (set! (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
+          (set! (traffic-governance-ctrl-overflow-rem ctrl) 0))))
+    (when sync-canary-weight?
+      (let* ((csnap (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl)))
+             (tgt   (vector-ref csnap 1))
+             (old-w (vector-ref csnap 2))
+             (req-w (.ref new-proto 'canary-weight-percent))
+             (clamped-w (if (fixnum? req-w)
+                          (fxmax 0 (fxmin +traffic-governance-canary-weight-max+ req-w))
+                          0))
+             (eff-w (if (and (string? tgt) (fx> (string-length tgt) 0)) clamped-w 0)))
+        (when (not (= eff-w old-w))
+          (let ((ne (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl))))
+            (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0 (memory-order release))
+            (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) (vector ne tgt eff-w) (memory-order release))))))
+    new-pe))
+
 ;; Atomically installs validated proto, advances proto-epoch, clamps/resets buckets,
 ;; and optionally syncs canary weight safely (never activating weight with empty target).
 (def (traffic-governance-install-proto! r new-proto
@@ -348,41 +386,19 @@
        sync-canary-weight?: (sync-canary-weight? #f))
   (let ((ctrl (traffic-governance-state-ctrl r)))
     (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
-      (let* ((new-burst-mt (* (.ref new-proto 'tenant-cluster-burst) +traffic-governance-token-unit-milli+))
-             (tbl          (traffic-governance-ctrl-buckets-tbl ctrl))
-             (new-pe       (%atomic-fx-inc! (traffic-governance-ctrl-proto-epoch-atom ctrl))))
-        (atomic-box-set! (traffic-governance-ctrl-proto-atom ctrl) new-proto)
-        (if reset-buckets?
-          (begin
-            (hash-clear! tbl)
-            (%fifo-clear! ctrl)
-            (set! (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
-            (set! (traffic-governance-ctrl-overflow-last-ms ctrl) (%now-ms))
-            (set! (traffic-governance-ctrl-overflow-rem ctrl) 0))
-          (begin
-            ;; Clamp existing bucket balances to new burst limit without losing throttled state.
-            (hash-for-each
-              (lambda (k v)
-                (when (and (vector? v) (> (vector-ref v 0) new-burst-mt))
-                  (hash-put! tbl k (vector new-burst-mt (vector-ref v 1) 0))))
-              tbl)
-            (when (> (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
-              (set! (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
-              (set! (traffic-governance-ctrl-overflow-rem ctrl) 0))))
-        (when sync-canary-weight?
-          (let* ((csnap (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl)))
-                 (tgt   (vector-ref csnap 1))
-                 (old-w (vector-ref csnap 2))
-                 (req-w (.ref new-proto 'canary-weight-percent))
-                 (clamped-w (if (fixnum? req-w)
-                              (fxmax 0 (fxmin +traffic-governance-canary-weight-max+ req-w))
-                              0))
-                 (eff-w (if (and (string? tgt) (fx> (string-length tgt) 0)) clamped-w 0)))
-            (when (not (= eff-w old-w))
-              (let ((ne (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl))))
-                (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0 (memory-order release))
-                (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) (vector ne tgt eff-w) (memory-order release))))))
-        new-pe))))
+      (%traffic-governance-install-proto-locked! ctrl new-proto reset-buckets? sync-canary-weight?))))
+
+;; Atomic read-modify-install under `state-mu` preventing lost updates across
+;; concurrent partial reloads (`datum:` / `path:`) merging against current proto.
+(def (traffic-governance-update-proto! r build-next-fn
+       reset-buckets?: (reset-buckets? #f)
+       sync-canary-weight?: (sync-canary-weight? #f))
+  (let ((ctrl (traffic-governance-state-ctrl r)))
+    (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
+      (let* ((base (atomic-box-ref (traffic-governance-ctrl-proto-atom ctrl)))
+             (nxt  (build-next-fn base))
+             (ep   (%traffic-governance-install-proto-locked! ctrl nxt reset-buckets? sync-canary-weight?)))
+        (values ep nxt)))))
 
 (def (traffic-governance-telemetry-snapshot r)
   (let ((ctrl (traffic-governance-state-ctrl r)))

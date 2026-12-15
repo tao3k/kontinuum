@@ -205,6 +205,7 @@
       "implArgs": [
         "t/conformance/cluster-traffic-governance-itf-conformance.ss"
       ],
+      "batchTraces": true,
       "fault": {
         "anchor": "inflight' = inflight + 1,",
         "mutant": "inflight' = inflight + 2,"
@@ -500,6 +501,83 @@
       "fault": {
         "anchor": "val nextCount = if (step2.added) cAfterOldKey + 1 else cAfterOldKey",
         "mutant": "val nextCount = if (step2.added) cAfterOldKey + 2 else cAfterOldKey"
+      }
+    },
+    {
+      "name": "mesh-residency-governor",
+      "spec": "dev/proofs/quint/mesh_residency_governor_spec.qnt",
+      "main": "mesh_residency_governor_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/residency/mesh-residency-governor.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/mesh-residency-governor-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "stealDeniedUnderOpen' = if (open) stealDeniedUnderOpen + 1 else stealDeniedUnderOpen,",
+        "mutant": "stealDeniedUnderOpen' = stealDeniedUnderOpen + 1,"
+      }
+    },
+    {
+      "name": "mesh-gateway-sync-lifecycle",
+      "spec": "dev/proofs/quint/mesh_gateway_sync_lifecycle_spec.qnt",
+      "main": "mesh_gateway_sync_lifecycle_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "server/idwr-mesh/mesh-gateway-state.ss",
+        "server/idwr-mesh/mesh-gateway-codec.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/mesh-gateway-sync-lifecycle-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "activeConns' = if (phase == PHASE_RUNNING and activeConns < MAX_CONNS) activeConns + 1 else activeConns,",
+        "mutant": "activeConns' = activeConns + 1,"
+      }
+    },
+    {
+      "name": "slice-residency-governor",
+      "spec": "dev/proofs/quint/slice_residency_governor_spec.qnt",
+      "main": "slice_residency_zero_legacy_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "std/lease/slice-residency-governor.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/slice-residency-governor-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "if (segAllowed(breakerOpen, pressureLevel, memAdmit)) all {",
+        "mutant": "if (true) all {"
+      }
+    },
+    {
+      "name": "dispatch-residency-governor",
+      "spec": "dev/proofs/quint/dispatch_residency_governor_spec.qnt",
+      "main": "dispatch_residency_zero_legacy_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "std/lease/dispatch-residency-governor.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/dispatch-residency-governor-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "if (not(bOpen) and p == 0) 256",
+        "mutant": "if (true) 256"
       }
     }
   ]

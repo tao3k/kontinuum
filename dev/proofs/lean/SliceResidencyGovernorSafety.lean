@@ -15,6 +15,8 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.SliceResidencyZeroLegacySafety
 
@@ -380,5 +382,13 @@ theorem slice_residency_patch_batch_fold_sound
     (patches : List (Patch SliceSlot SliceSlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  sliceResidencyGovernorEntry
+  proves: [c4_slice_residency_policy_verified, l0_zero_gpu_relief_strictly_dominates,
+           fail_closed_dominates_under_breaker_or_critical, mode_rank_monotone_in_pressure,
+           segment_denies_breaker_open_or_critical, lookahead_implies_segment]
 
 end Kontinuum.SliceResidencyZeroLegacySafety
