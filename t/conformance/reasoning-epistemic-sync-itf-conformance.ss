@@ -17,10 +17,12 @@
 ;;; acquire/release oracle visibility, and device lease admission; plus runs
 ;;; boundary and multi-thread concurrency probes emitting `[REFUTE-PROBE]`.
 
-(import (only-in :std/encoding/json/util read-json json->alist)
+(import (only-in :std/encoding/json/util read-json write-json json->alist)
+        :std/os/pid
         :std/misc/ports
         :std/sync/atomic
         (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/reasoning/evolution/reasoning-sync-governor
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
@@ -288,6 +290,30 @@
                   #t)
       (assert-eq! 'meter-total-waves-exact (hash-get (wave-meter-stats meter) "total_waves") 80)
       (assert-eq! 'meter-total-harvests-exact (hash-get (wave-meter-stats meter) "total_harvests") 20)))
+  (assert-eq! 'rsync-contract-ok
+    (engine-contract-admissible? ReasoningSyncGovernorCoordinator. '((max-lock-depth . 1))) #t)
+  (assert-eq! 'rsync-contract-reject-deep-lock
+    (engine-contract-admissible? ReasoningSyncGovernorCoordinator.
+      `((max-lock-depth . ,(fx+ +reasoning-sync-max-lock-depth+ 1)))) #f)
+  (let* ((tmp-path  (string-append "/tmp/kontinuum-evo-lineage-" (number->string (getpid)) ".json"))
+         (tmp-path2 (string-append "/tmp/kontinuum-evo-lineage2-" (number->string (getpid)) ".json"))
+         (c1 (new-self-evolution-controller))
+         (c2 (new-self-evolution-controller)))
+    (unwind-protect
+      (begin
+        (self-evolution-save-lineage! c1 tmp-path)
+        (let* ((doc (self-evolution-load-lineage tmp-path))
+               (ec  (or (hash-get doc "evidence_counts") (make-hash-table))))
+          (hash-put! ec "probe_ev" 7)
+          (hash-put! doc "evidence_counts" ec)
+          (call-with-output-file tmp-path (lambda (p) (write-json p doc))))
+        (assert-eq! 'restore-lineage-ok (self-evolution-restore-lineage! c2 tmp-path) #t)
+        (self-evolution-save-lineage! c2 tmp-path2)
+        (let* ((doc2 (self-evolution-load-lineage tmp-path2))
+               (ec2  (hash-get doc2 "evidence_counts")))
+          (assert-eq! 'restore-lineage-ev (hash-get ec2 "probe_ev") 7)))
+      (when (file-exists? tmp-path) (delete-file tmp-path))
+      (when (file-exists? tmp-path2) (delete-file tmp-path2))))
   (displayln "[REFUTE-PROBE] kind=concurrency id=reasoning-epistemic-sync:concurrent-daemon-drain-and-wave-meter"))
 
 (def (main . args)

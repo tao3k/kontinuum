@@ -208,6 +208,11 @@
             (check (esjs-launches-saved-fast st) => 3)
             (check (esjs-kernel-admitted-fast? st 0) => #t)
             (check (> (esjs-kernel-digest-fast st 0) 0) => #t)
+            (let-values (((ok2 stat2 slot2)
+                          (esjs-admit-kernel! st scales biases 4 fs fb 256 0 32 96 32 900 16 #t #t #f)))
+              (check ok2 => #t) (check stat2 => 'admitted) (check slot2 => 1)
+              (check (not (= (esjs-kernel-digest-fast st 0)
+                             (esjs-kernel-digest-fast st 1))) => #t))
             (check (esjs-safe? st) => #t)
             ;; Fused vs unfused 32-element tile parity
             (let ((buf-fused   (make-s64vector 256 0))

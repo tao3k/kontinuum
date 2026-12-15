@@ -229,6 +229,17 @@
           (verify-quotient-step! idx cur qs)
           (lp (fx+ idx 1) cur (cdr rest)))))
     (probe-bpe-structural-quotient!)
+    ;; Verify upper-bound UMA clamp & multi-token Byzantine digest folding.
+    (let* ((clamped (create-banked-gdn-pool max-uma-bytes: (+ +banked-gdn-pool-max-uma-bytes+ 4096)))
+           (qs-obs  (make-bpe-quotient-session 4 (lambda (t) (vector-ref '#("a" " a" "b" "c") t))))
+           (h0      (canonical-quotient-session-byzantine-digest qs-obs)))
+      (unless (= (banked-gdn-pool-max-uma-bytes clamped) +banked-gdn-pool-max-uma-bytes+)
+        (displayln "CONFORMANCE_UMA_CLAMP_FAILED got=" (banked-gdn-pool-max-uma-bytes clamped))
+        (exit 1))
+      (quotient-session-observe-tokens! qs-obs (s32vector 7 11 19) 3)
+      (when (= h0 (canonical-quotient-session-byzantine-digest qs-obs))
+        (displayln "CONFORMANCE_OBSERVE_TOKENS_NOOP")
+        (exit 1)))
     (displayln "BANKED_GDN_QUOTIENT_ITF_CONFORMANCE_OK steps=" (length states))))
 
 (def (main . args)

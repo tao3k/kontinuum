@@ -14,6 +14,7 @@
 ;;; reconfigure/prewarm/trim, and sliced commit / restore contracts.
 
 (import (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank)
 
@@ -296,6 +297,12 @@
       (emmu-slab-release! arena0 (vector-ref hbm-bids k)))
     (emmu-arena-destroy! arena0)
     (emmu-arena-destroy! arena1)
+    (unless (and (fx= (emmu-dram-slice-cursor-advance 0 2 5) 2)
+                 (fx= (emmu-dram-slice-cursor-advance 0 2 -3) 0)
+                 (engine-contract-admissible? EmmuKvTierDramBankEngine. '((max-free-blocks . 0)))
+                 (not (engine-contract-admissible? EmmuKvTierDramBankEngine. '((max-free-blocks . -1)))))
+      (displayln "CONFORMANCE_DRAM_CURSOR_OR_CONTRACT_FAILED")
+      (exit 1))
     (displayln "TIER_DRAM_BANK_ITF_CONFORMANCE_OK steps=" (length states))))
 
 (def (main . args)

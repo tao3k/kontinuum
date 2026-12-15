@@ -14,6 +14,7 @@
 ;;; `results-ok`, `reclaimed-expired`), and 44-bit/32-bit overflow firewalls.
 
 (import (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table)
 
 (def +num-slots+ 4)
@@ -272,6 +273,11 @@
               (displayln "CONFORMANCE_U64_OVERFLOW_ACCEPTED st=" st-ov)
               (exit 1))))
         (bs-table-destroy! ptbl)))
+    (unless (and (engine-contract-admissible? BranchStealTableEngine. '((n-slots . 4)))
+                 (not (engine-contract-admissible? BranchStealTableEngine.
+                        '((n-slots . 65537)))))
+      (displayln "CONFORMANCE_BS_CONTRACT_ADMISSIBILITY_FAILED")
+      (exit 1))
     (displayln "BRANCH_STEAL_ITF_CONFORMANCE_OK steps=" (length states))))
 
 (def (main . args)

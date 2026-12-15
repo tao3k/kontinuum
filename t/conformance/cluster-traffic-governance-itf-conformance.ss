@@ -251,7 +251,18 @@
     (thread-join! u2)
     (let ((cur (traffic-governance-current-proto r2)))
       (assert-eq! 'atomic-update-kept-burst (.ref cur 'tenant-cluster-burst) 17)
-      (assert-eq! 'atomic-update-kept-rpm (.ref cur 'tenant-cluster-max-rpm) 777)))
+      (assert-eq! 'atomic-update-kept-rpm (.ref cur 'tenant-cluster-max-rpm) 777))
+    ;; Sync canary weight with non-empty vs empty live canary target
+    (traffic-governance-install-canary! r2 "b-canary" 10)
+    (traffic-governance-update-proto! r2
+      (lambda (cur) (.+ cur (.o canary-weight-percent: 40)))
+      sync-canary-weight?: #t)
+    (assert-eq! 'canary-nonempty-target (cdr (assq 'canary-weight-percent (traffic-governance-telemetry-snapshot r2))) 40)
+    (traffic-governance-install-canary! r2 "" 0)
+    (traffic-governance-update-proto! r2
+      (lambda (cur) (.+ cur (.o canary-weight-percent: 40)))
+      sync-canary-weight?: #t)
+    (assert-eq! 'canary-empty-target-zeroed (cdr (assq 'canary-weight-percent (traffic-governance-telemetry-snapshot r2))) 0))
   (emit-refute-probe! "concurrency" "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"))
 
 (def (main . args)

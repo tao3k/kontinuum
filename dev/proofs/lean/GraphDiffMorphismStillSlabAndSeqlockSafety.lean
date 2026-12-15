@@ -15,6 +15,9 @@
     - Inductive multi-step safety invariant across all state transitions.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.GraphDiffMorphismStillSlabSafety
 
 def maxWaveOps : Nat := 16
@@ -403,5 +406,16 @@ theorem trace_preserves_system_safe {stA stB : EngineState}
   induction hTrace with
   | refl _ => exact hSafe
   | step hSt _ ih => exact ih (step_preserves_system_safe hSafe hSt)
+
+theorem trace_preserves_system_safe_closed (stA stB : EngineState)
+    (hSafe : systemSafe stA) (hTrace : EngineTrace stA stB) :
+    systemSafe stB :=
+  trace_preserves_system_safe hSafe hTrace
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  graphDiffMorphismEntry
+  proves: [trace_preserves_system_safe_closed]
 
 end Kontinuum.GraphDiffMorphismStillSlabSafety

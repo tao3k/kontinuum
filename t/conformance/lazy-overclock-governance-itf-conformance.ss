@@ -252,6 +252,13 @@
       (for-each thread-join! (list t1 t2 t3 t4))
       (let ((e (atomic-box-ref err (memory-order acquire))))
         (when e (fail! 'lazy-overclock-race-failed e)))
+      ;; Verify free-headroom stat field (9) exact arithmetic before destroy
+      (let* ((cap    (lazy-overclock-stat-field ctx 2))
+             (hot-b  (lazy-overclock-stat-field ctx 3))
+             (oc-b   (lazy-overclock-stat-field ctx 4))
+             (free-b (lazy-overclock-stat-field ctx 9))
+             (used   (+ hot-b oc-b)))
+        (assert-eq! 'race-free-bytes-exact free-b (if (<= used cap) (- cap used) 0)))
       ;; Destroy under concurrent second destroy
       (let ((d1 (make-thread (lambda () (lazy-overclock-destroy! ctx))))
             (d2 (make-thread (lambda () (lazy-overclock-destroy! ctx)))))

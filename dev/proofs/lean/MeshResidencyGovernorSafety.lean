@@ -17,6 +17,7 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
 import LiveRefutationReceipts
 
 namespace Kontinuum.MeshResidencyGovernorSafety
@@ -321,12 +322,66 @@ theorem thm24_mesh_patch_batch_fold_sound
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
 
+/-! ## Constructive Backward State-Space Refutation of Pre-Fix Antitonicity Bug -/
+
+private def buggyOpenLeaseStep : (Nat × Nat) → List (String × (Nat × Nat))
+  | (0, 500) => [("pressure-warn", (1, 250))]
+  | (1, 250) => [("pressure-high", (2, 125))]
+  | (2, 125) => [("breaker-open-unclamped-inversion", (3, 250))]
+  | _ => []
+
+private def buggyOpenLeaseSys : LeanPoo.Verification.BackwardSystem (Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 500))
+    [(0, 500), (1, 250), (2, 125), (3, 250)]
+    buggyOpenLeaseStep
+
+/-- Constructive Lean refutation proving via `LeanPoo.Verification.backwardSearch`
+that the pre-fix unclamped breaker-open transition (`lvl=2, lease=125 -> lvl=3, lease=250`)
+violates pressure antitonicity (`s.1 = 3 → s.2 ≤ 125`). -/
+theorem thm25_backward_search_refutes_buggy_open_lease_inversion :
+    ¬ (∀ s, LeanPoo.Verification.Reachable buggyOpenLeaseSys.isInit buggyOpenLeaseSys.stepRel s →
+        (s.1 = 3 → s.2 ≤ 125)) := by
+  apply LeanPoo.Verification.backwardSearch_refutes_invariant
+    buggyOpenLeaseSys [(3, 250)] (fun s => s.1 = 3 → s.2 ≤ 125)
+    6 32 ((32 + 1 + 1) * 16)
+    { initial := (0, 500)
+      steps := [("pressure-warn", (1, 250)),
+                ("pressure-high", (2, 125)),
+                ("breaker-open-unclamped-inversion", (3, 250))] }
+  · intro s hs hInv
+    simp only [List.mem_singleton] at hs
+    subst hs
+    have hLe := hInv rfl
+    omega
+  · rfl
+
+private def fixedOpenLeaseStep : (Nat × Nat) → List (String × (Nat × Nat))
+  | (0, 500) => [("pressure-warn", (1, 250))]
+  | (1, 250) => [("pressure-high", (2, 125))]
+  | (2, 125) => [("breaker-open-clamped", (3, 125))]
+  | _ => []
+
+private def fixedOpenLeaseSys : LeanPoo.Verification.BackwardSystem (Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 500))
+    [(0, 500), (1, 250), (2, 125), (3, 125), (3, 250)]
+    fixedOpenLeaseStep
+
+/-- After applying the root-cause fix (`branchLeaseMs`), backward search from the
+inverted bad state `(3, 250)` exhausts with zero counterexample. -/
+theorem thm26_backward_search_fixed_lease_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedOpenLeaseSys [(3, 250)] 6 32).isRefuted = false :=
+  rfl
+
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
 bind_code_contract realCodeContract
   entry:  meshResidencyGovernorEntry
   proves: [thm01_zero_gpu_bypass_always_top, thm02_reclaim_always_immune_to_breaker,
            thm03_breaker_open_always_fail_closed, thm07_branch_lease_bounded_by_base,
-           thm08_branch_lease_open_cap, thm09b_branch_lease_antitone_pressure_all]
+           thm08_branch_lease_open_cap, thm09b_branch_lease_antitone_pressure_all,
+           thm25_backward_search_refutes_buggy_open_lease_inversion,
+           thm26_backward_search_fixed_lease_exhausts]
 
 end Kontinuum.MeshResidencyGovernorSafety

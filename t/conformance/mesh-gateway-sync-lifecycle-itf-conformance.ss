@@ -169,6 +169,19 @@
           (+ (mesh-gateway-stats-snap-served-qwen snap)
              (mesh-gateway-stats-snap-served-gemma snap))))
       (assert-true! 'conc-telemetry-alist (pair? (mesh-gateway-sync-telemetry-alist gw-ctrl)))))
+  ;; Verify min-headroom tracking & top-2 expert frequency ranking
+  (let ((gw-stat (new-mesh-gateway-ctrl
+                   max-conns: 4 init-phys-mb: 200 init-mtl-mb: 0
+                   init-headroom-mb: 8192 init-resident-mb: 200)))
+    (mesh-gateway-record-inference-stats! gw-stat "qwen-test" 4 #f #f 100 100 500 500 0 0 #f 10)
+    (mesh-gateway-record-inference-stats! gw-stat "qwen-test" 4 #f #f 100 100 300 300 0 0 #f 10)
+    (mesh-gateway-record-inference-stats! gw-stat "qwen-test" 4 #f #f 100 100 600 600 0 0 #f 10)
+    (assert-eq! 'min-headroom-tracked
+      (mesh-gateway-stats-snap-min-headroom-mb (mesh-gateway-stats-snapshot gw-stat)) 300)
+    (let* ((top (mesh-gateway-extract-top-experts (u32vector 0 0 0 2 2 1) 1 6 1 4))
+           (v0  (vector-ref top 0)))
+      (assert-eq! 'top-expert-0 (u32vector-ref v0 0) 0)
+      (assert-eq! 'top-expert-1 (u32vector-ref v0 1) 2)))
   (emit-refute-probe! "concurrency" "mesh-gateway-sync-lifecycle:concurrent-cas-lifecycle-conns-and-stats-storm"))
 
 (def (main . args)

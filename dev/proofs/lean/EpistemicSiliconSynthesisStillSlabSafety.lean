@@ -1,3 +1,6 @@
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 # Still-Slab Proof-Carrying Epistemic-to-Silicon Joint Synthesis Safety (Wave-24, ADR-0214, Ceiling XIII)
 
@@ -658,5 +661,11 @@ theorem multi_step_admit_preserves_safe :
     multi_step_admit_preserves_safe rest
       (admitKernelStep st item.1 item.2.1 item.2.2.1 item.2.2.2).1
       (admitKernelStep_preserves_safe st item.1 item.2.1 item.2.2.1 item.2.2.2 hs)
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  epistemicSiliconSynthesisEntry
+  proves: [multi_step_admit_preserves_safe]
 
 end EpistemicSiliconSynthesisStillSlabSafety

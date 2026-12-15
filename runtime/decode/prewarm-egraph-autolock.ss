@@ -49,6 +49,8 @@
   +prewarm-autolock-kernel-sram-bytes+
   persistent-megakernel-egraph-plan
   persistent-megakernel-canonicalize-candidates
+  persistent-megakernel-winner-better?
+  persistent-megakernel-compute-speedup
   persistent-megakernel-autotune!)
 
 (def +prewarm-autolock-default-budget-ms+   3000.0)
@@ -451,7 +453,7 @@
                                   (dispatches . ,c-nd) (cand-us . ,c-us)
                                   (speedup . ,sp) (admitted? . ,faster?))
                                 evals))
-                        (when (and faster? (fl< c-us winner-us))
+                        (when (persistent-megakernel-winner-better? faster? c-us winner-us)
                           (set! winner-pr prof)
                           (set! winner-tg tg)
                           (set! winner-k k)
@@ -472,7 +474,7 @@
         ;; 3. Commit winner lock OR fail-closed to baseline
         (let* ((locked? (and winner-k lock-winner? #t))
                (wall-ms (fl/ (flmax 1.0 (fl- (%now-us) t-start-us)) 1000.0))
-               (sp-win  (if (and winner-k (fl> winner-us 0.0)) (fl/ base-us winner-us) 1.0)))
+               (sp-win  (persistent-megakernel-compute-speedup winner-k base-us winner-us)))
           (when locked?
             (persistent-megakernel-bank-restore-rewriter! tenc base-rw)
             (when (symbol? winner-pr)
@@ -499,3 +501,10 @@
               (wall-ms           . ,wall-ms)
               (candidates        . ,(reverse evals)))
             eg-plan))))))
+
+;; Pure winner-comparison and speedup helpers (SSOT for live & offline verification).
+(def (persistent-megakernel-winner-better? faster? (c-us : :flonum) (winner-us : :flonum)) => :boolean
+  (and faster? (fl< c-us winner-us)))
+
+(def (persistent-megakernel-compute-speedup winner-k (base-us : :flonum) (winner-us : :flonum)) => :flonum
+  (if (and winner-k (fl> winner-us 0.0)) (fl/ base-us winner-us) 1.0))

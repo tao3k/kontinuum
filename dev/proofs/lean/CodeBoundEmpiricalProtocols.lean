@@ -111,19 +111,27 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      concurrencyKillProbe "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate"]
   bind: meshResidencyGovernorProtocol   entry: meshResidencyGovernorEntry
     require_probes: [boundaryKillProbe "mesh-residency-governor:antitone-branch-lease-open-and-clamp-bounds",
-                     concurrencyKillProbe "mesh-residency-governor:concurrent-eager-poo-telemetry-and-reset"]
+                     concurrencyKillProbe "mesh-residency-governor:concurrent-eager-poo-telemetry-and-reset",
+                     goalAttackProbe "mesh-residency-governor:goal:open-breaker-max-pressure",
+                     goalAttackProbe "mesh-residency-governor:goal:no-open-steal-or-leak"]
   bind: meshGatewaySyncLifecycleProtocol entry: meshGatewaySyncLifecycleEntry
     require_probes: [boundaryKillProbe "mesh-gateway-sync-lifecycle:codec-validation-dynamic-config-sync-and-unwind",
                      concurrencyKillProbe "mesh-gateway-sync-lifecycle:concurrent-cas-lifecycle-conns-and-stats-storm"]
   bind: sliceResidencyGovernorProtocol  entry: sliceResidencyGovernorEntry
     require_probes: [boundaryKillProbe "slice-residency-governor:footprint-guard-mode-lattice-and-caps",
-                     concurrencyKillProbe "slice-residency-governor:concurrent-telemetry-and-horizon-probe-swap"]
+                     concurrencyKillProbe "slice-residency-governor:concurrent-telemetry-and-horizon-probe-swap",
+                     goalAttackProbe "slice-residency-governor:goal:open-breaker-reclaim-corner",
+                     goalAttackProbe "slice-residency-governor:goal:zero-post-trip-exec-and-0ulp"]
   bind: dispatchResidencyGovernorProtocol entry: dispatchResidencyGovernorEntry
     require_probes: [boundaryKillProbe "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp",
-                     concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive"]
+                     concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive",
+                     goalAttackProbe "dispatch-residency-governor:goal:open-breaker-tape-cap-clamp",
+                     goalAttackProbe "dispatch-residency-governor:goal:zero-hydrate-orphan-or-leak"]
+  bind: graphDiffMorphismProtocol       entry: graphDiffMorphismEntry
+  bind: epistemicSiliconSynthesisProtocol entry: epistemicSiliconSynthesisEntry
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Two Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

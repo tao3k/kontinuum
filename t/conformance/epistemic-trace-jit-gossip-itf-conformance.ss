@@ -131,7 +131,11 @@
                       (assert-eq! 'quotient-match-4 q-acc 4))))))
             (let ((st-tbl (trace-jit-stats jit)))
               (assert-eq! 'jit-active-eq-quint (hash-get st-tbl 'active-cartridges) q-cart)
-              (assert-eq! 'jit-gossip-admitted (hash-get st-tbl 'gossip-admitted) q-cart))
+              (assert-eq! 'jit-gossip-admitted (hash-get st-tbl 'gossip-admitted) q-cart)
+              (when (and (fx> (hash-get st-tbl 'hits) 0)
+                         (fx> (hash-get st-tbl 'accepted-tokens) 0))
+                (assert-eq! 'jit-mean-accepted-pos
+                  (fl> (hash-get st-tbl 'mean-accepted-per-hit) 0.0) #t)))
             (set! prev-cart q-cart)
             (set! prev-ver q-ver)
             (set! prev-conf q-conf)

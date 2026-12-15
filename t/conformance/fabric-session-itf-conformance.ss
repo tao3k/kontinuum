@@ -15,6 +15,7 @@
 (import :std/os/pid
         :std/sync/atomic
         (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u32-mask+ fnv64-mix-u32)
         :tao3k/kontinuum/std/lease/profile-bundle
         :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
@@ -361,6 +362,38 @@
               (epoch-ring-destroy! ring)
               (profile-bundle-reset!)))
           (probe-atomic-close-fence-and-security! tmp)
+          ;; Direct boundary & POO contract checks across all 5 bound fabric modules
+          (let ((ep-path (string-append tmp "/epoch-regress-probe.bin"))
+                (m2      (smt-index-create 16 8))
+                (out2    (make-u64vector 2 0))
+                (out6    (make-u64vector 6 0)))
+            (unwind-protect
+              (begin
+                (unless (and (fx= (profile-bundle-ticket-count -1) 0)
+                             (begin (profile-bundle-reset!)
+                                    (fx= (install-valid-bundle! 1) 1)
+                                    (fx= (install-valid-bundle! 2) 1))
+                             (let ((sl (profile-bundle-acquire-ticket!)))
+                               (and (fx= sl 1)
+                                    (fx= (profile-bundle-ticket-count 1) 1)
+                                    (begin (profile-bundle-release-ticket! 1)
+                                           (profile-bundle-reset!)
+                                           #t))))
+                  (error "CONFORMANCE_PB_SLOT_TICKET_GUARD"))
+                (unless (and (engine-contract-admissible? StillArenaEngine. '((arena-bytes . 16384)))
+                             (not (engine-contract-admissible? StillArenaEngine.
+                                    '((arena-bytes . 999999999999)))))
+                  (error "CONFORMANCE_STILL_ARENA_CONTRACT"))
+                (unless (and (= (epoch-ledger-persist! ep-path 5) 5)
+                             (= (epoch-ledger-persist! ep-path 5) -2)
+                             (= (epoch-ledger-persist! ep-path 4) -2))
+                  (error "CONFORMANCE_EPOCH_REGRESSION_NOT_REJECTED"))
+                (unless (and (fx= (smt-index-stats m2 out2) 0)
+                             (fx= (smt-index-stats m2 out6) 1))
+                  (error "CONFORMANCE_SMT_STATS_OUTLEN_GUARD"))
+                (unless (fx> (epoch-ring-bench 4) 0)
+                  (error "CONFORMANCE_EPOCH_RING_BENCH_ZERO")))
+              (smt-index-destroy! m2)))
           (displayln "[REFUTE-PROBE] kind=concurrency id=fabric-session:atomic-close-fence-barrier")
           (displayln "ITF_CONFORMANCE_OK subsystem=emmu-kv-fabric-session states=" (length states))))
       (rm-rf! tmp))))

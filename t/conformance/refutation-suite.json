@@ -520,7 +520,23 @@
       "fault": {
         "anchor": "stealDeniedUnderOpen' = if (open) stealDeniedUnderOpen + 1 else stealDeniedUnderOpen,",
         "mutant": "stealDeniedUnderOpen' = stealDeniedUnderOpen + 1,"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "open-breaker-max-pressure",
+          "predicate": "pressureLvl == 3 and stealDeniedUnderOpen > 0 and tripleSuppressedUnderOpen > 0",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "no-open-steal-or-leak",
+          "predicate": "stealAdmittedUnderOpen == 0 and offheapLeakedSlots == 0 and not(epochRegressed)",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
     },
     {
       "name": "mesh-gateway-sync-lifecycle",
@@ -559,7 +575,23 @@
       "fault": {
         "anchor": "if (segAllowed(breakerOpen, pressureLevel, memAdmit)) all {",
         "mutant": "if (true) all {"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "open-breaker-reclaim-corner",
+          "predicate": "breakerOpen and pressureLevel == 3 and offloadReclaimsUnderOpen > 0",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "zero-post-trip-exec-and-0ulp",
+          "predicate": "postTripSliceExecs == 0 and postTripRestoreCopies == 0 and postTripSpecSubmits == 0 and kdtAll0Ulp",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
     },
     {
       "name": "dispatch-residency-governor",
@@ -578,6 +610,84 @@
       "fault": {
         "anchor": "if (not(bOpen) and p == 0) 256",
         "mutant": "if (true) 256"
+      },
+      "adversarialGoals": [
+        {
+          "name": "open-breaker-tape-cap-clamp",
+          "predicate": "breakerOpen and pressureLvl == 3 and activeTapeCacheMax <= 128",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "zero-hydrate-orphan-or-leak",
+          "predicate": "not(diskHydrateViolated) and not(modeSpecStagedUnderPressure) and fanoutOrphanSiblings == 0 and not(fanoutDeniedLeak)",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
+    },
+    {
+      "name": "graph-diff-morphism",
+      "kind": "native-test",
+      "spec": "dev/proofs/lean/GraphDiffMorphismStillSlabAndSeqlockSafety.lean",
+      "sources": [
+        "std/algorithms/graph-diff-morphism.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/std-wave-twenty-graph-diff-morphism-test.ss"
+      ],
+      "overlay": {
+        "buildCmd": "gxc",
+        "buildArgs": [
+          "-d",
+          "{lib}",
+          "{shadow}"
+        ],
+        "envPrepend": {
+          "GERBIL_LOADPATH": "{lib}"
+        },
+        "oraclePrefixArgs": [
+          "--cache-dir",
+          "{case}/gxtest-cache",
+          "--cas-dir",
+          "{case}/gxtest-cas",
+          "--no-daemon",
+          "--no-zygote"
+        ]
+      }
+    },
+    {
+      "name": "epistemic-silicon-synthesis",
+      "kind": "native-test",
+      "spec": "dev/proofs/lean/EpistemicSiliconSynthesisStillSlabSafety.lean",
+      "sources": [
+        "std/algorithms/epistemic-silicon-synthesis.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss"
+      ],
+      "overlay": {
+        "buildCmd": "gxc",
+        "buildArgs": [
+          "-d",
+          "{lib}",
+          "{shadow}"
+        ],
+        "envPrepend": {
+          "GERBIL_LOADPATH": "{lib}"
+        },
+        "oraclePrefixArgs": [
+          "--cache-dir",
+          "{case}/gxtest-cache",
+          "--cas-dir",
+          "{case}/gxtest-cas",
+          "--no-daemon",
+          "--no-zygote"
+        ]
       }
     }
   ]

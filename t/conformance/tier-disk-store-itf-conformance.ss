@@ -15,6 +15,7 @@
 
 (import :std/os/pid
         (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store)
@@ -396,6 +397,11 @@
             (emmu-arena-destroy! put-arena)
             (rm-rf! dir))))
       (probe-inplace-corruption-self-heal! tag)
+      (unless (and (engine-contract-admissible? EmmuKvTierDiskStoreEngine.
+                     `((max-bytes . ,+max-bytes+) (bytes-per-block . ,+bpb+)))
+                   (not (engine-contract-admissible? EmmuKvTierDiskStoreEngine.
+                          `((max-bytes . 128) (bytes-per-block . ,+bpb+)))))
+        (error "CONFORMANCE_DISK_CONTRACT_ADMISSIBILITY_FAILED"))
       (displayln "[REFUTE-PROBE] kind=fault id=tier-disk-store:inplace-corrupt-self-heal")
       (displayln "CONFORMANCE-OK steps=" n-states))))
 

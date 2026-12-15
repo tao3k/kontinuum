@@ -17,6 +17,7 @@
 
 (import (only-in :std/encoding/json/util read-json json->alist)
         (only-in :clan/poo/object .@ .call)
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :std/misc/ports
         :std/sync/atomic
         :gerbil/runtime/thread
@@ -236,6 +237,17 @@
     (for-each thread-join! g-ths)
     (assert-eq! 'conc-exact-once-grad (atomic-fxbox-ref trans-c (memory-order acquire)) 1)
     (assert-true! 'conc-dir-count-bounded (<= (gambit-emmu-slab-dir-count slab) 8)))
+  ;; Verify DUSA lane packing clamp & ShortCircuitEmmu POO contract admissibility
+  (let ((w3  (dusa-pack-lanes (u8vector 1 2 3)))
+        (w30 (dusa-pack-lanes (make-u8vector 30 3)))
+        (w32 (dusa-pack-lanes (make-u8vector 32 3))))
+    (assert-eq! 'dusa-lane-0 (dusa-unpack-lane w3 0) 1)
+    (assert-eq! 'dusa-lane-2 (dusa-unpack-lane w3 2) 3)
+    (assert-eq! 'dusa-clamp-30-exact w32 w30))
+  (assert-eq! 'emmu-contract-ok
+    (engine-contract-admissible? ShortCircuitEmmu. '((active-bytes . 128) (quota-bytes . 256))) #t)
+  (assert-eq! 'emmu-contract-reject-over-quota
+    (engine-contract-admissible? ShortCircuitEmmu. '((active-bytes . 512) (quota-bytes . 256))) #f)
   (emit-refute-probe! "concurrency" "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate"))
 
 (def (main . args)

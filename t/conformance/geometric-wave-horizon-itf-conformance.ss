@@ -138,7 +138,10 @@
                 (assert-eq! 'gov-close-first (epistemic-wave-governor-close! gov) #t))
               (when (fx> q-pcnt prev-prew)
                 (assert-eq! 'prewarm-step-one (fx- q-pcnt prev-prew) 1)
-                (assert-eq! 'prewarm-run-ok (dyadic-prewarm-run! coord (lambda () '(8 . 2))) 'prewarmed)
+                (let ((rc0 (alist-ref (dyadic-prewarm-stats coord) 'compiled-replay-psos)))
+                  (assert-eq! 'prewarm-run-ok (dyadic-prewarm-run! coord (lambda () '(8 . 2))) 'prewarmed)
+                  (assert-eq! 'prewarm-replay-psos-inc
+                    (alist-ref (dyadic-prewarm-stats coord) 'compiled-replay-psos) (fx+ rc0 2)))
                 ;; Idempotent repeat at same policy-rev must be `'already-warm`
                 (assert-eq! 'prewarm-idempotent (dyadic-prewarm-run! coord (lambda () (fail! "should-not-rerun"))) 'already-warm))
               (when (fx> q-pcr prev-pcr)

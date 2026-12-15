@@ -139,20 +139,29 @@
         (d0 (compute-adaptive-distiller-shards 8 8192 0 64)))
     (assert-true! 'coord-antitone (and (>= c0 c5) (>= c5 c7) (>= c7 c9) (>= c9 1)))
     (assert-true! 'dist-bound (and (>= d0 1) (<= d0 c0))))
-  (let* ((seen (make-atomic-fxbox 0))
-         (done (make-completion 'burst-done))
-         (ba   (spawn-event-burst-actor!
-                 'itf-burst-actor
-                 (lambda (m)
-                   (when (= (atomic-fxbox-fetch-add! seen 1 (memory-order acquire-release)) 2)
-                     (completion-try-post! done #t))))))
+  (let* ((seen  (make-atomic-fxbox 0))
+         (gate  (make-completion 'burst-gate))
+         (armed (make-completion 'burst-armed))
+         (done  (make-completion 'burst-done))
+         (ba    (spawn-event-burst-actor!
+                  'itf-burst-actor
+                  (lambda (m)
+                    (when (eq? m 'm1)
+                      (completion-try-post! armed #t)
+                      (completion-wait! gate))
+                    (when (= (atomic-fxbox-fetch-add! seen 1 (memory-order acquire-release)) 2)
+                      (completion-try-post! done #t)))
+                  burst-limit: 4)))
     (thread-send-fast! (event-burst-actor-thread ba) 'm1)
+    (completion-wait! armed)
     (thread-send-fast! (event-burst-actor-thread ba) 'm2)
     (thread-send-fast! (event-burst-actor-thread ba) 'm3)
+    (completion-try-post! gate #t)
     (completion-wait! done)
     (stop-event-burst-actor! ba)
     (stop-event-burst-actor! ba)
-    (assert-eq! 'burst-processed (atomic-fxbox-ref seen (memory-order acquire)) 3))
+    (assert-eq! 'burst-processed (atomic-fxbox-ref seen (memory-order acquire)) 3)
+    (assert-eq! 'burst-single-batch (atomic-fxbox-ref (event-burst-actor-bursts ba) (memory-order acquire)) 1))
   ;; Live supervisor: batch, task with effects, cast, nursery fanout, fault isolation, rest-for-one
   (let ((sup (make-trace-supervisor 'rest-for-one)))
     (unwind-protect
@@ -166,7 +175,11 @@
               (before-r (cdr (assq 'bp-reroutes (adaptive-actor-telemetry-snapshot)))))
           (assert-eq! 'task-effect-res
             (adaptive-actor-dispatch-task! sup
-              (lambda () (actor-reduce-step! 2) (perform fx-actor-telemetry 2 7) 'task-ok))
+              (lambda ()
+                (let ((r (actor-reduce-step! 2)))
+                  (assert-eq! 'quantum-not-clamped-to-one r 'ok)
+                  (perform fx-actor-telemetry 2 7)
+                  'task-ok)))
             'task-ok)
           (assert-eq! 'call-effect-telemetry
             (adaptive-actor-dispatch-call! sup

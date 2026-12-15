@@ -17,6 +17,7 @@
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh)
 
 (def (jref obj key)
@@ -277,4 +278,9 @@
   (replay-itf-trace! (car args))
   (run-epoch-saturation-and-pow2-guard-probe!)
   (run-concurrent-revoke-vs-crdt-join-probe!)
+  (assert-eq! 'bpm-contract-ok
+    (engine-contract-admissible? ByzantineEpistemicMeshEngine. '((verify-cost-us . 10))) #t)
+  (assert-eq! 'bpm-contract-reject-high-cost
+    (engine-contract-admissible? ByzantineEpistemicMeshEngine.
+      `((verify-cost-us . ,(fx+ +BPM-MAX-VERIFY-US+ 1)))) #f)
   (displayln "CONFORMANCE-OK byzantine-epistemic-mesh"))

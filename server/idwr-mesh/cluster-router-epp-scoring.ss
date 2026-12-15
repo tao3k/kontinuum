@@ -28,18 +28,18 @@
   (let ((tok (if (string? bearer-tok) bearer-tok "")))
     (string-append (number->string (string-length tok)) ":" tok "::" resp-id)))
 
-;; Constant-time UTF-8 byte comparison avoiding short-circuit content timing leaks.
+;; Constant-time UTF-8 byte comparison over secret length `la` avoiding both
+;; short-circuit content timing leaks and attacker-controlled length DoS.
 (def (cluster-router-constant-time-eq? a b)
   (if (and (string? a) (string? b))
-    (let* ((ba   (string->utf8 a))
-           (bb   (string->utf8 b))
-           (la   (u8vector-length ba))
-           (lb   (u8vector-length bb))
-           (lmax (fxmax la lb)))
+    (let* ((ba (string->utf8 a))
+           (bb (string->utf8 b))
+           (la (u8vector-length ba))
+           (lb (u8vector-length bb)))
       (let lp ((i 0) (diff (fxxor la lb)))
-        (if (fx>= i lmax)
+        (if (fx>= i la)
           (fx= diff 0)
-          (let ((va (if (fx< i la) (u8vector-ref ba i) 0))
+          (let ((va (u8vector-ref ba i))
                 (vb (if (fx< i lb) (u8vector-ref bb i) 0)))
             (lp (fx+ i 1) (fxior diff (fxxor va vb)))))))
     #f))

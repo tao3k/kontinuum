@@ -315,7 +315,12 @@
                 (set! prev-sup-rcnt   sup-rcnt)
                 (set! prev-drp-sent   drp-sent)
                 (set! prev-drp-posts  drp-p)
-                (lp (fx+ idx 1) (cdr rest))))))
+                (lp (fx+ idx 1) (cdr rest)))))
+          ;; Exercise supervisor nursery wave fanout directly while live.
+          (let ((fan (adaptive-actor-nursery-fanout! sup '(10 20 30) (lambda (x) (fx* x 2)))))
+            (unless (equal? fan '#(20 40 60))
+              (displayln "CONFORMANCE_NURSERY_FANOUT_MISMATCH got=" fan)
+              (exit 1))))
         (lambda ()
           (pd-slab-stage-purge-stage! stage-id)
           (pd-slab-stage-bind-release-hook! stage-id #f)

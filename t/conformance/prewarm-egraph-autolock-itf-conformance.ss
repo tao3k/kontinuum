@@ -195,7 +195,15 @@
       (persistent-megakernel-canonicalize-candidates '((direct-proj 256 4)) 0 8260) '())
     (assert-eq! 'canon-max-1
       (persistent-megakernel-canonicalize-candidates '((direct-proj 256 4) (full-pvm 128 2)) 1 8260)
-      '((direct-proj 256 4))))
+      '((direct-proj 256 4)))
+    (assert-eq! 'winner-better-faster
+      (persistent-megakernel-winner-better? #t 4.0 8.0) #t)
+    (assert-eq! 'winner-better-slower
+      (persistent-megakernel-winner-better? #t 9.0 8.0) #f)
+    (assert-eq! 'speedup-winner-positive
+      (fl> (persistent-megakernel-compute-speedup 2 10.0 5.0) 1.5) #t)
+    (assert-eq! 'speedup-no-winner-unity
+      (fl= (persistent-megakernel-compute-speedup #f 10.0 5.0) 1.0) #t))
   (displayln "[REFUTE-PROBE] kind=fault id=prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"))
 
 (def (main . args)

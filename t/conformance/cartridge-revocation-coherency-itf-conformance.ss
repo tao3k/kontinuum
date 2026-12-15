@@ -19,6 +19,9 @@
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/protocols
+                 engine-contract-admissible? RecurrentBarrierServingRegime.)
+        (only-in :tao3k/kontinuum/std/protocols/objects clos-gen-cache-fast-fn)
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge)
 
@@ -389,4 +392,14 @@
   (for-each replay-itf-trace! args)
   (run-negative-ns-reject-and-pow2-guard-probe!)
   (run-concurrent-revoke-vs-seed-and-lookup-probe!)
+  (let* ((rcache (make-cartridge-regime-cache))
+         (rfn    (clos-gen-cache-fast-fn rcache)))
+    (assert-eq! 'regime-cache-rb-foreign-2 (rfn RecurrentBarrierServingRegime. 1 2) #t)
+    (assert-eq! 'regime-cache-rb-foreign-1 (rfn RecurrentBarrierServingRegime. 1 1) #f))
+  (assert-eq! 'edc-contract-ok
+    (engine-contract-admissible? EpistemicDecisionCollapseEngine.
+      '((slot-world-epoch . 2) (max-cone-bit-epoch . 1))) #t)
+  (assert-eq! 'edc-contract-reject-behind
+    (engine-contract-admissible? EpistemicDecisionCollapseEngine.
+      '((slot-world-epoch . 1) (max-cone-bit-epoch . 2))) #f)
   (displayln "CONFORMANCE-OK"))

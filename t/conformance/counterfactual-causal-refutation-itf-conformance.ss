@@ -18,6 +18,7 @@
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/std/algorithms/counterfactual-causal-refutation)
 
 (def (jref obj key)
@@ -256,4 +257,10 @@
   (for-each replay-itf-trace! args)
   (run-cost-dominance-clamp-and-censorship-defense-probe!)
   (run-concurrent-seqlock-safe-and-gate-stress-probe!)
+  (assert-eq! 'cccr-contract-ok
+    (engine-contract-admissible? CounterfactualCausalRefutationEngine.
+      '((refute-us . 10) (build-us . 100))) #t)
+  (assert-eq! 'cccr-contract-reject-over-cost
+    (engine-contract-admissible? CounterfactualCausalRefutationEngine.
+      '((refute-us . 200) (build-us . 100))) #f)
   (displayln "CONFORMANCE-OK"))

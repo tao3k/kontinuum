@@ -132,10 +132,10 @@
       (assert-eq! 'bg-vsync-fg-blocks (slice-residency-bg-vsync-admissible? #t 0 #t 1) #f)
       ;; Horizon probe registration and fail-closed on exception
       (slice-residency-register-horizon-probe! (lambda () (values #t 2 #t)))
-      (let-values (((a p m) (slice-residency-live-state)))
+      (let-values (((a p m) (slice-residency-state)))
         (assert-eq! 'probe-live (list a p m) '(#t 2 #t)))
       (slice-residency-register-horizon-probe! (lambda () (error "probe-fault")))
-      (let-values (((a p m) (slice-residency-live-state)))
+      (let-values (((a p m) (slice-residency-state)))
         (assert-eq! 'probe-fail-closed (list a p m) '(#f 3 #f))))
     (begin
       (slice-residency-register-horizon-probe! #f)

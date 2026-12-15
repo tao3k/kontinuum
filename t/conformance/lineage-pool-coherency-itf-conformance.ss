@@ -19,6 +19,7 @@
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/std/algorithms/lineage-pool)
 
 (def (jref obj key)
@@ -325,7 +326,25 @@
       (let ((out (make-s32vector 8 0)))
         (assert-eq! 'race-child-12-zero-draft (lineage-pool-propose-ngram! pool 12 hist 3 4 2 out) 0))
       (assert-eq! 'race-active-bounded (fx<= (lineage-pool-active-lineages pool) 4) #t)
+      (let* ((facts (lineage-pool-ascent-facts pool))
+             (slots (cdr (assq 'lineage_slot facts))))
+        (assert-eq! 'ascent-facts-nonempty (pair? slots) #t)
+        (assert-eq! 'ascent-slot-has-pos-len
+          (let lp ((xs slots))
+            (cond ((null? xs) #f)
+                  ((and (fx> (cadr (car xs)) 0) (caddr (car xs))) #t)
+                  (else (lp (cdr xs)))))
+          #t))
       (assert-eq! 'race-close-once (lineage-pool-close! pool) #t)))
+  (let ((led (lineage-session-create 4)))
+    (unwind-protect
+      (assert-eq! 'seam-publish-pos
+        (fx> (lineage-session-publish-prompt-gen-seam! led 101 '#(10 20 30) 3 '(40 50) 4) 0) #t)
+      (lineage-session-close! led)))
+  (assert-eq! 'lp-contract-ok
+    (engine-contract-admissible? LineagePoolDrafter. '((ring-cap . 64))) #t)
+  (assert-eq! 'lp-contract-reject-small-ring
+    (engine-contract-admissible? LineagePoolDrafter. '((ring-cap . 16))) #f)
   (displayln "[REFUTE-PROBE] kind=concurrency id=lineage-pool-coherency:concurrent-seqlock-append-and-transitive-quarantine"))
 
 (def (main . args)

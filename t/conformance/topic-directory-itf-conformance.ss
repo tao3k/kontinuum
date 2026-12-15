@@ -253,4 +253,16 @@
   (replay-itf-trace! (car args))
   (run-opaque-fanout-and-expert-bitmap-probe!)
   (run-concurrent-topic-and-affinity-race-probe!)
+  ;; Equal-score affinity tie-breaker must prefer strictly fewer cold expert misses.
+  (let ((adir (new-affinity-directory 64))
+        (req  (make-u32vector 1 1))
+        (bm-warm (make-u32vector 1 1))
+        (bm-cold (make-u32vector 1 0)))
+    (worker-expert-bitmap-set! adir "n-cold" bm-cold)
+    (worker-expert-bitmap-set! adir "n-warm" bm-warm)
+    (let-values (((best _sc best-cold _ov)
+                  (select-expert-affinity-node adir '("n-cold" "n-warm") req 5.0
+                    (lambda (nid) (if (string=? nid "n-warm") 5.0 0.0)))))
+      (assert-eq! 'affinity-tiebreak-prefers-warmer best "n-warm")
+      (assert-eq! 'affinity-tiebreak-cold-zero best-cold 0)))
   (displayln "CONFORMANCE-OK lockfree-topic-and-affinity-directory"))

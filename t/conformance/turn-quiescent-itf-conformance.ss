@@ -13,6 +13,7 @@
 ;;; exact step-level diff diagnostics.
 
 (import (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor)
 
 (def (jref obj key (default #f))
@@ -210,4 +211,10 @@
             (replay-step! idx prev cur f)
             (assert-state-match! idx cur f)
             (lp cur (cdr rest) (fx+ idx 1)))))
+      (unless (and (engine-contract-admissible? TurnQuiescentConfigEngine.
+                     '((gdn-target . 4) (phys-slot-cap . 8)))
+                   (not (engine-contract-admissible? TurnQuiescentConfigEngine.
+                          '((gdn-target . 9) (phys-slot-cap . 8)))))
+        (displayln "CONFORMANCE_CONTRACT_ADMISSIBILITY_FAILED")
+        (exit 1))
       (displayln "CONFORMANCE_TRACE_OK steps=" (length slist)))))
