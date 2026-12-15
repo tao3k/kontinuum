@@ -140,7 +140,7 @@
 
 ;; Modulo-2^60 seqlock advance preserving unboxed Gambit fixnum parity.
 (def (slab-seqlock-next-even (v : :fixnum)) => :fixnum
-  (fxand (fx+ v 2) +still-slab-fixnum-mask+))
+  (fxand (fxwrap+ v 2) +still-slab-fixnum-mask+))
 
 (def (slab-cell-aligned-byte-addr (hdr-bytes : :fixnum)
                                   (pad-words : :fixnum)

@@ -17,7 +17,10 @@
       "coherent-serving-lease-governor",
       "shannon-entropy-tree-governor",
       "byte-dfa-bpe-jump-refinement",
-      "epistemic-gain-calibration-governor"
+      "epistemic-gain-calibration-governor",
+      "entropy-feedback-telemetry",
+      "global-atomic-toctou-and-ownership-take",
+      "lossless-gemv-cegar-planner"
     ]
   }
 }

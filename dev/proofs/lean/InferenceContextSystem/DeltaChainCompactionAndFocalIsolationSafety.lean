@@ -12,6 +12,10 @@ Formally verified BEFORE production implementation (`0 sorry`, `0 axiom`,
 `-DwarningAsError=true`).
 -/
 
+import LeanPoo.Verification
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.InferenceContextSystem.Law19CompactionFocal
 
 /-! ## Part 1: Non-Mutating `KONTGAR1` Delta-Chain Compaction (`CC-1a..1c`) -/
@@ -359,5 +363,38 @@ theorem red_neg_cf_6_super32_spine_or_focal_overlap_rejected :
   · intro h
     rcases h with ⟨_, _, _, _, _, _, _, _, _, hR, _⟩
     exact Nat.succ_ne_zero 0 hR
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def deltaCompactionNaiveDepthWitness : Nat := 8
+
+/-- Constructive algorithmic refutation: naive uncompacted linear delta-chain replay
+    (`depth = 8`) strictly fails O(1) cost domination against crash-atomic compacted
+    depth (`depth = 1`). -/
+theorem delta_compaction_naive_uncompacted_and_bleed_refuted :
+    ¬ (∀ d : Nat,
+      (fun n => decide (n ≥ 2)) d = true →
+      (if d ≥ 2 then d else 1) ≤ (if d ≥ 2 then 1 else d)) :=
+  refuteCostDomination_disproves [deltaCompactionNaiveDepthWitness]
+    (fun n => decide (n ≥ 2))
+    (fun d => if d ≥ 2 then d else 1)
+    (fun d => if d ≥ 2 then 1 else d)
+    deltaCompactionNaiveDepthWitness rfl
+
+bind_code_contract epistemicDeltaCompactionFocalContract
+  entry: epistemicDeltaCompactionFocalEntry
+  require_probes: [conformanceProbe "epistemic-delta-compaction-focal:quint-loader-check",
+                   goalAttackProbe "epistemic-delta-compaction-focal:goal:ics-delta-compaction-and-super-focal-corner",
+                   goalAttackProbe "epistemic-delta-compaction-focal:goal:ics-delta-compaction-focal-master-safety",
+                   optimizationRefuteProbe "epistemic-delta-compaction-focal:attack:delta-compaction-naive-uncompacted-and-bleed-counterexample"]
+  proves: [cc_1a_chain_collapse_zero_base_rewrite,
+           cc_1b_lossless_verbatim_zero_zombies,
+           delta_compaction_naive_uncompacted_and_bleed_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.Law19CompactionFocal

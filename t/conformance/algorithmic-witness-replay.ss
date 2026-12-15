@@ -44,7 +44,7 @@
         :tao3k/kontinuum/std/lease/execution-residency-governor
         :tao3k/kontinuum/std/lease/sparse-expert-residency
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .o)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-context-drafter
         :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
         :tao3k/kontinuum/std/algorithms/epistemic-sync-governor
@@ -59,7 +59,13 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
-        :tao3k/kontinuum/std/algorithms/epistemic-governor)
+        :tao3k/kontinuum/std/algorithms/epistemic-governor
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-compaction-focal-policy
+        :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
+        :tao3k/kontinuum/std/ops/runtime-paths
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/reasoning/lineage/lineage-registry
+        :tao3k/kontinuum/reasoning/lineage/federated-lineage)
 
 (export main)
 
@@ -463,6 +469,12 @@
        (replay-ascent-lineage-multihop-smuggling-and-cycle wit))
       ((string=? prop "naive-eager-jit-slc-cascade-and-unbounded-slice-preserve-positive-roi")
        (replay-epistemic-governor-negative-roi-and-double-tax wit))
+      ((string=? prop "naive-uncompacted-chain-and-base-rewrite-preserve-law-compaction-safety")
+       (replay-delta-compaction-naive-uncompacted-and-bleed wit))
+      ((string=? prop "naive-uncoalesced-expert-reads-and-full-wave-tail-dominate-cegar-planner")
+       (replay-lossless-gemv-naive-uncoalesced-and-full-tail wit))
+      ((string=? prop "naive-federated-import-accepts-tampered-digest-and-mutated-frozen-slots")
+       (replay-federated-lineage-tampered-digest-and-frozen-slot wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

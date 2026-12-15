@@ -283,3 +283,139 @@
         (displayln "[WITNESS-UNREJECTED] jit-bad=" jit-bad? " slc-bad=" slc-bad?
                    " p-lo=" p-lo? " p-hi=" p-hi? " p-ok=" p-ok?)
         (exit 0)))))
+
+;; Witness #40 (Constitutional Law 19 Delta-Chain Compaction & Causal Focal Isolation):
+;; Naive uncompacted linear chain (`depth = 8 > 1`) triggers compaction, while any
+;; compaction mutating historical base bytes, reviving zombies, or losing verbatim bytes
+;; is rejected fail-closed by `epistemic-compaction-focal-policy.ss`.
+(def (replay-delta-compaction-naive-uncompacted-and-bleed wit)
+  (let* ((d0    (jint (jref wit "chainDepthBefore")))
+         (d1    (jint (jref wit "compactedDepth")))
+         (mb    (jint (jref wit "mutatedBaseBytes")))
+         (zomb  (jint (jref wit "revivedZombies")))
+         (sloss (jint (jref wit "summaryLossBytes")))
+         (live  (jint (jref wit "survivingLiveFacts")))
+         (trig? (delta-compaction-should-trigger? DeltaChainCompactionPolicy. d0 8))
+         (v-rw  (delta-compaction-evaluate
+                  DeltaChainCompactionPolicy. d0 d1 #t mb live live 0 2 3 0 1 1 #t #t #t))
+         (v-zb  (delta-compaction-evaluate
+                  DeltaChainCompactionPolicy. d0 d1 #t 0 live live 0 2 3 zomb 1 1 #t #t #t))
+         (v-sl  (delta-compaction-evaluate
+                  DeltaChainCompactionPolicy. d0 d1 #t 0 live live sloss 2 3 0 1 1 #t #t #t))
+         (v-ok  (delta-compaction-evaluate
+                  DeltaChainCompactionPolicy. d0 d1 #t 0 live live 0 2 3 0 1 1 #t #t #t)))
+    (if (and trig?
+             (not (delta-compaction-verdict-admitted? v-rw))
+             (eq? (delta-compaction-verdict-reason v-rw) 'historical-base-mutated-on-compaction)
+             (not (delta-compaction-verdict-admitted? v-zb))
+             (eq? (delta-compaction-verdict-reason v-zb) 'zombie-revived-in-compacted-chunk)
+             (not (delta-compaction-verdict-admitted? v-sl))
+             (eq? (delta-compaction-verdict-reason v-sl) 'verbatim-summary-loss-on-compaction)
+             (delta-compaction-verdict-admitted? v-ok))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-compaction-focal-policy rejected base rewrite (" mb "B), zombie revival (" zomb "), and verbatim loss (" sloss "B) while triggering O(K)->O(1) compaction at depth=" d0)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] trig=" trig?
+                   " rw=" (delta-compaction-verdict-admitted? v-rw)
+                   " zb=" (delta-compaction-verdict-admitted? v-zb)
+                   " sl=" (delta-compaction-verdict-admitted? v-sl))
+        (exit 0)))))
+
+;; Witness #41 (ADR-0157 Lossless 0-ULP GEMV & Online CEGAR Surgical Planner):
+;; Naive uncoalesced MoE expert reads (`waveTokens * topK = 16`) strictly lose to
+;; 1-pass page-order coalesced reads (`uniqueExperts = 4`, saving 12 DRAM reads),
+;; and full-wave tail execution (`8 * 14 = 112`) loses to surgical CEGAR (`2 * 14 = 28`, 0L prefix recomp).
+(def (replay-lossless-gemv-naive-uncoalesced-and-full-tail wit)
+  (let* ((wt    (jint (jref wit "waveTokens")))
+         (tk    (jint (jref wit "topK")))
+         (ue    (jint (jref wit "uniqueExperts")))
+         (fb    (jint (jref wit "fullWaveB")))
+         (dmask (jint (jref wit "dirtyMask")))
+         (el    (jint (jref wit "exitLayer")))
+         (tl    (jint (jref wit "totalLayers")))
+         (eids  (u32vector 3 1 2 0  3 2 1 0  1 3 0 2  2 0 3 1))
+         (pages (u32vector 500 200 200 100))
+         (cplan (coalesce-wave-experts-page-order wt tk eids pages))
+         (splan (plan-cegar-surgical-refinement fb dmask el tl)))
+    (if (and (fx= (coalesced-wave-plan-total-pairs cplan) (fx* wt tk))
+             (fx= (coalesced-wave-plan-unique-active-experts cplan) ue)
+             (fx> (coalesced-wave-plan-dram-reads-saved cplan) 0)
+             (coalesced-wave-plan-page-order-monotonic? cplan)
+             (fx= (cegar-surgical-plan-prefix-recomp splan) 0)
+             (fx< (cegar-surgical-plan-dirty-count splan) fb)
+             (fx> (cegar-surgical-plan-tail-layers splan) 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] lossless-gemv-cegar-planner refuted uncoalesced reads (" (coalesced-wave-plan-total-pairs cplan) "->" ue " DRAM loads) and full-wave tail (" fb "->" (cegar-surgical-plan-dirty-count splan) " dirty slots, 0L prefix recomp)")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] total=" (coalesced-wave-plan-total-pairs cplan)
+                   " uniq=" (coalesced-wave-plan-unique-active-experts cplan)
+                   " dirty=" (cegar-surgical-plan-dirty-count splan))
+        (exit 0)))))
+
+;; Witness #42 (REQ-DELC-22 / ADR-0177 Federated Lineage 3-Stage Fail-Closed Gate):
+;; Naive peer import trusting `reported_speedup_milli` admits tampered digests and
+;; mutated frozen slots (`require_parity_pct=95`, `max_drift_ppm=120`); real
+;; `reasoning/lineage/federated-lineage.ss` rejects both fail-closed with 0 promotions.
+(def (replay-federated-lineage-tampered-digest-and-frozen-slot wit)
+  (let* ((speer (jref wit "sourcePeerId"))
+         (lpeer (jref wit "localPeerId"))
+         (tpar  (jint (jref wit "tamperedParityPct")))
+         (tdr   (jint (jref wit "tamperedDriftPpm")))
+         (rspd  (jint (jref wit "reportedSpeedupMilli")))
+         (mp1   (runtime-scratch-path "wit_fed_peer_manifest.json"))
+         (mp2   (runtime-scratch-path "wit_fed_local_manifest.json"))
+         (preg  (make-lineage-registry "wit-peer" FederationPolicySpec
+                                       (list (cons "target-alpha" EvolvableFederationPolicy.))
+                                       manifest-path: mp1))
+         (lreg  (make-lineage-registry "wit-local" FederationPolicySpec
+                                       (list (cons "target-alpha" EvolvableFederationPolicy.))
+                                       manifest-path: mp2))
+         (bun   (federated-export-bundle preg speer target-ids: '("target-alpha")))
+         (env0  (car (.@ bun envelopes)))
+         ;; Tampered bundle digest
+         (bad-d (validate FederatedGossipBundle
+                          (.o bundle_version: 1 source_peer_id: speer
+                              domain: (.@ bun domain) envelopes: (list env0)
+                              bundle_digest: "fl128:00000000000000000000000000000000")))
+         ;; Valid digest over mutated frozen slots (`require_parity_pct` & `max_drift_ppm`)
+         (mpj   (string-append
+                  "{\"policy_name\":\"rogue\",\"gossip_fanout\":4,\"min_speedup_gain_milli\":50,"
+                  "\"max_import_batch\":4,\"require_parity_pct\":" (number->string tpar)
+                  ",\"max_drift_ppm\":" (number->string tdr)
+                  ",\"max_phys_mb\":512,\"require_frozen_seal\":true}"))
+         (mdrft (.o schema_version: 1 source_peer_id: speer domain: (.@ env0 domain)
+                    target_id: "target-alpha" generation: 0 policy_name: "rogue"
+                    parent_policy_name: "root" origin: "seed"
+                    reported_speedup_milli: rspd reported_accept_pct: 95
+                    reported_parity_pct: tpar reported_drift_ppm: tdr
+                    policy_json: mpj content_digest: ""))
+         (menv  (validate FederatedChampionEnvelope
+                          (.o schema_version: 1 source_peer_id: speer domain: (.@ env0 domain)
+                              target_id: "target-alpha" generation: 0 policy_name: "rogue"
+                              parent_policy_name: "root" origin: "seed"
+                              reported_speedup_milli: rspd reported_accept_pct: 95
+                              reported_parity_pct: tpar reported_drift_ppm: tdr
+                              policy_json: mpj content_digest: (federated-envelope-digest mdrft))))
+         (bad-f (validate FederatedGossipBundle
+                          (.o bundle_version: 1 source_peer_id: speer
+                              domain: (.@ bun domain) envelopes: (list menv)
+                              bundle_digest: (federated-bundle-digest 1 speer (.@ bun domain) (list menv)))))
+         (orac  (lambda (_tid _d)
+                  (.o speedup_milli: rspd accept_pct: 95 parity_pct: 100 drift_ppm: 0
+                      peak_phys_mb: 256 peak_mtl_mb: 64 nan_inf: 0
+                      extra_ok: #t extra_reason: "ok")))
+         (rep-d (federated-import-bundle! lreg bad-d lpeer orac))
+         (rep-f (federated-import-bundle! lreg bad-f lpeer orac)))
+    (if (and (= (.@ rep-d digest_rejects) 1)
+             (= (.@ rep-d envelopes_promoted) 0)
+             (= (.@ rep-f frozen_seal_rejects) 1)
+             (= (.@ rep-f envelopes_promoted) 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] federated-lineage blocked tampered bundle digest and frozen-slot mutation (parity=" tpar " drift=" tdr ") fail-closed")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] dig-rej=" (.@ rep-d digest_rejects)
+                   " frz-rej=" (.@ rep-f frozen_seal_rejects))
+        (exit 0)))))

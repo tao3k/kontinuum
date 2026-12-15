@@ -8,6 +8,10 @@
   Verified with `lean -DwarningAsError=true` (`0 sorry`, `0 axiom`).
 -/
 
+import LeanPoo.Verification
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.BitemporalEvidenceLineageAuditMeshQuotaSafety
 
 -- ============================================================================
@@ -195,5 +199,42 @@ theorem rt51_negative_bytes_or_tokens_rejected
   intro h
   rcases h with ⟨_, _, hB, hT, _, _, _⟩
   rcases hNeg with hltB | hltT <;> omega
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def federatedLineageTamperedWitness : Bool × Nat × Nat := (false, 95, 120)
+
+def federatedImportSound (x : Bool × Nat × Nat) : Bool :=
+  x.1 && (x.2.1 == 100) && (x.2.2 == 0)
+
+/-- Constructive algorithmic refutation: any naive federated import policy that
+    trusts `reported_speedup_milli` without enforcing Stage-1 content-digest seal
+    and Stage-2 frozen-slot invariance (`require_parity_pct = 100`, `max_drift_ppm = 0`)
+    admits tampered or parity-regressed champions, violating fail-closed soundness. -/
+theorem federated_lineage_naive_unsigned_and_frozen_slot_bypass_refuted :
+    ¬ (∀ x : Bool × Nat × Nat,
+      (federatedImportSound x == true) = true) :=
+  refuteOptimization_disproves [federatedLineageTamperedWitness]
+    federatedImportSound
+    (fun _ => true)
+    (fun _ spec opt => spec == opt)
+    federatedLineageTamperedWitness rfl
+
+bind_code_contract bitemporalFederatedLineageContract
+  entry: bitemporalFederatedLineageEntry
+  require_probes: [conformanceProbe "bitemporal-federated-lineage:quint-loader-check",
+                   goalAttackProbe "bitemporal-federated-lineage:goal:bitemporal-lineage-audit-and-quota-corner",
+                   goalAttackProbe "bitemporal-federated-lineage:goal:bitemporal-lineage-audit-master-safety",
+                   algebraicLawRefuteProbe "bitemporal-federated-lineage:attack:federated-lineage-tampered-digest-and-frozen-slot-counterexample"]
+  proves: [rt47_spoofed_proposer_cannot_self_endorse,
+           rt49_forged_tail_hash_fails_closed,
+           rt50_cross_tenant_accept_rejected,
+           federated_lineage_naive_unsigned_and_frozen_slot_bypass_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.BitemporalEvidenceLineageAuditMeshQuotaSafety

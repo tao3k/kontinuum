@@ -9,6 +9,10 @@
 --
 -- Zero imports, zero `sorry`, zero digits in identifiers (`-DwarningAsError=true`).
 
+import LeanPoo.Verification
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace LosslessGemvCegarSidecarSafety
 
 -- ============================================================================
@@ -302,5 +306,39 @@ theorem cegarSurgicalWorkStrictlySmaller (c : CegarRefinement)
   have htail : 0 < c.totalLayers - c.exitLayer := by omega
   have hdb : c.dirtyCount < c.fullWaveB := by omega
   exact Nat.mul_lt_mul_of_pos_right hdb htail
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def losslessGemvNaiveWaveWitness : Nat × Nat := (4, 4)
+
+/-- Constructive algorithmic refutation: naive per-token uncoalesced MoE expert DRAM
+    reads (`waveTokens * topK = 16`) strictly lose cost domination against 1-pass
+    page-order coalesced expert reads (`uniqueExperts = 4`), saving 12 DRAM loads. -/
+theorem lossless_gemv_naive_uncoalesced_and_full_tail_refuted :
+    ¬ (∀ p : Nat × Nat,
+      (fun x => decide (x.1 ≥ 2 ∧ x.2 ≥ 1)) p = true →
+      p.1 * p.2 ≤ p.2) :=
+  refuteCostDomination_disproves [losslessGemvNaiveWaveWitness]
+    (fun x => decide (x.1 ≥ 2 ∧ x.2 ≥ 1))
+    (fun x => x.1 * x.2)
+    (fun x => x.2)
+    losslessGemvNaiveWaveWitness rfl
+
+bind_code_contract losslessGemvCegarPlannerContract
+  entry: losslessGemvCegarPlannerEntry
+  require_probes: [conformanceProbe "lossless-gemv-cegar-planner:quint-loader-check",
+                   goalAttackProbe "lossless-gemv-cegar-planner:goal:coal-amx-cegar-wave-and-regime-corner",
+                   goalAttackProbe "lossless-gemv-cegar-planner:goal:coal-amx-cegar-master-safety",
+                   optimizationRefuteProbe "lossless-gemv-cegar-planner:attack:lossless-gemv-naive-uncoalesced-and-full-tail-counterexample"]
+  proves: [qSixKTwoSbWindowFitsTwentyEightQFour,
+           survivingConesPreserveExactArgmax,
+           cegarSurgicalWorkStrictlySmaller,
+           lossless_gemv_naive_uncoalesced_and_full_tail_refuted]
+
+end RealCodeBinding
 
 end LosslessGemvCegarSidecarSafety

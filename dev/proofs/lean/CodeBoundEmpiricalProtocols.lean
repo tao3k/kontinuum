@@ -456,9 +456,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-atomic-singleton-replace-and-ordering:goal:singleton-replace-phase-and-ordering-corner",
                      goalAttackProbe "global-atomic-singleton-replace-and-ordering:goal:zero-singleton-leak-double-free-or-stale-read",
                      backwardRefuteProbe "global-atomic-singleton-replace-and-ordering:attack:unlocked-lazy-singleton-split-brain-leak"]
+  bind: epistemicDeltaCompactionFocalProtocol entry: epistemicDeltaCompactionFocalEntry
+    require_probes: [conformanceProbe "epistemic-delta-compaction-focal:quint-loader-check",
+                     goalAttackProbe "epistemic-delta-compaction-focal:goal:ics-delta-compaction-and-super-focal-corner",
+                     goalAttackProbe "epistemic-delta-compaction-focal:goal:ics-delta-compaction-focal-master-safety",
+                     optimizationRefuteProbe "epistemic-delta-compaction-focal:attack:delta-compaction-naive-uncompacted-and-bleed-counterexample"]
+  bind: losslessGemvCegarPlannerProtocol entry: losslessGemvCegarPlannerEntry
+    require_probes: [conformanceProbe "lossless-gemv-cegar-planner:quint-loader-check",
+                     goalAttackProbe "lossless-gemv-cegar-planner:goal:coal-amx-cegar-wave-and-regime-corner",
+                     goalAttackProbe "lossless-gemv-cegar-planner:goal:coal-amx-cegar-master-safety",
+                     optimizationRefuteProbe "lossless-gemv-cegar-planner:attack:lossless-gemv-naive-uncoalesced-and-full-tail-counterexample"]
+  bind: bitemporalFederatedLineageProtocol entry: bitemporalFederatedLineageEntry
+    require_probes: [conformanceProbe "bitemporal-federated-lineage:quint-loader-check",
+                     goalAttackProbe "bitemporal-federated-lineage:goal:bitemporal-lineage-audit-and-quota-corner",
+                     goalAttackProbe "bitemporal-federated-lineage:goal:bitemporal-lineage-audit-master-safety",
+                     algebraicLawRefuteProbe "bitemporal-federated-lineage:attack:federated-lineage-tampered-digest-and-frozen-slot-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Three Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries
