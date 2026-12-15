@@ -47,7 +47,12 @@
   timeline-witness-diff
   timeline-diff-snapshots
   timeline-rollback-to-verified!
-  schedule-epistemic-subgraph)
+  schedule-epistemic-subgraph proof-ledger-fault-count reset-proof-ledger-fault-count!)
+
+(def *proof-ledger-fault-count* (make-atomic-fxbox 0))
+(def (proof-ledger-fault-count) => :fixnum (atomic-fxbox-ref *proof-ledger-fault-count* (memory-order acquire)))
+(def (reset-proof-ledger-fault-count!) => :void (atomic-fxbox-set! *proof-ledger-fault-count* 0 (memory-order release)) (void))
+(def (%proof-ledger-record-fault! _e) (atomic-fxbox-fetch-add! *proof-ledger-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (idwr-proof-merkle-dag-admitted? scc-acyclic merkle-valid verified-cuts
                                       cache-hits dirty-dropped rollback-cert-ok
@@ -571,7 +576,7 @@
           (set! renamed? #t)
           (finally
             (when (and (not renamed?) (host-storage-file-exists? tmp))
-              (with-catch void (lambda () (host-storage-delete-file tmp))))))
+              (with-catch %proof-ledger-record-fault! (lambda () (host-storage-delete-file tmp))))))
         `((saved         . #t)
           (path          . ,path)
           (entries-saved . ,(length rows))

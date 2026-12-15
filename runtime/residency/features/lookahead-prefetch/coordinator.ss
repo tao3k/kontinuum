@@ -8,7 +8,7 @@
 ;;;
 ;;; Pure runtime owner with zero `server/` imports and zero raw mutexes.
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate
+(import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
@@ -31,7 +31,12 @@
         lookahead-coordinator-telemetry
         make-lookahead-predict-effect-handler
         make-lookahead-dispatch-effect-handler
-        run-wave-with-lookahead-effects)
+        run-wave-with-lookahead-effects lookahead-prefetch-fault-count reset-lookahead-prefetch-fault-count!)
+
+(def *lookahead-prefetch-fault-count* (make-atomic-fxbox 0))
+(def (lookahead-prefetch-fault-count) => :fixnum (atomic-fxbox-ref *lookahead-prefetch-fault-count* (memory-order acquire)))
+(def (reset-lookahead-prefetch-fault-count!) => :void (atomic-fxbox-set! *lookahead-prefetch-fault-count* 0 (memory-order release)) (void))
+(def (%lookahead-prefetch-record-fault! _e) (atomic-fxbox-fetch-add! *lookahead-prefetch-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +emmu-effect-lookahead-predict+  'emmu/lookahead-predict-experts)
 (def +emmu-effect-lookahead-dispatch+ 'emmu/lookahead-prefetch-dispatch)
@@ -392,7 +397,7 @@
                  (let ((cur (lookahead-prefetch-coordinator-worker-threads c)))
                    (set! (lookahead-prefetch-coordinator-worker-threads c) '())
                    cur)))))
-    (for-each (lambda (th) (with-catch (lambda (_) (void)) (lambda () (host-thread-join! th))))
+    (for-each (lambda (th) (with-catch %lookahead-prefetch-record-fault! (lambda () (host-thread-join! th))))
               ths)
     (length ths)))
 

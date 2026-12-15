@@ -38,7 +38,12 @@
   write-hardware-calibration-snapshot!
   try-load-hardware-calibration-snapshot
   load-hardware-calibration-snapshot
-  apply-calibration-snapshot->machine-profile)
+  apply-calibration-snapshot->machine-profile tile-hardware-calibration-fault-count reset-tile-hardware-calibration-fault-count!)
+
+(def *tile-hardware-calibration-fault-count* (make-atomic-fxbox 0))
+(def (tile-hardware-calibration-fault-count) => :fixnum (atomic-fxbox-ref *tile-hardware-calibration-fault-count* (memory-order acquire)))
+(def (reset-tile-hardware-calibration-fault-count!) => :void (atomic-fxbox-set! *tile-hardware-calibration-fault-count* 0 (memory-order release)) (void))
+(def (%tile-hardware-calibration-record-fault! _e) (atomic-fxbox-fetch-add! *tile-hardware-calibration-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Canonical Provenance Symbols & Sealed Snapshot Contract (ZERO `Any`)
@@ -302,7 +307,7 @@
     (with-catch
       (lambda (e)
         (when (host-storage-file-exists? tmp)
-          (with-catch void (lambda () (host-storage-delete-file tmp))))
+          (with-catch %tile-hardware-calibration-record-fault! (lambda () (host-storage-delete-file tmp))))
         (raise e))
       (lambda ()
         (host-storage-call-with-output-file tmp

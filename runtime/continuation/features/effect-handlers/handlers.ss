@@ -85,7 +85,9 @@
         current-commit-barrier-depth
         (import: :tao3k/kontinuum/runtime/concurrency/continuation-core)
         (import: :tao3k/kontinuum/runtime/concurrency/continuation-registry)
-        (import: :tao3k/kontinuum/runtime/concurrency/prompt-compiler))
+        (import: :tao3k/kontinuum/runtime/concurrency/prompt-compiler) effect-handlers-fault-count reset-effect-handlers-fault-count!)
+(def *effect-handlers-fault-count* (make-atomic-fxbox 0)) (def (effect-handlers-fault-count) => :fixnum (atomic-fxbox-ref *effect-handlers-fault-count* (memory-order acquire)))
+(def (reset-effect-handlers-fault-count!) => :void (atomic-fxbox-set! *effect-handlers-fault-count* 0 (memory-order release)) (void)) (def (%effect-handlers-record-fault! _e) (atomic-fxbox-fetch-add! *effect-handlers-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; Lock-free 4-state linearizable continuation states (bits [0..1] of 60-bit header):
 (def +EFFECT-K-PENDING+ +CONT-STATE-PENDING+)
@@ -474,7 +476,7 @@
             (with-exception-handler prev-eh
               (lambda ()
                 (when cloned-rs?
-                  (with-catch void (lambda () (drop-continuation-resources! rs))))
+                  (with-catch %effect-handlers-record-fault! (lambda () (drop-continuation-resources! rs))))
                 ;; Restore `PENDING` preserving actual post-promotion mode and bumping `gen`.
                 (struct-atomic-fx-set! effect-continuation ek header
                                        (cont-word-promote-pending

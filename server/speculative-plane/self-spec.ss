@@ -58,7 +58,12 @@
         run-cooperative-spec-actor-wave!
         reset-self-spec-metrics!
         self-spec-health-payload
-        self-spec-metrics)
+        self-spec-metrics self-spec-fault-count reset-self-spec-fault-count!)
+
+(def *self-spec-fault-count* (make-atomic-fxbox 0))
+(def (self-spec-fault-count) => :fixnum (atomic-fxbox-ref *self-spec-fault-count* (memory-order acquire)))
+(def (reset-self-spec-fault-count!) => :void (atomic-fxbox-set! *self-spec-fault-count* 0 (memory-order release)) (void))
+(def (%self-spec-record-fault! _e) (atomic-fxbox-fetch-add! *self-spec-fault-count* 1 (memory-order relaxed)) (void))
 
 ;;; =========================================================================
 ;;; Actor-Fanout Gerbil `:std/actor` Spec-Slice Worker (`proto:/kontinuum-spec-actor`)
@@ -131,9 +136,9 @@
   (:- (actor-call peer ['step st req eos] proto:/kontinuum-spec-actor timeout: 60.0) :symbol))
 
 (def (stop-spec-actor! (peer : Peer) th) => :void
-  (with-catch void (lambda () (actor-call peer 'stop proto:/kontinuum-spec-actor timeout: 5.0)))
+  (with-catch %self-spec-record-fault! (lambda () (actor-call peer 'stop proto:/kontinuum-spec-actor timeout: 5.0)))
   (when (thread? th)
-    (with-catch void (lambda () (host-thread-join! th))))
+    (with-catch %self-spec-record-fault! (lambda () (host-thread-join! th))))
   (void))
 
 ;;; Lazily initialize a supervised Actor-Fanout pool of `n` `:std/actor` Spec-Slice
@@ -310,7 +315,7 @@
                 (let ((c (vector-ref comps j)))
                   (when (Completion? c)
                     (vector-set! comps j #f)
-                    (with-catch void (lambda () (completion-wait! c)))))
+                    (with-catch %self-spec-record-fault! (lambda () (completion-wait! c)))))
                 (drain (fx+ j 1))))
             (when (Completion? wave-pf-comp)
               (completion-wait! wave-pf-comp))

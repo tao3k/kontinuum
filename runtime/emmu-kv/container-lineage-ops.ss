@@ -60,7 +60,12 @@
   tpr-cap-mask
   erw-cap-mask
   cgw-cap-mask
-  gss-cap-mask)
+  gss-cap-mask container-lineage-ops-fault-count reset-container-lineage-ops-fault-count!)
+
+(def *container-lineage-ops-fault-count* (make-atomic-fxbox 0))
+(def (container-lineage-ops-fault-count) => :fixnum (atomic-fxbox-ref *container-lineage-ops-fault-count* (memory-order acquire)))
+(def (reset-container-lineage-ops-fault-count!) => :void (atomic-fxbox-set! *container-lineage-ops-fault-count* 0 (memory-order release)) (void))
+(def (%container-lineage-ops-record-fault! _e) (atomic-fxbox-fetch-add! *container-lineage-ops-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +u32-max+            #xFFFFFFFF)
 (def +u64-max+            #xFFFFFFFFFFFFFFFF)
@@ -658,7 +663,7 @@
             (u8vector-u64-set! buf 16 (bitwise-and (bitwise-not new-epoch) +u64-max+) little)
             (with-catch
               (lambda (_)
-                (with-catch (lambda (_) (void)) (lambda () (host-storage-delete-file tmp)))
+                (with-catch %container-lineage-ops-record-fault! (lambda () (host-storage-delete-file tmp)))
                 -1)
               (lambda ()
                 (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)

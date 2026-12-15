@@ -65,7 +65,12 @@
   default-bitplane-fw-actor-telemetry-sink
   BitPlaneFastWeightActorCollector.
   bitplane-fw-actor-telemetry-snapshot
-  reset-bitplane-fw-actor-telemetry!)
+  reset-bitplane-fw-actor-telemetry! bitplane-fastweight-actor-fault-count reset-bitplane-fastweight-actor-fault-count!)
+
+(def *bitplane-fastweight-actor-fault-count* (make-atomic-fxbox 0))
+(def (bitplane-fastweight-actor-fault-count) => :fixnum (atomic-fxbox-ref *bitplane-fastweight-actor-fault-count* (memory-order acquire)))
+(def (reset-bitplane-fastweight-actor-fault-count!) => :void (atomic-fxbox-set! *bitplane-fastweight-actor-fault-count* 0 (memory-order release)) (void))
+(def (%bitplane-fastweight-actor-record-fault! _e) (atomic-fxbox-fetch-add! *bitplane-fastweight-actor-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ============================================================================
 ;; 1. Telemetry Collector & Snapshot
@@ -217,7 +222,7 @@
     (let ((dpool (bitplane-fw-kernel-supervisor-dispatch-pool sup)))
       (when (actor-dispatch-pool? dpool)
         (actor-dispatch-pool-close! (:- dpool actor-dispatch-pool))))
-    (with-catch (lambda (_e) (void))
+    (with-catch %bitplane-fastweight-actor-record-fault!
                 (lambda () (bitplane-fw-kernel-call sup ['shutdown] 5.0)))
     (struct-atomic-fx-set! bitplane-fw-kernel-supervisor sup closed-slot 1 release)
     (lease-ledger-close! (bitplane-fw-kernel-supervisor-lease-ledger-raw sup))

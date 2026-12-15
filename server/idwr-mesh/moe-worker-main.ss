@@ -10,7 +10,7 @@
 ;;;     routing RPC arrives, never blocking full-model chat startup.
 ;;;   - Zero polling sleep: awaits shutdown via native `:std/sync/completion`.
 
-(import :std/sync/completion
+(import :std/sync/atomic :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
@@ -25,7 +25,12 @@
 
 (export
   run-idwr-moe-worker!
-  main)
+  main moe-worker-main-fault-count reset-moe-worker-main-fault-count!)
+
+(def *moe-worker-main-fault-count* (make-atomic-fxbox 0))
+(def (moe-worker-main-fault-count) => :fixnum (atomic-fxbox-ref *moe-worker-main-fault-count* (memory-order acquire)))
+(def (reset-moe-worker-main-fault-count!) => :void (atomic-fxbox-set! *moe-worker-main-fault-count* 0 (memory-order release)) (void))
+(def (%moe-worker-main-record-fault! _e) (atomic-fxbox-fetch-add! *moe-worker-main-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (%resolve-worker-model-optional rel)
   (let* ((root (host-models-root))
@@ -104,8 +109,8 @@
         (with-completion-fifo-gate router-mu
           (let ((sc (unbox sc-box))
                 (rt (unbox rt-box)))
-            (when sc (with-catch void (lambda () (idwr-emmu-scope-close! sc))) (set-box! sc-box #f))
-            (when rt (with-catch void (lambda () (idwr-emmu-rt-close! rt))) (set-box! rt-box #f))))
+            (when sc (with-catch %moe-worker-main-record-fault! (lambda () (idwr-emmu-scope-close! sc))) (set-box! sc-box #f))
+            (when rt (with-catch %moe-worker-main-record-fault! (lambda () (idwr-emmu-rt-close! rt))) (set-box! rt-box #f))))
         (host-console-displayln "MOE_WORKER_STOPPED")
         (host-console-flush-stdout!)))))
 

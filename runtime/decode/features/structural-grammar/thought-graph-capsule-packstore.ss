@@ -51,7 +51,12 @@
   capsule-packstore-wires-path
   capsule-packstore-make-seal
   commit-thought-capsule-packstore!
-  hydrate-thought-capsule-packstore!)
+  hydrate-thought-capsule-packstore! capsule-packstore-fault-count reset-capsule-packstore-fault-count!)
+
+(def *capsule-packstore-fault-count* (make-atomic-fxbox 0))
+(def (capsule-packstore-fault-count) => :fixnum (atomic-fxbox-ref *capsule-packstore-fault-count* (memory-order acquire)))
+(def (reset-capsule-packstore-fault-count!) => :void (atomic-fxbox-set! *capsule-packstore-fault-count* 0 (memory-order release)) (void))
+(def (%capsule-packstore-record-fault! _e) (atomic-fxbox-fetch-add! *capsule-packstore-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +CAPSULE-PACKSTORE-ABI-DIGEST+ #x00000CA9501E0004)
 (def +kclw-magic+ (u8vector 75 67 76 87)) ;; "KCLW"
@@ -311,7 +316,7 @@
          (tmp   (string-append path ".tmp." (number->string (host-process-current-pid)) "." (number->string nonce))))
     (:- (with-catch
           (lambda (_e)
-            (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
+            (with-catch %capsule-packstore-record-fault! (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
             #f)
           (lambda ()
             (let ((p (host-storage-open-output-file (list path: tmp create: 'maybe truncate: #t))))

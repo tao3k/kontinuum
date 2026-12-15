@@ -16,7 +16,7 @@
 ;;;        (`prune-tag`), allowing low-confidence branches to short-circuit via
 ;;;        `abort-current-continuation` and save full-depth 30L/40L Metal AMX compute!
 
-(import :std/control
+(import :std/sync/atomic :std/control
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-process-command-line
                  host-process-handle-pid
@@ -40,7 +40,12 @@
   with-pruned-epistemic-tree
   idwr-eff-branch-choice!
   idwr-eff-prune-branch!
-  resilient-search-telemetry)
+  resilient-search-telemetry resilient-search-fault-count reset-resilient-search-fault-count!)
+
+(def *resilient-search-fault-count* (make-atomic-fxbox 0))
+(def (resilient-search-fault-count) => :fixnum (atomic-fxbox-ref *resilient-search-fault-count* (memory-order acquire)))
+(def (reset-resilient-search-fault-count!) => :void (atomic-fxbox-set! *resilient-search-fault-count* 0 (memory-order release)) (void))
+(def (%resilient-search-record-fault! _e) (atomic-fxbox-fetch-add! *resilient-search-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (idwr-resilient-pruned-admitted? crashes-injected crashes-recovered resumed-ok
                                       branches-explored branches-pruned tokens-saved
@@ -94,8 +99,8 @@
     (set-box! (.@ engine next-port-box) (+ new-port 1))
     ;; Reap dead OS worker cleanly without blocking
     (when old-proc
-      (with-catch void (lambda () (host-process-handle-status old-proc)))
-      (with-catch void (lambda () (host-port-close! old-proc))))
+      (with-catch %resilient-search-record-fault! (lambda () (host-process-handle-status old-proc)))
+      (with-catch %resilient-search-record-fault! (lambda () (host-port-close! old-proc))))
     (set-box! (.@ sess proc-box) #f)
     (set-box! (.@ sess client-box) #f)
     (session-open-worker! sess (car (host-process-command-line)) new-port)

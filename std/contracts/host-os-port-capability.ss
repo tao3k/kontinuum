@@ -105,9 +105,16 @@
   ;; Host Signal Operations
   host-signal-install-handler!
   host-signal-remove-handler!
-  host-signal-raise-self!)
+  host-signal-raise-self!
+  host-os-port-fault-count
+  reset-host-os-port-fault-count!)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def *host-os-port-fault-count* (make-atomic-fxbox 0))
+(def (host-os-port-fault-count) => :fixnum (atomic-fxbox-ref *host-os-port-fault-count* (memory-order acquire)))
+(def (reset-host-os-port-fault-count!) => :void (atomic-fxbox-set! *host-os-port-fault-count* 0 (memory-order release)) (void))
+(def (%host-os-port-record-fault! _e) (atomic-fxbox-fetch-add! *host-os-port-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ── Internal Pure Helpers ──────────────────────────────────────────────────
 
@@ -149,8 +156,8 @@
                    stderr-redirection: stderr-to-stdout?))))
     (with-catch
       (lambda (_e)
-        (with-catch void (lambda () (kill (process-pid p) SIGKILL)))
-        (with-catch void (lambda () (close-port p)))
+        (with-catch %host-os-port-record-fault! (lambda () (kill (process-pid p) SIGKILL)))
+        (with-catch %host-os-port-record-fault! (lambda () (close-port p)))
         (values -1 "" #f))
       (lambda ()
         (when (string? stdin-str)
@@ -159,23 +166,23 @@
           (close-output-port p))
         (if (and (fixnum? timeout-ms) (fx> timeout-ms 0))
           (let* ((timeout-s (max 0.05 (/ (exact->inexact timeout-ms) 1000.0)))
-                 (out-box (box ""))
+                 (out-box (make-atomic-box ""))
                  (reader (host-thread-spawn (lambda ()
-                                  (with-catch void
-                                    (lambda () (set-box! out-box (%drain-port-text p)))))))
+                                  (with-catch %host-os-port-record-fault!
+                                    (lambda () (atomic-box-set! out-box (%drain-port-text p) (memory-order release)))))))
                  (done? (with-catch (lambda (_) #f)
                                     (lambda () (thread-join! reader timeout-s 'timeout)))))
             (if (eq? done? 'timeout)
               (begin
-                (with-catch void (lambda () (kill (process-pid p) SIGKILL)))
-                (with-catch void (lambda () (close-port p)))
-                (values 124 (unbox out-box) #t))
+                (with-catch %host-os-port-record-fault! (lambda () (kill (process-pid p) SIGKILL)))
+                (with-catch %host-os-port-record-fault! (lambda () (close-port p)))
+                (values 124 (atomic-box-ref out-box (memory-order acquire)) #t))
               (let ((raw (process-status p)))
-                (with-catch void (lambda () (close-port p)))
-                (values (%decode-exit-status raw) (unbox out-box) #f))))
+                (with-catch %host-os-port-record-fault! (lambda () (close-port p)))
+                (values (%decode-exit-status raw) (atomic-box-ref out-box (memory-order acquire)) #f))))
           (let* ((out (%drain-port-text p))
                  (raw (process-status p)))
-            (with-catch void (lambda () (close-port p)))
+            (with-catch %host-os-port-record-fault! (lambda () (close-port p)))
             (values (%decode-exit-status raw) out #f)))))))
 
 (def (%posix-spawn (exe : :string) (args : :list)
@@ -547,7 +554,7 @@
   (##process-statistics))
 
 (def (%posix-set-thread-priority! th (prio : :fixnum)) => :void
-  (with-catch (lambda (_) (void))
+  (with-catch %host-os-port-record-fault!
     (lambda () (thread-base-priority-set! th prio)))
   (void))
 

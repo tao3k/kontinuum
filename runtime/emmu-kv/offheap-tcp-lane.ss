@@ -53,7 +53,12 @@
         tcp-client-flush!
         tcp-client-stats
         close-tcp-data-client!
-        OffheapTcpLaneEngine.)
+        OffheapTcpLaneEngine. offheap-tcp-lane-fault-count reset-offheap-tcp-lane-fault-count!)
+
+(def *offheap-tcp-lane-fault-count* (make-atomic-fxbox 0))
+(def (offheap-tcp-lane-fault-count) => :fixnum (atomic-fxbox-ref *offheap-tcp-lane-fault-count* (memory-order acquire)))
+(def (reset-offheap-tcp-lane-fault-count!) => :void (atomic-fxbox-set! *offheap-tcp-lane-fault-count* 0 (memory-order release)) (void))
+(def (%offheap-tcp-lane-record-fault! _e) (atomic-fxbox-fetch-add! *offheap-tcp-lane-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; Packed client admission word: bit 30 = closed, bits 0..29 = active batches.
 (def +cli-closed-bit+    #x40000000)
@@ -411,7 +416,7 @@
     (let lp ((i 0))
       (when (fx< i c.n-lanes)
         (let ((sk (vector-ref c.socks i)))
-          (when sk (with-catch void (lambda () (host-transport-socket-close! sk)))))
+          (when sk (with-catch %offheap-tcp-lane-record-fault! (lambda () (host-transport-socket-close! sk)))))
         (lp (fx+ i 1))))
     (let ((dl-fl (##fl+ (host-clock-now-s) 2.0)))
       (let wlp ()
@@ -426,14 +431,14 @@
       (when (fx< i c.n-lanes)
         (let ((act (vector-ref c.lane-actors i)))
           (when act
-            (with-catch void (lambda () (thread-send-fast! act 'stop)))))
+            (with-catch %offheap-tcp-lane-record-fault! (lambda () (thread-send-fast! act 'stop)))))
         (lp (fx+ i 1))))
     (let lp ((i 0))
       (when (fx< i c.n-lanes)
         (let ((act (vector-ref c.lane-actors i)))
           (vector-set! c.lane-actors i #f)
           (when act
-            (with-catch void (lambda () (host-thread-join! act 2.0)))))
+            (with-catch %offheap-tcp-lane-record-fault! (lambda () (host-thread-join! act 2.0)))))
         (vector-set! c.socks i #f)
         (lp (fx+ i 1)))))
   (void))

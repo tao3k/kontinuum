@@ -49,7 +49,12 @@
   write-atomic-sexp!
   ContinuationControlSyncContract
   ControlSyncGovernorCoordinator.
-  control-sync-governor-summary)
+  control-sync-governor-summary control-sync-governor-fault-count reset-control-sync-governor-fault-count!)
+
+(def *control-sync-governor-fault-count* (make-atomic-fxbox 0))
+(def (control-sync-governor-fault-count) => :fixnum (atomic-fxbox-ref *control-sync-governor-fault-count* (memory-order acquire)))
+(def (reset-control-sync-governor-fault-count!) => :void (atomic-fxbox-set! *control-sync-governor-fault-count* 0 (memory-order release)) (void))
+(def (%control-sync-governor-record-fault! _e) (atomic-fxbox-fetch-add! *control-sync-governor-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +control-sync-max-sexp-bytes+ 65536)
 (def +control-sync-max-u32+ #xFFFFFFFF)
@@ -194,7 +199,7 @@
                   (set! committed? #t)))))
             (finally
               (unless committed?
-                (with-catch (lambda (_) (void)) (lambda () (destroy-fn built))))))
+                (with-catch %control-sync-governor-record-fault! (lambda () (destroy-fn built))))))
           (cond
            (dup-existing
             (destroy-fn built)
@@ -245,7 +250,7 @@
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch (lambda (_) (void))
+          (with-catch %control-sync-governor-record-fault!
             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))
     (void)))
 

@@ -73,7 +73,9 @@
   device-graph-span-flush-cegar-tail!
   run-device-graph-sequential-baseline!
   run-device-graph-sequential-baseline-wire!
-  run-device-graph-sequential-baseline-encoded!)
+  run-device-graph-sequential-baseline-encoded! device-graph-span-bridge-fault-count reset-device-graph-span-bridge-fault-count!)
+(def *device-graph-span-bridge-fault-count* (make-atomic-fxbox 0)) (def (device-graph-span-bridge-fault-count) => :fixnum (atomic-fxbox-ref *device-graph-span-bridge-fault-count* (memory-order acquire)))
+(def (reset-device-graph-span-bridge-fault-count!) => :void (atomic-fxbox-set! *device-graph-span-bridge-fault-count* 0 (memory-order release)) (void)) (def (%device-graph-span-bridge-record-fault! _e) (atomic-fxbox-fetch-add! *device-graph-span-bridge-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ============================================================================
 ;; 1. Single-Authority Device Graph Session Handle
@@ -188,7 +190,7 @@
         #f
         (begin
           (when (fx>= old-ex 0)
-            (with-catch void (lambda () (gdn-pool-release-slot! pool old-ex))))
+            (with-catch %device-graph-span-bridge-record-fault! (lambda () (gdn-pool-release-slot! pool old-ex))))
           (let ((pf-toks (%dg-list-take out-pids (fx- op-len 1))))
             (set! m.prefix-slot-id (:- sid :fixnum))
             (set! m.prefix-slot-epoch next-ep)
@@ -202,15 +204,15 @@
            (had? (or (fx>= sid 0) (fx>= msid 0) (fx> m.live-kv-len 0))))
       (when m.sess
         (let ((pool (model-session-gdn-pool m.sess)))
-          (when (fx>= sid 0) (with-catch void (lambda () (gdn-pool-release-slot! pool sid))))
-          (when (fx>= msid 0) (with-catch void (lambda () (gdn-pool-release-slot! pool msid))))))
+          (when (fx>= sid 0) (with-catch %device-graph-span-bridge-record-fault! (lambda () (gdn-pool-release-slot! pool sid))))
+          (when (fx>= msid 0) (with-catch %device-graph-span-bridge-record-fault! (lambda () (gdn-pool-release-slot! pool msid))))))
       (set! m.prefix-slot-id -1) (set! m.prefix-pf-toks '()) (set! m.prefix-full-toks '())
       (set! m.prefix-wire "") (set! m.prefix-think? #f) (set! m.mt-slot-id -1) (set! m.mt-pf-toks '())
       (when count-evict?
         (hash-clear! m.mcone-holes)
         (when (cegar-exit-session? m.cegar-ctx) (cegar-exit-reset! m.cegar-ctx))
         (set! m.live-kv-rev '()) (set! m.live-kv-len 0)
-        (when m.sess (with-catch void (lambda () (model-session-reset! m.sess)))))
+        (when m.sess (with-catch %device-graph-span-bridge-record-fault! (lambda () (model-session-reset! m.sess)))))
       (when (and had? count-evict?)
         (set! m.prefix-evictions (fx+ m.prefix-evictions 1))
         (when (metal-shadow-anchor-coordinator? m.shadow-coord)
@@ -353,10 +355,10 @@
         (%with-dg-turn-gate dh
           (%dg-release-prefix-slot-locked! dh #f)
           (when dh.sess
-            (with-catch void (lambda () (model-session-close! dh.sess)))
+            (with-catch %device-graph-span-bridge-record-fault! (lambda () (model-session-close! dh.sess)))
             (set! dh.sess #f)))
         (when (metal-shadow-anchor-coordinator? dh.shadow-coord)
-          (with-catch void (lambda () (.call dh.shadow-coord .retire-session! dh.session-id))))
+          (with-catch %device-graph-span-bridge-record-fault! (lambda () (.call dh.shadow-coord .retire-session! dh.session-id))))
         (when (epistemic-wave-governor? dh.wave-gov)
           (epistemic-wave-governor-close! dh.wave-gov))
         (when (dyadic-prewarm-coordinator? dh.prewarm-coord)
@@ -445,7 +447,7 @@
                                                               (gdn-pool-alloc-and-snapshot-async!
                                                                 pool -1 nep (list-ref pids new-anc))))))
                                                (when (fx>= (:- nsid :fixnum) 0)
-                                                 (when (fx>= old 0) (with-catch void (lambda () (gdn-pool-release-slot! pool old))))
+                                                 (when (fx>= old 0) (with-catch %device-graph-span-bridge-record-fault! (lambda () (gdn-pool-release-slot! pool old))))
                                                  (set! dh.mt-slot-id (:- nsid :fixnum)) (set! dh.mt-slot-epoch nep)
                                                  (set! dh.mt-pf-toks (%dg-list-take pids new-anc)))))))
                                        (cold-run!

@@ -12,7 +12,8 @@
 ;;;   - Strictly enforces unload-before-load (`active_big_models: 1 -> 0 -> 1`)
 ;;;     so Coordinator holds `0 MB` GPU weights and Worker never co-loads 2 big MoEs.
 
-(import (only-in :clan/poo/object .def .o .@ .call)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -57,6 +58,8 @@
   stop-moe-fast-rpc-server!
   RemoteMoeWorkerClient.
   make-remote-moe-worker-client
+  remote-moe-worker-fault-count
+  reset-remote-moe-worker-fault-count!
   remote-moe-swap!
   remote-moe-step!
   remote-moe-route-step!
@@ -419,16 +422,21 @@
 ;;; 3. Binary TCP `fast-rpc` Server & Zero-GPU-Weight Coordinator Client
 ;;; ----------------------------------------------------------------------------
 
+(def *remote-moe-worker-fault-count* (make-atomic-fxbox 0))
+(def (remote-moe-worker-fault-count) => :fixnum (atomic-fxbox-ref *remote-moe-worker-fault-count* (memory-order acquire)))
+(def (reset-remote-moe-worker-fault-count!) => :void (atomic-fxbox-set! *remote-moe-worker-fault-count* 0 (memory-order release)) (void))
+(def (%remote-moe-worker-record-fault! _e) (atomic-fxbox-fetch-add! *remote-moe-worker-fault-count* 1 (memory-order relaxed)) (void))
+
 (def (spawn-moe-fast-rpc-server! (port-num : :fixnum) host on-shutdown-fn)
   (let* ((srv (host-transport-open-tcp-server (list port-number: port-num
                                      local-address: (host-default-loopback-address)
                                      reuse-address: #t
                                      coalesce: #f)))
-         (run-box (box #t))
+         (run-box (make-atomic-fxbox 1))
          (th (host-thread-make
                (lambda ()
                  (let loop ()
-                   (when (unbox run-box)
+                   (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1)
                      (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
                        (when (and conn (port? conn))
                          (let ((shutdown? #f))
@@ -565,22 +573,22 @@
                                                          (* 65536 (modulo (cdr (assq 'last-token-id r)) 65536)))))))
                                            ((= op +op-idwr-moe-shutdown+)
                                             (set! shutdown? #t)
-                                            (set-box! run-box #f)
+                                            (atomic-fxbox-set! run-box 0 (memory-order release))
                                             (%encode-frame op seq 1 '(1)))
                                             (else
                                              (%encode-frame op seq 2 '(0))))))
                                        (host-port-write-subu8vector! rep 0 +moe-rpc-frame-bytes+ conn)
                                        (force-output conn)))))))
-                             (finally (with-catch void (lambda () (host-port-close! conn)))))
+                             (finally (with-catch %remote-moe-worker-record-fault! (lambda () (host-port-close! conn)))))
                            (when shutdown? (on-shutdown-fn)))
-                         (when (unbox run-box) (loop)))))))
+                         (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1) (loop)))))))
                (list 'kont-moe-fast-rpc-srv port-num))))
     (host-thread-start! th)
     (vector srv run-box th port-num)))
 
 (def (stop-moe-fast-rpc-server! handle)
-  (set-box! (vector-ref handle 1) #f)
-  (with-catch void (lambda () (host-port-close! (vector-ref handle 0)))))
+  (atomic-fxbox-set! (vector-ref handle 1) 0 (memory-order release))
+  (with-catch %remote-moe-worker-record-fault! (lambda () (host-port-close! (vector-ref handle 0)))))
 
 (.def (RemoteMoeWorkerClient. self [EpistemicEngine.])
   engine-id: 'remote-moe-worker-client
@@ -593,11 +601,10 @@
   (.o (:: @ RemoteMoeWorkerClient.)
     host-addr: p-host
     tcp-port:  p-port
-    seq-box:   (box 100)))
+    seq-box:   (make-atomic-fxbox 100)))
 
 (def (%rpc-call client op words)
-  (let* ((seq (+ (unbox (.@ client seq-box)) 1))
-         (_ (set-box! (.@ client seq-box) seq))
+  (let* ((seq (fx+ (atomic-fxbox-fetch-add! (.@ client seq-box) 1 (memory-order relaxed)) 1))
          (req (%encode-frame op seq 0 words))
          (conn (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
                                       port-number: (.@ client tcp-port)
@@ -613,7 +620,7 @@
           (unless (and (= r-op op) (= r-seq seq) (= r-st 1))
             (error "remote-moe-rpc: fail-closed header mismatch" r-op op r-seq seq r-st))
           rep))
-      (finally (with-catch void (lambda () (host-port-close! conn)))))))
+      (finally (with-catch %remote-moe-worker-record-fault! (lambda () (host-port-close! conn)))))))
 
 (def (remote-moe-swap! client target-slot (slab-override 0) (win-override 0))
   (let ((rep (%rpc-call client +op-idwr-moe-swap+ (list target-slot slab-override win-override))))

@@ -27,7 +27,7 @@
 ;;;   - Absent keys define NO slot, enabling clean POO prototype composition
 ;;;     `(.def (Child. @ [JsonLayer Parent.]))` and `(proto-compose child base)`.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object
                  object? .+ .o .ref .slot? .all-slots make-object
                  $constant-slot-spec $computed-slot-spec
@@ -80,7 +80,12 @@
         invalidate-stale-json-protos!
         attach-json-proto-extra-inputs
         proto-compose
-        proto->json-hash)
+        proto->json-hash json-proto-codec-fault-count reset-json-proto-codec-fault-count!)
+
+(def *json-proto-codec-fault-count* (make-atomic-fxbox 0))
+(def (json-proto-codec-fault-count) => :fixnum (atomic-fxbox-ref *json-proto-codec-fault-count* (memory-order acquire)))
+(def (reset-json-proto-codec-fault-count!) => :void (atomic-fxbox-set! *json-proto-codec-fault-count* 0 (memory-order release)) (void))
+(def (%json-proto-codec-record-fault! _e) (atomic-fxbox-fetch-add! *json-proto-codec-fault-count* 1 (memory-order relaxed)) (void))
 
 (def %jp-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -494,7 +499,7 @@
     '()
     (let ((incs (box '()))
           (sdir (path-directory src)))
-      (with-catch void
+      (with-catch %json-proto-codec-record-fault!
         (lambda ()
           (host-storage-call-with-input-file src
             (lambda (p)
@@ -521,7 +526,7 @@
             (when ssi-t
               (when (ormap (lambda (jf) (let ((jt (%jp-file-mtime jf))) (or (not jt) (> jt ssi-t))))
                            (%module-json-proto-files src))
-                (with-catch void (lambda () (host-storage-delete-file ssi)))))))))
+                (with-catch %json-proto-codec-record-fault! (lambda () (host-storage-delete-file ssi)))))))))
     spec))
 
 ;; Attach `(extra-inputs: (json-paths ...))` to `(gxc: ...)` rows for Actor-Fanout CAS

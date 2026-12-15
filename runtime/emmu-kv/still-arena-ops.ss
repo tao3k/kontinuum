@@ -44,7 +44,12 @@
         still-arena-slot-open?
         StillArenaEngine.
         %still-shm-mmap-ops
-        %still-arena-mmap-ops)
+        %still-arena-mmap-ops still-arena-ops-fault-count reset-still-arena-ops-fault-count!)
+
+(def *still-arena-ops-fault-count* (make-atomic-fxbox 0))
+(def (still-arena-ops-fault-count) => :fixnum (atomic-fxbox-ref *still-arena-ops-fault-count* (memory-order acquire)))
+(def (reset-still-arena-ops-fault-count!) => :void (atomic-fxbox-set! *still-arena-ops-fault-count* 0 (memory-order release)) (void))
+(def (%still-arena-ops-record-fault! _e) (atomic-fxbox-fetch-add! *still-arena-ops-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +arena-page-bytes+ 16384)
 (def +arena-id-shift+   32)
@@ -91,7 +96,7 @@
     (host-block-device-lock! %d lock-mode)
     (unwind-protect
       (begin body ...)
-      (with-catch (lambda (_) (void))
+      (with-catch %still-arena-ops-record-fault!
                   (lambda () (host-block-device-unlock! %d))))))
 
 (def (%slot-open? (sl : arena-slot)) => :boolean
@@ -202,9 +207,9 @@
                        (u64vector-set! out-u64 1 sz)
                        1)))
                  (unless committed?
-                   (with-catch (lambda (_) (void)) (lambda () (host-block-device-close! dev)))
+                   (with-catch %still-arena-ops-record-fault! (lambda () (host-block-device-close! dev)))
                    (when (and create? (host-storage-file-exists? path))
-                     (with-catch (lambda (_) (void)) (lambda () (host-storage-delete-file path)))))))))
+                     (with-catch %still-arena-ops-record-fault! (lambda () (host-storage-delete-file path)))))))))
          :fixnum))))
 
 ;; Exact-once acquire-release CAS close with lock-free reader drain barrier (zero UAF),
@@ -221,7 +226,7 @@
           (let ((dev (arena-slot-dev sl)))
             (when dev
               (arena-slot-dev-set! sl #f)
-              (with-catch (lambda (_) (void))
+              (with-catch %still-arena-ops-record-fault!
                           (lambda () (host-block-device-close! dev))))))
         (let ((owned-path (arena-slot-path sl)))
           (when (and (eq? (arena-slot-kind sl) 'file)
@@ -230,7 +235,7 @@
                      (or (fx= (string-length path) 0)
                          (string=? owned-path path))
                      (host-storage-file-exists? owned-path))
-            (with-catch (lambda (_) (void)) (lambda () (host-storage-delete-file owned-path))))))))
+            (with-catch %still-arena-ops-record-fault! (lambda () (host-storage-delete-file owned-path))))))))
   (void))
 
 (def (%apply-u64-op cur (op : :fixnum) expected desired)

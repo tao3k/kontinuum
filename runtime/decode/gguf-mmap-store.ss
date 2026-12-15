@@ -9,7 +9,7 @@
 ;;; is handled lazily on demand inside the GPU hardware actuator via
 ;;; `c-kont-gpu-dev-bind-file-range`.
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  +gguf-magic+ gguf-scalar-bytes
                  u8-ref-u32-le u8-ref-u64-le u8-ref-f32-le
@@ -30,7 +30,12 @@
   gguf-mmap-store-has-tensor?
   gguf-mmap-store-tensor-info
   gguf-mmap-store-tensor-span
-  gguf-mmap-store-read-bytes!)
+  gguf-mmap-store-read-bytes! gguf-mmap-store-fault-count reset-gguf-mmap-store-fault-count!)
+
+(def *gguf-mmap-store-fault-count* (make-atomic-fxbox 0))
+(def (gguf-mmap-store-fault-count) => :fixnum (atomic-fxbox-ref *gguf-mmap-store-fault-count* (memory-order acquire)))
+(def (reset-gguf-mmap-store-fault-count!) => :void (atomic-fxbox-set! *gguf-mmap-store-fault-count* 0 (memory-order release)) (void))
+(def (%gguf-mmap-store-record-fault! _e) (atomic-fxbox-fetch-add! *gguf-mmap-store-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +max-shards+ 8)
 (def +slab-bytes+ (* 1024 1024))
@@ -288,7 +293,7 @@
       (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length shs)))
         (let ((sh (vector-ref shs i)))
           (when (and sh (gguf-file-shard-port sh))
-            (with-catch (lambda (_) (void))
+            (with-catch %gguf-mmap-store-record-fault!
                         (lambda () (host-port-close-input! (gguf-file-shard-port sh))))
             (set! (gguf-file-shard-port sh) #f)))))))
 

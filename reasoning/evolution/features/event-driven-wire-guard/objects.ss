@@ -33,9 +33,14 @@
         latch-waiter-signaled?
         latch-waiter-await!
         EventDrivenWireGuardExports
-        EnableEventDrivenWireGuard)
+        EnableEventDrivenWireGuard wire-guard-objects-fault-count reset-wire-guard-objects-fault-count!)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def *wire-guard-objects-fault-count* (make-atomic-fxbox 0))
+(def (wire-guard-objects-fault-count) => :fixnum (atomic-fxbox-ref *wire-guard-objects-fault-count* (memory-order acquire)))
+(def (reset-wire-guard-objects-fault-count!) => :void (atomic-fxbox-set! *wire-guard-objects-fault-count* 0 (memory-order release)) (void))
+(def (%wire-guard-objects-record-fault! _e) (atomic-fxbox-fetch-add! *wire-guard-objects-fault-count* 1 (memory-order relaxed)) (void))
 
 (.def (EventDrivenWireGuardPolicy. self)
   feature-name:        'event-driven-wire-guard
@@ -192,7 +197,7 @@
           (unwind-protect
             (begin
               (event-latch-wait-timeout! (evolution-wire-guard-stop-latch g) grace-s)
-              (with-catch (lambda (_) (void)) disconnect-fn))
+              (with-catch %wire-guard-objects-record-fault! disconnect-fn))
             (%release-did-disconnect! g did))))
       #t)))
 

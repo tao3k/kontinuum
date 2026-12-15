@@ -13,7 +13,7 @@
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO Python,
 ;;; native `:std/format` (`%a`/`%w`) rendering.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         :std/format
         :std/string/misc
         :std/test
@@ -42,7 +42,12 @@
   scenario-suite-report->json-hash
   write-scenario-suite-report-json!
   run-scenario-fixture-suite-in-test-suite!
-  ScenarioTestingSuiteEngine.)
+  ScenarioTestingSuiteEngine. scenario-suite-runner-fault-count reset-scenario-suite-runner-fault-count!)
+
+(def *scenario-suite-runner-fault-count* (make-atomic-fxbox 0))
+(def (scenario-suite-runner-fault-count) => :fixnum (atomic-fxbox-ref *scenario-suite-runner-fault-count* (memory-order acquire)))
+(def (reset-scenario-suite-runner-fault-count!) => :void (atomic-fxbox-set! *scenario-suite-runner-fault-count* 0 (memory-order release)) (void))
+(def (%scenario-suite-runner-record-fault! _e) (atomic-fxbox-fetch-add! *scenario-suite-runner-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (%now-ms) (* (host-clock-now-s) 1000.0))
 
@@ -207,7 +212,7 @@
                   (let ((d (string-trim (substring s 6 (string-length s)))))
                     (if (string=? d "[DONE]")
                       (set! saw-done? #t)
-                      (with-catch void
+                      (with-catch %scenario-suite-runner-record-fault!
                         (lambda ()
                           (let ((obj (string->json d %ls-json-opts)))
                             (when (hash-table? obj)
@@ -251,7 +256,7 @@
         (%atomic-write-advancing-mtime! ifile (lambda (p) (pretty-print (cdr snapshot) p)))
         (when (host-storage-file-exists? ifile) (host-storage-delete-file ifile)))
       (when (scenario-server-target? target)
-        (with-catch void (lambda () (scenario-http-request-json target "GET" "/health"))))))
+        (with-catch %scenario-suite-runner-record-fault! (lambda () (scenario-http-request-json target "GET" "/health"))))))
   #t)
 
 (def (sync-scenario-dynamic-config! (target : scenario-server-target)

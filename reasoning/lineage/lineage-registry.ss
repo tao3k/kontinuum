@@ -51,7 +51,12 @@
         lineage-registry-rollback!
         lineage-registry-observe-telemetry!
         lineage-registry-telemetry-status
-        lineage-registry-run-auto-evolve!)
+        lineage-registry-run-auto-evolve! lineage-registry-fault-count reset-lineage-registry-fault-count!)
+
+(def *lineage-registry-fault-count* (make-atomic-fxbox 0))
+(def (lineage-registry-fault-count) => :fixnum (atomic-fxbox-ref *lineage-registry-fault-count* (memory-order acquire)))
+(def (reset-lineage-registry-fault-count!) => :void (atomic-fxbox-set! *lineage-registry-fault-count* 0 (memory-order release)) (void))
+(def (%lineage-registry-record-fault! _e) (atomic-fxbox-fetch-add! *lineage-registry-fault-count* 1 (memory-order relaxed)) (void))
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
@@ -329,7 +334,7 @@
       path
       (finally
         (when (and (not renamed?) (host-storage-file-exists? tmp))
-          (with-catch void (lambda () (host-storage-delete-file tmp))))))))
+          (with-catch %lineage-registry-record-fault! (lambda () (host-storage-delete-file tmp))))))))
 
 (def (%notify-activate reg tid proto)
   (let ((fn (hash-get reg 'on-activate)))

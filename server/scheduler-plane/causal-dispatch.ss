@@ -24,7 +24,12 @@
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/reasoning/evidence/store)
 
-(export serve-causal-req!)
+(export serve-causal-req! causal-dispatch-fault-count reset-causal-dispatch-fault-count!)
+
+(def *causal-dispatch-fault-count* (make-atomic-fxbox 0))
+(def (causal-dispatch-fault-count) => :fixnum (atomic-fxbox-ref *causal-dispatch-fault-count* (memory-order acquire)))
+(def (reset-causal-dispatch-fault-count!) => :void (atomic-fxbox-set! *causal-dispatch-fault-count* 0 (memory-order release)) (void))
+(def (%causal-dispatch-record-fault! _e) (atomic-fxbox-fetch-add! *causal-dispatch-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (serve-causal-req! (st : server-state)
                         resp
@@ -211,8 +216,7 @@
                                   (hash ("prompt_tokens" gpu-plen)
                                         ("completion_tokens" n-gen)
                                         ("total_tokens" (fx+ gpu-plen n-gen))))))
-              (with-catch
-                (lambda (_e) (void))
+              (with-catch %causal-dispatch-record-fault!
                 (lambda ()
                   (if (and is-chat? (list? tcalls) (pair? tcalls))
                     (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj)

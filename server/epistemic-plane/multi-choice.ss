@@ -47,7 +47,12 @@
         fanout-admit-follower!
         fanout-on-req-finish!
         multi-choice-metrics
-        submit-and-serve-multi!)
+        submit-and-serve-multi! multi-choice-fault-count reset-multi-choice-fault-count!)
+
+(def *multi-choice-fault-count* (make-atomic-fxbox 0))
+(def (multi-choice-fault-count) => :fixnum (atomic-fxbox-ref *multi-choice-fault-count* (memory-order acquire)))
+(def (reset-multi-choice-fault-count!) => :void (atomic-fxbox-set! *multi-choice-fault-count* 0 (memory-order release)) (void))
+(def (%multi-choice-record-fault! _e) (atomic-fxbox-fetch-add! *multi-choice-fault-count* 1 (memory-order relaxed)) (void))
 
 (def *mc-fanout-requests*     (make-atomic-fxbox 0))
 (def *mc-choices-served*      (make-atomic-fxbox 0))
@@ -520,7 +525,7 @@
                       ("kontinuum" kont-meta))))
           (when usage-obj (hash-put! final-chunk "usage" usage-obj))
           (let ((payload (string-append "data: " (json->string final-chunk) "\n\n")))
-            (with-catch void
+            (with-catch %multi-choice-record-fault!
               (lambda ()
                 (host-transport-buffered-writer-write-string-utf8 writer payload)
                 (host-transport-buffered-writer-flush! writer)

@@ -63,7 +63,12 @@
   formal-cas-disk-hit?
   formal-cas-write-receipt!
   compute-formal-unit-fingerprint
-  evaluate-formal-funflow-gate!)
+  evaluate-formal-funflow-gate! tile-formal-cas-fault-count reset-tile-formal-cas-fault-count!)
+
+(def *tile-formal-cas-fault-count* (make-atomic-fxbox 0))
+(def (tile-formal-cas-fault-count) => :fixnum (atomic-fxbox-ref *tile-formal-cas-fault-count* (memory-order acquire)))
+(def (reset-tile-formal-cas-fault-count!) => :void (atomic-fxbox-set! *tile-formal-cas-fault-count* 0 (memory-order release)) (void))
+(def (%tile-formal-cas-record-fault! _e) (atomic-fxbox-fetch-add! *tile-formal-cas-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Canonical Symbolic Types & Composable `Record` Contracts (ZERO `Any`)
@@ -254,7 +259,7 @@
     (with-catch
       (lambda (exn)
         (when (host-storage-file-exists? tmp)
-          (with-catch void (lambda () (host-storage-delete-file tmp))))
+          (with-catch %tile-formal-cas-record-fault! (lambda () (host-storage-delete-file tmp))))
         (raise exn))
       (lambda ()
         (host-storage-call-with-output-file tmp

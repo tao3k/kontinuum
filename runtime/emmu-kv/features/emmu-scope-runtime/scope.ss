@@ -36,7 +36,12 @@
         idwr-emmu-scope-park-pack!
         idwr-emmu-scope-recall-pack!
         idwr-emmu-scope-pack-retract-compact!
-        idwr-emmu-scope-generate-tokens!)
+        idwr-emmu-scope-generate-tokens! emmu-scope-runtime-fault-count reset-emmu-scope-runtime-fault-count!)
+
+(def *emmu-scope-runtime-fault-count* (make-atomic-fxbox 0))
+(def (emmu-scope-runtime-fault-count) => :fixnum (atomic-fxbox-ref *emmu-scope-runtime-fault-count* (memory-order acquire)))
+(def (reset-emmu-scope-runtime-fault-count!) => :void (atomic-fxbox-set! *emmu-scope-runtime-fault-count* 0 (memory-order release)) (void))
+(def (%emmu-scope-runtime-record-fault! _e) (atomic-fxbox-fetch-add! *emmu-scope-runtime-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +%emmu-flag-audit-0ulp+        1)
 (def +%emmu-flag-escaped-abductive+ 2)
@@ -301,7 +306,7 @@
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+          (with-catch %emmu-scope-runtime-record-fault! (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%u8-byte-list? xs) => :boolean
   (if (and (list? xs)

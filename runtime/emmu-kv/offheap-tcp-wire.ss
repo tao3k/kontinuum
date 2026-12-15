@@ -46,7 +46,12 @@
         tcp-read-exact!
         tcp-write-all!
         tcp-ring-open-valid?
-        tcp-close-vector-prefix!)
+        tcp-close-vector-prefix! offheap-tcp-wire-fault-count reset-offheap-tcp-wire-fault-count!)
+
+(def *offheap-tcp-wire-fault-count* (make-atomic-fxbox 0))
+(def (offheap-tcp-wire-fault-count) => :fixnum (atomic-fxbox-ref *offheap-tcp-wire-fault-count* (memory-order acquire)))
+(def (reset-offheap-tcp-wire-fault-count!) => :void (atomic-fxbox-set! *offheap-tcp-wire-fault-count* 0 (memory-order release)) (void))
+(def (%offheap-tcp-wire-record-fault! _e) (atomic-fxbox-fetch-add! *offheap-tcp-wire-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +tcp-frame-magic+  #x4B4F4831)
 (def +tcp-hdr-bytes+    40)
@@ -168,6 +173,6 @@
       (let ((sk (vector-ref vec i)))
         (when sk
           (vector-set! vec i #f)
-          (with-catch void (lambda () (host-transport-socket-close! sk)))))
+          (with-catch %offheap-tcp-wire-record-fault! (lambda () (host-transport-socket-close! sk)))))
       (lp (fx+ i 1))))
   (void))

@@ -37,7 +37,21 @@
         tcp-server-ports
         tcp-server-wait-recv!
         tcp-server-stats
-        close-tcp-data-server!)
+        close-tcp-data-server! offheap-tcp-server-fault-count reset-offheap-tcp-server-fault-count!)
+
+(defstruct offheap-tcp-server-fault-cell ((count : :fixnum)) final: #t)
+(def *offheap-tcp-server-faults* (offheap-tcp-server-fault-cell 0))
+(def (offheap-tcp-server-fault-count) => :fixnum
+  (:- (struct-atomic-ref offheap-tcp-server-fault-cell *offheap-tcp-server-faults* count acquire) :fixnum))
+(def (reset-offheap-tcp-server-fault-count!) => :void
+  (struct-atomic-set! offheap-tcp-server-fault-cell *offheap-tcp-server-faults* count 0 release)
+  (void))
+(def (%offheap-tcp-server-record-fault! _e)
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref offheap-tcp-server-fault-cell *offheap-tcp-server-faults* count relaxed) :fixnum))
+           (prev (:- (struct-atomic-cas! offheap-tcp-server-fault-cell *offheap-tcp-server-faults* count cur (fx+ cur 1) relaxed) :fixnum)))
+      (unless (fx= prev cur) (lp))))
+  (void))
 
 (defrules with-srv-mutex ()
   ((_ mu body ...)
@@ -261,15 +275,15 @@
                                        #t)
                                      #f))))
                             (if (not admitted?)
-                              (with-catch void (lambda () (host-transport-socket-close! cli)))
+                              (with-catch %offheap-tcp-server-record-fault! (lambda () (host-transport-socket-close! cli)))
                               (begin
                                 (unwind-protect
-                                  (with-catch void (lambda () (%server-handle-conn! s cli)))
+                                  (with-catch %offheap-tcp-server-record-fault! (lambda () (%server-handle-conn! s cli)))
                                   (begin
                                     (with-srv-mutex (tcp-data-server-sock-mu s)
                                       (when (eq? (vector-ref active i) cli)
                                         (vector-set! active i #f)))
-                                    (with-catch void (lambda () (host-transport-socket-close! cli)))))
+                                    (with-catch %offheap-tcp-server-record-fault! (lambda () (host-transport-socket-close! cli)))))
                                 (accept-lp)))))))))
                 '()
                 'kont-tcp-rx-lane
@@ -331,11 +345,11 @@
                    (let* ((a1 (if ls (cons ls acc) acc))
                           (a2 (if ac (cons ac a1) a1)))
                      (lp (fx+ i 1) a2))))))))
-      (for-each (lambda (sk) (with-catch void (lambda () (host-transport-socket-close! sk))))
+      (for-each (lambda (sk) (with-catch %offheap-tcp-server-record-fault! (lambda () (host-transport-socket-close! sk))))
                 to-close))
     (let lp ((i 0))
       (when (fx< i s.n-lanes)
         (let ((th (vector-ref s.threads i)))
-          (when th (with-catch void (lambda () (host-thread-join! th 2.0)))))
+          (when th (with-catch %offheap-tcp-server-record-fault! (lambda () (host-thread-join! th 2.0)))))
         (lp (fx+ i 1)))))
   (void))

@@ -75,7 +75,12 @@
         emmu-disk-store-dedup-skips
         emmu-disk-store-evictions
         emmu-disk-store-corrupt-rejects
-        EmmuKvTierDiskStoreEngine.)
+        EmmuKvTierDiskStoreEngine. tier-disk-store-fault-count reset-tier-disk-store-fault-count!)
+
+(def *tier-disk-store-fault-count* (make-atomic-fxbox 0))
+(def (tier-disk-store-fault-count) => :fixnum (atomic-fxbox-ref *tier-disk-store-fault-count* (memory-order acquire)))
+(def (reset-tier-disk-store-fault-count!) => :void (atomic-fxbox-set! *tier-disk-store-fault-count* 0 (memory-order release)) (void))
+(def (%tier-disk-store-record-fault! _e) (atomic-fxbox-fetch-add! *tier-disk-store-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +kslab-magic+       (string->bytes "KONTSLB1"))
 (def +kslab-version+     1)
@@ -165,10 +170,10 @@
       -1)))
 
 (def (%unlink-quiet! (path : :string))
-  (with-catch void (lambda () (host-storage-delete-file path))))
+  (with-catch %tier-disk-store-record-fault! (lambda () (host-storage-delete-file path))))
 
 (def (%ensure-dir! (dir : :string))
-  (with-catch void (lambda () (host-storage-create-directory* dir)))
+  (with-catch %tier-disk-store-record-fault! (lambda () (host-storage-create-directory* dir)))
   (let ((fi (%lstat-info dir)))
     (and fi (eq? (host-file-info-type fi) 'directory))))
 

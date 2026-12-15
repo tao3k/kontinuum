@@ -14,7 +14,7 @@
 ;;;     - `POST /v1/sessions/auto-merge` (sync JSON + streaming SSE with live `EpistemicBranchJudge.`)
 ;;;     - `POST /v1/sessions/save`       - `POST /v1/sessions/load`
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
@@ -35,7 +35,12 @@
   handle-http-session-tree!
   handle-http-session-list!
   handle-http-session-save!
-  handle-http-session-load!)
+  handle-http-session-load! http-session-routes-fault-count reset-http-session-routes-fault-count!)
+
+(def *http-session-routes-fault-count* (make-atomic-fxbox 0))
+(def (http-session-routes-fault-count) => :fixnum (atomic-fxbox-ref *http-session-routes-fault-count* (memory-order acquire)))
+(def (reset-http-session-routes-fault-count!) => :void (atomic-fxbox-set! *http-session-routes-fault-count* 0 (memory-order release)) (void))
+(def (%http-session-routes-record-fault! _e) (atomic-fxbox-fetch-add! *http-session-routes-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (handle-http-session-turn! gw conn body with-admission!)
   (let ((req (http-parse-json-strict body)))
@@ -306,7 +311,7 @@
                           ("max_active_big" (cdr (assq 'max-active-big res)))
                           ("coord_gpu_mb" 0))))
                 (unless (unbox disconn?)
-                  (with-catch void
+                  (with-catch %http-session-routes-record-fault!
                     (lambda ()
                       (display "data: [DONE]\n\n" conn)
                       (force-output conn)))))))
@@ -465,7 +470,7 @@
                         (hash-put! h "object" "dag.verified_merge_complete")
                         (send-sse! h)))
                     (unless (unbox disconn?)
-                      (with-catch void
+                      (with-catch %http-session-routes-record-fault!
                         (lambda ()
                           (display "data: [DONE]\n\n" conn)
                           (force-output conn)))))))

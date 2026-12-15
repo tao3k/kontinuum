@@ -22,6 +22,9 @@
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
+        :tao3k/kontinuum/std/contracts/host-os-port-capability
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
 (export head-bank-budget-and-modularity-test)
@@ -503,4 +506,32 @@
         (check (dram-tier-cascade-coordinator? tc) => #t)
         (check (hash-get (.call tc .snapshot) "teardown_faults") => 0)
         (.call tc .close!)
-        (check (dram-tier-cascade-teardown-fault-count) => 0)))))
+        (check (dram-tier-cascade-teardown-fault-count) => 0)))
+
+    (test-case "Red-team Wave C6: global fault accounting and cross-thread atomic handoff safety"
+      ;; 1. host-os-port-capability atomic out-box capture with timeout-ms > 0 succeeds and reports clean fault counter.
+      (reset-host-os-port-fault-count!)
+      (let-values (((rc out timed-out?) (host-process-run-capture "/bin/echo" '("wave-c6-atomic-out") stdin-str: #f stderr-to-stdout?: #t timeout-ms: 2000)))
+        (check rc => 0)
+        (check timed-out? => #f)
+        (check (and (string? out) (integer? (%str-find out "wave-c6-atomic-out" 0))) => #t))
+      ;; Invalid thread argument to host-os-port-set-thread-priority! accounts +1 fault instead of silent void swallow.
+      (host-os-port-set-thread-priority! 'not-a-thread 10)
+      (check (host-os-port-fault-count) => 1)
+      (reset-host-os-port-fault-count!)
+      (check (host-os-port-fault-count) => 0)
+      ;; 2. remote-moe-worker stop flips atomic run-box 1 -> 0 and accounts faulting listener close without raising.
+      (reset-remote-moe-worker-fault-count!)
+      (let* ((run-b (make-atomic-fxbox 1))
+             (bad-srv 'not-a-port)
+             (fake-handle (vector bad-srv run-b #f 0)))
+        (stop-moe-fast-rpc-server! fake-handle)
+        (check (atomic-fxbox-ref run-b (memory-order acquire)) => 0)
+        (check (remote-moe-worker-fault-count) => 1))
+      (reset-remote-moe-worker-fault-count!)
+      (check (remote-moe-worker-fault-count) => 0)
+      ;; 3. completion-gate fault counter starts clean and resets cleanly.
+      (reset-completion-gate-fault-count!)
+      (let ((g (make-completion-fifo-gate)))
+        (check (with-completion-fifo-gate g (+ 20 22)) => 42)
+        (check (completion-gate-fault-count) => 0)))))

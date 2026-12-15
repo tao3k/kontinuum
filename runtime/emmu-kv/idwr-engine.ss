@@ -23,6 +23,11 @@
 
 (export #t)
 
+(def *idwr-engine-fault-count* (make-atomic-fxbox 0))
+(def (idwr-engine-fault-count) => :fixnum (atomic-fxbox-ref *idwr-engine-fault-count* (memory-order acquire)))
+(def (reset-idwr-engine-fault-count!) => :void (atomic-fxbox-set! *idwr-engine-fault-count* 0 (memory-order release)) (void))
+(def (%idwr-engine-record-fault! _e) (atomic-fxbox-fetch-add! *idwr-engine-fault-count* 1 (memory-order relaxed)) (void))
+
 (include "idwr-scheme-contracts-core.ss")
 (include "idwr-scheme-contracts-mesh.ss")
 
@@ -128,7 +133,7 @@
         (if (hash-get *flock-fds* path)
           -1
           (let ((fd (atomic-fxbox-fetch-add! *flock-seq* 1)))
-            (with-catch void (lambda () (host-storage-call-with-output-file [path: path create: 'maybe] void)))
+            (with-catch %idwr-engine-record-fault! (lambda () (host-storage-call-with-output-file [path: path create: 'maybe] void)))
             (hash-put! *flock-fds* path fd)
             fd))))))
 
@@ -369,7 +374,7 @@
            (p1-bytes (max 4096 (quotient src-bytes 4)))
            (dst-path (if (fx> (string-length p1) 0) p1 p0)))
       (when (fx> (string-length dst-path) 0)
-        (with-catch void (lambda () (host-storage-call-with-output-file [path: dst-path create: 'maybe truncate: #t]
+        (with-catch %idwr-engine-record-fault! (lambda () (host-storage-call-with-output-file [path: dst-path create: 'maybe truncate: #t]
                                       (lambda (p) (host-port-write-subu8vector! (make-u8vector (min 8192 p0-bytes) #x55) 0 (min 8192 p0-bytes) p))))))
       (when (and (u64vector? out-u64-8) (fx>= (u64vector-length out-u64-8) 8))
         (u64vector-set! out-u64-8 0 n-rows)

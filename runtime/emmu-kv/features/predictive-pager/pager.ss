@@ -16,9 +16,14 @@
          PredictivePager.
         predictive-pager-benchmark!
         bitplane-topk-refine!
-        predictive-5d-contract-admitted?)
+        predictive-5d-contract-admitted? predictive-pager-fault-count reset-predictive-pager-fault-count!)
 
-(import :std/interface
+(def *predictive-pager-fault-count* (make-atomic-fxbox 0))
+(def (predictive-pager-fault-count) => :fixnum (atomic-fxbox-ref *predictive-pager-fault-count* (memory-order acquire)))
+(def (reset-predictive-pager-fault-count!) => :void (atomic-fxbox-set! *predictive-pager-fault-count* 0 (memory-order release)) (void))
+(def (%predictive-pager-record-fault! _e) (atomic-fxbox-fetch-add! *predictive-pager-fault-count* 1 (memory-order relaxed)) (void))
+
+(import :std/sync/atomic :std/interface
         "types.ss"
         :gerbil/runtime/thread
         :std/actor
@@ -146,7 +151,7 @@
               (let ((ent (vector-ref actors L)))
                 (when ent
                   (completion-wait! (cdr ent))
-                  (with-catch void (lambda () (host-thread-join! (car ent) 2.0)))
+                  (with-catch %predictive-pager-record-fault! (lambda () (host-thread-join! (car ent) 2.0)))
                   (vector-set! actors L #f)))
               (let ((sps (vector-ref layer-spans L)))
                 (for-each (lambda (sp)
@@ -197,8 +202,8 @@
           (when (< L total-layers)
             (let ((ent (vector-ref actors L)))
               (when ent
-                (with-catch void (lambda () (completion-wait! (cdr ent))))
-                (with-catch void (lambda () (host-thread-join! (car ent) 2.0)))
+                (with-catch %predictive-pager-record-fault! (lambda () (completion-wait! (cdr ent))))
+                (with-catch %predictive-pager-record-fault! (lambda () (host-thread-join! (car ent) 2.0)))
                 (vector-set! actors L #f)))
             (jlp (+ L 1))))
         (let ulp ((L 0))

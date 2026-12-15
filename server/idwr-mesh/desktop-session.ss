@@ -14,7 +14,7 @@
 ;;;     forcing instant `mmap/munmap` slab downshift (`600 -> 256 MiB`) and
 ;;;     completing the exact remaining tokens with 0 lost / 0 duplicated tokens.
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-processor-count host-process-command-line host-process-handle-status host-process-spawn)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
@@ -32,7 +32,12 @@
   session-open-worker!
   session-run-prompt!
   session-summary
-  session-close!)
+  session-close! desktop-session-fault-count reset-desktop-session-fault-count!)
+
+(def *desktop-session-fault-count* (make-atomic-fxbox 0))
+(def (desktop-session-fault-count) => :fixnum (atomic-fxbox-ref *desktop-session-fault-count* (memory-order acquire)))
+(def (reset-desktop-session-fault-count!) => :void (atomic-fxbox-set! *desktop-session-fault-count* 0 (memory-order release)) (void))
+(def (%desktop-session-record-fault! _e) (atomic-fxbox-fetch-add! *desktop-session-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (idwr-preemptible-handoff-admitted? target-tokens e1-tokens e2-tokens e1-early
                                          cursor-matched e1-mode e2-mode e2-slab-mb
@@ -183,7 +188,7 @@
     (let ((client (unbox (.@ sess client-box)))
           (proc (unbox (.@ sess proc-box))))
       (set-box! (.@ sess closed-box) #t)
-      (when client (with-catch void (lambda () (remote-moe-shutdown! client))))
+      (when client (with-catch %desktop-session-record-fault! (lambda () (remote-moe-shutdown! client))))
       (let ((st (if proc (host-process-handle-status proc) 0)))
-        (when proc (with-catch void (lambda () (host-port-close! proc))))
+        (when proc (with-catch %desktop-session-record-fault! (lambda () (host-port-close! proc))))
         st))))

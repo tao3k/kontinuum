@@ -113,9 +113,11 @@
   host-http-client-response-status
   host-http-client-response-content
   host-http-client-response-headers
-  host-http-client-response-text)
+  host-http-client-response-text host-io-clock-port-fault-count reset-host-io-clock-port-fault-count!)
 
 (declare (block) (standard-bindings) (extended-bindings))
+(def *host-io-clock-port-fault-count* (make-atomic-fxbox 0)) (def (host-io-clock-port-fault-count) => :fixnum (atomic-fxbox-ref *host-io-clock-port-fault-count* (memory-order acquire)))
+(def (reset-host-io-clock-port-fault-count!) => :void (atomic-fxbox-set! *host-io-clock-port-fault-count* 0 (memory-order release)) (void)) (def (%host-io-clock-port-record-fault! _e) (atomic-fxbox-fetch-add! *host-io-clock-port-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ── 1. HostClockCap. (`host.clock`) ────────────────────────────────────────
 
@@ -268,8 +270,8 @@
 
 (def (%posix-release-lock! handle)
   (when (and handle (not (and (fixnum? handle) (fx< handle 0))))
-    (with-catch (lambda (_) (void)) (lambda () (flock handle LOCK_UN)))
-    (with-catch (lambda (_) (void)) (lambda () (device-close handle))))
+    (with-catch %host-io-clock-port-record-fault! (lambda () (flock handle LOCK_UN)))
+    (with-catch %host-io-clock-port-record-fault! (lambda () (device-close handle))))
   (void))
 
 (.def (PosixHostStorageCap. self [HostStorageCap.])

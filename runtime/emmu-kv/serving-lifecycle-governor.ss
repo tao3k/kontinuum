@@ -58,9 +58,14 @@
   ;; Single-authority POO contract & coordinator prototype
   EmmuServingLifecycleContract
   ServingLifecycleGovernorCoordinator.
-  serving-lifecycle-governor-summary)
+  serving-lifecycle-governor-summary serving-lifecycle-governor-fault-count reset-serving-lifecycle-governor-fault-count!)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def *serving-lifecycle-governor-fault-count* (make-atomic-fxbox 0))
+(def (serving-lifecycle-governor-fault-count) => :fixnum (atomic-fxbox-ref *serving-lifecycle-governor-fault-count* (memory-order acquire)))
+(def (reset-serving-lifecycle-governor-fault-count!) => :void (atomic-fxbox-set! *serving-lifecycle-governor-fault-count* 0 (memory-order release)) (void))
+(def (%serving-lifecycle-governor-record-fault! _e) (atomic-fxbox-fetch-add! *serving-lifecycle-governor-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +serving-max-decimal-mag+ 999999999)
 
@@ -97,7 +102,7 @@
   (when (and (procedure? dispose-fn)
              (valid? old-val)
              (not (eq? old-val new-val)))
-    (with-catch (lambda (_) (void))
+    (with-catch %serving-lifecycle-governor-record-fault!
       (lambda () (dispose-fn old-val))))
   (void))
 
@@ -262,7 +267,7 @@
          ((Completion? prev)
           (spawn-actor
             (lambda ()
-              (with-catch void (lambda () (completion-wait! (:- prev Completion))))
+              (with-catch %serving-lifecycle-governor-record-fault! (lambda () (completion-wait! (:- prev Completion))))
               (release-now!))
             '() 'serving-fifo-gate-handoff #f))
          (else (release-now!)))))))

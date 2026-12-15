@@ -14,9 +14,14 @@
 (export
   (import: "types.ss")
   make-pingpong-lfu-iface
- scheme-pingpong-lfu-bench!)
+ scheme-pingpong-lfu-bench! pingpong-lfu-fault-count reset-pingpong-lfu-fault-count!)
 
-(import :std/interface
+(def *pingpong-lfu-fault-count* (make-atomic-fxbox 0))
+(def (pingpong-lfu-fault-count) => :fixnum (atomic-fxbox-ref *pingpong-lfu-fault-count* (memory-order acquire)))
+(def (reset-pingpong-lfu-fault-count!) => :void (atomic-fxbox-set! *pingpong-lfu-fault-count* 0 (memory-order release)) (void))
+(def (%pingpong-lfu-record-fault! _e) (atomic-fxbox-fetch-add! *pingpong-lfu-fault-count* 1 (memory-order relaxed)) (void))
+
+(import :std/sync/atomic :std/interface
         "types.ss"
         :gerbil/runtime/thread
         :std/actor
@@ -207,8 +212,8 @@
                           (when comp (completion-wait! comp)))
                         (olp (+ ly 1))))
                     (finally
-                      (with-catch void (lambda () (thread-send-fast! prod-actor 'stop)))
-                      (with-catch void (lambda () (host-thread-join! prod-actor 2.0))))))
+                      (with-catch %pingpong-lfu-record-fault! (lambda () (thread-send-fast! prod-actor 'stop)))
+                      (with-catch %pingpong-lfu-record-fault! (lambda () (host-thread-join! prod-actor 2.0))))))
                (overlap-ms (- (%sp-now-ms) t2a))
                ;; 3. Stage 3: Scheme Bounded LFU-Zipf L1 Warm Pass (`l1_used <= l1_cap`).
                (tot-hits 0)

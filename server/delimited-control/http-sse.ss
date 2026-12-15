@@ -53,7 +53,12 @@
   make-openai-sse-gateway
   delimited-gateway-with-serialized-admission!
   start-openai-sse-gateway!
-  stop-openai-sse-gateway!)
+  stop-openai-sse-gateway! http-sse-fault-count reset-http-sse-fault-count!)
+
+(def *http-sse-fault-count* (make-atomic-fxbox 0))
+(def (http-sse-fault-count) => :fixnum (atomic-fxbox-ref *http-sse-fault-count* (memory-order acquire)))
+(def (reset-http-sse-fault-count!) => :void (atomic-fxbox-set! *http-sse-fault-count* 0 (memory-order release)) (void))
+(def (%http-sse-record-fault! _e) (atomic-fxbox-fetch-add! *http-sse-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (idwr-openai-sse-admitted? h200 m200 s200 chunks done-ok barrier-ok max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-openai-sse-admitted
@@ -293,8 +298,8 @@
             (new-port (unbox (.@ eng next-port-box))))
         (set-box! (.@ eng next-port-box) (+ new-port 1))
         (when old-proc
-          (with-catch void (lambda () (host-process-handle-status old-proc)))
-          (with-catch void (lambda () (host-port-close! old-proc))))
+          (with-catch %http-sse-record-fault! (lambda () (host-process-handle-status old-proc)))
+          (with-catch %http-sse-record-fault! (lambda () (host-port-close! old-proc))))
         (set-box! (.@ sess proc-box) #f)
         (set-box! (.@ sess client-box) #f)
         (session-open-worker! sess (car (host-process-command-line)) new-port)
@@ -458,7 +463,7 @@
                           (when (or (eq? wfr 'length) (>= (unbox sent-cnt) max-toks))
                             (set-box! fin-rsn "length")))))
                   (unless (unbox disconn?)
-                    (with-catch void
+                    (with-catch %http-sse-record-fault!
                       (lambda ()
                         (http-send-sse-json! conn
                           (hash ("id" "chatcmpl-kont")
@@ -475,7 +480,7 @@
   (try
     (with-catch
       (lambda (e)
-        (with-catch void
+        (with-catch %http-sse-record-fault!
           (lambda ()
             (http-send-json! conn "500 Internal Server Error"
               (hash ("error" (with-output-to-string (lambda () (display-exception e)))))))))
@@ -607,7 +612,7 @@
                               ("worker_rss_mb" (unbox (.@ pl tool-park-rss-box)))))))))
                (else
                 (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))))
-    (finally (with-catch void (lambda () (host-port-close! conn))))))
+    (finally (with-catch %http-sse-record-fault! (lambda () (host-port-close! conn))))))
 
 (def (start-openai-sse-gateway! gw)
   (start-delimited-gateway-config-actor! gw)
@@ -633,7 +638,7 @@
                                        gw
                                        (lambda () (%dispatch-http-conn! gw conn)))))
                             (unless (eq? res #t)
-                              (with-catch void
+                              (with-catch %http-sse-record-fault!
                                 (lambda ()
                                   (http-send-json! conn "503 Service Unavailable"
                                     (hash ("error" "adaptive_actor_pool_backpressure")))
@@ -654,10 +659,10 @@
 (def (stop-openai-sse-gateway! gw)
   (delimited-gateway-flag-set! (.@ gw run-atomic) #f)
   (let ((srv (delimited-gateway-flag-ref (.@ gw srv-atomic))))
-    (when srv (with-catch void (lambda () (host-port-close! srv)))))
+    (when srv (with-catch %http-sse-record-fault! (lambda () (host-port-close! srv)))))
   (let ((th (unbox (.@ gw thread-box))))
     (when (thread? th)
       (set-box! (.@ gw thread-box) #f)
-      (with-catch void (lambda () (host-thread-join! th 2.0)))))
+      (with-catch %http-sse-record-fault! (lambda () (host-thread-join! th 2.0)))))
   (stop-delimited-gateway-adaptive-pool! gw)
   (stop-delimited-gateway-config-actor! gw))

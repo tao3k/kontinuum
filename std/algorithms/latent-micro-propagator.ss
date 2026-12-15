@@ -21,7 +21,7 @@
 ;;;   - Persistent reusable async P-Core Overlap Actor replaces per-wave thread spawn.
 ;;;   - Strictly `0-ULP` lossless: drafting NEVER alters target logits or acceptance.
 
-(import :std/error
+(import :std/sync/atomic :std/error
         :std/sync/channel
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
@@ -52,7 +52,12 @@
   latent-propagator-launch-overlap!
   latent-propagator-join-overlap!
   latent-propagator-close-overlap!
-  LatentMicroPropagatorBase.)
+  LatentMicroPropagatorBase. latent-micro-propagator-fault-count reset-latent-micro-propagator-fault-count!)
+
+(def *latent-micro-propagator-fault-count* (make-atomic-fxbox 0))
+(def (latent-micro-propagator-fault-count) => :fixnum (atomic-fxbox-ref *latent-micro-propagator-fault-count* (memory-order acquire)))
+(def (reset-latent-micro-propagator-fault-count!) => :void (atomic-fxbox-set! *latent-micro-propagator-fault-count* 0 (memory-order release)) (void))
+(def (%latent-micro-propagator-record-fault! _e) (atomic-fxbox-fetch-add! *latent-micro-propagator-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +latent-default-dim+        64)
 (def +latent-default-active-cap+ 2048)
@@ -695,7 +700,7 @@
                  (when ch (channel-close ch))
                  a))))
     (when act
-      (with-catch (lambda (_) (void))
+      (with-catch %latent-micro-propagator-record-fault!
         (lambda () (host-thread-join! act)))))
   st)
 

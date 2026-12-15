@@ -19,7 +19,7 @@
 ;;;     - `POST /v1/agent/tool-loop` -> Zero-RAM-park (`active_big=0`) SSE tool-loop
 ;;;     - `POST /v1/search` -> 3-prompt COW pruned search + OS SIGKILL self-heal
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :clan/poo/object .@ .has? object?)
@@ -48,7 +48,12 @@
   handle-http-hibernate!
   handle-http-resume!
   handle-http-tool-loop!
-  handle-http-resilient-search!)
+  handle-http-resilient-search! http-agent-routes-fault-count reset-http-agent-routes-fault-count!)
+
+(def *http-agent-routes-fault-count* (make-atomic-fxbox 0))
+(def (http-agent-routes-fault-count) => :fixnum (atomic-fxbox-ref *http-agent-routes-fault-count* (memory-order acquire)))
+(def (reset-http-agent-routes-fault-count!) => :void (atomic-fxbox-set! *http-agent-routes-fault-count* 0 (memory-order release)) (void))
+(def (%http-agent-routes-record-fault! _e) (atomic-fxbox-fetch-add! *http-agent-routes-fault-count* 1 (memory-order relaxed)) (void))
 
 (def %json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -340,7 +345,7 @@
                                              (string-append "Tool result avail=" (number->string (list-ref tool-obs 0)))
                                              post-n)))))))
                   (unless (unbox disconn?)
-                    (with-catch void
+                    (with-catch %http-agent-routes-record-fault!
                       (lambda ()
                         (display "data: [DONE]\n\n" conn)
                         (force-output conn))))))))))))))
@@ -423,7 +428,7 @@
                             ("max_active_big" max-ab)
                             ("coord_gpu_mb" 0)))
                     (unless (unbox disconn?)
-                      (with-catch void
+                      (with-catch %http-agent-routes-record-fault!
                         (lambda ()
                           (display "data: [DONE]\n\n" conn)
                           (force-output conn))))))))))))))

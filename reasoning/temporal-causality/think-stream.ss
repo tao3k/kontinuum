@@ -50,7 +50,12 @@
         ascent-think-stage-forced-drafts!
         ascent-think-await-pending!
         ascent-think-coprocessor-telemetry
-        reset-ascent-think-coprocessor-metrics!)
+        reset-ascent-think-coprocessor-metrics! think-stream-fault-count reset-think-stream-fault-count!)
+
+(def *think-stream-fault-count* (make-atomic-fxbox 0))
+(def (think-stream-fault-count) => :fixnum (atomic-fxbox-ref *think-stream-fault-count* (memory-order acquire)))
+(def (reset-think-stream-fault-count!) => :void (atomic-fxbox-set! *think-stream-fault-count* 0 (memory-order release)) (void))
+(def (%think-stream-record-fault! _e) (atomic-fxbox-fetch-add! *think-stream-fault-count* 1 (memory-order relaxed)) (void))
 
 (def *at-stream-clauses*    (make-fx-counter 0))
 (def *at-stream-injects*    (make-fx-counter 0))
@@ -161,7 +166,7 @@
 
   (def (stop-ascent-think-coprocessor! actor-ref) => :symbol
     (when actor-ref
-      (with-catch (lambda (_) (void))
+      (with-catch %think-stream-record-fault!
         (lambda ()
           (actor-call (:- actor-ref Peer) 'stop proto:/kontinuum-ascent-think timeout: 5.0))))
     'stopped))
@@ -191,7 +196,7 @@
 
   (def (stop-ascent-think-coprocessor! actor-ref) => :symbol
     (when actor-ref
-      (with-catch (lambda (_) (void))
+      (with-catch %think-stream-record-fault!
         (lambda ()
           (let ((c (make-completion 'ascent-think-stop)))
             (host-thread-send actor-ref (cons 'stop c))

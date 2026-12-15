@@ -24,7 +24,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutex, ZERO new CLI flags or env vars.
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/atomic (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
@@ -73,7 +73,12 @@
   c4-rewriter-stack-sync-hologram-after-prefill!
   c4-rewriter-stack-active-layers
   c4-rewriter-stack-with-pvm-suspended
-  C4RewriterStack.)
+  C4RewriterStack. composable-rewriter-stack-fault-count reset-composable-rewriter-stack-fault-count!)
+
+(def *composable-rewriter-stack-fault-count* (make-atomic-fxbox 0))
+(def (composable-rewriter-stack-fault-count) => :fixnum (atomic-fxbox-ref *composable-rewriter-stack-fault-count* (memory-order acquire)))
+(def (reset-composable-rewriter-stack-fault-count!) => :void (atomic-fxbox-set! *composable-rewriter-stack-fault-count* 0 (memory-order release)) (void))
+(def (%composable-rewriter-stack-record-fault! _e) (atomic-fxbox-fetch-add! *composable-rewriter-stack-fault-count* 1 (memory-order relaxed)) (void))
 
 (defstruct c4-rewriter-stack
   (external-prev        ;; saved external `op-rewriter` `(tag . fn)` or `#f`
@@ -277,11 +282,11 @@
       (when (graph-tape-encoder? tenc-opt)
         (c4-rewriter-stack-sync! stack (:- tenc-opt graph-tape-encoder)))
       (when (persistent-megakernel-bank? pvm)
-        (with-catch void (lambda () (persistent-megakernel-bank-free! (:- pvm persistent-megakernel-bank)))))
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (persistent-megakernel-bank-free! (:- pvm persistent-megakernel-bank)))))
       (when (mimo-flash-bank? mimo)
-        (with-catch void (lambda () (mimo-flash-bank-free! (:- mimo mimo-flash-bank)))))
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (mimo-flash-bank-free! (:- mimo mimo-flash-bank)))))
       (when (q4gpu-weight-arena? q4)
-        (with-catch void (lambda () (q4gpu-arena-free! (:- q4 q4gpu-weight-arena)))))))
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (q4gpu-arena-free! (:- q4 q4gpu-weight-arena)))))))
   (void))
 
 (def (c4-rewriter-stack-set-q4gpu! (stack : c4-rewriter-stack)

@@ -35,7 +35,12 @@
         write-http-response!
         start-byte-framed-loopback-server!
         stop-byte-framed-loopback-server!
-        loopback-server-stats)
+        loopback-server-stats http-framing-fault-count reset-http-framing-fault-count!)
+
+(def *http-framing-fault-count* (make-atomic-fxbox 0))
+(def (http-framing-fault-count) => :fixnum (atomic-fxbox-ref *http-framing-fault-count* (memory-order acquire)))
+(def (reset-http-framing-fault-count!) => :void (atomic-fxbox-set! *http-framing-fault-count* 0 (memory-order release)) (void))
+(def (%http-framing-record-fault! _e) (atomic-fxbox-fetch-add! *http-framing-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +max-rest-header-bytes+         16384)
 (def +max-rest-body-bytes+           (* 1024 1024))
@@ -283,7 +288,7 @@
                                     (if (not admitted?)
                                       (begin
                                         (atomic-fxbox-fetch-add! rej503-b 1 (memory-order relaxed))
-                                        (with-catch void
+                                        (with-catch %http-framing-record-fault!
                                           (lambda ()
                                             (let-values (((c ct b)
                                                           (make-http-error-response 503 'too-many-connections)))
@@ -293,7 +298,7 @@
                                         (with-catch
                                           (lambda (_)
                                             (unless spawned?
-                                              (with-catch void (lambda () (host-port-close! conn)))
+                                              (with-catch %http-framing-record-fault! (lambda () (host-port-close! conn)))
                                               (release-slot!)))
                                           (lambda ()
                                             (host-thread-start!
@@ -304,7 +309,7 @@
                                                                   to408-b trunc-b
                                                                   preserve-query?)
                                                     (begin
-                                                      (with-catch void (lambda () (host-port-close! conn)))
+                                                      (with-catch %http-framing-record-fault! (lambda () (host-port-close! conn)))
                                                       (release-slot!))))))
                                             (set! spawned? #t))))))
                                   (lp))))))
@@ -315,7 +320,7 @@
   (let ((srv   (vector-ref handle 0))
         (stopb (vector-ref handle 2)))
     (atomic-fxbox-set! stopb 1 (memory-order release))
-    (with-catch void (lambda () (host-port-close! srv)))
+    (with-catch %http-framing-record-fault! (lambda () (host-port-close! srv)))
     (void)))
 
 (def (loopback-server-stats handle)

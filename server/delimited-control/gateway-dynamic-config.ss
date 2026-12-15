@@ -59,7 +59,12 @@
   delimited-gateway-counter-add!
   delimited-gateway-counter-set!
   delimited-gateway-flag-ref
-  delimited-gateway-flag-set!)
+  delimited-gateway-flag-set! gateway-dynamic-config-fault-count reset-gateway-dynamic-config-fault-count!)
+
+(def *gateway-dynamic-config-fault-count* (make-atomic-fxbox 0))
+(def (gateway-dynamic-config-fault-count) => :fixnum (atomic-fxbox-ref *gateway-dynamic-config-fault-count* (memory-order acquire)))
+(def (reset-gateway-dynamic-config-fault-count!) => :void (atomic-fxbox-set! *gateway-dynamic-config-fault-count* 0 (memory-order release)) (void))
+(def (%gateway-dynamic-config-record-fault! _e) (atomic-fxbox-fetch-add! *gateway-dynamic-config-fault-count* 1 (memory-order relaxed)) (void))
 
 (def proto:/kontinuum-delimited-gateway-config
   "/tao3k/kontinuum/delimited-gateway-config/v1")
@@ -434,10 +439,10 @@
               (if (eq? prev #f)
                 peer
                 (begin
-                  (with-catch void
+                  (with-catch %gateway-dynamic-config-record-fault!
                     (lambda ()
                       (actor-call peer 'stop proto:/kontinuum-delimited-gateway-config timeout: 2.0)))
-                  (with-catch void
+                  (with-catch %gateway-dynamic-config-record-fault!
                     (lambda () (host-thread-join! th 2.0)))
                   (if (LocalActor? prev)
                     prev
@@ -456,10 +461,10 @@
       (let ((peer (atomic-box-ref ab (memory-order acquire))))
         (when (LocalActor? peer)
           (atomic-box-set! ab #f (memory-order release))
-          (with-catch void
+          (with-catch %gateway-dynamic-config-record-fault!
             (lambda ()
               (actor-call peer 'stop proto:/kontinuum-delimited-gateway-config timeout: 5.0)))
-          (with-catch void
+          (with-catch %gateway-dynamic-config-record-fault!
             (lambda ()
               (host-thread-join! (LocalActor-thread peer) 2.0))))))))
 

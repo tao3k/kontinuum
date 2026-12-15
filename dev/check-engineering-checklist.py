@@ -1873,6 +1873,60 @@ def main() -> int:
         else:
             residency_storage_session_actor_violations.append((req_rel, "missing:file"))
 
+    # Global production zero-silent-void-catch and cross-thread atomic handoff hard gate.
+    global_prod_silent_void_and_atomic_handoff_violations = []
+    silent_void_pat = re.compile(
+        r"\(with-catch\s+(?:void\b|\(lambda\s+(?:\([^)]*\)|[A-Za-z0-9_?!-]+)\s+\(void\)\s*\))"
+    )
+    for plane in TOP_DIRS:
+        if not os.path.isdir(plane):
+            continue
+        for root_d, _dirs, fnames in os.walk(plane):
+            for fn in sorted(fnames):
+                if not fn.endswith(".ss"):
+                    continue
+                rel = os.path.join(root_d, fn)
+                with open(rel, "r", encoding="utf-8", errors="replace") as rf:
+                    txt = rf.read()
+                if silent_void_pat.search(txt):
+                    global_prod_silent_void_and_atomic_handoff_violations.append(
+                        (rel, "silent-void-catch")
+                    )
+
+    for req_rel, req_tokens in (
+        (
+            "std/contracts/host-os-port-capability.ss",
+            (
+                "host-os-port-fault-count",
+                "reset-host-os-port-fault-count!",
+                "(out-box (make-atomic-box \"\"))",
+                "(atomic-box-set! out-box",
+                "(atomic-box-ref out-box (memory-order acquire))",
+            ),
+        ),
+        (
+            "server/idwr-mesh/remote-moe-worker.ss",
+            (
+                "remote-moe-worker-fault-count",
+                "reset-remote-moe-worker-fault-count!",
+                "(run-box (make-atomic-fxbox 1))",
+                "(atomic-fxbox-set! run-box 0 (memory-order release))",
+                "(atomic-fxbox-ref run-box (memory-order acquire))",
+                "seq-box:   (make-atomic-fxbox 100)",
+            ),
+        ),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    global_prod_silent_void_and_atomic_handoff_violations.append(
+                        (req_rel, f"missing:{tok}")
+                    )
+        else:
+            global_prod_silent_void_and_atomic_handoff_violations.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1960,6 +2014,7 @@ def main() -> int:
         f"HTTP_AND_SCHEDULER_PLANE_FAULT_ACCOUNTING_AND_ATOMIC_STATE_VIOLATIONS={len(http_and_scheduler_plane_violations)} "
         f"RESIDENCY_TRANSPORT_MESH_AND_CADENCE_FAULT_SAFETY_VIOLATIONS={len(residency_transport_mesh_cadence_violations)} "
         f"RESIDENCY_STORAGE_SESSION_AND_ACTOR_FAULT_SAFETY_VIOLATIONS={len(residency_storage_session_actor_violations)} "
+        f"GLOBAL_PROD_SILENT_VOID_CATCHES_AND_ATOMIC_HANDOFF_VIOLATIONS={len(global_prod_silent_void_and_atomic_handoff_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2337,6 +2392,10 @@ def main() -> int:
     if residency_storage_session_actor_violations:
         hard_failures.append(
             f"RESIDENCY_STORAGE_SESSION_AND_ACTOR_FAULT_SAFETY_VIOLATIONS={residency_storage_session_actor_violations[:10]}"
+        )
+    if global_prod_silent_void_and_atomic_handoff_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_SILENT_VOID_CATCHES_AND_ATOMIC_HANDOFF_VIOLATIONS={global_prod_silent_void_and_atomic_handoff_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

@@ -52,7 +52,12 @@
   judge-should-prune?
   timeline-multishot-compare-merge!
   timeline-pruned-multishot-auto-merge!
-  timeline-verified-multishot-merge!)
+  timeline-verified-multishot-merge! dag-auto-merge-fault-count reset-dag-auto-merge-fault-count!)
+
+(def *dag-auto-merge-fault-count* (make-atomic-fxbox 0))
+(def (dag-auto-merge-fault-count) => :fixnum (atomic-fxbox-ref *dag-auto-merge-fault-count* (memory-order acquire)))
+(def (reset-dag-auto-merge-fault-count!) => :void (atomic-fxbox-set! *dag-auto-merge-fault-count* 0 (memory-order release)) (void))
+(def (%dag-auto-merge-record-fault! _e) (atomic-fxbox-fetch-add! *dag-auto-merge-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (idwr-pruned-dag-automerge-admitted? explored pruned saved sigkill-rec
                                           winner-merged done-ok max-ab coord-gpu nan)
@@ -165,7 +170,7 @@
                   (exit-code      . ,st)
                   (oracle-bin     . ,sbin)))
               (finally
-                (with-catch void (lambda () (when (host-storage-file-exists? path) (host-storage-delete-file path))))))))))))
+                (with-catch %dag-auto-merge-record-fault! (lambda () (when (host-storage-file-exists? path) (host-storage-delete-file path))))))))))))
 
 (def (make-formal-cbmc-oracle-verifier min-ple-required)
   ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle:
@@ -224,7 +229,7 @@
                   (exit-code      . ,st)
                   (oracle-bin     . ,cbin)))
               (finally
-                (with-catch void (lambda () (when (host-storage-file-exists? path) (host-storage-delete-file path))))))))))))
+                (with-catch %dag-auto-merge-record-fault! (lambda () (when (host-storage-file-exists? path) (host-storage-delete-file path))))))))))))
 
 (def (make-formal-dual-oracle-verifier min-ple-required)
   ;; Conjunctive Dual Formal Engine Oracle (portable `HostProcessCap.` dispatch):

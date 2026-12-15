@@ -64,7 +64,12 @@
         start-self-evolution-daemon!
         trigger-self-evolution-tick!
         stop-self-evolution-daemon!
-        self-evolution-evolve-epistemic-policy)
+        self-evolution-evolve-epistemic-policy self-evolution-loop-fault-count reset-self-evolution-loop-fault-count!)
+
+(def *self-evolution-loop-fault-count* (make-atomic-fxbox 0))
+(def (self-evolution-loop-fault-count) => :fixnum (atomic-fxbox-ref *self-evolution-loop-fault-count* (memory-order acquire)))
+(def (reset-self-evolution-loop-fault-count!) => :void (atomic-fxbox-set! *self-evolution-loop-fault-count* 0 (memory-order release)) (void))
+(def (%self-evolution-loop-record-fault! _e) (atomic-fxbox-fetch-add! *self-evolution-loop-fault-count* 1 (memory-order relaxed)) (void))
 
 (def %evo-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -605,7 +610,7 @@
       (void)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+          (with-catch %self-evolution-loop-record-fault! (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (self-evolution-load-lineage (path : :string))
   (let ((info (%evo-lstat-info path)))
@@ -778,7 +783,7 @@
                 (when ch (channel-close ch))
                 t))))
     (when th
-      (with-catch void (lambda () (host-thread-join! th)))))
+      (with-catch %self-evolution-loop-record-fault! (lambda () (host-thread-join! th)))))
   (void))
 
 ;; Sealed local entropy-driven epistemic policy evolution (`+epistemic-governor`).

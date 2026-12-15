@@ -19,7 +19,12 @@
   config-verify-scheme-layer-retired!
   config-verify-cold-slots-immutable!
   config-verify-trial-metrics
-  config-regime-strict-cold-lock?)
+  config-regime-strict-cold-lock? config-guard-fault-count reset-config-guard-fault-count!)
+
+(def *config-guard-fault-count* (make-atomic-fxbox 0))
+(def (config-guard-fault-count) => :fixnum (atomic-fxbox-ref *config-guard-fault-count* (memory-order acquire)))
+(def (reset-config-guard-fault-count!) => :void (atomic-fxbox-set! *config-guard-fault-count* 0 (memory-order release)) (void))
+(def (%config-guard-record-fault! _e) (atomic-fxbox-fetch-add! *config-guard-fault-count* 1 (memory-order relaxed)) (void))
 
 (def *config-atomic-write-seq-b* (make-atomic-fxbox 0))
 
@@ -151,7 +156,7 @@
         (set! committed? #t)
         target-path)
       (when (and (not committed?) (host-storage-file-exists? tmp))
-        (with-catch void (lambda () (host-storage-delete-file tmp)))))))
+        (with-catch %config-guard-record-fault! (lambda () (host-storage-delete-file tmp)))))))
 
 ;; Reject retired slot tombstones present anywhere in a compiled Scheme POO layer.
 (def (config-verify-scheme-layer-retired! domain-obj scheme-layer)

@@ -41,7 +41,12 @@
         stage-and-promote-27b-q2t-kernels!
         stage-server-kernels!
         staged-kernels-health-payload
-        reset-staged-kernels-state!)
+        reset-staged-kernels-state! kernel-staging-fault-count reset-kernel-staging-fault-count!)
+
+(def *kernel-staging-fault-count* (make-atomic-fxbox 0))
+(def (kernel-staging-fault-count) => :fixnum (atomic-fxbox-ref *kernel-staging-fault-count* (memory-order acquire)))
+(def (reset-kernel-staging-fault-count!) => :void (atomic-fxbox-set! *kernel-staging-fault-count* 0 (memory-order release)) (void))
+(def (%kernel-staging-record-fault! _e) (atomic-fxbox-fetch-add! *kernel-staging-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (gpu-kernel->staged-msl (gk : staged-gpu-kernel) (promotable? : :boolean))
   => staged-msl-kernel
@@ -164,7 +169,7 @@
     (string-append path ".ks." (number->string pid) "." (number->string seq) ".tmp")))
 
 (def (%ks-cleanup-tmp! tmp)
-  (with-catch (lambda (_e) (void))
+  (with-catch %kernel-staging-record-fault!
     (lambda ()
       (when (host-storage-file-exists? tmp)
         (host-storage-delete-file tmp)))))

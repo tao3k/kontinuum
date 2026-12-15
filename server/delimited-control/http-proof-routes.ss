@@ -11,7 +11,7 @@
 ;;;     - `POST /v1/sessions/schedule-plan`      - `POST /v1/sessions/verified-workflow`
 ;;;     - `POST /v1/sessions/diff-snapshots`     - `POST /v1/sessions/reverify-cone`
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
@@ -29,7 +29,12 @@
   handle-http-session-schedule-plan!
   handle-http-session-verified-workflow!
   handle-http-session-diff-snapshots!
-  handle-http-session-reverify-cone!)
+  handle-http-session-reverify-cone! http-proof-routes-fault-count reset-http-proof-routes-fault-count!)
+
+(def *http-proof-routes-fault-count* (make-atomic-fxbox 0))
+(def (http-proof-routes-fault-count) => :fixnum (atomic-fxbox-ref *http-proof-routes-fault-count* (memory-order acquire)))
+(def (reset-http-proof-routes-fault-count!) => :void (atomic-fxbox-set! *http-proof-routes-fault-count* 0 (memory-order release)) (void))
+(def (%http-proof-routes-record-fault! _e) (atomic-fxbox-fetch-add! *http-proof-routes-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (%extract-session-id-from-req req-line body)
   (let ((req (http-parse-json-strict body)))
@@ -365,7 +370,7 @@
                             (hash-put! h "object" "workflow.complete")
                             (send-sse! h)))
                         (unless (unbox disconn?)
-                          (with-catch void
+                          (with-catch %http-proof-routes-record-fault!
                             (lambda ()
                               (display "data: [DONE]\n\n" conn)
                               (force-output conn)))))))
@@ -516,7 +521,7 @@
                             (hash-put! h "object" "reverify.complete")
                             (send-sse! h)))
                         (unless (unbox disconn?)
-                          (with-catch void
+                          (with-catch %http-proof-routes-record-fault!
                             (lambda ()
                               (display "data: [DONE]\n\n" conn)
                               (force-output conn)))))))

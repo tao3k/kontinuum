@@ -36,7 +36,12 @@
   tile-op->poo-def-sexpr-string
   crystallize-pareto-winner
   crystallize-crucible-pareto-module
-  write-crystallized-pareto-module!)
+  write-crystallized-pareto-module! tile-crystallize-fault-count reset-tile-crystallize-fault-count!)
+
+(def *tile-crystallize-fault-count* (make-atomic-fxbox 0))
+(def (tile-crystallize-fault-count) => :fixnum (atomic-fxbox-ref *tile-crystallize-fault-count* (memory-order acquire)))
+(def (reset-tile-crystallize-fault-count!) => :void (atomic-fxbox-set! *tile-crystallize-fault-count* 0 (memory-order release)) (void))
+(def (%tile-crystallize-record-fault! _e) (atomic-fxbox-fetch-add! *tile-crystallize-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Composable `Record` Contracts (ZERO `Any`)
@@ -434,7 +439,7 @@
     (with-catch
       (lambda (exn)
         (when (host-storage-file-exists? tmp)
-          (with-catch void (lambda () (host-storage-delete-file tmp))))
+          (with-catch %tile-crystallize-record-fault! (lambda () (host-storage-delete-file tmp))))
         (raise exn))
       (lambda ()
         (host-storage-call-with-output-file tmp

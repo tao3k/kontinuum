@@ -39,7 +39,12 @@
         scheduler-admit-single-req-with-credit!
         scheduler-ingress-and-admit-step!
         scheduler-drain-pending-on-teardown!
-        scheduler-ingress-guard-telemetry)
+        scheduler-ingress-guard-telemetry scheduler-ingress-admit-fault-count reset-scheduler-ingress-admit-fault-count!)
+
+(def *scheduler-ingress-admit-fault-count* (make-atomic-fxbox 0))
+(def (scheduler-ingress-admit-fault-count) => :fixnum (atomic-fxbox-ref *scheduler-ingress-admit-fault-count* (memory-order acquire)))
+(def (reset-scheduler-ingress-admit-fault-count!) => :void (atomic-fxbox-set! *scheduler-ingress-admit-fault-count* 0 (memory-order release)) (void))
+(def (%scheduler-ingress-admit-record-fault! _e) (atomic-fxbox-fetch-add! *scheduler-ingress-admit-fault-count* 1 (memory-order relaxed)) (void))
 
 (def %ing-waiters-posted          (make-atomic-fxbox 0))
 (def %ing-credit-rollbacks        (make-atomic-fxbox 0))
@@ -368,11 +373,10 @@
     (atomic-fxbox-fetch-add! %ing-teardown-drains 1 (memory-order relaxed))
     (for-each
       (lambda ((r :- gen-req))
-        (with-catch (lambda (_e) (void))
+        (with-catch %scheduler-ingress-admit-record-fault!
           (lambda () (finish-req! s r 'cancelled))))
       active)
-    (with-catch
-      (lambda (_e) (void))
+    (with-catch %scheduler-ingress-admit-record-fault!
       (lambda ()
         (with-completion-fifo-gate s.q-mutex
           (drain-server-ingress! s)
@@ -384,7 +388,7 @@
             (for-each
               (lambda ((r :- gen-req))
                 (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                (with-catch (lambda (_e) (void))
+                (with-catch %scheduler-ingress-admit-record-fault!
                   (lambda () (finish-req! s r 'cancelled))))
               pend)
             (scheduler-complete-release-waiters! s waiters void)))))

@@ -9,7 +9,7 @@
 ;;; Pure-Scheme planner (`runtime/emmu-kv/silicon-bank-planner.ss`, ADR-0159)
 ;;; paired ONLY with the `darwin-mach-vm` native sidecar (`c-kont-probe-uma-headroom`).
 
-(import (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox-compare-and-swap! memory-order)
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/emmu-kv/features/silicon-bank-governor/objects
@@ -51,8 +51,9 @@
         make-resumable-wave-registry park-pressure-wave!
         resumable-wave-registry-try-resume! reap-expired-checkpoints!
         resumable-wave-registry-telemetry
-        execute-resident-resumable-wave! resume-parked-silicon-wave!)
-
+        execute-resident-resumable-wave! resume-parked-silicon-wave! resumable-silicon-bank-fault-count reset-resumable-silicon-bank-fault-count!)
+(def *resumable-silicon-bank-fault-count* (make-atomic-fxbox 0)) (def (resumable-silicon-bank-fault-count) => :fixnum (atomic-fxbox-ref *resumable-silicon-bank-fault-count* (memory-order acquire)))
+(def (reset-resumable-silicon-bank-fault-count!) => :void (atomic-fxbox-set! *resumable-silicon-bank-fault-count* 0 (memory-order release)) (void)) (def (%resumable-silicon-bank-record-fault! _e) (atomic-fxbox-fetch-add! *resumable-silicon-bank-fault-count* 1 (memory-order relaxed)) (void))
 (def +rsb-cap-dual-resident-bank+ 1)
 (def +rsb-cap-pressure-evict+     2)
 (def +rsb-cap-pressure-autopark+  4)
@@ -67,7 +68,6 @@
 (def +rsb-max-ttl-ms+             600000)
 (def +rsb-min-avail-floor-mib+    (silicon-bank-floor-mib 16384))
 (def +rsb-max-tenant-domain+      4294967295)
-
 (def (rsb-continuous-floor-mib (host-mib : :fixnum)) => :fixnum
   (silicon-bank-floor-mib host-mib))
 
@@ -245,12 +245,12 @@
         (values 0 0)
         (let ((hh (e2e-head-open vocab-size hdim max-reqs max-cands)))
           (if (not (and (integer? hh) (> hh 0)))
-              (begin (with-catch void (lambda () (czw-close! rh))) (values 0 0))
+              (begin (with-catch %resumable-silicon-bank-record-fault! (lambda () (czw-close! rh))) (values 0 0))
               (values rh hh))))))
 
 (def (%default-close-pair rh hh)
-  (when (and (integer? hh) (> hh 0)) (with-catch void (lambda () (e2e-head-close! hh))))
-  (when (and (integer? rh) (> rh 0)) (with-catch void (lambda () (czw-close! rh)))))
+  (when (and (integer? hh) (> hh 0)) (with-catch %resumable-silicon-bank-record-fault! (lambda () (e2e-head-close! hh))))
+  (when (and (integer? rh) (> rh 0)) (with-catch %resumable-silicon-bank-record-fault! (lambda () (czw-close! rh)))))
 
 (def (%reset-dual-slot! (s : DualSiliconSlot))
   (set! s.state 'empty) (set! s.tenant-domain 0) (set! s.n-layers 0) (set! s.n-experts 0)
@@ -375,7 +375,7 @@
          (let ((sid (list-ref decision 1)) (gen (list-ref decision 2))
                (old-r (list-ref decision 3)) (old-h (list-ref decision 4)))
            (when (or (> old-r 0) (> old-h 0))
-             (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) old-r old-h))))
+             (with-catch %resumable-silicon-bank-record-fault! (lambda () ((DualSiliconBank-close-pair-fn bk) old-r old-h))))
            (let-values (((new-r new-h)
                          (with-catch
                            (lambda (e)
@@ -432,7 +432,7 @@
                                             new-r new-h #f (make-atomic-fxbox 0))))))))))
                    (if (eq? (car post) 'ok)
                        (values #t 200 (cadr post))
-                       (begin (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) new-r new-h)))
+                       (begin (with-catch %resumable-silicon-bank-record-fault! (lambda () ((DualSiliconBank-close-pair-fn bk) new-r new-h)))
                               (values #f 503 "silicon-bank-draining")))))))))))))
 
 (def (dual-silicon-bank-release! (bk : DualSiliconBank) (lease : DualSiliconLease))
@@ -454,7 +454,7 @@
                              (DualSiliconSlot-last-used-ms-set! s now) #f))
                     #f))))))
       (when close-pair
-        (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) (car close-pair) (cdr close-pair)))))
+        (with-catch %resumable-silicon-bank-record-fault! (lambda () ((DualSiliconBank-close-pair-fn bk) (car close-pair) (cdr close-pair)))))
       #t)))
 
 (def (dual-silicon-bank-evict-under-pressure! (bk : DualSiliconBank) target-count)
@@ -472,7 +472,7 @@
                            (set! bk.evictions (fx+ bk.evictions 1))
                            (set! bk.pressure-evictions (fx+ bk.pressure-evictions 1))
                            (lp (fx- rem 1) (cons p acc)))))))))))
-    (for-each (lambda (p) (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) (car p) (cdr p))))) to-close)
+    (for-each (lambda (p) (with-catch %resumable-silicon-bank-record-fault! (lambda () ((DualSiliconBank-close-pair-fn bk) (car p) (cdr p))))) to-close)
     (length to-close)))
 
 (def (dual-silicon-bank-drain! (bk : DualSiliconBank))
@@ -490,7 +490,7 @@
                              (set! bk.closed (fx+ bk.closed 1))
                              (lp (fx+ i 1) (cons p acc)))
                            (lp (fx+ i 1) acc))))))))))
-    (for-each (lambda (p) (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) (car p) (cdr p))))) to-close)
+    (for-each (lambda (p) (with-catch %resumable-silicon-bank-record-fault! (lambda () ((DualSiliconBank-close-pair-fn bk) (car p) (cdr p))))) to-close)
     (length to-close)))
 
 (def (dual-silicon-bank-telemetry (bk : DualSiliconBank))

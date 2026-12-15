@@ -72,9 +72,11 @@
         ensemble-wire-spoof-rejects
         ensemble-wire-disconnects-triggered
         ensemble-wire-push-bundle!
-        ensemble-wire-sync-peer!)
+        ensemble-wire-sync-peer! ensemble-wire-fault-count reset-ensemble-wire-fault-count!)
+(def *ensemble-wire-fault-count* (make-atomic-fxbox 0)) (def (ensemble-wire-fault-count) => :fixnum (atomic-fxbox-ref *ensemble-wire-fault-count* (memory-order acquire)))
+(def (reset-ensemble-wire-fault-count!) => :void (atomic-fxbox-set! *ensemble-wire-fault-count* 0 (memory-order release)) (void)) (def (%ensemble-wire-record-fault! _e) (atomic-fxbox-fetch-add! *ensemble-wire-fault-count* 1 (memory-order relaxed)) (void))
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :std/actor
         :tao3k/kontinuum/std/ops/control-ops
         :std/encoding/json
@@ -680,7 +682,7 @@
             (parameterize ((current-actor-host ahost))
               (actor-call (Handle (%wire-node-did node) +evolution-gossip-actor-name+)
                           'wire-stop proto:/kontinuum-evolution-gossip timeout: 2.0))))
-        (when th (with-catch void (lambda () (host-thread-join! th))))))))
+        (when th (with-catch %ensemble-wire-record-fault! (lambda () (host-thread-join! th))))))))
 
 (def (ensemble-wire-connect-peer! node remote-did remote-addrs)
   ;; Retry briefly if a recently-severed mTLS connection is still draining out

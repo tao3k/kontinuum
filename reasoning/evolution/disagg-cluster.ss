@@ -68,9 +68,14 @@
         disagg-worker-digest-rejects
         disagg-worker-wait-prefixes!
         disagg-handoff-state-slabs!
-        disagg-evolve-from-handoffs!)
+        disagg-evolve-from-handoffs! disagg-cluster-fault-count reset-disagg-cluster-fault-count!)
 
-(import (only-in :clan/poo/object .def .o .@)
+(def *disagg-cluster-fault-count* (make-atomic-fxbox 0))
+(def (disagg-cluster-fault-count) => :fixnum (atomic-fxbox-ref *disagg-cluster-fault-count* (memory-order acquire)))
+(def (reset-disagg-cluster-fault-count!) => :void (atomic-fxbox-set! *disagg-cluster-fault-count* 0 (memory-order release)) (void))
+(def (%disagg-cluster-record-fault! _e) (atomic-fxbox-fetch-add! *disagg-cluster-fault-count* 1 (memory-order relaxed)) (void))
+
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :std/actor
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4)
         :std/sync/completion
@@ -603,8 +608,8 @@
                 cur))))
     (when th
       (let ((done (make-completion 'disagg-worker-stop)))
-        (with-catch void (lambda () (host-thread-send th (cons 'stop done))))
-        (with-catch void (lambda () (completion-wait! done)))))))
+        (with-catch %disagg-cluster-record-fault! (lambda () (host-thread-send th (cons 'stop done))))
+        (with-catch %disagg-cluster-record-fault! (lambda () (completion-wait! done)))))))
 
 (def (disagg-worker-connect-data! (w : %disagg-worker) (peer-did : :string) (lane-addrs : :list))
   (EnsembleWireTransport-connect-data! (%disagg-worker-host w) peer-did lane-addrs))

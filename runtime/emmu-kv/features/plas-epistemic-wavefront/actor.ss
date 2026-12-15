@@ -59,7 +59,12 @@
   plas-actor-flush-waves!
   plas-actor-stop!
   ;; Structured Nursery + SRFI-226 Delimited Epistemic Search
-  plas-run-delimited-epistemic-search-with-ops!)
+  plas-run-delimited-epistemic-search-with-ops! plas-wavefront-actor-fault-count reset-plas-wavefront-actor-fault-count!)
+
+(def *plas-wavefront-actor-fault-count* (make-atomic-fxbox 0))
+(def (plas-wavefront-actor-fault-count) => :fixnum (atomic-fxbox-ref *plas-wavefront-actor-fault-count* (memory-order acquire)))
+(def (reset-plas-wavefront-actor-fault-count!) => :void (atomic-fxbox-set! *plas-wavefront-actor-fault-count* 0 (memory-order release)) (void))
+(def (%plas-wavefront-actor-record-fault! _e) (atomic-fxbox-fetch-add! *plas-wavefront-actor-fault-count* 1 (memory-order relaxed)) (void))
 
 (def proto:/kontinuum-plas-wavefront
   "/tao3k/kontinuum/plas-wavefront/v1")
@@ -514,7 +519,7 @@
                       (th   (plas-wavefront-actor-thread h)))
                   (thread-send-fast! th (list 'stop comp))
                   (let ((res (completion-wait! comp)))
-                    (with-catch void (lambda () (host-thread-join! th 2.0)))
+                    (with-catch %plas-wavefront-actor-record-fault! (lambda () (host-thread-join! th 2.0)))
                     res)))
               (lp))))))))
 

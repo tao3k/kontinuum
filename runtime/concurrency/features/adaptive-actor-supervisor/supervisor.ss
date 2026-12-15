@@ -71,7 +71,12 @@
   with-adaptive-actor-backpressure-handler
   actor-reduce-step!
   actor-reduce-cap-step!
-  adaptive-actor-nursery-fanout!)
+  adaptive-actor-nursery-fanout! adaptive-actor-supervisor-fault-count reset-adaptive-actor-supervisor-fault-count!)
+
+(def *adaptive-actor-supervisor-fault-count* (make-atomic-fxbox 0))
+(def (adaptive-actor-supervisor-fault-count) => :fixnum (atomic-fxbox-ref *adaptive-actor-supervisor-fault-count* (memory-order acquire)))
+(def (reset-adaptive-actor-supervisor-fault-count!) => :void (atomic-fxbox-set! *adaptive-actor-supervisor-fault-count* 0 (memory-order release)) (void))
+(def (%adaptive-actor-supervisor-record-fault! _e) (atomic-fxbox-fetch-add! *adaptive-actor-supervisor-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (%now-ms) => :fixnum
   (:- (##flonum->fixnum (##flfloor (##fl* (host-clock-now-s) 1000.0))) :fixnum))
@@ -178,8 +183,7 @@
 
 (def (%drain-retiring-shard! (sup :- adaptive-actor-supervisor) (sh :- adaptive-actor-shard))
   => :void
-  (with-catch
-    (lambda (_timeout-ex) (void))
+  (with-catch %adaptive-actor-supervisor-record-fault!
     (lambda ()
       (let drain ()
         (<- protocol: proto:/kontinuum-adaptive-actor-pool

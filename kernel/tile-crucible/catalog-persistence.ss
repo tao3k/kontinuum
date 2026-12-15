@@ -49,7 +49,12 @@
   run-crystallized-cold-and-hot-recovery-drill!
   persisted-catalog-bundle->hash
   catalog-recovery-drill-receipt->hash
-  catalog-recovery-drill-receipt->json)
+  catalog-recovery-drill-receipt->json tile-catalog-persistence-fault-count reset-tile-catalog-persistence-fault-count!)
+
+(def *tile-catalog-persistence-fault-count* (make-atomic-fxbox 0))
+(def (tile-catalog-persistence-fault-count) => :fixnum (atomic-fxbox-ref *tile-catalog-persistence-fault-count* (memory-order acquire)))
+(def (reset-tile-catalog-persistence-fault-count!) => :void (atomic-fxbox-set! *tile-catalog-persistence-fault-count* 0 (memory-order release)) (void))
+(def (%tile-catalog-persistence-record-fault! _e) (atomic-fxbox-fetch-add! *tile-catalog-persistence-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Sealed Bundle & Cold/Hot Recovery Drill Contracts (ZERO `Any`)
@@ -121,7 +126,7 @@
     (with-catch
       (lambda (e)
         (when (host-storage-file-exists? tmp)
-          (with-catch void (lambda () (host-storage-delete-file tmp))))
+          (with-catch %tile-catalog-persistence-record-fault! (lambda () (host-storage-delete-file tmp))))
         (raise e))
       (lambda ()
         (host-storage-call-with-output-file tmp

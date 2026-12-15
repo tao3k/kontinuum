@@ -83,7 +83,12 @@
   decision-head-reverify-facts!
   decision-head-commit-fact-change!
   decision-head-persist-l0!
-  decision-head-hydrate-l0!)
+  decision-head-hydrate-l0! decision-head-runtime-fault-count reset-decision-head-runtime-fault-count!)
+
+(def *decision-head-runtime-fault-count* (make-atomic-fxbox 0))
+(def (decision-head-runtime-fault-count) => :fixnum (atomic-fxbox-ref *decision-head-runtime-fault-count* (memory-order acquire)))
+(def (reset-decision-head-runtime-fault-count!) => :void (atomic-fxbox-set! *decision-head-runtime-fault-count* 0 (memory-order release)) (void))
+(def (%decision-head-runtime-record-fault! _e) (atomic-fxbox-fetch-add! *decision-head-runtime-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +dh-default-max-sessions+ (profile-max-sessions 'generic))
 (def +dh-think-end-tok-id+     (profile-think-end-token-id 'qwen))
@@ -103,7 +108,7 @@
   (fl/ (exact->inexact us) 1000.0))
 
 (def (%run-isolated! (thunk : :procedure))
-  (with-catch (lambda (_e) (void)) thunk))
+  (with-catch %decision-head-runtime-record-fault! thunk))
 
 ;; Generic, zero-hardcode discovery of `<model-dir>` GGUF backbone and tokenizer.
 (def (discover-decision-head-gguf-and-tok (model-dir : :string) (dtype-req : :string := "q4_0"))
