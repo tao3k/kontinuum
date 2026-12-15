@@ -128,6 +128,9 @@
   (assert-eq! 'ttl-pin-normal (dispatch-residency-shield-ttl-ms #f #f #t #t 0) +drg-ttl-cap-normal-ms+)
   (assert-eq! 'tape-evict-below (dispatch-residency-tape-cache-evict? 255 256) #f)
   (assert-eq! 'tape-evict-at (dispatch-residency-tape-cache-evict? 256 256) #t)
+  (let* ((base-lm (.@ DefaultDispatchPolicy. lm-spec-max-batch))
+         (p1 (derive-adaptive-dispatch-policy DefaultDispatchPolicy. #t 1)))
+    (assert-true! 'pressure1-halves-lm-batch (<= (.@ p1 lm-spec-max-batch) (max 8 (quotient base-lm 2)))))
   (emit-refute-probe! "boundary" "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp")
 
   ;; Probe 2 (concurrency): 4 concurrent threads hammering a fresh DispatchResidencyGovernor's

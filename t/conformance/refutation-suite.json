@@ -1,5 +1,52 @@
 {
   "schema": "lean-poo.refutation-suite.v1",
+  "defaultProfile": "balanced",
+  "profiles": {
+    "conservative": {
+      "mutantsPerFile": 1,
+      "blockingMutantsPerFile": 1,
+      "traceScalePct": 100,
+      "goalSampleScalePct": 50,
+      "goalStepScalePct": 100,
+      "quintSimSamples": 1000,
+      "quintMutantSamples": 250,
+      "includeExploratory": false,
+      "noisePolicy": "strict"
+    },
+    "balanced": {
+      "mutantsPerFile": 2,
+      "blockingMutantsPerFile": 2,
+      "traceScalePct": 100,
+      "goalSampleScalePct": 100,
+      "goalStepScalePct": 100,
+      "quintSimSamples": 2000,
+      "quintMutantSamples": 500,
+      "includeExploratory": false,
+      "noisePolicy": "strict"
+    },
+    "aggressive": {
+      "mutantsPerFile": 4,
+      "blockingMutantsPerFile": 2,
+      "traceScalePct": 150,
+      "goalSampleScalePct": 200,
+      "goalStepScalePct": 125,
+      "quintSimSamples": 4000,
+      "quintMutantSamples": 1000,
+      "includeExploratory": true,
+      "noisePolicy": "quarantine-exploratory"
+    },
+    "agent-hunt": {
+      "mutantsPerFile": 6,
+      "blockingMutantsPerFile": 2,
+      "traceScalePct": 200,
+      "goalSampleScalePct": 300,
+      "goalStepScalePct": 150,
+      "quintSimSamples": 4000,
+      "quintMutantSamples": 1000,
+      "includeExploratory": true,
+      "noisePolicy": "quarantine-exploratory"
+    }
+  },
   "overlayAdapters": {
     ".ss": {
       "buildCmd": "gxc",
@@ -917,6 +964,14 @@
           "mode": "refute",
           "maxSamples": 500,
           "maxSteps": 25
+        },
+        {
+          "name": "deep-godel-boundary-stress",
+          "predicate": "invAllSafety",
+          "mode": "refute",
+          "tier": "exploratory",
+          "maxSamples": 1500,
+          "maxSteps": 35
         }
       ]
     },
@@ -947,6 +1002,56 @@
           "maxSamples": 500,
           "maxSteps": 25
         }
+      ]
+    },
+    {
+      "name": "reversible-epistemic-continuation",
+      "kind": "native-test",
+      "spec": "dev/proofs/quint/reversible_epistemic_continuation_spec.qnt",
+      "main": "reversible_epistemic_continuation_spec",
+      "sources": [
+        "std/algorithms/reversible-epistemic-continuation.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/std-wave-eighteen-reversible-continuation-and-fast-collapse-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "cone-rewind-corner",
+          "predicate": "coneRewinds >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "reversible-continuation-safety",
+          "predicate": "invAllSafety",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "multi-cone-rewind-stress",
+          "predicate": "coneRewinds >= 2 and causalEpoch >= 3",
+          "mode": "reach",
+          "tier": "exploratory",
+          "maxSamples": 800,
+          "maxSteps": 30
+        }
+      ]
+    },
+    {
+      "name": "concurrency-pool-actor-teardown",
+      "kind": "native-test",
+      "spec": "dev/proofs/quint/concurrency_pool_actor_teardown_and_atomic_state_negative_mutants.qnt",
+      "sources": [
+        "runtime/concurrency/features/actor-worker-pool/pool.ss",
+        "runtime/concurrency/features/actor-worker-pool/draft-staging.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Runtime/concurrency/actor-worker-pool-single-authority-convergence-pbt-test.ss"
       ]
     }
   ]

@@ -166,9 +166,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [conformanceProbe "std-lease-ledger:quint-loader-check",
                      goalAttackProbe "std-lease-ledger:goal:double-release-blocked-corner",
                      goalAttackProbe "std-lease-ledger:goal:lease-conservation-master-safety"]
+  bind: reversibleEpistemicContinuationProtocol entry: reversibleEpistemicContinuationEntry
+    require_probes: [conformanceProbe "reversible-epistemic-continuation:quint-loader-check",
+                     goalAttackProbe "reversible-epistemic-continuation:goal:cone-rewind-corner",
+                     goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety"]
+  bind: concurrencyPoolActorTeardownProtocol entry: concurrencyPoolActorTeardownEntry
+    require_probes: [conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Seven Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Nine Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

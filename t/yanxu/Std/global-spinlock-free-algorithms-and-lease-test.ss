@@ -92,7 +92,15 @@
             (check (s64vector-ref (lease-ledger-free-vector lg) 0) => 1996)
             (check (lease-ledger-release! lg h) => #t)
             (check (s64vector-ref (lease-ledger-leased-vector lg) 0) => 0)
-            (check (s64vector-ref (lease-ledger-free-vector lg) 0) => 2000)))))
+            (check (s64vector-ref (lease-ledger-free-vector lg) 0) => 2000)))
+        ;; SinglePrimaryMutexLeasePolicy diagnostics on primary contention (aggressive finding L441)
+        (let* ((plg (make-lease-ledger (s64vector 4 4) SinglePrimaryMutexLeasePolicy.))
+               (p1  (lease-ledger-acquire! plg 'prim-1 '(1 0)))
+               (p2  (lease-ledger-acquire! plg 'prim-2 '(1 0))))
+          (check (lease-decision-admitted? p1) => #t)
+          (check (lease-decision-admitted? p2) => #f)
+          (check (pair? (assq 'single-primary-mutex-exceeded (lease-decision-diagnostics p2))) => #t)
+          (check (lease-ledger-release! plg (lease-decision-handle p1)) => #t))))
 
     (test-case "2. EpistemicDecisionCollapse + SkillCartridgeBank: 8-worker CLH FIFO seals & imports"
       (let* ((dc   (epistemic-decision-collapse-create 256 0.90))

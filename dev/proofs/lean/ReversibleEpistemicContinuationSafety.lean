@@ -1,3 +1,6 @@
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 # Reversible Epistemic Continuation & Zero-Recompute Time-Travel Safety (Ceiling XIV)
 
@@ -184,5 +187,22 @@ theorem blueteam_surgical_cone_rewind_dominates_full_recompute
     (hcone : coneSize < fullTraceLen) (hstep : stepUs > 0) :
     coneSize * stepUs < fullTraceLen * stepUs := by
   exact Nat.mul_lt_mul_of_pos_right hcone hstep
+
+/-! ## Code-Bound Empirical Contract Binding -/
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  reversibleEpistemicContinuationEntry
+  proves: [
+    nogo_irreversible_overwrite_destroys_exact_rewind,
+    blueteam_reversible_delta_left_inverse,
+    blueteam_reversible_delta_right_inverse,
+    blueteam_k_step_trace_exact_rewind,
+    blueteam_disjoint_cone_survives_rewind_zero_recompute,
+    blueteam_multishot_continuation_isolation,
+    blueteam_rewind_preserves_monotonic_epoch_and_zero_leaks,
+    blueteam_surgical_cone_rewind_dominates_full_recompute
+  ]
 
 end ReversibleEpistemicContinuationSafety

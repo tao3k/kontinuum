@@ -327,4 +327,12 @@
           (check (fx= (fxand (reversible-slab-seqlock-version slab) 1) 0) => #t)
           (check (fx>= (epistemic-decision-collapse-probe-slot-fast! dc kClean 7500 2) 0) => #t)
           (check (reversible-slab-safe? slab) => #t)
-          (check (epistemic-decision-collapse-safe? dc) => #t))))))
+          (check (epistemic-decision-collapse-safe? dc) => #t))))
+
+    (test-case "7. Slab cell-capacity floor & expansion above minimum 4 cells"
+      (let ((expanded (reversible-slab-create 16 64))
+            (clamped  (reversible-slab-create 1 64)))
+        (check (reversible-slab-num-cells expanded) => 16)
+        (check (reversible-slab-num-cells clamped) => 4)
+        (reversible-slab-init-cell! expanded 15 4242 3)
+        (check (reversible-slab-read-cell-fast expanded 15) => 4242)))))

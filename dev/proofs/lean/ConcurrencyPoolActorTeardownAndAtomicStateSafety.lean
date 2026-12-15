@@ -21,6 +21,9 @@
   Complete constructive proofs, zero custom axioms, compiled with `lean -DwarningAsError=true`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace ConcurrencyPoolActorTeardownAndAtomicState
 
 inductive FiberState where
@@ -278,5 +281,23 @@ theorem atomic_acquire_observes_latest_release (s : PoolAndActorState) :
     (stepAtomicAcquireObserve (stepAtomicReleasePublish s)).atomicObservedEpoch =
     s.atomicPublishEpoch + 1 := by
   simp [stepAtomicAcquireObserve, stepAtomicReleasePublish]
+
+/-! ## Code-Bound Empirical Contract Binding -/
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  concurrencyPoolActorTeardownEntry
+  proves: [
+    init_safe,
+    @step_preserves_inv,
+    @reachable_inv_safe,
+    waiter_wakeup_fault_does_not_inflate_ok,
+    fiber_rollback_restores_pending_even_on_drop_fault,
+    atomic_swap_close_idempotent,
+    @atomic_swap_close_never_double_closes,
+    @pool_and_actor_fault_counters_monotone,
+    atomic_acquire_observes_latest_release
+  ]
 
 end ConcurrencyPoolActorTeardownAndAtomicState

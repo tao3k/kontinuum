@@ -105,7 +105,6 @@ verify-conformance *args:
       --audit-proof-dir dev/proofs/lean \
       --exclude-proof dev/proofs/lean/CodeBoundEmpiricalProtocols.lean \
       --require-theorem-witness \
-      --mutate-sources 2 \
       --source-mutation-cache-dir "$root/.cache/suite-source-mutations" \
       --strict-source-mutations \
       --workers "{{ formal_workers }}" {{ args }}; \
