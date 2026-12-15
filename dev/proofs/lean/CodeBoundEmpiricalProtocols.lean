@@ -435,9 +435,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-atomic-toctou-and-ownership-take:goal:take-latch-watermark-flag-and-snap-corner",
                      goalAttackProbe "global-atomic-toctou-and-ownership-take:goal:zero-double-free-or-watermark-regression",
                      backwardRefuteProbe "global-atomic-toctou-and-ownership-take:attack:unlocked-toctou-double-free-race"]
+  bind: byteDfaBpeJumpRefinementProtocol entry: byteDfaBpeJumpRefinementEntry
+    require_probes: [conformanceProbe "byte-dfa-bpe-jump-refinement:quint-loader-check",
+                     goalAttackProbe "byte-dfa-bpe-jump-refinement:goal:byte-dfa-continuation-repair-and-release-corner",
+                     goalAttackProbe "byte-dfa-bpe-jump-refinement:goal:byte-dfa-continuation-repair-master-safety",
+                     optimizationRefuteProbe "byte-dfa-bpe-jump-refinement:attack:byte-dfa-naive-out-degree-one-bpe-split-counterexample"]
+  bind: ascentFederatedLineageOracleProtocol entry: ascentFederatedLineageOracleEntry
+    require_probes: [conformanceProbe "ascent-federated-lineage-oracle:quint-loader-check",
+                     goalAttackProbe "ascent-federated-lineage-oracle:goal:ascent-federated-lineage-promote-and-seq-corner",
+                     goalAttackProbe "ascent-federated-lineage-oracle:goal:ascent-federated-lineage-governance-master-safety",
+                     algebraicLawRefuteProbe "ascent-federated-lineage-oracle:attack:ascent-lineage-multihop-smuggling-and-cycle-counterexample"]
+  bind: epistemicGainCalibrationGovernorProtocol entry: epistemicGainCalibrationGovernorEntry
+    require_probes: [conformanceProbe "epistemic-gain-calibration-governor:quint-loader-check",
+                     goalAttackProbe "epistemic-gain-calibration-governor:goal:epistemic-regime-hot-jit-and-disjoint-edit-corner",
+                     goalAttackProbe "epistemic-gain-calibration-governor:goal:epistemic-regime-calibration-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-gain-calibration-governor:attack:epistemic-governor-negative-roi-and-double-tax-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Six Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Nine Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

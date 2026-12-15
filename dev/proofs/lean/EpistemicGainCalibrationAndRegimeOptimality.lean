@@ -29,6 +29,10 @@
   (`lean -DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.EpistemicGainCalibrationAndRegimeOptimality
 
 -- =========================================================================
@@ -209,5 +213,39 @@ theorem adaptive_regime_selector_non_negative_gain
   split
   · next h => exact ⟨Nat.le_of_lt h, fun _ => h⟩
   · next h => exact ⟨Nat.le_refl _, fun hlt => absurd hlt h⟩
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def epistemicNegativeRoiJitWitness : Nat × Nat × Nat × Nat × Nat :=
+  (200, 10, 100, 3, 1)
+
+theorem epistemic_governor_negative_roi_and_double_tax_refuted :
+    ¬ (∀ x : Nat × Nat × Nat × Nat × Nat,
+      (fun y => decide (y.2.2.2.2 ≤ y.2.2.2.1 ∧ y.2.2.2.1 ≥ 3)) x = true →
+      jitTotalCost x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2 ≤
+        directTotalCost x.2.2.1 x.2.2.2.1) :=
+  refuteCostDomination_disproves [epistemicNegativeRoiJitWitness]
+    (fun y => decide (y.2.2.2.2 ≤ y.2.2.2.1 ∧ y.2.2.2.1 ≥ 3))
+    (fun y => jitTotalCost y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
+    (fun y => directTotalCost y.2.2.1 y.2.2.2.1)
+    epistemicNegativeRoiJitWitness rfl
+
+bind_code_contract epistemicGainCalibrationGovernorContract
+  entry: epistemicGainCalibrationGovernorEntry
+  require_probes: [conformanceProbe "epistemic-gain-calibration-governor:quint-loader-check",
+                   goalAttackProbe "epistemic-gain-calibration-governor:goal:epistemic-regime-hot-jit-and-disjoint-edit-corner",
+                   goalAttackProbe "epistemic-gain-calibration-governor:goal:epistemic-regime-calibration-master-safety",
+                   theoreticalBoundRefuteProbe "epistemic-gain-calibration-governor:attack:epistemic-governor-negative-roi-and-double-tax-counterexample"]
+  proves: [guarded_jit_exact_breakeven_and_negative_roi_counterexample,
+           slc_cascade_exact_breakeven_and_double_tax_counterexample,
+           microquantum_two_sided_pareto_window,
+           adaptive_regime_selector_non_negative_gain,
+           epistemic_governor_negative_roi_and_double_tax_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.EpistemicGainCalibrationAndRegimeOptimality

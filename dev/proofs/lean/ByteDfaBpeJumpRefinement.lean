@@ -20,6 +20,10 @@
       standard BPE, multi-byte CJK UTF-8, and GGUF `token_type == 4` tokens.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.Challenge.C2ByteDfaBpeJump
 
 /-! ### 1. Byte-Level DFA, BPE Vocabulary & Masked Greedy Semantics -/
@@ -325,5 +329,40 @@ theorem batch_sync_0ulp_exact_and_nonassoc_refutation :
     | nil => rfl
     | cons x rest ih => exact ih (upd s0 x)
   · decide
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def byteDfaNaiveOutDegreeOneBpeWitness : List BpeEntry × List Nat :=
+  ([⟨0, [97], false⟩, ⟨1, [98], false⟩, ⟨2, [97, 98], false⟩], [97, 98])
+
+theorem byte_dfa_naive_out_degree_one_bpe_split_refuted :
+    ¬ (∀ x : List BpeEntry × List Nat,
+      (fun y => decide (y.2.length ≥ 2)) x = true →
+      (legalTokenIds x.1 (chainDfa x.2) 0).length ≤ 1) :=
+  refuteCostDomination_disproves [byteDfaNaiveOutDegreeOneBpeWitness]
+    (fun y => decide (y.2.length ≥ 2))
+    (fun y => (legalTokenIds y.1 (chainDfa y.2) 0).length)
+    (fun _ => 1)
+    byteDfaNaiveOutDegreeOneBpeWitness rfl
+
+bind_code_contract byteDfaBpeJumpRefinementContract
+  entry: byteDfaBpeJumpRefinementEntry
+  require_probes: [conformanceProbe "byte-dfa-bpe-jump-refinement:quint-loader-check",
+                   goalAttackProbe "byte-dfa-bpe-jump-refinement:goal:byte-dfa-continuation-repair-and-release-corner",
+                   goalAttackProbe "byte-dfa-bpe-jump-refinement:goal:byte-dfa-continuation-repair-master-safety",
+                   optimizationRefuteProbe "byte-dfa-bpe-jump-refinement:attack:byte-dfa-naive-out-degree-one-bpe-split-counterexample"]
+  proves: [refute_byte_out_degree_one_bpe_split,
+           refute_partial_multibyte_utf8_byte_jump,
+           refute_special_token_type4_aliasing,
+           token_jump_0ulp_iff_singleton,
+           prefix_free_byte_unique_implies_at_most_one_token,
+           forced_span_multi_step_exact,
+           byte_dfa_naive_out_degree_one_bpe_split_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Challenge.C2ByteDfaBpeJump

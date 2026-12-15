@@ -325,6 +325,10 @@
     (assert-eq! 'smp-exact-hi-fx (atomic-fxbox-ref hi-fx (memory-order acquire)) (fx* rounds n-threads))
     (assert-eq! 'smp-exact-lo-fx (atomic-fxbox-ref lo-fx (memory-order acquire)) 1)
     ;; 2. 8 concurrent threads racing on `.lowered` MUST all observe the exact same `eq?` singleton handle!
+    ;; Materialize lazy POO slots once on the main thread, then clear `%snap-box`
+    ;; so all 8 threads contend strictly on the lock-free CAS in `LoweredSnapshotMixin..lowered`.
+    (.call stage .lowered)
+    (.call stage .invalidate-snapshot!)
     (let ((ths (let tlp ((t 0) (acc '()))
                  (if (fx>= t n-threads)
                    acc

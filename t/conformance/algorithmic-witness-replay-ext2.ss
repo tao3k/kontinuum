@@ -152,3 +152,134 @@
                    " w-hi=" (entropy-width-decision-chosen-width dec-hi)
                    " w-lo=" (entropy-width-decision-chosen-width dec-lo))
         (exit 0)))))
+
+;; Witness #37 (Byte-DFA BPE Jump Refinement):
+;; Naive byte-level `out_degree == 1` jump-forward violates 0-ULP on ambiguous BPE
+;; vocab `{0:"a", 1:"b", 2:"ab"}` and multi-byte UTF-8 split pieces; real
+;; `byte-dfa-jump-forward-s32!` demands singleton token mask (`cnt == 1`), returning
+;; `0` on ambiguous BPE and jumping cleanly across prefix-free spans.
+(def (replay-byte-dfa-naive-out-degree-one-bpe-split wit)
+  (let* ((mk-chain (lambda (bs)
+                     (let* ((n (length bs))
+                            (d (byte-dfa-create (+ n 1) 0)))
+                       (let lp ((xs bs) (i 0))
+                         (when (pair? xs)
+                           (byte-dfa-set-trans! d i (car xs) (+ i 1))
+                           (lp (cdr xs) (+ i 1))))
+                       (byte-dfa-set-accept! d n 1)
+                       d)))
+         (mk-u8    (lambda (xs) (list->u8vector xs)))
+         (ops      (make-dfa-tok-ops
+                     (lambda (tok) (vector-length (vector-ref tok 0)))
+                     (lambda (tok) (vector-ref tok 1))
+                     (lambda (tok id scratch)
+                       (let ((pc (vector-ref (vector-ref tok 0) id)))
+                         (if (not pc) 0
+                           (let ((n (u8vector-length pc)))
+                             (subu8vector-move! pc 0 n scratch 0)
+                             n))))
+                     (lambda (_tok _out _max-k) 0)))
+         (tbytes   (jref wit "targetBytes"))
+         (amb-pcs  (map mk-u8 (jref wit "ambiguousVocabPieces")))
+         (pf-pcs   (map mk-u8 (jref wit "prefixFreeVocabPieces")))
+         (d-amb    (mk-chain tbytes))
+         (tok-amb  (vector (list->vector (append amb-pcs (list #f))) (length amb-pcs)))
+         (out-amb  (make-s32vector 4 -1))
+         (meta-amb (make-s32vector 2 -1))
+         (cnt-amb  (byte-dfa-state-allowed-tokens-s32! ops d-amb tok-amb (+ (length amb-pcs) 1) 0 4 out-amb))
+         (jmp-amb  (byte-dfa-jump-forward-s32! ops d-amb tok-amb (+ (length amb-pcs) 1) 0 4 out-amb meta-amb))
+         (d-pf     (mk-chain tbytes))
+         (tok-pf   (vector (list->vector (append pf-pcs (list #f))) (length pf-pcs)))
+         (out-pf   (make-s32vector 4 -1))
+         (meta-pf  (make-s32vector 2 -1))
+         (jmp-pf   (byte-dfa-jump-forward-s32! ops d-pf tok-pf (+ (length pf-pcs) 1) 0 4 out-pf meta-pf)))
+    (if (and (fx= cnt-amb 2)
+             (fx= jmp-amb 0)
+             (fx= jmp-pf 3)
+             (fx= (s32vector-ref meta-pf 1) 1))
+      (begin
+        (displayln "[WITNESS-REJECTED] byte-dfa-jump-forward-s32! refused naive byte out_degree==1 jump on ambiguous BPE (cnt=2, jump=0) and jumped prefix-free span (k=3)")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] cnt-amb=" cnt-amb " jmp-amb=" jmp-amb " jmp-pf=" jmp-pf)
+        (exit 0)))))
+
+;; Witness #38 (ADR-0177 Ascent Federated Lineage & Governance Oracle):
+;; Naive federated oracle admits 2-hop indirect relays, inner-envelope quarantined
+;; peer smuggling, sovereign de-federated transfers, and cyclic lineage DAGs; real
+;; stratified Datalog kernels reject every breach and admit clean bridged peers.
+(def (replay-ascent-lineage-multihop-smuggling-and-cycle wit)
+  (let* ((lc   (jref wit "localCluster"))
+         (bc   (jref wit "bridgeCluster"))
+         (fc   (jref wit "foreignCluster"))
+         (okp  (jref wit "cleanOuterPeer"))
+         (badp (jref wit "quarantinedInnerPeer"))
+         (r-mh (ascent-verify-ensemble-governance
+                 lc "federated" (list bc) okp fc
+                 remote-bridges: (list (cons bc fc))))
+         (r-iq (ascent-verify-ensemble-governance
+                 lc "federated" '() okp lc
+                 quarantined-peers: (list badp)
+                 envelope-peer-ids: (list okp badp)))
+         (r-sv (ascent-verify-ensemble-governance
+                 lc "defederated-sovereign" (list bc) okp lc
+                 allow-defederated-import?: #f))
+         (r-ok (ascent-verify-ensemble-governance
+                 lc "federated" (list bc) okp bc))
+         (r-cy (ascent-verify-lineage-dag
+                 '(((generation . 0) (policy_name . "p0") (parent_policy_name . "p1") (parity_pct . 100) (drift_ppm . 0))
+                   ((generation . 1) (policy_name . "p1") (parent_policy_name . "p0") (parity_pct . 100) (drift_ppm . 0)))
+                 1)))
+    (if (and (not (cdr (assq 'admitted? r-mh)))
+             (cdr (assq 'multi-hop-denied? r-mh))
+             (not (cdr (assq 'admitted? r-iq)))
+             (cdr (assq 'inner-quarantine-blocked? r-iq))
+             (not (cdr (assq 'admitted? r-sv)))
+             (cdr (assq 'sovereign-blocked? r-sv))
+             (cdr (assq 'admitted? r-ok))
+             (not (cdr (assq 'valid? r-cy)))
+             (pair? (cdr (assq 'cycles r-cy))))
+      (begin
+        (displayln "[WITNESS-REJECTED] ascent-lineage-oracle blocked multi-hop relay, inner-envelope quarantine smuggling, sovereign breach, and cyclic DAG")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] mh=" (cdr (assq 'admitted? r-mh))
+                   " iq=" (cdr (assq 'admitted? r-iq))
+                   " sv=" (cdr (assq 'admitted? r-sv))
+                   " cy=" (cdr (assq 'valid? r-cy)))
+        (exit 0)))))
+
+;; Witness #39 (Epistemic Gain Calibration & Regime Optimality Governor):
+;; Naive eager JIT (`330 > 300`), uncalibrated SLC cascade (`1100 > 1000`), and
+;; out-of-window micro-quanta (`200 us` over-sliced / `2000 us` VSync breach) degrade
+;; net gain; real `std/algorithms/epistemic-governor.ss` rejects all four breaches.
+(def (replay-epistemic-governor-negative-roi-and-double-tax wit)
+  (let* ((k     (jint (jref wit "jitFilesK")))
+         (d     (jint (jref wit "jitDeoptsD")))
+         (cc    (jint (jref wit "jitCompileCost")))
+         (cs    (jint (jref wit "jitSymCost")))
+         (cd    (jint (jref wit "jitDirectCost")))
+         (tries (jint (jref wit "slcTries")))
+         (hits  (jint (jref wit "slcHits")))
+         (cslc  (jint (jref wit "slcVerCost")))
+         (cl3   (jint (jref wit "slcL3Cost")))
+         (s-lo  (jint (jref wit "overSlicedUs")))
+         (s-hi  (jint (jref wit "vsyncBreachUs")))
+         (s-ok  (jint (jref wit "paretoSliceUs")))
+         (jit-bad? (jit-positive-roi? k d cc cs cd))
+         (jit-ok?  (jit-positive-roi? 5 0 cc cs cd))
+         (slc-bad? (closed-set-ranker-admitted? hits tries cslc cl3))
+         (slc-ok?  (closed-set-ranker-admitted? 5 tries cslc cl3))
+         (p-lo?    (policy-within-envelope? (make-sealed-epistemic-policy 3 12 8 s-lo #f)))
+         (p-hi?    (policy-within-envelope? (make-sealed-epistemic-policy 3 12 8 s-hi #f)))
+         (p-ok?    (policy-within-envelope? (make-sealed-epistemic-policy 3 12 8 s-ok #f))))
+    (if (and (not jit-bad?) jit-ok?
+             (not slc-bad?) slc-ok?
+             (not p-lo?) (not p-hi?) p-ok?)
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-governor rejected negative-ROI eager JIT (330>300), SLC double-tax (1100>1000), and out-of-window slices (200/2000 us)")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] jit-bad=" jit-bad? " slc-bad=" slc-bad?
+                   " p-lo=" p-lo? " p-hi=" p-hi? " p-ok=" p-ok?)
+        (exit 0)))))

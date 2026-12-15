@@ -15,7 +15,9 @@
       "event-latch-and-dispatch",
       "still-arena-shm-ring",
       "coherent-serving-lease-governor",
-      "shannon-entropy-tree-governor"
+      "shannon-entropy-tree-governor",
+      "byte-dfa-bpe-jump-refinement",
+      "epistemic-gain-calibration-governor"
     ]
   }
 }

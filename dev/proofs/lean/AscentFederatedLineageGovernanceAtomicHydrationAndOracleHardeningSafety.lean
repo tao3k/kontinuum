@@ -5,6 +5,10 @@
 -- Ascent Stratified Federated Lineage & Ensemble Governance Oracle,
 -- Fail-Closed Atomic Hydration, and Server Persistence/Oracle Hardening.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace KontinuumAscentFederatedLineageGovernanceAtomicHydrationAndOracleHardening
 
 structure LineageSummary where
@@ -270,5 +274,38 @@ theorem oracle_seq_mutex_strictly_monotonic (seq : Nat) :
 theorem cumulative_public_lean_theorems_exact :
     1173 + 30 = 1203 := by
   rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def ascentMultiHopAndSmugglingWitness : GovernanceInput :=
+  ⟨false, false, false, false, true, false, true, true⟩
+
+theorem ascent_federated_naive_multihop_and_inner_smuggling_refuted :
+    ¬ (∀ g : GovernanceInput,
+      (governancePermitted g == true) = true) :=
+  refuteOptimization_disproves [ascentMultiHopAndSmugglingWitness]
+    governancePermitted
+    (fun _ => true)
+    (fun _ spec opt => spec == opt)
+    ascentMultiHopAndSmugglingWitness rfl
+
+bind_code_contract ascentFederatedLineageOracleContract
+  entry: ascentFederatedLineageOracleEntry
+  require_probes: [conformanceProbe "ascent-federated-lineage-oracle:quint-loader-check",
+                   goalAttackProbe "ascent-federated-lineage-oracle:goal:ascent-federated-lineage-promote-and-seq-corner",
+                   goalAttackProbe "ascent-federated-lineage-oracle:goal:ascent-federated-lineage-governance-master-safety",
+                   algebraicLawRefuteProbe "ascent-federated-lineage-oracle:attack:ascent-lineage-multihop-smuggling-and-cycle-counterexample"]
+  proves: [ascent_lineage_requires_no_cycles,
+           ascent_lineage_requires_no_forward_inversions,
+           multihop_indirect_relay_denied_without_direct_bridge,
+           inner_envelope_quarantined_peer_dropped_stage_minus_one,
+           stage_minus_one_drop_spends_zero_oracle_calls,
+           ascent_federated_naive_multihop_and_inner_smuggling_refuted]
+
+end RealCodeBinding
 
 end KontinuumAscentFederatedLineageGovernanceAtomicHydrationAndOracleHardening

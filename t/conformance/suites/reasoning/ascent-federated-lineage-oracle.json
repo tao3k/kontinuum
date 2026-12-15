@@ -1,0 +1,33 @@
+{
+  "name": "ascent-federated-lineage-oracle",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "spec": "dev/proofs/quint/ascent-federated-lineage-governance-atomic-hydration-and-oracle-hardening/ascent_federated_lineage_governance_atomic_hydration_and_oracle_hardening.qnt",
+  "main": "ascent_federated_lineage_governance_atomic_hydration_and_oracle_hardening",
+  "sources": [
+    "reasoning/lineage/ascent-lineage-oracle.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/lineage/ascent-lineage-oracle-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "ascent-federated-lineage-promote-and-seq-corner",
+      "predicate": "liveMaxGen >= 1 and atomicTmpSeq >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "ascent-federated-lineage-governance-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "ascent-lineage-multihop-smuggling-and-cycle-counterexample"
+    }
+  ]
+}

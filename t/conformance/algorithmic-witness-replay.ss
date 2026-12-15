@@ -56,7 +56,10 @@
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-delta-sediment-policy
         :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
-        :tao3k/kontinuum/std/algorithms/entropy-tree-governor)
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+        :tao3k/kontinuum/std/algorithms/byte-dfa
+        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
+        :tao3k/kontinuum/std/algorithms/epistemic-governor)
 
 (export main)
 
@@ -454,6 +457,12 @@
        (replay-conformal-semiring-naive-max-risk wit))
       ((string=? prop "naive-unbounded-observer-and-high-surprisal-wide-probe-worsen-bpat")
        (replay-entropy-governor-maxwell-demon-observer-breach wit))
+      ((string=? prop "naive-byte-out-degree-one-jump-preserves-bpe-zero-ulp")
+       (replay-byte-dfa-naive-out-degree-one-bpe-split wit))
+      ((string=? prop "naive-federated-oracle-admits-multihop-relay-inner-smuggling-and-lineage-cycles")
+       (replay-ascent-lineage-multihop-smuggling-and-cycle wit))
+      ((string=? prop "naive-eager-jit-slc-cascade-and-unbounded-slice-preserve-positive-roi")
+       (replay-epistemic-governor-negative-roi-and-double-tax wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

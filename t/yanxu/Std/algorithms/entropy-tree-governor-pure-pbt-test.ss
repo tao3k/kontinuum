@@ -71,6 +71,20 @@
                       gov 0.2 (f32vector 1.0 0.95 0.92 0.90) 4 8 (lambda (_b) 0.02))))
           (check (fx> (entropy-width-decision-chosen-width d-lo) 1) => #t)
           (check (fl< (entropy-width-decision-bpat-ratio d-lo) 1.0) => #t))
+        ;; Short path-probs vector (`plen < max-width`) MUST clamp `lim = (fxmin cap plen)` safely
+        (let ((d-short (entropy-governor-select-width
+                         gov 0.2 (f32vector 1.0 0.95) 4 8 (lambda (_b) 0.02))))
+          (check (fx>= (entropy-width-decision-chosen-width d-short) 1) => #t)
+          (check (fl<= (entropy-width-decision-expected-l d-short) 2.0) => #t))
+        ;; Moderate live silicon entropy (`2.5 bits` in Tier 2) enters geometric-series branch:
+        ;; weak unigram (`match-len=1`) has `E[L] ~= 1.277 < tau(4)*(1+eps) ~= 1.29`, so MUST be rejected
+        (let ((gov-mid (create-entropy-tree-governor 2380000000.0 #f #f 0.08 0.04 0.25)))
+          (entropy-governor-observe-silicon-entropy! gov-mid 2.5)
+          (check (entropy-governor-admit-cold-probe? gov-mid 1 4 #f #f) => #f)
+          ;; Strong bigram (`match-len=2`) under calm entropy (`0.5 bits`) is admitted
+          (let ((gov-calm (create-entropy-tree-governor 2380000000.0 #f #f 0.08 0.04 0.25)))
+            (entropy-governor-observe-silicon-entropy! gov-calm 0.5)
+            (check (entropy-governor-admit-cold-probe? gov-calm 2 4 #f #f) => #t)))
         ;; Live silicon entropy spike snaps immediately; weak bigram cold probe throttled while trigram admitted
         (check (fl>= (entropy-governor-observe-silicon-entropy! gov 4.2) 4.2) => #t)
         (check (entropy-governor-admit-cold-probe? gov 2 4 #f #f) => #f)
