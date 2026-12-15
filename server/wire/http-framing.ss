@@ -148,12 +148,13 @@
       (display "[http-framing] connection error: " (host-console-error-port))
       (display-exception e (host-console-error-port)))
     (lambda ()
-      (let ((timed-out? (box #f)))
+      (let ((timed-out? (make-atomic-fxbox 0)))
         (when (and (real? rtimeout) (> rtimeout 0))
-          (input-port-timeout-set! conn rtimeout (lambda () (set-box! timed-out? #t) #f)))
+          (input-port-timeout-set! conn rtimeout
+            (lambda () (atomic-fxbox-set! timed-out? 1 (memory-order release)) #f)))
         (let ((hb (%read-header-bytes conn +max-rest-header-bytes+)))
           (cond
-           ((unbox timed-out?)
+           ((not (fx= (atomic-fxbox-ref timed-out? (memory-order acquire)) 0))
             (%bump-stat! to408-b)
             (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
               (write-http-response! conn c ct b)))
@@ -212,7 +213,7 @@
                        (else
                         (let ((raw (if (> clen 0) (%read-exact-bytes conn clen) #u8())))
                           (cond
-                           ((unbox timed-out?)
+                           ((not (fx= (atomic-fxbox-ref timed-out? (memory-order acquire)) 0))
                             (%bump-stat! to408-b)
                             (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
                               (write-http-response! conn c ct b)))
@@ -248,20 +249,23 @@
          (pnum      (socket-info-port-number (tcp-server-socket-info srv)))
          (stopb     (make-atomic-fxbox 0))
          (st-mtx    (make-completion-fifo-gate 'kont-http-framing-stats))
-         (active-b  (box 0))
-         (peak-b    (box 0))
+         (active-b  (make-atomic-fxbox 0))
+         (peak-b    (make-atomic-fxbox 0))
          (rej503-b  (make-atomic-fxbox 0))
          (to408-b   (make-atomic-fxbox 0))
          (trunc-b   (make-atomic-fxbox 0))
          (release-slot!
            (lambda ()
              (with-completion-fifo-gate st-mtx
-               (set-box! active-b (fxmax 0 (fx- (unbox active-b) 1))))))
+               (atomic-fxbox-set! active-b
+                 (fxmax 0 (fx- (atomic-fxbox-ref active-b (memory-order acquire)) 1))
+                 (memory-order release)))))
          (stats-fn
            (lambda ()
              (let-values (((act pk)
                            (with-completion-fifo-gate st-mtx
-                             (values (unbox active-b) (unbox peak-b)))))
+                             (values (atomic-fxbox-ref active-b (memory-order acquire))
+                                     (atomic-fxbox-ref peak-b (memory-order acquire))))))
                (hash ("active_conns"        act)
                      ("peak_conns"          pk)
                      ("max_conns"           max-conns)
@@ -278,13 +282,13 @@
                                            (fx= (atomic-fxbox-ref stopb (memory-order acquire)) 0))
                                   (let ((admitted?
                                           (with-completion-fifo-gate st-mtx
-                                            (let ((cur (unbox active-b)))
+                                            (let ((cur (atomic-fxbox-ref active-b (memory-order acquire))))
                                               (if (fx>= cur max-conns)
                                                 #f
                                                 (let ((nxt (fx+ cur 1)))
-                                                  (set-box! active-b nxt)
-                                                  (when (fx> nxt (unbox peak-b))
-                                                    (set-box! peak-b nxt))
+                                                  (atomic-fxbox-set! active-b nxt (memory-order release))
+                                                  (when (fx> nxt (atomic-fxbox-ref peak-b (memory-order acquire)))
+                                                    (atomic-fxbox-set! peak-b nxt (memory-order release)))
                                                   #t))))))
                                     (if (not admitted?)
                                       (begin

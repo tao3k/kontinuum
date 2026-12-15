@@ -68,7 +68,8 @@
         quorum-tamper-drops
         quorum-consensus-evolve-from-telemetry!)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@)
         :std/string/utf8
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
@@ -345,30 +346,30 @@
                                     local-subcluster: (subc "cluster-alpha")
                                     policy: (pol EvolvableEpochQuorumConsensusPolicy.))
   (make-%epoch-quorum-coordinator
-    (make-completion-fifo-gate 'epoch-quorum-coordinator) host overlay ledger wire-node subc (box pol)
+    (make-completion-fifo-gate 'epoch-quorum-coordinator) host overlay ledger wire-node subc (make-atomic-box pol)
     (make-hash-table) (make-hash-table) (make-hash-table)
     (make-hash-table) (make-hash-table) (make-hash-table)
-    (box 0) (box 0) (box 0) (box 0) (box 0) (box 0)
-    (box 0) (box 0) (box 0) (box 0) (box 0)))
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
 
 (def (quorum-coordinator-policy c)
-  (unbox (%epoch-quorum-coordinator-policy-box c)))
+  (atomic-box-ref (%epoch-quorum-coordinator-policy-box c) (memory-order acquire)))
 
 (def (quorum-coordinator-set-policy! c pol)
   (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
-    (set-box! (%epoch-quorum-coordinator-policy-box c) pol)))
+    (atomic-box-set! (%epoch-quorum-coordinator-policy-box c) pol (memory-order release))))
 
-(def (quorum-attestations-accepted c)  (unbox (%epoch-quorum-coordinator-attestations-acc-box c)))
-(def (quorum-seals-finalized c)        (unbox (%epoch-quorum-coordinator-seals-finalized-box c)))
-(def (quorum-seals-verified c)         (unbox (%epoch-quorum-coordinator-seals-verified-box c)))
-(def (quorum-equivocations-contained c)(unbox (%epoch-quorum-coordinator-equivocations-box c)))
-(def (quorum-sub-quorum-drops c)       (unbox (%epoch-quorum-coordinator-sub-quorum-drops-box c)))
-(def (quorum-skew-drops c)             (unbox (%epoch-quorum-coordinator-skew-drops-box c)))
-(def (quorum-duplicate-drops c)        (unbox (%epoch-quorum-coordinator-duplicate-drops-box c)))
-(def (quorum-quarantine-drops c)       (unbox (%epoch-quorum-coordinator-quarantine-drops-box c)))
-(def (quorum-cross-tenant-drops c)     (unbox (%epoch-quorum-coordinator-cross-tenant-drops-box c)))
-(def (quorum-defederated-drops c)      (unbox (%epoch-quorum-coordinator-defederated-drops-box c)))
-(def (quorum-tamper-drops c)           (unbox (%epoch-quorum-coordinator-tamper-drops-box c)))
+(def (quorum-attestations-accepted c)  (atomic-fxbox-ref (%epoch-quorum-coordinator-attestations-acc-box c) (memory-order acquire)))
+(def (quorum-seals-finalized c)        (atomic-fxbox-ref (%epoch-quorum-coordinator-seals-finalized-box c) (memory-order acquire)))
+(def (quorum-seals-verified c)         (atomic-fxbox-ref (%epoch-quorum-coordinator-seals-verified-box c) (memory-order acquire)))
+(def (quorum-equivocations-contained c)(atomic-fxbox-ref (%epoch-quorum-coordinator-equivocations-box c) (memory-order acquire)))
+(def (quorum-sub-quorum-drops c)       (atomic-fxbox-ref (%epoch-quorum-coordinator-sub-quorum-drops-box c) (memory-order acquire)))
+(def (quorum-skew-drops c)             (atomic-fxbox-ref (%epoch-quorum-coordinator-skew-drops-box c) (memory-order acquire)))
+(def (quorum-duplicate-drops c)        (atomic-fxbox-ref (%epoch-quorum-coordinator-duplicate-drops-box c) (memory-order acquire)))
+(def (quorum-quarantine-drops c)       (atomic-fxbox-ref (%epoch-quorum-coordinator-quarantine-drops-box c) (memory-order acquire)))
+(def (quorum-cross-tenant-drops c)     (atomic-fxbox-ref (%epoch-quorum-coordinator-cross-tenant-drops-box c) (memory-order acquire)))
+(def (quorum-defederated-drops c)      (atomic-fxbox-ref (%epoch-quorum-coordinator-defederated-drops-box c) (memory-order acquire)))
+(def (quorum-tamper-drops c)           (atomic-fxbox-ref (%epoch-quorum-coordinator-tamper-drops-box c) (memory-order acquire)))
 
 (def (quorum-tenant-last-seal-digest c tid)
   (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
@@ -389,7 +390,7 @@
         (hash-put! (%epoch-quorum-coordinator-tenant-last-seal c) tid %quorum-genesis-seal))
       (length clean))))
 
-(def (%inc-box! b) (set-box! b (+ (unbox b) 1)))
+(def (%inc-box! b) (atomic-fxbox-fetch-add! b 1 (memory-order relaxed)))
 
 (def (%validator-compromised? c vdid)
   (let ((ledger (%epoch-quorum-coordinator-ledger c))
@@ -456,7 +457,7 @@
                                      byzantine_contained:    byz?
                                      rollback_bytes:         0
                                      reason:                 why))))))
-              (let* ((pol   (unbox (%epoch-quorum-coordinator-policy-box c)))
+              (let* ((pol   (atomic-box-ref (%epoch-quorum-coordinator-policy-box c) (memory-order acquire)))
                      (ov    (%epoch-quorum-coordinator-overlay c))
                      (lsubc (%epoch-quorum-coordinator-local-subcluster c)))
                 ;; Gate 1: Input validity
@@ -588,7 +589,7 @@
                                      attestor_dids:     '()
                                      rollback_bytes:    0
                                      reason:            why))))))
-              (let* ((pol        (unbox (%epoch-quorum-coordinator-policy-box c)))
+              (let* ((pol        (atomic-box-ref (%epoch-quorum-coordinator-policy-box c) (memory-order acquire)))
                      (authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) tid)))
                 (unless (and (%non-empty-str? tid) (%non-empty-str? ckpt-dig)
                              (integer? ep) (>= ep 1) authorized (> (length authorized) 0))
@@ -658,7 +659,7 @@
                                       quorum_pct:      qpct
                                       rollback_bytes:  0
                                       reason:          why))))))
-              (let* ((pol        (unbox (%epoch-quorum-coordinator-policy-box c)))
+              (let* ((pol        (atomic-box-ref (%epoch-quorum-coordinator-policy-box c) (memory-order acquire)))
                      (authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) expected-tid)))
                 (unless (and seal (.@ seal ok))
                   (fail! (%epoch-quorum-coordinator-tamper-drops-box c) #t 0 0 "invalid-unfinalized-seal"))

@@ -15,7 +15,8 @@
 ;;;     Compaction (`B_logical <= 4,096 -> B_unique`), Monotone Spine-Join,
 ;;;     Online GPU ExFold + Serpentine SLC, and Open `N`-Bank (`N in [2..4]`) Ring.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
@@ -75,7 +76,7 @@
   (= (bitwise-and (tiered-pyramid-ring-caps) 15) 15))
 
 (defstruct tiered-pyramid-ring-engine
-  ((handle-box     :~ box?)
+  (handle-box
    (n-layers       : :fixnum)
    (n-experts      : :fixnum)
    (hidden-dim     : :fixnum)
@@ -102,15 +103,14 @@
     (if (= h 0)
       #f
       (make-tiered-pyramid-ring-engine
-        (box h) n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
+        (make-atomic-box h) n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
         max-batch top-k n-banks))))
 
 (def (close-tiered-pyramid-ring-engine! (eng :~ tiered-pyramid-ring-engine?)) => :void
   (let* ((bx (tiered-pyramid-ring-engine-handle-box eng))
-         (h  (unbox bx)))
-    (when (> h 0)
-      (tpr-close! h)
-      (set-box! bx 0))))
+         (h  (atomic-box-swap! bx 0 (memory-order acquire-release))))
+    (when (and (integer? h) (> h 0))
+      (tpr-close! h))))
 
 (defstruct tpr-requant-report
   ((gpu-ms          : :flonum)
@@ -121,7 +121,7 @@
 
 (def (requant-tiered-vpt-cold-to-q2! (eng :~ tiered-pyramid-ring-engine?)
                                      (n-hot-experts : :fixnum := 12))
-  (let ((h (unbox (tiered-pyramid-ring-engine-handle-box eng))))
+  (let ((h (atomic-box-ref (tiered-pyramid-ring-engine-handle-box eng) (memory-order acquire))))
     (if (= h 0)
       #f
       (let ((f2 (make-f64vector 2 0.0))
@@ -134,7 +134,7 @@
             #f))))))
 
 (def (restore-tiered-vpt-full-q4k! (eng :~ tiered-pyramid-ring-engine?)) => :boolean
-  (let ((h (unbox (tiered-pyramid-ring-engine-handle-box eng))))
+  (let ((h (atomic-box-ref (tiered-pyramid-ring-engine-handle-box eng) (memory-order acquire))))
     (and (> h 0) (fx= (tpr-restore-q4k! h) 1))))
 
 (defstruct tpr-ring-exec-result
@@ -181,7 +181,7 @@
        audit-exact?:      (audit-exact? : :boolean := #f)
        online-exfold?:    (online-exfold? : :boolean := #f)
        n-hot-experts:     (n-hot : :fixnum := 12))
-  (let ((h (unbox (tiered-pyramid-ring-engine-handle-box eng))))
+  (let ((h (atomic-box-ref (tiered-pyramid-ring-engine-handle-box eng) (memory-order acquire))))
     (if (= h 0)
       #f
       (let* ((flags (+ (if merkle? 1 0)

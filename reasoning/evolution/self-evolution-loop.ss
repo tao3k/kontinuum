@@ -185,10 +185,10 @@
 
 (defstruct self-evolution-controller
   ((mu                 : :object)
-   (incumbent-b        :~ box?)
-   (prev-incumbent-b   :~ box?)
-   (pending-verify-b   :~ box?)
-   (baseline-tok-s-b   :~ box?)
+   (incumbent-b        : :t)      ;; atomic-box
+   (prev-incumbent-b   : :t)      ;; atomic-box
+   (pending-verify-b   : :t)      ;; atomic-box
+   (baseline-tok-s-b   : :t)      ;; atomic-fxbox
    (generation-b       : :t)      ;; atomic-fxbox
    (promotions-b       : :t)      ;; atomic-fxbox
    (rollbacks-b        : :t)      ;; atomic-fxbox
@@ -196,9 +196,9 @@
    (min-host-reserve   : :integer)
    (min-cooldown       : :fixnum)
    (taboo-tbl          : :t)      ;; hash-table-eq: strategy-name -> (expiry-gen . strikes)
-   (lineage-b          :~ box?)   ;; immutable list of JSON-ready generation hash records
-   (mutators-b         :~ box?)   ;; extensible list of `EvolutionMutatorProto.`
-   (guards-b           :~ box?)   ;; extensible list of `RegressionGuardProto.`
+   (lineage-b          : :t)      ;; atomic-box of JSON-ready generation hash records
+   (mutators-b         : :t)      ;; atomic-box of `EvolutionMutatorProto.`
+   (guards-b           : :t)      ;; atomic-box of `RegressionGuardProto.`
    (utility-tbl        : :t)      ;; hash-table-eq: strategy-name -> latest empirical utility [50..200]
    (content-utility-tbl : :t)     ;; hash-table: "name|weights-key" -> exact content empirical utility
    (evidence-tbl       : :t)      ;; hash-table-eq: strategy-name -> confirmed/evaluated sample count
@@ -220,10 +220,10 @@
   => self-evolution-controller
   (make-self-evolution-controller
     (make-completion-fifo-gate 'kont-self-evo-ctrl)
-    (box initial-strat)
-    (box initial-strat)
-    (box #f)
-    (box (:- (.@ initial-strat predicted-tok-s) :integer))
+    (make-atomic-box initial-strat)
+    (make-atomic-box initial-strat)
+    (make-atomic-box #f)
+    (make-atomic-fxbox (:- (.@ initial-strat predicted-tok-s) :integer))
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -231,9 +231,9 @@
     (if (> min-host-reserve 0) min-host-reserve 0)
     (if (fx> min-cooldown 1) min-cooldown 1)
     (make-hash-table-eq)
-    (box '())
-    (box mutators)
-    (box guards)
+    (make-atomic-box '())
+    (make-atomic-box mutators)
+    (make-atomic-box guards)
     (make-hash-table-eq)
     (make-hash-table)
     (make-hash-table-eq)
@@ -244,14 +244,16 @@
 
 (def (self-evolution-register-mutator! (ctrl : self-evolution-controller) mutator) => :void
   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
-    (set-box! (self-evolution-controller-mutators-b ctrl)
-              (append (unbox (self-evolution-controller-mutators-b ctrl)) (list mutator))))
+    (atomic-box-set! (self-evolution-controller-mutators-b ctrl)
+                     (append (atomic-box-ref (self-evolution-controller-mutators-b ctrl) (memory-order acquire)) (list mutator))
+                     (memory-order release)))
   (void))
 
 (def (self-evolution-register-guard! (ctrl : self-evolution-controller) guard) => :void
   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
-    (set-box! (self-evolution-controller-guards-b ctrl)
-              (append (unbox (self-evolution-controller-guards-b ctrl)) (list guard))))
+    (atomic-box-set! (self-evolution-controller-guards-b ctrl)
+                     (append (atomic-box-ref (self-evolution-controller-guards-b ctrl) (memory-order acquire)) (list guard))
+                     (memory-order release)))
   (void))
 
 (def (%lane-get (lw : :list) (k : :symbol) (defv : :fixnum)) => :fixnum
@@ -404,8 +406,9 @@
                    ("obs_dispatch_hits"      (overclock-telemetry-window-hot-pool-dispatch-hits win))
                    ("obs_host_pressure"      (overclock-telemetry-window-host-pressure-level win))
                    ("obs_ulp0_clean"         (overclock-telemetry-window-ulp0-clean? win)))))
-    (set-box! (self-evolution-controller-lineage-b ctrl)
-              (cons rec (unbox (self-evolution-controller-lineage-b ctrl))))))
+    (atomic-box-set! (self-evolution-controller-lineage-b ctrl)
+                     (cons rec (atomic-box-ref (self-evolution-controller-lineage-b ctrl) (memory-order acquire)))
+                     (memory-order release))))
 
 (def (%all-guards-pass? (guards : :list) (win : overclock-telemetry-window)
                         (base-tok : :integer) extra-metrics)
@@ -430,12 +433,12 @@
   ;; Hoist user apply-fn! strictly outside ctrl.mu (flat depth-one locking).
   (let-values (((res apply-target)
                 (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
-                  (let* ((inc      (unbox (self-evolution-controller-incumbent-b ctrl)))
-                         (prev     (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
-                         (pending? (unbox (self-evolution-controller-pending-verify-b ctrl)))
-                         (base-tok (:- (unbox (self-evolution-controller-baseline-tok-s-b ctrl)) :integer))
-                         (muts     (unbox (self-evolution-controller-mutators-b ctrl)))
-                         (guards   (unbox (self-evolution-controller-guards-b ctrl)))
+                  (let* ((inc      (atomic-box-ref (self-evolution-controller-incumbent-b ctrl) (memory-order acquire)))
+                         (prev     (atomic-box-ref (self-evolution-controller-prev-incumbent-b ctrl) (memory-order acquire)))
+                         (pending? (atomic-box-ref (self-evolution-controller-pending-verify-b ctrl) (memory-order acquire)))
+                         (base-tok (:- (atomic-fxbox-ref (self-evolution-controller-baseline-tok-s-b ctrl) (memory-order acquire)) :integer))
+                         (muts     (atomic-box-ref (self-evolution-controller-mutators-b ctrl) (memory-order acquire)))
+                         (guards   (atomic-box-ref (self-evolution-controller-guards-b ctrl) (memory-order acquire)))
                          (obs-tok  (overclock-telemetry-window-tok-s win))
                          (obs-pr   (overclock-telemetry-window-host-pressure-level win))
                          (obs-ulp? (overclock-telemetry-window-ulp0-clean? win))
@@ -456,8 +459,8 @@
                                            (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
                         (%record-taboo-strike! ctrl failed-name gen failed-lw)
                         (%record-empirical-utility! ctrl failed-name obs-tok base-tok failed-lw)
-                        (set-box! (self-evolution-controller-incumbent-b ctrl) prev)
-                        (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
+                        (atomic-box-set! (self-evolution-controller-incumbent-b ctrl) prev (memory-order release))
+                        (atomic-box-set! (self-evolution-controller-pending-verify-b ctrl) #f (memory-order release))
                         (atomic-fxbox-fetch-add! (self-evolution-controller-rollbacks-b ctrl) 1 (memory-order relaxed))
                         (%append-lineage! ctrl gen 'regression-rollback prev win)
                         (values
@@ -472,8 +475,8 @@
                              (gen (fx+ 1 (atomic-fxbox-fetch-add!
                                            (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
                         (%record-empirical-utility! ctrl inc-name obs-tok base-tok inc-lw)
-                        (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
-                        (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
+                        (atomic-fxbox-set! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok (memory-order release))
+                        (atomic-box-set! (self-evolution-controller-pending-verify-b ctrl) #f (memory-order release))
                         (%append-lineage! ctrl gen 'promotion-confirmed inc win)
                         (values
                           (make-self-evolution-step-result
@@ -519,10 +522,10 @@
                                                   (self-evolution-controller-generation-b ctrl) 1 (memory-order acquire-release)))))
                           (if (evolution-pareto-decision-promoted? dec)
                             (let ((winner (evolution-pareto-decision-selected-strategy dec)))
-                              (set-box! (self-evolution-controller-prev-incumbent-b ctrl) inc)
-                              (set-box! (self-evolution-controller-incumbent-b ctrl) winner)
-                              (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
-                              (set-box! (self-evolution-controller-pending-verify-b ctrl) #t)
+                              (atomic-box-set! (self-evolution-controller-prev-incumbent-b ctrl) inc (memory-order release))
+                              (atomic-box-set! (self-evolution-controller-incumbent-b ctrl) winner (memory-order release))
+                              (atomic-fxbox-set! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok (memory-order release))
+                              (atomic-box-set! (self-evolution-controller-pending-verify-b ctrl) #t (memory-order release))
                               (atomic-fxbox-fetch-add! (self-evolution-controller-promotions-b ctrl) 1 (memory-order relaxed))
                               (%append-lineage! ctrl gen 'pareto-promoted winner win)
                               (values
@@ -531,7 +534,7 @@
                                   rej (length synth) (length (%active-taboo-names taboo gen)))
                                 winner))
                             (let ((act (evolution-pareto-decision-reason dec)))
-                              (set-box! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok)
+                              (atomic-fxbox-set! (self-evolution-controller-baseline-tok-s-b ctrl) obs-tok (memory-order release))
                               (%append-lineage! ctrl gen act inc win)
                               (values
                                 (make-self-evolution-step-result
@@ -551,8 +554,8 @@
 (def (self-evolution-controller-snapshot (ctrl : self-evolution-controller))
   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
     (let* ((gen   (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
-           (inc   (unbox (self-evolution-controller-incumbent-b ctrl)))
-           (prev  (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
+           (inc   (atomic-box-ref (self-evolution-controller-incumbent-b ctrl) (memory-order acquire)))
+           (prev  (atomic-box-ref (self-evolution-controller-prev-incumbent-b ctrl) (memory-order acquire)))
            (act-t (%active-taboo-names (self-evolution-controller-taboo-tbl ctrl) gen))
            (taboo (map symbol->string act-t))
            (utbl  (self-evolution-controller-utility-tbl ctrl))
@@ -566,16 +569,16 @@
                               (hash-keys etbl))
                     h))
            (muts  (map (lambda (m) (symbol->string (:- (.@ m name) :symbol)))
-                       (unbox (self-evolution-controller-mutators-b ctrl))))
+                       (atomic-box-ref (self-evolution-controller-mutators-b ctrl) (memory-order acquire))))
            (grds  (map (lambda (g) (symbol->string (:- (.@ g name) :symbol)))
-                       (unbox (self-evolution-controller-guards-b ctrl))))
-           (lin   (reverse (unbox (self-evolution-controller-lineage-b ctrl)))))
+                       (atomic-box-ref (self-evolution-controller-guards-b ctrl) (memory-order acquire))))
+           (lin   (reverse (atomic-box-ref (self-evolution-controller-lineage-b ctrl) (memory-order acquire)))))
       (hash ("generation"               gen)
             ("promotions"               (atomic-fxbox-ref (self-evolution-controller-promotions-b ctrl) (memory-order acquire)))
             ("rollbacks"                (atomic-fxbox-ref (self-evolution-controller-rollbacks-b ctrl) (memory-order acquire)))
             ("rejected_unsafe"          (atomic-fxbox-ref (self-evolution-controller-rejected-unsafe-b ctrl) (memory-order acquire)))
-            ("pending_verify"           (unbox (self-evolution-controller-pending-verify-b ctrl)))
-            ("baseline_tok_s"           (unbox (self-evolution-controller-baseline-tok-s-b ctrl)))
+            ("pending_verify"           (atomic-box-ref (self-evolution-controller-pending-verify-b ctrl) (memory-order acquire)))
+            ("baseline_tok_s"           (atomic-fxbox-ref (self-evolution-controller-baseline-tok-s-b ctrl) (memory-order acquire)))
             ("active_strategy"          (strategy->json-hash inc))
             ("previous_name"            (symbol->string (:- (.@ prev name) :symbol)))
             ("taboo_strategies"         taboo)
@@ -672,11 +675,11 @@
                                            ulp0-clean?: #t)
                                        OverclockStrategyCandidate.)))
                   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
-                    (set-box! (self-evolution-controller-incumbent-b ctrl) restored)
-                    (set-box! (self-evolution-controller-prev-incumbent-b ctrl) restored)
-                    (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
-                    (set-box! (self-evolution-controller-baseline-tok-s-b ctrl)
-                              (if (integer? btok) btok 100))
+                    (atomic-box-set! (self-evolution-controller-incumbent-b ctrl) restored (memory-order release))
+                    (atomic-box-set! (self-evolution-controller-prev-incumbent-b ctrl) restored (memory-order release))
+                    (atomic-box-set! (self-evolution-controller-pending-verify-b ctrl) #f (memory-order release))
+                    (atomic-fxbox-set! (self-evolution-controller-baseline-tok-s-b ctrl)
+                                       (if (integer? btok) btok 100) (memory-order release))
                     (when (list? taboo)
                       (let* ((cur-g (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
                              (bttl  (self-evolution-controller-taboo-base-ttl ctrl))

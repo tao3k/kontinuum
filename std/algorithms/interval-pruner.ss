@@ -12,7 +12,8 @@
 ;;; from `StratifiedQuantCodec.`, caching exact decoded `f32vector` bounds on
 ;;; build so hot pruning scans execute purely with unboxed Gambit flonum ops.
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         "stratified-quant.ss")
 
@@ -72,10 +73,10 @@
        (make-f32vector box-elems 0.0)
        (make-u32vector capacity-blocks 0)
        (make-u32vector capacity-blocks 0)
-       (box #f)))))
+       (make-atomic-fxbox 0)))))
 
 (def (interval-pruner-close! (slab : interval-pruner-slab))
-  (set-box! (interval-pruner-slab-closed-box slab) #t)
+  (atomic-fxbox-swap! (interval-pruner-slab-closed-box slab) 1 (memory-order acquire-release))
   (void))
 
 ;; Build one columnar outward-rounded FP16 [K_min, K_max] bounding box for `block-idx`.
@@ -88,7 +89,7 @@
                                    (seq-ver : :fixnum)) => :fixnum
   (let ((cap (interval-pruner-slab-capacity-blocks slab))
         (d   (interval-pruner-slab-head-dim slab)))
-    (if (or (unbox (interval-pruner-slab-closed-box slab))
+    (if (or (not (fx= (atomic-fxbox-ref (interval-pruner-slab-closed-box slab) (memory-order acquire)) 0))
             (fx< block-idx 0)
             (fx>= block-idx cap)
             (fx<= n-tokens 0)
@@ -169,7 +170,7 @@
                              (out-stats-u32 : :u32vector)) => :fixnum
   (let ((cap (interval-pruner-slab-capacity-blocks slab))
         (d   (interval-pruner-slab-head-dim slab)))
-    (if (or (unbox (interval-pruner-slab-closed-box slab))
+    (if (or (not (fx= (atomic-fxbox-ref (interval-pruner-slab-closed-box slab) (memory-order acquire)) 0))
             (fx<= n-blocks 0)
             (fx> n-blocks cap)
             (fx<= req-weaver-domain 0)

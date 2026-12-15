@@ -16,7 +16,8 @@
 ;;;     backoff (Thm 15) and cross-epoch per-`(from, origin)` federated transition
 ;;;     Sybil quota blocking single-peer flooding across arbitrary epochs (Thms 11, 13–14).
 
-(import :tao3k/kontinuum/reasoning/evolution/overclock-pareto)
+(import :std/sync/atomic
+        :tao3k/kontinuum/reasoning/evolution/overclock-pareto)
 
 (export blend-lane-weights-convex
         update-adaptive-prestage-alpha
@@ -202,19 +203,17 @@
                               m2
                               ao
                               dt
-                              (box 0)
-                              (box 0)
-                              (box 0)
-                              (box 0)
-                              (box 0)
-                              (box 0)
-                              (box 0)
+                              (make-atomic-fxbox 0)
+                              (make-atomic-fxbox 0)
+                              (make-atomic-fxbox 0)
+                              (make-atomic-fxbox 0)
+                              (make-atomic-fxbox 0)
+                              (make-atomic-fxbox 0)
+                              (make-atomic-fxbox 0)
                               (make-hash-table))))
 
 (def (%next-touch! (mt : regime-markov-table)) => :integer
-  (let ((n (+ 1 (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer))))
-    (set-box! (regime-markov-table-touch-seq-b mt) n)
-    n))
+  (fx+ 1 (atomic-fxbox-fetch-add! (regime-markov-table-touch-seq-b mt) 1 (memory-order acquire-release))))
 
 (def (%tx2-key (prev-r : :string) (cur-r : :string)) => :string
   (string-append prev-r "->" cur-r))
@@ -227,7 +226,7 @@
 ;; evictions automatically expire and re-lock once `cur-seq >= expiry`.
 (def (markov-mark-row-drift! (mt : regime-markov-table) (row-key : :string))
   (when (and (string? row-key) (> (string-length row-key) 0))
-    (let ((now (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer))
+    (let ((now (:- (atomic-fxbox-ref (regime-markov-table-touch-seq-b mt) (memory-order acquire)) :integer))
           (ttl (:- (regime-markov-table-drift-ttl mt) :integer)))
       (hash-put! (regime-markov-table-drifting-rows mt) row-key (+ now ttl))))
   (void))
@@ -244,28 +243,26 @@
            (exp (hash-get dr row-key)))
       (cond
        ((not (integer? exp)) #f)
-       ((< (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer) (:- exp :integer)) #t)
+       ((< (:- (atomic-fxbox-ref (regime-markov-table-touch-seq-b mt) (memory-order acquire)) :integer) (:- exp :integer)) #t)
        (else
         (hash-remove! dr row-key)
-        (set-box! (regime-markov-table-drift-ttl-expirations-b mt)
-                  (+ 1 (:- (unbox (regime-markov-table-drift-ttl-expirations-b mt)) :integer)))
+        (atomic-fxbox-fetch-add! (regime-markov-table-drift-ttl-expirations-b mt) 1 (memory-order relaxed))
         #f)))))
 
 (def (markov-drifting-row-count (mt : regime-markov-table)) => :integer
   (let ((dr  (regime-markov-table-drifting-rows mt))
-        (now (:- (unbox (regime-markov-table-touch-seq-b mt)) :integer)))
+        (now (:- (atomic-fxbox-ref (regime-markov-table-touch-seq-b mt) (memory-order acquire)) :integer)))
     (for-each
       (lambda (k)
         (let ((exp (hash-get dr k)))
           (when (or (not (integer? exp)) (>= now (:- exp :integer)))
             (hash-remove! dr k)
-            (set-box! (regime-markov-table-drift-ttl-expirations-b mt)
-                      (+ 1 (:- (unbox (regime-markov-table-drift-ttl-expirations-b mt)) :integer))))))
+            (atomic-fxbox-fetch-add! (regime-markov-table-drift-ttl-expirations-b mt) 1 (memory-order relaxed)))))
       (hash-keys dr))
     (:- (hash-length dr) :integer)))
 
 (def (markov-drift-ttl-expirations (mt : regime-markov-table)) => :integer
-  (:- (unbox (regime-markov-table-drift-ttl-expirations-b mt)) :integer))
+  (:- (atomic-fxbox-ref (regime-markov-table-drift-ttl-expirations-b mt) (memory-order acquire)) :integer))
 
 (def (%row-total row) => :integer
   (if (not (hash-table? row))
@@ -305,7 +302,7 @@
         (hash-remove! (regime-markov-table-drifting-rows mt) victim)
         (when clean-o2?
           (hash-remove! (regime-markov-table-o2-cursors mt) victim))
-        (set-box! evict-b (+ 1 (:- (unbox evict-b) :integer)))))))
+        (atomic-fxbox-fetch-add! evict-b 1 (memory-order relaxed))))))
 
 (def (%ensure-tx1-capacity! (mt : regime-markov-table) (key : :string))
   (%ensure-table-capacity! mt (regime-markov-table-tx1 mt) (regime-markov-table-tx1-touch mt)
@@ -409,16 +406,14 @@
         (eff-drift? (or local-drifting? (markov-row-drifting? mt row-key))))
     (if (and conflicts? (not eff-drift?))
       (begin
-        (set-box! (regime-markov-table-conflict-blocks-b mt)
-                  (+ 1 (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer)))
+        (atomic-fxbox-fetch-add! (regime-markov-table-conflict-blocks-b mt) 1 (memory-order relaxed))
         #f)
       (begin
         ;; Per-row-scoped drift self-thaw (`ContextualMarkovFederatedBounds.lean` Thms 8 & 11):
         ;; thaws ONLY rows that experienced local prediction misses, keeping all other settled
         ;; rows on the same node 100% locked while strictly enforcing per-peer Sybil quota!
         (when (and conflicts? eff-drift?)
-          (set-box! (regime-markov-table-shield-thaws-b mt)
-                    (+ 1 (:- (unbox (regime-markov-table-shield-thaws-b mt)) :integer))))
+          (atomic-fxbox-fetch-add! (regime-markov-table-shield-thaws-b mt) 1 (memory-order relaxed)))
         (let* ((cap   (:- (regime-markov-table-row-cap mt) :integer))
                (pcap  (:- (regime-markov-table-fed-peer-cap mt) :integer))
                (pq    (regime-markov-table-peer-quota mt))
@@ -434,8 +429,7 @@
                (avail (- pcap used)))
           (if (<= avail 0)
             (begin
-              (set-box! (regime-markov-table-sybil-blocks-b mt)
-                        (+ 1 (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer)))
+              (atomic-fxbox-fetch-add! (regime-markov-table-sybil-blocks-b mt) 1 (memory-order relaxed))
               #f)
             (let ((grant (min avail (max 1 (min 2 weight)))))
               (if is-tx2?
@@ -603,22 +597,22 @@
   (void))
 
 (def (markov-sybil-blocks (mt : regime-markov-table)) => :integer
-  (:- (unbox (regime-markov-table-sybil-blocks-b mt)) :integer))
+  (:- (atomic-fxbox-ref (regime-markov-table-sybil-blocks-b mt) (memory-order acquire)) :integer))
 
 (def (markov-conflict-blocks (mt : regime-markov-table)) => :integer
-  (:- (unbox (regime-markov-table-conflict-blocks-b mt)) :integer))
+  (:- (atomic-fxbox-ref (regime-markov-table-conflict-blocks-b mt) (memory-order acquire)) :integer))
 
 (def (markov-shield-thaws (mt : regime-markov-table)) => :integer
-  (:- (unbox (regime-markov-table-shield-thaws-b mt)) :integer))
+  (:- (atomic-fxbox-ref (regime-markov-table-shield-thaws-b mt) (memory-order acquire)) :integer))
 
 (def (markov-tx1-row-count (mt : regime-markov-table)) => :integer
   (:- (hash-length (regime-markov-table-tx1 mt)) :integer))
 
 (def (markov-tx1-evictions (mt : regime-markov-table)) => :integer
-  (:- (unbox (regime-markov-table-tx1-evictions-b mt)) :integer))
+  (:- (atomic-fxbox-ref (regime-markov-table-tx1-evictions-b mt) (memory-order acquire)) :integer))
 
 (def (markov-tx2-row-count (mt : regime-markov-table)) => :integer
   (:- (hash-length (regime-markov-table-tx2 mt)) :integer))
 
 (def (markov-tx2-evictions (mt : regime-markov-table)) => :integer
-  (:- (unbox (regime-markov-table-tx2-evictions-b mt)) :integer))
+  (:- (atomic-fxbox-ref (regime-markov-table-tx2-evictions-b mt) (memory-order acquire)) :integer))

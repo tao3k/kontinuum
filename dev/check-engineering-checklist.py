@@ -2184,6 +2184,64 @@ def main() -> int:
                             (fp, f"unaccounted-aborting-exception-handler:L{ln}")
                         )
 
+    # Global defstruct atomic cell, Okasaki serving FIFO, and timeout callback atomic flag gate
+    global_prod_defstruct_atomic_and_fifo_violations = []
+    _ds_accessors = set()
+    _ds_struct_fields = {}
+    _c10_code_cache = []
+    for top_dir in TOP_DIRS:
+        if not os.path.isdir(top_dir):
+            continue
+        for dp, _, fns in os.walk(top_dir):
+            for fn in sorted(fns):
+                if not fn.endswith(".ss") or fn == "build.ss":
+                    continue
+                fp = os.path.join(dp, fn)
+                if any(fp.startswith(p) for p in sibling_active_prefixes):
+                    continue
+                with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                    full_code = "\n".join(strip_comments(x) for x in f.read().splitlines())
+                _c10_code_cache.append((fp, full_code))
+                for dm in re.finditer(
+                    r"\(defstruct\s+(?:\(([^\s()]+)\s+[^\s()]+\)|([^\s()]+))\s*\(([^)]*)\)",
+                    full_code,
+                    re.S,
+                ):
+                    sname = dm.group(1) or dm.group(2)
+                    flds = re.findall(r"[a-zA-Z0-9_%?!*+/<>=-]+", dm.group(3))
+                    _ds_struct_fields[sname] = (fp, flds)
+                    for fl in flds:
+                        _ds_accessors.add(f"{sname}-{fl}")
+
+    for fp, full_code in _c10_code_cache:
+        if re.search(r"\((?:set-box!|unbox)(?=[\s()])", full_code):
+            for bm in re.finditer(r"\((?:set-box!|unbox)\s+\(([^\s()]+)", full_code):
+                if bm.group(1) in _ds_accessors:
+                    ln = full_code[: bm.start()].count("\n") + 1
+                    global_prod_defstruct_atomic_and_fifo_violations.append(
+                        (fp, f"defstruct-raw-box-accessor:{bm.group(1)}:L{ln}")
+                    )
+            for dm2 in re.finditer(
+                r"\((?:set-box!|unbox)\s+[a-zA-Z0-9_-]+\.([a-zA-Z0-9_%?!*+/<>=-]+)",
+                full_code,
+            ):
+                fld = dm2.group(1)
+                for sname, (drel, flds) in _ds_struct_fields.items():
+                    if fld in flds and (drel == fp or sname in full_code):
+                        ln = full_code[: dm2.start()].count("\n") + 1
+                        global_prod_defstruct_atomic_and_fifo_violations.append(
+                            (fp, f"defstruct-raw-box-dot:{sname}.{fld}:L{ln}")
+                        )
+                        break
+        if fp.startswith("server/") and re.search(r"\((?:set-car!|set-cdr!)(?=[\s()])", full_code):
+            global_prod_defstruct_atomic_and_fifo_violations.append(
+                (fp, "server-mutable-cons-fifo")
+            )
+        if "input-port-timeout-set!" in full_code and re.search(r"\(set-box!(?=[\s()])", full_code):
+            global_prod_defstruct_atomic_and_fifo_violations.append(
+                (fp, "timeout-callback-raw-box")
+            )
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2275,6 +2333,7 @@ def main() -> int:
         f"GLOBAL_PROD_SILENT_EXCEPTION_CATCHERS_AND_CROSS_THREAD_BOX_VIOLATIONS={len(global_prod_silent_exc_and_cross_thread_box_violations)} "
         f"GLOBAL_PROD_RUNTIME_SILENT_FALLBACK_CATCH_VIOLATIONS={len(global_prod_runtime_silent_fallback_catch_violations)} "
         f"GLOBAL_PROD_UNIVERSAL_EXCEPTION_ACCOUNTING_AND_ZERO_CAPABILITY_PROBE_VIOLATIONS={len(global_prod_universal_exc_and_direct_cap_violations)} "
+        f"GLOBAL_PROD_DEFSTRUCT_ATOMIC_CELL_AND_SERVING_FIFO_VIOLATIONS={len(global_prod_defstruct_atomic_and_fifo_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2668,6 +2727,10 @@ def main() -> int:
     if global_prod_universal_exc_and_direct_cap_violations:
         hard_failures.append(
             f"GLOBAL_PROD_UNIVERSAL_EXCEPTION_ACCOUNTING_AND_ZERO_CAPABILITY_PROBE_VIOLATIONS={global_prod_universal_exc_and_direct_cap_violations[:10]}"
+        )
+    if global_prod_defstruct_atomic_and_fifo_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_DEFSTRUCT_ATOMIC_CELL_AND_SERVING_FIFO_VIOLATIONS={global_prod_defstruct_atomic_and_fifo_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

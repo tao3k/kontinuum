@@ -72,7 +72,8 @@
         lineage-guard-replays-verified
         lineage-guard-evolve-from-telemetry!)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
         :std/string/utf8
         :tao3k/kontinuum/std/ops/completion-gate
@@ -368,37 +369,37 @@
                                 policy:           (init-pol EvolvableLineageReplayGuardPolicy.))
   (let ((vpol (validate LineageReplayGuardPolicySpec init-pol)))
     (make-%lineage-replay-guard
-      host overlay ledger wire-node local-sc (box vpol)
+      host overlay ledger wire-node local-sc (make-atomic-box vpol)
       (make-hash-table) (make-hash-table) (make-hash-table)
       (make-hash-table) (make-hash-table) (make-hash-table)
-      (box %genesis-digest) (box 0) (box 0)
-      (box 0) (box 0) (box 0) (box 0) (box 0)
-      (box 0) (box 0) (box 0) (box 0) (box 0)
+      (make-atomic-box %genesis-digest) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-completion-fifo-gate 'lineage-replay-guard))))
 
-(def (lineage-guard-policy g)               (unbox (%lineage-replay-guard-policy-box g)))
-(def (lineage-guard-chain-tip g)            (unbox (%lineage-replay-guard-chain-tip-box g)))
+(def (lineage-guard-policy g)               (atomic-box-ref (%lineage-replay-guard-policy-box g) (memory-order acquire)))
+(def (lineage-guard-chain-tip g)            (atomic-box-ref (%lineage-replay-guard-chain-tip-box g) (memory-order acquire)))
 (def (lineage-guard-tenant-chain-tip g tid)
   (or (hash-get (%lineage-replay-guard-tenant-tips g) tid) %genesis-digest))
-(def (lineage-guard-entry-count g)          (unbox (%lineage-replay-guard-total-entries-box g)))
-(def (lineage-guard-admissions g)           (unbox (%lineage-replay-guard-admissions-box g)))
-(def (lineage-guard-hysteresis-drops g)     (unbox (%lineage-replay-guard-hysteresis-drops-box g)))
-(def (lineage-guard-cooldown-drops g)       (unbox (%lineage-replay-guard-cooldown-drops-box g)))
-(def (lineage-guard-flapping-drops g)       (unbox (%lineage-replay-guard-flapping-drops-box g)))
-(def (lineage-guard-slow-drift-contained g) (unbox (%lineage-replay-guard-slow-drift-contained-box g)))
-(def (lineage-guard-cross-tenant-drops g)   (unbox (%lineage-replay-guard-cross-tenant-drops-box g)))
-(def (lineage-guard-quarantine-drops g)     (unbox (%lineage-replay-guard-quarantine-drops-box g)))
-(def (lineage-guard-defederated-drops g)    (unbox (%lineage-replay-guard-defederated-drops-box g)))
-(def (lineage-guard-tamper-drops g)         (unbox (%lineage-replay-guard-tamper-drops-box g)))
-(def (lineage-guard-replays-verified g)     (unbox (%lineage-replay-guard-replays-verified-box g)))
+(def (lineage-guard-entry-count g)          (atomic-fxbox-ref (%lineage-replay-guard-total-entries-box g) (memory-order acquire)))
+(def (lineage-guard-admissions g)           (atomic-fxbox-ref (%lineage-replay-guard-admissions-box g) (memory-order acquire)))
+(def (lineage-guard-hysteresis-drops g)     (atomic-fxbox-ref (%lineage-replay-guard-hysteresis-drops-box g) (memory-order acquire)))
+(def (lineage-guard-cooldown-drops g)       (atomic-fxbox-ref (%lineage-replay-guard-cooldown-drops-box g) (memory-order acquire)))
+(def (lineage-guard-flapping-drops g)       (atomic-fxbox-ref (%lineage-replay-guard-flapping-drops-box g) (memory-order acquire)))
+(def (lineage-guard-slow-drift-contained g) (atomic-fxbox-ref (%lineage-replay-guard-slow-drift-contained-box g) (memory-order acquire)))
+(def (lineage-guard-cross-tenant-drops g)   (atomic-fxbox-ref (%lineage-replay-guard-cross-tenant-drops-box g) (memory-order acquire)))
+(def (lineage-guard-quarantine-drops g)     (atomic-fxbox-ref (%lineage-replay-guard-quarantine-drops-box g) (memory-order acquire)))
+(def (lineage-guard-defederated-drops g)    (atomic-fxbox-ref (%lineage-replay-guard-defederated-drops-box g) (memory-order acquire)))
+(def (lineage-guard-tamper-drops g)         (atomic-fxbox-ref (%lineage-replay-guard-tamper-drops-box g) (memory-order acquire)))
+(def (lineage-guard-replays-verified g)     (atomic-fxbox-ref (%lineage-replay-guard-replays-verified-box g) (memory-order acquire)))
 
 (def (%inc-box! b)
-  (set-box! b (+ (unbox b) 1)))
+  (atomic-fxbox-fetch-add! b 1 (memory-order relaxed)))
 
 (def (lineage-guard-set-policy! g pol)
   (let ((vpol (validate LineageReplayGuardPolicySpec pol)))
     (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
-      (set-box! (%lineage-replay-guard-policy-box g) vpol))
+      (atomic-box-set! (%lineage-replay-guard-policy-box g) vpol (memory-order release)))
     vpol))
 
 (def (lineage-guard-register-tenant! g tenant-id authorized-dids)
@@ -551,7 +552,7 @@
                          (hash-put! (%lineage-replay-guard-tenant-chains g)
                                     tenant-id (append ents (list entry)))
                          (hash-put! (%lineage-replay-guard-tenant-tips g) tenant-id dig)
-                         (set-box! (%lineage-replay-guard-chain-tip-box g) dig)
+                         (atomic-box-set! (%lineage-replay-guard-chain-tip-box g) dig (memory-order release))
                          (%inc-box! (%lineage-replay-guard-total-entries-box g))
                          (%inc-box! (%lineage-replay-guard-admissions-box g))
                          dig))))
@@ -617,7 +618,7 @@
                  (last-dig (if (null? kept)
                              %genesis-digest
                              (.@ (car (reverse kept)) entry_digest)))
-                 (cseq     (+ (unbox (%lineage-replay-guard-ckpt-seq-box g)) 1))
+                 (cseq     (+ (atomic-fxbox-ref (%lineage-replay-guard-ckpt-seq-box g) (memory-order acquire)) 1))
                  (ckpt-id  (string-append "ckpt-" tenant-id "-" (number->string cseq)))
                  (cdig     (%compute-checkpoint-digest
                              ckpt-id g-did tenant-id max-ep prev-ckpt last-dig cnt))
@@ -634,7 +635,7 @@
             (host-storage-call-with-output-file snapshot-path
               (lambda (p) (write-json p (proto->json-hash LineageCheckpointSnapshot snap))))
             (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
-              (set-box! (%lineage-replay-guard-ckpt-seq-box g) cseq)
+              (atomic-fxbox-set! (%lineage-replay-guard-ckpt-seq-box g) cseq (memory-order release))
               (hash-put! (%lineage-replay-guard-tenant-last-ckpts g) tenant-id cdig))
             (%make-checkpoint-record #t ckpt-id tenant-id max-ep cnt prev-ckpt cdig
                                      snapshot-path "checkpoint-persisted-and-chained"))))
@@ -696,10 +697,11 @@
                         (hash-put! (%lineage-replay-guard-tenant-tips g) tid last-dig)
                         (hash-put! (%lineage-replay-guard-tenant-last-ckpts g)
                                    tid (.@ snap chain_digest))
-                        (set-box! (%lineage-replay-guard-chain-tip-box g) last-dig)
-                        (set-box! (%lineage-replay-guard-total-entries-box g)
-                                  (+ (- (unbox (%lineage-replay-guard-total-entries-box g)) old-cnt)
-                                     cnt)))))
+                        (atomic-box-set! (%lineage-replay-guard-chain-tip-box g) last-dig (memory-order release))
+                        (atomic-fxbox-set! (%lineage-replay-guard-total-entries-box g)
+                                           (+ (- (atomic-fxbox-ref (%lineage-replay-guard-total-entries-box g) (memory-order acquire)) old-cnt)
+                                              cnt)
+                                           (memory-order release)))))
                   (%inc-box! (%lineage-replay-guard-replays-verified-box g))
                   (%make-replay-report #t tid cnt #t #f revs max-ep
                                        (if hydrate?

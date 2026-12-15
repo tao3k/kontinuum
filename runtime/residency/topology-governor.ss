@@ -11,7 +11,8 @@
 ;;; ZERO hand-written C, ZERO bit-packed `uint64_t` shims, `:std/crypto/digest`
 ;;; SHA-256 topology seals, ZERO hardcoded model names, ZERO hidden env-var policy.
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
@@ -281,19 +282,19 @@
     cluster-id
     (make-completion-fifo-gate 'emmu-topology-governor)
     audit-ctrl
-    (box 0)
-    (box 0)
-    (box 0)
-    (box 0)
-    (box 0)
-    (box 0)
-    (box 0)
-    (box 0)
-    (box 0)))
+    (make-atomic-fxbox 0)
+    (make-atomic-box 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)))
 
 (def (topology-governor-last-epoch coord)
   (%with-mtx (TopologyGovernorCoordinator-mtx coord)
-    (lambda () (unbox (TopologyGovernorCoordinator-last-applied-epoch-box coord)))))
+    (lambda () (atomic-fxbox-ref (TopologyGovernorCoordinator-last-applied-epoch-box coord) (memory-order acquire)))))
 
 ;;; -------------------------------------------------------------------------
 ;;; 4. FIPS 180-4 SHA-256 Topology Seal (Pure Scheme `:std/crypto/digest`)
@@ -349,8 +350,7 @@
                  peer-id admitted? http-status decision score-bps prefix-bps reason-code)))
       (%with-mtx (TopologyGovernorCoordinator-mtx coord)
         (lambda ()
-          (set-box! (TopologyGovernorCoordinator-affinity-scores-box coord)
-                    (+ (unbox (TopologyGovernorCoordinator-affinity-scores-box coord)) 1))))
+          (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-affinity-scores-box coord) 1 (memory-order relaxed))))
       rec)))
 
 (def (%insert-ranked rec sorted)
@@ -506,10 +506,8 @@
         (let ((def-ids (map (lambda (s) (%alist-ref s 'session-id "")) session-alists)))
           (%with-mtx (TopologyGovernorCoordinator-mtx coord)
             (lambda ()
-              (set-box! (TopologyGovernorCoordinator-sla-plans-box coord)
-                        (+ (unbox (TopologyGovernorCoordinator-sla-plans-box coord)) 1))
-              (set-box! (TopologyGovernorCoordinator-sla-deferred-total-box coord)
-                        (+ (unbox (TopologyGovernorCoordinator-sla-deferred-total-box coord)) deferred-n))))
+              (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-sla-plans-box coord) 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-sla-deferred-total-box coord) deferred-n (memory-order relaxed))))
           (%maybe-audit! coord (%clamp-u32 tenant-domain) 'quota-reject http-status
                          (string-append "etg-sla-evac-rejected:" plan-id))
           (values #f http-status
@@ -528,12 +526,9 @@
                      (total-adm (length assignments)))
                 (%with-mtx (TopologyGovernorCoordinator-mtx coord)
                   (lambda ()
-                    (set-box! (TopologyGovernorCoordinator-sla-plans-box coord)
-                              (+ (unbox (TopologyGovernorCoordinator-sla-plans-box coord)) 1))
-                    (set-box! (TopologyGovernorCoordinator-sla-admitted-total-box coord)
-                              (+ (unbox (TopologyGovernorCoordinator-sla-admitted-total-box coord)) total-adm))
-                    (set-box! (TopologyGovernorCoordinator-sla-deferred-total-box coord)
-                              (+ (unbox (TopologyGovernorCoordinator-sla-deferred-total-box coord)) deferred-n))))
+                    (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-sla-plans-box coord) 1 (memory-order relaxed))
+                    (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-sla-admitted-total-box coord) total-adm (memory-order relaxed))
+                    (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-sla-deferred-total-box coord) deferred-n (memory-order relaxed))))
                 (%maybe-audit! coord (%clamp-u32 tenant-domain) 'drain-seal http-status
                                (string-append "etg-sla-evac-planned:" plan-id))
                 (values #t http-status
@@ -557,8 +552,8 @@
     (let-values (((admitted? http-status rec action)
                   (%with-mtx (TopologyGovernorCoordinator-mtx coord)
                     (lambda ()
-                      (let* ((last-epoch (unbox (TopologyGovernorCoordinator-last-applied-epoch-box coord)))
-                             (last-ms    (unbox (TopologyGovernorCoordinator-last-rebalance-ms-box coord))))
+                      (let* ((last-epoch (atomic-fxbox-ref (TopologyGovernorCoordinator-last-applied-epoch-box coord) (memory-order acquire)))
+                             (last-ms    (atomic-box-ref (TopologyGovernorCoordinator-last-rebalance-ms-box coord) (memory-order acquire))))
                         (let-values (((admitted? http-status action skew-bps planned reason-code)
                                       (topology-governor-eval-rebalance-pure
                                         (%clamp-u32 tenant-domain)
@@ -575,19 +570,16 @@
                                         seal-ok?)))
                           (let ((rec (make-TopologyRebalanceRecord
                                        topology-epoch action http-status skew-bps planned reason-code)))
-                            (set-box! (TopologyGovernorCoordinator-rebalance-evals-box coord)
-                                      (+ (unbox (TopologyGovernorCoordinator-rebalance-evals-box coord)) 1))
+                            (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-rebalance-evals-box coord) 1 (memory-order relaxed))
                             (if admitted?
                               (begin
-                                (set-box! (TopologyGovernorCoordinator-last-applied-epoch-box coord)
-                                          (%clamp-u32 topology-epoch))
+                                (atomic-fxbox-set! (TopologyGovernorCoordinator-last-applied-epoch-box coord)
+                                                   (%clamp-u32 topology-epoch) (memory-order release))
                                 (when (eq? action 'rebalance)
-                                  (set-box! (TopologyGovernorCoordinator-last-rebalance-ms-box coord)
-                                            (%clamp-u64 now-ms))
-                                  (set-box! (TopologyGovernorCoordinator-rebalance-triggers-box coord)
-                                            (+ (unbox (TopologyGovernorCoordinator-rebalance-triggers-box coord)) 1))))
-                              (set-box! (TopologyGovernorCoordinator-rebalance-rejects-box coord)
-                                        (+ (unbox (TopologyGovernorCoordinator-rebalance-rejects-box coord)) 1)))
+                                  (atomic-box-set! (TopologyGovernorCoordinator-last-rebalance-ms-box coord)
+                                                   (%clamp-u64 now-ms) (memory-order release))
+                                  (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-rebalance-triggers-box coord) 1 (memory-order relaxed))))
+                              (atomic-fxbox-fetch-add! (TopologyGovernorCoordinator-rebalance-rejects-box coord) 1 (memory-order relaxed)))
                             (values admitted? http-status rec action))))))))
       (when admitted?
         (%maybe-audit! coord (%clamp-u32 tenant-domain) 'operator-note
@@ -603,12 +595,12 @@
       `((cluster-id . ,(TopologyGovernorCoordinator-cluster-id coord))
         (capabilities-mask . ,(topology-governor-caps))
         (converged-control-route-count . ,(length +emmu-distributed-control-routes+))
-        (last-applied-epoch . ,(unbox (TopologyGovernorCoordinator-last-applied-epoch-box coord)))
-        (last-rebalance-ms . ,(unbox (TopologyGovernorCoordinator-last-rebalance-ms-box coord)))
-        (affinity-scores . ,(unbox (TopologyGovernorCoordinator-affinity-scores-box coord)))
-        (sla-plans . ,(unbox (TopologyGovernorCoordinator-sla-plans-box coord)))
-        (sla-admitted-total . ,(unbox (TopologyGovernorCoordinator-sla-admitted-total-box coord)))
-        (sla-deferred-total . ,(unbox (TopologyGovernorCoordinator-sla-deferred-total-box coord)))
-        (rebalance-evals . ,(unbox (TopologyGovernorCoordinator-rebalance-evals-box coord)))
-        (rebalance-triggers . ,(unbox (TopologyGovernorCoordinator-rebalance-triggers-box coord)))
-        (rebalance-rejects . ,(unbox (TopologyGovernorCoordinator-rebalance-rejects-box coord)))))))
+        (last-applied-epoch . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-last-applied-epoch-box coord) (memory-order acquire)))
+        (last-rebalance-ms . ,(atomic-box-ref (TopologyGovernorCoordinator-last-rebalance-ms-box coord) (memory-order acquire)))
+        (affinity-scores . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-affinity-scores-box coord) (memory-order acquire)))
+        (sla-plans . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-sla-plans-box coord) (memory-order acquire)))
+        (sla-admitted-total . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-sla-admitted-total-box coord) (memory-order acquire)))
+        (sla-deferred-total . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-sla-deferred-total-box coord) (memory-order acquire)))
+        (rebalance-evals . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-rebalance-evals-box coord) (memory-order acquire)))
+        (rebalance-triggers . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-rebalance-triggers-box coord) (memory-order acquire)))
+        (rebalance-rejects . ,(atomic-fxbox-ref (TopologyGovernorCoordinator-rebalance-rejects-box coord) (memory-order acquire)))))))

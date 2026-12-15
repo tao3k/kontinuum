@@ -18,7 +18,8 @@
 ;;;   - Lean 4: `dev/proofs/lean/PlasCjkMultiPlatformSafety.lean` (Thms 26-36)
 ;;;   - Quint:  `dev/proofs/quint/plas-cjk-multiplatform/` (inv11-12, inv14-18)
 
-(import (only-in :clan/poo/object .def .o .@ .+ .call .cc object? force-object)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@ .+ .call .cc object? force-object)
         (only-in :clan/poo/type define-type Record String Bool)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/platform-probe-capability
@@ -422,7 +423,7 @@
   table:   #f
   .admitted?:     (lambda () (not (not (.@ self table))))
   .footprint-mb:  (lambda () (let ((t (.@ self table))) (if t (engram-table-footprint-mb t) 0)))
-  .entry-count:   (lambda () (let ((t (.@ self table))) (if t (unbox (engram-table-count-box t)) 0)))
+  .entry-count:   (lambda () (let ((t (.@ self table))) (if t (atomic-fxbox-ref (engram-table-count-box t) (memory-order acquire)) 0)))
   .seed-sequence!:
   (lambda (seq (base-score 750))
     (engram-insert-sequence! (.@ self table) seq base-score))

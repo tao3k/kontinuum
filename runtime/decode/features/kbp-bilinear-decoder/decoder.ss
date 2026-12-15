@@ -190,19 +190,19 @@
       (let* ((mp    (kbp-progressive-bitplane-decoder-y0-cache-map d))
              (cap   (kbp-progressive-bitplane-decoder-y0-cache-cap d))
              (ob    (kbp-progressive-bitplane-decoder-y0-cache-order-b d))
-             (ord0  (:- (unbox ob) :list))
+             (ord0  (:- (atomic-box-ref ob (memory-order acquire)) :list))
              (had?  (hash-key? mp key))
              (ord1  (if had? ord0 (append ord0 (list key)))))
         (hash-put! mp key y0)
         (if (and (not had?) (fx> (length ord1) cap))
           (let ((victim (car ord1)))
             (hash-remove! mp victim)
-            (set-box! ob (cdr ord1))
+            (atomic-box-set! ob (cdr ord1) (memory-order release))
             (atomic-fxbox-fetch-add!
               (kbp-progressive-bitplane-decoder-y0-cache-evict-b d)
               1 (memory-order relaxed)))
-          (set-box! ob ord1))
-        (set-box! (kbp-progressive-bitplane-decoder-cached-y0-box d) y0))))
+          (atomic-box-set! ob ord1 (memory-order release)))
+        (atomic-box-set! (kbp-progressive-bitplane-decoder-cached-y0-box d) y0 (memory-order release)))))
   (void))
 
 (def (%y0-cache-take! (d : kbp-progressive-bitplane-decoder)
@@ -214,7 +214,7 @@
              (hit (hash-get mp key)))
         (when hit
           (hash-remove! mp key)
-          (set-box! ob (%y0-cache-remove-key (:- (unbox ob) :list) key)))
+          (atomic-box-set! ob (%y0-cache-remove-key (:- (atomic-box-ref ob (memory-order acquire)) :list) key) (memory-order release)))
         hit))))
 
 (def (kbp-decoder-record-plane1-skip! (d : kbp-progressive-bitplane-decoder)
@@ -410,7 +410,7 @@
   (let ((raw (make-kbp-progressive-bitplane-decoder
                kbp-pager x-f32 (make-f32vector 0 0.0) (make-f32vector 0 0.0)
                n-rows n-cols row-start token-vocab plane0-bytes plane1-bytes
-               (box #f) (make-completion-fifo-gate 'kbp-y0-cache) (make-hash-table) (box '())
+               (make-atomic-box #f) (make-completion-fifo-gate 'kbp-y0-cache) (make-hash-table) (make-atomic-box '())
                (fxmax 1 cache-cap) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -430,7 +430,7 @@
   (let ((raw (make-kbp-progressive-bitplane-decoder
                #f x-f32 w-msb-f32 w-lsb-f32 n-rows n-cols 0 token-vocab
                plane0-bytes plane1-bytes
-               (box #f) (make-completion-fifo-gate 'kbp-y0-cache) (make-hash-table) (box '())
+               (make-atomic-box #f) (make-completion-fifo-gate 'kbp-y0-cache) (make-hash-table) (make-atomic-box '())
                (fxmax 1 cache-cap) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)

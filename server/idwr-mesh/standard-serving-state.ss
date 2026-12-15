@@ -65,8 +65,7 @@
    responses-evictions-atom
    responses-stored-atom
    max-responses-atom
-   fifo-head-box
-   fifo-tail-box)
+   fifo-ab)
   final: #t)
 
 ;; Pure functional amortized-O(1) Okasaki two-list FIFO published via one
@@ -98,27 +97,6 @@
           (atomic-box-set! fifo-ab (make-lc-fifo-queue (cdr rev) '()) (memory-order release))
           (car rev))))))
 
-(def (%fifo-push! head-box tail-box item)
-  (let ((cell (cons item '())))
-    (if (null? (unbox head-box))
-      (begin
-        (set-box! head-box cell)
-        (set-box! tail-box cell))
-      (begin
-        (set-cdr! (unbox tail-box) cell)
-        (set-box! tail-box cell)))))
-
-(def (%fifo-pop! head-box tail-box)
-  (let ((h (unbox head-box)))
-    (if (null? h)
-      #f
-      (let ((item (car h))
-            (nxt  (cdr h)))
-        (set-box! head-box nxt)
-        (when (null? nxt)
-          (set-box! tail-box '()))
-        item))))
-
 (def (%state-for-lc lc)
   (with-completion-fifo-gate %lc-state-mu
     (or (hash-get %lc-state-tbl lc)
@@ -137,8 +115,7 @@
                      (make-atomic-fxbox 0)
                      (make-atomic-fxbox (hash-length store))
                      (make-atomic-fxbox +standard-default-max-responses+)
-                     (box '())
-                     (box '()))))
+                     (make-atomic-box (make-lc-fifo-queue '() '())))))
           (let lp ()
             (when (fx>= (hash-length %lc-state-tbl) +standard-max-tracked-lifecycles+)
               (let ((old (%lc-fifo-pop! %lc-state-fifo-ab)))
@@ -318,17 +295,14 @@
           (unless (hash-key? store rid)
             (let lp ()
               (when (fx>= (hash-length store) cap)
-                (let ((old (%fifo-pop! (standard-protocol-state-fifo-head-box st)
-                                       (standard-protocol-state-fifo-tail-box st))))
+                (let ((old (%lc-fifo-pop! (standard-protocol-state-fifo-ab st))))
                   (when old
                     (when (hash-key? store old)
                       (hash-remove! store old)
                       (atomic-fxbox-fetch-add!
                         (standard-protocol-state-responses-evictions-atom st) 1))
                     (lp)))))
-            (%fifo-push! (standard-protocol-state-fifo-head-box st)
-                         (standard-protocol-state-fifo-tail-box st)
-                         rid))
+            (%lc-fifo-push! (standard-protocol-state-fifo-ab st) rid))
           (hash-put! store rid rec)
           (atomic-fxbox-set! (standard-protocol-state-responses-stored-atom st)
                              (hash-length store))))

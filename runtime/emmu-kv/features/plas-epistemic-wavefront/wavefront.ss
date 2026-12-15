@@ -61,7 +61,8 @@
         plas-epistemic-wavefront-contract-admitted?
         make-plas-epistemic-wavefront-iface)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -162,7 +163,7 @@
     (u64vector-set! h 2 1) ;; gdn_base_gen
     (u64vector-set! h 7 1) ;; refcnt=1
     (make-epistemic-gdn-branch
-      h dim base (box 1) 1.0 0 max-rank
+      h dim base (make-atomic-fxbox 1) 1.0 0 max-rank
       (make-f32vector (fx* max-rank dim) 0.0)
       (make-f32vector (fx* max-rank dim) 0.0)
       (make-f32vector max-rank 1.0)
@@ -308,8 +309,7 @@
                     (clp (fx+ c 1)))))
               (rlp (fx+ r 1)))))
         (jlp (fx+ j 1))))
-    (let ((ngen (+ (unbox (epistemic-gdn-branch-base-gen-box br)) 1)))
-      (set-box! (epistemic-gdn-branch-base-gen-box br) ngen)
+    (let ((ngen (fx+ (atomic-fxbox-fetch-add! (epistemic-gdn-branch-base-gen-box br) 1 (memory-order acquire-release)) 1)))
       (epistemic-gdn-branch-gamma-set! br 1.0)
       (epistemic-gdn-branch-rank-set!  br 0)
       (u64vector-set! (epistemic-gdn-branch-handle br) 2 ngen)

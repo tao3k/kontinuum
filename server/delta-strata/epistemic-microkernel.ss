@@ -23,7 +23,8 @@
 ;;;   - F5: Exercises `'emmu/graft-latent-capsule` directly via `perform!` inside
 ;;;         the grand-loop and exposes joint cross-plane conservation telemetry.
 
-(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-prefix?)
@@ -299,8 +300,8 @@
                  (spec-ok?  (hash-get gov-plan "spec_lookahead_admitted"))
                  (eff-w     (hash-get gov-plan "effective_wavefront_width"))
                  (throttled? (or (not spec-ok?) (fx< eff-w req-w) audit-exact?))
-                 (fk-box    (box 0))
-                 (dp-box    (box 0))
+                 (fk-box    (make-atomic-fxbox 0))
+                 (dp-box    (make-atomic-fxbox 0))
                  (s1-res    #f)
                  (s2-pred   #f)
                  (s2-disp   #f)
@@ -398,7 +399,9 @@
                     (subf32vector-move! staged-h 0 hn h-out-f32 0))
                   (%record-wave-outcome!
                     env do-commit? (fx= status 403) throttled?
-                    (unbox fk-box) (unbox dp-box) (if do-commit? cart-toks 0)
+                    (atomic-fxbox-ref fk-box (memory-order acquire))
+                    (atomic-fxbox-ref dp-box (memory-order acquire))
+                    (if do-commit? cart-toks 0)
                     gov-plan (and (not all-ok?) (or (hash-get wave-res "error") (hash-get wave-res "stage"))))
                   (let ((receipt
                           (hash ("ok" all-ok?)
@@ -413,8 +416,8 @@
                                 ("subspace_narrow" s4-narrow)
                                 ("wavefront" wave-res)
                                 ("wavefront_dispatch" (symbol->string wf-dispatch))
-                                ("forked_k" (unbox fk-box))
-                                ("disposed_k" (unbox dp-box))
+                                ("forked_k" (atomic-fxbox-ref fk-box (memory-order acquire)))
+                                ("disposed_k" (atomic-fxbox-ref dp-box (memory-order acquire)))
                                 ("s_seal_hex" (gdn-hex64 (gdn-fnv64-f32vector +fnv64-offset+ s-f32))))))
                     (values all-ok? status receipt)))))))))))))
 

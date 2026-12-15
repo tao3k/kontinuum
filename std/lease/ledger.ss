@@ -307,7 +307,7 @@
 (.defmethod (lease-admissible? (policy (prototype LeasePolicyBase.)) ledger req-vec _ctx)
   (qualifier (contract-and))
   (and (resource-lease-ledger? ledger)
-       (not (unbox (resource-lease-ledger-closed-box ledger)))
+       (fx= (atomic-fxbox-ref (resource-lease-ledger-closed-box ledger) (memory-order acquire)) 0)
        (let* ((dims (resource-lease-ledger-dims ledger))
               (rv   (if (s64vector? req-vec) req-vec (%try-normalize-resource-vec req-vec dims))))
          (and rv
@@ -319,7 +319,7 @@
   (qualifier policy-append)
   (let* ((dims (resource-lease-ledger-dims ledger))
          (rv   (if (s64vector? req-vec) req-vec (%try-normalize-resource-vec req-vec dims)))
-         (closed? (unbox (resource-lease-ledger-closed-box ledger))))
+         (closed? (not (fx= (atomic-fxbox-ref (resource-lease-ledger-closed-box ledger) (memory-order acquire)) 0))))
     (cond
       (closed? (list (cons 'ledger-closed (.@ policy policy-name))))
       ((not rv) (list (cons 'invalid-resource-vector dims)))
@@ -454,12 +454,12 @@
     (when (fx<= dims 0) (error "Std.Lease total-vec must have at least 1 dimension" total-vec))
     (make-resource-lease-ledger domain-name dims tv (%copy-s64vector tv) (make-s64vector dims 0)
       policy on-release-hook (make-hash-table) (make-atomic-fxbox 1) (make-atomic-fxbox 1)
-      (box #f) (make-completion-fifo-gate 'lease-ledger) (make-atomic-fxbox 0) (make-lease-stat-slot))))
+      (make-atomic-fxbox 0) (make-completion-fifo-gate 'lease-ledger) (make-atomic-fxbox 0) (make-lease-stat-slot))))
 
 (def (lease-ledger-dims (lg : resource-lease-ledger)) => :fixnum
   (resource-lease-ledger-dims lg))
 (def (lease-ledger-closed? (lg : resource-lease-ledger)) => :boolean
-  (and (unbox (resource-lease-ledger-closed-box lg)) #t))
+  (not (fx= (atomic-fxbox-ref (resource-lease-ledger-closed-box lg) (memory-order acquire)) 0)))
 (def (lease-ledger-total-vector (lg : resource-lease-ledger))
   (%copy-s64vector (resource-lease-ledger-total-vec lg)))
 (def (lease-ledger-free-vector (lg : resource-lease-ledger))
@@ -548,7 +548,7 @@
 
 (def (%policy-admissible-fast? pol lg rv ctx) => :boolean
   (if (%policy-is-base-fast? pol)
-    (and (not (unbox (resource-lease-ledger-closed-box lg)))
+    (and (fx= (atomic-fxbox-ref (resource-lease-ledger-closed-box lg) (memory-order acquire)) 0)
          (fx<= (resource-lease-ledger-dims lg) 16)
          (%s64vec-fits? rv (resource-lease-ledger-free-vec lg)))
     (and (lease-admissible? pol lg rv ctx) #t)))
@@ -591,11 +591,12 @@
     (if (and (%policy-is-base-fast? pol) rv)
       (let ((scope (if (null? policy-ctx) 'default (%ctx-ref policy-ctx 'scope-id 'default))))
         (with-completion-fifo-gate (resource-lease-ledger-mu lg)
-          (if (and (not (unbox (resource-lease-ledger-closed-box lg)))
+          (if (and (fx= (atomic-fxbox-ref (resource-lease-ledger-closed-box lg) (memory-order acquire)) 0)
                    (fx<= dims 16)
                    (%s64vec-fits? rv (resource-lease-ledger-free-vec lg)))
             (%commit-acquire-unlocked! lg holder-id dims rv scope slab)
-            (let ((rsn (if (unbox (resource-lease-ledger-closed-box lg)) 'ledger-closed 'insufficient-free-quota)))
+            (let ((rsn (if (not (fx= (atomic-fxbox-ref (resource-lease-ledger-closed-box lg) (memory-order acquire)) 0))
+                         'ledger-closed 'insufficient-free-quota)))
               (lease-stat-slot-deferred-add! slab 1)
               (make-lease-decision #f rsn #f (%copy-s64vector (resource-lease-ledger-free-vec lg))
                                    (list (cons rsn 'conserved-quota-base)))))))
@@ -697,7 +698,7 @@
 (def (lease-ledger-close! (lg : resource-lease-ledger)) => :fixnum
   (let ((drained
          (with-completion-fifo-gate (resource-lease-ledger-mu lg)
-           (set-box! (resource-lease-ledger-closed-box lg) #t)
+           (atomic-fxbox-swap! (resource-lease-ledger-closed-box lg) 1 (memory-order acquire-release))
            (let ((released '()))
              (for-each (lambda (h) (when (%release-handle-unlocked! lg h) (set! released (cons h released))))
                        (hash-values (resource-lease-ledger-live-table lg)))

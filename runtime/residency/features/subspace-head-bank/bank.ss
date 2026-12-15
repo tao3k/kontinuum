@@ -289,7 +289,7 @@
                                      (i8mm-head-slot-max-reqs s)
                                      (i8mm-head-slot-max-cands s)
                                      (i8mm-head-slot-handle s)
-                                     #t (box #f)))))
+                                     #t (make-atomic-fxbox 0)))))
                           (budget-bytes
                            (let-values (((pst dst victims _freed)
                                          (plan-multi-lru-byte-eviction
@@ -387,7 +387,7 @@
                                      (i8mm-head-slot-use-count-set! s 1)
                                      (make-i8mm-head-lease
                                        sid gen tenant-u32 vocab-size hidden-dim
-                                       mr mc new-h #f (box #f)))))))))
+                                       mr mc new-h #f (make-atomic-fxbox 0)))))))))
                      (if res
                        (values #t 200 res)
                        (begin
@@ -401,10 +401,9 @@
          (close-h
            (%with-bank-lock bk
              (lambda ()
-               (if (unbox lease.released-box)
+               (if (not (fx= (atomic-fxbox-swap! lease.released-box 1 (memory-order acquire-release)) 0))
                  'already-released
                  (begin
-                   (set-box! lease.released-box #t)
                    (let ((s (vector-ref bk.slots lease.slot-id)))
                      (if (and (eq? (i8mm-head-slot-state s) 'active)
                               (fx= (i8mm-head-slot-gen s) lease.gen))

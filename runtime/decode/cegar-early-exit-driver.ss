@@ -17,7 +17,8 @@
 ;;;     one-shot continuations (`EarlyExitContinuationScheduler.`) + pure-Scheme
 ;;;     `plan-cegar-surgical-refinement`.
 
-(import (only-in :clan/poo/object .def .o .@ .+ .call)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@ .+ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         :tao3k/kontinuum/runtime/emmu-kv/types
         "device-program.ss"
@@ -185,7 +186,7 @@
             (if (and (= dc 0) (< exit-op norm-op))
               ;; ALL B slots Lipschitz-certified clean -> abort tail continuation cleanly & run final head!
               (begin
-                (set-box! (layer-continuation-handle-consumed-box captured) #t)
+                (atomic-fxbox-swap! (layer-continuation-handle-consumed-box captured) 1 (memory-order acquire-release))
                 (let* ((tk  (.call actuator .submit-op-range! norm-op nops B pos0 1 akb ep))
                        (wrc (.call actuator .wait-ticket! tk ep))
                        (_   (when (= wrc 0) (.call actuator .end-wave! B 1 1 out-preds meta4)))
@@ -685,7 +686,7 @@
              (values -1 1 #f 0.0))
             (captured
              (set! (cegar-exit-session-captures ctx) (fx+ (cegar-exit-session-captures ctx) 1))
-             (set-box! (layer-continuation-handle-consumed-box captured) #t)
+             (atomic-fxbox-swap! (layer-continuation-handle-consumed-box captured) 1 (memory-order acquire-release))
              (gpu-prog-set-pos! prog (fx+ cur-p 1))
              (values ex-tok 0 #t ex-mrg))
             (else

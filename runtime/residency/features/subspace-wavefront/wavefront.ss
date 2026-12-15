@@ -15,7 +15,8 @@
 ;;;   - Evaluates GDN chunk waves against immutable state (`cow_copy_bytes = 0`),
 ;;;     committing prefix tokens only after a surviving branch clears all oracles.
 
-(import :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
@@ -136,7 +137,7 @@
             (cond
              ((or (fx< W 1) (fx> W +max-wavefront-width+))
               (abort-effect-k! ek)
-              (when (box? dp-b) (set-box! dp-b (fx+ (unbox dp-b) 1)))
+              (when (atomic-fxbox? dp-b) (atomic-fxbox-fetch-add! dp-b 1 (memory-order relaxed)))
               (hash ("ok" #f) ("status" 400) ("error" "invalid-wavefront-fork-width")
                     ("dispatch_mode" "multishot") ("branches_evaluated" 0)
                     ("forked_k" 0) ("disposed_k" 1) ("survivors" '()) ("pruned_count" 0)))
@@ -146,7 +147,7 @@
                     (evals-rev '())
                     (survs-rev '())
                     (pruned 0))
-                (when (box? fk-b) (set-box! fk-b (fx+ (unbox fk-b) W)))
+                (when (atomic-fxbox? fk-b) (atomic-fxbox-fetch-add! fk-b W (memory-order relaxed)))
                 (let lp ((idx 0) (cs candidates) (ks clones))
                   (when (and (pair? cs) (pair? ks))
                     (let* ((pair (car cs))
@@ -176,7 +177,7 @@
                               (set! survs-rev (cons rec survs-rev))
                               (set! pruned (fx+ pruned 1)))))))
                     (lp (fx+ idx 1) (cdr cs) (cdr ks))))
-                (when (box? dp-b) (set-box! dp-b (fx+ (unbox dp-b) disposed)))
+                (when (atomic-fxbox? dp-b) (atomic-fxbox-fetch-add! dp-b disposed (memory-order relaxed)))
                 (%finalize-wavefront-election W W disposed evals-rev survs-rev pruned "multishot"))))))))
 
 ;; Opt-in zero-capture tail-resumptive wavefront fork handler.
@@ -293,8 +294,8 @@
                            gdn-plan gdn-s gdn-q gdn-k gdn-v gdn-alpha gdn-beta
                            gdn-delta gdn-out slab-pool))
                  (cands  (vector-ref (hash-get lrep "topk_per_row") 0))
-                 (fk-box (box 0))
-                 (dp-box (box 0))
+                 (fk-box (make-atomic-fxbox 0))
+                 (dp-box (make-atomic-fxbox 0))
                  (wf-res
                    (with-continuation-epoch ep
                      (lambda ()
@@ -317,9 +318,10 @@
                             ("cow_copy_bytes" 0)
                             ("rows_loaded"    (hash-get lrep "rows_loaded"))
                             ("bpat_savings"   (hash-get lrep "bpat_savings"))
-                            ("forked_k"       (unbox fk-box))
-                            ("disposed_k"     (unbox dp-box))
-                            ("leaked_k"       (fx- (unbox fk-box) (unbox dp-box)))
+                            ("forked_k"       (atomic-fxbox-ref fk-box (memory-order acquire)))
+                            ("disposed_k"     (atomic-fxbox-ref dp-box (memory-order acquire)))
+                            ("leaked_k"       (fx- (atomic-fxbox-ref fk-box (memory-order acquire))
+                                                   (atomic-fxbox-ref dp-box (memory-order acquire))))
                             ("pruned_count"   (hash-get wf-res "pruned_count"))
                             ("evaluations"    (hash-get wf-res "evaluations"))))
               (let ((eff-commit (if commit? proposed-commit 0)))
@@ -333,9 +335,10 @@
                               ("winner"          (hash-get wf-res "winner"))
                               ("survivor_count"  (hash-get wf-res "survivor_count"))
                               ("pruned_count"    (hash-get wf-res "pruned_count"))
-                              ("forked_k"        (unbox fk-box))
-                              ("disposed_k"      (unbox dp-box))
-                              ("leaked_k"        (fx- (unbox fk-box) (unbox dp-box)))
+                              ("forked_k"        (atomic-fxbox-ref fk-box (memory-order acquire)))
+                              ("disposed_k"      (atomic-fxbox-ref dp-box (memory-order acquire)))
+                              ("leaked_k"        (fx- (atomic-fxbox-ref fk-box (memory-order acquire))
+                                                      (atomic-fxbox-ref dp-box (memory-order acquire))))
                               ("proposed_commit" proposed-commit)
                               ("committed_len"   eff-commit)
                               ("gdn_mutated"     (fx> eff-commit 0))

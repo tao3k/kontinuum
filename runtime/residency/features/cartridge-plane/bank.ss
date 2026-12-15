@@ -225,8 +225,8 @@
     max-c
     (make-hash-table)
     (make-hash-table)
-    (box '())
-    (box 0) (box 0) (box 0) (box 0) (box 0)))
+    (make-atomic-box '())
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
 
 (def (%with-bank-lock (b : gdn-cartridge-bank-rec) thunk)
   (with-completion-fifo-gate (gdn-cartridge-bank-rec-mtx b) (thunk)))
@@ -278,14 +278,13 @@
          (ob  (gdn-cartridge-bank-rec-comp-order-b bank))
          (cap (gdn-cartridge-bank-rec-max-composed bank)))
     (unless (hash-key? cht key)
-      (let ev ((ord (unbox ob)))
+      (let ev ((ord (atomic-box-ref ob (memory-order acquire))))
         (if (and (fx>= (hash-length cht) cap) (pair? ord))
           (begin
             (hash-remove! cht (car ord))
-            (let ((eb (gdn-cartridge-bank-rec-evictions-b bank)))
-              (set-box! eb (fx+ (unbox eb) 1)))
+            (atomic-fxbox-fetch-add! (gdn-cartridge-bank-rec-evictions-b bank) 1 (memory-order relaxed))
             (ev (cdr ord)))
-          (set-box! ob (append ord (list key))))))
+          (atomic-box-set! ob (append ord (list key)) (memory-order release)))))
     (hash-put! cht key entry)))
 
 ;; Compose ANY non-prefix ordered list of registered atomic module cartridges
@@ -317,8 +316,8 @@
                          (let ((hb (gdn-cartridge-bank-rec-comp-hits-b bank))
                                (tb (gdn-cartridge-bank-rec-tokens-avoided-b bank))
                                (tc (gdn-cartridge-token-count (car e))))
-                           (set-box! hb (fx+ (unbox hb) 1))
-                           (set-box! tb (+ (unbox tb) tc))))
+                           (atomic-fxbox-fetch-add! hb 1 (memory-order relaxed))
+                           (atomic-fxbox-fetch-add! tb tc (memory-order relaxed))))
                        e)))))
       (if hit
         (let ((cm (car hit)) (depth (cdr hit)))
@@ -355,9 +354,9 @@
                         (let ((ahb (gdn-cartridge-bank-rec-atomic-hits-b bank))
                               (cmb (gdn-cartridge-bank-rec-comp-misses-b bank))
                               (tb  (gdn-cartridge-bank-rec-tokens-avoided-b bank)))
-                          (set-box! ahb (fx+ (unbox ahb) ac))
-                          (set-box! cmb (fx+ (unbox cmb) 1))
-                          (set-box! tb (+ (unbox tb) tc)))
+                          (atomic-fxbox-fetch-add! ahb ac (memory-order relaxed))
+                          (atomic-fxbox-fetch-add! cmb 1 (memory-order relaxed))
+                          (atomic-fxbox-fetch-add! tb tc (memory-order relaxed)))
                         (%bank-cache-put! bank ckey (cons cm depth))))
                     (values #t 200 cm
                             (hash ("cache_hit"              #f)
@@ -396,11 +395,11 @@
               ("max_composed"           (gdn-cartridge-bank-rec-max-composed bank))
               ("atomic_bytes"           ab)
               ("composed_bytes"         cb)
-              ("atomic_hits"            (unbox (gdn-cartridge-bank-rec-atomic-hits-b bank)))
-              ("composed_cache_hits"    (unbox (gdn-cartridge-bank-rec-comp-hits-b bank)))
-              ("composed_cache_misses"  (unbox (gdn-cartridge-bank-rec-comp-misses-b bank)))
-              ("tokens_avoided_prefill" (unbox (gdn-cartridge-bank-rec-tokens-avoided-b bank)))
-              ("evictions"              (unbox (gdn-cartridge-bank-rec-evictions-b bank)))
+              ("atomic_hits"            (atomic-fxbox-ref (gdn-cartridge-bank-rec-atomic-hits-b bank) (memory-order acquire)))
+              ("composed_cache_hits"    (atomic-fxbox-ref (gdn-cartridge-bank-rec-comp-hits-b bank) (memory-order acquire)))
+              ("composed_cache_misses"  (atomic-fxbox-ref (gdn-cartridge-bank-rec-comp-misses-b bank) (memory-order acquire)))
+              ("tokens_avoided_prefill" (atomic-fxbox-ref (gdn-cartridge-bank-rec-tokens-avoided-b bank) (memory-order acquire)))
+              ("evictions"              (atomic-fxbox-ref (gdn-cartridge-bank-rec-evictions-b bank) (memory-order acquire)))
               ("tmp_cleanup_faults"     (cartridge-bank-tmp-cleanup-fault-count)))))))
 
 ;; Koka-style zero-capture tail-resumptive handler for `'emmu/mount-cartridge` (`ADR-0129`).

@@ -101,7 +101,7 @@
 ;; stratum index `exit-op`. Enforces Lean Theorems 7, 8, 9, 12 and Quint INV-4..8.
 (defstruct layer-continuation-handle
   (epoch            ; Integer wave epoch when captured
-   consumed-box     ; Box<Bool> — strictly one-shot (#f -> #t on resume or abort)
+   consumed-box     ; AtomicFxBox (0=live, 1=consumed) — strictly one-shot CAS on resume or abort
    streams          ; Integer residual streams captured (1 standard, 4 HC h4)
    required-streams ; Integer model-required streams
    prefix-exact?    ; Bool — #t iff [0 .. exit-op) ran exact full top-k routing
@@ -179,14 +179,14 @@
 (def (%invalidate-live-cont! (st : %sched-state))
   (let ((h (%sched-state-live-cont st)))
     (when h
-      (set-box! (layer-continuation-handle-consumed-box h) #t)
+      (atomic-fxbox-swap! (layer-continuation-handle-consumed-box h) 1 (memory-order acquire-release))
       (%sched-state-live-cont-set! st #f))))
 
 ;; Lean Theorem 12 (`canResumeCont`) direct executable mirror:
 (def (can-resume-layer-continuation? (h : layer-continuation-handle)
                                      (cur-epoch : :fixnum)
                                      (lossless? : :boolean))
-  (and (not (unbox (layer-continuation-handle-consumed-box h)))
+  (and (fx= (atomic-fxbox-ref (layer-continuation-handle-consumed-box h) (memory-order acquire)) 0)
        (= (layer-continuation-handle-epoch h) cur-epoch)
        (= (layer-continuation-handle-streams h)
           (layer-continuation-handle-required-streams h))
@@ -372,7 +372,7 @@
       (lambda (k promote-fn)
         (let ((h (make-layer-continuation-handle
                    (%sched-state-epoch st)
-                   (box #f)
+                   (make-atomic-fxbox 0)
                    streams
                    req-streams
                    prefix-exact?
@@ -388,16 +388,20 @@
   .resume-tail!:
   (lambda (st (h : layer-continuation-handle) resume-val lossless?)
     (let ((cur-ep (%sched-state-epoch st)))
-      (unless (can-resume-layer-continuation? h cur-ep lossless?)
+      (unless (and (can-resume-layer-continuation? h cur-ep lossless?)
+                   (fx= (atomic-fxbox-swap! (layer-continuation-handle-consumed-box h)
+                                            1 (memory-order acquire-release))
+                        0))
         (error "ADR-0151 continuation resume rejected (consumed, stale epoch, stream mismatch, or inexact prefix)"
-               (list consumed?: (unbox (layer-continuation-handle-consumed-box h))
+               (list consumed?: (not (fx= (atomic-fxbox-ref (layer-continuation-handle-consumed-box h)
+                                                            (memory-order acquire))
+                                          0))
                      cont-epoch: (layer-continuation-handle-epoch h)
                      cur-epoch: cur-ep
                      streams: (layer-continuation-handle-streams h)
                      required: (layer-continuation-handle-required-streams h)
                      exact?: (layer-continuation-handle-prefix-exact? h)
                      lossless?: lossless?)))
-      (set-box! (layer-continuation-handle-consumed-box h) #t)
       (%sched-state-live-cont-set! st #f)
       (%sched-state-cont-resumes-set! st (+ (%sched-state-cont-resumes st) 1))
       ((layer-continuation-handle-k-proc h) resume-val)))

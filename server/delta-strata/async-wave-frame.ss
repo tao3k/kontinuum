@@ -11,7 +11,8 @@
 ;;; circular imports and zero ASCII digits in module filenames. Re-exported
 ;;; transparently by `async-microkernel-wave.ss`.
 
-(import (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
                  e2e-head-open
                  e2e-head-close!
                  e2e-proj-sparse!
@@ -138,14 +139,14 @@
     (let lp ((cur xs) (k n) (acc '()))
       (if (or (null? cur) (fx<= k 0)) (reverse acc) (lp (cdr cur) (fx- k 1) (cons (car cur) acc))))))
 
-;; Releases any parked explicit-frame box on `sl` (caller MUST hold wave-table mutex).
-;; Returns `#t` strictly iff a live box was settled so the caller increments telemetry.
+;; Releases any parked explicit-frame atomic-box on `sl` (caller MUST hold wave-table mutex).
+;; Returns `#t` strictly iff a live atomic-box was settled so the caller increments telemetry.
 (def (release-explicit-frame-slot! (sl : async-wave-slot)) => :boolean
   (if (eq? sl.suspend-mode 'explicit-frame)
     (let ((fbox sl.resume-frame))
-      (if (box? fbox)
+      (if (atomic-box? fbox)
         (begin
-          (set-box! fbox #f)
+          (atomic-box-swap! fbox #f (memory-order acquire-release))
           (set! sl.resume-frame #f)
           #t)
         #f))
@@ -234,30 +235,28 @@
               (hash-put! e "resumed" #f)
               (list #f pcode e))
             (let* ((fbox (async-wave-slot-resume-frame sl))
-                   (fn   (and (box? fbox) (unbox fbox))))
+                   (fn   (and (atomic-box? fbox) (atomic-box-swap! fbox #f (memory-order acquire-release)))))
               (if (not (procedure? fn))
                 (list #f 409 (hash ("error" "explicit-frame-already-settled")
                                    ("trap_id" #f) ("resumed" #f)))
-                (begin
-                  (set-box! fbox #f)
-                  (let* ((was-watch? (eq? (async-wave-slot-pin-mode sl) 'watch-only))
-                         (rval (hash ("trap_id" #f)
-                                     ("h_grafted" staged-h)
-                                     ("graft_report" prep)
-                                     ("reattached_pin" was-watch?)
-                                     ("suspend_mode" "explicit-frame")
-                                     ("json_bytes_emitted" 0)
-                                     ("reprefill_tokens" 0)))
-                         (exn-box (box #f))
-                         (k-res (with-catch
-                                  (lambda (e) (set-box! exn-box e) '%frame-resume-exn)
-                                  (lambda () (fn rval)))))
-                    (if (eq? k-res '%frame-resume-exn)
-                      (list #f 500 (hash ("error" "explicit-frame-continuation-raised")
-                                         ("message" (error-message (unbox exn-box)))
-                                         ("trap_id" #f) ("resumed" #f)))
-                      (list #t 200 (hash ("trap_id" #f)
-                                         ("resumed" #t)
-                                         ("reattached_pin" was-watch?)
-                                         ("suspend_mode" "explicit-frame")
-                                         ("result" k-res))))))))))))))
+                (let* ((was-watch? (eq? (async-wave-slot-pin-mode sl) 'watch-only))
+                       (rval (hash ("trap_id" #f)
+                                   ("h_grafted" staged-h)
+                                   ("graft_report" prep)
+                                   ("reattached_pin" was-watch?)
+                                   ("suspend_mode" "explicit-frame")
+                                   ("json_bytes_emitted" 0)
+                                   ("reprefill_tokens" 0)))
+                       (exn-box (make-atomic-box #f))
+                       (k-res (with-catch
+                                (lambda (e) (atomic-box-set! exn-box e (memory-order release)) '%frame-resume-exn)
+                                (lambda () (fn rval)))))
+                  (if (eq? k-res '%frame-resume-exn)
+                    (list #f 500 (hash ("error" "explicit-frame-continuation-raised")
+                                       ("message" (error-message (atomic-box-ref exn-box (memory-order acquire))))
+                                       ("trap_id" #f) ("resumed" #f)))
+                    (list #t 200 (hash ("trap_id" #f)
+                                       ("resumed" #t)
+                                       ("reattached_pin" was-watch?)
+                                       ("suspend_mode" "explicit-frame")
+                                       ("result" k-res)))))))))))))

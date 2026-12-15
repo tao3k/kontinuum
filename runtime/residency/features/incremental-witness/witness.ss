@@ -45,10 +45,10 @@
     (make-completion-fifo-gate 'snapshot-audit-cache)
     max-e
     (make-hash-table)
-    (box '())
-    (box 0)
-    (box 0)
-    (box 0)))
+    (make-atomic-box '())
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)))
 
 (def (%with-cache-lock (c : snapshot-audit-cache-rec) thunk)
   (with-completion-fifo-gate (snapshot-audit-cache-rec-mtx c) (thunk)))
@@ -58,16 +58,16 @@
     (lambda ()
       (hash ("entries"     (hash-length (snapshot-audit-cache-rec-entries-ht c)))
             ("max_entries" (snapshot-audit-cache-rec-max-entries c))
-            ("hits"        (unbox (snapshot-audit-cache-rec-hits-b c)))
-            ("misses"      (unbox (snapshot-audit-cache-rec-misses-b c)))
-            ("evictions"   (unbox (snapshot-audit-cache-rec-evictions-b c)))))))
+            ("hits"        (atomic-fxbox-ref (snapshot-audit-cache-rec-hits-b c) (memory-order acquire)))
+            ("misses"      (atomic-fxbox-ref (snapshot-audit-cache-rec-misses-b c) (memory-order acquire)))
+            ("evictions"   (atomic-fxbox-ref (snapshot-audit-cache-rec-evictions-b c) (memory-order acquire)))))))
 
 (def (snapshot-audit-cache-clear! (c : snapshot-audit-cache-rec))
   (%with-cache-lock c
     (lambda ()
       (let ((ht (snapshot-audit-cache-rec-entries-ht c)))
         (for-each (lambda (k) (hash-remove! ht k)) (hash-keys ht)))
-      (set-box! (snapshot-audit-cache-rec-order-b c) '()))))
+      (atomic-box-set! (snapshot-audit-cache-rec-order-b c) '() (memory-order release)))))
 
 (def (%snapshot-content-cache-key (path : :string) (raw : :string) dtag-filter) => :string
   (string-append path "|"
@@ -80,11 +80,11 @@
     (lambda ()
       (let ((v (hash-get (snapshot-audit-cache-rec-entries-ht c) key)))
         (if v
-          (let ((hb (snapshot-audit-cache-rec-hits-b c)))
-            (set-box! hb (fx+ (unbox hb) 1))
+          (begin
+            (atomic-fxbox-fetch-add! (snapshot-audit-cache-rec-hits-b c) 1 (memory-order relaxed))
             v)
-          (let ((mb (snapshot-audit-cache-rec-misses-b c)))
-            (set-box! mb (fx+ (unbox mb) 1))
+          (begin
+            (atomic-fxbox-fetch-add! (snapshot-audit-cache-rec-misses-b c) 1 (memory-order relaxed))
             #f))))))
 
 (def (%cache-insert! (c : snapshot-audit-cache-rec) (key : :string) val)
@@ -94,14 +94,13 @@
              (ob  (snapshot-audit-cache-rec-order-b c))
              (cap (snapshot-audit-cache-rec-max-entries c)))
         (unless (hash-key? ht key)
-          (let ev-lp ((ord (unbox ob)))
+          (let ev-lp ((ord (atomic-box-ref ob (memory-order acquire))))
             (if (and (fx>= (hash-length ht) cap) (pair? ord))
               (begin
                 (hash-remove! ht (car ord))
-                (let ((eb (snapshot-audit-cache-rec-evictions-b c)))
-                  (set-box! eb (fx+ (unbox eb) 1)))
+                (atomic-fxbox-fetch-add! (snapshot-audit-cache-rec-evictions-b c) 1 (memory-order relaxed))
                 (ev-lp (cdr ord)))
-              (set-box! ob (append ord (list key))))))
+              (atomic-box-set! ob (append ord (list key)) (memory-order release)))))
         (hash-put! ht key val)))))
 
 (def (%sort-fixnums-asc (xs : :list))

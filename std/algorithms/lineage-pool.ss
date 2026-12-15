@@ -87,7 +87,7 @@
   (let ((dlen (if (fx> dlen0 +lp-max-w+) +lp-max-w+ dlen0)))
     (when (and (fx> dlen 0) (fx> max-b 0))
       (let ((lead (s32vector-ref src src-off))
-            (cnt  (unbox count-box)))
+            (cnt  (atomic-fxbox-ref count-box (memory-order relaxed))))
         (let lp-dup ((i 0))
           (cond
            ((fx< i cnt)
@@ -109,7 +109,7 @@
               (vector-set! ci 1 dlen)
               (vector-set! ci 2 from-pool)
               (%lp-cand-copy-src! (vector-ref ci 3) src src-off dlen)
-              (set-box! count-box (fx+ cnt 1))))
+              (atomic-fxbox-set! count-box (fx+ cnt 1) (memory-order relaxed))))
            (else
             (let lp-w ((i 1) (worst 0))
               (if (fx>= i cnt)
@@ -150,7 +150,7 @@
     (vector 0 0 0 (make-s32vector +lp-max-w+ 0))))
 
 (def (lineage-pool-make-scratch)
-  (make-lp-scratch (%lp-make-cands-buf) (make-s32vector +lp-max-w+ 0) (box 0)))
+  (make-lp-scratch (%lp-make-cands-buf) (make-s32vector +lp-max-w+ 0) (make-atomic-fxbox 0)))
 
 (def (%lp-collect-own-history! (history : :s32vector) (hist-len : :fixnum)
                                (max-w : :fixnum) (min-ngram : :fixnum)
@@ -358,8 +358,10 @@
            (cands (if (lp-scratch? scratch) (lp-scratch-cands scratch) (%lp-make-cands-buf)))
            (tmp   (if (lp-scratch? scratch) (lp-scratch-tmp scratch) (make-s32vector +lp-max-w+ 0)))
            (count-box (if (lp-scratch? scratch)
-                        (let ((cb (lp-scratch-count-box scratch))) (set-box! cb 0) cb)
-                        (box 0)))
+                        (let ((cb (lp-scratch-count-box scratch)))
+                          (atomic-fxbox-set! cb 0 (memory-order relaxed))
+                          cb)
+                        (make-atomic-fxbox 0)))
            (quarantined? #f))
       (when (and (lineage-pool? pool) (integer? key) (not (= key 0)) (fx>= max-n min-n))
         (let* ((rc    (lineage-pool-ring-cap pool))
@@ -425,7 +427,7 @@
       (unless quarantined?
         (%lp-collect-own-history! history hist-len max-w min-n max-b cands count-box
                                   (if (lineage-pool? pool) +lp-own-scans+ 0)))
-      (let ((cnt (unbox count-box)))
+      (let ((cnt (atomic-fxbox-ref count-box (memory-order relaxed))))
         (if (fx= cnt 0)
           0
           (begin

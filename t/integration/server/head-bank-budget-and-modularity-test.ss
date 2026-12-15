@@ -23,6 +23,10 @@
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
         :tao3k/kontinuum/std/contracts/host-os-port-capability
+        :tao3k/kontinuum/std/algorithms/interval-pruner
+        :tao3k/kontinuum/std/algorithms/ngram-engram
+        :tao3k/kontinuum/std/lease/ledger
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/abi
@@ -592,4 +596,44 @@
       (check (tensor-abi-fault-count) => 0)
       ;; 3. subspace-head-bank governor fault counter starts clean and resets cleanly.
       (reset-subspace-head-bank-fault-count!)
-      (check (subspace-head-bank-fault-count) => 0))))
+      (check (subspace-head-bank-fault-count) => 0))
+
+    (test-case "Red-team global defstruct atomic cells and one-shot CAS guards"
+      ;; 1. interval-pruner slab closed-box is atomic-fxbox and fails closed after close.
+      (let ((slab (interval-pruner-create 4 8)))
+        (check (atomic-fxbox? (interval-pruner-slab-closed-box slab)) => #t)
+        (check (atomic-fxbox-ref (interval-pruner-slab-closed-box slab) (memory-order acquire)) => 0)
+        (interval-pruner-close! slab)
+        (check (atomic-fxbox-ref (interval-pruner-slab-closed-box slab) (memory-order acquire)) => 1)
+        (check (interval-pruner-build-block! slab 0 (make-f32vector 8 1.0) 1 1 0) => 0))
+      ;; 2. ngram-engram count-box is atomic-fxbox and tracks insert + reset accurately.
+      (let ((tbl (make-engram-table-raw 32 4 2))
+            (ctx (s32vector 1 2 3 4)))
+        (check (atomic-fxbox? (engram-table-count-box tbl)) => #t)
+        (check (engram-insert! tbl ctx 0 2 99 800 0) => #t)
+        (check (atomic-fxbox-ref (engram-table-count-box tbl) (memory-order acquire)) => 1)
+        (engram-reset! tbl)
+        (check (atomic-fxbox-ref (engram-table-count-box tbl) (memory-order acquire)) => 0))
+      ;; 3. resource-lease-ledger atomic closed-box transitions #f -> #t idempotently on close.
+      (let ((lg (make-lease-ledger '(100 100))))
+        (check (lease-ledger-closed? lg) => #f)
+        (lease-ledger-close! lg)
+        (check (lease-ledger-closed? lg) => #t)
+        (check (lease-ledger-close! lg) => 0))
+      ;; 4. i8mm-head-lease released-box is atomic-fxbox with strictly one-shot release CAS.
+      (let* ((bk (new-i8mm-head-bank max-slots: 2 idle-ttl-ms: 60000
+                                    open-fn: (lambda (_v _h _mr _mc) 101)
+                                    close-fn: (lambda (_h) (void)))))
+        (let-values (((ok? _c lease) (i8mm-head-bank-acquire! bk 1 2048 256 2 16)))
+          (check ok? => #t)
+          (check (atomic-fxbox? (i8mm-head-lease-released-box lease)) => #t)
+          (check (i8mm-head-bank-release! bk lease) => #t)
+          (check (i8mm-head-bank-release! bk lease) => #f))
+        (i8mm-head-bank-drain! bk))
+      ;; 5. memory-floor-gov telemetry and pressure boxes are atomic-fxbox / atomic-box.
+      (let ((gov (make-memory-floor-governor 32768)))
+        (check (atomic-fxbox? (memory-floor-gov-live-avail-box gov)) => #t)
+        (check (atomic-box? (memory-floor-gov-pressure-box gov)) => #t)
+        (check (floor-governor-update-telemetry! gov 24576 'nominal) => 'nominal)
+        (check (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)) => 24576)
+        (floor-governor-close! gov)))))

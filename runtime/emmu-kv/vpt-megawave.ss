@@ -14,7 +14,8 @@
 ;;;      + `kont_metal_vpt_await_cb`) overlapped asynchronously with TDP-paced
 ;;;     4 E-Core `ATTN-3` Stage-0 workers via `dynamic-wave-execute-tdp-paced-fanout!`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
@@ -77,7 +78,7 @@
   (= (bitwise-and (vpt-megawave-caps) 15) 15))
 
 (defstruct vpt-megawave-engine
-  ((handle-box     :~ box?)
+  (handle-box
    (n-layers       : :fixnum)
    (n-experts      : :fixnum)
    (hidden-dim     : :fixnum)
@@ -103,15 +104,14 @@
     (if (= h 0)
       #f
       (make-vpt-megawave-engine
-        (box h) n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
+        (make-atomic-box h) n-layers n-experts hidden-dim sparse-ffn-dim shared-ffn-dim
         max-batch top-k (vpt-megawave-weight-bytes h)))))
 
 (def (close-vpt-megawave-engine! (eng :~ vpt-megawave-engine?)) => :void
   (let* ((bx (vpt-megawave-engine-handle-box eng))
-         (h  (unbox bx)))
-    (when (> h 0)
-      (vpt-megawave-close! h)
-      (set-box! bx 0))))
+         (h  (atomic-box-swap! bx 0 (memory-order acquire-release))))
+    (when (and (integer? h) (> h 0))
+      (vpt-megawave-close! h))))
 
 (defstruct vpt-megawave-submit-receipt
   ((slot            : :fixnum)
@@ -144,7 +144,7 @@
                                  merkle-compact?: (merkle? : :boolean := #t)
                                  serpentine-slc?: (serp? : :boolean := #t)
                                  ws-shuf?:        (shuf? : :boolean := #t))
-  (let ((h (unbox (vpt-megawave-engine-handle-box eng))))
+  (let ((h (atomic-box-ref (vpt-megawave-engine-handle-box eng) (memory-order acquire))))
     (if (= h 0)
       #f
       (let* ((slot  (bitwise-and epoch 1))
@@ -188,7 +188,7 @@
                           (slot : :fixnum)
                           (expected-domain : :fixnum)
                           (y-logical-out :~ f32vector?))
-  (let ((h (unbox (vpt-megawave-engine-handle-box eng))))
+  (let ((h (atomic-box-ref (vpt-megawave-engine-handle-box eng) (memory-order acquire))))
     (if (= h 0)
       #f
       (let ((m2 (make-f64vector 2 0.0))
@@ -211,7 +211,7 @@
                                      slc-budget-bytes: (slc-b : :integer := 18874368)
                                      slc-total-bytes:  (slc-t : :integer := 25165824)
                                      min-cos-bps:      (min-cos : :fixnum := 8500))
-  (let ((h (unbox (vpt-megawave-engine-handle-box eng))))
+  (let ((h (atomic-box-ref (vpt-megawave-engine-handle-box eng) (memory-order acquire))))
     (if (= h 0)
       #f
       (let* ((ms1 (make-f64vector 1 0.0))

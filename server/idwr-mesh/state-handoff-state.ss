@@ -64,8 +64,7 @@
    stored-count-atom
    max-entries-atom
    max-inventory-atom
-   fifo-head-box
-   fifo-tail-box
+   fifo-ab
    fifo-gen-atom
    fifo-gen-tbl)
   final: #t)
@@ -99,27 +98,6 @@
           (atomic-box-set! fifo-ab (make-handoff-lc-fifo-queue (cdr rev) '()) (memory-order release))
           (car rev))))))
 
-(def (%fifo-push! head-box tail-box item)
-  (let ((cell (cons item '())))
-    (if (null? (unbox head-box))
-      (begin
-        (set-box! head-box cell)
-        (set-box! tail-box cell))
-      (begin
-        (set-cdr! (unbox tail-box) cell)
-        (set-box! tail-box cell)))))
-
-(def (%fifo-pop! head-box tail-box)
-  (let ((h (unbox head-box)))
-    (if (null? h)
-      #f
-      (let ((item (car h))
-            (nxt  (cdr h)))
-        (set-box! head-box nxt)
-        (when (null? nxt)
-          (set-box! tail-box '()))
-        item))))
-
 ;; ABA-free O(1) FIFO eviction under `(.@ lc mtx)`: trims oldest live entries
 ;; until `(hash-length store) <= target-max`, skipping stale FIFO entries from
 ;; earlier evicted lifetimes via monotonic insertion generations.
@@ -127,8 +105,7 @@
   (let ((gtbl (state-handoff-ctrl-fifo-gen-tbl ctrl)))
     (let lp ()
       (when (fx> (hash-length store) target-max)
-        (let ((entry (%fifo-pop! (state-handoff-ctrl-fifo-head-box ctrl)
-                                 (state-handoff-ctrl-fifo-tail-box ctrl))))
+        (let ((entry (%handoff-lc-fifo-pop! (state-handoff-ctrl-fifo-ab ctrl))))
           (cond
            ((not entry)
             ;; Fallback if external code inserted keys directly into `store`.
@@ -171,8 +148,7 @@
                           (make-atomic-fxbox (hash-length store))
                           (make-atomic-fxbox +state-handoff-default-max-entries+)
                           (make-atomic-fxbox +state-handoff-default-max-inventory+)
-                          (box '())
-                          (box '())
+                          (make-atomic-box (make-handoff-lc-fifo-queue '() '()))
                           (make-atomic-fxbox 0)
                           gtbl)))
             ;; Seed ABA-free FIFO queue with any pre-existing resident response keys
@@ -181,9 +157,7 @@
               (lambda (rid _rec)
                 (let ((gen (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-fifo-gen-atom ctrl) 1 'acquire-release) 1)))
                   (hash-put! gtbl rid gen)
-                  (%fifo-push! (state-handoff-ctrl-fifo-head-box ctrl)
-                               (state-handoff-ctrl-fifo-tail-box ctrl)
-                               (cons rid gen))))
+                  (%handoff-lc-fifo-push! (state-handoff-ctrl-fifo-ab ctrl) (cons rid gen))))
               store)
             (let lp ()
               (when (fx>= (hash-length %handoff-lc-tbl) +state-handoff-max-tracked-lifecycles+)
@@ -305,9 +279,7 @@
             (hash-put! store rid rec)
             (let ((gen (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-fifo-gen-atom ctrl) 1 'acquire-release) 1)))
               (hash-put! (state-handoff-ctrl-fifo-gen-tbl ctrl) rid gen)
-              (%fifo-push! (state-handoff-ctrl-fifo-head-box ctrl)
-                           (state-handoff-ctrl-fifo-tail-box ctrl)
-                           (cons rid gen)))
+              (%handoff-lc-fifo-push! (state-handoff-ctrl-fifo-ab ctrl) (cons rid gen)))
             (atomic-fxbox-fetch-add! (state-handoff-ctrl-imports-atom ctrl) 1 'acquire-release)
             (atomic-fxbox-set! (state-handoff-ctrl-stored-count-atom ctrl) (hash-length store) 'release)
             'imported)))))))

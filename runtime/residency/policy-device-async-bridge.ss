@@ -356,7 +356,8 @@
     (vector-set! v 1 (%make-idle-slot-entry 0))
     (make-metal-async-slot-lease-rec
       (make-completion-fifo-gate 'metal-async-slot-lease) v
-      (box 0) (box 0) (box 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (%lease-table-closed? (tbl : metal-async-slot-lease-rec)) => :boolean
   (not (fx= (atomic-fxbox-ref (metal-async-slot-lease-rec-closed-b tbl) 'acquire) 0)))
@@ -382,9 +383,9 @@
               ("inflight_count"   inf)
               ("closed"           (%lease-table-closed? tbl))
               ("lease_gen"        (atomic-fxbox-ref (metal-async-slot-lease-rec-gen-b tbl) 'acquire))
-              ("completed_count"  (unbox (metal-async-slot-lease-rec-completed-b tbl)))
-              ("failed_awaits"    (unbox (metal-async-slot-lease-rec-failed-b tbl)))
-              ("theft_rejections" (unbox (metal-async-slot-lease-rec-theft-b tbl))))))))
+              ("completed_count"  (atomic-fxbox-ref (metal-async-slot-lease-rec-completed-b tbl) (memory-order acquire)))
+              ("failed_awaits"    (atomic-fxbox-ref (metal-async-slot-lease-rec-failed-b tbl) (memory-order acquire)))
+              ("theft_rejections" (atomic-fxbox-ref (metal-async-slot-lease-rec-theft-b tbl) (memory-order acquire))))))))
 
 ;; Submit a non-blocking async Metal FFN job bound to exact 64-bit `(domain_tag, policy_seal)`.
 ;; Reserves slot `'idle -> 'submitting` under lock, invokes C11 FFI outside lock so Slot 0/1
@@ -504,7 +505,7 @@
                           (let* ((ldom    (hash-get cur "domain_tag"))
                                  (u32-col (= (%u32-low req-domain) (%u32-low ldom)))
                                  (tb      (metal-async-slot-lease-rec-theft-b tbl)))
-                            (set-box! tb (fx+ (unbox tb) 1))
+                            (atomic-fxbox-fetch-add! tb 1 (memory-order relaxed))
                             (values #f 403 (hash ("error"               "lease-policy-or-tenant-mismatch")
                                                  ("slot_id"             slot-id)
                                                  ("u32_domain_collided" u32-col)
@@ -540,10 +541,8 @@
                   (when (fx= (hash-get cur "lease_gen") gen)
                     (vector-set! sv slot-id (%make-idle-slot-entry gen)))
                   (if ok?
-                    (let ((cb (metal-async-slot-lease-rec-completed-b tbl)))
-                      (set-box! cb (fx+ (unbox cb) 1)))
-                    (let ((fb (metal-async-slot-lease-rec-failed-b tbl)))
-                      (set-box! fb (fx+ (unbox fb) 1))))))))
+                    (atomic-fxbox-fetch-add! (metal-async-slot-lease-rec-completed-b tbl) 1 (memory-order relaxed))
+                    (atomic-fxbox-fetch-add! (metal-async-slot-lease-rec-failed-b tbl) 1 (memory-order relaxed)))))))
           (values #t 200 (hash ("slot_id"       slot-id)
                                ("state"         'idle)
                                ("lease_gen"     gen)

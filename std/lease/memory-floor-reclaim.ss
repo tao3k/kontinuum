@@ -107,18 +107,18 @@
    (max-pinned-mib          : :fixnum)
    (aux-cap-mib             : :fixnum)
    ledger models-tbl slabs-tbl oc-tbl
-   (live-avail-box          : :box)
-   (pressure-box            : :box)
-   (pinned-mib-box          : :box)
-   (reclaim-kv-box          : :box)
-   (reclaim-oc-box          : :box)
-   (reclaim-slice-box       : :box)
-   (reclaim-aux-box         : :box)
-   (admit-ok-box            : :box)
-   (admit-deny-box          : :box)
-   (coresidency-block-box   : :box)
+   live-avail-box
+   pressure-box
+   pinned-mib-box
+   reclaim-kv-box
+   reclaim-oc-box
+   reclaim-slice-box
+   reclaim-aux-box
+   admit-ok-box
+   admit-deny-box
+   coresidency-block-box
    closed-box                      ;; SRFI-230 atomic-fxbox (0=open, 1=closed)
-   (actuator-fail-box       : :box))
+   actuator-fail-box)
   final: #t)
 
 (def (floor-governor-closed? (gov : memory-floor-gov)) => :boolean
@@ -128,8 +128,8 @@
   (call-with-completion-fifo-gate (memory-floor-gov-mu gov) thunk))
 
 (def (%floor-ctx gov (res-kind #f))
-  (let ((base (list (cons 'pressure-level (unbox (memory-floor-gov-pressure-box gov)))
-                    (cons 'live-avail-mib (unbox (memory-floor-gov-live-avail-box gov))))))
+  (let ((base (list (cons 'pressure-level (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)))
+                    (cons 'live-avail-mib (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire))))))
     (if res-kind (cons (cons 'residency-kind res-kind) base) base)))
 
 (def (%resident-total-mib (gov : memory-floor-gov)) => :fixnum
@@ -141,18 +141,18 @@
 (def (%debit-live-avail-locked! (gov : memory-floor-gov) (delta-mib : :fixnum))
   (when (fx> delta-mib 0)
     (let ((b (memory-floor-gov-live-avail-box gov)))
-      (set-box! b (fxmax 0 (fx- (unbox b) delta-mib))))))
+      (atomic-fxbox-set! b (fxmax 0 (fx- (atomic-fxbox-ref b (memory-order acquire)) delta-mib)) (memory-order release)))))
 
 ;; Only credit synthetic `live-avail` headroom outside `'critical` pressure; under `'critical`
 ;; (or OS probe failure), ONLY a verified OS telemetry sample may restore `live-avail-mib`.
 (def (%credit-live-avail-locked! (gov : memory-floor-gov) (delta-mib : :fixnum))
   (when (and (fx> delta-mib 0)
-             (not (eq? (unbox (memory-floor-gov-pressure-box gov)) 'critical)))
+             (not (eq? (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)) 'critical)))
     (let ((b (memory-floor-gov-live-avail-box gov)))
-      (set-box! b (fxmin (memory-floor-gov-total-ram-mib gov) (fx+ (unbox b) delta-mib))))))
+      (atomic-fxbox-set! b (fxmin (memory-floor-gov-total-ram-mib gov) (fx+ (atomic-fxbox-ref b (memory-order acquire)) delta-mib)) (memory-order release)))))
 
-(def (%inc-box! (b : :box) (delta : :fixnum := 1))
-  (set-box! b (fx+ (unbox b) delta)))
+(def (%inc-box! b (delta : :fixnum := 1))
+  (atomic-fxbox-fetch-add! b delta (memory-order relaxed)))
 
 ;;; =========================================================================
 ;;; 2. Deterministic 4-Stage Low-Memory Reclamation Ladder (ABBA-Free Phase-2)
@@ -265,7 +265,7 @@
           (begin
             (set! (%model-entry-state ent) 'hibernated)
             (let ((pb (memory-floor-gov-pinned-mib-box gov)))
-              (set-box! pb (fxmax 0 (fx- (unbox pb) e.weight-spine-mib))))
+              (atomic-fxbox-set! pb (fxmax 0 (fx- (atomic-fxbox-ref pb (memory-order acquire)) e.weight-spine-mib)) (memory-order release)))
             (let ((tot-f (fx+ slice-f tot-m)))
               (%inc-box! (memory-floor-gov-reclaim-aux-box gov) tot-f)
               tot-f))

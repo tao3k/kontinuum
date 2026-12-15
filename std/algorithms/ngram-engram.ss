@@ -16,7 +16,8 @@
 ;;;     `u16vector` calibrated scores in `0..1000`, strictly 14 bytes/slot).
 ;;;   - `engram-query-into!` and `engram-reset!` perform ZERO heap allocation.
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects)
 
 (export
@@ -76,7 +77,7 @@
    keys         ; u64vector[capacity]
    toks         ; u32vector[capacity]
    scores       ; u16vector[capacity] (0..1000 milli-survival)
-   count-box    ; box<fixnum> active entries
+   count-box    ; atomic-fxbox active entries
    footprint-mb ; integer ceiling MiB
    admission)   ; optional platform admission report metadata
   transparent: #t)
@@ -92,7 +93,7 @@
       (make-u64vector cap 0)
       (make-u32vector cap 0)
       (make-u16vector cap 0)
-      (box 0)
+      (make-atomic-fxbox 0)
       mb
       admission)))
 
@@ -101,7 +102,7 @@
   (u64vector-fill! (engram-table-keys tbl) +engram-empty-key+)
   (u32vector-fill! (engram-table-toks tbl) 0)
   (u16vector-fill! (engram-table-scores tbl) 0)
-  (set-box! (engram-table-count-box tbl) 0)
+  (atomic-fxbox-set! (engram-table-count-box tbl) 0 (memory-order release))
   tbl)
 
 ;; Insert/update `(ctx[start..start+len), slot-rank) -> (next-tok, score-milli)`.
@@ -133,8 +134,7 @@
             (u64vector-set! keys idx key)
             (u32vector-set! toks idx next-tok)
             (u16vector-set! scores idx sc)
-            (set-box! (engram-table-count-box tbl)
-                      (fx+ (unbox (engram-table-count-box tbl)) 1))
+            (atomic-fxbox-fetch-add! (engram-table-count-box tbl) 1 (memory-order relaxed))
             #t)
            ((= k key)
             (if (or (fx= (u32vector-ref toks idx) next-tok)

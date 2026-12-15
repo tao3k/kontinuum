@@ -170,3 +170,6 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/runtime/global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml][global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml]]
 - [[file:../../dev/sysml/runtime/global-runtime-fallback-catch-accounting-safety.sysml][global-runtime-fallback-catch-accounting-safety.sysml]]
 - [[file:../../dev/sysml/runtime/universal-exception-accounting-and-direct-capability-safety.sysml][universal-exception-accounting-and-direct-capability-safety.sysml]]
+- [[file:../../dev/proofs/lean/GlobalDefstructAtomicCellAndFifoSafety.lean][GlobalDefstructAtomicCellAndFifoSafety.lean]]
+- [[file:../../dev/proofs/quint/global_defstruct_atomic_cell_and_fifo_safety_negative_mutants.qnt][global_defstruct_atomic_cell_and_fifo_safety_negative_mutants.qnt]]
+- [[file:../../dev/sysml/runtime/global-defstruct-atomic-cell-and-fifo-safety.sysml][global-defstruct-atomic-cell-and-fifo-safety.sysml]]

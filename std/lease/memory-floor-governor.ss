@@ -112,8 +112,8 @@
     (:- (%with-floor-lock gov
           (lambda ()
             (and (not (floor-governor-closed? gov))
-                 (let ((pres (unbox (memory-floor-gov-pressure-box gov)))
-                       (lav  (unbox (memory-floor-gov-live-avail-box gov)))
+                 (let ((pres (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)))
+                       (lav  (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)))
                        (rsv  (memory-floor-gov-os-reserve-mib gov)))
                    (and (not (eq? pres 'critical))
                         (fx>= lav rsv)
@@ -159,10 +159,10 @@
         (make-completion-fifo-gate 'memory-floor-governor) policy
         total-ram-mib os-rsv eff-floor min-scr max-pin aux-cap
         lg (make-hash-table-eq) (make-hash-table-eq) (make-hash-table-eq)
-        (box avail0) (box pres0) (box 0)
-        (box 0) (box 0) (box 0) (box 0)
-        (box 0) (box 0) (box 0)
-        (make-atomic-fxbox 0) (box 0)))))
+        (make-atomic-fxbox avail0) (make-atomic-box pres0) (make-atomic-fxbox 0)
+        (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+        (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+        (make-atomic-fxbox 0) (make-atomic-fxbox 0)))))
 
 (def (floor-governor-update-telemetry! (gov : memory-floor-gov)
                                             (live-avail-mib : :fixnum)
@@ -179,8 +179,8 @@
                      (lvl     (if (memq pressure-override '(nominal warn critical))
                                 pressure-override
                                 (classify-os-pressure-from-avail-pct pct))))
-                (set-box! (memory-floor-gov-live-avail-box gov) clamped)
-                (set-box! (memory-floor-gov-pressure-box gov) lvl)
+                (atomic-fxbox-set! (memory-floor-gov-live-avail-box gov) clamped (memory-order release))
+                (atomic-box-set! (memory-floor-gov-pressure-box gov) lvl (memory-order release))
                 lvl))))
         :symbol)))
 
@@ -239,7 +239,7 @@
     (:- (%with-floor-lock gov
           (lambda ()
             (let* ((slabs (memory-floor-gov-slabs-tbl gov))
-                   (cur-p (unbox (memory-floor-gov-pinned-mib-box gov)))
+                   (cur-p (atomic-fxbox-ref (memory-floor-gov-pinned-mib-box gov) (memory-order acquire)))
                    (max-p (memory-floor-gov-max-pinned-mib gov)))
               (cond
                 ((or (floor-governor-closed? gov)
@@ -249,9 +249,9 @@
                      (and pinned-spine? (fx> (fx+ cur-p resident-mib) max-p)))
                  #f)
                 (else
-                 (let* ((live-av (unbox (memory-floor-gov-live-avail-box gov)))
+                 (let* ((live-av (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)))
                         (os-rsv  (memory-floor-gov-os-reserve-mib gov))
-                        (pres    (unbox (memory-floor-gov-pressure-box gov)))
+                        (pres    (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)))
                         (req     (list 0 0 resident-mib 0 0 resident-mib 0)))
                    (if (not (available-ram-admit? resident-mib live-av os-rsv pres))
                      #f
@@ -266,7 +266,7 @@
                                                     (lease-decision-handle dec)))
                            (%debit-live-avail-locked! gov resident-mib)
                            (when pinned-spine?
-                             (set-box! (memory-floor-gov-pinned-mib-box gov) (fx+ cur-p resident-mib)))
+                             (atomic-fxbox-set! (memory-floor-gov-pinned-mib-box gov) (fx+ cur-p resident-mib) (memory-order release)))
                            #t))))))))))
         :boolean)))
 
@@ -280,9 +280,9 @@
     (:- (%with-floor-lock gov
           (lambda ()
             (let ((ocs     (memory-floor-gov-oc-tbl gov))
-                  (live-av (unbox (memory-floor-gov-live-avail-box gov)))
+                  (live-av (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)))
                   (os-rsv  (memory-floor-gov-os-reserve-mib gov))
-                  (pres    (unbox (memory-floor-gov-pressure-box gov))))
+                  (pres    (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire))))
               (if (or (floor-governor-closed? gov)
                       (hash-key? ocs pool-id) (fx<= resident-mib 0)
                       (not (available-ram-admit? resident-mib live-av os-rsv pres)))
@@ -381,8 +381,8 @@
                     (%with-floor-lock gov
                       (lambda ()
                         (let* ((eff-fl (memory-floor-gov-effective-floor-mib gov))
-                               (pres   (unbox (memory-floor-gov-pressure-box gov)))
-                               (cur-p  (unbox (memory-floor-gov-pinned-mib-box gov)))
+                               (pres   (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)))
+                               (cur-p  (atomic-fxbox-ref (memory-floor-gov-pinned-mib-box gov) (memory-order acquire)))
                                (max-p  (memory-floor-gov-max-pinned-mib gov))
                                (mdls   (memory-floor-gov-models-tbl gov))
                                (ecnt   (hash-length mdls)))
@@ -414,12 +414,12 @@
                           (values 0 '()))))
             (%with-floor-lock gov
               (lambda ()
-                (let* ((pres (unbox (memory-floor-gov-pressure-box gov)))
+                (let* ((pres (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)))
                        (os-rsv (memory-floor-gov-os-reserve-mib gov))
                        (max-pin (memory-floor-gov-max-pinned-mib gov))
-                       (pin-after (unbox (memory-floor-gov-pinned-mib-box gov)))
+                       (pin-after (atomic-fxbox-ref (memory-floor-gov-pinned-mib-box gov) (memory-order acquire)))
                        (free-after (%free-floor-mib gov))
-                       (lav-after (unbox (memory-floor-gov-live-avail-box gov)))
+                       (lav-after (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)))
                        (mdls (memory-floor-gov-models-tbl gov))
                        (ecnt (hash-length mdls)))
                   (cond
@@ -465,7 +465,7 @@
                                  (make-%model-entry mid role sp-mib sl-mib sc-mib s.full-disk-mib 'active 0
                                                     bh (and dec-sl (lease-decision-handle dec-sl)) #f #f #f))
                                (%debit-live-avail-locked! gov smib)
-                               (set-box! (memory-floor-gov-pinned-mib-box gov) (fx+ pin-after sp-mib))
+                               (atomic-fxbox-set! (memory-floor-gov-pinned-mib-box gov) (fx+ pin-after sp-mib) (memory-order release))
                                (%inc-box! (memory-floor-gov-admit-ok-box gov))
                                (make-floor-admission-verdict
                                  #t 'admitted mid smib rec-mib (%free-floor-mib gov) rtrace)))))))))))))))))
@@ -499,7 +499,7 @@
                         (%credit-live-avail-locked! gov rel-mib)
                         (when was-active?
                           (let ((pb (memory-floor-gov-pinned-mib-box gov)))
-                            (set-box! pb (fxmax 0 (fx- (unbox pb) e.weight-spine-mib))))))
+                            (atomic-fxbox-set! pb (fxmax 0 (fx- (atomic-fxbox-ref pb (memory-order acquire)) e.weight-spine-mib)) (memory-order release)))))
                       rel?)))))))
         :boolean)))
 
@@ -512,15 +512,15 @@
                     (lambda ()
                       (let* ((ent  (and (not (floor-governor-closed? gov))
                                         (hash-get (memory-floor-gov-models-tbl gov) model-id)))
-                             (pres (unbox (memory-floor-gov-pressure-box gov))))
+                             (pres (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire))))
                         (if (not (and ent (eq? pres 'nominal)
                                       (eq? (%model-entry-role ent) 'aux-decision)
                                       (eq? (%model-entry-state ent) 'hibernated)))
                           (values 'deny #f #f #f)
                           (using (e ent :- %model-entry)
-                            (let* ((cur-pin  (unbox (memory-floor-gov-pinned-mib-box gov)))
+                            (let* ((cur-pin  (atomic-fxbox-ref (memory-floor-gov-pinned-mib-box gov) (memory-order acquire)))
                                    (max-pin  (memory-floor-gov-max-pinned-mib gov))
-                                   (lav      (unbox (memory-floor-gov-live-avail-box gov)))
+                                   (lav      (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)))
                                    (os-rsv   (memory-floor-gov-os-reserve-mib gov))
                                    (rehy-mib (fx+ e.weight-spine-mib e.scratch-mib)))
                               (cond
@@ -537,8 +537,8 @@
                                    (when ok?
                                      (set! (%model-entry-state ent) 'active)
                                      (%debit-live-avail-locked! gov rehy-mib)
-                                     (set-box! (memory-floor-gov-pinned-mib-box gov)
-                                               (fx+ cur-pin e.weight-spine-mib)))
+                                     (atomic-fxbox-set! (memory-floor-gov-pinned-mib-box gov)
+                                                        (fx+ cur-pin e.weight-spine-mib) (memory-order release)))
                                    (values (if ok? 'ok 'deny) #f #f #f))))))))))))
       (case status
         ((ok) #t)
@@ -562,10 +562,10 @@
                          (%inc-box! (memory-floor-gov-actuator-fail-box gov))
                          (if mounted? 'rollback-phys 'fail))
                        (using (e ent :- %model-entry)
-                         (let* ((pres (unbox (memory-floor-gov-pressure-box gov)))
-                                (cur-pin (unbox (memory-floor-gov-pinned-mib-box gov)))
+                         (let* ((pres (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)))
+                                (cur-pin (atomic-fxbox-ref (memory-floor-gov-pinned-mib-box gov) (memory-order acquire)))
                                 (max-pin (memory-floor-gov-max-pinned-mib gov))
-                                (lav (unbox (memory-floor-gov-live-avail-box gov)))
+                                (lav (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)))
                                 (os-rsv (memory-floor-gov-os-reserve-mib gov))
                                 (rehy-mib (fx+ e.weight-spine-mib e.scratch-mib)))
                            (if (and (eq? pres 'nominal)
@@ -577,8 +577,8 @@
                              (begin
                                (set! (%model-entry-state ent) 'active)
                                (%debit-live-avail-locked! gov rehy-mib)
-                               (set-box! (memory-floor-gov-pinned-mib-box gov)
-                                         (fx+ cur-pin e.weight-spine-mib))
+                               (atomic-fxbox-set! (memory-floor-gov-pinned-mib-box gov)
+                                                  (fx+ cur-pin e.weight-spine-mib) (memory-order release))
                                'ok)
                              (begin
                                (set! (%model-entry-state ent) 'hibernated)
@@ -614,19 +614,19 @@
               ("layer_slice_mib"                 (s64vector-ref lv 4))
               ("delc_kv_mib"                     (s64vector-ref lv 5))
               ("scratch_mib"                     (s64vector-ref lv 6))
-              ("pinned_mib"                      (unbox (memory-floor-gov-pinned-mib-box gov)))
+              ("pinned_mib"                      (atomic-fxbox-ref (memory-floor-gov-pinned-mib-box gov) (memory-order acquire)))
               ("headroom_mib"                    (fxmax 0 (fx- eff-fl res-tot)))
-              ("live_avail_mib"                  (unbox (memory-floor-gov-live-avail-box gov)))
-              ("pressure_level"                  (unbox (memory-floor-gov-pressure-box gov)))
+              ("live_avail_mib"                  (atomic-fxbox-ref (memory-floor-gov-live-avail-box gov) (memory-order acquire)))
+              ("pressure_level"                  (atomic-box-ref (memory-floor-gov-pressure-box gov) (memory-order acquire)))
               ("conserved"                       (lease-ledger-conserved? lg))
-              ("reclaim_kv_condensed_mib"        (unbox (memory-floor-gov-reclaim-kv-box gov)))
-              ("reclaim_overclock_shed_mib"      (unbox (memory-floor-gov-reclaim-oc-box gov)))
-              ("reclaim_layer_slice_evicted_mib" (unbox (memory-floor-gov-reclaim-slice-box gov)))
-              ("reclaim_aux_hibernated_mib"      (unbox (memory-floor-gov-reclaim-aux-box gov)))
-              ("admissions_ok"                   (unbox (memory-floor-gov-admit-ok-box gov)))
-              ("admissions_denied"               (unbox (memory-floor-gov-admit-deny-box gov)))
-              ("co_residency_blocks"             (unbox (memory-floor-gov-coresidency-block-box gov)))
-              ("actuator_failures"               (unbox (memory-floor-gov-actuator-fail-box gov))))))))
+              ("reclaim_kv_condensed_mib"        (atomic-fxbox-ref (memory-floor-gov-reclaim-kv-box gov) (memory-order acquire)))
+              ("reclaim_overclock_shed_mib"      (atomic-fxbox-ref (memory-floor-gov-reclaim-oc-box gov) (memory-order acquire)))
+              ("reclaim_layer_slice_evicted_mib" (atomic-fxbox-ref (memory-floor-gov-reclaim-slice-box gov) (memory-order acquire)))
+              ("reclaim_aux_hibernated_mib"      (atomic-fxbox-ref (memory-floor-gov-reclaim-aux-box gov) (memory-order acquire)))
+              ("admissions_ok"                   (atomic-fxbox-ref (memory-floor-gov-admit-ok-box gov) (memory-order acquire)))
+              ("admissions_denied"               (atomic-fxbox-ref (memory-floor-gov-admit-deny-box gov) (memory-order acquire)))
+              ("co_residency_blocks"             (atomic-fxbox-ref (memory-floor-gov-coresidency-block-box gov) (memory-order acquire)))
+              ("actuator_failures"               (atomic-fxbox-ref (memory-floor-gov-actuator-fail-box gov) (memory-order acquire))))))))
 
 (def (floor-governor-close! (gov : memory-floor-gov)) => :fixnum
   (let ((prev (atomic-fxbox-compare-and-swap! (memory-floor-gov-closed-box gov) 0 1 'acquire-release)))
@@ -638,7 +638,7 @@
                 (hash-clear! (memory-floor-gov-models-tbl gov))
                 (hash-clear! (memory-floor-gov-slabs-tbl gov))
                 (hash-clear! (memory-floor-gov-oc-tbl gov))
-                (set-box! (memory-floor-gov-pinned-mib-box gov) 0)
+                (atomic-fxbox-set! (memory-floor-gov-pinned-mib-box gov) 0 (memory-order release))
                 n)))
           :fixnum))))
 

@@ -240,7 +240,7 @@
   ((mu              : :object)
    (local-node-id   : :string)
    (max-stale       : :integer)
-   (pending-b       :~ box?)
+   (pending-b       : :t)
    (quarantine-tbl  : :t)
    (ingested-b      : :t)
    (rejected-bad-b  : :t)
@@ -254,7 +254,7 @@
     (make-completion-fifo-gate 'kont-fed-strat-inbox)
     local-node-id
     (if (> max-stale-epochs 0) max-stale-epochs 0)
-    (box '())
+    (make-atomic-box '())
     (make-hash-table-eq)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -291,12 +291,12 @@
      (else
       (let ((status
              (:- (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
-                   (let ((pend (unbox (federated-strategy-inbox-pending-b inb))))
+                   (let ((pend (atomic-box-ref (federated-strategy-inbox-pending-b inb) (memory-order acquire))))
                      (cond
                       ((hash-key? (federated-strategy-inbox-quarantine-tbl inb) nm) 'quarantined)
                       ((>= (length pend) +max-inbox-pending+) 'overflow)
                       (else
-                       (set-box! (federated-strategy-inbox-pending-b inb) (cons prop pend))
+                       (atomic-box-set! (federated-strategy-inbox-pending-b inb) (cons prop pend) (memory-order release))
                        'ok))))
                  :symbol)))
         (if (eq? status 'ok)
@@ -314,11 +314,11 @@
                               (min-cooldown : :fixnum))
   => :list
   (:- (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
-        (let* ((raw   (reverse (unbox (federated-strategy-inbox-pending-b inb))))
+        (let* ((raw   (reverse (atomic-box-ref (federated-strategy-inbox-pending-b inb) (memory-order acquire))))
                (q-tbl (federated-strategy-inbox-quarantine-tbl inb))
                (max-s (federated-strategy-inbox-max-stale inb))
                (ok    '()))
-          (set-box! (federated-strategy-inbox-pending-b inb) '())
+          (atomic-box-set! (federated-strategy-inbox-pending-b inb) '() (memory-order release))
           (for-each
             (lambda (p)
               (let* ((ep  (federated-strategy-proposal-epoch p))
@@ -456,7 +456,7 @@
 (def (inbox-stats (inb : federated-strategy-inbox))
   (let-values (((pend qcnt)
                 (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
-                  (values (length (unbox (federated-strategy-inbox-pending-b inb)))
+                  (values (length (atomic-box-ref (federated-strategy-inbox-pending-b inb) (memory-order acquire)))
                           (hash-length (federated-strategy-inbox-quarantine-tbl inb))))))
     (hash ("local_node_id"    (federated-strategy-inbox-local-node-id inb))
           ("pending_count"    pend)
@@ -575,7 +575,7 @@
         (neg-pub-b      (make-atomic-fxbox 0))
         (last-pub-gen-b (make-atomic-fxbox 0))
         (ae-cursor-b    (make-atomic-fxbox 0))
-        (neg-q-b        (box '()))
+        (neg-q-b        (make-atomic-box '()))
         (neg-mu         (make-completion-fifo-gate 'kont-fed-neg-q))
         (ae-cap         (if (fx> anti-entropy-budget 0) anti-entropy-budget 0))
         (cad            (if (fx> every-events 1) every-events 1)))
@@ -589,10 +589,10 @@
                                     (max 50 (min 99 neg-u-x100))
                                     (max 1 ev-n))))
                     (with-completion-fifo-gate neg-mu
-                      (let ((q (unbox neg-q-b)))
+                      (let ((q (atomic-box-ref neg-q-b (memory-order acquire))))
                         (if (>= (length q) +max-neg-evidence-queue+)
                           #f
-                          (begin (set-box! neg-q-b (cons item q)) #t))))))
+                          (begin (atomic-box-set! neg-q-b (cons item q) (memory-order release)) #t))))))
               .on-fire!:
                 (lambda (_ctx)
                   (let* ((ctrl (if (self-evolution-controller? gov)
@@ -607,10 +607,10 @@
                     ;; 1. Drain queued negative-evidence rollback alerts (bounded by max(1, ae-cap))
                     (let* ((neg-lim   (if (fx> ae-cap 0) ae-cap 1))
                            (neg-batch (with-completion-fifo-gate neg-mu
-                                        (let lp ((xs (reverse (unbox neg-q-b))) (k 0) (take '()))
+                                        (let lp ((xs (reverse (atomic-box-ref neg-q-b (memory-order acquire)))) (k 0) (take '()))
                                           (if (or (null? xs) (fx>= k neg-lim))
                                             (begin
-                                              (set-box! neg-q-b (reverse xs))
+                                              (atomic-box-set! neg-q-b (reverse xs) (memory-order release))
                                               (reverse take))
                                             (lp (cdr xs) (fx+ k 1) (cons (car xs) take)))))))
                       (for-each
