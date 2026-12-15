@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc remote-moe-full-warm!)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/wire/features/route-dispatch/types

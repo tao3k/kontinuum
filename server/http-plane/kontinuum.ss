@@ -12,7 +12,7 @@
 ;;;   kontinuum gateway [http-port]   0-MB-GPU Delimited-Continuation SSE gateway
 ;;;   kontinuum mesh [flags]          Co-resident IDWR Mesh EMMU serving daemon
 ;;;   kontinuum router [flags]        Multi-node EMMU cluster router / K8s GIE EPP coordinator
-;;;   kontinuum desktop [worker-port] Interactive Cognitive DAG control-plane CLI
+;;;   kontinuum repl [worker-port]    Interactive Cognitive DAG control-plane CLI
 ;;;   kontinuum help | -h | --help    Print this help message
 ;;;   kontinuum version | --version   Print version banner
 
@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
-        (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
+        (rename-in :tao3k/kontinuum/server/delimited-control/cli (main control-plane-cli-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/moe-worker-main (main worker-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
@@ -70,15 +70,15 @@
          (let ((rc (run-kontinuum-config-subcommand! rest)))
            (unless (fx= rc 0) (host-process-exit! rc))))
         ((gateway)
-         (apply desktop-main (cons "serve" rest)))
+         (apply control-plane-cli-main (cons "serve" rest)))
         ((worker)
          (apply worker-main rest))
         ((mesh)
          (apply mesh-main rest))
         ((router)
          (apply router-main rest))
-        ((desktop)
-         (apply desktop-main rest))
+        ((repl)
+         (apply control-plane-cli-main rest))
         (else
          (display (string-append "Unknown subcommand: " (car rest) "\n\n"
                                  (kontinuum-usage-string))

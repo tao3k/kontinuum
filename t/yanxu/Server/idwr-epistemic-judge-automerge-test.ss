@@ -17,7 +17,7 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/session-timeline
@@ -103,7 +103,7 @@
          (http-port   19552)
          (g4-path (%resolve ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
          (q4-path (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
-         (sess  (make-desktop-session-controller worker-port))
+         (sess  (make-worker-session-controller worker-port))
          (plane (make-idwr-delimited-control-plane sess))
          (tg    (open-gguf-bpe-tokenizer g4-path))
          (tq    (open-gguf-bpe-tokenizer q4-path))

@@ -20,14 +20,14 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/http-sse
         (only-in :tao3k/kontinuum/server/delimited-control/cli
                  idwr-cli-dag-workflow-admitted?
-                 run-idwr-desktop-cli!))
+                 run-idwr-control-plane-cli!))
 
 (def %json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -92,7 +92,7 @@
       ;; Part A: Full Unified CLI Cognitive DAG Lifecycle + COW Multi-Shot `/auto-merge`!
       (displayln "=== Phase 48 Part A: Unified CLI Cognitive DAG + Multi-Shot /auto-merge ===")
       (let ((res
-              (run-idwr-desktop-cli! 19531
+              (run-idwr-control-plane-cli! 19531
                 (list
                   "/turn gemma Design delimited continuation DAG"
                   "/branch alt1 1 qwen Explore Qwen4 40L specialist branch"
@@ -120,7 +120,7 @@
       (displayln "=== Phase 48 Part B: HTTP POST /v1/sessions/auto-merge (Multi-Shot COW) ===")
       (let* ((g4-path (%resolve ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
              (q4-path (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
-             (sess  (make-desktop-session-controller 19535))
+             (sess  (make-worker-session-controller 19535))
              (plane (make-idwr-delimited-control-plane sess))
              (tg    (open-gguf-bpe-tokenizer g4-path))
              (tq    (open-gguf-bpe-tokenizer q4-path))

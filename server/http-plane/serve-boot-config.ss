@@ -55,7 +55,7 @@
     "  kontinuum worker [worker-port]\n"
     (proto-format-cli-mesh-usage) "\n"
     (proto-format-cli-router-usage) "\n"
-    "  kontinuum desktop [worker-port]\n"
+    "  kontinuum repl [worker-port]\n"
     "  kontinuum config <sync|show|check|domains|doctor|export|presets|plan-preset|schema|explain|history|plan> --config-dir <DIR>\n"
     "  kontinuum help | --help | -h\n"
     "  kontinuum version | --version | -V\n"))
@@ -91,7 +91,7 @@
 (def (parse-kontinuum-cli-command args (has-model-env? #f))
   (cond
    ((null? args)
-    (if has-model-env? (values 'serve '()) (values 'desktop '())))
+    (if has-model-env? (values 'serve '()) (values 'repl '())))
    ((or (string=? (car args) "help") (string=? (car args) "--help") (string=? (car args) "-h"))
     (values 'help '()))
    ((or (string=? (car args) "version") (string=? (car args) "--version") (string=? (car args) "-V"))
@@ -104,9 +104,9 @@
     (values 'mesh (cdr args)))
    ((or (string=? (car args) "router") (string=? (car args) "cluster-router"))
     (values 'router (cdr args)))
-   ((or (string=? (car args) "desktop") (string=? (car args) "cli") (string=? (car args) "repl"))
-    (values 'desktop (cdr args)))
-   ((string->number (car args)) (values 'desktop args))
+   ((or (string=? (car args) "repl") (string=? (car args) "cli"))
+    (values 'repl (cdr args)))
+   ((string->number (car args)) (values 'repl args))
    (else (values 'unknown args))))
 
 ;; Canonical POO base prototype for production server boot parameters.

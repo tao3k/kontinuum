@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search)
 
@@ -175,7 +175,7 @@
            (pre-toks (cdr (assq 'pre-toks cut)))
            (pre-ple  (cdr (assq 'pre-ple cut)))
            (rem-toks (cdr (assq 'remaining-toks cut)))
-           (sess     (make-desktop-session-controller new-port))
+           (sess     (make-worker-session-controller new-port))
            (plane    (make-idwr-delimited-control-plane sess)))
       (try
         (session-open-worker! sess)

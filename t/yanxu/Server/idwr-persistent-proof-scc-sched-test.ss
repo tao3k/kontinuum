@@ -8,12 +8,12 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/http-sse
-        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-desktop-cli!))
+        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-control-plane-cli!))
 
 (def %json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -78,7 +78,7 @@
          (max-ab-b (box 0)))
     (try
       ;; Part 1: Gateway A proves dual oracle (sysml+cbmc) & saves FNV-1a-sealed proof ledger
-      (let* ((sess-a  (make-desktop-session-controller 19612))
+      (let* ((sess-a  (make-worker-session-controller 19612))
              (plane-a (make-idwr-delimited-control-plane sess-a))
              (gw-a    (make-openai-sse-gateway 19611 sess-a plane-a tok-g tok-q)))
         (try
@@ -131,7 +131,7 @@
           (lambda (p) (display mut p))))
 
       ;; Part 2: Fresh Gateway B + Fresh Worker PID reloads proof ledger + runs SCC scheduler
-      (let* ((sess-b  (make-desktop-session-controller 19614))
+      (let* ((sess-b  (make-worker-session-controller 19614))
              (plane-b (make-idwr-delimited-control-plane sess-b))
              (gw-b    (make-openai-sse-gateway 19613 sess-b plane-b tok-g tok-q)))
         (try
@@ -198,7 +198,7 @@
               (stop-openai-sse-gateway! gw-b)
               (let ((ex-b (session-close! sess-b)))
                 ;; Part 3: Unified CLI `/load-proofs` + `/dual-verify-merge` (0 subprocs!) + `/schedule-plan`
-                (let* ((cli-rep (run-idwr-desktop-cli! 19615
+                (let* ((cli-rep (run-idwr-control-plane-cli! 19615
                                   (list (string-append "/load-proofs " ledger-path)
                                         "/turn gemma CLI cross-PID cache root"
                                         "/dual-verify-merge 1 cp CLI cached dual merge"

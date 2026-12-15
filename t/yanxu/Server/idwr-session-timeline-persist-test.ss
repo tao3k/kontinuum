@@ -23,7 +23,7 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
@@ -117,7 +117,7 @@
     (try
       (displayln "=== Phase 45 REQ-IDWR-42: Persistent Sealed Timeline Snapshots & Cross-PID Rewind ===")
       ;; 1. Gateway Instance A (Worker PID A): run 2 turns on Gemma-4-26B, save to disk, shutdown!
-      (let* ((sess-a  (make-desktop-session-controller 19501))
+      (let* ((sess-a  (make-worker-session-controller 19501))
              (plane-a (make-idwr-delimited-control-plane sess-a))
              (gw-a    (make-openai-sse-gateway 19502 sess-a plane-a tg tq)))
         (try
@@ -154,7 +154,7 @@
       (%tamper-copy! snap-ok snap-bad)
 
       ;; 3. Brand-new Gateway Instance B (fresh SessionTimelineStore. + distinct Worker OS PID B!)
-      (let* ((sess-b  (make-desktop-session-controller 19503))
+      (let* ((sess-b  (make-worker-session-controller 19503))
              (plane-b (make-idwr-delimited-control-plane sess-b))
              (gw-b    (make-openai-sse-gateway 19504 sess-b plane-b tg tq)))
         (try

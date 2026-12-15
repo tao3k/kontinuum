@@ -10,7 +10,7 @@ Formal Red-Blue Proof:
        `absent` or `complete` artifacts, never truncated writes.
      - Fail-safe fallback to `newLibraryWithSource` preserves total load liveness
        when an external offline Metal compiler is absent or fails.
-  2. Unified AOT Worker & Lazy Boot (`moe-worker-main.ss`, `desktop-session.ss`,
+  2. Unified AOT Worker & Lazy Boot (`moe-worker-main.ss`, `worker-session.ss`,
      `cli.ss`, `http-sse.ss`):
      - Unified AOT Coordinator + Worker eliminates double `gxi` `dlopen` (`2 -> 0`)
        while lazy tokenizer and lazy sliding-router boot keep `coordGpuMb = 0`

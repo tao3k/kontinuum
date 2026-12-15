@@ -8,12 +8,12 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/http-sse
-        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-desktop-cli!))
+        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-control-plane-cli!))
 
 (def %json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -83,7 +83,7 @@
          (wport 19622)
          (tok-g (open-gguf-bpe-tokenizer ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
          (tok-q (open-gguf-bpe-tokenizer ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
-         (sess  (make-desktop-session-controller wport))
+         (sess  (make-worker-session-controller wport))
          (plane (make-idwr-delimited-control-plane sess))
          (gw    (make-openai-sse-gateway hport sess plane tok-g tok-q)))
     (try
@@ -178,7 +178,7 @@
           (stop-openai-sse-gateway! gw)
           (let ((ex-a (session-close! sess)))
             ;; Part B: Unified CLI `/verified-workflow`
-            (let* ((cli-rep (run-idwr-desktop-cli! 19623
+            (let* ((cli-rep (run-idwr-control-plane-cli! 19623
                               (list "/verified-workflow"
                                     "/audit"
                                     "/quit")))

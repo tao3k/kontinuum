@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 32 Live Apple M2 Pro Mid-Burst Pressure Preemption & Lossless
-;;; Continuation Handoff + Zero-GPU Desktop Session Controller (`REQ-IDWR-29`, `gxi -:p4`):
+;;; Continuation Handoff + Zero-GPU Worker Session Controller (`REQ-IDWR-29`, `gxi -:p4`):
 ;;;   Proves across 2 separate OS processes (Coordinator = 0 MB GPU weights):
 ;;;     Turn 1: Steady 24-token `Gemma-4-26B` 30L prompt (1 epoch, high-speed 1-CB).
 ;;;     Turn 2: Cross-model instant reclaim (`Gemma-4 -> Qwen4-35B`) + LIVE Mid-Burst
@@ -14,7 +14,7 @@
 ;;;     Turn 3: Headroom relaxes -> Automatic up-shift back to `Qwen4-35B` `600 MiB`
 ;;;             1-CB 32-token high-speed prompt (`> 50+ E2E tok/s` in `~850 MiB` RSS).
 
-(import :tao3k/kontinuum/server/idwr-mesh/desktop-session)
+(import :tao3k/kontinuum/server/idwr-mesh/worker-session)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))
@@ -44,11 +44,11 @@
   (must (not (idwr-preemptible-handoff-admitted? 12 4 8 1 1 1 1 600 0 0 1 0)) "req29 reject skip downshift")
   (displayln "P32_CONTRACT_REQ_IDWR_29_OK")
 
-  (let ((sess (make-desktop-session-controller 19432)))
+  (let ((sess (make-worker-session-controller 19432)))
     (try
       (let* ((vm (session-open-worker! sess))
              (av (cdr (assq 'avail-ram-mb vm))))
-        (displayln "DesktopSessionController ready (0 MB GPU) | Live macOS avail=" av " MiB")
+        (displayln "WorkerSessionController ready (0 MB GPU) | Live macOS avail=" av " MiB")
 
         ;; Prewarm Gemma-4-26B + Turn 1: 24-token high-speed prompt (no preemption)
         (session-run-prompt! sess "Warmup Gemma-4 30L slab" 1 2 6144 0)

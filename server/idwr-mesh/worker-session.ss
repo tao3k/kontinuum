@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Zero-GPU Desktop Session Controller & Mid-Burst Preemption
+;;; Zero-GPU Worker Session Controller & Mid-Burst Preemption
 ;;; Lossless Continuation Handoff (`REQ-IDWR-29`, `< 200L`).
-;;;   - Open-world `:clan/poo/object` (`DesktopSessionController.` inherits
+;;;   - Open-world `:clan/poo/object` (`WorkerSessionController.` inherits
 ;;;     `EpistemicEngine.`), running inside the `0-MB-GPU` Coordinator OS process.
 ;;;   - Launches and manages a single-active-big-MoE Worker OS process over
 ;;;     binary TCP `fast-rpc`.
@@ -28,17 +28,17 @@
 (export
   idwr-preemptible-handoff-admitted?
   prompt->seed-token
-  DesktopSessionController.
-  make-desktop-session-controller
+  WorkerSessionController.
+  make-worker-session-controller
   session-open-worker!
   session-run-prompt!
   session-summary
-  session-close! desktop-session-fault-count reset-desktop-session-fault-count!)
+  session-close! worker-session-fault-count reset-worker-session-fault-count!)
 
-(def *desktop-session-fault-count* (make-atomic-fxbox 0))
-(def (desktop-session-fault-count) => :fixnum (atomic-fxbox-ref *desktop-session-fault-count* (memory-order acquire)))
-(def (reset-desktop-session-fault-count!) => :void (atomic-fxbox-set! *desktop-session-fault-count* 0 (memory-order release)) (void))
-(def (%desktop-session-record-fault! _e) (atomic-fxbox-fetch-add! *desktop-session-fault-count* 1 (memory-order relaxed)) (void))
+(def *worker-session-fault-count* (make-atomic-fxbox 0))
+(def (worker-session-fault-count) => :fixnum (atomic-fxbox-ref *worker-session-fault-count* (memory-order acquire)))
+(def (reset-worker-session-fault-count!) => :void (atomic-fxbox-set! *worker-session-fault-count* 0 (memory-order release)) (void))
+(def (%worker-session-record-fault! _e) (atomic-fxbox-fetch-add! *worker-session-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (idwr-preemptible-handoff-admitted? target-tokens e1-tokens e2-tokens e1-early
                                          cursor-matched e1-mode e2-mode e2-slab-mb
@@ -52,8 +52,8 @@
   ;; Deterministic FNV-1a 32-bit hash mapped into valid vocabulary range [1..247999]
   (+ 1 (modulo (fnv32-string prompt-str) 247999)))
 
-(.def (DesktopSessionController. self [EpistemicEngine.])
-  engine-id:        'desktop-session-controller
+(.def (WorkerSessionController. self [EpistemicEngine.])
+  engine-id:        'worker-session-controller
   role:             'zero-gpu-session-coordinator
   tcp-port:         19432
   worker-script:    "t/yanxu/Server/idwr-moe-worker-proc.ss"
@@ -66,9 +66,9 @@
   reclaimed-mb-box: #f
   coord-rss0-box:   #f)
 
-(def (make-desktop-session-controller (p-port 19432)
-                                      (p-worker "t/yanxu/Server/idwr-moe-worker-proc.ss"))
-  (.o (:: @ DesktopSessionController.)
+(def (make-worker-session-controller (p-port 19432)
+                                     (p-worker "t/yanxu/Server/idwr-moe-worker-proc.ss"))
+  (.o (:: @ WorkerSessionController.)
     tcp-port:         p-port
     worker-script:    p-worker
     proc-box:         (box #f)
@@ -104,12 +104,12 @@
                                    stdin?: (not is-gxi?) stdout?: #t stderr?: #f)))
     (let wait-ready ()
       (let ((line (read-line proc)))
-        (when (eof-object? line) (error "DesktopSessionController: worker exited before READY"))
+        (when (eof-object? line) (error "WorkerSessionController: worker exited before READY"))
         (unless (string-prefix? "MOE_WORKER_READY" line)
           (wait-ready))))
     ;; Arm zero-polling parent-pipe EOF watchdog on AOT worker (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`)
     (unless is-gxi?
-      (with-catch %desktop-session-record-fault!
+      (with-catch %worker-session-record-fault!
         (lambda ()
           (let ((arm (make-u8vector 1 65)))
             (host-port-write-subu8vector! arm 0 1 proc)
@@ -122,7 +122,7 @@
 (def (session-run-prompt! sess prompt-str task-kind target-tokens
                           (headroom-mb 6144) (mid-headroom-mb 0))
   (let* ((client (unbox (.@ sess client-box)))
-         (_ (unless client (error "DesktopSessionController: worker not open")))
+         (_ (unless client (error "WorkerSessionController: worker not open")))
          (seed-tok (prompt->seed-token prompt-str))
          (packed-hr (+ (bitwise-and headroom-mb #xFFFF)
                        (arithmetic-shift (bitwise-and mid-headroom-mb #xFFFF) 16)))
@@ -197,7 +197,7 @@
     (let ((client (unbox (.@ sess client-box)))
           (proc (unbox (.@ sess proc-box))))
       (set-box! (.@ sess closed-box) #t)
-      (when client (with-catch %desktop-session-record-fault! (lambda () (remote-moe-shutdown! client))))
+      (when client (with-catch %worker-session-record-fault! (lambda () (remote-moe-shutdown! client))))
       (let ((st (if proc (host-process-handle-status proc) 0)))
-        (when proc (with-catch %desktop-session-record-fault! (lambda () (host-port-close! proc))))
+        (when proc (with-catch %worker-session-record-fault! (lambda () (host-port-close! proc))))
         st))))

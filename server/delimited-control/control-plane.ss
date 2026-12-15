@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session)
+        :tao3k/kontinuum/server/idwr-mesh/worker-session)
 
 (export
   idwr-delimited-control-admitted?

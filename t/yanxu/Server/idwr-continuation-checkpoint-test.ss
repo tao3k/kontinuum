@@ -18,7 +18,7 @@
 ;;;        the remaining 16 tokens + `16x` Cold `PLE` (`16 + 16 = 32/32` tokens,
 ;;;        `32x` Cold `PLE`, `nan = 0`, `REQ-IDWR-32 = #t`).
 
-(import :tao3k/kontinuum/server/idwr-mesh/desktop-session
+(import :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/checkpoint)
 
@@ -47,7 +47,7 @@
   (let* ((ckpt-path "/tmp/idwr_p35_continuation_cut.ckpt")
          (bad-path  "/tmp/idwr_p35_tampered_cut.ckpt")
          (ckptr     (make-portable-continuation-checkpointer))
-         (sess-a    (make-desktop-session-controller 19435))
+         (sess-a    (make-worker-session-controller 19435))
          (plane-a   (make-idwr-delimited-control-plane sess-a)))
     (try
       ;; 2. Session A: Run 16 tokens of a 32-token Qwen4-35B + Cold PLE reasoning turn,

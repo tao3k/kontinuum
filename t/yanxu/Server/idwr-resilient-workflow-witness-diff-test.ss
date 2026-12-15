@@ -23,12 +23,12 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/http-sse
-        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-desktop-cli!))
+        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-control-plane-cli!))
 
 (def %json-opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
@@ -94,7 +94,7 @@
          (snap-cli "/tmp/kont_p58_cli_snap.tl")
          (tok-g  (open-gguf-bpe-tokenizer ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
          (tok-q  (open-gguf-bpe-tokenizer ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
-         (sess   (make-desktop-session-controller wport))
+         (sess   (make-worker-session-controller wport))
          (plane  (make-idwr-delimited-control-plane sess))
          (gw     (make-openai-sse-gateway hport sess plane tok-g tok-q))
          (http-500-cnt (box 0))
@@ -253,7 +253,7 @@
                                     (stop-openai-sse-gateway! gw)
                                     (let ((gw-exit (session-close! sess)))
                                       ;; 5. Unified Desktop CLI `/verified-workflow` + `/save` + `/diff-snapshots`
-                                      (let* ((cli-res (run-idwr-desktop-cli! cport
+                                      (let* ((cli-res (run-idwr-control-plane-cli! cport
                                                         (list "/verified-workflow"
                                                               (string-append "/save " snap-cli)
                                                               (string-append "/diff-snapshots " snap-a " " snap-cli)

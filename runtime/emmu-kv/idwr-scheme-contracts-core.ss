@@ -30,7 +30,7 @@
   c-kont-idwr-delimited-control-admitted
   c-kont-idwr-resilient-pruned-admitted
   c-kont-idwr-portable-ckpt-admitted
-  c-kont-idwr-desktop-cli-admitted
+  c-kont-idwr-control-plane-cli-admitted
   c-kont-idwr-streaming-emit-admitted
   c-kont-idwr-openai-sse-admitted
   c-kont-idwr-sse-disconn-abort-admitted
@@ -138,7 +138,7 @@
 (def (c-kont-idwr-portable-ckpt-admitted seal-verified tamper-rejected hibernated-worker-exited hibernated-worker-rss-mb resumed-new-pid cursor-exact-match target-tokens pre-tokens post-tokens max-active-big-models coord-gpu-mb total-nan-inf)
   (if (or (< target-tokens 2) (> target-tokens 128) (< pre-tokens 1) (< post-tokens 1) (not (= seal-verified 1)) (not (= tamper-rejected 1)) (not (= hibernated-worker-exited 1)) (not (= hibernated-worker-rss-mb 0)) (not (= resumed-new-pid 1)) (not (= cursor-exact-match 1)) (not (= (+ pre-tokens post-tokens) target-tokens)) (> max-active-big-models 1) (not (= coord-gpu-mb 0)) (not (= total-nan-inf 0))) 0 1))
 
-(def (c-kont-idwr-desktop-cli-admitted commands-executed fork-cmd-ok park-cmd-ok hibernate-cmd-ok resume-cmd-ok max-active-big-models coord-gpu-mb worker-exit-zero total-nan-inf)
+(def (c-kont-idwr-control-plane-cli-admitted commands-executed fork-cmd-ok park-cmd-ok hibernate-cmd-ok resume-cmd-ok max-active-big-models coord-gpu-mb worker-exit-zero total-nan-inf)
   (if (or (< commands-executed 5) (> commands-executed 256) (not (= fork-cmd-ok 1)) (not (= park-cmd-ok 1)) (not (= hibernate-cmd-ok 1)) (not (= resume-cmd-ok 1)) (not (= worker-exit-zero 1)) (> max-active-big-models 1) (not (= coord-gpu-mb 0)) (not (= total-nan-inf 0))) 0 1))
 
 (def (c-kont-idwr-streaming-emit-admitted real-gguf-vocab-size prompt-tokens-encoded tokens-generated pieces-emitted nonempty-decoded-pieces stop-abort-honored max-active-big-models coord-gpu-mb total-nan-inf)

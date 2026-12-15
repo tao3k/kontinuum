@@ -2,30 +2,30 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 36 Live Apple M2 Pro Unified Desktop Control-Plane CLI Test
+;;; Phase 36 Live Apple M2 Pro Unified Control-Plane CLI Test
 ;;; (`server/delimited-control/cli.ss`, `REQ-IDWR-33`, `gxi -:p4`):
 ;;;   Drives `/status`, `/gemma`, `/fork`, `/park`, `/qwen`, `/hibernate`,
 ;;;   `/resume`, and `/quit` end-to-end across 2 OS processes (`Coordinator = 0 MB GPU`,
 ;;;   `active_big <= 1`)!
 
 (import (only-in :tao3k/kontinuum/server/delimited-control/cli
-                 idwr-desktop-cli-admitted?
-                 run-idwr-desktop-cli!))
+                 idwr-control-plane-cli-admitted?
+                 run-idwr-control-plane-cli!))
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))
 
 (def (run-phase36-tests!)
   ;; 1. Negative REQ-IDWR-33 formal contract gates
-  (must (idwr-desktop-cli-admitted? 7 1 1 1 1 1 0 1 0) "req33 valid lifecycle")
-  (must (not (idwr-desktop-cli-admitted? 7 0 1 1 1 1 0 1 0)) "req33 reject skip fork")
-  (must (not (idwr-desktop-cli-admitted? 7 1 1 1 0 1 0 1 0)) "req33 reject skip resume")
-  (must (not (idwr-desktop-cli-admitted? 7 1 1 1 1 1 0 0 0)) "req33 reject orphan worker")
+  (must (idwr-control-plane-cli-admitted? 7 1 1 1 1 1 0 1 0) "req33 valid lifecycle")
+  (must (not (idwr-control-plane-cli-admitted? 7 0 1 1 1 1 0 1 0)) "req33 reject skip fork")
+  (must (not (idwr-control-plane-cli-admitted? 7 1 1 1 0 1 0 1 0)) "req33 reject skip resume")
+  (must (not (idwr-control-plane-cli-admitted? 7 1 1 1 1 1 0 0 0)) "req33 reject orphan worker")
   (displayln "P36_CONTRACT_REQ_IDWR_33_OK")
 
   (let* ((ckpt "/tmp/idwr_p36_cli_session.ckpt")
          (res (try
-                (run-idwr-desktop-cli! 19437
+                (run-idwr-control-plane-cli! 19437
                   (list "/status"
                         "/gemma Explain sparse MoE slab virtualization"
                         "/fork Verify Formalized Systems Magic invariants across models"

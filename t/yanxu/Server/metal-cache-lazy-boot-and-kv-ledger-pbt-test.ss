@@ -40,7 +40,14 @@
       (let-values (((mode2 rest2) (parse-kontinuum-cli-command '("gateway" "19440") #f)))
         (check mode2 => 'gateway)
         (check rest2 => '("19440")))
+      (let-values (((mode3 rest3) (parse-kontinuum-cli-command '("repl" "19437") #f)))
+        (check mode3 => 'repl)
+        (check rest3 => '("19437")))
+      (let-values (((mode4 _rest4) (parse-kontinuum-cli-command '("desktop" "19437") #f)))
+        (check mode4 => 'unknown))
       (check (string-contains (kontinuum-usage-string) "kontinuum worker") ? values)
+      (check (string-contains (kontinuum-usage-string) "kontinuum repl") ? values)
+      (check (string-contains (kontinuum-usage-string) "kontinuum desktop") => #f)
       (check +op-idwr-full-warm+ => 28))
 
     (test-case "2. Memoized MSL emission + lazy per-kernel Metal slicing + dtype-filtered AMX"

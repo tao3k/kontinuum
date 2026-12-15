@@ -15,7 +15,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse)
@@ -94,7 +94,7 @@
          (q4-path (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
          (tok-g4  (open-gguf-bpe-tokenizer g4-path))
          (tok-q4  (open-gguf-bpe-tokenizer q4-path))
-         (sess    (make-desktop-session-controller 19443))
+         (sess    (make-worker-session-controller 19443))
          (plane   (make-idwr-delimited-control-plane sess))
          (gw      (make-openai-sse-gateway http-port sess plane tok-g4 tok-q4)))
     (try

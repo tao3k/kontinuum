@@ -3,9 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.DelimitedControl
-;;; Feature:   DesktopControlPlaneCli
+;;; Feature:   ControlPlaneCli
 ;;;
-;;; Unified Interactive & Scriptable Desktop Control-Plane CLI
+;;; Unified Interactive & Scriptable Control-Plane CLI
 ;;; (`server/delimited-control/cli.ss`, built via
 ;;; `server/delimited-control/build.ss` `(exe: "cli" bin: "kontinuum")`).
 ;;;   Runs in the 0-MB-GPU Coordinator OS process and exposes every Formalized
@@ -37,7 +37,7 @@
                  event-latch-wait-since!)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
@@ -53,13 +53,13 @@
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-models-root))
 
 (export
-  idwr-desktop-cli-admitted?
+  idwr-control-plane-cli-admitted?
   idwr-cli-dag-workflow-admitted?
-  run-idwr-desktop-cli!
+  run-idwr-control-plane-cli!
   main)
 
-(def (idwr-desktop-cli-admitted? cmds fork-ok park-ok hib-ok res-ok max-ab coord-gpu exit-zero nan)
-  (= 1 (c-kont-idwr-desktop-cli-admitted
+(def (idwr-control-plane-cli-admitted? cmds fork-ok park-ok hib-ok res-ok max-ab coord-gpu exit-zero nan)
+  (= 1 (c-kont-idwr-control-plane-cli-admitted
          cmds fork-ok park-ok hib-ok res-ok max-ab coord-gpu exit-zero nan)))
 
 (def (idwr-cli-dag-workflow-admitted? dag-cmds branch-ok checkout-ok cmp-mrg-ok
@@ -92,8 +92,8 @@
     (values 1 "gemma-4-26b-a4b")
     (values 2 (active-serve-default-model-id "qwen4-35b-a3b"))))
 
-(def (run-idwr-desktop-cli! (port-base 19437) (script-lines #f))
-  (let* ((sess-box     (box (make-desktop-session-controller port-base)))
+(def (run-idwr-control-plane-cli! (port-base 19437) (script-lines #f))
+  (let* ((sess-box     (box (make-worker-session-controller port-base)))
          (plane-box    (box (make-idwr-delimited-control-plane (unbox sess-box))))
          (ckptr        (make-portable-continuation-checkpointer))
          (search-eng   (make-resilient-search-engine (unbox plane-box) (+ port-base 10)))
@@ -544,7 +544,7 @@
               (lp)))))
       (let* ((exit-st (if (unbox alive?) (session-close! (unbox sess-box)) 0))
              (ez (if (= exit-st 0) 1 0))
-             (req33 (idwr-desktop-cli-admitted?
+             (req33 (idwr-control-plane-cli-admitted?
                       (unbox cmds-cnt) (unbox fork-ok) (unbox park-ok)
                       (unbox hib-ok) (unbox res-ok) (unbox max-ab) 0 ez (unbox nan-sum)))
              (req45 (idwr-cli-dag-workflow-admitted?
@@ -652,7 +652,7 @@
              (q-path (or q-arg (%discover-gguf-under-root model-root "qwen"))))
         (let-values (((tok-g close-tok-g!) (%make-lazy-gguf-tokenizer g-path))
                      ((tok-q close-tok-q!) (%make-lazy-gguf-tokenizer q-path)))
-          (let* ((sess  (make-desktop-session-controller wport))
+          (let* ((sess  (make-worker-session-controller wport))
                  (plane (make-idwr-delimited-control-plane sess))
                  (gw    (make-openai-sse-gateway hport sess plane tok-g tok-q)))
             (try
@@ -667,4 +667,4 @@
                 (close-tok-g!)
                 (close-tok-q!)))))))
     (let ((port (if (pair? args) (or (string->number (car args)) 19437) 19437)))
-      (run-idwr-desktop-cli! port #f))))
+      (run-idwr-control-plane-cli! port #f))))

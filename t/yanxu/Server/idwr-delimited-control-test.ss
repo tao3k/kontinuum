@@ -18,7 +18,7 @@
 ;;;     4. Unbypassable Commit Barrier (`with-idwr-commit-barrier`):
 ;;;        Structurally rejects speculative fork across a committed side-effect mark!
 
-(import :tao3k/kontinuum/server/idwr-mesh/desktop-session
+(import :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane)
 
 (def (must cond msg . args)
@@ -34,7 +34,7 @@
   (must (not (idwr-delimited-control-admitted? 1 2 1 2 1 0 520 0 0 0)) "req30 reject bypass barrier")
   (displayln "P33_CONTRACT_REQ_IDWR_30_OK")
 
-  (let* ((sess (make-desktop-session-controller 19433))
+  (let* ((sess (make-worker-session-controller 19433))
          (plane (make-idwr-delimited-control-plane sess)))
     (try
       (let* ((vm (session-open-worker! sess))

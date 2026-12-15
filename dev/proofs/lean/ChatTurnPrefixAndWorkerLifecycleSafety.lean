@@ -13,7 +13,7 @@
   `runtime/residency/features/idwr-mesh/full-rt-rpc.ss`,
   `models/mtl-graph/chat-templates.ss`,
   `server/idwr-mesh/moe-worker-main.ss`, and
-  `server/idwr-mesh/desktop-session.ss`), mechanized on `tao3k/lean-poo`.
+  `server/idwr-mesh/worker-session.ss`), mechanized on `tao3k/lean-poo`.
 
   Strict Verification Division (zero duplicated obligations with Quint):
     - Lean proves universal/unbounded optimality, floor preservation, port

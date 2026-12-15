@@ -18,7 +18,7 @@
 ;;;          - Branch C (`qwen-40L+PLE`): hot-swaps (`reclaimed >= 400 MiB`), survives
 ;;;            to full 16 tokens + `16x` Cold `PLE` (`11.52 GB` Shard-2, `active_big == 1`).
 
-(import :tao3k/kontinuum/server/idwr-mesh/desktop-session
+(import :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search)
 
@@ -44,7 +44,7 @@
   (must (not (idwr-resilient-pruned-admitted? 1 1 1 3 1 0 1 0 0)) "req31 reject zero saved")
   (displayln "P34_CONTRACT_REQ_IDWR_31_OK")
 
-  (let* ((sess (make-desktop-session-controller 19434))
+  (let* ((sess (make-worker-session-controller 19434))
          (plane (make-idwr-delimited-control-plane sess))
          (engine (make-resilient-search-engine plane 19454)))
     (try

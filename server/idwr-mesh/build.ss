@@ -22,7 +22,7 @@
         "packstore-ratelimit-audit"
         "packstore-tenant-auth-policy"
         "remote-moe-worker"
-        "desktop-session"
+        "worker-session"
         "moe-worker-main"
         "standard-serving-codec"
         "state-handoff-codec"

@@ -18,14 +18,14 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/http-sse
         (only-in :tao3k/kontinuum/server/delimited-control/cli
-                 run-idwr-desktop-cli!))
+                 run-idwr-control-plane-cli!))
 
 (def %json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -89,7 +89,7 @@
          (http-port   19572)
          (g4-path (%resolve ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
          (q4-path (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
-         (sess  (make-desktop-session-controller worker-port))
+         (sess  (make-worker-session-controller worker-port))
          (plane (make-idwr-delimited-control-plane sess))
          (tg    (open-gguf-bpe-tokenizer g4-path))
          (tq    (open-gguf-bpe-tokenizer q4-path))
@@ -161,7 +161,7 @@
 
     ;; 3. Unified CLI `/verified-merge` running real `/opt/homebrew/bin/sysml -strict`!
     (displayln "=== Phase 52 Part B: Unified CLI /verified-merge (Real SysML Subprocess Oracle) ===")
-    (let ((cres (run-idwr-desktop-cli! 19575
+    (let ((cres (run-idwr-control-plane-cli! 19575
                   (list "/turn gemma CLI turn for formal SysML oracle"
                         "/verified-merge 1 clifo Prove via real sysml -strict in CLI"
                         "/tree"

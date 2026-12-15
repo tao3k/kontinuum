@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/http-sse
         :tao3k/kontinuum/models/mtl-graph/registry)
@@ -176,7 +176,7 @@
          (wport 19489)
          (tok-g (open-gguf-bpe-tokenizer (%resolve ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")))
          (tok-q (open-gguf-bpe-tokenizer (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")))
-         (sess  (make-desktop-session-controller wport))
+         (sess  (make-worker-session-controller wport))
          (plane (make-idwr-delimited-control-plane sess))
          (gw    (make-openai-sse-gateway hport sess plane tok-g tok-q)))
     (try

@@ -20,12 +20,12 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/http-sse
-        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-desktop-cli!))
+        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-control-plane-cli!))
 
 (def %json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -156,7 +156,7 @@
     (try
       ;; Part A1: Gateway A — Live SSE Dual Formal Oracle Merge + Save
       (displayln "=== Phase 54 REQ-IDWR-51: Proof-Carrying DAG Cuts + SSE Dual-Oracle + Cross-PID Reload ===")
-      (let* ((sessA  (make-desktop-session-controller 19591))
+      (let* ((sessA  (make-worker-session-controller 19591))
              (planeA (make-idwr-delimited-control-plane sessA))
              (gwA    (make-openai-sse-gateway 19592 sessA planeA tg tq)))
         (try
@@ -222,7 +222,7 @@
           (lambda (p) (display bad p))))
 
       ;; Part A2: Gateway B (Fresh Store + Fresh Worker PID) — Tamper Reject + Valid Reload
-      (let* ((sessB  (make-desktop-session-controller 19593))
+      (let* ((sessB  (make-worker-session-controller 19593))
              (planeB (make-idwr-delimited-control-plane sessB))
              (gwB    (make-openai-sse-gateway 19594 sessB planeB tg tq)))
         (try
@@ -259,7 +259,7 @@
             (session-close! sessB))))
 
       ;; Part B: Unified CLI `/dual-verify-merge` + `/tree`
-      (let* ((cli-res (run-idwr-desktop-cli!
+      (let* ((cli-res (run-idwr-control-plane-cli!
                         19595
                         '("/turn gemma Base CLI turn for dual proof-carrying merge"
                           "/dual-verify-merge 1 clidu Dual SysML+CBMC proof-carrying CLI merge"
