@@ -16,7 +16,7 @@
 ;;;   strictly zero untyped wildcards).
 
 (import :std/encoding/json
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim))
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim) :std/sync/atomic)
 
 (export +program-ir-max-tokens-cap+
         +program-ir-max-branches-cap+
@@ -42,7 +42,8 @@
         program-uncertainty-fork-admit?
         program-trunk-tokens-saved
         extract-fenced-code-block
-        verify-candidate-builtin)
+        verify-candidate-builtin program-ir-core-fault-count reset-program-ir-core-fault-count!)
+(def *program-ir-core-fault-count* (make-atomic-fxbox 0)) (def (program-ir-core-fault-count) => :fixnum (atomic-fxbox-ref *program-ir-core-fault-count* (memory-order acquire))) (def (reset-program-ir-core-fault-count!) => :void (atomic-fxbox-set! *program-ir-core-fault-count* 0 (memory-order release)) (void)) (def (%program-ir-core-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *program-ir-core-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +program-ir-max-tokens-cap+   4096)
 (def +program-ir-max-branches-cap+ 16)
@@ -621,7 +622,7 @@
       (values #t 1.0 "ok" #f))
      ((or (string=? v.kind "json_object") (string=? v.kind "json_schema_keys"))
       (let* ((slice (%extract-json-slice text))
-             (parsed (with-catch (lambda (_e) #f)
+             (parsed (with-catch %program-ir-core-record-fault-false!
                                  (lambda () (string->json slice %pir-json-opts)))))
         (cond
          ((not (hash-table? parsed))

@@ -57,7 +57,8 @@
         graceful-drain-allow-fenced-write?
         begin-graceful-drain-and-seal!
         accept-graceful-handoff!
-        graceful-drain-telemetry)
+        graceful-drain-telemetry graceful-drain-checkpoint-fault-count reset-graceful-drain-checkpoint-fault-count!)
+(def *graceful-drain-checkpoint-fault-count* (make-atomic-fxbox 0)) (def (graceful-drain-checkpoint-fault-count) => :fixnum (atomic-fxbox-ref *graceful-drain-checkpoint-fault-count* (memory-order acquire))) (def (reset-graceful-drain-checkpoint-fault-count!) => :void (atomic-fxbox-set! *graceful-drain-checkpoint-fault-count* 0 (memory-order release)) (void)) (def (%graceful-drain-checkpoint-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) 0) (def (%graceful-drain-checkpoint-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) #f) (def (%graceful-drain-checkpoint-record-fault-empty-list! _e) => :list (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) '())
 
 (def +gdc-caps-all+       31)
 (def +gdc-ticket-magic+   #x4B474443)
@@ -344,7 +345,7 @@
   (if (not (host-storage-file-exists? epoch-path))
     0
     (with-catch
-      (lambda (_) 0)
+      %graceful-drain-checkpoint-record-fault-zero!
       (lambda ()
         (let* ((raw (host-storage-call-with-input-file epoch-path (lambda (p) (read-line p))))
                (n   (and (string? raw) (string->number raw))))
@@ -366,7 +367,7 @@
       (set! ok? #t)
       (finally
         (unless ok?
-          (with-catch (lambda (_) #f)
+          (with-catch %graceful-drain-checkpoint-record-fault-false!
             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%seal-ticket-bytes (t : GracefulHandoffTicket))
@@ -635,7 +636,7 @@
 (def (%verify-and-rehydrate-all-tenants! (target-store : DurableCheckpointStore))
   (let* ((dir     (DurableCheckpointStore-store-dir target-store))
          (entries (if (host-storage-file-exists? dir)
-                    (with-catch (lambda (_) '()) (lambda () (host-storage-directory-files dir)))
+                    (with-catch %graceful-drain-checkpoint-record-fault-empty-list! (lambda () (host-storage-directory-files dir)))
                     '()))
          (seen    (make-hash-table))
          (verified 0)

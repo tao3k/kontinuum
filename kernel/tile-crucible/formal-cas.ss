@@ -69,6 +69,7 @@
 (def (tile-formal-cas-fault-count) => :fixnum (atomic-fxbox-ref *tile-formal-cas-fault-count* (memory-order acquire)))
 (def (reset-tile-formal-cas-fault-count!) => :void (atomic-fxbox-set! *tile-formal-cas-fault-count* 0 (memory-order release)) (void))
 (def (%tile-formal-cas-record-fault! _e) (atomic-fxbox-fetch-add! *tile-formal-cas-fault-count* 1 (memory-order relaxed)) (void))
+(def (%tile-formal-cas-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *tile-formal-cas-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Canonical Symbolic Types & Composable `Record` Contracts (ZERO `Any`)
@@ -244,7 +245,7 @@
   (let ((p (formal-cas-node-path cas-dir fp)))
     (and (host-storage-file-exists? p)
          (with-catch
-           (lambda (_) #f)
+           %tile-formal-cas-record-fault-false!
            (lambda ()
              (let ((rec (host-storage-call-with-input-file p read)))
                (and (list? rec)

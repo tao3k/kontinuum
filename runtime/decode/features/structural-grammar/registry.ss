@@ -82,7 +82,8 @@
   default-grammar-catalog-telemetry-sink
   grammar-catalog-telemetry-snapshot
   reset-grammar-catalog-telemetry!
-  GrammarCatalogRegistry.)
+  GrammarCatalogRegistry. structural-grammar-registry-fault-count reset-structural-grammar-registry-fault-count!)
+(def *structural-grammar-registry-fault-count* (make-atomic-fxbox 0)) (def (structural-grammar-registry-fault-count) => :fixnum (atomic-fxbox-ref *structural-grammar-registry-fault-count* (memory-order acquire))) (def (reset-structural-grammar-registry-fault-count!) => :void (atomic-fxbox-set! *structural-grammar-registry-fault-count* 0 (memory-order release)) (void)) (def (%structural-grammar-registry-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *structural-grammar-registry-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ============================================================================
 ;; 1. 128B `still` Telemetry Sink
@@ -344,7 +345,7 @@
 
 (def (parse-source-accepted-by-entry? (entry : compiled-grammar-entry) (source : :string)) => :boolean
   (:- (with-catch
-        (lambda (_e) #f)
+        %structural-grammar-registry-record-fault-false!
         (lambda ()
           (let* ((toks (lex-source-with-grammar-entry entry source))
                  (rt   (compiled-grammar-entry-lr-runtime entry)))

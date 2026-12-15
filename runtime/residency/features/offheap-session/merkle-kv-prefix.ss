@@ -50,7 +50,8 @@
         merkle-kv-select-best-peer
         merkle-kv-probe-best-peer!
         merkle-kv-teardown-fault-count
-        reset-merkle-kv-teardown-fault-count!)
+        reset-merkle-kv-teardown-fault-count! merkle-kv-prefix-fault-count reset-merkle-kv-prefix-fault-count!)
+(def *merkle-kv-prefix-fault-count* (make-atomic-fxbox 0)) (def (merkle-kv-prefix-fault-count) => :fixnum (atomic-fxbox-ref *merkle-kv-prefix-fault-count* (memory-order acquire))) (def (reset-merkle-kv-prefix-fault-count!) => :void (atomic-fxbox-set! *merkle-kv-prefix-fault-count* 0 (memory-order release)) (void)) (def (%merkle-kv-prefix-record-fault-mv-unreachable! _e) (atomic-fxbox-fetch-add! *merkle-kv-prefix-fault-count* 1 (memory-order relaxed)) (values #f 'unreachable 0 0 0))
 
 (defrule (%mkv-fx-add! obj slot delta)
   (let lp ()
@@ -604,7 +605,7 @@
                        (an   (:- (cdr entry) :string)))
                   (let-values (((ok? st ml wb rtts)
                                 (with-catch
-                                  (lambda (_) (values #f 'unreachable 0 0 0))
+                                  %merkle-kv-prefix-record-fault-mv-unreachable!
                                   (lambda ()
                                     (let-values (((s m _k w r)
                                                   (merkle-kv-probe-peer!
@@ -620,7 +621,7 @@
                  (an   (if (pair? item) (:- (cdr item) :string) def-aname)))
             (let-values (((ok? st ml wb rtts)
                           (with-catch
-                            (lambda (_) (values #f 'unreachable 0 0 0))
+                            %merkle-kv-prefix-record-fault-mv-unreachable!
                             (lambda ()
                               (let-values (((s m _k w r)
                                             (merkle-kv-probe-peer!

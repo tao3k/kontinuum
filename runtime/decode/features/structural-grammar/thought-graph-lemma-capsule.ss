@@ -41,7 +41,7 @@
         "thought-graph-fold.ss"
         "thought-graph-ascent-bridge.ss"
         "thought-graph-wy-fold.ss"
-        "thought-graph-mcone-actor.ss")
+        "thought-graph-mcone-actor.ss" :std/sync/atomic)
 
 (export
   +lemma-capsule-magic+
@@ -59,7 +59,8 @@
   export-certified-thought-lemma-capsule
   verify-thought-lemma-capsule-firewall
   mount-certified-lemma-capsule-into-target!
-  benchmark-cross-model-lemma-capsule-migration)
+  benchmark-cross-model-lemma-capsule-migration thought-graph-lemma-capsule-fault-count reset-thought-graph-lemma-capsule-fault-count!)
+(def *thought-graph-lemma-capsule-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-lemma-capsule-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-lemma-capsule-fault-count* (memory-order acquire))) (def (reset-thought-graph-lemma-capsule-fault-count!) => :void (atomic-fxbox-set! *thought-graph-lemma-capsule-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-lemma-capsule-record-fault! _e) (atomic-fxbox-fetch-add! *thought-graph-lemma-capsule-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ============================================================================
 ;; 1. RFC-0004 Axiom II.3 / III+.3 Capsule Constants & Typed Records
@@ -484,7 +485,7 @@
                  (total-u8 (u8vector-length (string->utf8 target-initial-source))))
             (let-values (((ed-ok? mounted-src)
                           (with-catch
-                            (lambda (_e) (values #f target-initial-source))
+                            (lambda (_e) (%thought-graph-lemma-capsule-record-fault! _e) (values #f target-initial-source))
                             (lambda ()
                               (let* ((norm-eds (span-edits-normalize total-u8 raw-edits))
                                      (res      (apply-span-edits/verified

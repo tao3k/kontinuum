@@ -67,7 +67,8 @@
   epistemic-slab-store-hydrate-raw-candidates
   epistemic-slab-store-hydrate-raw
   epistemic-slab-store-hydrate
-  EpistemicSlabPackStore.)
+  EpistemicSlabPackStore. epistemic-slab-packstore-fault-count reset-epistemic-slab-packstore-fault-count!)
+(def *epistemic-slab-packstore-fault-count* (make-atomic-fxbox 0)) (def (epistemic-slab-packstore-fault-count) => :fixnum (atomic-fxbox-ref *epistemic-slab-packstore-fault-count* (memory-order acquire))) (def (reset-epistemic-slab-packstore-fault-count!) => :void (atomic-fxbox-set! *epistemic-slab-packstore-fault-count* 0 (memory-order release)) (void)) (def (%epistemic-slab-packstore-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *epistemic-slab-packstore-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; 128-byte aligned binary header so `payload-offset == 128` (`128 % 128 == 0`).
 (def +slab-pack-header-bytes+ 128)
@@ -193,7 +194,7 @@
 (def +slab-packstore-max-file-bytes+ 67108864) ;; 64 MiB fail-closed read cap
 
 (def (%slab-lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
+  (with-catch %epistemic-slab-packstore-record-fault-false! (lambda () (host-storage-file-info path #f))))
 
 (def (%read-file-u8 (path : :string))
   (let ((info (%slab-lstat-info path)))
@@ -203,7 +204,7 @@
                   (<= (host-file-info-size info) +slab-packstore-max-file-bytes+)))
       #f
       (with-catch
-        (lambda (_) #f)
+        %epistemic-slab-packstore-record-fault-false!
         (lambda ()
           (let* ((sz  (host-file-info-size info))
                  (buf (make-u8vector sz 0)))
@@ -221,7 +222,7 @@
 (def (%write-tmp-u8s! (tmp-path : :string) (chunks : :list)) => :boolean
   (with-catch
     (lambda (_)
-      (with-catch (lambda (_e) #f)
+      (with-catch %epistemic-slab-packstore-record-fault-false!
         (lambda () (when (host-storage-file-exists? tmp-path) (host-storage-delete-file tmp-path))))
       #f)
     (lambda ()
@@ -239,7 +240,7 @@
         (and (%write-tmp-u8s! tmp chunks)
              (with-catch
                (lambda (_)
-                 (with-catch (lambda (_e) #f)
+                 (with-catch %epistemic-slab-packstore-record-fault-false!
                    (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
                  #f)
                (lambda ()

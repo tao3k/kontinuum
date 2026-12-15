@@ -39,7 +39,8 @@
         apply-composed-deltas-row-f32!
         apply-composed-deltas-batch-f32!
         delta-strata-tmp-cleanup-fault-count
-        reset-delta-strata-tmp-cleanup-fault-count!)
+        reset-delta-strata-tmp-cleanup-fault-count! delta-strata-safetensors-fault-count reset-delta-strata-safetensors-fault-count!)
+(def *delta-strata-safetensors-fault-count* (make-atomic-fxbox 0)) (def (delta-strata-safetensors-fault-count) => :fixnum (atomic-fxbox-ref *delta-strata-safetensors-fault-count* (memory-order acquire))) (def (reset-delta-strata-safetensors-fault-count!) => :void (atomic-fxbox-set! *delta-strata-safetensors-fault-count* 0 (memory-order release)) (void)) (def (%delta-strata-safetensors-record-fault-mv-io-err! _e) (atomic-fxbox-fetch-add! *delta-strata-safetensors-fault-count* 1 (memory-order relaxed)) (values #f 'io-or-parse-error))
 
 (def +max-safetensors-header-bytes+ (* 16 1024 1024))
 
@@ -251,7 +252,7 @@
                             scale-override: (scale-ovr #f)
                             parents: (pars '()))
   (with-catch
-    (lambda (_) (values #f 'io-or-parse-error))
+    %delta-strata-safetensors-record-fault-mv-io-err!
     (lambda ()
       (if (not (and (integer? domain-tag) (> domain-tag 0)))
         (values #f 'invalid-domain-tag)

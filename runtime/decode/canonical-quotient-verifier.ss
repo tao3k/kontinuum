@@ -34,7 +34,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  QuotientSyscallModeSymbol
                  fnv1a-token-chain-digest
-                 verify-idempotent-quotient-wave))
+                 verify-idempotent-quotient-wave) :std/sync/atomic)
 
 (export
   (struct-out canonical-quotient-session)
@@ -57,7 +57,8 @@
   BpeStructuralQuotientNormalizer.
   BpeCanonicalQuotientNormalizer.
   EquivalencePartitionNormalizer.
-  ModelEmbeddingQuotientNormalizer.)
+  ModelEmbeddingQuotientNormalizer. canonical-quotient-verifier-fault-count reset-canonical-quotient-verifier-fault-count!)
+(def *canonical-quotient-verifier-fault-count* (make-atomic-fxbox 0)) (def (canonical-quotient-verifier-fault-count) => :fixnum (atomic-fxbox-ref *canonical-quotient-verifier-fault-count* (memory-order acquire))) (def (reset-canonical-quotient-verifier-fault-count!) => :void (atomic-fxbox-set! *canonical-quotient-verifier-fault-count* 0 (memory-order release)) (void)) (def (%canonical-quotient-verifier-record-fault-empty-str! _e) => :string (atomic-fxbox-fetch-add! *canonical-quotient-verifier-fault-count* 1 (memory-order relaxed)) "")
 
 (def +fnv1a-offset-basis+ 1469598103934665603)
 (def +fnv1a-prime+        1099511628211)
@@ -169,7 +170,7 @@
       (s32vector-set! tbl t t))
     (unless (eq? eff-pol 'strict)
       (do ((t 0 (fx+ t 1))) ((fx>= t lim))
-        (let* ((piece (with-catch (lambda (_e) "") (lambda () (decode-tok-fn t))))
+        (let* ((piece (with-catch %canonical-quotient-verifier-record-fault-empty-str! (lambda () (decode-tok-fn t))))
                (key   (if (string? piece)
                         (if custom?
                           (:- (quotient-piece-key normalizer piece) :string)

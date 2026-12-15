@@ -47,7 +47,8 @@
   dispatch-tile-crucible-http-route
   (struct-out tile-crucible-http-server)
   start-tile-crucible-http-server!
-  stop-tile-crucible-http-server!)
+  stop-tile-crucible-http-server! tile-crucible-serving-fault-count reset-tile-crucible-serving-fault-count!)
+(def *tile-crucible-serving-fault-count* (make-atomic-fxbox 0)) (def (tile-crucible-serving-fault-count) => :fixnum (atomic-fxbox-ref *tile-crucible-serving-fault-count* (memory-order acquire))) (def (reset-tile-crucible-serving-fault-count!) => :void (atomic-fxbox-set! *tile-crucible-serving-fault-count* 0 (memory-order release)) (void)) (def (%tile-crucible-serving-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *tile-crucible-serving-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Declarative Preset Registry (Including MoE & Stateful CoW GDN Crucibles)
@@ -214,7 +215,7 @@
   (if (fx= (string-length body) 0)
     (make-hash-table)
     (with-catch
-      (lambda (_) #f)
+      %tile-crucible-serving-record-fault-false!
       (lambda ()
         (let ((obj (string->json body %tc-json-read-opts)))
           (and (hash-table? obj) obj))))))

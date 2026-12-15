@@ -17,13 +17,14 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string) :std/sync/atomic)
 
 (export make-snapshot-audit-cache
         snapshot-audit-cache-stats
         snapshot-audit-cache-clear!
         patch-policy-timeline-witness-dirty-cone
-        diff-policy-timeline-snapshots)
+        diff-policy-timeline-snapshots incremental-witness-witness-fault-count reset-incremental-witness-witness-fault-count!)
+(def *incremental-witness-witness-fault-count* (make-atomic-fxbox 0)) (def (incremental-witness-witness-fault-count) => :fixnum (atomic-fxbox-ref *incremental-witness-witness-fault-count* (memory-order acquire))) (def (reset-incremental-witness-witness-fault-count!) => :void (atomic-fxbox-set! *incremental-witness-witness-fault-count* 0 (memory-order release)) (void)) (def (%incremental-witness-witness-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *incremental-witness-witness-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +witness-max-u32+ 4294967295)
 
@@ -259,7 +260,7 @@
      ((snapshot-audit-cache-rec? audit-cache)
       (if (not (host-storage-file-exists? src))
         (values #f 404 (hash ("error" "snapshot-not-found") ("side" label) ("path" src)) #f)
-        (let ((raw (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string src)))))
+        (let ((raw (with-catch %incremental-witness-witness-record-fault-false! (lambda () (host-storage-read-file-string src)))))
           (if (not (string? raw))
             (values #f 422 (hash ("error" "snapshot-read-failed") ("side" label) ("path" src)) #f)
             (let* ((ckey   (%snapshot-content-cache-key src raw dtag-filter))
@@ -270,7 +271,7 @@
                               (%load-and-audit-snapshot-disk src label dtag-filter)))
                   ;; Re-hash guard against concurrent on-disk rewrite while auditing.
                   (when ok?
-                    (let ((raw2 (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string src)))))
+                    (let ((raw2 (with-catch %incremental-witness-witness-record-fault-false! (lambda () (host-storage-read-file-string src)))))
                       (when (and (string? raw2) (string=? raw raw2))
                         (%cache-insert! audit-cache ckey rep))))
                   (values ok? code rep #f))))))))

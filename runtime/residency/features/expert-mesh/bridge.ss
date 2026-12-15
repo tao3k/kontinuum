@@ -39,7 +39,8 @@
         spawn-federated-strategy-gossip-actor!
         stop-federated-strategy-gossip-actor!
         expert-mesh-gossip-teardown-fault-count
-        reset-expert-mesh-gossip-teardown-fault-count!)
+        reset-expert-mesh-gossip-teardown-fault-count! expert-mesh-bridge-fault-count reset-expert-mesh-bridge-fault-count!)
+(def *expert-mesh-bridge-fault-count* (make-atomic-fxbox 0)) (def (expert-mesh-bridge-fault-count) => :fixnum (atomic-fxbox-ref *expert-mesh-bridge-fault-count* (memory-order acquire))) (def (reset-expert-mesh-bridge-fault-count!) => :void (atomic-fxbox-set! *expert-mesh-bridge-fault-count* 0 (memory-order release)) (void)) (def (%expert-mesh-bridge-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *expert-mesh-bridge-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (%broadcast-hint-if-attached! ehost peer-dids actor-name model-id layer expert state epoch node-id)
   (when (and ehost (pair? peer-dids))
@@ -398,7 +399,7 @@
     (string->bytes (get-output-string sp))))
 
 (def (%json-bytes->proposal (raw : :u8vector))
-  (with-catch (lambda (_) #f)
+  (with-catch %expert-mesh-bridge-record-fault-false!
     (lambda ()
       (let* ((s  (bytes->string raw))
              (ip (open-input-string s))

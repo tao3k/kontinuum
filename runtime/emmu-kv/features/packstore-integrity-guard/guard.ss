@@ -46,7 +46,7 @@
 (def (%valid-hex-even? s)
   (and (string? s)
        (even? (string-length s))
-       (with-catch (lambda (_) #f) (lambda () (hex-decode s) #t))))
+       (with-catch %packstore-integrity-guard-record-fault-false! (lambda () (hex-decode s) #t))))
 
 (def (%valid-hex-len? s expected-len)
   (and (string? s) (= (string-length s) expected-len) (%valid-hex-even? s)))

@@ -9,7 +9,7 @@
 ;;;   (`server/plan-repair.ss`). Zero HTTP/FFI coupling, zero `Any` types.
 
 (import :std/encoding/json
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim))
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim) :std/sync/atomic)
 
 (export (struct-out plan-contract)
         parse-plan-contract
@@ -19,7 +19,8 @@
         extract-tool-names
         validate-plan-text
         make-contextual-rule
-        compute-contextual-banned-digits)
+        compute-contextual-banned-digits plan-validator-fault-count reset-plan-validator-fault-count!)
+(def *plan-validator-fault-count* (make-atomic-fxbox 0)) (def (plan-validator-fault-count) => :fixnum (atomic-fxbox-ref *plan-validator-fault-count* (memory-order acquire))) (def (reset-plan-validator-fault-count!) => :void (atomic-fxbox-set! *plan-validator-fault-count* 0 (memory-order release)) (void)) (def (%plan-validator-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *plan-validator-fault-count* 1 (memory-order relaxed)) #f)
 
 (defstruct plan-contract
   ((allowed-tools      :~ (list-of? string?) :- :list)
@@ -45,7 +46,7 @@
 (def (%pv-strict-json-object-valid? (text : :string))
   => :boolean
   (with-catch
-    (lambda (_e) #f)
+    %plan-validator-record-fault-false!
     (lambda ()
       (hash-table? (string->json text %pv-json-opts)))))
 

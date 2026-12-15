@@ -69,7 +69,7 @@
 (def *self-evolution-loop-fault-count* (make-atomic-fxbox 0))
 (def (self-evolution-loop-fault-count) => :fixnum (atomic-fxbox-ref *self-evolution-loop-fault-count* (memory-order acquire)))
 (def (reset-self-evolution-loop-fault-count!) => :void (atomic-fxbox-set! *self-evolution-loop-fault-count* 0 (memory-order release)) (void))
-(def (%self-evolution-loop-record-fault! _e) (atomic-fxbox-fetch-add! *self-evolution-loop-fault-count* 1 (memory-order relaxed)) (void))
+(def (%self-evolution-loop-record-fault! _e) (atomic-fxbox-fetch-add! *self-evolution-loop-fault-count* 1 (memory-order relaxed)) (void)) (def (%self-evolution-loop-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *self-evolution-loop-fault-count* 1 (memory-order relaxed)) #f)
 
 (def %evo-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -546,7 +546,7 @@
 (def %evo-loop-atomic-seq (make-atomic-fxbox 0))
 
 (def (%evo-lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
+  (with-catch %self-evolution-loop-record-fault-false! (lambda () (host-storage-file-info path #f))))
 
 (def (self-evolution-controller-snapshot (ctrl : self-evolution-controller))
   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)

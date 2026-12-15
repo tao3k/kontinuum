@@ -31,7 +31,7 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "./formal-cas.ss"
         "./crucible.ss"
-        "./wave-boundary.ss")
+        "./wave-boundary.ss" :std/sync/atomic)
 
 (export
   +tile-crucible-llm-feedback-schema-id+
@@ -46,7 +46,8 @@
   crucible-llm-feedback->json
   crucible-report->llm-feedback-hash
   crucible-report->llm-feedback-json
-  parse-crucible-llm-feedback-json)
+  parse-crucible-llm-feedback-json llm-feedback-fault-count reset-llm-feedback-fault-count!)
+(def *llm-feedback-fault-count* (make-atomic-fxbox 0)) (def (llm-feedback-fault-count) => :fixnum (atomic-fxbox-ref *llm-feedback-fault-count* (memory-order acquire))) (def (reset-llm-feedback-fault-count!) => :void (atomic-fxbox-set! *llm-feedback-fault-count* 0 (memory-order release)) (void)) (def (%llm-feedback-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *llm-feedback-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +tile-crucible-llm-feedback-schema-id+ "crucible/llm-feedback")
 
@@ -389,7 +390,7 @@
     (else v)))
 
 (def (parse-crucible-llm-feedback-json (json-str : :string))
-  (let ((raw (with-catch (lambda (_) #f)
+  (let ((raw (with-catch %llm-feedback-record-fault-false!
                          (lambda () (read-json (open-input-string json-str))))))
     (if (not raw)
       #f

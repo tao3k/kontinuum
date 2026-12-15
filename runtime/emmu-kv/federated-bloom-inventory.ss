@@ -21,7 +21,7 @@
                  u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address) :std/sync/atomic)
 
 (export
   +fbi-caps-all+
@@ -63,7 +63,8 @@
   federated-bloom-mesh-discover-peers
   federated-bloom-mesh-plan-prewarm!
   federated-bloom-mesh-commit-replica-prefix!
-  federated-bloom-mesh-telemetry)
+  federated-bloom-mesh-telemetry federated-bloom-inventory-fault-count reset-federated-bloom-inventory-fault-count!)
+(def *federated-bloom-inventory-fault-count* (make-atomic-fxbox 0)) (def (federated-bloom-inventory-fault-count) => :fixnum (atomic-fxbox-ref *federated-bloom-inventory-fault-count* (memory-order acquire))) (def (reset-federated-bloom-inventory-fault-count!) => :void (atomic-fxbox-set! *federated-bloom-inventory-fault-count* 0 (memory-order release)) (void)) (def (%federated-bloom-inventory-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *federated-bloom-inventory-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +fbi-caps-all+ 31)
 (def +fbi-bloom-words+ 8)
@@ -463,7 +464,7 @@
   (let ((ac (FederatedBloomInventoryMesh-audit-controller mesh)))
     (when (and ac (integer? tenant-domain) (> tenant-domain 0))
       (with-catch
-        (lambda (_e) #f)
+        %federated-bloom-inventory-record-fault-false!
         (lambda ()
           (append-emmu-audit-entry! ac tenant-domain event-kind http-status payload-str))))))
 

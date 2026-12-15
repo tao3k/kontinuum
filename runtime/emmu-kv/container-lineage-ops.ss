@@ -66,6 +66,7 @@
 (def (container-lineage-ops-fault-count) => :fixnum (atomic-fxbox-ref *container-lineage-ops-fault-count* (memory-order acquire)))
 (def (reset-container-lineage-ops-fault-count!) => :void (atomic-fxbox-set! *container-lineage-ops-fault-count* 0 (memory-order release)) (void))
 (def (%container-lineage-ops-record-fault! _e) (atomic-fxbox-fetch-add! *container-lineage-ops-fault-count* 1 (memory-order relaxed)) (void))
+(def (%container-lineage-ops-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *container-lineage-ops-fault-count* 1 (memory-order relaxed)) 0) (def (%container-lineage-ops-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *container-lineage-ops-fault-count* 1 (memory-order relaxed)) #f) (def (%container-lineage-ops-record-fault-neg1! _e) => :fixnum (atomic-fxbox-fetch-add! *container-lineage-ops-fault-count* 1 (memory-order relaxed)) -1)
 
 (def +u32-max+            #xFFFFFFFF)
 (def +u64-max+            #xFFFFFFFFFFFFFFFF)
@@ -156,7 +157,7 @@
   (if (or (not (string? cfg-json)) (not (u32vector? out-u32-2)) (fx< (u32vector-length out-u32-2) 2))
     0
     (with-catch
-      (lambda (_) 0)
+      %container-lineage-ops-record-fault-zero!
       (lambda ()
         (let* ((obj (parameterize ((current-json-read-options %fp8-json-opts))
                       (string->json cfg-json)))
@@ -621,14 +622,14 @@
 (def (epoch-ledger-read path)
   (if (or (not (string? path)) (= (string-length path) 0))
     -1
-    (let ((fi (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f)))))
+    (let ((fi (with-catch %container-lineage-ops-record-fault-false! (lambda () (host-storage-file-info path #f)))))
       (if (not fi)
         0
         (if (or (not (eq? (host-file-info-type fi) 'regular))
                 (not (= (host-file-info-size fi) 24)))
           -1
           (with-catch
-            (lambda (_) -1)
+            %container-lineage-ops-record-fault-neg1!
             (lambda ()
               (let ((buf (make-u8vector 24 0)))
                 (host-storage-call-with-input-file (list path: path)

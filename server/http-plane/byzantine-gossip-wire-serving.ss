@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int)
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing :std/sync/atomic)
 
 (export
   +byzantine-gossip-wire-version+
@@ -49,7 +49,8 @@
   export-server-byzantine-gossip-state-hash
   sync-server-byzantine-gossip-wire-state!
   dispatch-byzantine-gossip-wire-route
-  reset-byzantine-gossip-wire-serving!)
+  reset-byzantine-gossip-wire-serving! byzantine-gossip-wire-serving-fault-count reset-byzantine-gossip-wire-serving-fault-count!)
+(def *byzantine-gossip-wire-serving-fault-count* (make-atomic-fxbox 0)) (def (byzantine-gossip-wire-serving-fault-count) => :fixnum (atomic-fxbox-ref *byzantine-gossip-wire-serving-fault-count* (memory-order acquire))) (def (reset-byzantine-gossip-wire-serving-fault-count!) => :void (atomic-fxbox-set! *byzantine-gossip-wire-serving-fault-count* 0 (memory-order release)) (void)) (def (%byzantine-gossip-wire-serving-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *byzantine-gossip-wire-serving-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +byzantine-gossip-wire-version+            1)
 (def +byzantine-gossip-wire-max-bytes+          2048)
@@ -150,7 +151,7 @@
 
 (def (%parse-canonical-capsule-sexpr (cap-u8 : :u8vector))
   (with-catch
-    (lambda (_e) #f)
+    %byzantine-gossip-wire-serving-record-fault-false!
     (lambda ()
       (let ((str (utf8->string cap-u8)))
         (call-with-input-string str

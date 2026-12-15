@@ -58,6 +58,7 @@
 (def (lineage-declarative-engine-fault-count) => :fixnum (atomic-fxbox-ref *lineage-declarative-engine-fault-count* (memory-order acquire)))
 (def (reset-lineage-declarative-engine-fault-count!) => :void (atomic-fxbox-set! *lineage-declarative-engine-fault-count* 0 (memory-order release)) (void))
 (def (%lineage-declarative-engine-record-fault! _e) (atomic-fxbox-fetch-add! *lineage-declarative-engine-fault-count* 1 (memory-order relaxed)) (void))
+(def (%lineage-declarative-engine-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *lineage-declarative-engine-fault-count* 1 (memory-order relaxed)) #f)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
@@ -290,7 +291,7 @@
 (def %evo-decl-atomic-seq (make-atomic-fxbox 0))
 
 (def (%evo-decl-lstat (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
+  (with-catch %lineage-declarative-engine-record-fault-false! (lambda () (host-storage-file-info path #f))))
 
 (def (evolution-save-snapshot! contract path proto)
   (let ((existing (%evo-decl-lstat path)))

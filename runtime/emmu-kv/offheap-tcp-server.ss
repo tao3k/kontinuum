@@ -52,6 +52,7 @@
            (prev (:- (struct-atomic-cas! offheap-tcp-server-fault-cell *offheap-tcp-server-faults* count cur (fx+ cur 1) relaxed) :fixnum)))
       (unless (fx= prev cur) (lp))))
   (void))
+(def (%offheap-tcp-server-record-fault-false! _e) => :boolean (%offheap-tcp-server-record-fault! _e) #f)
 
 (defrules with-srv-mutex ()
   ((_ mu body ...)
@@ -264,7 +265,7 @@
                   (actor-local-state)
                   (let accept-lp ()
                     (when (not (%server-closed-inline? s))
-                      (let ((cli (with-catch (lambda (_) #f)
+                      (let ((cli (with-catch %offheap-tcp-server-record-fault-false!
                                    (lambda () (host-transport-server-socket-accept ls)))))
                         (when cli
                           (let ((admitted?

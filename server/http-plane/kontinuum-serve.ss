@@ -81,7 +81,8 @@
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
-(export main serve-shutdown-fault-count reset-serve-shutdown-fault-count!)
+(export main serve-shutdown-fault-count reset-serve-shutdown-fault-count! kontinuum-serve-fault-count reset-kontinuum-serve-fault-count!)
+(def *kontinuum-serve-fault-count* (make-atomic-fxbox 0)) (def (kontinuum-serve-fault-count) => :fixnum (atomic-fxbox-ref *kontinuum-serve-fault-count* (memory-order acquire))) (def (reset-kontinuum-serve-fault-count!) => :void (atomic-fxbox-set! *kontinuum-serve-fault-count* 0 (memory-order release)) (void)) (def (%kontinuum-serve-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *kontinuum-serve-fault-count* 1 (memory-order relaxed)) #f)
 
 (def %serve-shutdown-faults-box (make-atomic-fxbox 0))
 (def (serve-shutdown-fault-count) => :fixnum
@@ -189,7 +190,7 @@
                                               resp
                                               (is-chat? : :boolean))
       => :boolean
-      (let ((obj (with-catch (lambda (_e) #f) (lambda () (read-request-json req)))))
+      (let ((obj (with-catch %kontinuum-serve-record-fault-false! (lambda () (read-request-json req)))))
         (if (not (hash-table? obj))
           #f
           (let* ((arb     (default-wave-residency-arbiter))

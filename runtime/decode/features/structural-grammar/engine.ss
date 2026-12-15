@@ -62,8 +62,8 @@
   default-lr-structural-telemetry-sink
   lr-structural-telemetry-snapshot
   reset-lr-structural-telemetry!
-  LrStructuralZeroDramEngine.)
-
+  LrStructuralZeroDramEngine. structural-grammar-engine-fault-count reset-structural-grammar-engine-fault-count!)
+(def *structural-grammar-engine-fault-count* (make-atomic-fxbox 0)) (def (structural-grammar-engine-fault-count) => :fixnum (atomic-fxbox-ref *structural-grammar-engine-fault-count* (memory-order acquire))) (def (reset-structural-grammar-engine-fault-count!) => :void (atomic-fxbox-set! *structural-grammar-engine-fault-count* 0 (memory-order release)) (void)) (def (%structural-grammar-engine-record-fault-empty-str! _e) => :string (atomic-fxbox-fetch-add! *structural-grammar-engine-fault-count* 1 (memory-order relaxed)) "")
 ;; ============================================================================
 ;; 1. 128B `still` Telemetry Sink
 ;; ============================================================================
@@ -532,7 +532,7 @@
 (def (%lso-advance-token! (self : lr-structural-oracle) (tok : :fixnum)) => :void
   (using (o self :- lr-structural-oracle)
     (when (lr-checkpoint? o.checkpoint)
-      (let ((frag (with-catch (lambda (_e) "")
+      (let ((frag (with-catch %structural-grammar-engine-record-fault-empty-str!
                               (lambda () (BpeCodecIface-decode-tokens o.bpe-codec (list tok))))))
         (when (and (string? frag) (fx> (string-length frag) 0))
           (let ((buf (string-append o.pending-text frag)))

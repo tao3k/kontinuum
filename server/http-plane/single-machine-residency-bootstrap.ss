@@ -55,7 +55,8 @@
         admit-and-install-aux-decision-track!
         shutdown-single-machine-residency!
         residency-bootstrap-teardown-fault-count
-        reset-residency-bootstrap-teardown-fault-count!)
+        reset-residency-bootstrap-teardown-fault-count! single-machine-residency-bootstrap-fault-count reset-single-machine-residency-bootstrap-fault-count!)
+(def *single-machine-residency-bootstrap-fault-count* (make-atomic-fxbox 0)) (def (single-machine-residency-bootstrap-fault-count) => :fixnum (atomic-fxbox-ref *single-machine-residency-bootstrap-fault-count* (memory-order acquire))) (def (reset-single-machine-residency-bootstrap-fault-count!) => :void (atomic-fxbox-set! *single-machine-residency-bootstrap-fault-count* 0 (memory-order release)) (void)) (def (%single-machine-residency-bootstrap-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *single-machine-residency-bootstrap-fault-count* 1 (memory-order relaxed)) 0)
 
 (def %residency-bootstrap-teardown-faults (make-atomic-fxbox 0))
 
@@ -98,7 +99,7 @@
 
 (def (%file-size-bytes-safe (p : :string)) => :integer
   (with-catch
-    (lambda (_e) 0)
+    %single-machine-residency-bootstrap-record-fault-zero!
     (lambda ()
       (if (and (string? p) (host-storage-file-exists? p))
         (host-file-info-size (host-storage-file-info p))

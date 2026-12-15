@@ -15,7 +15,7 @@
         (only-in :clan/poo/object .def .o .@ .cc object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
         :tao3k/kontinuum/std/contracts/types
-        "./wave-schedule-solver.ss")
+        "./wave-schedule-solver.ss" :std/sync/atomic)
 
 (export
   (import: "./wave-schedule-solver.ss")
@@ -37,7 +37,8 @@
   validate-wave-boundary-json
   shannon-boundary-ledger->hash
   epistemic-throughput-ledger->hash
-  wave-boundary-receipt->hash)
+  wave-boundary-receipt->hash wave-boundary-fault-count reset-wave-boundary-fault-count!)
+(def *wave-boundary-fault-count* (make-atomic-fxbox 0)) (def (wave-boundary-fault-count) => :fixnum (atomic-fxbox-ref *wave-boundary-fault-count* (memory-order acquire))) (def (reset-wave-boundary-fault-count!) => :void (atomic-fxbox-set! *wave-boundary-fault-count* 0 (memory-order release)) (void)) (def (%wave-boundary-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *wave-boundary-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +wave-boundary-spec-schema-id+ "dsl/wave-boundary-spec")
 (def +epistemic-cut-envelope-schema-id+ "dsl/epistemic-cut-envelope")
@@ -423,7 +424,7 @@
                               (+ sv-us (list-ref row 7))))))))))))))))
 
 (def (validate-wave-boundary-json (json-str : :string) (lims DefaultDistortionRiskLimits.))
-  (let ((parsed (with-catch (lambda (_) #f)
+  (let ((parsed (with-catch %wave-boundary-record-fault-false!
                             (lambda () (read-json (open-input-string json-str))))))
     (if (not parsed)
       (.o admitted?: #f reason: 'malformed-json

@@ -55,7 +55,8 @@
         make-workspace-clang-oracle
         make-workspace-cbmc-oracle
         make-workspace-sysml-oracle
-        run-triplane-epistemic-tx!)
+        run-triplane-epistemic-tx! idwr-triplane-tx-fault-count reset-idwr-triplane-tx-fault-count!)
+(def *idwr-triplane-tx-fault-count* (make-atomic-fxbox 0)) (def (idwr-triplane-tx-fault-count) => :fixnum (atomic-fxbox-ref *idwr-triplane-tx-fault-count* (memory-order acquire))) (def (reset-idwr-triplane-tx-fault-count!) => :void (atomic-fxbox-set! *idwr-triplane-tx-fault-count* 0 (memory-order release)) (void)) (def (%idwr-triplane-tx-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *idwr-triplane-tx-fault-count* 1 (memory-order relaxed)) #f)
 
 ;;; =========================================================================
 ;;; 1. FNV-1a 64-bit File Digests & Multi-File Atomic Workspace Transactions
@@ -130,7 +131,7 @@
 
 (def (%path-is-symlink? (p : :string)) => :boolean
   (if (with-catch
-        (lambda (_) #f)
+        %idwr-triplane-tx-record-fault-false!
         (lambda () (eq? (host-file-info-type (host-storage-file-info p #f)) 'symbolic-link)))
     #t #f))
 

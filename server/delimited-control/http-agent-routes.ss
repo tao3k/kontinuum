@@ -54,6 +54,7 @@
 (def (http-agent-routes-fault-count) => :fixnum (atomic-fxbox-ref *http-agent-routes-fault-count* (memory-order acquire)))
 (def (reset-http-agent-routes-fault-count!) => :void (atomic-fxbox-set! *http-agent-routes-fault-count* 0 (memory-order release)) (void))
 (def (%http-agent-routes-record-fault! _e) (atomic-fxbox-fetch-add! *http-agent-routes-fault-count* 1 (memory-order relaxed)) (void))
+(def (%http-agent-routes-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *http-agent-routes-fault-count* 1 (memory-order relaxed)) #f)
 
 (def %json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -81,7 +82,7 @@
       (if all-ws?
         (make-hash-table)
         (with-catch
-          (lambda (_e) #f)
+          %http-agent-routes-record-fault-false!
           (lambda ()
             (let ((obj (string->json body %json-read-opts)))
               (if (hash-table? obj) obj #f))))))))

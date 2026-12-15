@@ -31,7 +31,7 @@
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-ticket-wait-continue?)
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start! host-thread-yield!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start! host-thread-yield!) :std/sync/atomic)
 
 (export
   ;; 3-in-1 json-proto policy contract & active profile
@@ -63,7 +63,8 @@
   check-platform-memory-budget
   process-major-page-faults
   ;; Backend-agnostic pure-Scheme async fiber actuator driver (ANY backend, zero C/Metal FFI!)
-  make-continuation-forward-fn)
+  make-continuation-forward-fn continuation-batch-fault-count reset-continuation-batch-fault-count!)
+(def *continuation-batch-fault-count* (make-atomic-fxbox 0)) (def (continuation-batch-fault-count) => :fixnum (atomic-fxbox-ref *continuation-batch-fault-count* (memory-order acquire))) (def (reset-continuation-batch-fault-count!) => :void (atomic-fxbox-set! *continuation-batch-fault-count* 0 (memory-order release)) (void)) (def (%continuation-batch-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *continuation-batch-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; -------------------------------------------------------------------------
 ;; 1. 3-in-1 json-proto Policy Contract (Zero Hardcoded Chip Names)
@@ -452,19 +453,19 @@
                     (when (if (wave-ticket? tk)
                             (< (wave-ticket-slot-id tk) 0)
                             (< tk 0))
-                      (when aux-th (with-catch (lambda (_) #f) (lambda () (host-thread-join! aux-th))))
+                      (when aux-th (with-catch %continuation-batch-record-fault-false! (lambda () (host-thread-join! aux-th))))
                       (.call self .abort-wave! st release-fn (list 'submit-failed tk op-lo op-hi)))
                     (%sched-state-strata-submitted-set! st (+ (%sched-state-strata-submitted st) 1))
                     (let ((wrc (.call self .await-ticket! st poll-fn wait-fn tk)))
                       (when (not (= wrc 0))
-                        (when aux-th (with-catch (lambda (_) #f) (lambda () (host-thread-join! aux-th))))
+                        (when aux-th (with-catch %continuation-batch-record-fault-false! (lambda () (host-thread-join! aux-th))))
                         (.call self .abort-wave! st release-fn (list 'gpu-ticket-error wrc tk))))
                     (let ((action (if (and on-stratum-fn (not last?))
                                     (on-stratum-fn sidx op-hi)
                                     'continue)))
                       (cond
                        ((eq? action 'abort)
-                        (when aux-th (with-catch (lambda (_) #f) (lambda () (host-thread-join! aux-th))))
+                        (when aux-th (with-catch %continuation-batch-record-fault-false! (lambda () (host-thread-join! aux-th))))
                         (.call self .abort-wave! st release-fn (list 'pruned-at-stratum sidx op-hi)))
                        ((and (pair? action) (eq? (car action) 'rebatch) (pair? (cdr action)))
                         ;; Zero-GC tail-capability rebatch: advance directly to the next stratum

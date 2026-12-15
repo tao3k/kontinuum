@@ -49,7 +49,7 @@
                  parser-actor-parse
                  parser-actor-stop!)
         "packs.ss"
-        "thought-graph-ast.ss")
+        "thought-graph-ast.ss" :std/sync/atomic)
 
 (export
   thought-graph-region-plan
@@ -61,7 +61,8 @@
   fold-thought-source->holes
   spawn-thought-graph-parser-actor
   thought-graph-actor-parse
-  stop-thought-graph-parser-actor!)
+  stop-thought-graph-parser-actor! thought-graph-fold-fault-count reset-thought-graph-fold-fault-count!)
+(def *thought-graph-fold-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-fold-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-fold-fault-count* (memory-order acquire))) (def (reset-thought-graph-fold-fault-count!) => :void (atomic-fxbox-set! *thought-graph-fold-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-fold-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *thought-graph-fold-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ============================================================================
 ;; 1. O(1) Memoized Structural Region Plan (`defregion-plan`)
@@ -91,7 +92,7 @@
     (if (not b0)
       #f
       (with-catch
-        (lambda (_e) #f)
+        %thought-graph-fold-record-fault-false!
         (lambda ()
           (let* ((rs  (prepare-thought-region-source source))
                  (end (region-source-pair-end rs b0)))

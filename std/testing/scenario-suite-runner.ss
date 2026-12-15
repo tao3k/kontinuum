@@ -48,6 +48,7 @@
 (def (scenario-suite-runner-fault-count) => :fixnum (atomic-fxbox-ref *scenario-suite-runner-fault-count* (memory-order acquire)))
 (def (reset-scenario-suite-runner-fault-count!) => :void (atomic-fxbox-set! *scenario-suite-runner-fault-count* 0 (memory-order release)) (void))
 (def (%scenario-suite-runner-record-fault! _e) (atomic-fxbox-fetch-add! *scenario-suite-runner-fault-count* 1 (memory-order relaxed)) (void))
+(def (%scenario-suite-runner-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *scenario-suite-runner-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (%now-ms) (* (host-clock-now-s) 1000.0))
 
@@ -294,7 +295,7 @@
               (when (fx< i 66)
                 (let ((matched?
                        (with-catch
-                         (lambda (_e) #f)
+                         %scenario-suite-runner-record-fault-false!
                          (lambda ()
                            (let-values (((st body _dt) (scenario-http-request-json target "GET" "/health")))
                              (if (not (fx= st 200))

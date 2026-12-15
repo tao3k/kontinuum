@@ -56,7 +56,8 @@
   decision-packstore-hydrate!
   EpistemicDecisionPackStoreContract
   derive-epistemic-decision-packstore
-  EpistemicDecisionPackStore.)
+  EpistemicDecisionPackStore. epistemic-decision-packstore-fault-count reset-epistemic-decision-packstore-fault-count!)
+(def *epistemic-decision-packstore-fault-count* (make-atomic-fxbox 0)) (def (epistemic-decision-packstore-fault-count) => :fixnum (atomic-fxbox-ref *epistemic-decision-packstore-fault-count* (memory-order acquire))) (def (reset-epistemic-decision-packstore-fault-count!) => :void (atomic-fxbox-set! *epistemic-decision-packstore-fault-count* 0 (memory-order release)) (void)) (def (%epistemic-decision-packstore-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *epistemic-decision-packstore-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +EDC-PACKSTORE-ABI-DIGEST+ #x00000D3C15100035)
 
@@ -294,14 +295,14 @@
                    (if (or (fx< blen 0) (fx> (fx+ off 8 blen) lim))
                      #f
                      (with-catch
-                       (lambda (_e) #f)
+                       %epistemic-decision-packstore-record-fault-false!
                        (lambda ()
                          (let ((txt (utf8->string (subu8vector buf (fx+ off 8) (fx+ off 8 blen)))))
                            (hash-put! ht sid txt)
                            (lp (fx+ i 1) (fx+ off 8 blen))))))))))))))))
 
 (def (%decision-lstat-info (path : :string))
-  (with-catch (lambda (_e) #f) (lambda () (host-storage-file-info path #f))))
+  (with-catch %epistemic-decision-packstore-record-fault-false! (lambda () (host-storage-file-info path #f))))
 
 ;; Wait-free atomic staging with lstat no-follow target verification.
 (def (%write-atomic-file! (path : :string) (bytes : :u8vector)) => :boolean
@@ -312,7 +313,7 @@
              (tmp   (string-append path ".tmp." (number->string (host-process-current-pid)) "." (number->string nonce))))
         (with-catch
           (lambda (_e)
-            (with-catch (lambda (_e2) #f)
+            (with-catch %epistemic-decision-packstore-record-fault-false!
               (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
             #f)
           (lambda ()
@@ -333,7 +334,7 @@
                   (<= (host-file-info-size info) +packstore-max-sidecar-bytes+)))
       #f
       (with-catch
-        (lambda (_e) #f)
+        %epistemic-decision-packstore-record-fault-false!
         (lambda ()
           (let* ((sz   (host-file-info-size info))
                  (buf  (make-u8vector sz 0))

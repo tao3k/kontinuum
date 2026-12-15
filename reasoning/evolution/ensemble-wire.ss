@@ -74,7 +74,7 @@
         ensemble-wire-push-bundle!
         ensemble-wire-sync-peer! ensemble-wire-fault-count reset-ensemble-wire-fault-count!)
 (def *ensemble-wire-fault-count* (make-atomic-fxbox 0)) (def (ensemble-wire-fault-count) => :fixnum (atomic-fxbox-ref *ensemble-wire-fault-count* (memory-order acquire)))
-(def (reset-ensemble-wire-fault-count!) => :void (atomic-fxbox-set! *ensemble-wire-fault-count* 0 (memory-order release)) (void)) (def (%ensemble-wire-record-fault! _e) (atomic-fxbox-fetch-add! *ensemble-wire-fault-count* 1 (memory-order relaxed)) (void))
+(def (reset-ensemble-wire-fault-count!) => :void (atomic-fxbox-set! *ensemble-wire-fault-count* 0 (memory-order release)) (void)) (def (%ensemble-wire-record-fault! _e) (atomic-fxbox-fetch-add! *ensemble-wire-fault-count* 1 (memory-order relaxed)) (void)) (def (%ensemble-wire-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *ensemble-wire-fault-count* 1 (memory-order relaxed)) #f)
 
 (import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :std/actor
@@ -450,7 +450,7 @@
           (abort-to-control-prompt tag (cons #f "ucan-capability-revoked")))
         (if (not (.@ wpol require_ucan_lease))
           (cons #t #f)
-          (let ((lease (with-catch (lambda (_e) #f)
+          (let ((lease (with-catch %ensemble-wire-record-fault-false!
                          (lambda () (ucan-gossip-lease-from-json lease-json)))))
             (unless lease
               (abort-to-control-prompt tag (cons #f "malformed-ucan-lease")))
@@ -515,7 +515,7 @@
                       (%peer-score-st ledger src-did)))
       (let* ((lease  (cdr gate))
              (subc   (if lease (.@ lease subcluster_id) ""))
-             (bundle (with-catch (lambda (_e) #f)
+             (bundle (with-catch %ensemble-wire-record-fault-false!
                        (lambda () (federated-json->bundle bundle-json)))))
         (cond
          ((not bundle)
@@ -601,7 +601,7 @@
                 "defederated-sovereign")
       (cons 'err "defederated-sovereign"))
      (else
-      (let ((iw (with-catch (lambda (_e) #f)
+      (let ((iw (with-catch %ensemble-wire-record-fault-false!
                   (lambda () (%json-decode GossipIWantRequest iwant-json)))))
         (if (not iw)
           (cons 'err "malformed-iwant-request")
@@ -738,7 +738,7 @@
       (%wire-ae-result #f remote-did remote-subcluster 0 #t 0 0 0
                        (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
                        "wire-ucan-gate" (if (pair? ih-res) (cdr ih-res) "ihave-failed") 0)
-      (let ((ih-sum (with-catch (lambda (_e) #f)
+      (let ((ih-sum (with-catch %ensemble-wire-record-fault-false!
                       (lambda () (%json-decode GossipIHaveSummary (cdr ih-res))))))
         (if (not ih-sum)
           (%wire-ae-result #f remote-did remote-subcluster 0 #t 0 0 1
@@ -762,7 +762,7 @@
                                    (%peer-score-val ledger remote-did) (%peer-score-st ledger remote-did)
                                    "wire-ucan-gate" "payload-exceeds-max-bytes" 0))
                  (else
-                  (let ((bndl (with-catch (lambda (_e) #f)
+                  (let ((bndl (with-catch %ensemble-wire-record-fault-false!
                                 (lambda () (federated-json->bundle (cdr dl-res))))))
                     (cond
                      ((not bndl)

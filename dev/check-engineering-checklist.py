@@ -2044,6 +2044,46 @@ def main() -> int:
         else:
             global_prod_silent_exc_and_cross_thread_box_violations.append((req_rel, "missing:file"))
 
+    # Global production zero-runtime-silent-fallback-with-catch gate:
+    # Enforce zero runtime silent-fallback `(with-catch (lambda (...) <const>) ...)`
+    # across all 8 production planes outside sibling-active `kernel/tile-pipeline/`
+    # and the 3 compile-time `cond-expand` `import-module` capability probes.
+    global_prod_runtime_silent_fallback_catch_violations = []
+    allowed_compile_time_import_probes = {
+        ("std/ops/control-ops.ss", "import-module ':std/control"),
+        ("runtime/concurrency/objects.ss", "import-module ':std/sync/concurrent"),
+        ("reasoning/temporal-causality/think-stream.ss", "import-module ':std/sync/atomic"),
+    }
+    sibling_active_prefixes = ("runtime/inference-context/", "kernel/tile-pipeline/")
+    for top_dir in TOP_DIRS:
+        if not os.path.isdir(top_dir):
+            continue
+        for dp, _, fns in os.walk(top_dir):
+            for fn in sorted(fns):
+                if not fn.endswith(".ss"):
+                    continue
+                fp = os.path.join(dp, fn)
+                if any(fp.startswith(p) for p in sibling_active_prefixes):
+                    continue
+                with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                    flines = f.read().splitlines()
+                for idx, line in enumerate(flines, 1):
+                    code = strip_comments(line)
+                    if "with-catch" in code or "with-exception-catcher" in code:
+                        pair = " ".join(
+                            strip_comments(x).strip()
+                            for x in flines[idx - 1 : min(len(flines), idx + 1)]
+                        )
+                        if rx_silent_catch.search(code) or rx_silent_catch.search(pair):
+                            if any(
+                                fp == afp and tok in pair
+                                for afp, tok in allowed_compile_time_import_probes
+                            ):
+                                continue
+                            global_prod_runtime_silent_fallback_catch_violations.append(
+                                (fp, f"runtime-silent-fallback-catch:L{idx}")
+                            )
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2133,6 +2173,7 @@ def main() -> int:
         f"RESIDENCY_STORAGE_SESSION_AND_ACTOR_FAULT_SAFETY_VIOLATIONS={len(residency_storage_session_actor_violations)} "
         f"GLOBAL_PROD_SILENT_VOID_CATCHES_AND_ATOMIC_HANDOFF_VIOLATIONS={len(global_prod_silent_void_and_atomic_handoff_violations)} "
         f"GLOBAL_PROD_SILENT_EXCEPTION_CATCHERS_AND_CROSS_THREAD_BOX_VIOLATIONS={len(global_prod_silent_exc_and_cross_thread_box_violations)} "
+        f"GLOBAL_PROD_RUNTIME_SILENT_FALLBACK_CATCH_VIOLATIONS={len(global_prod_runtime_silent_fallback_catch_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2518,6 +2559,10 @@ def main() -> int:
     if global_prod_silent_exc_and_cross_thread_box_violations:
         hard_failures.append(
             f"GLOBAL_PROD_SILENT_EXCEPTION_CATCHERS_AND_CROSS_THREAD_BOX_VIOLATIONS={global_prod_silent_exc_and_cross_thread_box_violations[:10]}"
+        )
+    if global_prod_runtime_silent_fallback_catch_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_RUNTIME_SILENT_FALLBACK_CATCH_VIOLATIONS={global_prod_runtime_silent_fallback_catch_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

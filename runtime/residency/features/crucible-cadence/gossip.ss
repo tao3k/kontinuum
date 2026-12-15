@@ -58,7 +58,8 @@
   federated-catalog-inbox-enqueue!
   federated-catalog-inbox-drain!
   federated-catalog-inbox-stats
-  make-crucible-federated-gossip-stage)
+  make-crucible-federated-gossip-stage crucible-cadence-gossip-fault-count reset-crucible-cadence-gossip-fault-count!)
+(def *crucible-cadence-gossip-fault-count* (make-atomic-fxbox 0)) (def (crucible-cadence-gossip-fault-count) => :fixnum (atomic-fxbox-ref *crucible-cadence-gossip-fault-count* (memory-order acquire))) (def (reset-crucible-cadence-gossip-fault-count!) => :void (atomic-fxbox-set! *crucible-cadence-gossip-fault-count* 0 (memory-order release)) (void)) (def (%crucible-cadence-gossip-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *crucible-cadence-gossip-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Formal Contracts & 5-Backend Verification Domain (ZERO `Any`)
@@ -195,7 +196,7 @@
         (for-each (lambda (s) (display s p) (display ";" p)) specs)))))
 
 (def (%extract-overlay-factors (ov-json : :string) fallback-cal)
-  (let* ((ht     (with-catch (lambda (_) #f) (lambda () (string->json ov-json %fcg-json-opts))))
+  (let* ((ht     (with-catch %crucible-cadence-gossip-record-fault-false! (lambda () (string->json ov-json %fcg-json-opts))))
          (ops-ht (and (hash-table? ht) (hash-get ht "ops")))
          (cn0    (if (tile-solver-calibration? fallback-cal)
                    (tile-solver-calibration-coalesced-narrow-factor fallback-cal) 1.0))
@@ -286,7 +287,7 @@
     (values #t raw)
     (let ((ht (cond ((hash-table? raw) raw)
                     ((string? raw)
-                     (with-catch (lambda (_) #f) (lambda () (string->json raw %fcg-json-opts))))
+                     (with-catch %crucible-cadence-gossip-record-fault-false! (lambda () (string->json raw %fcg-json-opts))))
                     (else #f))))
       (if (not (and (hash-table? ht)
                     (equal? (hash-get ht "schema") "dsl/federated-tile-catalog-capsule")))
@@ -369,7 +370,7 @@
               ("verified_op_count" op-cnt)
               ("verified_backends" (map (lambda (lr) (.@ lr backend-id)) lowerings))
               ("failed_backend"    ""))
-        (let ((res (with-catch (lambda (_) #f)
+        (let ((res (with-catch %crucible-cadence-gossip-record-fault-false!
                                (lambda () (synthesize-tile-op-from-json (car rem) hw)))))
           (if (not (and res (.@ res admitted?)))
             (hash ("admitted" #f) ("verified_op_count" op-cnt)
@@ -532,7 +533,7 @@
                         (evo-ok?
                           (and adm? (object? t-proto)
                                (with-catch
-                                 (lambda (_) #f)
+                                 %crucible-cadence-gossip-record-fault-false!
                                  (lambda ()
                                    (let-values (((ok? _g _i)
                                                  (dynamic-config-reload-evolution-json!

@@ -115,7 +115,7 @@
         "types.ss"
         "registry.ss"
         "engine.ss"
-        "grammar-frontends.ss")
+        "grammar-frontends.ss" :std/sync/atomic)
 
 (export
   thought-graph-language
@@ -156,7 +156,8 @@
   partition-thought-ast-mcone-waves
   verify-thought-ast-suffix-cone-orthogonality
   apply-thought-ast-culprit-edit/verified
-  repair-thought-ast-culprit-r0)
+  repair-thought-ast-culprit-r0 thought-graph-ast-fault-count reset-thought-graph-ast-fault-count!)
+(def *thought-graph-ast-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-ast-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-ast-fault-count* (memory-order acquire))) (def (reset-thought-graph-ast-fault-count!) => :void (atomic-fxbox-set! *thought-graph-ast-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-ast-record-fault! _e) (atomic-fxbox-fetch-add! *thought-graph-ast-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ============================================================================
 ;; 1. Official `:gerbil-parser` LanguageLoader, ISO-BNF Catalog & Syntax Corpus
@@ -712,7 +713,7 @@
               (fx> c.byte-end total))
         (values #f -1 0 rep-str #f)
         (with-catch
-          (lambda (_e) (values #f -1 0 rep-str #f))
+          (lambda (_e) (%thought-graph-ast-record-fault! _e) (values #f -1 0 rep-str #f))
           (lambda ()
             (let* ((ed    (span-edit-replace c.byte-start c.byte-end rep-str
                                              label: (symbol->string c.id)))

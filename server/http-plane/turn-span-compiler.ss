@@ -62,7 +62,8 @@
   serve-openai-bitplane-fw-turn-actor! try-match-openai-symbolic-fastweight
   ensure-http-serving-convergence-armed! default-http-serving-convergence-supervisor
   reset-default-http-serving-convergence-supervisor! serve-openai-serving-convergence-turn!
-  (import: "http-five-tier-router.ss"))
+  (import: "http-five-tier-router.ss") turn-span-compiler-fault-count reset-turn-span-compiler-fault-count!)
+(def *turn-span-compiler-fault-count* (make-atomic-fxbox 0)) (def (turn-span-compiler-fault-count) => :fixnum (atomic-fxbox-ref *turn-span-compiler-fault-count* (memory-order acquire))) (def (reset-turn-span-compiler-fault-count!) => :void (atomic-fxbox-set! *turn-span-compiler-fault-count* 0 (memory-order release)) (void)) (def (%turn-span-compiler-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *turn-span-compiler-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ============================================================================
 ;; 1. Zero-Alloc `LiveSseSpanEmitter` Implementing `SpanEmitterIface`
@@ -766,7 +767,7 @@
 (def (try-serve-openai-zero-gpu-under-pressure! req resp (is-chat? : :boolean)
                                                 (model-name : :string) (parsed-obj #f)) => :boolean
   (let ((obj (if (hash-table? parsed-obj) parsed-obj
-               (with-catch (lambda (_e) #f) (lambda () (read-request-json req))))))
+               (with-catch %turn-span-compiler-record-fault-false! (lambda () (read-request-json req))))))
     (and (hash-table? obj)
          (serve-openai-zero-gpu-under-pressure-core!
            obj resp is-chat? model-name try-match-openai-symbolic-fastweight

@@ -33,7 +33,7 @@
         "thought-graph-ast.ss"
         "thought-graph-fold.ss"
         "thought-graph-ascent-bridge.ss"
-        "thought-graph-wy-fold.ss")
+        "thought-graph-wy-fold.ss" :std/sync/atomic)
 
 (export
   (struct-out thought-mcone-hole-solution)
@@ -41,7 +41,8 @@
   (struct-out thought-mcone-bench-row)
   apply-thought-mcone-wave-edits/verified
   run-thought-graph-mcone-coarse-to-fine!
-  benchmark-thought-graph-mcone-topologies)
+  benchmark-thought-graph-mcone-topologies thought-graph-mcone-actor-fault-count reset-thought-graph-mcone-actor-fault-count!)
+(def *thought-graph-mcone-actor-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-mcone-actor-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-mcone-actor-fault-count* (memory-order acquire))) (def (reset-thought-graph-mcone-actor-fault-count!) => :void (atomic-fxbox-set! *thought-graph-mcone-actor-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-mcone-actor-record-fault! _e) (atomic-fxbox-fetch-add! *thought-graph-mcone-actor-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ============================================================================
 ;; 1. Typed `final: #t` Orchestration & Benchmark Records
@@ -126,7 +127,7 @@
                             label: (symbol->string xh.id))))))
                   hole-sol-pairs)))
       (with-catch
-        (lambda (_e) (values #f prev-source))
+        (lambda (_e) (%thought-graph-mcone-actor-record-fault! _e) (values #f prev-source))
         (lambda ()
           (let* ((norm-eds (span-edits-normalize total-u8 raw-edits))
                  (res      (apply-span-edits/verified

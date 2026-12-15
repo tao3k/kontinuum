@@ -36,11 +36,12 @@
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
-        :tao3k/kontinuum/server/speculative-plane/spec-verify)
+        :tao3k/kontinuum/server/speculative-plane/spec-verify :std/sync/atomic)
 
 (export compute-coalesced-chunk-limit
         compute-adaptive-lineage-window
-        run-coalesced-multi-actor-spec-batch!)
+        run-coalesced-multi-actor-spec-batch! self-spec-coalesced-fault-count reset-self-spec-coalesced-fault-count!)
+(def *self-spec-coalesced-fault-count* (make-atomic-fxbox 0)) (def (self-spec-coalesced-fault-count) => :fixnum (atomic-fxbox-ref *self-spec-coalesced-fault-count* (memory-order acquire))) (def (reset-self-spec-coalesced-fault-count!) => :void (atomic-fxbox-set! *self-spec-coalesced-fault-count* 0 (memory-order release)) (void)) (def (%self-spec-coalesced-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *self-spec-coalesced-fault-count* 1 (memory-order relaxed)) #f)
 
 ;;; Analytic budget-aware & Decoupled-SSM-slot-aware coalesced chunk cap
 ;;; (Lean 4 `CoalescedMultiActorLoopedSafety.lean` Theorem 5):
@@ -262,7 +263,7 @@
           (when (fx< i k)
             (let* ((comp (vector-ref comps i))
                    (pr   (if (Completion? comp)
-                           (with-catch (lambda (_e) #f) (lambda () (completion-wait! comp)))
+                           (with-catch %self-spec-coalesced-record-fault-false! (lambda () (completion-wait! comp)))
                            #f))
                    (mw   (s32vector-ref max-ws i))
                    (lw   (s32vector-ref lin-ws i))

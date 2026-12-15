@@ -44,6 +44,7 @@
 (def (tile-hardware-calibration-fault-count) => :fixnum (atomic-fxbox-ref *tile-hardware-calibration-fault-count* (memory-order acquire)))
 (def (reset-tile-hardware-calibration-fault-count!) => :void (atomic-fxbox-set! *tile-hardware-calibration-fault-count* 0 (memory-order release)) (void))
 (def (%tile-hardware-calibration-record-fault! _e) (atomic-fxbox-fetch-add! *tile-hardware-calibration-fault-count* 1 (memory-order relaxed)) (void))
+(def (%tile-hardware-calibration-record-fault-mv-cal-json! _e) (atomic-fxbox-fetch-add! *tile-hardware-calibration-fault-count* 1 (memory-order relaxed)) (values #f 'calibration-json-parse-failed))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Canonical Provenance Symbols & Sealed Snapshot Contract (ZERO `Any`)
@@ -320,7 +321,7 @@
 
 (def (try-load-hardware-calibration-snapshot (path-or-json : :string))
   (with-catch
-    (lambda (_) (values #f 'calibration-json-parse-failed))
+    %tile-hardware-calibration-record-fault-mv-cal-json!
     (lambda ()
       (let* ((raw (if (and (> (string-length path-or-json) 0)
                            (char=? (string-ref path-or-json 0) #\{))

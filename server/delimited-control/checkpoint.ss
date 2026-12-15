@@ -37,7 +37,8 @@
   make-portable-continuation-checkpointer
   with-hibernating-continuation
   idwr-eff-hibernate-at-cut!
-  resume-from-continuation-checkpoint!)
+  resume-from-continuation-checkpoint! delimited-control-checkpoint-fault-count reset-delimited-control-checkpoint-fault-count!)
+(def *delimited-control-checkpoint-fault-count* (make-atomic-fxbox 0)) (def (delimited-control-checkpoint-fault-count) => :fixnum (atomic-fxbox-ref *delimited-control-checkpoint-fault-count* (memory-order acquire))) (def (reset-delimited-control-checkpoint-fault-count!) => :void (atomic-fxbox-set! *delimited-control-checkpoint-fault-count* 0 (memory-order release)) (void)) (def (%delimited-control-checkpoint-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *delimited-control-checkpoint-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (idwr-portable-ckpt-admitted? seal-verified tamper-rejected hib-exited hib-rss-mb
                                    resumed-new-pid cursor-match target-toks pre-toks post-toks
@@ -87,7 +88,7 @@
   ;; Fail-closed loader: verifies lstat regular-file size cap, record shape,
   ;; exact non-negative field domain, and FNV-1a seal; rejects tampering with #f.
   (with-catch
-    (lambda (_e) #f)
+    %delimited-control-checkpoint-record-fault-false!
     (lambda ()
       (let ((rec (read-bounded-regular-sexp path)))
         (if (and (list? rec)

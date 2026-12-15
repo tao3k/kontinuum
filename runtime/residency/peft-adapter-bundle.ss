@@ -50,7 +50,8 @@
         save-sealed-peft-manifest!
         load-and-verify-sealed-peft-manifest
         peft-adapter-bundle-tmp-cleanup-fault-count
-        reset-peft-adapter-bundle-tmp-cleanup-fault-count!)
+        reset-peft-adapter-bundle-tmp-cleanup-fault-count! peft-adapter-bundle-fault-count reset-peft-adapter-bundle-fault-count!)
+(def *peft-adapter-bundle-fault-count* (make-atomic-fxbox 0)) (def (peft-adapter-bundle-fault-count) => :fixnum (atomic-fxbox-ref *peft-adapter-bundle-fault-count* (memory-order acquire))) (def (reset-peft-adapter-bundle-fault-count!) => :void (atomic-fxbox-set! *peft-adapter-bundle-fault-count* 0 (memory-order release)) (void)) (def (%peft-adapter-bundle-record-fault-mv-io-err! _e) (atomic-fxbox-fetch-add! *peft-adapter-bundle-fault-count* 1 (memory-order relaxed)) (values #f 'io-or-parse-error))
 
 (def +max-peft-header-bytes+ (* 32 1024 1024))
 
@@ -394,7 +395,7 @@
                                 role-default: (role-def 'task-skill)
                                 per-layer-norm-cap-bps: (layer-cap #f))
   (with-catch
-    (lambda (_) (values #f 'io-or-parse-error))
+    %peft-adapter-bundle-record-fault-mv-io-err!
     (lambda ()
       (let* ((cfg-path (host-storage-path-expand "adapter_config.json" dir))
              (st-path  (host-storage-path-expand "adapter_model.safetensors" dir))
@@ -770,7 +771,7 @@
 
 (def (load-and-verify-sealed-peft-manifest (path : :string))
   (with-catch
-    (lambda (_) (values #f 'io-or-parse-error))
+    %peft-adapter-bundle-record-fault-mv-io-err!
     (lambda ()
       (let* ((raw (host-storage-read-file-string path))
              (m   (string->json raw %peft-json-read-opts)))

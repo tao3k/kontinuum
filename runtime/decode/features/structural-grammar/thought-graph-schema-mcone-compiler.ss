@@ -48,7 +48,7 @@
         "../../device-program.ss"
         "thought-graph-ast.ss"
         "thought-graph-mcone-engine.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) :std/sync/atomic)
 
 (export
   ;; Open Field-Type Prototype Lattice & CLOS-MOP Generics
@@ -89,7 +89,8 @@
   trim-ascii-str
   cone-key->hole-symbol
   make-failed-cone-dag
-  stratify-cone-specs->dag)
+  stratify-cone-specs->dag thought-graph-schema-mcone-compiler-fault-count reset-thought-graph-schema-mcone-compiler-fault-count!)
+(def *thought-graph-schema-mcone-compiler-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-schema-mcone-compiler-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-schema-mcone-compiler-fault-count* (memory-order acquire))) (def (reset-thought-graph-schema-mcone-compiler-fault-count!) => :void (atomic-fxbox-set! *thought-graph-schema-mcone-compiler-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-schema-mcone-compiler-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *thought-graph-schema-mcone-compiler-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
@@ -508,7 +509,7 @@
                      fields pairs))
          (next-st (derive-prototype-with-slots base-state st-kv))
          (jstr  (:- (write-json 'string (walist pairs)) :string))
-         (ok?   (with-catch (lambda (_e) #f)
+         (ok?   (with-catch %thought-graph-schema-mcone-compiler-record-fault-false!
                             (lambda () (begin (read-json (open-input-string jstr)) #t)))))
     (values jstr pairs ok? next-st)))
 
@@ -595,7 +596,7 @@
       (if (or (not valid?) fb?)
         (let-values (((fb-txt fb-toks fb-ms fb-nan)
                       (run-fallback-fn raw-prompt spec (fxmax 64 max-gen-per-hole))))
-          (let* ((ok? (with-catch (lambda (_e) #f)
+          (let* ((ok? (with-catch %thought-graph-schema-mcone-compiler-record-fault-false!
                                   (lambda () (begin (read-json (open-input-string fb-txt)) #t))))
                  (tps (fl/ (fl* (exact->inexact fb-toks) 1000.0) (flmax 0.01 fb-ms))))
             (.o (:: self [ConeExecReportBase.])

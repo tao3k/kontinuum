@@ -20,7 +20,7 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-file-info)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!) :std/sync/atomic)
 
 (export
   +vm-max-shards+
@@ -42,7 +42,8 @@
   residency-vm-set-budget!
   residency-vm-slot-resident-bytes
   residency-vm-stats!
-  DemandPagedResidencyGovernor.)
+  DemandPagedResidencyGovernor. residency-vm-fault-count reset-residency-vm-fault-count!)
+(def *residency-vm-fault-count* (make-atomic-fxbox 0)) (def (residency-vm-fault-count) => :fixnum (atomic-fxbox-ref *residency-vm-fault-count* (memory-order acquire))) (def (reset-residency-vm-fault-count!) => :void (atomic-fxbox-set! *residency-vm-fault-count* 0 (memory-order release)) (void)) (def (%residency-vm-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *residency-vm-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +vm-max-shards+   64)
 (def +vm-slot-cold+     0)
@@ -117,7 +118,7 @@
   (with-completion-fifo-gate (residency-vm-mtx vm) body ...))
 
 (def (%vm-lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
+  (with-catch %residency-vm-record-fault-false! (lambda () (host-storage-file-info path #f))))
 
 (def (%fault-in-slot! (vm : residency-vm) (s : vm-slot-rec))
   (unless (u8vector? (vm-slot-rec-buf s))
@@ -126,7 +127,7 @@
            (len (vm-slot-rec-byte-len s))
            (buf (make-u8vector len 0)))
       (with-catch
-        (lambda (_) #f)
+        %residency-vm-record-fault-false!
         (lambda ()
           (host-storage-call-with-input-file (vm-shard-rec-path sh)
             (lambda (p)

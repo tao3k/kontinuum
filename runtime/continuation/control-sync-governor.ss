@@ -55,6 +55,7 @@
 (def (control-sync-governor-fault-count) => :fixnum (atomic-fxbox-ref *control-sync-governor-fault-count* (memory-order acquire)))
 (def (reset-control-sync-governor-fault-count!) => :void (atomic-fxbox-set! *control-sync-governor-fault-count* 0 (memory-order release)) (void))
 (def (%control-sync-governor-record-fault! _e) (atomic-fxbox-fetch-add! *control-sync-governor-fault-count* 1 (memory-order relaxed)) (void))
+(def (%control-sync-governor-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *control-sync-governor-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +control-sync-max-sexp-bytes+ 65536)
 (def +control-sync-max-u32+ #xFFFFFFFF)
@@ -223,7 +224,7 @@
 ;; - Enforces `size <= max-bytes` BEFORE opening/reading to block OOM DoS
 (def (read-bounded-regular-sexp path (max-bytes : :fixnum := +control-sync-max-sexp-bytes+))
   (with-catch
-    (lambda (_e) #f)
+    %control-sync-governor-record-fault-false!
     (lambda ()
       (and (string? path)
            (fx> (string-length path) 0)

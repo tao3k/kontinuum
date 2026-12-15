@@ -44,7 +44,8 @@
         idwr-tcp-exchange-frame
         stop-idwr-tcp-bridge!
         idwr-tcp-teardown-fault-count
-        reset-idwr-tcp-teardown-fault-count!)
+        reset-idwr-tcp-teardown-fault-count! idwr-formal-oracles-fault-count reset-idwr-formal-oracles-fault-count!)
+(def *idwr-formal-oracles-fault-count* (make-atomic-fxbox 0)) (def (idwr-formal-oracles-fault-count) => :fixnum (atomic-fxbox-ref *idwr-formal-oracles-fault-count* (memory-order acquire))) (def (reset-idwr-formal-oracles-fault-count!) => :void (atomic-fxbox-set! *idwr-formal-oracles-fault-count* 0 (memory-order release)) (void)) (def (%idwr-formal-oracles-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *idwr-formal-oracles-fault-count* 1 (memory-order relaxed)) #f)
 
 ;;; =========================================================================
 ;;; 1. Pure-Scheme Process Output Helpers
@@ -265,7 +266,7 @@
                     (lambda ()
                       (let loop ()
                         (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1)
-                          (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
+                          (let ((conn (with-catch %idwr-formal-oracles-record-fault-false! (lambda () (read srv)))))
                             (when (and conn (port? conn))
                               (try
                                 (let ((req-frame (%read-framed-u8 conn cap)))

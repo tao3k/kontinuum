@@ -41,6 +41,7 @@
 (def (http-framing-fault-count) => :fixnum (atomic-fxbox-ref *http-framing-fault-count* (memory-order acquire)))
 (def (reset-http-framing-fault-count!) => :void (atomic-fxbox-set! *http-framing-fault-count* 0 (memory-order release)) (void))
 (def (%http-framing-record-fault! _e) (atomic-fxbox-fetch-add! *http-framing-fault-count* 1 (memory-order relaxed)) (void))
+(def (%http-framing-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *http-framing-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +max-rest-header-bytes+         16384)
 (def +max-rest-body-bytes+           (* 1024 1024))
@@ -272,7 +273,7 @@
                         (lambda ()
                           (let lp ()
                             (when (fx= (atomic-fxbox-ref stopb (memory-order acquire)) 0)
-                              (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
+                              (let ((conn (with-catch %http-framing-record-fault-false! (lambda () (read srv)))))
                                 (when (and conn (not (eof-object? conn))
                                            (fx= (atomic-fxbox-ref stopb (memory-order acquire)) 0))
                                   (let ((admitted?

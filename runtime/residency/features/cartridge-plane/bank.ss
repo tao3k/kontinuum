@@ -34,7 +34,8 @@
         bank-telemetry-snapshot
         make-cartridge-mount-effect-handler
         cartridge-bank-tmp-cleanup-fault-count
-        reset-cartridge-bank-tmp-cleanup-fault-count!)
+        reset-cartridge-bank-tmp-cleanup-fault-count! cartridge-plane-bank-fault-count reset-cartridge-plane-bank-fault-count!)
+(def *cartridge-plane-bank-fault-count* (make-atomic-fxbox 0)) (def (cartridge-plane-bank-fault-count) => :fixnum (atomic-fxbox-ref *cartridge-plane-bank-fault-count* (memory-order acquire))) (def (reset-cartridge-plane-bank-fault-count!) => :void (atomic-fxbox-set! *cartridge-plane-bank-fault-count* 0 (memory-order release)) (void)) (def (%cartridge-plane-bank-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *cartridge-plane-bank-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +gdn-cartridge-disk-schema+ "kontinuum.gdn-algebraic-cartridge.v1")
 (def +emmu-effect-mount-cartridge+ 'emmu/mount-cartridge)
@@ -163,7 +164,7 @@
    ((not (host-storage-file-exists? in-path))
     (values #f 404 (hash ("error" "cartridge-not-found") ("path" in-path))))
    (else
-    (let* ((raw (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string in-path))))
+    (let* ((raw (with-catch %cartridge-plane-bank-record-fault-false! (lambda () (host-storage-read-file-string in-path))))
            (doc (and (string? raw) (tl-parse-json raw))))
       (if (not (and doc (%verify-cartridge-top-keys doc)))
         (values #f 422 (hash ("error" "corrupt-cartridge-json") ("path" in-path)))

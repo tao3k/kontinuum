@@ -20,7 +20,7 @@
                  plan-microkernel-co-governance
                  verify-microkernel-wave-identity)
         (only-in :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
-                 +lookahead-cpu-slack-us+))
+                 +lookahead-cpu-slack-us+) :std/sync/atomic)
 
 (export +default-escape-thresh-milli+
         +default-exit-conf-thresh-milli+
@@ -31,7 +31,8 @@
         causal-leaf-tail-index
         compute-causal-leaf-tail-cut
         plan-8d-endogenous-microkernel
-        verify-async-wave-conservation)
+        verify-async-wave-conservation microkernel-cogov-async-policy-fault-count reset-microkernel-cogov-async-policy-fault-count!)
+(def *microkernel-cogov-async-policy-fault-count* (make-atomic-fxbox 0)) (def (microkernel-cogov-async-policy-fault-count) => :fixnum (atomic-fxbox-ref *microkernel-cogov-async-policy-fault-count* (memory-order acquire))) (def (reset-microkernel-cogov-async-policy-fault-count!) => :void (atomic-fxbox-set! *microkernel-cogov-async-policy-fault-count* 0 (memory-order release)) (void)) (def (%microkernel-cogov-async-policy-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *microkernel-cogov-async-policy-fault-count* 1 (memory-order relaxed)) 0)
 
 (def +default-escape-thresh-milli+     450)
 (def +default-exit-conf-thresh-milli+  600)
@@ -41,9 +42,9 @@
 
 ;; Live read-only 3-engine upstream capability query (`ADR-0111` + `ADR-0112` + `ADR-0113`).
 (def (probe-all-upstream-emmu-caps)
-  (let* ((raw-tpr (with-catch (lambda (_) 0) (lambda () (tpr-cap-mask))))
-         (raw-czw (with-catch (lambda (_) 0) (lambda () (czw-cap-mask))))
-         (raw-e2e (with-catch (lambda (_) 0) (lambda () (e2e-cap-mask))))
+  (let* ((raw-tpr (with-catch %microkernel-cogov-async-policy-record-fault-zero! (lambda () (tpr-cap-mask))))
+         (raw-czw (with-catch %microkernel-cogov-async-policy-record-fault-zero! (lambda () (czw-cap-mask))))
+         (raw-e2e (with-catch %microkernel-cogov-async-policy-record-fault-zero! (lambda () (e2e-cap-mask))))
          (tpr     (if (integer? raw-tpr) raw-tpr 0))
          (czw     (if (integer? raw-czw) raw-czw 0))
          (e2e     (if (integer? raw-e2e) raw-e2e 0)))

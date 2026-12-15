@@ -22,7 +22,7 @@
         "dynamic-config-coupled.ss"
         "dynamic-config-introspect.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-path-expand host-storage-read-file-string)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) :std/sync/atomic)
 
 (export
   dynamic-config-export-json-hash
@@ -33,7 +33,8 @@
   dynamic-config-load-dir!
   dynamic-config-watch-dir!
   dynamic-config-poll-watched!
-  make-dynamic-config-http-dispatch)
+  make-dynamic-config-http-dispatch dynamic-config-io-fault-count reset-dynamic-config-io-fault-count!)
+(def *dynamic-config-io-fault-count* (make-atomic-fxbox 0)) (def (dynamic-config-io-fault-count) => :fixnum (atomic-fxbox-ref *dynamic-config-io-fault-count* (memory-order acquire))) (def (reset-dynamic-config-io-fault-count!) => :void (atomic-fxbox-set! *dynamic-config-io-fault-count* 0 (memory-order release)) (void)) (def (%dynamic-config-io-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *dynamic-config-io-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (dynamic-config-export-json-hash rt domain-id)
   (let-values (((_c ent _n) (dc-resolve-rt-domain rt domain-id)))
@@ -75,7 +76,7 @@
   (and (string? path)
        (host-storage-file-exists? path)
        (with-catch
-         (lambda (_e) #f)
+         %dynamic-config-io-record-fault-false!
          (lambda ()
            (let ((obj (string->json (host-storage-read-file-string path) %dc-json-read-opts)))
              (and (hash-table? obj) obj))))))
@@ -356,7 +357,7 @@
 (def (%dcio-extract-expected-digest body-str)
   (if (and (string? body-str) (fx> (string-length body-str) 0))
     (with-catch
-      (lambda (_e) #f)
+      %dynamic-config-io-record-fault-false!
       (lambda ()
         (let ((obj (string->json body-str %dc-json-read-opts)))
           (and (hash-table? obj)

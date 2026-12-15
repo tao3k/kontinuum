@@ -47,7 +47,8 @@
 
 (export (import: :tao3k/kontinuum/std/contracts/host-os-probe-port-capability)
         DefaultHostOsProbePortCap.
-        dock-host-os-probe-port-capability!)
+        dock-host-os-probe-port-capability! host-os-probe-fault-count reset-host-os-probe-fault-count!)
+(def *host-os-probe-fault-count* (make-atomic-fxbox 0)) (def (host-os-probe-fault-count) => :fixnum (atomic-fxbox-ref *host-os-probe-fault-count* (memory-order acquire))) (def (reset-host-os-probe-fault-count!) => :void (atomic-fxbox-set! *host-os-probe-fault-count* 0 (memory-order release)) (void)) (def (%host-os-probe-record-fault-empty-str! _e) => :string (atomic-fxbox-fetch-add! *host-os-probe-fault-count* 1 (memory-order relaxed)) "")
 
 ;; Dynamically derive host platform from Tier-1 `HostOsTelemetryCap.` (`PortableDefaultHostOsTelemetryCap.`
 ;; for native hardware probes) — ZERO hardcoded `/System/Library/` or `/proc/` paths!
@@ -72,7 +73,7 @@
 
 (def (%run-cmd-str cmd)
   (with-catch
-    (lambda (_) "")
+    %host-os-probe-record-fault-empty-str!
     (lambda ()
       (if (pair? cmd)
         (let-values (((_rc out _to?)
@@ -82,7 +83,7 @@
 
 (def (%read-file-str path)
   (with-catch
-    (lambda (_) "")
+    %host-os-probe-record-fault-empty-str!
     (lambda ()
       (host-storage-call-with-input-file path
         (lambda (p)

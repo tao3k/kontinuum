@@ -17,11 +17,12 @@
 
 (import :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
-        "./dfa-compiler.ss")
+        "./dfa-compiler.ss" :std/sync/atomic)
 
 (export (struct-out tool-call-spec)
         parse-openai-tools-spec
-        extract-openai-tool-calls)
+        extract-openai-tool-calls tool-call-compiler-fault-count reset-tool-call-compiler-fault-count!)
+(def *tool-call-compiler-fault-count* (make-atomic-fxbox 0)) (def (tool-call-compiler-fault-count) => :fixnum (atomic-fxbox-ref *tool-call-compiler-fault-count* (memory-order acquire))) (def (reset-tool-call-compiler-fault-count!) => :void (atomic-fxbox-set! *tool-call-compiler-fault-count* 0 (memory-order release)) (void)) (def (%tool-call-compiler-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *tool-call-compiler-fault-count* 1 (memory-order relaxed)) #f)
 
 (def %tc-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -236,7 +237,7 @@
                    (char=? (string-ref candidate 0) #\[))))
     #f
     (with-catch
-      (lambda (_e) #f)
+      %tool-call-compiler-record-fault-false!
       (lambda ()
         (let ((parsed (string->json candidate %tc-json-read-opts)))
           (cond

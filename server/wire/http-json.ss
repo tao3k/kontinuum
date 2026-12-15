@@ -24,7 +24,7 @@
                  still-wire-ring-release-slot!)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/wire/epistemic-wire-codec)
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec :std/sync/atomic)
 
 (export now-s
         now-ms
@@ -65,7 +65,8 @@
         register-chat-dialect!
         resolve-chat-dialect
         format-chat-prompt
-        (import: :tao3k/kontinuum/server/wire/route-contract))
+        (import: :tao3k/kontinuum/server/wire/route-contract) http-json-fault-count reset-http-json-fault-count!)
+(def *http-json-fault-count* (make-atomic-fxbox 0)) (def (http-json-fault-count) => :fixnum (atomic-fxbox-ref *http-json-fault-count* (memory-order acquire))) (def (reset-http-json-fault-count!) => :void (atomic-fxbox-set! *http-json-fault-count* 0 (memory-order release)) (void)) (def (%http-json-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *http-json-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (encode-to-vector (tok : :t) (text : :string))
   => :vector
@@ -237,7 +238,7 @@
 (def (strict-json-object-valid? (text : :string))
   => :boolean
   (with-catch
-    (lambda (_e) #f)
+    %http-json-record-fault-false!
     (lambda ()
       (let ((obj (string->json text %json-read-opts)))
         (hash-table? obj)))))

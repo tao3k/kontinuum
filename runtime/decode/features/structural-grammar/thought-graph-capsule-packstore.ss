@@ -57,6 +57,7 @@
 (def (capsule-packstore-fault-count) => :fixnum (atomic-fxbox-ref *capsule-packstore-fault-count* (memory-order acquire)))
 (def (reset-capsule-packstore-fault-count!) => :void (atomic-fxbox-set! *capsule-packstore-fault-count* 0 (memory-order release)) (void))
 (def (%capsule-packstore-record-fault! _e) (atomic-fxbox-fetch-add! *capsule-packstore-fault-count* 1 (memory-order relaxed)) (void))
+(def (%capsule-packstore-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *capsule-packstore-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +CAPSULE-PACKSTORE-ABI-DIGEST+ #x00000CA9501E0004)
 (def +kclw-magic+ (u8vector 75 67 76 87)) ;; "KCLW"
@@ -227,7 +228,7 @@
 
 (def (%envelope-u8->capsule (u8v : :u8vector))
   (with-catch
-    (lambda (_e) #f)
+    %capsule-packstore-record-fault-false!
     (lambda ()
       (let ((env (call-with-input-string (utf8->string u8v) read)))
         (if (not (and (list? env) (fx= (length env) 17)))
@@ -332,7 +333,7 @@
 
 (def (%read-regular-u8 (path : :string))
   (with-catch
-    (lambda (_e) #f)
+    %capsule-packstore-record-fault-false!
     (lambda ()
       (let ((info (host-storage-file-info path #f)))
         (if (not (and (eq? (host-file-info-type info) 'regular)

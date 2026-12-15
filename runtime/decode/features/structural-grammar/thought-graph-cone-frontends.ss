@@ -52,7 +52,7 @@
                  mimo-live-root-reuse-admissible?)
         "thought-graph-mcone-engine.ss"
         "thought-graph-schema-mcone-compiler.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) :std/sync/atomic)
 
 (export
   ;; Open POO Prototypes (ZERO `defstruct`!)
@@ -68,7 +68,8 @@
   stream-fork-observe-text       stream-fork-observe-text$clos-generic
   extract-prompt-enumerated-items
   observe-natural-stream-fork-boundary
-  execute-streaming-natural-fork!)
+  execute-streaming-natural-fork! thought-graph-cone-frontends-fault-count reset-thought-graph-cone-frontends-fault-count!)
+(def *thought-graph-cone-frontends-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-cone-frontends-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-cone-frontends-fault-count* (memory-order acquire))) (def (reset-thought-graph-cone-frontends-fault-count!) => :void (atomic-fxbox-set! *thought-graph-cone-frontends-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-cone-frontends-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *thought-graph-cone-frontends-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
@@ -145,7 +146,7 @@
 
 (def (%compile-tool-call-manifest compiler spec)
   (let ((t0 (%now-ms)))
-    (let* ((parsed (with-catch (lambda (_e) #f)
+    (let* ((parsed (with-catch %thought-graph-cone-frontends-record-fault-false!
                                (lambda ()
                                  (if (string? spec)
                                    (read-json (open-input-string (:- spec :string)))
@@ -206,7 +207,7 @@
                         (derive-prototype-with-lens acc hid (schema-field-extract ft raw))))
                     st0 fields))
            (json-str (write-json 'string %calls))
-           (valid?   (with-catch (lambda (_e) #f)
+           (valid?   (with-catch %thought-graph-cone-frontends-record-fault-false!
                                  (lambda () (begin (read-json (open-input-string json-str)) #t)))))
       (values json-str %calls valid? %next-st))))
 
@@ -254,7 +255,7 @@
 
 (def (%compile-antlr4-product-grammar g4-src)
   (let ((t0 (%now-ms)))
-    (let ((parsed (with-catch (lambda (_e) #f)
+    (let ((parsed (with-catch %thought-graph-cone-frontends-record-fault-false!
                               (lambda ()
                                 (let* ((g4    (parse-antlr4-source "ProductGrammar" "v1" "live" (:- g4-src :string)))
                                        (binds (%antlr4-lexer-bindings g4))

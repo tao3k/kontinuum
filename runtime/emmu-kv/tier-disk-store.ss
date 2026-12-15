@@ -81,6 +81,7 @@
 (def (tier-disk-store-fault-count) => :fixnum (atomic-fxbox-ref *tier-disk-store-fault-count* (memory-order acquire)))
 (def (reset-tier-disk-store-fault-count!) => :void (atomic-fxbox-set! *tier-disk-store-fault-count* 0 (memory-order release)) (void))
 (def (%tier-disk-store-record-fault! _e) (atomic-fxbox-fetch-add! *tier-disk-store-fault-count* 1 (memory-order relaxed)) (void))
+(def (%tier-disk-store-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *tier-disk-store-fault-count* 1 (memory-order relaxed)) #f) (def (%tier-disk-store-record-fault-empty-list! _e) => :list (atomic-fxbox-fetch-add! *tier-disk-store-fault-count* 1 (memory-order relaxed)) '())
 
 (def +kslab-magic+       (string->bytes "KONTSLB1"))
 (def +kslab-version+     1)
@@ -157,7 +158,7 @@
 
 ;; Non-following lstat probe: never dereferences symbolic links.
 (def (%lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
+  (with-catch %tier-disk-store-record-fault-false! (lambda () (host-storage-file-info path #f))))
 
 (def (%regular-file-exists? (path : :string))
   (let ((fi (%lstat-info path)))
@@ -299,7 +300,7 @@
             (lp)))))))
 
 (def (%scan-shard-dir-locked! (st : emmu-disk-store) (shard-name : :string) (shard-path : :string))
-  (let ((fns (with-catch (lambda (_) '()) (lambda () (host-storage-directory-files shard-path)))))
+  (let ((fns (with-catch %tier-disk-store-record-fault-empty-list! (lambda () (host-storage-directory-files shard-path)))))
     (for-each
      (lambda (fn)
        (let ((full (string-append shard-path "/" fn)))
@@ -343,7 +344,7 @@
                                       0 0 0 0 0 0 (make-atomic-fxbox 0))))
         ;; Sweep root `.tmp.*`, scan 2-hex-char shard subdirs, and trim to `max-bytes`.
         (with-disk-store-lock (emmu-disk-store-mu st)
-          (let ((fns (with-catch (lambda (_) '()) (lambda () (host-storage-directory-files dir)))))
+          (let ((fns (with-catch %tier-disk-store-record-fault-empty-list! (lambda () (host-storage-directory-files dir)))))
             (for-each
              (lambda (fn)
                (let ((full (string-append dir "/" fn)))
@@ -513,7 +514,7 @@
                                      -1
                                      (let ((ren-ok?
                                             (with-catch
-                                             (lambda (_) #f)
+                                             %tier-disk-store-record-fault-false!
                                              (lambda () (host-storage-rename-file tmp path) #t))))
                                        (if (not ren-ok?)
                                          -1

@@ -25,7 +25,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
                  +lookahead-cpu-slack-us+
                  compute-lookahead-slack-budget
-                 compute-ep-barrier-overlap))
+                 compute-ep-barrier-overlap) :std/sync/atomic)
 
 (export +microkernel-effect-tags+
         +pressure-policy-effect-tags+
@@ -38,7 +38,8 @@
         kbp-aligned-16k-pages
         plan-microkernel-co-governance
         verify-microkernel-conservation
-        compute-microkernel-wave-roi)
+        compute-microkernel-wave-roi epistemic-microkernel-policy-fault-count reset-epistemic-microkernel-policy-fault-count!)
+(def *epistemic-microkernel-policy-fault-count* (make-atomic-fxbox 0)) (def (epistemic-microkernel-policy-fault-count) => :fixnum (atomic-fxbox-ref *epistemic-microkernel-policy-fault-count* (memory-order acquire))) (def (reset-epistemic-microkernel-policy-fault-count!) => :void (atomic-fxbox-set! *epistemic-microkernel-policy-fault-count* 0 (memory-order release)) (void)) (def (%epistemic-microkernel-policy-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *epistemic-microkernel-policy-fault-count* 1 (memory-order relaxed)) 0)
 
 (def +microkernel-effect-tags+
   '(emmu/mount-cartridge
@@ -78,7 +79,7 @@
 ;; Imports `csrc/ffi-tiered-pyramid-ring` directly to avoid sibling type-signature bug F7
 ;; in `runtime/emmu-kv/tiered-pyramid-ring.ss:64-65` without touching `runtime/emmu-kv/*`.
 (def (probe-tiered-pyramid-ring-caps)
-  (let* ((raw    (with-catch (lambda (_) 0) (lambda () (tpr-cap-mask))))
+  (let* ((raw    (with-catch %epistemic-microkernel-policy-record-fault-zero! (lambda () (tpr-cap-mask))))
          (mask   (if (integer? raw) raw 0))
          (avail? (> mask 0)))
     (hash ("available" avail?)

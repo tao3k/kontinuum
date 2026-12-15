@@ -35,14 +35,15 @@
         "thought-graph-wy-fold.ss"
         "thought-graph-ascend-super32.ss"
         "thought-graph-lemma-capsule.ss"
-        "thought-graph-capsule-packstore.ss")
+        "thought-graph-capsule-packstore.ss" :std/sync/atomic)
 
 (export
   (struct-out epistemic-decode-transducer)
   (struct-out epistemic-decode-step-directive)
   create-epistemic-decode-transducer
   epistemic-decode-transducer-begin-turn!
-  epistemic-decode-transducer-step!)
+  epistemic-decode-transducer-step! thought-graph-decode-hook-fault-count reset-thought-graph-decode-hook-fault-count!)
+(def *thought-graph-decode-hook-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-decode-hook-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-decode-hook-fault-count* (memory-order acquire))) (def (reset-thought-graph-decode-hook-fault-count!) => :void (atomic-fxbox-set! *thought-graph-decode-hook-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-decode-hook-record-fault! _e) (atomic-fxbox-fetch-add! *thought-graph-decode-hook-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ============================================================================
 ;; 1. Typed `final: #t` Decode Engine Transducer State & Step Directive
@@ -288,7 +289,7 @@
               ;; Complete `ThoughtGraphAST` frame ready -> run zero-CST fold + Double-Barrier Governor!
               (let-values (((parse-ok? holes)
                             (with-catch
-                              (lambda (_e) (values #f '()))
+                              (lambda (_e) (%thought-graph-decode-hook-record-fault! _e) (values #f '()))
                               (lambda ()
                                 (let-values (((hs _gid _gdeps _b)
                                               (fold-thought-source->holes next-src t.meta-holes)))

@@ -115,6 +115,7 @@
 (def (host-os-port-fault-count) => :fixnum (atomic-fxbox-ref *host-os-port-fault-count* (memory-order acquire)))
 (def (reset-host-os-port-fault-count!) => :void (atomic-fxbox-set! *host-os-port-fault-count* 0 (memory-order release)) (void))
 (def (%host-os-port-record-fault! _e) (atomic-fxbox-fetch-add! *host-os-port-fault-count* 1 (memory-order relaxed)) (void))
+(def (%host-os-port-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *host-os-port-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ── Internal Pure Helpers ──────────────────────────────────────────────────
 
@@ -170,7 +171,7 @@
                  (reader (host-thread-spawn (lambda ()
                                   (with-catch %host-os-port-record-fault!
                                     (lambda () (atomic-box-set! out-box (%drain-port-text p) (memory-order release)))))))
-                 (done? (with-catch (lambda (_) #f)
+                 (done? (with-catch %host-os-port-record-fault-false!
                                     (lambda () (thread-join! reader timeout-s 'timeout)))))
             (if (eq? done? 'timeout)
               (begin
@@ -197,7 +198,7 @@
 (def (%posix-signal-pid! (pid : :integer) (sig : :fixnum)) => :boolean
   (if (and (integer? pid) (> pid 1))
     (with-catch
-      (lambda (_) #f)
+      %host-os-port-record-fault-false!
       (lambda ()
         (kill pid sig)
         #t))

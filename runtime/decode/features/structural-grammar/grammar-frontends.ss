@@ -57,7 +57,7 @@
         "types.ss"
         "registry.ss"
         "engine.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) :std/sync/atomic)
 
 (export
   ;; 1. Generic ANTLR4 `.g4` & ISO-BNF -> `gerbil-parser` -> `R1` LALR(1) Compilers
@@ -76,7 +76,8 @@
   ;; 3. Native `gerbil-parser` Incremental CST -> Six-Guard `R0` Receipt Bridges (Prefix + Suffix)
   derive-incremental-r0-cst-receipt
   derive-incremental-r0-cst-spans
-  GerbilParserR1R0Frontends.)
+  GerbilParserR1R0Frontends. grammar-frontends-fault-count reset-grammar-frontends-fault-count!)
+(def *grammar-frontends-fault-count* (make-atomic-fxbox 0)) (def (grammar-frontends-fault-count) => :fixnum (atomic-fxbox-ref *grammar-frontends-fault-count* (memory-order acquire))) (def (reset-grammar-frontends-fault-count!) => :void (atomic-fxbox-set! *grammar-frontends-fault-count* 0 (memory-order release)) (void)) (def (%grammar-frontends-record-fault-mv-json-schema! _e) (atomic-fxbox-fetch-add! *grammar-frontends-fault-count* 1 (memory-order relaxed)) (values #f 'invalid-json-schema #f)) (def (%grammar-frontends-record-fault-mv-json-template! _e) (atomic-fxbox-fetch-add! *grammar-frontends-fault-count* 1 (memory-order relaxed)) (values #f 'invalid-json-template #f)) (def (%grammar-frontends-record-fault-mv-empty5! _e) (atomic-fxbox-fetch-add! *grammar-frontends-fault-count* 1 (memory-order relaxed)) (values #f #f #f "" ""))
 
 ;; ============================================================================
 ;; 1. Generic ANTLR4 `.g4` -> `gerbil-parser` -> `R1` LALR(1) Compiler
@@ -485,7 +486,7 @@
                                       source-layer:  (source-layer : :symbol := 'domain-json)
                                       reg:           (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   (with-catch
-    (lambda (_e) (values #f 'invalid-json-schema #f))
+    %grammar-frontends-record-fault-mv-json-schema!
     (lambda ()
       (let* ((doc    (read-json (open-input-string json-schema-str)))
              (g4-src (json-schema-doc->antlr4-source gid doc mode))
@@ -506,7 +507,7 @@
                                         source-layer:  (source-layer : :symbol := 'domain-json)
                                         reg:           (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   (with-catch
-    (lambda (_e) (values #f 'invalid-json-template #f))
+    %grammar-frontends-record-fault-mv-json-template!
     (lambda ()
       (let* ((val    (read-json (open-input-string json-example-str)))
              (doc    (json-template->schema-doc val))
@@ -588,7 +589,7 @@
           (fx< edit-delete-len 0))
     (values #f #f #f "" "")
     (with-catch
-      (lambda (_e) (values #f #f #f "" ""))
+      %grammar-frontends-record-fault-mv-empty5!
       (lambda ()
         (let* ((sess0     (make-incremental-session parser-mach prev-source))
                (ed        (make-edit edit-start-byte edit-delete-len edit-inserted))

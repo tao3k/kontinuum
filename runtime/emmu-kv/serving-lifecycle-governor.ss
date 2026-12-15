@@ -66,6 +66,7 @@
 (def (serving-lifecycle-governor-fault-count) => :fixnum (atomic-fxbox-ref *serving-lifecycle-governor-fault-count* (memory-order acquire)))
 (def (reset-serving-lifecycle-governor-fault-count!) => :void (atomic-fxbox-set! *serving-lifecycle-governor-fault-count* 0 (memory-order release)) (void))
 (def (%serving-lifecycle-governor-record-fault! _e) (atomic-fxbox-fetch-add! *serving-lifecycle-governor-fault-count* 1 (memory-order relaxed)) (void))
+(def (%serving-lifecycle-governor-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *serving-lifecycle-governor-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +serving-max-decimal-mag+ 999999999)
 
@@ -226,7 +227,7 @@
 ;; Returns `'unlinked`, `'skipped-missing`, or `'rejected-non-regular`; never
 ;; follows symlinks and never raises on concurrent unlink races.
 (def (serving-safe-unlink-regular! (path : :string)) => :symbol
-  (let ((info (with-catch (lambda (_) #f)
+  (let ((info (with-catch %serving-lifecycle-governor-record-fault-false!
                 (lambda () (host-storage-file-info path #f)))))
     (cond
       ((not info) 'skipped-missing)

@@ -11,7 +11,7 @@
 (import :std/encoding/json
         "./types.ss"
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
-        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector))
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector) :std/sync/atomic)
 
 (export +policy-timeline-schema+
         tl-to-json
@@ -38,7 +38,8 @@
         canonical-snapshot-payload
         compute-full-snapshot-seal
         verify-snapshot-top-keys
-        make-dag-sealing-iface)
+        make-dag-sealing-iface dag-sealing-sealing-fault-count reset-dag-sealing-sealing-fault-count!)
+(def *dag-sealing-sealing-fault-count* (make-atomic-fxbox 0)) (def (dag-sealing-sealing-fault-count) => :fixnum (atomic-fxbox-ref *dag-sealing-sealing-fault-count* (memory-order acquire))) (def (reset-dag-sealing-sealing-fault-count!) => :void (atomic-fxbox-set! *dag-sealing-sealing-fault-count* 0 (memory-order release)) (void)) (def (%dag-sealing-sealing-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *dag-sealing-sealing-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +policy-timeline-schema+ "kontinuum.policy-bound-timeline.v1")
 
@@ -92,7 +93,7 @@
     (get-output-string sp)))
 
 (def (tl-parse-json (s : :string))
-  (with-catch (lambda (_) #f)
+  (with-catch %dag-sealing-sealing-record-fault-false!
     (lambda ()
       (let ((obj (read-json (open-input-string s) %tl-json-opts)))
         (and (hash-table? obj) obj)))))

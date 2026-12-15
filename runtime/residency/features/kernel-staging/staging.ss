@@ -47,6 +47,7 @@
 (def (kernel-staging-fault-count) => :fixnum (atomic-fxbox-ref *kernel-staging-fault-count* (memory-order acquire)))
 (def (reset-kernel-staging-fault-count!) => :void (atomic-fxbox-set! *kernel-staging-fault-count* 0 (memory-order release)) (void))
 (def (%kernel-staging-record-fault! _e) (atomic-fxbox-fetch-add! *kernel-staging-fault-count* 1 (memory-order relaxed)) (void))
+(def (%kernel-staging-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *kernel-staging-fault-count* 1 (memory-order relaxed)) #f) (def (%kernel-staging-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *kernel-staging-fault-count* 1 (memory-order relaxed)) 0)
 
 (def (gpu-kernel->staged-msl (gk : staged-gpu-kernel) (promotable? : :boolean))
   => staged-msl-kernel
@@ -154,7 +155,7 @@
 
 (def (ensure-staging-cache-dir! (dir : :string)) => :boolean
   (with-catch
-    (lambda (_e) #f)
+    %kernel-staging-record-fault-false!
     (lambda ()
       (unless (host-storage-file-exists? dir) (host-storage-create-directory* dir))
       #t)))
@@ -165,7 +166,7 @@
   (let ((seq (fx+ (:- (atomic-fxbox-fetch-add! %ks-tmp-seq-b 1 (memory-order acquire-release))
                       :fixnum)
                   1))
-        (pid (with-catch (lambda (_e) 0) (lambda () (host-process-current-pid)))))
+        (pid (with-catch %kernel-staging-record-fault-zero! (lambda () (host-process-current-pid)))))
     (string-append path ".ks." (number->string pid) "." (number->string seq) ".tmp")))
 
 (def (%ks-cleanup-tmp! tmp)

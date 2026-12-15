@@ -50,6 +50,7 @@
 (def (still-arena-ops-fault-count) => :fixnum (atomic-fxbox-ref *still-arena-ops-fault-count* (memory-order acquire)))
 (def (reset-still-arena-ops-fault-count!) => :void (atomic-fxbox-set! *still-arena-ops-fault-count* 0 (memory-order release)) (void))
 (def (%still-arena-ops-record-fault! _e) (atomic-fxbox-fetch-add! *still-arena-ops-fault-count* 1 (memory-order relaxed)) (void))
+(def (%still-arena-ops-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *still-arena-ops-fault-count* 1 (memory-order relaxed)) 0) (def (%still-arena-ops-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *still-arena-ops-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +arena-page-bytes+ 16384)
 (def +arena-id-shift+   32)
@@ -181,7 +182,7 @@
     ((and (fx= mode 1) (or (<= total-bytes 0) (> total-bytes +arena-max-bytes+))) 0)
     (else
      (:- (with-catch
-           (lambda (_) 0)
+           %still-arena-ops-record-fault-zero!
            (lambda ()
              (let* ((create? (fx= mode 1))
                     (dev     (host-block-device-open path create?))
@@ -278,7 +279,7 @@
                     (if (or (not (%slot-open? sl)) (not dev))
                       0
                       (with-catch
-                        (lambda (_) 0)
+                        %still-arena-ops-record-fault-zero!
                         (lambda ()
                           (with-flock-guard dev 'exclusive
                             (if (and (not (fx= op 1)) (not (%dev-read-exact! dev aoff tmp 0 8)))
@@ -324,7 +325,7 @@
                            (if (or (not (%slot-open? sl)) (not dev))
                              0
                              (if (with-catch
-                                   (lambda (_) #f)
+                                   %still-arena-ops-record-fault-false!
                                    (lambda ()
                                      (with-flock-guard dev 'exclusive
                                        (let lp ((rem len) (cur aoff))
@@ -361,7 +362,7 @@
                      (if (or (not (%slot-open? sl)) (not dev))
                        0
                        (if (with-catch
-                             (lambda (_) #f)
+                             %still-arena-ops-record-fault-false!
                              (lambda ()
                                (with-flock-guard dev (if (fx= dir 1) 'shared 'exclusive)
                                  (cond

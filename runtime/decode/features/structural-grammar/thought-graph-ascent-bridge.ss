@@ -46,7 +46,7 @@
         "engine.ss"
         "grammar-frontends.ss"
         "thought-graph-ast.ss"
-        "thought-graph-fold.ss")
+        "thought-graph-fold.ss" :std/sync/atomic)
 
 (export
   (struct-out thought-hole-risk-profile)
@@ -56,7 +56,8 @@
   fold-thought-source->conformal-facts
   locate-culprit-thought-hole-by-cut
   apply-thought-culprit-cone-invalidation/verified
-  execute-thought-graph-ascent-cegar-step!)
+  execute-thought-graph-ascent-cegar-step! thought-graph-ascent-bridge-fault-count reset-thought-graph-ascent-bridge-fault-count!)
+(def *thought-graph-ascent-bridge-fault-count* (make-atomic-fxbox 0)) (def (thought-graph-ascent-bridge-fault-count) => :fixnum (atomic-fxbox-ref *thought-graph-ascent-bridge-fault-count* (memory-order acquire))) (def (reset-thought-graph-ascent-bridge-fault-count!) => :void (atomic-fxbox-set! *thought-graph-ascent-bridge-fault-count* 0 (memory-order release)) (void)) (def (%thought-graph-ascent-bridge-record-fault! _e) (atomic-fxbox-fetch-add! *thought-graph-ascent-bridge-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; Optional per-hole conformal calibration metadata (`p-hat`, `eps-ece`, `mahal-x100`).
 (defstruct thought-hole-risk-profile
@@ -242,7 +243,7 @@
                         desc-holes)))
            (total-u8 (u8vector-length (string->utf8 prev-source))))
       (with-catch
-        (lambda (_e) (values #f prev-source desc-ids preserved c-rep-str))
+        (lambda (_e) (%thought-graph-ascent-bridge-record-fault! _e) (values #f prev-source desc-ids preserved c-rep-str))
         (lambda ()
           (let* ((norm-eds (span-edits-normalize total-u8 raw-edits))
                  (res      (apply-span-edits/verified

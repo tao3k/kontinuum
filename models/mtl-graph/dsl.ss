@@ -134,7 +134,8 @@
   model-session-gdn-pool
   model-session-snapshot-slot!
   model-session-rewind-slot-with-role-update!
-  model-session-next-piece!)
+  model-session-next-piece! mtl-graph-dsl-fault-count reset-mtl-graph-dsl-fault-count!)
+(def *mtl-graph-dsl-fault-count* (make-atomic-fxbox 0)) (def (mtl-graph-dsl-fault-count) => :fixnum (atomic-fxbox-ref *mtl-graph-dsl-fault-count* (memory-order acquire))) (def (reset-mtl-graph-dsl-fault-count!) => :void (atomic-fxbox-set! *mtl-graph-dsl-fault-count* 0 (memory-order release)) (void)) (def (%mtl-graph-dsl-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *mtl-graph-dsl-fault-count* 1 (memory-order relaxed)) #f) (def (%mtl-graph-dsl-record-fault-empty-str! _e) => :string (atomic-fxbox-fetch-add! *mtl-graph-dsl-fault-count* 1 (memory-order relaxed)) "")
 
 (def current-enable-thinking? (make-parameter #t))
 (def *prefill-chunk-size* (make-parameter 2048))
@@ -232,7 +233,7 @@
            (= (u8vector-ref raw-u8 1) 48)  ;; '0'
            (= (u8vector-ref raw-u8 2) 120) ;; 'x'
            (= (u8vector-ref raw-u8 5) 62)) ;; '>'
-    (let ((bv (with-catch (lambda (_) #f)
+    (let ((bv (with-catch %mtl-graph-dsl-record-fault-false!
                           (lambda ()
                             (hex-decode-byte
                               (string (integer->char (u8vector-ref raw-u8 3))
@@ -444,7 +445,7 @@
               (let* ((c (car cs)) (n (u8vector-length c)))
                 (subu8vector-move! c 0 n all off)
                 (cp (cdr cs) (+ off n)))))
-          (with-catch (lambda (_) "") (lambda () (utf8->string all))))
+          (with-catch %mtl-graph-dsl-record-fault-empty-str! (lambda () (utf8->string all))))
         (let ((n (dec (car xs) buf)))
           (if (<= n 0)
             (lp (cdr xs) chunks tot)

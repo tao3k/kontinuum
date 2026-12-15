@@ -11,7 +11,7 @@
 (import :std/encoding/json
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/wire/http-framing)
+        :tao3k/kontinuum/server/wire/http-framing :std/sync/atomic)
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
@@ -20,7 +20,8 @@
         loopback-server-stats
         dispatch-delta-strata-route
         start-delta-strata-loopback-server!
-        stop-delta-strata-loopback-server!)
+        stop-delta-strata-loopback-server! delta-strata-rest-fault-count reset-delta-strata-rest-fault-count!)
+(def *delta-strata-rest-fault-count* (make-atomic-fxbox 0)) (def (delta-strata-rest-fault-count) => :fixnum (atomic-fxbox-ref *delta-strata-rest-fault-count* (memory-order acquire))) (def (reset-delta-strata-rest-fault-count!) => :void (atomic-fxbox-set! *delta-strata-rest-fault-count* 0 (memory-order release)) (void)) (def (%delta-strata-rest-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *delta-strata-rest-fault-count* 1 (memory-order relaxed)) #f)
 
 (def %rest-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -31,7 +32,7 @@
     (get-output-string sp)))
 
 (def (%parse-json-body (body : :string))
-  (with-catch (lambda (_) #f)
+  (with-catch %delta-strata-rest-record-fault-false!
     (lambda ()
       (let ((obj (read-json (open-input-string body) %rest-json-opts)))
         (and (hash-table? obj) obj)))))

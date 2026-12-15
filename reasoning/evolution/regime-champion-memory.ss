@@ -33,7 +33,8 @@
         scale-alpha-by-confidence-x100
         encode-order2-transition-hint
         parse-transition-hint
-        make-regime-champion-memory)
+        make-regime-champion-memory regime-champion-memory-fault-count reset-regime-champion-memory-fault-count!)
+(def *regime-champion-memory-fault-count* (make-atomic-fxbox 0)) (def (regime-champion-memory-fault-count) => :fixnum (atomic-fxbox-ref *regime-champion-memory-fault-count* (memory-order acquire))) (def (reset-regime-champion-memory-fault-count!) => :void (atomic-fxbox-set! *regime-champion-memory-fault-count* 0 (memory-order release)) (void)) (def (%regime-champion-memory-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *regime-champion-memory-fault-count* 1 (memory-order relaxed)) #f)
 
 (def %rcm-tmp-seq-b (make-atomic-fxbox 0))
 
@@ -503,7 +504,7 @@
                       #t
                       (finally
                         (unless ok?
-                          (with-catch (lambda (_) #f)
+                          (with-catch %regime-champion-memory-record-fault-false!
                             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
               .load-json!:
                 (lambda ((path : :string) (min-res : :integer := 0) (min-cd : :fixnum := 1))

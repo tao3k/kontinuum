@@ -38,7 +38,8 @@
   tok-encode-into-s32-off! tok-encode-u8-into-s32-off! tok-encode-vector
   tok-decode-piece-into-u8! tok-decode-piece-u8 tok-decode-piece
   tok-filter-bitset-ban-substr!
-  utf8-complete-prefix-len utf8-decode-slice)
+  utf8-complete-prefix-len utf8-decode-slice bpe-tokenizer-fault-count reset-bpe-tokenizer-fault-count!)
+(def *bpe-tokenizer-fault-count* (make-atomic-fxbox 0)) (def (bpe-tokenizer-fault-count) => :fixnum (atomic-fxbox-ref *bpe-tokenizer-fault-count* (memory-order acquire))) (def (reset-bpe-tokenizer-fault-count!) => :void (atomic-fxbox-set! *bpe-tokenizer-fault-count* 0 (memory-order release)) (void)) (def (%bpe-tokenizer-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *bpe-tokenizer-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +vocab-cap+       262144)
 (def +vocab-ht-size+   524288)
@@ -464,7 +465,7 @@
          path)))
 
 (def (%file-is-gguf? path)
-  (with-catch (lambda (_e) #f)
+  (with-catch %bpe-tokenizer-record-fault-false!
     (lambda ()
       (let ((hdr (read-file-u8-prefix path 4)))
         (and (fx>= (##u8vector-length hdr) 4) (= (u8-ref-u32-le hdr 0) +gguf-magic+))))))

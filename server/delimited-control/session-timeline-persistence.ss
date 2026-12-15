@@ -23,7 +23,8 @@
   timeline-atomic-tmp-nonce
   timeline-write-atomic-record!
   timeline-save-disk!
-  timeline-load-disk!)
+  timeline-load-disk! session-timeline-persistence-fault-count reset-session-timeline-persistence-fault-count!)
+(def *session-timeline-persistence-fault-count* (make-atomic-fxbox 0)) (def (session-timeline-persistence-fault-count) => :fixnum (atomic-fxbox-ref *session-timeline-persistence-fault-count* (memory-order acquire))) (def (reset-session-timeline-persistence-fault-count!) => :void (atomic-fxbox-set! *session-timeline-persistence-fault-count* 0 (memory-order release)) (void)) (def (%session-timeline-persistence-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *session-timeline-persistence-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; Wait-free global atomic temp-file sequence generator (replaces raw mutex).
 (def %timeline-tmp-nonce-box (make-atomic-fxbox 0))
@@ -63,7 +64,7 @@
       (set! ok? #t)
       (finally
         (unless ok?
-          (with-catch (lambda (_e) #f)
+          (with-catch %session-timeline-persistence-record-fault-false!
             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%store-record-key! store sid)

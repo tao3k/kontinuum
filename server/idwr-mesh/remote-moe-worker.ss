@@ -426,6 +426,7 @@
 (def (remote-moe-worker-fault-count) => :fixnum (atomic-fxbox-ref *remote-moe-worker-fault-count* (memory-order acquire)))
 (def (reset-remote-moe-worker-fault-count!) => :void (atomic-fxbox-set! *remote-moe-worker-fault-count* 0 (memory-order release)) (void))
 (def (%remote-moe-worker-record-fault! _e) (atomic-fxbox-fetch-add! *remote-moe-worker-fault-count* 1 (memory-order relaxed)) (void))
+(def (%remote-moe-worker-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *remote-moe-worker-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (spawn-moe-fast-rpc-server! (port-num : :fixnum) host on-shutdown-fn)
   (let* ((srv (host-transport-open-tcp-server (list port-number: port-num
@@ -437,7 +438,7 @@
                (lambda ()
                  (let loop ()
                    (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1)
-                     (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
+                     (let ((conn (with-catch %remote-moe-worker-record-fault-false! (lambda () (read srv)))))
                        (when (and conn (port? conn))
                          (let ((shutdown? #f))
                            (try

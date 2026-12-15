@@ -53,6 +53,7 @@
 (def (proof-ledger-fault-count) => :fixnum (atomic-fxbox-ref *proof-ledger-fault-count* (memory-order acquire)))
 (def (reset-proof-ledger-fault-count!) => :void (atomic-fxbox-set! *proof-ledger-fault-count* 0 (memory-order release)) (void))
 (def (%proof-ledger-record-fault! _e) (atomic-fxbox-fetch-add! *proof-ledger-fault-count* 1 (memory-order relaxed)) (void))
+(def (%proof-ledger-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *proof-ledger-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (idwr-proof-merkle-dag-admitted? scc-acyclic merkle-valid verified-cuts
                                       cache-hits dirty-dropped rollback-cert-ok
@@ -587,7 +588,7 @@
   ;; every per-record FNV-1a seal, AND proof-carrying obligation soundness
   ;; (`passed == #t` requires non-empty `proof-cert`, `nan == 0`, and `ple >= min-ple`).
   (with-catch
-    (lambda (_e) #f)
+    %proof-ledger-record-fault-false!
     (lambda ()
       (let ((rec (host-storage-call-with-input-file path read)))
         (if (not (and (list? rec) (= (length rec) 2) (list? (car rec)) (integer? (cadr rec))))

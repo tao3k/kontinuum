@@ -64,6 +64,7 @@
 (def (self-spec-fault-count) => :fixnum (atomic-fxbox-ref *self-spec-fault-count* (memory-order acquire)))
 (def (reset-self-spec-fault-count!) => :void (atomic-fxbox-set! *self-spec-fault-count* 0 (memory-order release)) (void))
 (def (%self-spec-record-fault! _e) (atomic-fxbox-fetch-add! *self-spec-fault-count* 1 (memory-order relaxed)) (void))
+(def (%self-spec-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *self-spec-fault-count* 1 (memory-order relaxed)) #f)
 
 ;;; =========================================================================
 ;;; Actor-Fanout Gerbil `:std/actor` Spec-Slice Worker (`proto:/kontinuum-spec-actor`)
@@ -291,7 +292,7 @@
                      (comp (vector-ref comps i))
                      (_    (vector-set! comps i #f))
                      (pr   (if (Completion? comp)
-                             (with-catch (lambda (_e) #f) (lambda () (completion-wait! comp)))
+                             (with-catch %self-spec-record-fault-false! (lambda () (completion-wait! comp)))
                              #f))
                      (plen (if (and (pair? pr) (fixnum? (car pr))) (:- (car pr) :fixnum) -1))
                      (pbuf (if (pair? pr) (cdr pr) #f))

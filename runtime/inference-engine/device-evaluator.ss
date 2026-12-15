@@ -50,7 +50,8 @@
         mtl-cap-buf-free!
         mtl-cap-buf-xfer!
         mtl-cap-cb-dispatch-batch!
-        mtl-cap-release!)
+        mtl-cap-release! device-evaluator-fault-count reset-device-evaluator-fault-count!)
+(def *device-evaluator-fault-count* (make-atomic-fxbox 0)) (def (device-evaluator-fault-count) => :fixnum (atomic-fxbox-ref *device-evaluator-fault-count* (memory-order acquire))) (def (reset-device-evaluator-fault-count!) => :void (atomic-fxbox-set! *device-evaluator-fault-count* 0 (memory-order release)) (void)) (def (%device-evaluator-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *device-evaluator-fault-count* 1 (memory-order relaxed)) 0)
 
 ;; ── Atomic Evaluation State & Timing ─────────────────────────────────────────
 
@@ -135,7 +136,7 @@
         (let ((hdr (%generated-header-path family)))
           (if (not hdr)
             0
-            (let ((dig (with-catch (lambda (_e) 0)
+            (let ((dig (with-catch %device-evaluator-record-fault-zero!
                          (lambda ()
                            (host-storage-call-with-input-file hdr
                              (lambda (p)

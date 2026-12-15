@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
-        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler :std/sync/atomic)
 
 (export +cgw-cap-active-shared+
         +cgw-cap-spine-pure+
@@ -65,7 +65,8 @@
         plan-ctx-governed-wave
         select-governed-ema-dispatch
         execute-ctx-governed-ring!
-        execute-ctx-governed-full-wave!)
+        execute-ctx-governed-full-wave! ctx-governed-wave-fault-count reset-ctx-governed-wave-fault-count!)
+(def *ctx-governed-wave-fault-count* (make-atomic-fxbox 0)) (def (ctx-governed-wave-fault-count) => :fixnum (atomic-fxbox-ref *ctx-governed-wave-fault-count* (memory-order acquire))) (def (reset-ctx-governed-wave-fault-count!) => :void (atomic-fxbox-set! *ctx-governed-wave-fault-count* 0 (memory-order release)) (void)) (def (%ctx-governed-wave-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *ctx-governed-wave-fault-count* 1 (memory-order relaxed)) 0) (def (%ctx-governed-wave-record-fault-neg1! _e) => :fixnum (atomic-fxbox-fetch-add! *ctx-governed-wave-fault-count* 1 (memory-order relaxed)) -1)
 
 (def +cgw-cap-active-shared+        1)
 (def +cgw-cap-spine-pure+           2)
@@ -89,7 +90,7 @@
   (cond ((< x lo) lo) ((> x hi) hi) (else x)))
 
 (def (ctx-governed-wave-caps)
-  (let ((raw (with-catch (lambda (_) 0) (lambda () (cgw-cap-mask)))))
+  (let ((raw (with-catch %ctx-governed-wave-record-fault-zero! (lambda () (cgw-cap-mask)))))
     (:- (if (fixnum? raw) raw 0) :fixnum)))
 
 (def (emmu-has-ctx-governed-wave?)
@@ -103,7 +104,7 @@
 
 (def (probe-uma-headroom)
   (let* ((out (make-u32vector 3 0))
-         (rc  (with-catch (lambda (_) -1) (lambda () (host-probe-uma-headroom! out)))))
+         (rc  (with-catch %ctx-governed-wave-record-fault-neg1! (lambda () (host-probe-uma-headroom! out)))))
     (if (= rc 0)
         (list (cons 'ok? #t)
               (cons 'live-avail-mib (u32vector-ref out 0))

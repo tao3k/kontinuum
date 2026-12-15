@@ -60,7 +60,8 @@
         unpack-latent-capsule-u8
         save-latent-capsule-bin!
         load-latent-capsule-bin!
-        project-and-graft-latent-batch!)
+        project-and-graft-latent-batch! latent-thought-graft-bridge-fault-count reset-latent-thought-graft-bridge-fault-count!)
+(def *latent-thought-graft-bridge-fault-count* (make-atomic-fxbox 0)) (def (latent-thought-graft-bridge-fault-count) => :fixnum (atomic-fxbox-ref *latent-thought-graft-bridge-fault-count* (memory-order acquire))) (def (reset-latent-thought-graft-bridge-fault-count!) => :void (atomic-fxbox-set! *latent-thought-graft-bridge-fault-count* 0 (memory-order release)) (void)) (def (%latent-thought-graft-bridge-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *latent-thought-graft-bridge-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +kltc-version+        1)
 (def +kltc-header-bytes+   56)
@@ -381,7 +382,7 @@
       (values #t 200 (hash ("path" dest) ("bytes_written" len) ("json_bytes_emitted" 0)))
       (finally
         (unless ok?
-          (with-catch (lambda (_) #f)
+          (with-catch %latent-thought-graft-bridge-record-fault-false!
             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 ;; Cross-PID binary capsule read & double-seal verify (`404` if missing, `413` if oversized).

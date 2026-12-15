@@ -18,7 +18,7 @@
         (only-in :clan/poo/type define-type Type. Or Exactly Symbol String Bool element?)
         (only-in :clan/poo/types/object-contract ObjectContract. diagnose)
         :std/encoding/json
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?) :std/sync/atomic)
 
 (export
   DecisionHeadKindSymbol
@@ -33,7 +33,8 @@
   +default-mlp-verifier-tensor-bindings+
   derive-decision-head-profile
   decision-head-profile-binding
-  resolve-decision-head-profile-from-dir)
+  resolve-decision-head-profile-from-dir decision-head-profile-fault-count reset-decision-head-profile-fault-count!)
+(def *decision-head-profile-fault-count* (make-atomic-fxbox 0)) (def (decision-head-profile-fault-count) => :fixnum (atomic-fxbox-ref *decision-head-profile-fault-count* (memory-order acquire))) (def (reset-decision-head-profile-fault-count!) => :void (atomic-fxbox-set! *decision-head-profile-fault-count* 0 (memory-order release)) (void)) (def (%decision-head-profile-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *decision-head-profile-fault-count* 1 (memory-order relaxed)) #f)
 
 (define-type DecisionHeadKindSymbol
   (Or (Exactly 'option-set-interactor-bilinear)
@@ -182,7 +183,7 @@
   (if (not (host-storage-file-exists? path))
     #f
     (with-catch
-      (lambda (_e) #f)
+      %decision-head-profile-record-fault-false!
       (lambda ()
         (let ((txt (host-storage-call-with-input-file path (lambda (p) (read-line p #f)))))
           (and (string? txt)

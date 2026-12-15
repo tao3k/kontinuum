@@ -13,7 +13,7 @@
         (only-in :clan/poo/type element?)
         "scenario-suite-contract.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-path-expand host-storage-read-file-string host-storage-rename-file host-storage-set-mtime-s!)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid) :std/sync/atomic)
 
 (export
   %ls-json-opts
@@ -28,7 +28,8 @@
   %normalize-dynamic-config-domains
   %compose-interface-sexp
   scaffold-scenario-fixture-suite!
-  load-scenario-fixture-suite)
+  load-scenario-fixture-suite scenario-suite-fixture-fault-count reset-scenario-suite-fixture-fault-count!)
+(def *scenario-suite-fixture-fault-count* (make-atomic-fxbox 0)) (def (scenario-suite-fixture-fault-count) => :fixnum (atomic-fxbox-ref *scenario-suite-fixture-fault-count* (memory-order acquire))) (def (reset-scenario-suite-fixture-fault-count!) => :void (atomic-fxbox-set! *scenario-suite-fixture-fault-count* 0 (memory-order release)) (void)) (def (%scenario-suite-fixture-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *scenario-suite-fixture-fault-count* 1 (memory-order relaxed)) #f)
 
 (def %ls-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -123,7 +124,7 @@
   (if (and (string? config-dir) (host-storage-file-exists? config-dir))
     (let ((ifile (host-storage-path-expand "interface.ss" config-dir)))
       (if (host-storage-file-exists? ifile)
-        (let ((form (with-catch (lambda (_e) #f) (lambda () (host-storage-call-with-input-file ifile read)))))
+        (let ((form (with-catch %scenario-suite-fixture-record-fault-false! (lambda () (host-storage-call-with-input-file ifile read)))))
           (cons #t form))
         (cons #f #f)))
     (cons #f #f)))

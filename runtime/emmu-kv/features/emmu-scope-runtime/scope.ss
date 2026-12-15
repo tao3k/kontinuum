@@ -42,6 +42,7 @@
 (def (emmu-scope-runtime-fault-count) => :fixnum (atomic-fxbox-ref *emmu-scope-runtime-fault-count* (memory-order acquire)))
 (def (reset-emmu-scope-runtime-fault-count!) => :void (atomic-fxbox-set! *emmu-scope-runtime-fault-count* 0 (memory-order release)) (void))
 (def (%emmu-scope-runtime-record-fault! _e) (atomic-fxbox-fetch-add! *emmu-scope-runtime-fault-count* 1 (memory-order relaxed)) (void))
+(def (%emmu-scope-runtime-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *emmu-scope-runtime-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +%emmu-flag-audit-0ulp+        1)
 (def +%emmu-flag-escaped-abductive+ 2)
@@ -342,7 +343,7 @@
           (fx= (string-length cart-path) 0)
           (not (host-storage-file-exists? cart-path)))
     #f
-    (let ((rec (with-catch (lambda (_) #f)
+    (let ((rec (with-catch %emmu-scope-runtime-record-fault-false!
                  (lambda () (host-storage-call-with-input-file cart-path read)))))
       (if (and (list? rec)
                (fx>= (length rec) 3)

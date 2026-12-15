@@ -19,7 +19,7 @@
                  hex-encode hex-decode hex-decode-byte hex-decode-nibble)
         (only-in :std/vector/u8vector
                  u8vector-u32-ref u8vector-u32-set! u8vector-u64-set! big)
-        (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.))
+        (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.) :std/sync/atomic)
 
 (export
   ;; Re-exported Gerbil stdlib Hex & UTF-8 codecs
@@ -77,7 +77,8 @@
   still-merge-get
   ;; Reusable O(N log N) lazy-versioned binary min-heap & small-chunk BPE merger
   bpe-merge-small!
-  bpe-merge-nodes-heap!)
+  bpe-merge-nodes-heap! byte-codec-ops-fault-count reset-byte-codec-ops-fault-count!)
+(def *byte-codec-ops-fault-count* (make-atomic-fxbox 0)) (def (byte-codec-ops-fault-count) => :fixnum (atomic-fxbox-ref *byte-codec-ops-fault-count* (memory-order acquire))) (def (reset-byte-codec-ops-fault-count!) => :void (atomic-fxbox-set! *byte-codec-ops-fault-count* 0 (memory-order release)) (void)) (def (%byte-codec-ops-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *byte-codec-ops-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +still-hash-empty+ #xffffffff)
 (def +fnv32-offset+     #x811c9dc5)
@@ -228,7 +229,7 @@
 
 (def (hex-decode-fixed s (n-bytes : :fixnum))
   (if (and (string? s) (fx= (string-length s) (fx* n-bytes 2)))
-    (with-catch (lambda (_) #f) (lambda () (hex-decode s)))
+    (with-catch %byte-codec-ops-record-fault-false! (lambda () (hex-decode s)))
     #f))
 
 (def (hex-decode-safe s) => :u8vector
@@ -238,7 +239,7 @@
 
 (def (hex-nibble-safe ch)
   (and (char? ch)
-       (with-catch (lambda (_) #f) (lambda () (hex-decode-nibble (string ch) 0)))))
+       (with-catch %byte-codec-ops-record-fault-false! (lambda () (hex-decode-nibble (string ch) 0)))))
 
 (def (u32->hex8 n) => :string
   (let ((u (make-u8vector 4 0)))

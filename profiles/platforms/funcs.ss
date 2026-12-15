@@ -57,7 +57,8 @@
   invoke-dispatch-cache-flush-hooks!
   active-machine-profile
   set-active-machine-profile!
-  with-machine-profile)
+  with-machine-profile platforms-funcs-fault-count reset-platforms-funcs-fault-count!)
+(def *platforms-funcs-fault-count* (make-atomic-fxbox 0)) (def (platforms-funcs-fault-count) => :fixnum (atomic-fxbox-ref *platforms-funcs-fault-count* (memory-order acquire))) (def (reset-platforms-funcs-fault-count!) => :void (atomic-fxbox-set! *platforms-funcs-fault-count* 0 (memory-order release)) (void)) (def (%platforms-funcs-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *platforms-funcs-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Pure Helpers Backing `UniversalModels.` / `UniversalOps.` / `UniversalMachine.`
@@ -411,7 +412,7 @@
   (cond
     ((not raw) (values #t #f))
     ((string? raw)
-     (let ((p (with-catch (lambda (_e) #f)
+     (let ((p (with-catch %platforms-funcs-record-fault-false!
                           (lambda () (read-json (open-input-string raw))))))
        (if p (values #t p) (values #f 'malformed-dynamic-overlay-json))))
     ((%obj-entries raw) (values #t raw))

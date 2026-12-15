@@ -18,7 +18,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le f32->u8v-le)
         :tao3k/kontinuum/std/contracts/objects
         "eagle-keg3-codec.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-u8vector))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-u8vector) :std/sync/atomic)
 
 (def %st-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -37,7 +37,8 @@
   eagle-safetensors->keg3-u8vector
   safetensors-read-f32-vector
   safetensors-quantize-matrix-q4!
-  EagleSafetensorsLoader.)
+  EagleSafetensorsLoader. eagle-safetensors-loader-fault-count reset-eagle-safetensors-loader-fault-count!)
+(def *eagle-safetensors-loader-fault-count* (make-atomic-fxbox 0)) (def (eagle-safetensors-loader-fault-count) => :fixnum (atomic-fxbox-ref *eagle-safetensors-loader-fault-count* (memory-order acquire))) (def (reset-eagle-safetensors-loader-fault-count!) => :void (atomic-fxbox-set! *eagle-safetensors-loader-fault-count* 0 (memory-order release)) (void)) (def (%eagle-safetensors-loader-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *eagle-safetensors-loader-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Pure-Scheme IEEE-754 `F16` / `BF16` / `F32` Bit Codecs (Zero C/FFI)
@@ -180,7 +181,7 @@
            (hlen (%rd-u64-le-fixnum u8 0))
            (base (+ 8 hlen))
            (jstr (bytes->string (subu8vector u8 8 base)))
-           (obj  (with-catch (lambda (_) #f) (lambda () (string->json jstr %st-json-opts)))))
+           (obj  (with-catch %eagle-safetensors-loader-record-fault-false! (lambda () (string->json jstr %st-json-opts)))))
       (if (not (hash-table? obj))
         #f
         (let ((tbl (make-hash-table)) (ok? #t))

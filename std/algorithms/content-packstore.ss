@@ -37,7 +37,8 @@
   packstore-dred-retract!
   packstore-compact!
   packstore-stats!
-  ContentAddressedPackStore.)
+  ContentAddressedPackStore. content-packstore-fault-count reset-content-packstore-fault-count!)
+(def *content-packstore-fault-count* (make-atomic-fxbox 0)) (def (content-packstore-fault-count) => :fixnum (atomic-fxbox-ref *content-packstore-fault-count* (memory-order acquire))) (def (reset-content-packstore-fault-count!) => :void (atomic-fxbox-set! *content-packstore-fault-count* 0 (memory-order release)) (void)) (def (%content-packstore-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *content-packstore-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; Castagnoli CRC32C (`crc32c-subu8vector`, `crc32c-u8vector`) imported SSOT from `std/ops/hash-ops.ss`.
 
@@ -86,7 +87,7 @@
 (def +packstore-max-file-bytes+ 67108864) ;; 64 MiB fail-closed read ceiling
 
 (def (%lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
+  (with-catch %content-packstore-record-fault-false! (lambda () (host-storage-file-info path #f))))
 
 (def (%read-file-u8 (path : :string))
   (let ((info (%lstat-info path)))
@@ -96,7 +97,7 @@
                   (<= (host-file-info-size info) +packstore-max-file-bytes+)))
       #f
       (with-catch
-        (lambda (_) #f)
+        %content-packstore-record-fault-false!
         (lambda ()
           (let* ((sz  (host-file-info-size info))
                  (buf (make-u8vector sz 0)))
@@ -118,7 +119,7 @@
       (let ((tmp (%next-tmp-path path tag)))
         (with-catch
           (lambda (_)
-            (with-catch (lambda (_2) #f) (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
+            (with-catch %content-packstore-record-fault-false! (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
             #f)
           (lambda ()
             (host-storage-call-with-output-file tmp

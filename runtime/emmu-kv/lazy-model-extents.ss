@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/lazy-expert-hot-reload
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-size host-storage-file-type host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!) :std/sync/atomic)
 
 (export LazyModelBacking.
         GgufExtentBacking.
@@ -43,7 +43,8 @@
         lazy-model-hot-reload-expert-slab!
         lazy-model-expert-reload-gen
         lazy-model-record-wave!
-        lazy-model-record-routed-experts!)
+        lazy-model-record-routed-experts! lazy-model-extents-fault-count reset-lazy-model-extents-fault-count!)
+(def *lazy-model-extents-fault-count* (make-atomic-fxbox 0)) (def (lazy-model-extents-fault-count) => :fixnum (atomic-fxbox-ref *lazy-model-extents-fault-count* (memory-order acquire))) (def (reset-lazy-model-extents-fault-count!) => :void (atomic-fxbox-set! *lazy-model-extents-fault-count* 0 (memory-order release)) (void)) (def (%lazy-model-extents-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *lazy-model-extents-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +u64-max+ +u64-mask+)
 
@@ -161,7 +162,7 @@
     ((not (eq? (host-storage-file-type path) 'directory)) path)
     (else
      (with-catch
-       (lambda (_e) #f)
+       %lazy-model-extents-record-fault-false!
        (lambda ()
          (let* ((fs (host-storage-directory-files path))
                 (ggufs (filter (lambda (f) (%str-suffix? f ".gguf")) fs))
@@ -190,7 +191,7 @@
 
 (def (%parse-one-gguf-shard! path si tbl)
   (with-catch
-    (lambda (_e) #f)
+    %lazy-model-extents-record-fault-false!
     (lambda ()
       (let ((fsize (host-storage-file-size path)))
         (if (< fsize 24)

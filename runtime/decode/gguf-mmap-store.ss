@@ -36,6 +36,7 @@
 (def (gguf-mmap-store-fault-count) => :fixnum (atomic-fxbox-ref *gguf-mmap-store-fault-count* (memory-order acquire)))
 (def (reset-gguf-mmap-store-fault-count!) => :void (atomic-fxbox-set! *gguf-mmap-store-fault-count* 0 (memory-order release)) (void))
 (def (%gguf-mmap-store-record-fault! _e) (atomic-fxbox-fetch-add! *gguf-mmap-store-fault-count* 1 (memory-order relaxed)) (void))
+(def (%gguf-mmap-store-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *gguf-mmap-store-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +max-shards+ 8)
 (def +slab-bytes+ (* 1024 1024))
@@ -255,7 +256,7 @@
 
 (def (%open-one-shard path si parse-meta? metas tensors)
   (with-catch
-    (lambda (_) #f)
+    %gguf-mmap-store-record-fault-false!
     (lambda ()
       (let* ((fsize (host-file-info-size (host-storage-file-info path #t)))
              (port  (and (>= fsize 128) (host-storage-open-input-file path))))

@@ -21,7 +21,7 @@
         (only-in :tao3k/kontinuum/std/protocols/syntax defmethod/tracked)
         (only-in :tao3k/kontinuum/std/protocols/objects clos-bump-epoch!)
         (only-in :tao3k/kontinuum/std/telemetry/objects TelemetryCollectorBase.)
-        :tao3k/kontinuum/runtime/inference-engine/device-evaluator)
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator :std/sync/atomic)
 
 (export ExecutionEngineProto.
         CpuExecutionEngineProto.
@@ -37,12 +37,13 @@
         engine-actuator-dir
         backend-available
         metal-available
-        ExecutionEngineTelemetryCollector.)
+        ExecutionEngineTelemetryCollector. execution-engine-protos-fault-count reset-execution-engine-protos-fault-count!)
+(def *execution-engine-protos-fault-count* (make-atomic-fxbox 0)) (def (execution-engine-protos-fault-count) => :fixnum (atomic-fxbox-ref *execution-engine-protos-fault-count* (memory-order acquire))) (def (reset-execution-engine-protos-fault-count!) => :void (atomic-fxbox-set! *execution-engine-protos-fault-count* 0 (memory-order release)) (void)) (def (%execution-engine-protos-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *execution-engine-protos-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ── Backend Hardware Availability & POO/MOP Prototype Hierarchy ──────────────
 
 (def (%metal-hw-available?)
-  (with-catch (lambda (_e) #f)
+  (with-catch %execution-engine-protos-record-fault-false!
     (lambda ()
       (fx= (metal-eval-is-healthy) 1))))
 

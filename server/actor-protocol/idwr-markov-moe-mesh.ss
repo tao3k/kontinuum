@@ -45,7 +45,8 @@
   make-sliding-window-moe-scheduler
   sliding-moe-open!
   sliding-moe-close!
-  sliding-moe-run!)
+  sliding-moe-run! idwr-markov-moe-mesh-fault-count reset-idwr-markov-moe-mesh-fault-count!)
+(def *idwr-markov-moe-mesh-fault-count* (make-atomic-fxbox 0)) (def (idwr-markov-moe-mesh-fault-count) => :fixnum (atomic-fxbox-ref *idwr-markov-moe-mesh-fault-count* (memory-order acquire))) (def (reset-idwr-markov-moe-mesh-fault-count!) => :void (atomic-fxbox-set! *idwr-markov-moe-mesh-fault-count* 0 (memory-order release)) (void)) (def (%idwr-markov-moe-mesh-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *idwr-markov-moe-mesh-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (%open-sparse-pager-cached gguf-path kidx-path hot-expert-cap-mb: (hot-mb 1024) ple-cap-mb: (ple-mb 128))
   (gguf-open-sparse-pager-cached gguf-path (or kidx-path "") hot-mb ple-mb))
@@ -191,13 +192,13 @@
       `((seal . ,seal) (domain . ,domain-tag) (path . ,path))
       (finally
         (unless ok?
-          (with-catch (lambda (_) #f)
+          (with-catch %idwr-markov-moe-mesh-record-fault-false!
             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (markov-predictor-load-journal! pred expected-domain path)
   (if (not (host-storage-file-exists? path))
     (values #f 'missing)
-    (let ((doc (with-catch (lambda (_) #f)
+    (let ((doc (with-catch %idwr-markov-moe-mesh-record-fault-false!
                  (lambda () (host-storage-call-with-input-file path read)))))
       (if (not (and (pair? doc) (eq? (car doc) 'markov-journal) (list? (cdr doc))))
         (values #f 'malformed)

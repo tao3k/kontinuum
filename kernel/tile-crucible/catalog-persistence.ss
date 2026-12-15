@@ -55,6 +55,7 @@
 (def (tile-catalog-persistence-fault-count) => :fixnum (atomic-fxbox-ref *tile-catalog-persistence-fault-count* (memory-order acquire)))
 (def (reset-tile-catalog-persistence-fault-count!) => :void (atomic-fxbox-set! *tile-catalog-persistence-fault-count* 0 (memory-order release)) (void))
 (def (%tile-catalog-persistence-record-fault! _e) (atomic-fxbox-fetch-add! *tile-catalog-persistence-fault-count* 1 (memory-order relaxed)) (void))
+(def (%tile-catalog-persistence-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *tile-catalog-persistence-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Sealed Bundle & Cold/Hot Recovery Drill Contracts (ZERO `Any`)
@@ -268,7 +269,7 @@
          (man-raw  (%read-file-all man-path)))
     (if (not (string? man-raw))
       (values #f 'catalog-manifest-missing #f)
-      (let ((ht (with-catch (lambda (_) #f) (lambda () (string->json man-raw %bundle-json-opts)))))
+      (let ((ht (with-catch %tile-catalog-persistence-record-fault-false! (lambda () (string->json man-raw %bundle-json-opts)))))
         (if (not (and (hash-table? ht)
                       (equal? (hash-get ht "schema") "dsl/crystallized-catalog-bundle")))
           (values #f 'invalid-catalog-manifest-schema #f)

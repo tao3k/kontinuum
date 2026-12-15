@@ -27,6 +27,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
 (export head-bank-budget-and-modularity-test)
@@ -553,4 +555,23 @@
         (atomic-box-set! wb 'sentinel-thread (memory-order release))
         (check (atomic-box-ref wb (memory-order acquire)) => 'sentinel-thread)
         (atomic-box-set! wb #f (memory-order release))
-        (check (cluster-health-rebalance-fault-count) => 0)))))
+        (check (cluster-health-rebalance-fault-count) => 0)))
+
+    (test-case "Red-team Wave C8: global runtime fallback with-catch atomic accounting (constant + multi-value)"
+      ;; 1. Constant-shape fallback (#f): malformed JSON increments http-json-fault-count by +1; valid JSON adds 0.
+      (reset-http-json-fault-count!)
+      (check (strict-json-object-valid? "{\"ok\":true}") => #t)
+      (check (http-json-fault-count) => 0)
+      (check (strict-json-object-valid? "{broken-json") => #f)
+      (check (http-json-fault-count) => 1)
+      (reset-http-json-fault-count!)
+      (check (http-json-fault-count) => 0)
+      ;; 2. Multi-value fallback ((values #f 'invalid-json-schema #f)): preserves exact 3-value shape and accounts +1 fault.
+      (reset-grammar-frontends-fault-count!)
+      (let-values (((ok? err receipt) (compile-json-schema-r1-grammar! 'wave-c8-bad-schema "{broken-schema")))
+        (check ok? => #f)
+        (check err => 'invalid-json-schema)
+        (check receipt => #f)
+        (check (grammar-frontends-fault-count) => 1))
+      (reset-grammar-frontends-fault-count!)
+      (check (grammar-frontends-fault-count) => 0))))

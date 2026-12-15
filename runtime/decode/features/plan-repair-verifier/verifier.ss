@@ -26,7 +26,8 @@
         verify-candidates-parallel!
         program-verifier-metrics
         reset-program-verifier-metrics!
-        make-program-verifier-iface)
+        make-program-verifier-iface plan-repair-verifier-verifier-fault-count reset-plan-repair-verifier-verifier-fault-count!)
+(def *plan-repair-verifier-verifier-fault-count* (make-atomic-fxbox 0)) (def (plan-repair-verifier-verifier-fault-count) => :fixnum (atomic-fxbox-ref *plan-repair-verifier-verifier-fault-count* (memory-order acquire))) (def (reset-plan-repair-verifier-verifier-fault-count!) => :void (atomic-fxbox-set! *plan-repair-verifier-verifier-fault-count* 0 (memory-order release)) (void)) (def (%plan-repair-verifier-verifier-record-fault-mv-regex-err! _e) (atomic-fxbox-fetch-add! *plan-repair-verifier-verifier-fault-count* 1 (memory-order relaxed)) (values #f 0.0 "regex_compile_error" #f))
 
 (def %pv-total             (make-atomic-fxbox 0))
 (def %pv-passed            (make-atomic-fxbox 0))
@@ -98,7 +99,7 @@
 
 (def (%verify-regex-match (pattern : :string) (text : :string))
   (with-catch
-    (lambda (_e) (values #f 0.0 "regex_compile_error" #f))
+    %plan-repair-verifier-verifier-record-fault-mv-regex-err!
     (lambda ()
       (let ((dfa (compile-regex->c-dfa (parse-regex-string pattern))))
         (unwind-protect

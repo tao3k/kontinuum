@@ -59,6 +59,7 @@
 (def (http-sse-fault-count) => :fixnum (atomic-fxbox-ref *http-sse-fault-count* (memory-order acquire)))
 (def (reset-http-sse-fault-count!) => :void (atomic-fxbox-set! *http-sse-fault-count* 0 (memory-order release)) (void))
 (def (%http-sse-record-fault! _e) (atomic-fxbox-fetch-add! *http-sse-fault-count* 1 (memory-order relaxed)) (void))
+(def (%http-sse-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *http-sse-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (idwr-openai-sse-admitted? h200 m200 s200 chunks done-ok barrier-ok max-ab coord-gpu nan)
   (= 1 (c-kont-idwr-openai-sse-admitted
@@ -291,7 +292,7 @@
          (eng    (.@ gw search-eng))
          (client (unbox (.@ sess client-box)))
          (alive? (and client
-                      (with-catch (lambda (_e) #f)
+                      (with-catch %http-sse-record-fault-false!
                         (lambda () (pair? (remote-moe-stats client)))))))
     (unless alive?
       (let ((old-proc (unbox (.@ sess proc-box)))
@@ -633,7 +634,7 @@
                   (completion-try-post! ready #t)
                   (let lp ()
                     (when (delimited-gateway-flag-ref run-a)
-                      (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
+                      (let ((conn (with-catch %http-sse-record-fault-false! (lambda () (read srv)))))
                         (when (and conn (port? conn))
                           (let ((res (delimited-gateway-dispatch-client-actor!
                                        gw

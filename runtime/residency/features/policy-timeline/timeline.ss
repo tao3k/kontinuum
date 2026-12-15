@@ -25,7 +25,8 @@
         PolicyBoundTimelineProto.
         make-policy-bound-timeline
         policy-timeline-tmp-cleanup-fault-count
-        reset-policy-timeline-tmp-cleanup-fault-count!)
+        reset-policy-timeline-tmp-cleanup-fault-count! policy-timeline-timeline-fault-count reset-policy-timeline-timeline-fault-count!)
+(def *policy-timeline-timeline-fault-count* (make-atomic-fxbox 0)) (def (policy-timeline-timeline-fault-count) => :fixnum (atomic-fxbox-ref *policy-timeline-timeline-fault-count* (memory-order acquire))) (def (reset-policy-timeline-timeline-fault-count!) => :void (atomic-fxbox-set! *policy-timeline-timeline-fault-count* 0 (memory-order release)) (void)) (def (%policy-timeline-timeline-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *policy-timeline-timeline-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (%split-char (s : :string) (ch : :char)) => :list
   (let ((n (string-length s)))
@@ -471,7 +472,7 @@
           (lambda ((in-path : :string))
             (if (not (host-storage-file-exists? in-path))
               (values #f 404 'snapshot-not-found)
-              (let* ((raw (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string in-path))))
+              (let* ((raw (with-catch %policy-timeline-timeline-record-fault-false! (lambda () (host-storage-read-file-string in-path))))
                      (doc (and (string? raw) (tl-parse-json raw))))
                 (if (not doc)
                   (values #f 422 'corrupt-timeline-json)

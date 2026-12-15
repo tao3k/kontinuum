@@ -27,6 +27,7 @@
 (def (idwr-engine-fault-count) => :fixnum (atomic-fxbox-ref *idwr-engine-fault-count* (memory-order acquire)))
 (def (reset-idwr-engine-fault-count!) => :void (atomic-fxbox-set! *idwr-engine-fault-count* 0 (memory-order release)) (void))
 (def (%idwr-engine-record-fault! _e) (atomic-fxbox-fetch-add! *idwr-engine-fault-count* 1 (memory-order relaxed)) (void))
+(def (%idwr-engine-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *idwr-engine-fault-count* 1 (memory-order relaxed)) 0)
 
 (include "idwr-scheme-contracts-core.ss")
 (include "idwr-scheme-contracts-mesh.ss")
@@ -77,7 +78,7 @@
 (def (%now-ms) (fl* (host-clock-now-s) 1000.0))
 
 (def (%file-size-or-0 (path : :string))
-  (with-catch (lambda (_) 0) (lambda () (host-file-info-size (host-storage-file-info path #t)))))
+  (with-catch %idwr-engine-record-fault-zero! (lambda () (host-file-info-size (host-storage-file-info path #t)))))
 
 (def (%read-file-span (path : :string) (off : :fixnum) (len : :fixnum))
   (with-catch
