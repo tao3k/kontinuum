@@ -287,7 +287,23 @@
       "fault": {
         "anchor": "val nextRev = trueForeignRevEpoch + 1",
         "mutant": "val nextRev = trueForeignRevEpoch + 2"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "foreign-revocation-corner",
+          "predicate": "trueForeignRevEpoch >= 2 and bankOcc and bankRevEpoch < trueForeignRevEpoch",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "zero-stale-serve-and-launder",
+          "predicate": "invAll",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
     },
     {
       "name": "counterfactual-causal-refutation",
@@ -325,7 +341,23 @@
       "fault": {
         "anchor": "tenantConflictRejects' = tenantConflictRejects + 1,",
         "mutant": "tenantConflictRejects' = tenantConflictRejects + 2,"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "tamper-or-tenant-conflict-corner",
+          "predicate": "tamperRejects >= 1 or tenantConflictRejects >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "zero-cross-tenant-or-unsafe-accept",
+          "predicate": "invAll",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
     },
     {
       "name": "epistemic-trace-jit-gossip",
@@ -343,7 +375,23 @@
       "fault": {
         "anchor": "totalVerifiedSteps' = (totalVerifiedSteps + 1),",
         "mutant": "totalVerifiedSteps' = (totalVerifiedSteps + 2),"
-      }
+      },
+      "adversarialGoals": [
+        {
+          "name": "super32-annihilation-corner",
+          "predicate": "super32AnnihilatedWaves >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "zero-poison-or-sram-overflow",
+          "predicate": "invAll",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
     },
     {
       "name": "prewarm-egraph-autolock",
@@ -699,60 +747,129 @@
           "maxSamples": 500,
           "maxSteps": 25
         }
+      ],
+      "attackReplays": [
+        {
+          "name": "buggy-open-replay",
+          "traceFile": "dev/proofs/attacks/dispatch-residency-open-replay-attack.json",
+          "expectRejected": true
+        }
       ]
     },
     {
       "name": "graph-diff-morphism",
       "kind": "native-test",
-      "spec": "dev/proofs/lean/GraphDiffMorphismStillSlabAndSeqlockSafety.lean",
+      "spec": "dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt",
+      "main": "non_autoregressive_graph_diff_morphism_spec",
       "sources": [
         "std/algorithms/graph-diff-morphism.ss"
       ],
       "implCmd": "gxtest",
       "implArgs": [
         "t/yanxu/Std/std-wave-twenty-graph-diff-morphism-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "committed-morphism-corner",
+          "predicate": "totalCommittedOps >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "graph-morphism-safety",
+          "predicate": "invAllSafety",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
       ]
     },
     {
       "name": "epistemic-silicon-synthesis",
       "kind": "native-test",
-      "spec": "dev/proofs/lean/EpistemicSiliconSynthesisStillSlabSafety.lean",
+      "spec": "dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt",
+      "main": "epistemic_to_silicon_joint_synthesis_spec",
       "sources": [
         "std/algorithms/epistemic-silicon-synthesis.ss"
       ],
       "implCmd": "gxtest",
       "implArgs": [
         "t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "unsafe-kernel-rejection-corner",
+          "predicate": "rejectedUnsafeKernels >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "zero-memory-or-semantic-hazard",
+          "predicate": "invAllSafety",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
       ]
     },
     {
       "name": "semantic-residual-transport",
       "kind": "native-test",
-      "spec": "dev/proofs/lean/SemanticResidualTransportStillSlabSafety.lean",
+      "spec": "dev/proofs/quint/semantic_residual_compression_transport_spec.qnt",
+      "main": "semantic_residual_compression_transport_spec",
       "sources": [
         "std/algorithms/semantic-residual-transport.ss"
       ],
       "implCmd": "gxtest",
       "implArgs": [
         "t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "residual-transport-safety",
+          "predicate": "invAllSafety",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
       ]
     },
     {
       "name": "margin-certified-depth-exit",
       "kind": "native-test",
-      "spec": "dev/proofs/lean/MarginCertifiedDepthExitStillSlabSafety.lean",
+      "spec": "dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt",
+      "main": "margin_certified_depth_adaptive_exit_spec",
       "sources": [
         "std/algorithms/margin-certified-depth-exit.ss"
       ],
       "implCmd": "gxtest",
       "implArgs": [
         "t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "early-exit-savings-corner",
+          "predicate": "earlyExitTokens >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "zero-argmax-flip-safety",
+          "predicate": "invAllSafety",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
       ]
     },
     {
       "name": "lowmem-energy-still-slab",
       "kind": "native-test",
-      "spec": "dev/proofs/lean/SingleNodeLowmemEnergyStillSlabSafety.lean",
+      "spec": "dev/proofs/quint/hotpath_lowmem_closure_spec.qnt",
+      "main": "live_hotpath_lowmem_closure_spec",
       "sources": [
         "std/algorithms/lowmem-energy-store.ss",
         "std/algorithms/lowmem-keyless-folding.ss",
@@ -763,6 +880,73 @@
       "implCmd": "gxtest",
       "implArgs": [
         "t/yanxu/Std/std-wave-twentyseven-lowmem-energy-still-slab-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "lowmem-closure-safety",
+          "predicate": "invAll",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
+    },
+    {
+      "name": "self-evolving-verifier",
+      "kind": "native-test",
+      "spec": "dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt",
+      "main": "self_evolving_oracle_godel_boundary_spec",
+      "sources": [
+        "std/algorithms/self-evolving-verifier.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/std-wave-twentytwo-self-evolving-verifier-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "reward-hack-blocked-corner",
+          "predicate": "rewardHacksBlocked >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "root-tcb-godel-safety",
+          "predicate": "invAllSafety",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
+      ]
+    },
+    {
+      "name": "std-lease-ledger",
+      "kind": "native-test",
+      "spec": "dev/proofs/quint/std_lease_domain_and_headroom_spec.qnt",
+      "main": "std_lease_domain_and_headroom_spec",
+      "sources": [
+        "std/lease/ledger.ss"
+      ],
+      "implCmd": "gxtest",
+      "implArgs": [
+        "t/yanxu/Std/global-spinlock-free-algorithms-and-lease-test.ss"
+      ],
+      "adversarialGoals": [
+        {
+          "name": "double-release-blocked-corner",
+          "predicate": "doubleReleaseBlocked >= 1",
+          "mode": "reach",
+          "maxSamples": 500,
+          "maxSteps": 25
+        },
+        {
+          "name": "lease-conservation-master-safety",
+          "predicate": "invMaster",
+          "mode": "refute",
+          "maxSamples": 500,
+          "maxSteps": 25
+        }
       ]
     }
   ]

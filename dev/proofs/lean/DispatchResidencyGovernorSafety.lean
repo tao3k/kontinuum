@@ -17,6 +17,7 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
 import LiveRefutationReceipts
 
 namespace Kontinuum.DispatchResidencyZeroLegacySafety
@@ -332,12 +333,110 @@ theorem dispatch_residency_patch_batch_fold_sound
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
 
+-- ============================================================================
+-- 8. Live Constructive Backward-Search Refutation (`LeanPoo.Verification.BackwardSearch`)
+-- ============================================================================
+
+section BackwardAdversarialRefutation
+
+open LeanPoo.Verification
+
+structure DispatchReplayState where
+  breakerOpen : Bool
+  memGovOk : Bool
+  pressureLvl : Nat
+  replayAdmitted : Bool
+  deriving DecidableEq, Repr
+
+private def dispatchReplayInit : DispatchReplayState :=
+  { breakerOpen := true, memGovOk := true, pressureLvl := 2, replayAdmitted := false }
+
+private def dispatchReplayBad : DispatchReplayState :=
+  { breakerOpen := true, memGovOk := true, pressureLvl := 2, replayAdmitted := true }
+
+private def dispatchReplaySafeClosed : DispatchReplayState :=
+  { breakerOpen := false, memGovOk := true, pressureLvl := 2, replayAdmitted := false }
+
+private def dispatchReplaySafeAdmitted : DispatchReplayState :=
+  { breakerOpen := false, memGovOk := true, pressureLvl := 2, replayAdmitted := true }
+
+private def dispatchReplayUniverse : List DispatchReplayState :=
+  [dispatchReplayInit, dispatchReplayBad, dispatchReplaySafeClosed, dispatchReplaySafeAdmitted]
+
+def invSafeReplay (st : DispatchReplayState) : Prop :=
+  st.replayAdmitted = true → st.breakerOpen = false ∧ st.memGovOk = true ∧ st.pressureLvl < 3
+
+private def buggyDispatchReplayStep (s : DispatchReplayState) : List (String × DispatchReplayState) :=
+  (if s.breakerOpen && !s.replayAdmitted then
+    [("close-breaker", { s with breakerOpen := false }),
+     ("open-breaker-replay-bug", { s with replayAdmitted := true })]
+   else [])
+
+private def fixedDispatchReplayStep (s : DispatchReplayState) : List (String × DispatchReplayState) :=
+  (if s.breakerOpen && !s.replayAdmitted then
+    [("close-breaker", { s with breakerOpen := false })]
+   else if !s.breakerOpen && s.memGovOk && s.pressureLvl < 3 && !s.replayAdmitted then
+    [("admit-replay-guarded", { s with replayAdmitted := true })]
+   else [])
+
+private def buggyDispatchReplaySys : BackwardSystem DispatchReplayState String :=
+  BackwardSystem.ofForwardStep (fun s => s == dispatchReplayInit) dispatchReplayUniverse buggyDispatchReplayStep
+
+private def fixedDispatchReplaySys : BackwardSystem DispatchReplayState String :=
+  BackwardSystem.ofForwardStep (fun s => s == dispatchReplayInit) dispatchReplayUniverse fixedDispatchReplayStep
+
+private def buggyDispatchRefutation : BackwardRefuteResult DispatchReplayState String :=
+  backwardSearch buggyDispatchReplaySys [dispatchReplayBad] 4 16
+
+/-- Live constructive refutation: `backwardSearch` synthesizes a concrete
+1-step attack trace (`open-breaker-replay-bug`) refuting `invSafeReplay` on a
+buggy governor that omits the `breakerOpen` fence before GPU replay admission. -/
+theorem thm_backward_search_refutes_buggy_open_replay :
+    ¬ (∀ s : DispatchReplayState,
+        Reachable buggyDispatchReplaySys.isInit buggyDispatchReplaySys.stepRel s →
+        invSafeReplay s) := by
+  apply backwardSearch_refutes_invariant
+    buggyDispatchReplaySys [dispatchReplayBad] invSafeReplay 4 16 ((16 + 1 + 1) * 16)
+    { initial := dispatchReplayInit
+      steps := [("open-breaker-replay-bug", dispatchReplayBad)] }
+  · intro s hs hInv
+    simp only [List.mem_singleton] at hs
+    subst hs
+    have ⟨hOpen, _, _⟩ := hInv rfl
+    cases hOpen
+  · rfl
+
+/-- On the fixed governor, `backwardSearch` exhaustively verifies no open-breaker
+replay violation is reachable. -/
+theorem thm_backward_search_fixed_replay_exhausts :
+    (backwardSearch fixedDispatchReplaySys [dispatchReplayBad] 4 16).isRefuted = false :=
+  rfl
+
+private def exportedDispatchAttackJson : String :=
+  match buggyDispatchRefutation with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("breakerOpen", Lean.Json.bool s.breakerOpen),
+           ("memGovOk", Lean.Json.bool s.memGovOk),
+           ("pressureLvl", Lean.Json.num s.pressureLvl),
+           ("replayAdmitted", Lean.Json.bool s.replayAdmitted)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedDispatchAttackJson).isOk == true
+#guard (exportedDispatchAttackJson.splitOn "open-breaker-replay-bug").length > 1
+
+end BackwardAdversarialRefutation
+
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
 bind_code_contract realCodeContract
   entry:  dispatchResidencyGovernorEntry
   proves: [c4_dispatch_residency_policy_verified, zero_gpu_bypass_highest_priority,
            fail_closed_when_denied_or_critical, replay_denied_when_breaker_critical_or_mem_denied,
-           disk_hydrate_denied_under_high_pressure, disk_prefetch_limit_monotone]
+           disk_hydrate_denied_under_high_pressure, disk_prefetch_limit_monotone,
+           thm_backward_search_refutes_buggy_open_replay,
+           thm_backward_search_fixed_replay_exhausts]
 
 end Kontinuum.DispatchResidencyZeroLegacySafety

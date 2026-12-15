@@ -8,6 +8,9 @@
   Headroom & Single-Primary Guardrails, and Cache-Line-Isolated `still` Stat Slabs.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace StdLeaseDomainAndHeadroomSafety
 
 inductive PressureLevel where
@@ -549,5 +552,13 @@ theorem lease_stat_slab_cacheline_isolated (base slotA slotB : Nat) (hne : slotA
   have h128 : 128 / 8 * 8 = 128 := by decide
   rw [h128] at heq
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  stdLeaseLedgerEntry
+  proves: [acquire_preserves_conservation, acquire_rejects_closed,
+           acquire_respects_headroom_floor, acquire_rejects_critical_pressure,
+           double_release_is_idempotent_noop, close_drains_all_to_zero_leak]
 
 end StdLeaseDomainAndHeadroomSafety

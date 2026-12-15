@@ -71,16 +71,22 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast"]
   bind: cartridgeRevocationCoherencyProtocol entry: cartridgeRevocationCoherencyEntry
     require_probes: [boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard",
-                     concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup"]
+                     concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup",
+                     goalAttackProbe "cartridge-revocation-coherency:goal:foreign-revocation-corner",
+                     goalAttackProbe "cartridge-revocation-coherency:goal:zero-stale-serve-and-launder"]
   bind: counterfactualCausalRefutationProtocol entry: counterfactualCausalRefutationEntry
     require_probes: [boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense",
                      concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress"]
   bind: stateHandoffSyncAndSealProtocol entry: stateHandoffSyncAndSealEntry
     require_probes: [boundaryKillProbe "state-handoff:negative-tenant-aba-fifo-and-cap-shrink",
-                     concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress"]
+                     concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress",
+                     goalAttackProbe "state-handoff-sync-and-seal:goal:tamper-or-tenant-conflict-corner",
+                     goalAttackProbe "state-handoff-sync-and-seal:goal:zero-cross-tenant-or-unsafe-accept"]
   bind: epistemicTraceJitGossipProtocol entry: epistemicTraceJitGossipEntry
     require_probes: [boundaryKillProbe "epistemic-trace-jit:byzantine-downgrade-shield-window-and-empty-anchor",
-                     faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence"]
+                     faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence",
+                     goalAttackProbe "epistemic-trace-jit-gossip:goal:super32-annihilation-corner",
+                     goalAttackProbe "epistemic-trace-jit-gossip:goal:zero-poison-or-sram-overflow"]
   bind: prewarmEgraphAutolockProtocol  entry: prewarmEgraphAutolockEntry
     require_probes: [boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup",
                      faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
@@ -132,15 +138,37 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [boundaryKillProbe "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp",
                      concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive",
                      goalAttackProbe "dispatch-residency-governor:goal:open-breaker-tape-cap-clamp",
-                     goalAttackProbe "dispatch-residency-governor:goal:zero-hydrate-orphan-or-leak"]
+                     goalAttackProbe "dispatch-residency-governor:goal:zero-hydrate-orphan-or-leak",
+                     backwardRefuteProbe "dispatch-residency-governor:attack:buggy-open-replay"]
   bind: graphDiffMorphismProtocol       entry: graphDiffMorphismEntry
+    require_probes: [conformanceProbe "graph-diff-morphism:quint-loader-check",
+                     goalAttackProbe "graph-diff-morphism:goal:committed-morphism-corner",
+                     goalAttackProbe "graph-diff-morphism:goal:graph-morphism-safety"]
   bind: epistemicSiliconSynthesisProtocol entry: epistemicSiliconSynthesisEntry
+    require_probes: [conformanceProbe "epistemic-silicon-synthesis:quint-loader-check",
+                     goalAttackProbe "epistemic-silicon-synthesis:goal:unsafe-kernel-rejection-corner",
+                     goalAttackProbe "epistemic-silicon-synthesis:goal:zero-memory-or-semantic-hazard"]
   bind: semanticResidualTransportProtocol entry: semanticResidualTransportEntry
+    require_probes: [conformanceProbe "semantic-residual-transport:quint-loader-check",
+                     goalAttackProbe "semantic-residual-transport:goal:residual-transport-safety"]
   bind: marginCertifiedDepthExitProtocol  entry: marginCertifiedDepthExitEntry
+    require_probes: [conformanceProbe "margin-certified-depth-exit:quint-loader-check",
+                     goalAttackProbe "margin-certified-depth-exit:goal:early-exit-savings-corner",
+                     goalAttackProbe "margin-certified-depth-exit:goal:zero-argmax-flip-safety"]
   bind: lowmemEnergyStillSlabProtocol     entry: lowmemEnergyStillSlabEntry
+    require_probes: [conformanceProbe "lowmem-energy-still-slab:quint-loader-check",
+                     goalAttackProbe "lowmem-energy-still-slab:goal:lowmem-closure-safety"]
+  bind: selfEvolvingVerifierProtocol      entry: selfEvolvingVerifierEntry
+    require_probes: [conformanceProbe "self-evolving-verifier:quint-loader-check",
+                     goalAttackProbe "self-evolving-verifier:goal:reward-hack-blocked-corner",
+                     goalAttackProbe "self-evolving-verifier:goal:root-tcb-godel-safety"]
+  bind: stdLeaseLedgerProtocol            entry: stdLeaseLedgerEntry
+    require_probes: [conformanceProbe "std-lease-ledger:quint-loader-check",
+                     goalAttackProbe "std-lease-ledger:goal:double-release-blocked-corner",
+                     goalAttackProbe "std-lease-ledger:goal:lease-conservation-master-safety"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Five Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Seven Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

@@ -20,6 +20,9 @@
     - 128B cache-line-isolated slab geometry and SRFI-230 seqlock consistency.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.SelfEvolvingVerifierStillBitset
 
 -- ============================================================================
@@ -422,5 +425,13 @@ theorem joint_decide_fast_never_on_unsafe (forbidden fast : Bool)
 
 theorem joint_decide_sound_fast_hit :
     jointDecide false true true = JointVerdict.fastVerified := rfl
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  selfEvolvingVerifierEntry
+  proves: [seqlock_write_begin_odd, seqlock_write_end_even,
+           joint_decide_cccr_dominates, joint_decide_fast_never_on_unsafe,
+           joint_decide_sound_fast_hit]
 
 end Kontinuum.SelfEvolvingVerifierStillBitset

@@ -78,7 +78,21 @@
         (check (lease-ledger-conserved-fast? lg) => #t)
         (check (lease-ledger-conserved? lg) => #t)
         (check (s64vector-ref (lease-ledger-free-vector lg) 0) => 2000)
-        (check (s64vector-ref (lease-ledger-leased-vector lg) 0) => 0)))
+        (check (s64vector-ref (lease-ledger-leased-vector lg) 0) => 0)
+        ;; List-form resource validation + exact hibernate/rehydrate reclaim-vector conservation
+        (let ((d-bad (lease-ledger-acquire! lg 'neg-list '(-1 0 0 0)))
+              (d-ok  (lease-ledger-acquire! lg 'pos-list '(4 3 2 1))))
+          (check (lease-decision-admitted? d-bad) => #f)
+          (check (lease-decision-admitted? d-ok) => #t)
+          (let ((h (lease-decision-handle d-ok)))
+            (check (lease-ledger-hibernate! lg h '(2 1 1 0)) => #t)
+            (check (s64vector-ref (lease-ledger-leased-vector lg) 0) => 2)
+            (check (lease-ledger-rehydrate! lg h) => #t)
+            (check (s64vector-ref (lease-ledger-leased-vector lg) 0) => 4)
+            (check (s64vector-ref (lease-ledger-free-vector lg) 0) => 1996)
+            (check (lease-ledger-release! lg h) => #t)
+            (check (s64vector-ref (lease-ledger-leased-vector lg) 0) => 0)
+            (check (s64vector-ref (lease-ledger-free-vector lg) 0) => 2000)))))
 
     (test-case "2. EpistemicDecisionCollapse + SkillCartridgeBank: 8-worker CLH FIFO seals & imports"
       (let* ((dc   (epistemic-decision-collapse-create 256 0.90))
