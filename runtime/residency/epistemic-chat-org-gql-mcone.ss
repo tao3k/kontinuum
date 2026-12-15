@@ -410,7 +410,8 @@
        compiler:         (compiler OrgGqlMconeCompiler.)
        precomputed-sections-opt:    (pre-secs-opt #f)
        precomputed-egraph-opt:      (pre-egraph-opt #f)
-       precomputed-gql-anchors-opt: (pre-anc-opt #f)) => org-gql-mcone-turn-report
+       precomputed-gql-anchors-opt: (pre-anc-opt #f)
+       preloaded-holo-coords-opt:   (pre-holo-coords #f)) => org-gql-mcone-turn-report
   (unless (engine-contract-admissible? compiler org-input)
     (error "epistemic-chat-org-gql-execute-mcone-turn!: constitutional contract violation"))
   (let* ((br   (:- (epistemic-chat-ics-emmu-kv-bridge-opt ekv) epistemic-chat-ics-bridge))
@@ -463,16 +464,19 @@
                      ;; upload ONLY tenant-admitted coords, otherwise clear Plane 0 (`0` tenant bleed!).
                      (p0-cnt (if cr-drv
                                (let ((c (:- cr-drv holographic-moe-corouter)))
-                                 (if (and (holographic-wake-receipt? wake-r)
-                                          (holographic-corouting-plan-admitted?
-                                            (holographic-wake-receipt-plan wake-r)))
-                                   (let* ((wpl (holographic-wake-receipt-plan wake-r))
-                                          (cs  (append (holographic-corouting-plan-pin-experts wpl)
-                                                       (holographic-corouting-plan-prefetch-experts wpl))))
-                                     (holographic-moe-corouter-upload-coords! c cs))
-                                   (begin
-                                     (holographic-moe-corouter-clear-coords! c)
-                                     0)))
+                                 (cond
+                                   ((and (holographic-wake-receipt? wake-r)
+                                         (holographic-corouting-plan-admitted?
+                                           (holographic-wake-receipt-plan wake-r)))
+                                    (let* ((wpl (holographic-wake-receipt-plan wake-r))
+                                           (cs  (append (holographic-corouting-plan-pin-experts wpl)
+                                                        (holographic-corouting-plan-prefetch-experts wpl))))
+                                      (holographic-moe-corouter-upload-coords! c cs)))
+                                   ((and (list? pre-holo-coords) (pair? pre-holo-coords))
+                                    (holographic-moe-corouter-upload-coords! c pre-holo-coords))
+                                   (else
+                                    (holographic-moe-corouter-clear-coords! c)
+                                    0)))
                                0)))
                 (let-values (((plan tot-pos ctx-toks mspans ablks pf-tot sk-tot bl-ms pf-ms)
                               (epistemic-chat-emmu-kv-mount-org-sections!

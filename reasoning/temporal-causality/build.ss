@@ -27,6 +27,7 @@
         "epistemic-causal-admission-gate"
         "epistemic-context-drafter"
         "epistemic-bpat-unified-coordinator"
+        "epistemic-scale-free-closure-policy"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"

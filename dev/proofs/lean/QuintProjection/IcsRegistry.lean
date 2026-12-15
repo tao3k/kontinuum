@@ -27,12 +27,13 @@ import QuintProjection.IcsEpistemicSedimentGraphArSpec
 import QuintProjection.IcsPhysicalGraphArWorklistDredSpec
 import QuintProjection.IcsBaseSingleStreamBpatDraftSpec
 import QuintProjection.IcsUnifiedBeyondBandwidthClosureSpec
+import QuintProjection.IcsScaleFreeAutonomousClosureSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (28/28 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (29/29 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -151,6 +152,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_unified_beyond_bandwidth_closure_spec.qnt"
       "ics_unified_beyond_bandwidth_closure_spec"
-      (fun _ => IcsUnifiedBeyondBandwidthClosure.artifact) ]
+      (fun _ => IcsUnifiedBeyondBandwidthClosure.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_scale_free_autonomous_closure_spec.qnt"
+      "ics_scale_free_autonomous_closure_spec"
+      (fun _ => IcsScaleFreeAutonomousClosure.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

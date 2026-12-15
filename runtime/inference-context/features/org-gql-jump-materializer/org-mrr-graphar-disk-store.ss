@@ -525,11 +525,24 @@
                                    (if ok? (lp (cdr fs) (cons (cons rel cid) acc)) #f))))))
                       (if (not child-cids)
                         (make-sediment-publish-receipt #f 'child-write-failed root-cid 0 0 #f #f)
-                        ;; Step 2: Write manifest + manifest.sha256 atomically
-                        (let* ((man-str (%sexp->str (%manifest->sexp manifest child-cids)))
-                               (man-dig (%sha256-hex-str man-str))
-                               (man-ok? (and (%atomic-write-str! man-path man-str)
-                                             (%atomic-write-str! dig-path man-dig))))
+                        ;; Step 2: Write manifest + manifest.sha256 AND tiny payload-free
+                        ;; `selective.head.v1.sexp` (`< 4 KB` even at `500K-2M` tokens, Law 17 `SC-1a`)!
+                        (let* ((man-str   (%sexp->str (%manifest->sexp manifest child-cids)))
+                               (man-dig   (%sha256-hex-str man-str))
+                               (head-sexp (list 'mrr-selective-head-v1
+                                                (sediment-snapshot-manifest-generation-id manifest)
+                                                (sediment-snapshot-manifest-domain-id manifest)
+                                                root-cid
+                                                child-cids
+                                                (map %rule->sexp (sediment-snapshot-manifest-rules manifest))))
+                               (head-str  (%sexp->str head-sexp))
+                               (head-dig  (%sha256-hex-str head-str))
+                               (head-path (string-append ds-dir "/selective.head.v1.sexp"))
+                               (hdig-path (string-append ds-dir "/selective.head.sha256"))
+                               (man-ok?   (and (%atomic-write-str! man-path man-str)
+                                               (%atomic-write-str! dig-path man-dig)
+                                               (%atomic-write-str! head-path head-str)
+                                               (%atomic-write-str! hdig-path head-dig))))
                           (if (not man-ok?)
                             (make-sediment-publish-receipt #f 'manifest-write-failed root-cid 0 0 #f #f)
                             ;; Step 3: Atomic root pointer rename (`Theorem CP-1a/1b`)
@@ -632,6 +645,58 @@
   => selective-cold-hydration-receipt
   (make-selective-cold-hydration-receipt #f reason rcid 0 0 0 0 0 0 0 #f '() '()))
 
+;; Load selective hydration metadata: prefers payload-free `selective.head.v1.sexp`
+;; (`< 4 KB`, ZERO reads of `snapshot.manifest.v1.sexp`, Law 17 `Theorem SC-1a`),
+;; fails closed if head is present & corrupt/tampered, and falls back to full
+;; manifest ONLY for legacy snapshots that predate `selective.head.v1.sexp`.
+(def (%load-selective-head-or-legacy (ds-dir : :string) (domain-id : :string) (rcid : :string))
+  (let* ((head-p (string-append ds-dir "/selective.head.v1.sexp"))
+         (hdig-p (string-append ds-dir "/selective.head.sha256"))
+         (has-h? (or (%regular-file? head-p) (%regular-file? hdig-p))))
+    (if has-h?
+      (let ((h-raw (%read-regular-str head-p))
+            (d-raw (%read-regular-str hdig-p)))
+        (if (not (and (string? h-raw) (string? d-raw)
+                      (string=? (%sha256-hex-str h-raw) (string-trim d-raw))))
+          (values #f 'corrupt-or-missing-manifest 0 '() '() #t)
+          (let ((s (%str->sexp h-raw)))
+            (if (not (and (list? s) (fx= (length s) 6) (eq? (car s) 'mrr-selective-head-v1)))
+              (values #f 'malformed-manifest 0 '() '() #t)
+              (let* ((gen  (list-ref s 1))
+                     (dom  (list-ref s 2))
+                     (hcid (list-ref s 3))
+                     (ch   (list-ref s 4))
+                     (rls  (%map-all-valid %sexp->rule (list-ref s 5))))
+                (cond
+                  ((not (and (fixnum? gen) (string? dom) (string? hcid) (list? ch) rls))
+                   (values #f 'malformed-manifest 0 '() '() #t))
+                  ((not (string=? dom domain-id))
+                   (values #f 'cross-tenant-domain-mismatch 0 '() '() #t))
+                  ((not (string=? hcid rcid))
+                   (values #f 'tampered-manifest-digest 0 '() '() #t))
+                  (else
+                   (values #t 'selective-head-cold-hydrated gen ch rls #t))))))))
+      (let ((man-raw (%read-regular-str (string-append ds-dir "/snapshot.manifest.v1.sexp")))
+            (dig-raw (%read-regular-str (string-append ds-dir "/manifest.sha256"))))
+        (if (not (and (string? man-raw) (string? dig-raw)
+                      (string=? (%sha256-hex-str man-raw) (string-trim dig-raw))))
+          (values #f 'corrupt-or-missing-manifest 0 '() '() #f)
+          (let-values (((man child-cids) (%sexp->manifest-and-children (%str->sexp man-raw))))
+            (cond
+              ((not (and (sediment-snapshot-manifest? man) (list? child-cids)))
+               (values #f 'malformed-manifest 0 '() '() #f))
+              ((not (string=? (sediment-snapshot-manifest-domain-id man) domain-id))
+               (values #f 'cross-tenant-domain-mismatch 0 '() '() #f))
+              ((not (string=? (sediment-snapshot-manifest-manifest-digest man)
+                              (%manifest-expected-cid man)))
+               (values #f 'tampered-manifest-digest 0 '() '() #f))
+              (else
+               (values #t 'selective-cold-hydrated
+                       (sediment-snapshot-manifest-generation-id man)
+                       child-cids
+                       (sediment-snapshot-manifest-rules man)
+                       #f)))))))))
+
 (def (persistent-sediment-selective-cold-hydrate
        (root-dir : :string)
        (domain-id : :string)
@@ -643,94 +708,82 @@
   (let ((rcid (or explicit-cid (persistent-sediment-latest-root-cid root-dir domain-id))))
     (if (not (string? rcid))
       (%selective-reject 'missing-root-ref "")
-      (let* ((ds-dir  (%dataset-dir root-dir rcid))
-             (man-raw (%read-regular-str (string-append ds-dir "/snapshot.manifest.v1.sexp")))
-             (dig-raw (%read-regular-str (string-append ds-dir "/manifest.sha256"))))
-        (if (not (and (string? man-raw) (string? dig-raw)
-                      (string=? (%sha256-hex-str man-raw) (string-trim dig-raw))))
-          (%selective-reject 'corrupt-or-missing-manifest rcid)
-          (let-values (((man child-cids) (%sexp->manifest-and-children (%str->sexp man-raw))))
-            (cond
-              ((not (and (sediment-snapshot-manifest? man) (list? child-cids)))
-               (%selective-reject 'malformed-manifest rcid))
-              ((not (string=? (sediment-snapshot-manifest-domain-id man) domain-id))
-               (%selective-reject 'cross-tenant-domain-mismatch rcid))
-              ((not (string=? (sediment-snapshot-manifest-manifest-digest man)
-                              (%manifest-expected-cid man)))
-               (%selective-reject 'tampered-manifest-digest rcid))
-              (else
-               (let ((loaded (%verify-dataset-children ds-dir child-cids)))
-                 (if (not loaded)
-                   (%selective-reject 'child-chunk-sha256-or-lstat-failed rcid)
-                   (let* ((hot-u8  (%alist-str-ref loaded "vertex/entity/structural_hot/chunk0.kgar"))
-                          (csr-u8  (%alist-str-ref loaded "edge/entity_mrr_relation_entity/ordered_by_source/chunk0.kgar"))
-                          (csc-u8  (%alist-str-ref loaded "edge/entity_mrr_relation_entity/ordered_by_dest/chunk0.kgar"))
-                          (cold-u8 (%alist-str-ref loaded "vertex/entity/verbatim_cold/chunk0.kgar"))
-                          (proj    (and (u8vector? hot-u8) (u8vector? csr-u8) (u8vector? csc-u8)
-                                        (micro-graphar-decode-hot-csr-csc
-                                          hot-u8 csr-u8 csc-u8 domain-id: domain-id))))
-                     (if (not (micro-graphar-projection? proj))
-                       (%selective-reject 'corrupt-kontgar-chunk rcid)
-                       (let* ((dc      (%read-verified-defeat-closure root-dir domain-id))
-                              (def-ids (if (sediment-defeat-closure? dc)
-                                         (sediment-defeat-closure-defeated-entity-ids dc)
-                                         '()))
-                              (vidx    (micro-graphar-projection-vertex-index proj))
-                              (vc      (micro-graphar-vertex-index-vertex-count vidx))
-                              (hot     (micro-graphar-projection-hot-cols proj))
-                              (flg-col (micro-graphar-hot-columns-flags-col hot))
-                              (pby-col (micro-graphar-hot-columns-payload-bytes-col hot)))
-                         (let-values (((dred-rec tel)
-                                       (epistemic-worklist-dred-compute-standalone
-                                         proj query-vt query-kt
-                                         defeated-closure-ids: def-ids)))
-                           (let* ((gnd-ht (make-hash-table))
-                                  (sel-ht (make-hash-table))
-                                  (sel-vs '())
-                                  (tot-cb 0))
-                             (for-each (lambda (eid) (hash-put! gnd-ht eid #t))
-                                       (memory-revision-receipt-grounded-visible-ids dred-rec))
-                             (do ((v 0 (fx+ v 1))) ((fx>= v vc))
-                               (set! tot-cb (fx+ tot-cb (u32vector-ref pby-col v))))
-                             ;; Select grounded focal entities + grounded stratum-0 pinned anchors
-                             (let ((seeds
-                                     (append
-                                       focal-entity-ids
-                                       (let lp ((v 0) (acc '()))
-                                         (if (fx>= v vc) acc
-                                           (if (not (fx= (bitwise-and (u32vector-ref flg-col v)
-                                                                      +GRAPHAR-FLAG-PINNED+) 0))
-                                             (lp (fx+ v 1) (cons (micro-graphar-vid->entity vidx v) acc))
-                                             (lp (fx+ v 1) acc)))))))
-                               (for-each
-                                 (lambda (eid)
-                                   (when (hash-key? gnd-ht eid)
-                                     (let ((vid (micro-graphar-entity->vid vidx eid)))
-                                       (when (and (fixnum? vid) (not (hash-key? sel-ht vid)))
-                                         (hash-put! sel-ht vid #t)
-                                         (set! sel-vs (cons vid sel-vs))))
-                                     (for-each
-                                       (lambda (anc)
-                                         (when (hash-key? gnd-ht anc)
-                                           (let ((avid (micro-graphar-entity->vid vidx anc)))
-                                             (when (and (fixnum? avid) (not (hash-key? sel-ht avid)))
-                                               (hash-put! sel-ht avid #t)
-                                               (set! sel-vs (cons avid sel-vs))))))
-                                       (micro-graphar-csc-ancestors-entities proj (list eid) max-hops: 4))))
-                                 seeds))
-                             ;; Selective cold decode ONLY for surviving cut vertices!
-                             (let-values (((cells dcnt dbytes)
-                                           (micro-graphar-decode-cold-selective
-                                             cold-u8 vidx (reverse sel-vs))))
-                               (if (not cells)
-                                 (make-selective-cold-hydration-receipt
-                                   #f 'corrupt-cold-chunk rcid 0 vc 0 0 0 0 tot-cb tel '() '())
-                                 (make-selective-cold-hydration-receipt
-                                   #t 'selective-cold-hydrated rcid
-                                   (sediment-snapshot-manifest-generation-id man)
-                                   vc (length (memory-revision-receipt-grounded-visible-ids dred-rec))
-                                   dcnt (fx- vc dcnt) dbytes tot-cb tel cells
-                                   (sediment-snapshot-manifest-rules man)))))))))))))))))))
+      (let ((ds-dir (%dataset-dir root-dir rcid)))
+        (let-values (((h-ok? h-why h-gen child-cids h-rules _head?)
+                      (%load-selective-head-or-legacy ds-dir domain-id rcid)))
+          (if (not h-ok?)
+            (%selective-reject h-why rcid)
+            (let ((loaded (%verify-dataset-children ds-dir child-cids)))
+              (if (not loaded)
+                (%selective-reject 'child-chunk-sha256-or-lstat-failed rcid)
+                (let* ((hot-u8  (%alist-str-ref loaded "vertex/entity/structural_hot/chunk0.kgar"))
+                       (csr-u8  (%alist-str-ref loaded "edge/entity_mrr_relation_entity/ordered_by_source/chunk0.kgar"))
+                       (csc-u8  (%alist-str-ref loaded "edge/entity_mrr_relation_entity/ordered_by_dest/chunk0.kgar"))
+                       (cold-u8 (%alist-str-ref loaded "vertex/entity/verbatim_cold/chunk0.kgar"))
+                       (proj    (and (u8vector? hot-u8) (u8vector? csr-u8) (u8vector? csc-u8)
+                                     (micro-graphar-decode-hot-csr-csc
+                                       hot-u8 csr-u8 csc-u8 domain-id: domain-id))))
+                  (if (not (micro-graphar-projection? proj))
+                    (%selective-reject 'corrupt-kontgar-chunk rcid)
+                    (let* ((dc      (%read-verified-defeat-closure root-dir domain-id))
+                           (def-ids (if (sediment-defeat-closure? dc)
+                                      (sediment-defeat-closure-defeated-entity-ids dc)
+                                      '()))
+                           (vidx    (micro-graphar-projection-vertex-index proj))
+                           (vc      (micro-graphar-vertex-index-vertex-count vidx))
+                           (hot     (micro-graphar-projection-hot-cols proj))
+                           (flg-col (micro-graphar-hot-columns-flags-col hot))
+                           (pby-col (micro-graphar-hot-columns-payload-bytes-col hot)))
+                      (let-values (((dred-rec tel)
+                                    (epistemic-worklist-dred-compute-standalone
+                                      proj query-vt query-kt
+                                      defeated-closure-ids: def-ids)))
+                        (let* ((gnd-ht (make-hash-table))
+                               (sel-ht (make-hash-table))
+                               (sel-vs '())
+                               (tot-cb 0))
+                          (for-each (lambda (eid) (hash-put! gnd-ht eid #t))
+                                    (memory-revision-receipt-grounded-visible-ids dred-rec))
+                          (do ((v 0 (fx+ v 1))) ((fx>= v vc))
+                            (set! tot-cb (fx+ tot-cb (u32vector-ref pby-col v))))
+                          ;; Select grounded focal entities + grounded stratum-0 pinned anchors
+                          (let ((seeds
+                                  (append
+                                    focal-entity-ids
+                                    (let lp ((v 0) (acc '()))
+                                      (if (fx>= v vc) acc
+                                        (if (not (fx= (bitwise-and (u32vector-ref flg-col v)
+                                                                   +GRAPHAR-FLAG-PINNED+) 0))
+                                          (lp (fx+ v 1) (cons (micro-graphar-vid->entity vidx v) acc))
+                                          (lp (fx+ v 1) acc)))))))
+                            (for-each
+                              (lambda (eid)
+                                (when (hash-key? gnd-ht eid)
+                                  (let ((vid (micro-graphar-entity->vid vidx eid)))
+                                    (when (and (fixnum? vid) (not (hash-key? sel-ht vid)))
+                                      (hash-put! sel-ht vid #t)
+                                      (set! sel-vs (cons vid sel-vs))))
+                                  (for-each
+                                    (lambda (anc)
+                                      (when (hash-key? gnd-ht anc)
+                                        (let ((avid (micro-graphar-entity->vid vidx anc)))
+                                          (when (and (fixnum? avid) (not (hash-key? sel-ht avid)))
+                                            (hash-put! sel-ht avid #t)
+                                            (set! sel-vs (cons avid sel-vs))))))
+                                    (micro-graphar-csc-ancestors-entities proj (list eid) max-hops: 4))))
+                              seeds))
+                          ;; Selective cold decode ONLY for surviving cut vertices!
+                          (let-values (((cells dcnt dbytes)
+                                        (micro-graphar-decode-cold-selective
+                                          cold-u8 vidx (reverse sel-vs))))
+                            (if (not cells)
+                              (make-selective-cold-hydration-receipt
+                                #f 'corrupt-cold-chunk rcid 0 vc 0 0 0 0 tot-cb tel '() '())
+                              (make-selective-cold-hydration-receipt
+                                #t h-why rcid h-gen
+                                vc (length (memory-revision-receipt-grounded-visible-ids dred-rec))
+                                dcnt (fx- vc dcnt) dbytes tot-cb tel cells
+                                h-rules))))))))))))))))
 
 (.def PersistentMrrGraphArStore.
   feature-name:                  'law14-persistent-mrr-graphar-sediment-store
