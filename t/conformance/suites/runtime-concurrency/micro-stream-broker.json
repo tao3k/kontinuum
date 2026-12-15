@@ -1,7 +1,9 @@
 {
   "name": "micro-stream-broker",
-  "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/actor-race-quorum-stream/micro_stream_broker_spec.qnt",
+  "extends": [
+    "quint-itf-conformance",
+    "actor-stream-spec"
+  ],
   "main": "micro_stream_broker_spec",
   "sources": [
     "runtime/concurrency/micro-stream.ss"

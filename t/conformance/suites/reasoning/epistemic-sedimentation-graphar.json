@@ -1,12 +1,12 @@
 {
   "name": "epistemic-sedimentation-graphar",
-  "extends": "native-gxtest",
-  "domains": [
-    "algebraic-law",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "dom-opt",
+    "counterexample-replay"
   ],
-  "spec": "dev/proofs/quint/inference-context-system/ics_epistemic_sediment_graphar_spec.qnt",
   "main": "ics_epistemic_sediment_graphar_spec",
   "sources": [
     "reasoning/temporal-causality/epistemic-micro-graphar.ss",
@@ -26,20 +26,13 @@
     {
       "name": "epistemic-sedimentation-graphar-safety",
       "predicate": "invAll",
-      "mode": "refute",
       "maxSamples": 300,
       "maxSteps": 20
     }
   ],
   "attackReplays": [
     {
-      "name": "sediment-naive-ttl-eviction",
-      "traceFile": "dev/proofs/attacks/sediment-naive-ttl-eviction-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "sediment-naive-ttl-eviction"
     }
   ]
 }

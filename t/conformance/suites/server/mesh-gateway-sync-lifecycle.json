@@ -1,7 +1,6 @@
 {
   "name": "mesh-gateway-sync-lifecycle",
   "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/mesh_gateway_sync_lifecycle_spec.qnt",
   "main": "mesh_gateway_sync_lifecycle_spec",
   "sources": [
     "server/idwr-mesh/mesh-gateway-state.ss",

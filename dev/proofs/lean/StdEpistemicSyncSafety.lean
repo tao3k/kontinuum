@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
@@ -710,5 +714,42 @@ theorem stdSyncTracePreservesInvariant (evs : List StdSyncEvent) :
 theorem stdSyncTraceFromInitialAlwaysSafe (evs : List StdSyncEvent) :
     stdSyncInvariant (applyStdSyncTrace initialStdSyncState evs) := by
   exact stdSyncTracePreservesInvariant evs initialStdSyncState initialStdSyncInvariant
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def stdSyncSymlinkOversizeWitness : Bool × Nat × Nat :=
+  (false, 2097152, 1048576)
+
+def stdSyncPackReadGuard (p : Bool × Nat × Nat) : Bool :=
+  let (reg, len, cap) := p
+  reg && decide (len ≤ cap)
+
+theorem std_sync_symlink_and_neg_bounds_refuted_constructively :
+    ¬ (∀ p : Bool × Nat × Nat, (fun _ => true) p = true →
+      (if stdSyncPackReadGuard p then 0 else 1) ≤ 0) :=
+  refuteCostDomination_disproves [stdSyncSymlinkOversizeWitness]
+    (fun _ => true)
+    (fun p => if stdSyncPackReadGuard p then 0 else 1)
+    (fun _ => 0)
+    stdSyncSymlinkOversizeWitness rfl
+
+bind_code_contract stdEpistemicSyncGovernorContract
+  entry: stdEpistemicSyncGovernorEntry
+  require_probes: [conformanceProbe "std-epistemic-sync-governor:quint-loader-check",
+                   goalAttackProbe "std-epistemic-sync-governor:goal:std-sync-tlb-pack-vm-bundle-corner",
+                   goalAttackProbe "std-epistemic-sync-governor:goal:std-epistemic-sync-master-safety",
+                   theoreticalBoundRefuteProbe "std-epistemic-sync-governor:attack:std-sync-symlink-neg-offset-counterexample"]
+  proves: [rejectPostCloseOverlapResurrection,
+           rejectPackstoreSymlinkLeak,
+           rejectVmCallbackLockInversion,
+           stdSyncEventPreservesInvariant,
+           stdSyncTraceFromInitialAlwaysSafe,
+           std_sync_symlink_and_neg_bounds_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.StdEpistemicSync

@@ -1,7 +1,6 @@
 {
   "name": "emmu-kv-fabric-session",
   "extends": "quint-itf-gxi",
-  "spec": "dev/proofs/quint/emmu_kv_fabric_session_spec.qnt",
   "main": "emmu_kv_fabric_session_spec",
   "maxSteps": 25,
   "sources": [

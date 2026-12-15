@@ -1,7 +1,6 @@
 {
   "name": "std-lease-ledger",
   "extends": "native-gxtest",
-  "spec": "dev/proofs/quint/std_lease_domain_and_headroom_spec.qnt",
   "main": "std_lease_domain_and_headroom_spec",
   "sources": [
     "std/lease/ledger.ss"
@@ -13,16 +12,11 @@
     {
       "name": "double-release-blocked-corner",
       "predicate": "doubleReleaseBlocked >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "lease-conservation-master-safety",
-      "predicate": "invMaster",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invMaster"
     }
   ]
 }

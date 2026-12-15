@@ -1,7 +1,6 @@
 {
   "name": "emmu-kv-tier-disk-store",
   "extends": "quint-itf-gxi",
-  "spec": "dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt",
   "main": "emmu_kv_tier_disk_store_persistence_spec",
   "sources": [
     "runtime/emmu-kv/tier-disk-store.ss",

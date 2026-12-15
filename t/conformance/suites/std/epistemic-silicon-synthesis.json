@@ -1,12 +1,10 @@
 {
   "name": "epistemic-silicon-synthesis",
-  "extends": "native-gxtest",
-  "domains": [
-    "optimization-refinement",
-    "theoretical-bound",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound"
   ],
-  "spec": "dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt",
   "main": "epistemic_to_silicon_joint_synthesis_spec",
   "sources": [
     "std/algorithms/epistemic-silicon-synthesis.ss"
@@ -18,16 +16,11 @@
     {
       "name": "unsafe-kernel-rejection-corner",
       "predicate": "rejectedUnsafeKernels >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "zero-memory-or-semantic-hazard",
-      "predicate": "invAllSafety",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAllSafety"
     }
   ]
 }

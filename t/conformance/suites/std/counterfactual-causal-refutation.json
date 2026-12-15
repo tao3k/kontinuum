@@ -1,11 +1,9 @@
 {
   "name": "counterfactual-causal-refutation",
-  "extends": "quint-itf-gxi",
-  "domains": [
-    "algorithmic-convergence",
-    "safety"
+  "extends": [
+    "quint-itf-gxi",
+    "dom-conv"
   ],
-  "spec": "dev/proofs/quint/counterfactual_causal_refutation_spec.qnt",
   "main": "counterfactual_causal_refutation_spec",
   "maxSteps": 25,
   "sources": [

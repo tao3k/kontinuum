@@ -43,7 +43,11 @@
         :tao3k/kontinuum/std/lease/memory-floor-governor
         :tao3k/kontinuum/std/lease/execution-residency-governor
         :tao3k/kontinuum/std/lease/sparse-expert-residency
-        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff)
+        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-context-drafter
+        :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
+        :tao3k/kontinuum/std/algorithms/epistemic-sync-governor)
 
 (export main)
 
@@ -416,6 +420,12 @@
        (replay-sparse-expert-naive-pinned-evict wit))
       ((string=? prop "naive-handoff-and-rewind-skip-compensation-and-irreversible-floor")
        (replay-joint-tool-ghost-handoff-floor wit))
+      ((string=? prop "naive-unfenced-drafter-indexes-zombie-foreign-and-crossmodel-trajectories")
+       (replay-epistemic-drafter-zombie-crossmodel wit))
+      ((string=? prop "naive-offload-router-upgrades-cold-p1-and-starves-prefill-on-cpu")
+       (replay-hybrid-offload-naive-cold-p1 wit))
+      ((string=? prop "naive-std-sync-admits-symlink-oversize-and-negative-vm-offset-budget")
+       (replay-std-sync-symlink-neg-offset wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

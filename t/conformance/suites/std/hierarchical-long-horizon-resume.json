@@ -1,13 +1,13 @@
 {
   "name": "hierarchical-long-horizon-resume",
-  "extends": "native-gxtest",
-  "domains": [
-    "algorithmic-convergence",
-    "optimization-refinement",
-    "theoretical-bound",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-opt",
+    "dom-bound",
+    "goals-300-25",
+    "counterexample-replay"
   ],
-  "spec": "dev/proofs/quint/hierarchical_long_horizon_resume_spec.qnt",
   "main": "hierarchical_long_horizon_resume_spec",
   "sources": [
     "std/algorithms/long-horizon-resumable-branch-governor.ss"
@@ -18,21 +18,12 @@
   "adversarialGoals": [
     {
       "name": "hierarchical-resume-master-invariants",
-      "predicate": "safetyInv",
-      "mode": "refute",
-      "maxSamples": 300,
-      "maxSteps": 25
+      "predicate": "safetyInv"
     }
   ],
   "attackReplays": [
     {
-      "name": "hierarchical-ring-flat-memory-domination",
-      "traceFile": "dev/proofs/attacks/hierarchical-ring-flat-memory-domination-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "hierarchical-ring-flat-memory-domination"
     }
   ]
 }

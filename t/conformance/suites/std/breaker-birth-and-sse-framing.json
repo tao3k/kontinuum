@@ -1,7 +1,10 @@
 {
   "name": "breaker-birth-and-sse-framing",
-  "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/breaker_birth_and_sse_framing_spec.qnt",
+  "extends": [
+    "quint-itf-conformance",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
   "main": "breaker_birth_and_sse_framing_spec",
   "sources": [
     "std/algorithms/breaker-birth-and-sse-framing-policy.ss"
@@ -14,75 +17,35 @@
     {
       "name": "reach-healthy-birth-crisis-reject-and-rt118-trip",
       "predicate": "healthyBirths >= 1 and crisisBirthRejects >= 1 and runtimeBurnTrips >= 1",
-      "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "mode": "reach"
     },
     {
       "name": "reach-open-refresh-sse-500-and-stale-aot",
       "predicate": "openRefreshes >= 1 and preHeaderErrors500 >= 1 and postHeaderSseErrors >= 1 and cleanFirstTokens >= 1 and staleAotDetections >= 1",
-      "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "mode": "reach"
     },
     {
       "name": "refute-breaker-birth-and-sse-safety",
       "predicate": "invAll",
-      "mode": "refute",
-      "step": "stepSafe",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "step": "stepSafe"
     }
   ],
   "attackReplays": [
     {
-      "name": "prebirth-burn-false-trip",
-      "traceFile": "t/conformance/attacks/breaker-birth-and-sse-framing/attack-prebirth-burn-false-trip.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/breaker-birth-and-sse-framing-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "prebirth-burn-false-trip"
     },
     {
-      "name": "open-breaker-stale-wedge",
-      "traceFile": "t/conformance/attacks/breaker-birth-and-sse-framing/attack-open-breaker-stale-wedge.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/breaker-birth-and-sse-framing-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "open-breaker-stale-wedge"
     },
     {
-      "name": "premature-200-on-prefill-error",
-      "traceFile": "t/conformance/attacks/breaker-birth-and-sse-framing/attack-premature-200-on-prefill-error.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/breaker-birth-and-sse-framing-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "premature-200-on-prefill-error"
     },
     {
-      "name": "genuine-low-ram-or-swap-at-birth",
-      "traceFile": "t/conformance/attacks/breaker-birth-and-sse-framing/attack-genuine-low-ram-or-swap-at-birth.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/breaker-birth-and-sse-framing-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "genuine-low-ram-or-swap-at-birth"
     },
     {
       "name": "defensive-healthy-cold-boot-sse-stream",
       "traceFile": "t/conformance/attacks/breaker-birth-and-sse-framing/defensive-healthy-cold-boot-sse-stream.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/breaker-birth-and-sse-framing-itf-conformance.ss",
-        "--replay-attack"
-      ],
       "expectRejected": false
     }
   ]

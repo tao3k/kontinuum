@@ -1,12 +1,12 @@
 {
   "name": "epistemic-mvcc-sexpr-interlock",
-  "extends": "native-gxtest",
-  "domains": [
-    "algebraic-law",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "dom-opt",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/inference-context-system/ics_org_sexpr_lateral_mvcc_mcone_spec.qnt",
   "main": "ics_org_sexpr_lateral_mvcc_mcone_spec",
   "sources": [
     "reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock.ss",
@@ -19,27 +19,16 @@
     {
       "name": "mvcc-lateral-witness-and-whatif-skip-corner",
       "predicate": "liftedWitnesses >= 1 and foreignSiblingsFolded == 1 and whatIfZeroCopySkip >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "org-sexpr-lateral-mvcc-mcone-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "mvcc-whatif-committed-leak-counterexample",
-      "traceFile": "dev/proofs/attacks/mvcc-whatif-committed-leak-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "mvcc-whatif-committed-leak-counterexample"
     }
   ]
 }

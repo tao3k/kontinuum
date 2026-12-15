@@ -1,7 +1,6 @@
 {
   "name": "lockfree-topic-and-affinity-directory",
   "extends": "quint-itf-gxi",
-  "spec": "dev/proofs/quint/lockfree_engine_index_and_topic_directory_spec.qnt",
   "main": "lockfree_engine_index_and_topic_directory_spec",
   "sources": [
     "runtime/concurrency/topic-directory.ss"

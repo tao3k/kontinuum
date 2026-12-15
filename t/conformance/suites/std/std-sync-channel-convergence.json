@@ -1,11 +1,10 @@
 {
   "name": "std-sync-channel-convergence",
-  "extends": "native-gxtest",
-  "domains": [
-    "algorithmic-convergence",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "goals-300-25"
   ],
-  "spec": "dev/proofs/quint/std_sync_channel_convergence_spec.qnt",
   "main": "std_sync_channel_convergence_spec",
   "sources": [
     "std/algorithms/content-packstore.ss",
@@ -18,16 +17,11 @@
     {
       "name": "bundle-publish-and-worker-drain-corner",
       "predicate": "bundlePublished and ovWorkerPc == 3",
-      "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "zero-deadlock-alias-or-torn-read-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 300,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ]
 }

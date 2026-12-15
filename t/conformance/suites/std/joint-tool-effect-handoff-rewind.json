@@ -1,12 +1,11 @@
 {
   "name": "joint-tool-effect-handoff-rewind",
-  "extends": "native-gxtest",
-  "domains": [
-    "algebraic-law",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-opt",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/joint_tool_effect_handoff_rewind_spec.qnt",
   "main": "joint_tool_effect_handoff_rewind_spec",
   "sources": [
     "std/algorithms/tool-effect-and-causal-handoff.ss"
@@ -28,21 +27,12 @@
     },
     {
       "name": "joint-tool-effect-handoff-rewind-master-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "joint-tool-ghost-handoff-floor-breach-counterexample",
-      "traceFile": "dev/proofs/attacks/joint-tool-ghost-handoff-floor-breach-counterexample.json",
-      "expectRejected": true,
-      "implCmd": "gxi",
-      "implArgs": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ]
+      "name": "joint-tool-ghost-handoff-floor-breach-counterexample"
     }
   ]
 }

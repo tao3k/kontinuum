@@ -1,7 +1,6 @@
 {
   "name": "lazy-overclock-governance",
   "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/lazy_overclock_governance_and_short_circuit_serving_spec.qnt",
   "main": "lazy_overclock_governance_and_short_circuit_serving_spec",
   "sources": [
     "runtime/emmu-kv/lazy-overclock.ss"

@@ -1,7 +1,6 @@
 {
   "name": "actor-data-plane-lifecycle",
   "extends": "quint-itf-gxi",
-  "spec": "dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt",
   "main": "actor_data_plane_lifecycle_spec",
   "maxSteps": 25,
   "sources": [

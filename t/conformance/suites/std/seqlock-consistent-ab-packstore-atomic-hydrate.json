@@ -1,12 +1,11 @@
 {
   "name": "seqlock-consistent-ab-packstore-atomic-hydrate",
-  "extends": "native-gxtest",
-  "domains": [
-    "algorithmic-convergence",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-opt",
+    "counterexample-replay"
   ],
-  "spec": "dev/proofs/quint/seqlock_consistent_ab_packstore_atomic_hydrate_spec.qnt",
   "main": "seqlock_consistent_ab_packstore_atomic_hydrate_spec",
   "sources": [
     "std/algorithms/epistemic-slab-packstore.ss",
@@ -19,27 +18,16 @@
     {
       "name": "ab-sidecar-fallback-corner",
       "predicate": "fallbackCount >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "seqlock-ab-packstore-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "seqlock-ab-naive-fallback",
-      "traceFile": "dev/proofs/attacks/seqlock-ab-naive-fallback-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "seqlock-ab-naive-fallback"
     }
   ]
 }

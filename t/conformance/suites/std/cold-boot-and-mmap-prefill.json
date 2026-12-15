@@ -1,12 +1,12 @@
 {
   "name": "cold-boot-and-mmap-prefill",
-  "extends": "quint-itf-conformance",
-  "domains": [
-    "optimization-refinement",
-    "theoretical-bound",
-    "safety"
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-bound",
+    "goals-300-30",
+    "itf-attack-replay"
   ],
-  "spec": "dev/proofs/quint/cold_boot_and_mmap_prefill_spec.qnt",
   "main": "cold_boot_and_mmap_prefill_spec",
   "sources": [
     "std/algorithms/cold-boot-and-mmap-prefill-policy.ss"
@@ -19,75 +19,35 @@
     {
       "name": "reach-safe-large-mmap-and-cache-lifecycle",
       "predicate": "safeChunkPlans >= 1 and cacheHits >= 1 and cacheRejects >= 1",
-      "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "mode": "reach"
     },
     {
       "name": "reach-warm-pack-and-active-turn-yield",
       "predicate": "warmPacks >= 1 and cleanYields >= 1",
-      "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "mode": "reach"
     },
     {
       "name": "refute-cold-boot-and-mmap-safety",
       "predicate": "invAll",
-      "mode": "refute",
-      "step": "stepSafe",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "step": "stepSafe"
     }
   ],
   "attackReplays": [
     {
-      "name": "monolithic-no-readahead-storm",
-      "traceFile": "t/conformance/attacks/cold-boot-and-mmap-prefill/attack-monolithic-no-readahead-storm.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/cold-boot-and-mmap-prefill-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "monolithic-no-readahead-storm"
     },
     {
-      "name": "eager-base-msl-compile",
-      "traceFile": "t/conformance/attacks/cold-boot-and-mmap-prefill/attack-eager-base-msl-compile.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/cold-boot-and-mmap-prefill-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "eager-base-msl-compile"
     },
     {
-      "name": "corrupt-artifact-cache",
-      "traceFile": "t/conformance/attacks/cold-boot-and-mmap-prefill/attack-corrupt-artifact-cache.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/cold-boot-and-mmap-prefill-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "corrupt-artifact-cache"
     },
     {
-      "name": "turn1-sync-pack-and-bg-contention",
-      "traceFile": "t/conformance/attacks/cold-boot-and-mmap-prefill/attack-turn1-sync-pack-and-bg-contention.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/cold-boot-and-mmap-prefill-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "turn1-sync-pack-and-bg-contention"
     },
     {
       "name": "defensive-cold-boot-recovery",
       "traceFile": "t/conformance/attacks/cold-boot-and-mmap-prefill/defensive-cold-boot-recovery.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/cold-boot-and-mmap-prefill-itf-conformance.ss",
-        "--replay-attack"
-      ],
       "expectRejected": false
     }
   ]

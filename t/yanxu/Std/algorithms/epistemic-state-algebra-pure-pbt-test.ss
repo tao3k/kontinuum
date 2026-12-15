@@ -93,15 +93,22 @@
           (check ver-bad => 'reject-monotonic-violation)
           (check s-bad => +ESA-STATE-PROVED+)
           (check (esa-monotonic-blocks-fast st) => 1))
+        ;; High lane (> 32) proves lane-cap honours `fxmax 32 lane-cap` instead of clamping down to 32
+        (let-values (((ok-hi _vh s-hi _rh _eh) (esa-superpose-lane! st 64 +ESA-STATE-CONDITIONAL+ #t #f 10)))
+          (check ok-hi => #t)
+          (check s-hi => +ESA-STATE-CONDITIONAL+))
         ;; Out-of-bounds lane fails closed
         (let-values (((ok-oob ver-oob _so _ro _eo) (esa-superpose-lane! st 999 +ESA-STATE-CONDITIONAL+ #t #f 0)))
           (check ok-oob => #f)
           (check ver-oob => 'reject-lane-out-of-range))
-        ;; Rewind advances epoch & resets lane to ABSENT so fresh REFUTED succeeds
+        ;; Rewind advances epoch & resets lane AND support/defeat witness bitmasks
         (let-values (((ok-rw ep-rw) (esa-rewind-epoch! st)))
           (check ok-rw => #t)
           (check ep-rw => 2)
-          (check (esa-lane-state-fast st 5) => +ESA-STATE-ABSENT+))
+          (check (esa-lane-state-fast st 5) => +ESA-STATE-ABSENT+)
+          (let-values (((pos-after? neg-after?) (esa-lane-witness-fast st 5)))
+            (check pos-after? => #f)
+            (check neg-after? => #f)))
         (let-values (((ok3 _v3 s3 _r3 _e3) (esa-superpose-lane! st 5 +ESA-STATE-REFUTED+ #f #t 0)))
           (check ok3 => #t)
           (check s3 => +ESA-STATE-REFUTED+)

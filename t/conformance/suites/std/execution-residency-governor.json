@@ -1,12 +1,11 @@
 {
   "name": "execution-residency-governor",
-  "extends": "native-gxtest",
-  "domains": [
-    "optimization-refinement",
-    "theoretical-bound",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/execution_residency_governor_spec.qnt",
   "main": "execution_residency_governor_spec",
   "sources": [
     "std/lease/execution-residency-governor.ss"
@@ -22,27 +21,16 @@
     {
       "name": "exec-residency-breaker-and-recycle-corner",
       "predicate": "breakerOpen and allocBufs >= 1 and freeBufs >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "execution-residency-governor-master-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "exec-residency-high-pressure-stale-release-counterexample",
-      "traceFile": "dev/proofs/attacks/exec-residency-high-pressure-stale-release-counterexample.json",
-      "expectRejected": true,
-      "implCmd": "gxi",
-      "implArgs": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ]
+      "name": "exec-residency-high-pressure-stale-release-counterexample"
     }
   ]
 }

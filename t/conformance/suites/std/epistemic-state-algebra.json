@@ -1,12 +1,11 @@
 {
   "name": "epistemic-state-algebra",
-  "extends": "native-gxtest",
-  "domains": [
-    "algebraic-law",
-    "algorithmic-convergence",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-conv",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/epistemic_state_algebra_spec.qnt",
   "main": "epistemic_state_algebra_spec",
   "sources": [
     "std/algorithms/epistemic-state-algebra.ss"
@@ -18,27 +17,16 @@
     {
       "name": "epistemic-state-algebra-repair-and-bridge-corner",
       "predicate": "repairsTriggered >= 1 and bridgeHits >= 1 and avoidedTokensTotal > 0",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "epistemic-state-algebra-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "epistemic-affine-commutativity-counterexample",
-      "traceFile": "dev/proofs/attacks/epistemic-affine-commutativity-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "epistemic-affine-commutativity-counterexample"
     }
   ]
 }

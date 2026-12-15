@@ -1,7 +1,6 @@
 {
   "name": "state-handoff-sync-and-seal",
   "extends": "quint-itf-gxi",
-  "spec": "dev/proofs/quint/state_handoff_sync_seal_spec.qnt",
   "main": "state_handoff_sync_seal_spec",
   "sources": [
     "server/idwr-mesh/state-handoff-state.ss",
@@ -19,16 +18,11 @@
     {
       "name": "tamper-or-tenant-conflict-corner",
       "predicate": "tamperRejects >= 1 or tenantConflictRejects >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "zero-cross-tenant-or-unsafe-accept",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ]
 }

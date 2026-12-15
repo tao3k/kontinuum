@@ -1,0 +1,33 @@
+{
+  "name": "epistemic-context-drafter",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "ics_base_single_stream_bpat_draft_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-context-drafter.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-context-drafter-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "bpat-runway-and-epistemic-draft-corner",
+      "predicate": "runwayWavesCompleted >= 1 and epistemicTreeWavesAdmitted >= 1 and maxwellFallbacksTriggered >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "bpat-epistemic-draft-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-drafter-zombie-crossmodel-counterexample"
+    }
+  ]
+}

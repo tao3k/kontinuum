@@ -347,9 +347,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-commit-reject-and-floor-breach-corner",
                      goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-effect-handoff-rewind-master-safety",
                      algebraicLawRefuteProbe "joint-tool-effect-handoff-rewind:attack:joint-tool-ghost-handoff-floor-breach-counterexample"]
+  bind: epistemicContextDrafterProtocol entry: epistemicContextDrafterEntry
+    require_probes: [conformanceProbe "epistemic-context-drafter:quint-loader-check",
+                     goalAttackProbe "epistemic-context-drafter:goal:bpat-runway-and-epistemic-draft-corner",
+                     goalAttackProbe "epistemic-context-drafter:goal:bpat-epistemic-draft-master-safety",
+                     algebraicLawRefuteProbe "epistemic-context-drafter:attack:epistemic-drafter-zombie-crossmodel-counterexample"]
+  bind: hybridComputeOffloadRouterProtocol entry: hybridComputeOffloadRouterEntry
+    require_probes: [conformanceProbe "hybrid-compute-offload-router:quint-loader-check",
+                     goalAttackProbe "hybrid-compute-offload-router:goal:bitplane-upgrade-cpu-lane-and-shed-corner",
+                     goalAttackProbe "hybrid-compute-offload-router:goal:hybrid-offload-bitplane-master-safety",
+                     optimizationRefuteProbe "hybrid-compute-offload-router:attack:hybrid-offload-naive-cold-p1-prefill-starve-counterexample"]
+  bind: stdEpistemicSyncGovernorProtocol entry: stdEpistemicSyncGovernorEntry
+    require_probes: [conformanceProbe "std-epistemic-sync-governor:quint-loader-check",
+                     goalAttackProbe "std-epistemic-sync-governor:goal:std-sync-tlb-pack-vm-bundle-corner",
+                     goalAttackProbe "std-epistemic-sync-governor:goal:std-epistemic-sync-master-safety",
+                     theoreticalBoundRefuteProbe "std-epistemic-sync-governor:attack:std-sync-symlink-neg-offset-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Three Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

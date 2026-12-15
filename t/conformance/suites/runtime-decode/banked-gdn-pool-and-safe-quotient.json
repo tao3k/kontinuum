@@ -1,10 +1,11 @@
 {
   "name": "banked-gdn-pool-and-safe-quotient",
-  "extends": "quint-itf-gxi",
-  "domains": [
-    "algebraic-law",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "quint-itf-gxi",
+    "dom-alg",
+    "dom-opt",
+    "goals-300-25",
+    "counterexample-replay"
   ],
   "spec": "dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt",
   "main": "banked_gdn_pool_and_safe_quotient_spec",
@@ -23,21 +24,12 @@
   "adversarialGoals": [
     {
       "name": "quotient-idempotent-closure-law",
-      "predicate": "invMinIdQuotientIdempotentAndExact",
-      "mode": "refute",
-      "maxSamples": 300,
-      "maxSteps": 25
+      "predicate": "invMinIdQuotientIdempotentAndExact"
     }
   ],
   "attackReplays": [
     {
-      "name": "quotient-non-idempotent-optimization",
-      "traceFile": "dev/proofs/attacks/quotient-non-idempotent-optimization-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "quotient-non-idempotent-optimization"
     }
   ]
 }

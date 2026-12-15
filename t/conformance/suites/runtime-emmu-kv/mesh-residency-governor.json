@@ -1,7 +1,6 @@
 {
   "name": "mesh-residency-governor",
   "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/mesh_residency_governor_spec.qnt",
   "main": "mesh_residency_governor_spec",
   "sources": [
     "runtime/residency/mesh-residency-governor.ss"
@@ -14,23 +13,17 @@
     {
       "name": "open-breaker-max-pressure",
       "predicate": "pressureLvl == 3 and stealDeniedUnderOpen > 0 and tripleSuppressedUnderOpen > 0",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "no-open-steal-or-leak",
-      "predicate": "stealAdmittedUnderOpen == 0 and offheapLeakedSlots == 0 and not(epochRegressed)",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "stealAdmittedUnderOpen == 0 and offheapLeakedSlots == 0 and not(epochRegressed)"
     }
   ],
   "attackReplays": [
     {
       "name": "buggy-open-lease-inversion",
-      "traceFile": "dev/proofs/attacks/mesh-residency-open-lease-attack.json",
-      "expectRejected": true
+      "traceFile": "dev/proofs/attacks/mesh-residency-open-lease-attack.json"
     }
   ]
 }

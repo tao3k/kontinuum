@@ -1,7 +1,9 @@
 {
   "name": "direct-reply-quorum-and-fence",
-  "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/actor-race-quorum-stream/direct_reply_quorum_and_fence_spec.qnt",
+  "extends": [
+    "quint-itf-conformance",
+    "actor-stream-spec"
+  ],
   "main": "direct_reply_quorum_and_fence_spec",
   "sources": [
     "runtime/concurrency/race-coordinator.ss"

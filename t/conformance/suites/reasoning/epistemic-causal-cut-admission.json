@@ -1,12 +1,12 @@
 {
   "name": "epistemic-causal-cut-admission",
-  "extends": "native-gxtest",
-  "domains": [
-    "optimization-refinement",
-    "algebraic-law",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-opt",
+    "dom-alg",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/inference-context-system/ics_epistemic_causal_cut_admission_spec.qnt",
   "main": "ics_epistemic_causal_cut_admission_spec",
   "sources": [
     "reasoning/temporal-causality/epistemic-causal-cut.ss",
@@ -19,27 +19,16 @@
     {
       "name": "epistemic-causal-cut-linearized-corner",
       "predicate": "c4Linearized >= 1 and shadowedStrippedCnt >= 1 and evictedChatterKToks >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "epistemic-causal-cut-admission-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "causal-cut-naive-recency-counterexample",
-      "traceFile": "dev/proofs/attacks/causal-cut-naive-recency-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "causal-cut-naive-recency-counterexample"
     }
   ]
 }

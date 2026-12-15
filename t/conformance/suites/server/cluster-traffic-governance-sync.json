@@ -1,7 +1,6 @@
 {
   "name": "cluster-traffic-governance-sync",
   "extends": "quint-itf-gxi",
-  "spec": "dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt",
   "main": "cluster_traffic_governance_sync_spec",
   "maxSteps": 25,
   "sources": [
@@ -18,16 +17,11 @@
     {
       "name": "overflow-and-shed-corner",
       "predicate": "overflowHits >= 1 and shedCount >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "lossless-bounded-fifo-safety",
-      "predicate": "not(throttledVictimLost) and bucketOrder.length() <= MAX_BUCKETS and overflowMilli >= 0",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "not(throttledVictimLost) and bucketOrder.length() <= MAX_BUCKETS and overflowMilli >= 0"
     }
   ]
 }

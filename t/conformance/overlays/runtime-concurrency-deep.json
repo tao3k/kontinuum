@@ -1,0 +1,14 @@
+{
+  "extends": "./deep-hunt-base.json",
+  "select": {
+    "targets": [
+      "actor-data-plane-lifecycle",
+      "lazy-overclock-governance",
+      "mesh-residency-governor",
+      "banked-gdn-pool-and-safe-quotient",
+      "prewarm-egraph-autolock",
+      "mesh-gateway-sync-lifecycle",
+      "chat-turn-prefix-and-worker-lifecycle"
+    ]
+  }
+}

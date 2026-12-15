@@ -1,12 +1,12 @@
 {
   "name": "prewarm-egraph-autolock",
-  "extends": "quint-itf-gxi",
-  "domains": [
-    "optimization-refinement",
-    "algebraic-law",
-    "safety"
+  "extends": [
+    "quint-itf-gxi",
+    "trace-jit-spec",
+    "dom-opt",
+    "dom-alg",
+    "counterexample-replay"
   ],
-  "spec": "dev/proofs/quint/persistent-cps-mimo-trace-jit/prewarm_egraph_autolock.qnt",
   "main": "prewarm_egraph_autolock",
   "maxSteps": 25,
   "sources": [
@@ -21,13 +21,7 @@
   },
   "attackReplays": [
     {
-      "name": "egraph-rewrite-non-zero-ulp-fastpath",
-      "traceFile": "dev/proofs/attacks/egraph-rewrite-non-zero-ulp-fastpath-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "egraph-rewrite-non-zero-ulp-fastpath"
     }
   ]
 }

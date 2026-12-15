@@ -1,13 +1,13 @@
 {
   "name": "physical-graphar-worklist-dred",
-  "extends": "native-gxtest",
-  "domains": [
-    "algorithmic-convergence",
-    "optimization-refinement",
-    "theoretical-bound",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-conv",
+    "dom-opt",
+    "dom-bound",
+    "counterexample-replay"
   ],
-  "spec": "dev/proofs/quint/inference-context-system/ics_physical_graphar_worklist_dred_spec.qnt",
   "main": "ics_physical_graphar_worklist_dred_spec",
   "sources": [
     "reasoning/temporal-causality/epistemic-worklist-dred.ss",
@@ -27,20 +27,13 @@
     {
       "name": "physical-graphar-worklist-dred-safety",
       "predicate": "invAll",
-      "mode": "refute",
       "maxSamples": 300,
       "maxSteps": 20
     }
   ],
   "attackReplays": [
     {
-      "name": "worklist-dred-cyclic-zombie",
-      "traceFile": "dev/proofs/attacks/worklist-dred-cyclic-zombie-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "worklist-dred-cyclic-zombie"
     }
   ]
 }

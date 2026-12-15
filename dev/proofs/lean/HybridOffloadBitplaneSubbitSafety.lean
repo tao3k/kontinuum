@@ -16,6 +16,9 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace HybridOffloadBitplaneSubbitSafety
 
@@ -295,5 +298,46 @@ theorem live_residency_multi_stage_batch_composeAll
     (patches : List (Patch LiveLowMemSlot liveLowMemSlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+/-! ## 5. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def hybridPrefillBatchWitness : Nat × Nat :=
+  (16, 4)
+
+def guardedCpuRouteEligible (p : Nat × Nat) : Bool :=
+  decide (p.1 ≤ p.2)
+
+def naiveAlwaysCpuRoute (_p : Nat × Nat) : Bool :=
+  true
+
+theorem hybrid_offload_naive_cold_plane_and_prefill_starve_refuted_constructively :
+    ¬ (∀ p : Nat × Nat,
+      (guardedCpuRouteEligible p == naiveAlwaysCpuRoute p) = true) :=
+  refuteOptimization_disproves [hybridPrefillBatchWitness]
+    guardedCpuRouteEligible
+    naiveAlwaysCpuRoute
+    (fun _ a b => a == b)
+    hybridPrefillBatchWitness rfl
+
+bind_code_contract hybridComputeOffloadRouterContract
+  entry: hybridComputeOffloadRouterEntry
+  require_probes: [conformanceProbe "hybrid-compute-offload-router:quint-loader-check",
+                   goalAttackProbe "hybrid-compute-offload-router:goal:bitplane-upgrade-cpu-lane-and-shed-corner",
+                   goalAttackProbe "hybrid-compute-offload-router:goal:hybrid-offload-bitplane-master-safety",
+                   optimizationRefuteProbe "hybrid-compute-offload-router:attack:hybrid-offload-naive-cold-p1-prefill-starve-counterexample"]
+  proves: [cpuComputeUs_strict_mono_tokens,
+           gpu_beats_cpu_preserved_for_larger_batches,
+           cpu_lane_acquire_bounded,
+           bitplane_upgrade_demote_floor_conservation,
+           live_residency_batch_disjoint_frame,
+           hybrid_offload_naive_cold_plane_and_prefill_starve_refuted_constructively]
+
+end RealCodeBinding
 
 end HybridOffloadBitplaneSubbitSafety

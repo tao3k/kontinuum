@@ -1,12 +1,11 @@
 {
   "name": "graph-diff-morphism",
-  "extends": "native-gxtest",
-  "domains": [
-    "algebraic-law",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-opt",
+    "counterexample-replay"
   ],
-  "spec": "dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt",
   "main": "non_autoregressive_graph_diff_morphism_spec",
   "sources": [
     "std/algorithms/graph-diff-morphism.ss"
@@ -18,27 +17,16 @@
     {
       "name": "committed-morphism-corner",
       "predicate": "totalCommittedOps >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "graph-morphism-safety",
-      "predicate": "invAllSafety",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAllSafety"
     }
   ],
   "attackReplays": [
     {
-      "name": "graph-diff-overlapping-write-conflict",
-      "traceFile": "dev/proofs/attacks/graph-diff-overlapping-write-conflict-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "graph-diff-overlapping-write-conflict"
     }
   ]
 }

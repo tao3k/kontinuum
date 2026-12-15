@@ -1,12 +1,10 @@
 {
   "name": "self-evolving-verifier",
-  "extends": "native-gxtest",
-  "domains": [
-    "algorithmic-convergence",
-    "algebraic-law",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-alg"
   ],
-  "spec": "dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt",
   "main": "self_evolving_oracle_godel_boundary_spec",
   "sources": [
     "std/algorithms/self-evolving-verifier.ss"
@@ -18,24 +16,18 @@
     {
       "name": "reward-hack-blocked-corner",
       "predicate": "rewardHacksBlocked >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "root-tcb-godel-safety",
-      "predicate": "invAllSafety",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAllSafety"
     },
     {
       "name": "deep-godel-boundary-stress",
       "predicate": "invAllSafety",
-      "mode": "refute",
-      "tier": "exploratory",
       "maxSamples": 1500,
-      "maxSteps": 35
+      "maxSteps": 35,
+      "tier": "exploratory"
     }
   ]
 }

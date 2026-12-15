@@ -1,7 +1,6 @@
 {
   "name": "global-atomic-box-cas-rmw",
   "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/global_atomic_box_cas_rmw_safety_spec.qnt",
   "main": "global_atomic_box_cas_rmw_safety_spec",
   "sources": [
     "std/ops/atomic-cell-ops.ss"
@@ -14,23 +13,17 @@
     {
       "name": "cas-rmw-slot-cap-and-drain-corner",
       "predicate": "committedUpdates >= 2 and noopUpdates >= 1 and nextSlot == 4 and draining and drainedTotal >= 1 and drainRejects >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "zero-lost-update-or-dup-slot-regression",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
       "name": "nonatomic-rmw-lost-update-race",
-      "traceFile": "dev/proofs/attacks/global-atomic-box-cas-rmw-lost-update-attack.json",
-      "expectRejected": true
+      "traceFile": "dev/proofs/attacks/global-atomic-box-cas-rmw-lost-update-attack.json"
     }
   ]
 }

@@ -1,0 +1,16 @@
+{
+  "extends": "./deep-hunt-base.json",
+  "select": {
+    "targets": [
+      "epistemic-state-algebra",
+      "single-machine-memory-floor-residency",
+      "execution-residency-governor",
+      "sparse-expert-residency",
+      "joint-tool-effect-handoff-rewind",
+      "global-atomic-box-cas-rmw",
+      "global-atomic-cell-zero-raw-box",
+      "hybrid-compute-offload-router",
+      "std-epistemic-sync-governor"
+    ]
+  }
+}

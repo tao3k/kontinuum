@@ -1,12 +1,11 @@
 {
   "name": "margin-certified-depth-exit",
-  "extends": "native-gxtest",
-  "domains": [
-    "theoretical-bound",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt",
   "main": "margin_certified_depth_adaptive_exit_spec",
   "sources": [
     "std/algorithms/margin-certified-depth-exit.ss"
@@ -18,27 +17,17 @@
     {
       "name": "early-exit-savings-corner",
       "predicate": "earlyExitTokens >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "zero-argmax-flip-safety",
-      "predicate": "invAllSafety",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAllSafety"
     }
   ],
   "attackReplays": [
     {
       "name": "mcde-naive-uncertified-early-exit",
-      "traceFile": "dev/proofs/attacks/mcde-uncertified-early-exit-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "traceFile": "dev/proofs/attacks/mcde-uncertified-early-exit-counterexample.json"
     }
   ]
 }

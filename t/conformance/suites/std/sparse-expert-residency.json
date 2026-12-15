@@ -1,12 +1,11 @@
 {
   "name": "sparse-expert-residency",
-  "extends": "native-gxtest",
-  "domains": [
-    "theoretical-bound",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/sparse_expert_residency_spec.qnt",
   "main": "sparse_expert_residency_spec",
   "sources": [
     "std/lease/sparse-expert-residency.ss"
@@ -28,21 +27,12 @@
     },
     {
       "name": "sparse-expert-residency-master-safety",
-      "predicate": "InvAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "InvAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "sparse-expert-naive-pinned-evict-counterexample",
-      "traceFile": "dev/proofs/attacks/sparse-expert-naive-pinned-evict-counterexample.json",
-      "expectRejected": true,
-      "implCmd": "gxi",
-      "implArgs": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ]
+      "name": "sparse-expert-naive-pinned-evict-counterexample"
     }
   ]
 }

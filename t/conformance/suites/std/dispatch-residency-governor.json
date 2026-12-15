@@ -14,23 +14,17 @@
     {
       "name": "open-breaker-tape-cap-clamp",
       "predicate": "breakerOpen and pressureLvl == 3 and activeTapeCacheMax <= 128",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "zero-hydrate-orphan-or-leak",
-      "predicate": "not(diskHydrateViolated) and not(modeSpecStagedUnderPressure) and fanoutOrphanSiblings == 0 and not(fanoutDeniedLeak)",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "not(diskHydrateViolated) and not(modeSpecStagedUnderPressure) and fanoutOrphanSiblings == 0 and not(fanoutDeniedLeak)"
     }
   ],
   "attackReplays": [
     {
       "name": "buggy-open-replay",
-      "traceFile": "dev/proofs/attacks/dispatch-residency-open-replay-attack.json",
-      "expectRejected": true
+      "traceFile": "dev/proofs/attacks/dispatch-residency-open-replay-attack.json"
     }
   ]
 }

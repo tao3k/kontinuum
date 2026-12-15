@@ -1,7 +1,9 @@
 {
   "name": "chat-turn-prefix-and-worker-lifecycle",
-  "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/chat_turn_prefix_and_worker_lifecycle_spec.qnt",
+  "extends": [
+    "quint-itf-conformance",
+    "goals-300-30"
+  ],
   "main": "chat_turn_prefix_and_worker_lifecycle_spec",
   "sources": [
     "std/algorithms/chat-turn-lifecycle-policy.ss"
@@ -14,23 +16,16 @@
     {
       "name": "reach-long-turn-live-hit",
       "predicate": "longTurnLiveHits >= 1",
-      "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "mode": "reach"
     },
     {
       "name": "reach-zero-orphan-and-help",
       "predicate": "cleanEofStops >= 1 and helpExitCount >= 1",
-      "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "mode": "reach"
     },
     {
       "name": "refute-lifecycle-invariants",
-      "predicate": "wastedRecompute == 0 and helpHangs == 0 and orphanLeaks == 0 and prefetchFloorViolations == 0",
-      "mode": "refute",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "predicate": "wastedRecompute == 0 and helpHangs == 0 and orphanLeaks == 0 and prefetchFloorViolations == 0"
     }
   ]
 }

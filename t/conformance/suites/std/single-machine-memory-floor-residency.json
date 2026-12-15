@@ -1,12 +1,11 @@
 {
   "name": "single-machine-memory-floor-residency",
-  "extends": "native-gxtest",
-  "domains": [
-    "theoretical-bound",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/single_machine_memory_floor_residency_spec.qnt",
   "main": "single_machine_memory_floor_residency_spec",
   "sources": [
     "std/lease/memory-floor-governor.ss",
@@ -19,27 +18,16 @@
     {
       "name": "memory-floor-aux-hibernate-and-primary-corner",
       "predicate": "primaries == 1 and auxCount == 1 and auxHibernated",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "memory-floor-master-safety",
-      "predicate": "invMaster",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invMaster"
     }
   ],
   "attackReplays": [
     {
-      "name": "memory-floor-naive-static-oversubscribe-counterexample",
-      "traceFile": "dev/proofs/attacks/memory-floor-naive-static-oversubscribe-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "memory-floor-naive-static-oversubscribe-counterexample"
     }
   ]
 }

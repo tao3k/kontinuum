@@ -1,0 +1,16 @@
+{
+  "extends": "./deep-hunt-base.json",
+  "select": {
+    "targets": [
+      "reasoning-epistemic-sync",
+      "epistemic-sedimentation-graphar",
+      "physical-graphar-worklist-dred",
+      "lineage-evidence-causal-quality",
+      "epistemic-causal-cut-admission",
+      "epistemic-memory-belief-revision",
+      "epistemic-mvcc-sexpr-interlock",
+      "epistemic-fabric-governor",
+      "epistemic-context-drafter"
+    ]
+  }
+}

@@ -1,12 +1,12 @@
 {
   "name": "cross-repo-proof-carrying-cartridge",
-  "extends": "native-gxtest",
-  "domains": [
-    "algebraic-law",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-opt",
+    "goals-300-25",
+    "counterexample-replay"
   ],
-  "spec": "dev/proofs/quint/cross_repo_proof_carrying_cartridge_spec.qnt",
   "main": "cross_repo_proof_carrying_cartridge_spec",
   "sources": [
     "std/algorithms/proof-carrying-skill-cartridge.ss"
@@ -17,21 +17,12 @@
   "adversarialGoals": [
     {
       "name": "cross-repo-cartridge-master-invariants",
-      "predicate": "invAllSafety",
-      "mode": "refute",
-      "maxSamples": 300,
-      "maxSteps": 25
+      "predicate": "invAllSafety"
     }
   ],
   "attackReplays": [
     {
-      "name": "cartridge-skip-probation-fastpath",
-      "traceFile": "dev/proofs/attacks/cartridge-skip-probation-fastpath-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "cartridge-skip-probation-fastpath"
     }
   ]
 }

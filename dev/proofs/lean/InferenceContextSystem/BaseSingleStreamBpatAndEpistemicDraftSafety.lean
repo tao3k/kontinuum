@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -479,5 +483,46 @@ theorem red_neg_cd_5_unverified_splice_diverges_while_verify_is_exact :
     verified = targetGreedyRollout oracle [] verified.length ∧
     verified = [420] := by
   decide
+
+/-! ## Part D: Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def drafterCrossModelWitness : Nat × PersistedTrajectoryCartridge :=
+  (2002, { modelFingerprint := 1001, anchorWindow := 4, spanLen := 7 })
+
+def guardedTrajectoryAdmit (p : Nat × PersistedTrajectoryCartridge) : Bool :=
+  trajectoryCartridgeAdmissible p.1 p.2
+
+def naiveUnfencedTrajectoryAdmit (_p : Nat × PersistedTrajectoryCartridge) : Bool :=
+  true
+
+theorem epistemic_drafter_zombie_and_crossmodel_refuted_constructively :
+    ¬ (∀ p : Nat × PersistedTrajectoryCartridge,
+      (guardedTrajectoryAdmit p == naiveUnfencedTrajectoryAdmit p) = true) :=
+  refuteOptimization_disproves [drafterCrossModelWitness]
+    guardedTrajectoryAdmit
+    naiveUnfencedTrajectoryAdmit
+    (fun _ a b => a == b)
+    drafterCrossModelWitness rfl
+
+bind_code_contract epistemicContextDrafterContract
+  entry: epistemicContextDrafterEntry
+  require_probes: [conformanceProbe "epistemic-context-drafter:quint-loader-check",
+                   goalAttackProbe "epistemic-context-drafter:goal:bpat-runway-and-epistemic-draft-corner",
+                   goalAttackProbe "epistemic-context-drafter:goal:bpat-epistemic-draft-master-safety",
+                   algebraicLawRefuteProbe "epistemic-context-drafter:attack:epistemic-drafter-zombie-crossmodel-counterexample"]
+  proves: [br_maxwell_demon_zero_regression_floor,
+           cd_defeated_or_foreign_node_zero_draft_leak,
+           cd_salient_rare_anchor_admission_sound,
+           cd_multibranch_tree_topological_and_hw_cap_safe,
+           cd_zero_ulp_target_verification_exact,
+           epistemic_drafter_zombie_and_crossmodel_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.BaseSingleStreamBpatAndEpistemicDraftSafety

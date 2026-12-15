@@ -1,7 +1,9 @@
 {
   "name": "concurrency-pool-actor-teardown",
-  "extends": "native-gxtest",
-  "spec": "dev/proofs/quint/concurrency_pool_actor_teardown_and_atomic_state_negative_mutants.qnt",
+  "extends": [
+    "native-gxtest",
+    "goals-300-30"
+  ],
   "main": "concurrency_pool_actor_teardown_and_atomic_state_negative_mutants",
   "sources": [
     "runtime/concurrency/features/actor-worker-pool/pool.ss",
@@ -15,17 +17,12 @@
       "name": "closed-handle-and-fiber-rollback-corner",
       "predicate": "not(handleLive) and fiberRollbackFaults >= 1",
       "mode": "reach",
-      "step": "stepSafe",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "step": "stepSafe"
     },
     {
       "name": "teardown-atomic-state-safety",
       "predicate": "InvSafe",
-      "mode": "refute",
-      "step": "stepSafe",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "step": "stepSafe"
     }
   ]
 }

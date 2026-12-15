@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-context-drafter",
+  "kind": "algebraic-law",
+  "property": "naive-unfenced-drafter-indexes-zombie-foreign-and-crossmodel-trajectories",
+  "leanTheorem": "Kontinuum.InferenceContextSystem.BaseSingleStreamBpatAndEpistemicDraftSafety.epistemic_drafter_zombie_and_crossmodel_refuted_constructively",
+  "witness": {
+    "activeModelFingerprint": 1001,
+    "foreignModelFingerprint": 2002,
+    "activeTenant": "orbital_a",
+    "foreignTenant": "orbital_b",
+    "zombieAnchorToken": 914,
+    "foreignAnchorToken": 777,
+    "groundedAnchorToken": 420,
+    "stopTokenFreq": 19,
+    "rarityCap": 2,
+    "vocabSize": 1000
+  },
+  "expected": {
+    "zombieIndexed": false,
+    "foreignIndexed": false,
+    "crossModelTrajAdmitted": 0,
+    "commonStopL1Admitted": false
+  },
+  "actual": {
+    "naiveZombieIndexed": true,
+    "naiveForeignIndexed": true,
+    "naiveCrossModelTrajAdmitted": 1,
+    "naiveCommonStopL1Admitted": true
+  }
+}

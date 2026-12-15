@@ -1,11 +1,9 @@
 {
   "name": "pin-safe-deferred-retire-cache",
-  "extends": "native-gxtest",
-  "domains": [
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-opt"
   ],
-  "spec": "dev/proofs/quint/pin_safe_deferred_retire_cache_spec.qnt",
   "main": "pin_safe_deferred_retire_cache_spec",
   "sources": [
     "std/cache/store.ss",
@@ -19,23 +17,20 @@
       "name": "deferred-retire-pin-corner",
       "predicate": "retiredMap.keys().size() >= 1 and totalReleased >= 1",
       "mode": "reach",
-      "maxSamples": 500,
       "maxSteps": 30
     },
     {
       "name": "pin-safe-conservation-safety",
       "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
       "maxSteps": 30
     },
     {
       "name": "closed-drain-after-pin-stress",
       "predicate": "closed and totalReleased >= 2",
       "mode": "reach",
-      "tier": "exploratory",
       "maxSamples": 800,
-      "maxSteps": 35
+      "maxSteps": 35,
+      "tier": "exploratory"
     }
   ]
 }

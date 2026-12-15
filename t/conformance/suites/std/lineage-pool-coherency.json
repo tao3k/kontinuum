@@ -1,7 +1,6 @@
 {
   "name": "lineage-pool-coherency",
   "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/lineage_pool_coherency_spec.qnt",
   "main": "lineage_pool_coherency_spec",
   "sources": [
     "std/algorithms/lineage-pool-core.ss",

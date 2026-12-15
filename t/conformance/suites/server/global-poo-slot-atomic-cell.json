@@ -1,7 +1,6 @@
 {
   "name": "global-poo-slot-atomic-cell",
   "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/global_poo_slot_atomic_cell_safety_spec.qnt",
   "main": "global_poo_slot_atomic_cell_safety_spec",
   "sources": [
     "runtime/emmu-kv/mesh-serving-sync-governor.ss"
@@ -14,23 +13,17 @@
     {
       "name": "drain-reject-and-dup-fd-corner",
       "predicate": "draining and drainRejects >= 1 and not(fdOpen) and fdReleases == 1 and policyRejects >= 1",
-      "mode": "reach",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "mode": "reach"
     },
     {
       "name": "zero-double-release-or-policy-regression",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
       "name": "raw-box-double-release-race",
-      "traceFile": "dev/proofs/attacks/global-poo-slot-double-release-attack.json",
-      "expectRejected": true
+      "traceFile": "dev/proofs/attacks/global-poo-slot-double-release-attack.json"
     }
   ]
 }

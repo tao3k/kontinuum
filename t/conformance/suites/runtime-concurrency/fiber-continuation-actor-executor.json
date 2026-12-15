@@ -15,14 +15,11 @@
       "name": "hot-fiber-preemption-corner",
       "predicate": "hotCompletedCount >= 1 and verifiedRowsThisWave >= 1",
       "mode": "reach",
-      "maxSamples": 500,
       "maxSteps": 30
     },
     {
       "name": "fiber-actor-isolation-safety",
       "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
       "maxSteps": 30
     }
   ]

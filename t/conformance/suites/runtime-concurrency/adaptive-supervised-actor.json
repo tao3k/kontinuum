@@ -1,7 +1,6 @@
 {
   "name": "adaptive-supervised-actor",
   "extends": "quint-itf-conformance",
-  "spec": "dev/proofs/quint/adaptive_supervised_actor_spec.qnt",
   "main": "adaptive_supervised_actor_spec",
   "sources": [
     "runtime/concurrency/features/adaptive-actor-plan/plan.ss",

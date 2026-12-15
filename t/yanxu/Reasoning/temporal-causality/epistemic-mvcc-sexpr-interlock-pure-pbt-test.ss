@@ -132,4 +132,22 @@
         (let ((ctx-b2 (make-epistemic-mvcc-query-ctx 10 10 2 "tenant-a" 4)))
           (let-values (((cands-b2 _stats-b2)
                         (epistemic-index-prune-folded-subtrees idx '(tag "whatif") ctx-b2)))
-            (check (and (member "hypo-b2" (index-ranks->ids idx cands-b2)) #t) => #t)))))))
+            (check (and (member "hypo-b2" (index-ranks->ids idx cands-b2)) #t) => #t)))))
+
+    (test-case "4. S-expr title-contains, level <= boundary, and exact valid-at start boundary"
+      (let* ((g   (%build-law9-graph))
+             (ctx (make-epistemic-mvcc-query-ctx 10 10 0 "tenant-a" 4)))
+        ;; Short needle (nl < hl) matches; overlong needle (nl > hl) returns empty
+        (check (epistemic-sexpr-select-node-ids '(title-contains "focal query") g ctx) => '("foc-1"))
+        (check (epistemic-sexpr-select-node-ids
+                 '(title-contains "overlong-needle-strictly-longer-than-any-node-title-in-graph") g ctx)
+               => '())
+        ;; Level <= 1 includes exact level-1 anchors and excludes level-2 children
+        (let ((lv1 (epistemic-sexpr-select-node-ids '(level <= 1) g ctx)))
+          (check (and (member "anc-root" lv1) #t) => #t)
+          (check (not (member "foc-1" lv1)) => #t))
+        ;; Exact inclusive valid-start boundary (valid-at 1) matches; valid-at 0 is empty
+        (let ((at1 (epistemic-sexpr-select-node-ids '(valid-at 1) g ctx))
+              (at0 (epistemic-sexpr-select-node-ids '(valid-at 0) g ctx)))
+          (check (and (member "foc-1" at1) #t) => #t)
+          (check at0 => '()))))))

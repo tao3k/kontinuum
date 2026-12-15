@@ -1,12 +1,11 @@
 {
   "name": "epistemic-fabric-governor",
-  "extends": "native-gxtest",
-  "domains": [
-    "theoretical-bound",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
   ],
-  "spec": "dev/proofs/quint/epistemic_fabric_governor_spec.qnt",
   "main": "epistemic_fabric_governor_spec",
   "sources": [
     "std/algorithms/epistemic-fabric-governor.ss"
@@ -24,21 +23,12 @@
     },
     {
       "name": "epistemic-fabric-governor-master-safety",
-      "predicate": "invAll",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAll"
     }
   ],
   "attackReplays": [
     {
-      "name": "fabric-naive-sink-tail-evict-counterexample",
-      "traceFile": "dev/proofs/attacks/fabric-naive-sink-tail-evict-counterexample.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/algorithmic-witness-replay.ss"
-      ],
-      "expectRejected": true
+      "name": "fabric-naive-sink-tail-evict-counterexample"
     }
   ]
 }

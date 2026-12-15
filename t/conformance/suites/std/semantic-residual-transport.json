@@ -1,12 +1,10 @@
 {
   "name": "semantic-residual-transport",
-  "extends": "native-gxtest",
-  "domains": [
-    "theoretical-bound",
-    "algebraic-law",
-    "safety"
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-alg"
   ],
-  "spec": "dev/proofs/quint/semantic_residual_compression_transport_spec.qnt",
   "main": "semantic_residual_compression_transport_spec",
   "sources": [
     "std/algorithms/semantic-residual-transport.ss"
@@ -17,10 +15,7 @@
   "adversarialGoals": [
     {
       "name": "residual-transport-safety",
-      "predicate": "invAllSafety",
-      "mode": "refute",
-      "maxSamples": 500,
-      "maxSteps": 25
+      "predicate": "invAllSafety"
     }
   ]
 }

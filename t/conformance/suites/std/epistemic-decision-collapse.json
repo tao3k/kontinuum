@@ -1,12 +1,10 @@
 {
   "name": "epistemic-decision-collapse",
-  "extends": "quint-itf-gxi",
-  "domains": [
-    "algorithmic-convergence",
-    "optimization-refinement",
-    "safety"
+  "extends": [
+    "quint-itf-gxi",
+    "dom-conv",
+    "dom-opt"
   ],
-  "spec": "dev/proofs/quint/epistemic_decision_collapse_spec.qnt",
   "main": "epistemic_decision_collapse_spec",
   "maxSteps": 25,
   "sources": [

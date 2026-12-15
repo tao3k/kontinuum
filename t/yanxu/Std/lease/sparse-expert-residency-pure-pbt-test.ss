@@ -114,4 +114,26 @@
         (check (hash-get res "pinned_bytes_after") => 0)
         (check (hash-get res "jacobi_confined_experts") => '(2))
         (check (hash-get res "jacobi_rejected_experts") => '(9))
-        (check (length ran-w) => 1)))))
+        (check (length ran-w) => 1)))
+
+    (test-case "Targeted eviction keeps surviving unpinned headroom and cooldown blocks prefetch even with free budget"
+      (let ((ctrl (create-sparse-expert-controller 200)))
+        (for-each (lambda (eid) (sparse-expert-register! ctrl 0 eid 100)) '(1 2 3 4))
+        ;; Load {1, 2} (200B total), complete -> both unpinned HotRegime
+        (let-values (((ok1? s1) (sparse-expert-admit-sub-wave! ctrl '((0 . 1) (0 . 2)))))
+          (check ok1? => #t)
+          (sparse-expert-complete-sub-wave! ctrl s1))
+        ;; Admit {3} (100B) under budget 200 -> evicts exactly 1 victim (not both!), leaving resident=200
+        (let-values (((ok2? s2) (sparse-expert-admit-sub-wave! ctrl '((0 . 3)))))
+          (check ok2? => #t)
+          (check (sparse-expert-controller-resident-bytes ctrl) => 200)
+          (sparse-expert-complete-sub-wave! ctrl s2))
+        ;; Raise budget to 400 (ample headroom) while triggering thrash cooldown via immediate re-fault of evicted slot
+        (let* ((ev-id (if (sparse-expert-slot-resident? (hash-ref (sparse-expert-controller-slots-ht ctrl) '(0 . 1))) 2 1)))
+          (let-values (((ok3? s3) (sparse-expert-admit-sub-wave! ctrl (list (cons 0 ev-id)))))
+            (check ok3? => #t)
+            (sparse-expert-complete-sub-wave! ctrl s3))
+          (sparse-expert-shift-budget! ctrl 400)
+          (check (fx> (sparse-expert-controller-prefetch-cooldown ctrl) 0) => #t)
+          ;; With 200B free headroom (< 400B budget), prefetch MUST still be blocked strictly by cooldown!
+          (check (sparse-expert-speculative-prefetch! ctrl '(0 . 4)) => #f))))))

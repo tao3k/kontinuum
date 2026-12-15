@@ -1,7 +1,6 @@
 {
   "name": "cluster-router-epp-lifecycle",
   "extends": "quint-itf-gxi",
-  "spec": "dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt",
   "main": "cluster_router_epp_sync_lifecycle_spec",
   "maxSteps": 25,
   "sources": [
