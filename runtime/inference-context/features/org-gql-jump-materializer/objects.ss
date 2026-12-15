@@ -22,11 +22,13 @@
         "./materializer.ss"
         "./org-gql-jump.ss"
         "./org-contract-bridge.ss"
+        "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
         "./holographic-corouting.ss")
 
 (export
   OrgGqlJumpMaterializer.
+  OrgBabelGqlCompressor.
   MultiTierResidencyAllocator.
   ContextDecodeResonanceBus.
   HolographicCoRouting.
@@ -56,6 +58,12 @@
   project-progressive-org-sections: ics-project-progressive-org-sections
   resolve-org-contract-layer-dag: ics-resolve-org-contract-layer-dag
   compute-org-dred-blast-radius: ics-compute-org-dred-blast-radius
+  ;; Native POO Org-Babel × ISO GQL Four-Tier Lossless Compressor & Parser-Verified Upsert
+  babel-compressor: OrgBabelGqlCompressor.
+  extract-babel-graph: ics-extract-org-babel-graph
+  compress-babel-gql: ics-compress-org-babel-gql
+  babel-dred-blast-radius: ics-babel-compute-dred-blast-radius
+  upsert-babel-results: ics-org-babel-upsert-results-certified
   make-org-layer: make-org-context-layer
   extend-org-layer: extend-org-context-layer
   org-layer-from-json: org-context-layer-from-json-string

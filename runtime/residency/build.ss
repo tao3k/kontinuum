@@ -377,5 +377,6 @@
         "holographic-corouting-bridge"
         "epistemic-chat-certified-holographic"
         "epistemic-chat-org-gql-mcone"
+        "epistemic-chat-org-babel-gql"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

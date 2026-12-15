@@ -97,6 +97,26 @@
       bs)
     cnt))
 
+(def (%make-room-for-slab! (ekv : epistemic-chat-ics-emmu-kv) (needed : :integer) (keep-slot-ids : :list)) => :void
+  (%reclaim-dred-gdn-slots! ekv)
+  (using (e ekv :- epistemic-chat-ics-emmu-kv)
+    (let lp ()
+      (let* ((st   (atomic-box-ref e.state-box (memory-order acquire)))
+             (bs   (vector-ref st 0))
+             (used (vector-ref st 1)))
+        (when (or (> (+ used needed) e.max-slab-bytes)
+                  (fx>= (length bs) e.arena-cap))
+          (let ((victim (let flp ((xs (reverse bs)))
+                          (cond
+                            ((null? xs) #f)
+                            ((or (ics-emmu-kv-slot-binding-pinned? (car xs))
+                                 (memv (ics-emmu-kv-slot-binding-slot-id (car xs)) keep-slot-ids))
+                             (flp (cdr xs)))
+                            (else (car xs))))))
+            (when (and victim (epistemic-chat-emmu-kv-evict-slot! ekv (ics-emmu-kv-slot-binding-slot-id victim)))
+              (lp)))))))
+  (void))
+
 ;; Theorem MC-1a/1b: Injective, strictly non-commutative cumulative chain digest
 ;; (`H_k = FNV64("emmu-gdn-chain|" || H_{k-1} || "|" || digest(S_k))`).
 (def (ics-gdn-chain-digest (prev-dig : :string) (sec-dig : :string)) => :string
@@ -262,8 +282,8 @@
                            (or (member bn.section-id tail-ids) (member bn.section-id blast))
                            (not (and (string? want-c) (string=? bn.content-digest want-c))))
                   (epistemic-chat-emmu-kv-dred-invalidate! ekv bn.slot-id 1)))))
-          bs)
-        (%reclaim-dred-gdn-slots! ekv))))
+          bs)))
+    (%reclaim-dred-gdn-slots! ekv))
   (void))
 
 ;; Mount `(anchor, ordered-siblings)` onto live Metal 3 silicon with `100% 0-ULP` cumulative
@@ -385,6 +405,12 @@
                                   use-pool -1 1 (if (pair? toks) (car (reverse toks)) 0)))
                               -1))
                      (bm    (flmax 0.0 (fl- (%now-ms) tb0)))
+                     (keep-s (let klp ((i 0) (acc '()))
+                               (if (fx>= i j) acc
+                                 (let ((eb (vector-ref out-bns i)))
+                                   (klp (fx+ i 1)
+                                        (if eb (cons (ics-emmu-kv-slot-binding-slot-id eb) acc) acc))))))
+                     (_rm   (%make-room-for-slab! ekv (ics-emmu-kv-slab-total-bytes gsb) keep-s))
                      (bn    (epistemic-chat-emmu-kv-publish-slot!
                               ekv tenant (ics-org-section-slice-id sec) anc-dig cdig
                               1 toks slen gsb gid (ics-emmu-kv-slab-total-bytes gsb)

@@ -407,7 +407,10 @@
        max-lanes:        (max-lanes : :fixnum := 0)
        holo-bridge-opt:  (holo-br-opt #f)
        caller-cert:      (caller-cert ArgmaxInvariantCert.)
-       compiler:         (compiler OrgGqlMconeCompiler.)) => org-gql-mcone-turn-report
+       compiler:         (compiler OrgGqlMconeCompiler.)
+       precomputed-sections-opt:    (pre-secs-opt #f)
+       precomputed-egraph-opt:      (pre-egraph-opt #f)
+       precomputed-gql-anchors-opt: (pre-anc-opt #f)) => org-gql-mcone-turn-report
   (unless (engine-contract-admissible? compiler org-input)
     (error "epistemic-chat-org-gql-execute-mcone-turn!: constitutional contract violation"))
   (let* ((br   (:- (epistemic-chat-ics-emmu-kv-bridge-opt ekv) epistemic-chat-ics-bridge))
@@ -419,8 +422,11 @@
          (b1b  (entropy-tree-governor-b1-bytes
                  (epistemic-wave-session-entropy-gov (epistemic-chat-driver-wave-sess drv)))))
     (let-values (((ok-in why-in sections egraph prog-rec gql-wakes)
-                  (%resolve-org-input ekv org-input read-source-fn progressive? wake-ids k-cap
-                                      gql-seed-ids gql-relations gql-max-hops source-id)))
+                  (if (list? pre-secs-opt)
+                    (values #t 'precomputed-org-babel-gql pre-secs-opt pre-egraph-opt #f
+                            (if (list? pre-anc-opt) pre-anc-opt '()))
+                    (%resolve-org-input ekv org-input read-source-fn progressive? wake-ids k-cap
+                                        gql-seed-ids gql-relations gql-max-hops source-id))))
       (if (not ok-in)
         (make-org-gql-mcone-turn-report
           #f why-in 'rejected '() '() '() '() 0 0 0.0 0.0 0.0 0 0.0 0.0 1.0 0 0 0 '() "" '())
