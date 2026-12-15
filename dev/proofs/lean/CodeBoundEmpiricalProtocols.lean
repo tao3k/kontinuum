@@ -421,9 +421,17 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "shannon-entropy-tree-governor:goal:entropy-governor-high-surprisal-and-lazy-flush-corner",
                      goalAttackProbe "shannon-entropy-tree-governor:goal:entropy-governor-lazy-tape-master-safety",
                      optimizationRefuteProbe "shannon-entropy-tree-governor:attack:entropy-governor-maxwell-demon-observer-breach-counterexample"]
+  bind: entropyFeedbackTelemetryProtocol entry: entropyFeedbackTelemetryEntry
+    require_probes: [goalAttackProbe "entropy-feedback-telemetry:goal:entropy-feedback-telemetry-master-invariants",
+                     goalAttackProbe "entropy-feedback-telemetry:goal:reach-calm-boost-surprisal-contract-and-wired-telemetry",
+                     backwardRefuteProbe "entropy-feedback-telemetry:attack:stale-nonce-replay",
+                     backwardRefuteProbe "entropy-feedback-telemetry:attack:nan-or-negative-entropy-bypass",
+                     backwardRefuteProbe "entropy-feedback-telemetry:attack:high-surprisal-unthrottled-widening",
+                     backwardRefuteProbe "entropy-feedback-telemetry:attack:oversized-or-overflow-telemetry",
+                     backwardReachProbe "entropy-feedback-telemetry:attack:safe-entropy-feedback-and-telemetry"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Four Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Five Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

@@ -22,6 +22,10 @@
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  trace-jit-graft-budget trace-jit-observe-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+                 silicon-entropy-sanitize-mbits entropy-feedback-govern-gamma)
+        (only-in "logit-entropy-sensor.ss"
+                 logit-entropy-sensor? logit-entropy-sensor-poll-wave!)
         (only-in "trace-jit-wave-bridge.ss"
                  trace-jit-wave-bridge? trace-jit-bridge-reset-context!
                  trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
@@ -69,6 +73,8 @@
   decode-engine-l2-propagator
   decode-engine-attach-trace-jit-bridge!
   decode-engine-trace-jit-bridge
+  decode-engine-attach-entropy-sensor!
+  decode-engine-entropy-sensor
   decode-engine-reset!
   decode-engine-run!)
 
@@ -358,7 +364,8 @@
    hot-suffix
    l2-prop
    entropy-gov
-   trace-jit)
+   trace-jit
+   entropy-sens)
   transparent: #t
   id: tao3k/kontinuum#decode-engine)
 
@@ -367,10 +374,13 @@
 (def decode-engine-entropy-governor %decode-engine-entropy-gov)
 (def decode-engine-l2-propagator %decode-engine-l2-prop)
 (def decode-engine-trace-jit-bridge %decode-engine-trace-jit)
+(def decode-engine-entropy-sensor %decode-engine-entropy-sens)
 (def (decode-engine-bpat-stats (eng : %decode-engine)) (entropy-governor-stats (%decode-engine-entropy-gov eng)))
 (def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop) (set! (%decode-engine-l2-prop eng) prop) eng)
 (def (decode-engine-attach-trace-jit-bridge! (eng : %decode-engine) bridge)
   (set! (%decode-engine-trace-jit eng) (and (trace-jit-wave-bridge? bridge) bridge)) eng)
+(def (decode-engine-attach-entropy-sensor! (eng : %decode-engine) sens)
+  (set! (%decode-engine-entropy-sens eng) (and (logit-entropy-sensor? sens) sens)) eng)
 
 (def (make-decode-engine strategy-or-name (backend : decode-backend)
                          entropy-gov: (egov #f))
@@ -398,6 +408,7 @@
                            (make-empty-hot-suffix 0)
                            #f
                            gov
+                           #f
                            #f))))
 
 (def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
@@ -523,6 +534,18 @@
             (lp (cdr rem) (+ idx 1) idx)))))))
 
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
+
+(def (%poll-entropy-sensor! (eng : %decode-engine) egov (B : :fixnum))
+  (let ((sens (%decode-engine-entropy-sens eng)))
+    (if (logit-entropy-sensor? sens)
+      (let-values (((fresh? _mx sh mm) (logit-entropy-sensor-poll-wave! sens B)))
+        (if fresh?
+          (let* ((ew (entropy-governor-observe-silicon-entropy! egov sh))
+                 (hm (silicon-entropy-sanitize-mbits (flfinite? ew) (inexact->exact (round (* ew 1000.0)))))
+                 (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (* mm 1000.0))) 0)))
+            (values #t hm mg))
+          (values #f 0 0)))
+      (values #f 0 0))))
 
 (def (%decode-finish strat emitted waves d-prop d-acc full-acc rollbacks gamma t0)
   (let* ((dt (max 0.001 (- (%now-ms) t0)))
@@ -672,6 +695,7 @@
                   (%decode-finish strat emitted waves d-prop d-acc full-acc rollbacks (%decode-engine-gamma eng) t0)
                   (let ((stop? (%eos? nxt eos-ids)))
                     (entropy-governor-observe-wave! egov 1 1 (max 0.01 (- (%now-ms) wt0)))
+                    (%poll-entropy-sensor! eng egov 1)
                     (set! (%decode-engine-hot-suffix eng) (make-empty-hot-suffix (+ waves 1)))
                     (unless stop?
                       (when on-token-fn (on-token-fn nxt))
@@ -744,9 +768,11 @@
                           (set! (%decode-engine-hot-suffix eng)
                                 (capture-hot-suffix draft-chain (- n-acc 1) tgt-tok pos (+ waves 1)))
                           (set! (%decode-engine-hot-suffix eng) (make-empty-hot-suffix (+ waves 1)))))
-                      ;; Update adaptive governor (Quint INV-7)
-                      (set! (%decode-engine-gamma eng)
-                            (next-governor-gamma (%decode-engine-gamma eng) n-acc B max-g))
+                      ;; Update adaptive governor with closed-loop silicon entropy feedback
+                      (let-values (((s-fresh? s-hm s-mg) (%poll-entropy-sensor! eng egov B)))
+                        (set! (%decode-engine-gamma eng)
+                              (entropy-feedback-govern-gamma
+                                (%decode-engine-gamma eng) n-acc B max-g s-fresh? s-hm s-mg)))
                       ;; Emit accepted verified tokens in strict causal order until EOS or max-tokens
                       (let emit ((i 0) (em emitted) (last-tok cur) (hit-eos? #f))
                         (if (or (>= i n-acc) (>= em max-tokens) hit-eos?)

@@ -36,7 +36,9 @@
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? create-c4-rewriter-stack
                  c4-rewriter-stack-attach-live-four-dim!
+                 c4-rewriter-stack-active-logit-entropy-sensor
                  c4-rewriter-stack-free-owned!)
+        "worker-acceleration-telemetry.ss"
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
@@ -533,8 +535,12 @@
                                      (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
                                 (else
                                  (let* ((eng (make-decode-engine strat bk))
+                                        (c4  (full-rt-worker-ctx-c4-stack st))
                                         (_tj (decode-engine-attach-trace-jit-bridge!
                                                eng (full-rt-worker-ensure-trace-jit-locked! st)))
+                                        (_es (when (c4-rewriter-stack? c4)
+                                               (decode-engine-attach-entropy-sensor!
+                                                 eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
                                         (tel (decode-engine-run!
                                                eng
                                                (model-session-next-input-tok rt)
@@ -548,7 +554,8 @@
                                      (decode-telemetry-draft-proposed tel)
                                      (decode-telemetry-draft-accepted tel)
                                      (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
-                                     (inexact->exact (round (decode-telemetry-elapsed-ms tel))))))))
+                                     (inexact->exact (round (decode-telemetry-elapsed-ms tel)))
+                                     (decode-engine-entropy-governor eng))))))
                              ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
                              (_kv-sync (unless use-span?
                                          (%sync-stream-live-kv-locked!
@@ -571,9 +578,17 @@
                                  (em-rev    (atomic-box-ref emitted-rev))
                                  (eos-hit?  (and (pair? em-rev)
                                                  (memv (car em-rev) (model-session-eos-ids rt))))
-                                 (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0)))
+                                 (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0))
+                                 (egov-opt  (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
+                                 (meta-u8   (worker-collect-acceleration-json
+                                              (full-rt-worker-ctx-c4-stack st)
+                                              (full-rt-worker-ctx-trace-jit st)
+                                              egov-opt
+                                              (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefetch-advised-mb st) (memory-order acquire)) :fixnum)
+                                              (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefetch-total-mb st) (memory-order acquire)) :fixnum)))
+                                 (meta-len  (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
-                              (host-port-write-subu8vector!
+                              (%write-frame+payload! conn
                                 (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
                                   (list emitted-n
                                         (vector-ref tel-summary 1)
@@ -581,8 +596,8 @@
                                         (vector-ref tel-summary 3)
                                         (vector-ref tel-summary 4)
                                         (vector-ref tel-summary 5)
-                                        rss-end 0 fr-code))
-                                0 64 conn)
+                                        rss-end 0 fr-code meta-len))
+                                meta-u8 meta-len)
                               (force-output conn)))
                             ;; Post-turn quiescent deferred dense arena upgrade (zero Turn-1 latency)
                             (when (fx<= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 1)
@@ -712,19 +727,23 @@
             (vector-set! h 5 rss)
             (list 'token step tid piece)))
          ((= st +stream-status-done+)
-          (remote-moe-full-stream-close! h)
-          (cons 'done
-                `((vocab-size            . ,vs)
-                  (prompt-tokens-encoded . ,nprompt)
-                  (tokens-generated      . ,(%get-u32 frm 4))
-                  (waves                 . ,(%get-u32 frm 5))
-                  (draft-proposed        . ,(%get-u32 frm 6))
-                  (draft-accepted        . ,(%get-u32 frm 7))
-                  (avg-tau               . ,(/ (%get-u32 frm 8) 100.0))
-                  (elapsed-ms            . ,(%get-u32 frm 9))
-                  (end-rss-mb            . ,(%get-u32 frm 10))
-                  (total-nan-inf         . ,(%get-u32 frm 11))
-                  (finish-reason         . ,(if (= (%get-u32 frm 12) 1) 'length 'stop)))))
+          (let* ((mlen  (%get-u32 frm 13))
+                 (mbuf  (if (and (fx> mlen 0) (fx<= mlen 4096)) (%read-exact-bytes conn mlen) #f))
+                 (accel (and mbuf (worker-decode-acceleration-json mbuf))))
+            (remote-moe-full-stream-close! h)
+            (cons 'done
+                  `((vocab-size            . ,vs)
+                    (prompt-tokens-encoded . ,nprompt)
+                    (tokens-generated      . ,(%get-u32 frm 4))
+                    (waves                 . ,(%get-u32 frm 5))
+                    (draft-proposed        . ,(%get-u32 frm 6))
+                    (draft-accepted        . ,(%get-u32 frm 7))
+                    (avg-tau               . ,(/ (%get-u32 frm 8) 100.0))
+                    (elapsed-ms            . ,(%get-u32 frm 9))
+                    (end-rss-mb            . ,(%get-u32 frm 10))
+                    (total-nan-inf         . ,(%get-u32 frm 11))
+                    (finish-reason         . ,(if (= (%get-u32 frm 12) 1) 'length 'stop))
+                    (acceleration          . ,accel)))))
          (else
           (remote-moe-full-stream-close! h)
           (error "remote-moe-full-stream-next!: worker stream error status" st)))))))

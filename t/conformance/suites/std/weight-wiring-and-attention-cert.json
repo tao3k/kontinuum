@@ -1,12 +1,12 @@
 {
   "name": "weight-wiring-and-attention-cert",
-  "extends": "quint-itf-conformance",
-  "domains+": [
-    "safety",
-    "optimization-refinement",
-    "algebraic-law"
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
   ],
-  "spec": "dev/proofs/quint/weight_wiring_and_attention_cert_spec.qnt",
   "main": "weight_wiring_and_attention_cert_spec",
   "sources": [
     "std/algorithms/weight-wiring-and-attention-cert-policy.ss"
@@ -19,75 +19,32 @@
     {
       "name": "weight-wiring-and-cert-master-invariants",
       "predicate": "invAll",
-      "mode": "refute",
-      "step": "stepSafe",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "step": "stepSafe"
     },
     {
       "name": "reach-shared-wiring-and-zero-ulp-cert-convergence",
       "predicate": "mappedShared and certAttached and certZeroUlp and sensorAttached and advisedMb > 0",
       "mode": "reach",
-      "maxSamples": 300,
-      "maxSteps": 30
+      "step": "stepSafe"
     }
   ],
   "attackReplays": [
     {
-      "name": "uaf-close-during-active-prefetch",
-      "traceFile": "t/conformance/attacks/weight-wiring-and-attention-cert/attack-uaf-close-during-active-prefetch.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/weight-wiring-and-attention-cert-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "uaf-close-during-active-prefetch"
     },
     {
-      "name": "prefetch-during-active-turn-or-low-ram",
-      "traceFile": "t/conformance/attacks/weight-wiring-and-attention-cert/attack-prefetch-during-active-turn-or-low-ram.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/weight-wiring-and-attention-cert-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "prefetch-during-active-turn-or-low-ram"
     },
     {
-      "name": "non-zero-ulp-or-active-turn-cert-upgrade",
-      "traceFile": "t/conformance/attacks/weight-wiring-and-attention-cert/attack-non-zero-ulp-or-active-turn-cert-upgrade.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/weight-wiring-and-attention-cert-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "non-zero-ulp-or-active-turn-cert-upgrade"
     },
     {
-      "name": "oversized-entropy-sensor-or-invalid-map",
-      "traceFile": "t/conformance/attacks/weight-wiring-and-attention-cert/attack-oversized-entropy-sensor-or-invalid-map.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/weight-wiring-and-attention-cert-itf-conformance.ss",
-        "--replay-attack"
-      ],
-      "expectRejected": true
+      "name": "oversized-entropy-sensor-or-invalid-map"
     },
     {
       "name": "safe-shared-wiring-and-cert-convergence",
-      "traceFile": "t/conformance/attacks/weight-wiring-and-attention-cert/defensive-safe-shared-wiring-and-cert-convergence.json",
-      "cmd": "gxi",
-      "args": [
-        "t/conformance/weight-wiring-and-attention-cert-itf-conformance.ss",
-        "--replay-attack"
-      ],
+      "traceFile": "t/conformance/attacks/${self.name}/defensive-safe-shared-wiring-and-cert-convergence.json",
       "expectRejected": false
     }
-  ],
-  "traceMaxSamples": 8,
-  "traceMaxSteps": 24,
-  "conformanceCmd": "gxi",
-  "conformanceArgs": [
-    "t/conformance/weight-wiring-and-attention-cert-itf-conformance.ss"
   ]
 }

@@ -1,0 +1,50 @@
+{
+  "name": "entropy-feedback-telemetry",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
+  "main": "entropy_feedback_telemetry_spec",
+  "sources": [
+    "std/algorithms/entropy-feedback-telemetry-policy.ss"
+  ],
+  "fault": {
+    "anchor": "(lastSeenW >= 0) and (gpuW > lastSeenW)",
+    "mutant": "(lastSeenW >= 0) and (gpuW >= lastSeenW)"
+  },
+  "adversarialGoals": [
+    {
+      "name": "entropy-feedback-telemetry-master-invariants",
+      "predicate": "invAll",
+      "step": "stepSafe"
+    },
+    {
+      "name": "reach-calm-boost-surprisal-contract-and-wired-telemetry",
+      "predicate": "freshPolls >= 2 and staleSkips >= 1 and calmBoosts >= 1 and surprisalContracts >= 1 and advisedWiringMb > 0 and skippedBlocks > 0 and lastPayloadBytes > 0",
+      "mode": "reach",
+      "step": "stepSafe"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stale-nonce-replay"
+    },
+    {
+      "name": "nan-or-negative-entropy-bypass"
+    },
+    {
+      "name": "high-surprisal-unthrottled-widening"
+    },
+    {
+      "name": "oversized-or-overflow-telemetry"
+    },
+    {
+      "name": "safe-entropy-feedback-and-telemetry",
+      "traceFile": "t/conformance/attacks/${self.name}/defensive-safe-entropy-feedback-and-telemetry.json",
+      "expectRejected": false
+    }
+  ]
+}

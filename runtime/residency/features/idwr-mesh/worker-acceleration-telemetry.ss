@@ -1,0 +1,134 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Bounded Worker-to-Coordinator Acceleration Telemetry Codec
+;;; (`runtime/residency/features/idwr-mesh/worker-acceleration-telemetry.ss`).
+;;;
+;;; Collects active rewriter layers, strict 0-ULP Certified Super32 silicon
+;;; block-skip stats, in-silicon LogitEntropySensor readings, EntropyTreeGovernor
+;;; BPAT/throttle metrics, TraceJitWaveBridge cartridge counts, and background
+;;; weight PTE wiring progress into a strictly bounded (`<= 4096 B`) UTF-8 JSON
+;;; payload carried piggybacked on the stream-done RPC frame (zero extra TCP
+;;; round-trips; lock-free read at `/v1/telemetry`).
+
+(import :std/encoding/json
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+                 telemetry-snapshot-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+                 entropy-tree-governor? entropy-governor-stats)
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-active-layers
+                 c4-rewriter-stack-active-certified-super32
+                 c4-rewriter-stack-active-logit-entropy-sensor)
+        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+                 certified-super32-bank? certified-super32-bank-stats
+                 certified-super32-bank-read-silicon-stats!)
+        (only-in :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
+                 logit-entropy-sensor? logit-entropy-sensor-stats)
+        (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+                 trace-jit-wave-bridge? trace-jit-bridge-stats))
+
+(export
+  worker-collect-acceleration-json
+  worker-decode-acceleration-json
+  worker-accel-telemetry-fault-count
+  reset-worker-accel-telemetry-fault-count!)
+
+(def %worker-accel-telem-faults (make-atomic-fxbox 0))
+(def (worker-accel-telemetry-fault-count) => :fixnum
+  (atomic-fxbox-ref %worker-accel-telem-faults (memory-order acquire)))
+(def (reset-worker-accel-telemetry-fault-count!) => :void
+  (atomic-fxbox-set! %worker-accel-telem-faults 0 (memory-order release))
+  (void))
+
+(def %telem-read-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (%alist-ref al k default)
+  (let ((p (and (list? al) (assq k al))))
+    (if p (cdr p) default)))
+
+(def (%round2 x)
+  (if (and (real? x) (finite? x))
+    (/ (round (* (exact->inexact x) 100.0)) 100.0)
+    0.0))
+
+(def (worker-collect-acceleration-json c4-opt tjit-opt egov-opt
+                                       (advised-mb : :fixnum)
+                                       (total-mb : :fixnum))
+  => :u8vector
+  (let* ((layers (if (c4-rewriter-stack? c4-opt)
+                   (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
+                   '()))
+         (cs32   (and (c4-rewriter-stack? c4-opt)
+                      (c4-rewriter-stack-active-certified-super32 c4-opt)))
+         (sens   (and (c4-rewriter-stack? c4-opt)
+                      (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
+         (hw-sk  0)
+         (hw-ev  0)
+         (hw-an  0)
+         (cs32-h (if (certified-super32-bank? cs32)
+                   (let ((st (certified-super32-bank-stats cs32)))
+                     (let-values (((sk ev an) (certified-super32-bank-read-silicon-stats! cs32)))
+                       (set! hw-sk sk)
+                       (set! hw-ev ev)
+                       (set! hw-an an)
+                       (hash ("certificate" (symbol->string (%alist-ref st 'certificate 'zero-ulp)))
+                             ("global_layers" (%alist-ref st 'global-layers 0))
+                             ("rewritten_waves" (%alist-ref st 'rewritten-waves 0))
+                             ("bypass_waves" (%alist-ref st 'bypass-waves 0))
+                             ("hw_skipped_blocks" sk)
+                             ("hw_eval_blocks" ev)
+                             ("hw_anchor_blocks" an))))
+                   #f))
+         (sens-h (if (logit-entropy-sensor? sens)
+                   (let ((st (logit-entropy-sensor-stats sens)))
+                     (hash ("gpu_waves_sensed" (%alist-ref st 'gpu-waves-sensed 0))
+                           ("gpu_spike_rows" (%alist-ref st 'gpu-spike-rows 0))
+                           ("gpu_calm_rows" (%alist-ref st 'gpu-calm-rows 0))
+                           ("fresh_polls" (%alist-ref st 'fresh-polls 0))
+                           ("stale_skips" (%alist-ref st 'stale-skips 0))
+                           ("last_wave_spine_h" (%round2 (%alist-ref st 'last-wave-spine-h 0.0)))
+                           ("last_wave_min_margin" (%round2 (%alist-ref st 'last-wave-min-margin 0.0)))))
+                   #f))
+         (gov-h  (if (entropy-tree-governor? egov-opt)
+                   (let ((st (entropy-governor-stats egov-opt)))
+                     (hash ("live_h_valid" (and (%alist-ref st 'live-h-valid? #f) #t))
+                           ("live_h_ewma" (%round2 (%alist-ref st 'live-h-ewma 0.0)))
+                           ("live_h_throttles" (%alist-ref st 'live-h-throttles 0))
+                           ("bpat_gb" (%round2 (%alist-ref st 'bpat-gb 0.0)))
+                           ("bpat_reduction_x" (%round2 (%alist-ref st 'bpat-reduction-x 1.0)))))
+                   #f))
+         (tjit-h (if (trace-jit-wave-bridge? tjit-opt)
+                   (let ((st (trace-jit-bridge-stats tjit-opt)))
+                     (hash ("active_cartridges" (%alist-ref st 'active-cartridges 0))
+                           ("live_hits" (%alist-ref st 'live-hits 0))
+                           ("live_draft_acc" (%alist-ref st 'live-draft-acc 0))
+                           ("spans_promoted" (%alist-ref st 'spans-promoted 0))))
+                   #f))
+         (wire-h (hash ("advised_mb" advised-mb)
+                       ("total_mb" total-mb)))
+         (root   (hash ("active_layers" layers)
+                       ("weight_wiring" wire-h))))
+    (when cs32-h (hash-put! root "certified_super32" cs32-h))
+    (when sens-h (hash-put! root "entropy_sensor" sens-h))
+    (when gov-h  (hash-put! root "entropy_governor" gov-h))
+    (when tjit-h (hash-put! root "trace_jit" tjit-h))
+    (let ((bytes (json->u8vector root)))
+      (if (telemetry-snapshot-admissible?
+            (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)
+        bytes
+        (make-u8vector 0)))))
+
+(def (worker-decode-acceleration-json raw-u8)
+  (if (or (not (u8vector? raw-u8)) (fx<= (u8vector-length raw-u8) 0))
+    #f
+    (with-catch
+      (lambda (_e)
+        (atomic-fxbox-fetch-add! %worker-accel-telem-faults 1 (memory-order relaxed))
+        #f)
+      (lambda ()
+        (let ((obj (string->json (utf8->string raw-u8) %telem-read-opts)))
+          (if (hash-table? obj) obj #f))))))

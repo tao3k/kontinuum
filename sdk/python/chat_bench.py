@@ -367,6 +367,44 @@ def _fetch_json(url: str) -> Optional[Dict[str, object]]:
         return None
 
 
+def _print_acceleration_summary(base_url: str) -> None:
+    root = base_url[:-3] if base_url.endswith("/v1") else base_url
+    telem = _fetch_json(f"{root}/v1/telemetry")
+    accel = telem.get("acceleration") if isinstance(telem, dict) else None
+    if not isinstance(accel, dict) or not accel:
+        return
+    layers = accel.get("active_layers") or []
+    parts = [f"layers=[{','.join(layers)}]"]
+    cs32 = accel.get("certified_super32")
+    if isinstance(cs32, dict):
+        parts.append(
+            f"super32=({cs32.get('certificate')}, rw={cs32.get('rewritten_waves', 0)}, "
+            f"skip={cs32.get('hw_skipped_blocks', 0)}/{cs32.get('hw_eval_blocks', 0)})"
+        )
+    sens = accel.get("entropy_sensor")
+    if isinstance(sens, dict):
+        parts.append(
+            f"sensor=(H={sens.get('last_wave_spine_h', 0.0):.2f}b, "
+            f"mrg={sens.get('last_wave_min_margin', 0.0):.2f}, fresh={sens.get('fresh_polls', 0)})"
+        )
+    gov = accel.get("entropy_governor")
+    if isinstance(gov, dict):
+        parts.append(
+            f"gov=(ewma={gov.get('live_h_ewma', 0.0):.2f}b, throt={gov.get('live_h_throttles', 0)}, "
+            f"bpat={gov.get('bpat_gb', 0.0):.2f}GB)"
+        )
+    tjit = accel.get("trace_jit")
+    if isinstance(tjit, dict):
+        parts.append(
+            f"tjit=(cart={tjit.get('active_cartridges', 0)}, hits={tjit.get('live_hits', 0)}, "
+            f"acc={tjit.get('live_draft_acc', 0)})"
+        )
+    wire = accel.get("weight_wiring")
+    if isinstance(wire, dict):
+        parts.append(f"wiring={wire.get('advised_mb', 0)}/{wire.get('total_mb', 0)}MiB")
+    print(f"[accel] {' | '.join(parts)}")
+
+
 def print_server_metrics(base_url: str) -> None:
     root = base_url[:-3] if base_url.endswith("/v1") else base_url
     data = _fetch_json(f"{root}/metrics")
@@ -401,6 +439,7 @@ def print_server_metrics(base_url: str) -> None:
             print(f"  health: {json.dumps(health, sort_keys=True)}")
         if telem:
             print(f"  telemetry: {json.dumps(telem, sort_keys=True)}")
+            _print_acceleration_summary(base_url)
         return
     print("[metrics/telemetry unavailable]", file=sys.stderr)
 
@@ -893,8 +932,10 @@ def run_chat_session(
             avg_ttft = (tot_ttft_s * 1000.0 / tot_turns) if tot_turns > 0 else 0.0
             print(
                 f"[session] turns={tot_turns} | tokens={tot_comp_toks} | "
-                f"avg_ttft={avg_ttft:.1f}ms | avg_e2e={avg_tps:.2f} tok/s | wall={tot_wall_s:.3f}s\n"
+                f"avg_ttft={avg_ttft:.1f}ms | avg_e2e={avg_tps:.2f} tok/s | wall={tot_wall_s:.3f}s"
             )
+            _print_acceleration_summary(base_url)
+            print()
             continue
         if user_text.startswith("/max "):
             try:

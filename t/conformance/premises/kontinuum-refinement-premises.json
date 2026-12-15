@@ -70,6 +70,35 @@
         "LiveRefutationReceipts",
         "bind_code_contract"
       ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "suite-jsonproto-forbid-${self.tag}",
+      "domain": "formal-evidence",
+      "kind": "forbidPattern",
+      "roots": ["t/conformance/suites"],
+      "suffixes": [".json"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "conformance-cmd", "pat": "\"conformanceCmd\"" },
+        { "tag": "conformance-args", "pat": "\"conformanceArgs\"" },
+        { "tag": "trace-max-samples", "pat": "\"traceMaxSamples\"" },
+        { "tag": "trace-max-steps", "pat": "\"traceMaxSteps\"" },
+        { "tag": "inline-replay-flag", "pat": "\"--replay-attack\"" },
+        { "tag": "inline-attack-cmd", "pat": "\"cmd\":" },
+        { "tag": "inline-attack-args", "pat": "\"args\":" },
+        { "tag": "raw-domains-override", "pat": "\"domains\":" },
+        { "tag": "raw-domains-append", "pat": "\"domains+\":" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "suite-jsonproto-require-extends-per-file",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "roots": ["t/conformance/suites"],
+      "suffixes": [".json"],
+      "requiredTokens": ["\"extends\""]
     }
   ]
 }

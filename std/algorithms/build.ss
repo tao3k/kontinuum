@@ -199,6 +199,7 @@
         "breaker-birth-and-sse-framing-policy"
         "serving-acceleration-policy"
         "weight-wiring-and-attention-cert-policy"
+        "entropy-feedback-telemetry-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

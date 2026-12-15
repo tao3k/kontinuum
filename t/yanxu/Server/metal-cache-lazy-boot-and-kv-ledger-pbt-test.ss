@@ -13,7 +13,12 @@
         (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
         :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
+        :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/http-plane/serve-boot-config
@@ -181,6 +186,26 @@
                 (check (rewriter-stack-upgrade-deferred-arena!
                          st prog tenc 0 20000 8192 allow-sync-pack?: #f) => #t)
                 (check (not (not (c4-rewriter-stack-active-certified-super32 st))) => #t)
+                ;; Test 6: Closed-loop acceleration telemetry codec & DecodeEngine sensor wiring
+                (let* ((egov (create-entropy-tree-governor 2380000000.0 #f #t))
+                       (tjb  (create-trace-jit-wave-bridge prog-opt: prog promote-hits: 2))
+                       (u8   (worker-collect-acceleration-json st tjb egov 256 1024))
+                       (ht   (worker-decode-acceleration-json u8)))
+                  (check (> (u8vector-length u8) 0) => #t)
+                  (check (<= (u8vector-length u8) +telemetry-payload-max-bytes+) => #t)
+                  (check (hash-table? ht) => #t)
+                  (check (list? (hash-get ht "active_layers")) => #t)
+                  (check (hash-table? (hash-get ht "certified_super32")) => #t)
+                  (check (hash-table? (hash-get ht "entropy_sensor")) => #t)
+                  (check (hash-table? (hash-get ht "entropy_governor")) => #t)
+                  (check (hash-table? (hash-get ht "trace_jit")) => #t)
+                  (check (hash-get (hash-get ht "weight_wiring") "advised_mb") => 256)
+                  ;; Oversized/impossible wiring progress rejected fail-closed
+                  (check (u8vector-length (worker-collect-acceleration-json st tjb egov 2048 1024)) => 0)
+                  (reset-worker-accel-telemetry-fault-count!)
+                  (check (worker-decode-acceleration-json (string->utf8 "{bad-json")) => #f)
+                  (check (worker-accel-telemetry-fault-count) => 1)
+                  (reset-worker-accel-telemetry-fault-count!))
                 (reset-composable-rewriter-stack-fault-count!)
                 (c4-rewriter-stack-free-owned! st tenc)
                 (check (composable-rewriter-stack-fault-count) => 0)

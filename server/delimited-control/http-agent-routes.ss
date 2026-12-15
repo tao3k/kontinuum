@@ -152,6 +152,9 @@
             ("search_tokens_saved" (atomic-box-ref (.@ eng tokens-saved-box)))
             ("named_sessions" (timeline-session-count (.@ gw timeline-store)))
             ("total_nan_inf" (atomic-box-ref (.@ plane total-nan-box)))
+            ("acceleration" (or (and (.has? gw last-accel-telem-atomic)
+                                     (atomic-box-ref (.@ gw last-accel-telem-atomic) (memory-order acquire)))
+                                (hash)))
             ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
 
 (def (handle-http-fork! gw conn body with-admission!)

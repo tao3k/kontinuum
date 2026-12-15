@@ -28,6 +28,7 @@
                  prefetch-slice-admissible?
                  session-close-admissible?
                  weight-advise-slice-plan)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy wiring-progress-clamp-advised)
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -51,7 +52,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
                  host-thread-current host-thread-join! host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-fxbox-update!))
 
 (export
   (struct-out full-rt-worker-ctx)
@@ -125,10 +126,7 @@
    trace-jit
    (trace-jit-slot    : :fixnum)
    (trace-jit-vocab   : :fixnum)
-   prefetch-gen
-   prefetch-spawned-gen
-   prefetch-active
-   prefetch-thread)
+   prefetch-gen prefetch-spawned-gen prefetch-active prefetch-thread prefetch-advised-mb prefetch-total-mb)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -140,7 +138,8 @@
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
-      (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-box #f))))
+      (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-box #f)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -756,7 +755,10 @@
            (fbytes (if (and prog (host-storage-file-exists? gguf)) (host-storage-file-size gguf) 0))
            (fmb (if (and (integer? fbytes) (> fbytes 0)) (:- (quotient fbytes 1048576) :fixnum) 0))
            (bud-mb (full-rt-compute-async-prefetch-budget-mb (avail-ram-fn) floor-mb fmb))
+           (tot-mb (fxmin fmb (fxmax 0 bud-mb)))
            (offs (weight-advise-slice-plan fmb bud-mb +weight-advise-default-slice-mb+)))
+      (atomic-fxbox-set! w.prefetch-advised-mb 0 (memory-order release))
+      (atomic-fxbox-set! w.prefetch-total-mb tot-mb (memory-order release))
       (when (and prog (pair? offs))
         (let ((my-gen (fx+ (:- (atomic-fxbox-fetch-add! w.prefetch-gen 1 (memory-order acquire-release)) :fixnum) 1)))
           (atomic-fxbox-set! w.prefetch-spawned-gen my-gen (memory-order release))
@@ -775,6 +777,7 @@
                                     my-gen (:- (atomic-fxbox-ref w.prefetch-gen (memory-order acquire)) :fixnum)
                                     (:- (active-turns-fn) :fixnum) (:- (avail-ram-fn) :fixnum) floor-mb fmb off-mb len-mb)
                               (gpu-prog-advise-file-range! prog gguf (* off-mb 1048576) (* len-mb 1048576))
+                              (atomic-fxbox-update! w.prefetch-advised-mb (lambda (cur) (wiring-progress-clamp-advised cur len-mb tot-mb)))
                               (lp (cdr xs))))))))
                   (finally (atomic-fxbox-fetch-sub! w.prefetch-active 1 (memory-order acquire-release))))))
             (memory-order release)))))) (void))

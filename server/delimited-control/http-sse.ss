@@ -178,7 +178,8 @@
   barrier-armed-atomic:     #f
   disconnect-aborts-atomic: #f
   tokens-saved-atomic:      #f
-  last-disconn-sent-atomic: #f)
+  last-disconn-sent-atomic: #f
+  last-accel-telem-atomic:  #f)
 
 (def (make-openai-sse-gateway p-http-port p-session p-plane p-tok-gemma p-tok-qwen
                               dynamic-config: (p-dynamic-config #f)
@@ -204,6 +205,7 @@
          (dis-a       (make-atomic-fxbox 0))
          (tok-a       (make-atomic-fxbox 0))
          (lds-a       (make-atomic-fxbox 0))
+         (acc-a       (make-atomic-box #f))
          (gw
            (.o (:: @ IdwrOpenAiSseGateway.)
              http-port:                p-http-port
@@ -232,7 +234,8 @@
              barrier-armed-atomic:     bar-a
              disconnect-aborts-atomic: dis-a
              tokens-saved-atomic:      tok-a
-             last-disconn-sent-atomic: lds-a)))
+             last-disconn-sent-atomic: lds-a
+             last-accel-telem-atomic:  acc-a)))
     ;; Force-materialize all hot POO sync slots once before cross-core publication
     (.@ gw dynamic-config)
     (.@ gw config-snap-atomic)
@@ -251,6 +254,7 @@
     (.@ gw disconnect-aborts-atomic)
     (.@ gw tokens-saved-atomic)
     (.@ gw last-disconn-sent-atomic)
+    (.@ gw last-accel-telem-atomic)
     gw))
 
 ;; Lock-free CLH FIFO Completion gate (`max_in_flight == 1`, zero mutexes,
@@ -347,7 +351,10 @@
          (fr     (if (or (eq? (gv 'finish-reason 'stop) 'length) (>= ntoks max-toks))
                    "length"
                    "stop"))
+         (accel  (gv 'acceleration #f))
          (max-ab (atomic-box-ref (.@ plane max-active-big-box))))
+    (when (hash-table? accel)
+      (atomic-box-set! (.@ gw last-accel-telem-atomic) accel (memory-order release)))
     (http-send-json! conn "200 OK"
       (hash ("id" "chatcmpl-kont")
             ("object" "chat.completion")
@@ -488,7 +495,10 @@
                                         (lambda ()
                                           (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy think?)))))))))
                         (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
+                               (acc (and (list? val) (let ((p (assq 'acceleration val))) (and p (cdr p)))))
                                (wfr (and (list? val) (let ((p (assq 'finish-reason val))) (and p (cdr p))))))
+                          (when (hash-table? acc)
+                            (atomic-box-set! (.@ gw last-accel-telem-atomic) acc (memory-order release)))
                           (when (or (eq? wfr 'length) (>= (atomic-box-ref sent-cnt) max-toks))
                             (atomic-box-set! fin-rsn "length")))))
                   (unless (atomic-box-ref disconn?)
