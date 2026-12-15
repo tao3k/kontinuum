@@ -179,3 +179,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/std/global-atomic-fxbox-and-lexical-cas-rmw-safety.sysml][global-atomic-fxbox-and-lexical-cas-rmw-safety.sysml]]
 - [[file:../../dev/sysml/std/global-atomic-toctou-and-ownership-take-safety.sysml][global-atomic-toctou-and-ownership-take-safety.sysml]]
 - [[file:../../dev/sysml/std/global-atomic-singleton-replace-and-ordering-safety.sysml][global-atomic-singleton-replace-and-ordering-safety.sysml]]
+- [[file:../../dev/sysml/std/global-seqlock-fence-safety.sysml][global-seqlock-fence-safety.sysml]]

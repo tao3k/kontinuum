@@ -164,6 +164,7 @@
                (if (##fx= (##fxand %v0 1) 1)
                  (%seq-lp (##fx+ %tries 1))
                  (let ((%res (let () body ...)))
+                   (atomic-fence (memory-order acquire))
                    (let ((%v1 (atomic-fxbox-ref %sb (memory-order acquire))))
                      (if (##fx= %v0 %v1)
                        %res

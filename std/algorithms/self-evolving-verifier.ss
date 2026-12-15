@@ -176,20 +176,21 @@
   ((_ seq-expr body-expr)
    (let ((seq seq-expr))
      (let lp ((spins 0))
-       (let ((v1 (atomic-fxbox-ref seq)))
+       (let ((v1 (atomic-fxbox-ref seq (memory-order acquire))))
          (if (fx= (fxand v1 1) 1)
            (if (fx>= spins +SEV-SEQLOCK-MAX-SPIN+)
              body-expr
              (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
                     (lp (fx+ spins 1))))
            (let ((res body-expr))
-             (if (fx= (atomic-fxbox-ref seq) v1) res (lp (fx+ spins 1))))))))))
+             (atomic-fence (memory-order acquire))
+             (if (fx= (atomic-fxbox-ref seq (memory-order acquire)) v1) res (lp (fx+ spins 1))))))))))
 
 (def (%sev-seq-begin! (st : sev-store)) => :fixnum
   (atomic-fxbox-fetch-add! (sev-store-seqlock st) 1 (memory-order acquire-release)))
 
 (def (%sev-seq-end! (st : sev-store) (v : :fixnum))
-  (atomic-fxbox-set! (sev-store-seqlock st) (fx+ v 2)))
+  (atomic-fxbox-set! (sev-store-seqlock st) (fx+ v 2) (memory-order release)))
 
 (def (sev-root-epoch-fast (st : sev-store)) => :fixnum
   (let ((av (sev-store-audit-vec st)) (ab (sev-store-audit-base st)))

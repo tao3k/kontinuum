@@ -471,9 +471,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "bitemporal-federated-lineage:goal:bitemporal-lineage-audit-and-quota-corner",
                      goalAttackProbe "bitemporal-federated-lineage:goal:bitemporal-lineage-audit-master-safety",
                      algebraicLawRefuteProbe "bitemporal-federated-lineage:attack:federated-lineage-tampered-digest-and-frozen-slot-counterexample"]
+  bind: globalSeqlockFenceSafetyProtocol entry: globalSeqlockFenceSafetyEntry
+    require_probes: [boundaryKillProbe "global-seqlock-fence-safety:still-slab-seqlock-fences-and-bounds",
+                     concurrencyKillProbe "global-seqlock-fence-safety:concurrent-8thread-seqlock-fence-storm",
+                     goalAttackProbe "global-seqlock-fence-safety:goal:seqlock-fenced-write-retry-and-clean-read-corner",
+                     goalAttackProbe "global-seqlock-fence-safety:goal:zero-torn-snapshot-or-arm64-reorder",
+                     backwardRefuteProbe "global-seqlock-fence-safety:attack:unfenced-arm64-seqlock-load-sinking-torn-read"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Three Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Four Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

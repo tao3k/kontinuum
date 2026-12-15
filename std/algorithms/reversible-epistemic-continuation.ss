@@ -348,8 +348,9 @@
               (begin
                 (when (##fx= (##fxand spins 63) 63) (host-thread-yield!))
                 (retry (##fx+ spins 1))))
-            (let ((v (##s64vector-ref cells cell-idx))
-                  (v2 (atomic-fxbox-ref seq-box (memory-order acquire))))
+            (let* ((v  (##s64vector-ref cells cell-idx))
+                   (_f (atomic-fence (memory-order acquire)))
+                   (v2 (atomic-fxbox-ref seq-box (memory-order acquire))))
               (if (##fx= v1 v2)
                 v
                 (if (##fx>= spins 65536)

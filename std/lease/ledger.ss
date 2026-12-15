@@ -499,6 +499,7 @@
           (if (##fx= (##fxand v0 1) 1)
             (begin (host-thread-yield!) (lp (##fx+ tries 1)))
             (let ((ok? (%ledger-conserved-vectors-ok? lg)))
+              (atomic-fence (memory-order acquire))
               (if (##fx= (atomic-fxbox-ref sb (memory-order acquire)) v0) ok? (lp (##fx+ tries 1))))))))))
 
 (def (%ledger-conserved-unlocked? (lg : resource-lease-ledger)) => :boolean

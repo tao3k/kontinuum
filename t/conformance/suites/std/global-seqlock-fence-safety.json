@@ -1,0 +1,36 @@
+{
+  "name": "global-seqlock-fence-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/global_seqlock_fence_safety_spec.qnt",
+  "main": "global_seqlock_fence_safety_spec",
+  "sources": [
+    "std/types/still-slab.ss"
+  ],
+  "fault": {
+    "anchor": "tornAccepted' = if (torn) tornAccepted + 1 else tornAccepted,",
+    "mutant": "tornAccepted' = tornAccepted + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "seqlock-fenced-write-retry-and-clean-read-corner",
+      "predicate": "completedWrites >= 2 and cleanReads >= 2 and retries >= 1 and tornAccepted == 0 and hoistedStores == 0 and sunkLoads == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-torn-snapshot-or-arm64-reorder",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unfenced-arm64-seqlock-load-sinking-torn-read",
+      "traceFile": "dev/proofs/attacks/global-seqlock-fence-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

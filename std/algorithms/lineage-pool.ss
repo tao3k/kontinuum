@@ -269,6 +269,7 @@
                                 (s32vector-set! out-drafts (fx+ out-off k) (s32vector-ref stoks (fx+ start k)))
                                 (lpc (fx+ k 1))))))))
                     ;; Dual-fence validation across slot seq, policy epoch, quarantine, parent, and close.
+                    (atomic-fence (memory-order acquire))
                     (let ((s2      (atomic-fxbox-ref sbox (memory-order acquire)))
                           (pe2     (lineage-pool-policy-epoch pool))
                           (qcnt2   (atomic-fxbox-ref (lineage-pool-quarantine-cnt-box pool) (memory-order acquire)))

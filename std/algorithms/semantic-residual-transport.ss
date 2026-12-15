@@ -172,11 +172,12 @@
   ((_ st body ...)
    (let ((sq (srt-store-seqlock st)))
      (let lp ((spins 0))
-       (let ((v1 (atomic-fxbox-ref sq)))
+       (let ((v1 (atomic-fxbox-ref sq (memory-order acquire))))
          (if (not (##fx= (##fxand v1 1) 0))
            (if (##fx< spins +SRT-SEQLOCK-MAX-SPIN+) (lp (##fx+ spins 1)) (begin body ...))
            (let ((res (begin body ...)))
-             (if (##fx= (atomic-fxbox-ref sq) v1)
+             (atomic-fence (memory-order acquire))
+             (if (##fx= (atomic-fxbox-ref sq (memory-order acquire)) v1)
                res
                (if (##fx< spins +SRT-SEQLOCK-MAX-SPIN+) (lp (##fx+ spins 1)) res)))))))))
 

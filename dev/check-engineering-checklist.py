@@ -2824,6 +2824,57 @@ def main() -> int:
         if found_sf_relaxed:
             global_prod_relaxed_atomic_box_or_fxbox_write_violations.append((fp, "relaxed-atomic-box-or-fxbox-write"))
 
+    # Global zero ARM64 seqlock missing memory fence violations across all production planes
+    global_prod_seqlock_missing_memory_fence_violations = []
+    _rx_seq_odd_write = re.compile(r"\(atomic-fxbox-set!\s+(\S+)\s+(?:\((?:##)?fx\+\s+\S+\s+1\)|odd-v\b|odd\b)")
+    _rx_seq_even_write = re.compile(r"\(atomic-fxbox-set!\s+(\S+)\s+(?:\((?:##)?fx\+\s+\S+\s+2\)|even-v\b|inv-v\b|\(seqlock-next-even)")
+    _rx_seq_close_read = re.compile(
+        r"\((?:s2|v2|%v1|seq2)\s+\(atomic-fxbox-ref\b"
+        r"|\((?:##)?fx=\s+(?:s1|v0|v1|seq0|seq1)\s+\(atomic-fxbox-ref\b"
+        r"|\((?:##)?fx=\s+\(atomic-fxbox-ref[^)]+\)\s+(?:s1|v0|v1|seq0|seq1)\b"
+    )
+    for fp, full_code in _c10_code_cache:
+        if "atomic-fxbox-" not in full_code:
+            continue
+        even_seq_boxes = set(_rx_seq_even_write.findall(full_code))
+        has_seqlock_domain = (
+            bool(even_seq_boxes)
+            or "with-seqlock-read" in full_code
+            or "seqlock" in full_code.lower()
+        )
+        if not has_seqlock_domain:
+            continue
+        clines = full_code.splitlines()
+        # 1. Every seqlock writer odd-enter `atomic-fxbox-set!` on a seqlock box must carry explicit release + release fence
+        if even_seq_boxes:
+            for idx_l, ln_txt in enumerate(clines):
+                m_odd = _rx_seq_odd_write.search(ln_txt)
+                if m_odd and m_odd.group(1) in even_seq_boxes:
+                    nxt_win = "\n".join(clines[idx_l + 1:min(len(clines), idx_l + 4)])
+                    if "(memory-order release)" not in ln_txt or "(atomic-fence (memory-order release))" not in nxt_win:
+                        global_prod_seqlock_missing_memory_fence_violations.append((fp, f"writer-odd-fence-L{idx_l + 1}"))
+        # 2. Every seqlock reader closing load must carry explicit acquire + preceding acquire fence
+        for idx_l, ln_txt in enumerate(clines):
+            if _rx_seq_close_read.search(ln_txt):
+                prev_win = "\n".join(clines[max(0, idx_l - 4):idx_l])
+                wide_prev = "\n".join(clines[max(0, idx_l - 22):idx_l])
+                has_close_fence = "(atomic-fence (memory-order acquire))" in prev_win
+                is_secondary_recheck = (
+                    "(fx= s1 s2)" in wide_prev
+                    and "(atomic-fence (memory-order acquire))" in wide_prev
+                )
+                if not has_close_fence and not is_secondary_recheck:
+                    global_prod_seqlock_missing_memory_fence_violations.append((fp, f"reader-acquire-fence-L{idx_l + 1}"))
+                if "(memory-order acquire)" not in ln_txt:
+                    global_prod_seqlock_missing_memory_fence_violations.append((fp, f"reader-close-order-L{idx_l + 1}"))
+                # Reject parallel `(let ((payload ...) (s2 (atomic-fxbox-ref ...))) ...)` where no fence sits immediately before `s2`/`v2`
+                imm_prev = clines[idx_l - 1] if idx_l > 0 else ""
+                if (re.search(r"\(let\s+\(\(", imm_prev)
+                        and "(let*" not in imm_prev
+                        and "(atomic-fence (memory-order acquire))" not in imm_prev
+                        and re.search(r"^\s*\((?:s2|v2)\s+\(atomic-fxbox-ref", ln_txt)):
+                    global_prod_seqlock_missing_memory_fence_violations.append((fp, f"reader-parallel-let-L{idx_l + 1}"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2925,6 +2976,7 @@ def main() -> int:
         f"GLOBAL_PROD_UNLOCKED_ATOMIC_FXBOX_TOCTOU_AND_RMW_VIOLATIONS={len(global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations)} "
         f"GLOBAL_PROD_UNLOCKED_SAME_FN_ATOMIC_REF_SET_VIOLATIONS={len(global_prod_unlocked_same_fn_atomic_ref_set_violations)} "
         f"GLOBAL_PROD_RELAXED_ATOMIC_BOX_OR_FXBOX_WRITE_VIOLATIONS={len(global_prod_relaxed_atomic_box_or_fxbox_write_violations)} "
+        f"GLOBAL_PROD_SEQLOCK_MISSING_MEMORY_FENCE_VIOLATIONS={len(global_prod_seqlock_missing_memory_fence_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -3358,6 +3410,10 @@ def main() -> int:
     if global_prod_relaxed_atomic_box_or_fxbox_write_violations:
         hard_failures.append(
             f"GLOBAL_PROD_RELAXED_ATOMIC_BOX_OR_FXBOX_WRITE_VIOLATIONS={global_prod_relaxed_atomic_box_or_fxbox_write_violations[:10]}"
+        )
+    if global_prod_seqlock_missing_memory_fence_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_SEQLOCK_MISSING_MEMORY_FENCE_VIOLATIONS={global_prod_seqlock_missing_memory_fence_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

@@ -233,6 +233,7 @@
                      (lp (fx+ spins 1))))
             (let* ((word (##u32vector-ref bs widx))
                    (hit  (if (##fx= (##fxand word mask) 0) 0 1))
+                   (_f   (atomic-fence (memory-order acquire)))
                    (s2   (atomic-fxbox-ref seq-box (memory-order acquire))))
               (if (or (fx= s1 s2) (fx>= spins 65536))
                 hit
@@ -256,11 +257,13 @@
                    (retry (fx+ spins 1))))
           (let lp ((i 0 :- :fixnum) (acc 0 :- :fixnum)) => :fixnum
             (if (fx>= i nw)
-              (let ((s2 (atomic-fxbox-ref seq-box (memory-order acquire))))
-                (if (or (fx= s1 s2) (fx>= spins 65536))
-                  acc
-                  (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
-                         (retry (fx+ spins 1)))))
+              (begin
+                (atomic-fence (memory-order acquire))
+                (let ((s2 (atomic-fxbox-ref seq-box (memory-order acquire))))
+                  (if (or (fx= s1 s2) (fx>= spins 65536))
+                    acc
+                    (begin (when (fx= (fxand spins 63) 63) (host-thread-yield!))
+                           (retry (fx+ spins 1))))))
               (let ((w (fxand (##u32vector-ref bs i) #xFFFFFFFF)))
                 (lp (fx+ i 1) (if (fx= w 0) acc (fx+ acc (%popcount-u32 w))))))))))))
 
@@ -345,6 +348,7 @@
                        (values #t 'idempotent-duplicate slot))
                      (begin
                        (atomic-fxbox-set! seq-box (fx+ s0 1) (memory-order release))
+                       (atomic-fence (memory-order release))
                        (##u32vector-set! bs widx (fxior oldw bit))
                        (byzantine-mesh-audit-cell-admitted-count-set!
                          avec ab (fx+ (byzantine-mesh-audit-cell-admitted-count-ref avec ab) 1))
@@ -380,6 +384,7 @@
                     (svec    (byzantine-epistemic-mesh-bitset-u32 src))
                     (s0      (atomic-fxbox-ref seq-box (memory-order relaxed))))
                (atomic-fxbox-set! seq-box (##fx+ s0 1) (memory-order release))
+               (atomic-fence (memory-order release))
                (let lp ((i 0 :- :fixnum))
                  (when (##fx< i nw)
                    (let ((i1 (##fx+ i 1)) (i2 (##fx+ i 2)) (i3 (##fx+ i 3)))
@@ -405,6 +410,7 @@
              (cur-ep  (atomic-fxbox-ref ep-box (memory-order acquire)))
              (new-ep  (if (fx>= cur-ep +BPM-EPOCH-MASK+) +BPM-EPOCH-MASK+ (fx+ cur-ep 1))))
         (atomic-fxbox-set! seq-box (fx+ s0 1) (memory-order release))
+        (atomic-fence (memory-order release))
         (when purge-bitset?
           (let ((bs (byzantine-epistemic-mesh-bitset-u32 mesh))
                 (nw (byzantine-epistemic-mesh-word-count mesh)))

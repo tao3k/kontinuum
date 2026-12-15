@@ -89,7 +89,8 @@
          (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
            (if (and (##fx= (##fxand s1 1) 1) (##fx< spins +LOWMEM-SEQLOCK-MAX-SPIN+))
              (begin (host-thread-yield!) (loop (##fx+ spins 1)))
-             (let* ((v (cell-ref av ab))
+             (let* ((v  (cell-ref av ab))
+                    (_f (atomic-fence (memory-order acquire)))
                     (s2 (atomic-fxbox-ref sb (memory-order acquire))))
                (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
                  v (begin (host-thread-yield!) (loop (##fx+ spins 1))))))))))))
@@ -213,6 +214,7 @@
                           (begin (host-thread-yield!) (loop (##fx+ spins 1)))
                           (let* ((rs (s64vector-ref sv 1))
                                  (rg (s64vector-ref sv 3))
+                                 (_f (atomic-fence (memory-order acquire)))
                                  (s2 (atomic-fxbox-ref sb (memory-order acquire))))
                             (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
                               (values rs rg)
@@ -278,6 +280,7 @@
                (else
                 (let ((s (atomic-fxbox-ref sb (memory-order acquire))))
                   (atomic-fxbox-set! sb (##fx+ s 1) (memory-order release))
+                  (atomic-fence (memory-order release))
                   (unwind-protect
                     (if (not (keyless-chat-fold-turn! cs tokens-added promote? pin? anchor-hash))
                       (set! res +LOWMEM-STATUS-REJECT-RAM+)
@@ -329,6 +332,7 @@
          (unless (lowmem-closed? st)
            (let ((s (atomic-fxbox-ref sb (memory-order acquire))))
              (atomic-fxbox-set! sb (##fx+ s 1) (memory-order release))
+             (atomic-fence (memory-order release))
              (unwind-protect
                (begin
                  (atomic-fxbox-set! (lowmem-energy-store-thermal-box st) new-tdp-mw (memory-order release))
@@ -388,6 +392,7 @@
                            (fx= (pingpong-stream-wall-us ss) (pingpong-stream-compute-us ss))
                            (fx<= (lowmem-audit-cell-total-energy-uj-ref av ab)
                                  (lowmem-audit-cell-vec-baseline-uj-ref av ab))))
+                 (_f (atomic-fence (memory-order acquire)))
                  (s2 (atomic-fxbox-ref sb (memory-order acquire))))
             (if (or (##fx= s1 s2) (##fx>= spins +LOWMEM-SEQLOCK-MAX-SPIN+))
               ok?
