@@ -18,7 +18,7 @@
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
@@ -708,6 +708,8 @@
   create-lane-registry:  create-lane-scratch-registry
   ensure-lanes!:         lane-scratch-registry-ensure!
   default-lease-slot:    *default-actor-pool-lease-slot*)
+
+(force-object ActorWorkerPoolCoordinator.)
 
 (defmethod/tracked (engine-contract-admissible?
                      (eng (prototype ActorWorkerPoolCoordinator.))

@@ -10,7 +10,7 @@
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO raw mutex ops,
 ;;; ZERO hardcoded actor counts.
 
-(import (only-in :clan/poo/object .def .@)
+(import (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/telemetry/objects
         "./types.ss")
@@ -55,9 +55,10 @@
   wave-bytes-per-task:   2048)
 
 ;; Telemetry slots (128B cache-line-isolated `still` slab):
-;;   0=calls-ok         1=tasks-ok        2=casts-admitted   3=fault-replies
-;;   4=shard-restarts   5=escalations     6=bp-reroutes      7=bp-sheds
-;;   8=reduction-yields 9=escape-unwinds 10=plan-rescales   11=nursery-waves
+;;   0=calls-ok             1=tasks-ok        2=casts-admitted      3=fault-replies
+;;   4=shard-restarts       5=escalations     6=bp-reroutes         7=bp-sheds
+;;   8=reduction-yields     9=escape-unwinds 10=plan-rescales      11=nursery-waves
+;;  12=telemetry-probe-faults 13=reply-delivery-faults
 (def default-adaptive-actor-telemetry-sink
   (make-still-telemetry-sink
     16
@@ -72,13 +73,19 @@
       adaptive-actor-reduction-yields
       adaptive-actor-escape-unwinds
       adaptive-actor-plan-rescales
-      adaptive-actor-nursery-waves)))
+      adaptive-actor-nursery-waves
+      adaptive-actor-telemetry-probe-faults
+      adaptive-actor-reply-delivery-faults)))
 
 (.def (AdaptiveActorTelemetryCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'adaptive-supervised-actor-protocol-telemetry
   implementation-name: 'still-slab-backed-adaptive-actor-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-adaptive-actor-telemetry-sink)
+
+;; Eagerly materialize static control-plane POO prototypes at module load.
+(for-each force-object
+          (list AdaptiveActorPolicy. AdaptiveActorTelemetryCollector.))
 
 (def (reset-adaptive-actor-telemetry!) => :void
   (telemetry-sink-reset! default-adaptive-actor-telemetry-sink)
@@ -89,18 +96,20 @@
               (let-values (((_c s _mx _lv)
                             (telemetry-sink-read-slot default-adaptive-actor-telemetry-sink idx)))
                 s))))
-    (list (cons 'calls-ok         (rd 0))
-          (cons 'tasks-ok         (rd 1))
-          (cons 'casts-admitted   (rd 2))
-          (cons 'fault-replies    (rd 3))
-          (cons 'shard-restarts   (rd 4))
-          (cons 'escalations      (rd 5))
-          (cons 'bp-reroutes      (rd 6))
-          (cons 'bp-sheds         (rd 7))
-          (cons 'reduction-yields (rd 8))
-          (cons 'escape-unwinds   (rd 9))
-          (cons 'plan-rescales    (rd 10))
-          (cons 'nursery-waves    (rd 11)))))
+    (list (cons 'calls-ok               (rd 0))
+          (cons 'tasks-ok               (rd 1))
+          (cons 'casts-admitted         (rd 2))
+          (cons 'fault-replies          (rd 3))
+          (cons 'shard-restarts         (rd 4))
+          (cons 'escalations            (rd 5))
+          (cons 'bp-reroutes            (rd 6))
+          (cons 'bp-sheds               (rd 7))
+          (cons 'reduction-yields       (rd 8))
+          (cons 'escape-unwinds         (rd 9))
+          (cons 'plan-rescales          (rd 10))
+          (cons 'nursery-waves          (rd 11))
+          (cons 'telemetry-probe-faults (rd 12))
+          (cons 'reply-delivery-faults  (rd 13)))))
 
 ;; ============================================================================
 ;; 2. Sealed Value Structs (`final: #t`)
@@ -168,7 +177,10 @@
 (def (probe-adaptive-actor-hardware) => adaptive-hardware-sample
   (let* ((mem    (host-os-detailed-memory-telemetry))
          (uvec   (make-u64vector 16 0))
-         (_      (with-catch void (lambda () (host-os-telemetry-u64! uvec))))
+         (_      (with-catch
+                   (lambda (_e)
+                     (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 12 1))
+                   (lambda () (host-os-telemetry-u64! uvec))))
          (tot-c  (fxmax 1 (host-memory-telemetry-ncpu mem)))
          (pc     (fxmax 1 (host-memory-telemetry-pcores mem)))
          (ec     (fxmax 0 (host-memory-telemetry-ecores mem)))

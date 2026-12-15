@@ -22,7 +22,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         "./types.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
@@ -63,6 +63,8 @@
   scheduler-tier:  'p-core-optimal
   max-workers-cap: 32
   heterogeneous?:  #f)
+
+(force-object NativeActorDispatchPolicy.)
 
 ;; Pure hardware-adaptive worker sizing matching Lean 4 Section D laws:
 ;; strictly >= 1, bounded by `[1, max(1, max-cap)]`, antitone in pressure.
@@ -124,7 +126,9 @@
    (admitted-count        :- :fixnum)
    (settled-ok-count      :- :fixnum)
    (settled-err-count     :- :fixnum)
-   (rejected-closed-count :- :fixnum))
+   (rejected-closed-count :- :fixnum)
+   (reply-fault-count     :- :fixnum)
+   (shutdown-fault-count  :- :fixnum))
   final: #t)
 
 (def (%pool-inc-admitted! (p : native-actor-dispatch-pool)) => :void
@@ -158,6 +162,24 @@
   (let lp ()
     (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p rejected-closed-count relaxed) :fixnum)))
       (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p rejected-closed-count
+                                           cur (fx+ cur 1) relaxed) :fixnum)
+                   cur)
+        (lp))))
+  (void))
+
+(def (%pool-inc-reply-fault! (p : native-actor-dispatch-pool)) => :void
+  (let lp ()
+    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p reply-fault-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p reply-fault-count
+                                           cur (fx+ cur 1) relaxed) :fixnum)
+                   cur)
+        (lp))))
+  (void))
+
+(def (%pool-inc-shutdown-fault! (p : native-actor-dispatch-pool)) => :void
+  (let lp ()
+    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p shutdown-fault-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p shutdown-fault-count
                                            cur (fx+ cur 1) relaxed) :fixnum)
                    cur)
         (lp))))
@@ -225,7 +247,9 @@
             (%pool-inc-settled-ok! p)
             (%pool-inc-settled-err! p))
           (when it.envelope
-            (with-catch void (lambda () (send-reply! res it.envelope)))))
+            (with-catch
+              (lambda (_e) (%pool-inc-reply-fault! p))
+              (lambda () (send-reply! res it.envelope)))))
         (%pool-release-inflight! p))))
   (void))
 
@@ -246,7 +270,7 @@
                   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
                   0
                   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-                  0 0 0 0)))
+                  0 0 0 0 0 0)))
     (let slp ((i 0))
       (when (fx< i nw)
         (let* ((rdy   (make-completion 'native-dispatch-worker-ready))
@@ -301,7 +325,9 @@
         (admitted . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl admitted-count acquire) :fixnum))
         (settled-ok . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl settled-ok-count acquire) :fixnum))
         (settled-err . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl settled-err-count acquire) :fixnum))
-        (rejected-closed . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl rejected-closed-count acquire) :fixnum))))))
+        (rejected-closed . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl rejected-closed-count acquire) :fixnum))
+        (reply-faults . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl reply-fault-count acquire) :fixnum))
+        (shutdown-faults . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl shutdown-fault-count acquire) :fixnum))))))
 
 ;; Submit a request-reply thunk to a persistent native `spawn-actor` worker.
 ;; Returns `#t` if admitted, `#f` if the pool is already closed (fail-closed,
@@ -321,7 +347,9 @@
         #t)
       (begin
         (when envelope
-          (with-catch void (lambda () (send-reply! closed-reply envelope))))
+          (with-catch
+            (lambda (_e) (%pool-inc-reply-fault! pl))
+            (lambda () (send-reply! closed-reply envelope))))
         #f))))
 
 ;; Strict 4-step Drain-Before-Stop close protocol:
@@ -344,11 +372,15 @@
                   (completion-wait! pl.drain-compl))
                 (let slp ((i 0))
                   (when (fx< i pl.worker-count)
-                    (with-catch void (lambda () (thread-send-fast! (vector-ref pl.workers i) 'stop)))
+                    (with-catch
+                      (lambda (_e) (%pool-inc-shutdown-fault! pl))
+                      (lambda () (thread-send-fast! (vector-ref pl.workers i) 'stop)))
                     (slp (fx+ i 1))))
                 (let jlp ((i 0))
                   (when (fx< i pl.worker-count)
-                    (with-catch void (lambda () (host-thread-join! (vector-ref pl.workers i) 2.0)))
+                    (with-catch
+                      (lambda (_e) (%pool-inc-shutdown-fault! pl))
+                      (lambda () (host-thread-join! (vector-ref pl.workers i) 2.0)))
                     (jlp (fx+ i 1)))))
               (lp)))))))
   (void))
@@ -372,7 +404,8 @@
    fp0 fp1 fp2 fp3 fp4 fp5 fp6 fp7 fp8 fp9 fp10 fp11 fp12 fp13 fp14 fp15
    (handled        :- :fixnum)
    (suppressed-dup :- :fixnum)
-   (rejected-stale :- :fixnum))
+   (rejected-stale :- :fixnum)
+   (reply-faults   :- :fixnum))
   final: #t)
 
 (def (make-direct-forward-target-record orig-envelope
@@ -384,7 +417,7 @@
   (make-direct-forward-target
     orig-envelope ahost expected-seqno transform-fn disconnect-fn
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-    0 0 0))
+    0 0 0 0))
 
 (def (%fwd-inc-dup! (t : direct-forward-target)) => :void
   (let lp ()
@@ -404,6 +437,15 @@
         (lp))))
   (void))
 
+(def (%fwd-inc-reply-fault! (t : direct-forward-target)) => :void
+  (let lp ()
+    (let ((cur (:- (struct-atomic-ref direct-forward-target t reply-faults relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! direct-forward-target t reply-faults
+                                           cur (fx+ cur 1) relaxed) :fixnum)
+                   cur)
+        (lp))))
+  (void))
+
 ;; Static zero-closure `DirectReplyPeer` callback executed inline inside the
 ;; downstream replying Actor thread: enforces seqno matching + exact-once CAS.
 (def (%direct-forward-reply-cb (tgt : direct-forward-target) (seqno : :fixnum) msg) => :void
@@ -414,7 +456,9 @@
         (let* ((out
                 (if (%actor-peer-disconnected-reply? msg)
                   (if (procedure? t.disconnect-fn)
-                    (with-catch (lambda (_e) msg) (lambda () (t.disconnect-fn msg)))
+                    (with-catch
+                      (lambda (_e) (%fwd-inc-reply-fault! t) msg)
+                      (lambda () (t.disconnect-fn msg)))
                     msg)
                   (if (procedure? t.transform-fn)
                     (with-catch
@@ -424,7 +468,9 @@
                (send-it
                 (lambda ()
                   (when t.orig-envelope
-                    (with-catch void (lambda () (send-reply! out t.orig-envelope)))))))
+                    (with-catch
+                      (lambda (_e) (%fwd-inc-reply-fault! t))
+                      (lambda () (send-reply! out t.orig-envelope)))))))
           (if t.actor-host
             (parameterize ((current-actor-host t.actor-host)) (send-it))
             (send-it)))
@@ -439,7 +485,8 @@
     `((expected-seqno . ,t.expected-seqno)
       (handled . ,(fx= (:- (struct-atomic-ref direct-forward-target t handled acquire) :fixnum) 1))
       (suppressed-dup . ,(:- (struct-atomic-ref direct-forward-target t suppressed-dup acquire) :fixnum))
-      (rejected-stale . ,(:- (struct-atomic-ref direct-forward-target t rejected-stale acquire) :fixnum)))))
+      (rejected-stale . ,(:- (struct-atomic-ref direct-forward-target t rejected-stale acquire) :fixnum))
+      (reply-faults . ,(:- (struct-atomic-ref direct-forward-target t reply-faults acquire) :fixnum)))))
 
 ;; Forward a single-hop request to an alive `LocalActor` with ZERO thread spawns
 ;; and ZERO intermediate dispatch-pool hops. Returns `#t` if forwarded directly,

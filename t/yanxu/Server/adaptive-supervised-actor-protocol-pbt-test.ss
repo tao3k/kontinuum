@@ -20,15 +20,23 @@
         :std/encoding/json
         :std/sync/atomic
         :std/sync/completion
-        (only-in :clan/poo/object .def .o .@)
+        (only-in :clan/poo/object .def .o .@ .mix)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
+        :tao3k/kontinuum/runtime/concurrency/features/topic-directory/types
+        :tao3k/kontinuum/runtime/concurrency/actor-coordination
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
@@ -293,4 +301,57 @@
             (check (fx>= (hash-ref ap "mailbox_capacity") 1) => #t)
             (check (fx>= (hash-ref ap "max_inflight") 1) => #t)
             (check (string=? (hash-ref ap "protocol") proto:/kontinuum-adaptive-actor-pool) => #t))
-          (finally (stop-openai-sse-gateway! gw)))))))
+          (finally (stop-openai-sse-gateway! gw)))))
+
+    (test-case "control-plane fault accounting and eager POO materialization invariants"
+      ;; 1. Telemetry probe fault is accounted atomically while preserving conservative positive bounds
+      (let* ((before-probe (cdr (assq 'telemetry-probe-faults (adaptive-actor-telemetry-snapshot))))
+             (base (make-hermetic-host-os-probe-port 'faulty-probe-test))
+             (bad  (.mix (.o telemetry-u64!: (lambda (_u) (error "injected-probe-fault"))) base)))
+        (with-host-os-probe-port-capability bad
+          (lambda ()
+            (let ((hw (probe-adaptive-actor-hardware)))
+              (check (fx>= (adaptive-hardware-sample-cacheline-bytes hw) 64) => #t)
+              (check (fx>= (adaptive-hardware-sample-cache-kb hw) 256) => #t))))
+        (let ((after-probe (cdr (assq 'telemetry-probe-faults (adaptive-actor-telemetry-snapshot)))))
+          (check (fx= after-probe (fx+ before-probe 1)) => #t)))
+      ;; 2. %msg-release-and-reply-once! releases credit BEFORE reply and accounts malformed reply exact-once
+      (let* ((before-rf (cdr (assq 'reply-delivery-faults (adaptive-actor-telemetry-snapshot))))
+             (sh        (make-adaptive-actor-shard 0 #f 1 1 0 16 0 0 0 0 0 0 0 0 0 0))
+             (m         (make-actor-pool-msg 'exec-call void sh #f #f 0)))
+        (%msg-release-and-reply-once! m 'ok 'not-an-envelope)
+        (%msg-release-and-reply-once! m 'ok 'not-an-envelope)
+        (check (adaptive-actor-shard-depth sh) => 0)
+        (let ((after-rf (cdr (assq 'reply-delivery-faults (adaptive-actor-telemetry-snapshot)))))
+          (check (fx= after-rf (fx+ before-rf 1)) => #t)))
+      ;; 3. Serving convergence telemetry snapshot exposes shutdown-faults
+      (check (pair? (assq 'shutdown-faults (live-convergence-telemetry-snapshot))) => #t)
+      ;; 4. Concurrent 8-thread reads across all materialized concurrency/actor-protocol POO prototypes
+      (let* ((errs (make-atomic-fxbox 0))
+             (ths  (map (lambda (_i)
+                          (spawn
+                            (lambda ()
+                              (let lp ((k 0))
+                                (when (fx< k 60)
+                                  (unless (and (eq? (.@ AdaptiveActorPolicy. scheduler-tier) 'p-core-optimal)
+                                               (eq? (.@ AdaptiveActorTelemetryCollector. feature-name)
+                                                    'adaptive-supervised-actor-protocol-telemetry)
+                                               (fx= (.@ NativeServingSupervisorPolicy. max-coordinator-shards) 64)
+                                               (eq? (.@ TopicDirectoryPolicyBase. feature-name) 'topic-directory)
+                                               (eq? (.@ LockFreeCowTopicDirectoryPolicy. policy-id)
+                                                    'lock-free-cow-topic-directory)
+                                               (eq? (.@ ActorConcurrencyCoordinator. feature-name)
+                                                    'concurrency-single-authority-actor-coordination)
+                                               (eq? (.@ ActorWorkerPoolCoordinator. feature-name)
+                                                    'thread-scheduler-single-authority-actor-worker-pool)
+                                               (eq? (.@ ComputePlaneExecutorEngine. feature-name)
+                                                    'compute-plane-three-lane-executor)
+                                               (eq? (.@ ComputePlaneExecutorTelemetryCollector. feature-name)
+                                                    'compute-plane-executor-telemetry)
+                                               (eq? (.@ LiveConvergenceActorCollector. feature-name)
+                                                    'live-convergence-actor-telemetry))
+                                    (atomic-fxbox-fetch-add! errs 1 (memory-order acquire-release)))
+                                  (lp (fx+ k 1)))))))
+                        '(0 1 2 3 4 5 6 7))))
+        (for-each thread-join! ths)
+        (check (atomic-fxbox-ref errs (memory-order acquire)) => 0)))))

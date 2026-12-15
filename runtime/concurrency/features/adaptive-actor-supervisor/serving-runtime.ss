@@ -28,7 +28,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         "./types.ss"
@@ -58,6 +58,8 @@
   max-coordinator-shards:      64
   max-distiller-shards:        32
   event-burst-drain-limit:     64)
+
+(force-object NativeServingSupervisorPolicy.)
 
 (def (%pressure-multiplier-num (pressure-pct : :fixnum)) => :fixnum
   (cond

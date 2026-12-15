@@ -8,7 +8,7 @@
 ;;; Pure `:clan/poo` prototypes and lock-free CAS COW snapshot structures for
 ;;; partitioned topic routing & prefix/expert affinity directories (ZERO mutexes!).
 
-(import (only-in :clan/poo/object .def .o))
+(import (only-in :clan/poo/object .def .o force-object))
 
 (export
   TopicDirectoryPolicyBase.
@@ -22,3 +22,6 @@
 
 (.def (LockFreeCowTopicDirectoryPolicy. @ TopicDirectoryPolicyBase.)
   policy-id:           'lock-free-cow-topic-directory)
+
+(for-each force-object
+          (list TopicDirectoryPolicyBase. LockFreeCowTopicDirectoryPolicy.))

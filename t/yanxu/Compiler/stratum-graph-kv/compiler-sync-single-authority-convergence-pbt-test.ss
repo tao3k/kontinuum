@@ -38,6 +38,10 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/continuation/objects
+        :tao3k/kontinuum/runtime/recurrent-state/objects
         :tao3k/kontinuum/compiler/stratum-graph-kv/compiler-sync-governor
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/types
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/objects

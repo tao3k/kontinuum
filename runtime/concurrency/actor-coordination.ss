@@ -13,7 +13,7 @@
 ;;; Enforces strict `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports, strict
 ;;; typed slots, and zero raw unguarded mutexes.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/ops/atomic-cell-ops
@@ -77,6 +77,18 @@
 ;;; Tracked CLOS-MOP Single-Authority Concurrency Coordinator Prototype
 ;;; =========================================================================
 
+(def %coord-new-micro-stream-broker new-micro-stream-broker)
+(def %coord-with-default-ws-pool    with-default-ws-pool)
+(def %coord-shutdown-default-ws-pool! shutdown-default-ws-pool!)
+(def %coord-new-race-cancel-fence   new-race-cancel-fence)
+(def %coord-new-stream-race-arbiter new-stream-race-arbiter)
+(def %coord-new-calm-quorum-collector new-calm-quorum-collector)
+(def %coord-new-credit-ledger       new-credit-ledger)
+(def %coord-new-takeover-tracker    new-takeover-tracker)
+(def %coord-new-topic-directory     new-topic-directory)
+(def %coord-new-affinity-directory  new-affinity-directory)
+(def %coord-new-fact-watch-index    new-fact-watch-index)
+
 (.def (ActorConcurrencyCoordinator. self [AlgorithmEngineBase.])
   feature-name:                'concurrency-single-authority-actor-coordination
   implementation-name:         'concurrency-native-sync-actor-coordination
@@ -86,22 +98,24 @@
   submit-overlap!:             actor-coordination-submit-overlap!
   await-overlap!:              actor-coordination-await-overlap!
   snapshot:                    actor-coordination-snapshot
-  new-micro-stream-broker:     new-micro-stream-broker
+  new-micro-stream-broker:     %coord-new-micro-stream-broker
   create-ws-pool:              create-ws-steal-pool
   close-ws-pool!:              ws-steal-pool-close!
-  with-default-ws-pool:        with-default-ws-pool
+  with-default-ws-pool:        %coord-with-default-ws-pool
   default-ws-for-each-range!:  default-ws-pool-for-each-range!
   default-ws-submit-async!:    default-ws-pool-submit-async!
-  shutdown-default-ws-pool!:   shutdown-default-ws-pool!
-  new-race-cancel-fence:       new-race-cancel-fence
-  new-stream-race-arbiter:     new-stream-race-arbiter
-  new-calm-quorum-collector:   new-calm-quorum-collector
-  new-credit-ledger:           new-credit-ledger
-  new-takeover-tracker:        new-takeover-tracker
-  new-topic-directory:         new-topic-directory
-  new-affinity-directory:      new-affinity-directory
-  new-fact-watch-index:        new-fact-watch-index
+  shutdown-default-ws-pool!:   %coord-shutdown-default-ws-pool!
+  new-race-cancel-fence:       %coord-new-race-cancel-fence
+  new-stream-race-arbiter:     %coord-new-stream-race-arbiter
+  new-calm-quorum-collector:   %coord-new-calm-quorum-collector
+  new-credit-ledger:           %coord-new-credit-ledger
+  new-takeover-tracker:        %coord-new-takeover-tracker
+  new-topic-directory:         %coord-new-topic-directory
+  new-affinity-directory:      %coord-new-affinity-directory
+  new-fact-watch-index:        %coord-new-fact-watch-index
   make-continuation-registry:  make-parked-continuation-registry)
+
+(force-object ActorConcurrencyCoordinator.)
 
 (defmethod/tracked (engine-contract-admissible?
                      (eng (prototype ActorConcurrencyCoordinator.))

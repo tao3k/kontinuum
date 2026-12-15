@@ -370,7 +370,10 @@
     (if (##fx= fast-prev 0)
       (begin
         (%struct-fx-add! adaptive-actor-shard (&actor-pool-msg-shard m) depth-slot -1)
-        (with-catch void (lambda () (send-reply! val in-reply))))
+        (with-catch
+          (lambda (_e)
+            (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 13 1))
+          (lambda () (send-reply! val in-reply))))
       (begin
         (%msg-release-credit-once! m)
         (let ((won?
@@ -386,7 +389,10 @@
                            (lp)))
                        #f))))))
           (when won?
-            (with-catch void (lambda () (send-reply! val in-reply))))))))
+            (with-catch
+              (lambda (_e)
+                (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 13 1))
+              (lambda () (send-reply! val in-reply))))))))
   (void))
 
 (def (%wrap-ok-reply res)

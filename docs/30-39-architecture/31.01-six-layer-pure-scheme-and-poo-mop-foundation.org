@@ -156,3 +156,6 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/proofs/lean/TransitiveRegistryMaterializationAndRegimeLoadFaultSafety.lean][TransitiveRegistryMaterializationAndRegimeLoadFaultSafety.lean]]
 - [[file:../../dev/proofs/quint/transitive_registry_materialization_and_regime_load_fault_negative_mutants.qnt][transitive_registry_materialization_and_regime_load_fault_negative_mutants.qnt]]
 - [[file:../../dev/sysml/compiler/structural-context/transitive-registry-materialization-regime-load-fault-isolation.sysml][transitive-registry-materialization-regime-load-fault-isolation.sysml]]
+- [[file:../../dev/proofs/lean/ActorControlPlaneFaultAccountingAndPrototypeMaterializationSafety.lean][ActorControlPlaneFaultAccountingAndPrototypeMaterializationSafety.lean]]
+- [[file:../../dev/proofs/quint/actor_control_plane_fault_accounting_and_prototype_materialization_negative_mutants.qnt][actor_control_plane_fault_accounting_and_prototype_materialization_negative_mutants.qnt]]
+- [[file:../../dev/sysml/runtime/thread-scheduler/actor-control-plane-fault-accounting-and-prototype-materialization.sysml][actor-control-plane-fault-accounting-and-prototype-materialization.sysml]]

@@ -17,7 +17,7 @@
 
 (import :std/sync/atomic
         "./types.ss"
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ force-object)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -471,6 +471,9 @@
   collector-name:      'compute-plane-executor
   metric-prefix:       "kontinuum_compute_plane_"
   collect:             (lambda () (actor-exec-metrics)))
+
+(for-each force-object
+          (list ComputePlaneExecutorEngine. ComputePlaneExecutorTelemetryCollector.))
 
 (.defmethod (telemetry-collect (_c (prototype ComputePlaneExecutorTelemetryCollector.)))
   (qualifier policy-append)

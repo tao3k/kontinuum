@@ -1400,6 +1400,88 @@ def main() -> int:
             if re.search(r"\(with-catch\s+void\s*\(lambda\s*\(\)\s*\(\.call\s+regime-mem\s+\.load-json!", rf.read()):
                 transitive_registry_mat_and_regime_load_fault_violations.append((orch_path, "silent-orchestrator-load-json-catch"))
 
+    # Actor control-plane fault accounting & eager static POO prototype materialization
+    # (living runtime invariants only).
+    actor_ctrl_fault_acct_and_mat_violations = []
+    for req_rel, req_tokens in (
+        (
+            "runtime/concurrency/features/adaptive-actor-plan/plan.ss",
+            (
+                "adaptive-actor-telemetry-probe-faults",
+                "adaptive-actor-reply-delivery-faults",
+                "telemetry-probe-faults",
+                "reply-delivery-faults",
+                "(for-each force-object",
+            ),
+        ),
+        (
+            "runtime/concurrency/features/adaptive-actor-supervisor/actor-types.ss",
+            ("telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 13 1",),
+        ),
+        (
+            "runtime/concurrency/features/actor-dispatch-pool/pool.ss",
+            (
+                "(force-object NativeActorDispatchPolicy.)",
+                "%pool-inc-reply-fault!",
+                "%pool-inc-shutdown-fault!",
+                "%fwd-inc-reply-fault!",
+                "reply-faults",
+                "shutdown-faults",
+            ),
+        ),
+        (
+            "server/actor-protocol/serving-convergence-turn.ss",
+            ("live-conv-shutdown-faults",),
+        ),
+        (
+            "server/actor-protocol/serving-convergence-actor.ss",
+            (
+                "(force-object LiveConvergenceActorCollector.)",
+                "shutdown-faults",
+                "telemetry-sink-record-slot! default-live-convergence-telemetry-sink 13 1",
+            ),
+        ),
+        (
+            "runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime.ss",
+            ("(force-object NativeServingSupervisorPolicy.)",),
+        ),
+        (
+            "runtime/concurrency/features/topic-directory/types.ss",
+            ("(for-each force-object",),
+        ),
+        (
+            "runtime/concurrency/actor-coordination.ss",
+            ("(force-object ActorConcurrencyCoordinator.)",),
+        ),
+        (
+            "runtime/concurrency/features/actor-worker-pool/pool.ss",
+            ("(force-object ActorWorkerPoolCoordinator.)",),
+        ),
+        (
+            "runtime/concurrency/features/actor-executor/executor.ss",
+            ("(for-each force-object",),
+        ),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    actor_ctrl_fault_acct_and_mat_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            actor_ctrl_fault_acct_and_mat_violations.append((req_rel, "missing:file"))
+
+    for no_silent_rel in (
+        "runtime/concurrency/features/adaptive-actor-plan/plan.ss",
+        "runtime/concurrency/features/adaptive-actor-supervisor/actor-types.ss",
+        "runtime/concurrency/features/actor-dispatch-pool/pool.ss",
+        "server/actor-protocol/serving-convergence-actor.ss",
+    ):
+        if os.path.exists(no_silent_rel):
+            with open(no_silent_rel, "r", encoding="utf-8", errors="replace") as rf:
+                if re.search(r"\(with-catch\s+void\b", rf.read()):
+                    actor_ctrl_fault_acct_and_mat_violations.append((no_silent_rel, "silent-with-catch-void"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1481,6 +1563,7 @@ def main() -> int:
         f"DISJOINT_CASCADE_SLAB_ZERO_ALLOC_PROPOSAL_TRUTHFUL_CONTAINMENT_SHACKLES={len(disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles)} "
         f"EAGER_CAPABILITY_MATERIALIZATION_AND_DIRECT_REPLY_FAULT_ISOLATION_VIOLATIONS={len(eager_cap_materialization_and_reply_fault_isolation_violations)} "
         f"TRANSITIVE_REGISTRY_MATERIALIZATION_AND_REGIME_LOAD_FAULT_VIOLATIONS={len(transitive_registry_mat_and_regime_load_fault_violations)} "
+        f"ACTOR_CONTROL_PLANE_FAULT_ACCOUNTING_AND_MATERIALIZATION_VIOLATIONS={len(actor_ctrl_fault_acct_and_mat_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1832,6 +1915,10 @@ def main() -> int:
     if transitive_registry_mat_and_regime_load_fault_violations:
         hard_failures.append(
             f"TRANSITIVE_REGISTRY_MATERIALIZATION_AND_REGIME_LOAD_FAULT_VIOLATIONS={transitive_registry_mat_and_regime_load_fault_violations[:10]}"
+        )
+    if actor_ctrl_fault_acct_and_mat_violations:
+        hard_failures.append(
+            f"ACTOR_CONTROL_PLANE_FAULT_ACCOUNTING_AND_MATERIALIZATION_VIOLATIONS={actor_ctrl_fault_acct_and_mat_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

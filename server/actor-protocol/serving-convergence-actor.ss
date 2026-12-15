@@ -24,7 +24,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
@@ -71,6 +71,8 @@
   zero-ulp-exact?:     #t
   telemetry-sink:      default-live-convergence-telemetry-sink)
 
+(force-object LiveConvergenceActorCollector.)
+
 (def (reset-live-convergence-telemetry!) => :void
   (telemetry-sink-reset! default-live-convergence-telemetry-sink)
   (void))
@@ -92,7 +94,8 @@
       (causal-rewind-evictions . ,(rd 9))
       (refinement-ok           . ,(rd 10))
       (refinement-fail         . ,(rd 11))
-      (dred-aborted-turns      . ,(rd 12)))))
+      (dred-aborted-turns      . ,(rd 12))
+      (shutdown-faults         . ,(rd 13)))))
 
 ;; ============================================================================
 ;; 2. Hardware-Adaptive Native `:std/actor` Supervisor Mesh & Dispatch Pool
@@ -300,6 +303,7 @@
     ;; Step 2: Flush and shut down all Lane-B background distiller shards.
     (with-catch
       (lambda (e)
+        (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 13 1)
         (display (string-append "[serving-convergence] shutdown lane-b flush fault: "
                                 (error-message e) "\n")
                  (host-console-error-port)))
@@ -308,7 +312,12 @@
            (nl     (vector-length lpeers)))
       (let lp ((i 0))
         (when (fx< i nl)
-          (with-catch void
+          (with-catch
+            (lambda (e)
+              (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 13 1)
+              (display (string-append "[serving-convergence] shutdown lane-b shard fault: "
+                                      (error-message e) "\n")
+                       (host-console-error-port)))
             (lambda ()
               (native-actor-direct-call (:- (vector-ref lpeers i) Peer)
                                         (list 'shutdown) proto:/kontinuum-lane-b-distiller timeout: 5.0)))
@@ -318,7 +327,12 @@
            (n     (vector-length peers)))
       (let lp ((i 0))
         (when (fx< i n)
-          (with-catch void
+          (with-catch
+            (lambda (e)
+              (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 13 1)
+              (display (string-append "[serving-convergence] shutdown coordinator shard fault: "
+                                      (error-message e) "\n")
+                       (host-console-error-port)))
             (lambda ()
               (native-actor-direct-call (:- (vector-ref peers i) Peer)
                                         (list 'shutdown) proto:/kontinuum-live-convergence timeout: 5.0)))

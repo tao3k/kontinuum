@@ -29,7 +29,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -297,4 +297,57 @@
     (test-case "resolve-adaptive-dispatch-workers derives hardware-bounded positive cardinality"
       (let ((nw (resolve-adaptive-dispatch-workers)))
         (check (fx>= nw 1) => #t)
-        (check (fx<= nw 32) => #t)))))
+        (check (fx<= nw 32) => #t)))
+
+    (test-case "dispatch-pool and direct-forward account reply delivery faults atomically under malformed envelopes"
+      (let ((pool (start-native-actor-dispatch-pool! 'fault-acct-pool workers: 2)))
+        (unwind-protect
+          (begin
+            ;; 1. Worker reply failure on malformed envelope increments reply-faults while draining inflight
+            (check (native-actor-dispatch-pool-submit-reply! pool 'not-an-envelope (lambda () 'ok)) => #t)
+            (let lp ((tries 0))
+              (when (and (fx< tries 200)
+                         (fx< (%al/nadfdp (native-actor-dispatch-pool-stats pool) 'reply-faults 0) 1))
+                (thread-yield!)
+                (lp (fx+ tries 1))))
+            (let ((st1 (native-actor-dispatch-pool-stats pool)))
+              (check (%al/nadfdp st1 'settled-ok -1) => 1)
+              (check (%al/nadfdp st1 'reply-faults -1) => 1)
+              (check (%al/nadfdp st1 'in-flight -1) => 0))
+            ;; 2. Closed pool rejection with malformed envelope accounts both rejected-closed and reply-faults
+            (native-actor-dispatch-pool-close! pool)
+            (check (native-actor-dispatch-pool-submit-reply! pool 'not-an-envelope (lambda () 'late)) => #f)
+            (let ((st2 (native-actor-dispatch-pool-stats pool)))
+              (check (%al/nadfdp st2 'rejected-closed -1) => 1)
+              (check (%al/nadfdp st2 'reply-faults -1) => 2)
+              (check (%al/nadfdp st2 'shutdown-faults -1) => 0)))
+          (native-actor-dispatch-pool-close! pool)))
+      ;; 3. Direct-forward target accounts malformed-envelope reply fault exact-once & disconnect hook fault
+      (let ((tgt (make-direct-forward-target-record 'not-an-envelope 99)))
+        (direct-forward-invoke-callback! tgt 99 'reply-payload)
+        (direct-forward-invoke-callback! tgt 99 'duplicate-payload)
+        (let ((st (direct-forward-target-stats tgt)))
+          (check (%al/nadfdp st 'handled #f) => #t)
+          (check (%al/nadfdp st 'suppressed-dup -1) => 1)
+          (check (%al/nadfdp st 'reply-faults -1) => 1)))
+      (let ((tgt2 (make-direct-forward-target-record
+                    #f 101
+                    on-disconnect: (lambda (_m) (error "boom-disconnect")))))
+        (direct-forward-invoke-callback! tgt2 101 '(__kont_peer_disconnected peer-lost))
+        (let ((st2 (direct-forward-target-stats tgt2)))
+          (check (%al/nadfdp st2 'handled #f) => #t)
+          (check (%al/nadfdp st2 'reply-faults -1) => 1)))
+      ;; 4. Materialized NativeActorDispatchPolicy. is safe under concurrent reads
+      (let* ((errs (make-atomic-fxbox 0))
+             (ths  (map (lambda (_i)
+                          (spawn
+                            (lambda ()
+                              (let lp ((k 0))
+                                (when (fx< k 100)
+                                  (unless (and (eq? (.@ NativeActorDispatchPolicy. scheduler-tier) 'p-core-optimal)
+                                               (fx= (.@ NativeActorDispatchPolicy. max-workers-cap) 32))
+                                    (atomic-fxbox-fetch-add! errs 1 (memory-order acquire-release)))
+                                  (lp (fx+ k 1)))))))
+                        '(0 1 2 3 4 5 6 7))))
+        (for-each thread-join! ths)
+        (check (atomic-fxbox-ref errs (memory-order acquire)) => 0)))))

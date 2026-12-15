@@ -56,6 +56,7 @@
 ;;   3=tier3-dfa-span-turns    4=tier4-kbp-prog-turns     5=lane-b-async-enqueued
 ;;   6=lane-b-distill-admitted 7=lane-b-stale-rejected    8=dred-fact-evictions
 ;;   9=causal-rewind-evictions 10=refinement-ok          11=refinement-fail
+;;  12=dred-aborted-turns     13=shutdown-faults
 (def default-live-convergence-telemetry-sink
   (make-still-telemetry-sink
     16
@@ -71,7 +72,8 @@
       live-conv-causal-rewind-evictions
       live-conv-refinement-ok
       live-conv-refinement-fail
-      live-conv-dred-aborted-turns)))
+      live-conv-dred-aborted-turns
+      live-conv-shutdown-faults)))
 
 (defstruct live-convergence-supervisor
   ((peer               : :t)                       ;; LocalActor Peer (shard 0 / control)
