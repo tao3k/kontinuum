@@ -9,10 +9,13 @@
 ;;; slabs — matching the exact layout polled by a GPU Persistent Megakernel
 ;;; without Rust/Tokio or Python/IPC middleware in the hot path.
 
-(import :clan/poo/object
+(import :std/sync/atomic
+        :clan/poo/object
         (only-in :clan/poo/type define-type Type. Or Exactly)
         (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate))
 
 (export +op-decode-step+
         +op-cow-fork+
@@ -20,6 +23,9 @@
         +op-kv-prefetch+
         CommandRingType
         (struct-out command-ring)
+        command-ring-head
+        command-ring-tail
+        command-ring-epoch
         create-command-ring
         ring-enqueue!
         ring-dequeue-checksum!
@@ -34,20 +40,34 @@
 
 ;;; Fixed 4 x uint64 words per descriptor (32 bytes, cache-line aligned pairs).
 (def +words-per-slot+ 4)
+(def +u64-max+ #xFFFFFFFFFFFFFFFF)
 
 (defstruct command-ring
   ((capacity :- :fixnum)     ; power-of-two slot count
    (mask     :- :fixnum)     ; capacity - 1
    (buf      :- :u64vector)  ; flat u64vector slab (4 * capacity u64 words)
-   (head     :- :fixnum)     ; producer index
-   (tail     :- :fixnum)     ; consumer index
-   (epoch    :- :fixnum))    ; monotonic fencing epoch
+   (head-af  :- AtomicFxBox) ; atomic producer index
+   (tail-af  :- AtomicFxBox) ; atomic consumer index
+   (epoch-af :- AtomicFxBox) ; atomic monotonic fencing epoch
+   (gate     :- AtomicBox))  ; leaf CLH FIFO gate serializing slot writes/reads
   id: tao3k/kontinuum#command-ring
   transparent: #t
   final: #t)
 
 (define-type (CommandRingType @ Type.)
   .element?: command-ring?)
+
+(def (command-ring-head (ring : command-ring)) => :fixnum
+  (using (r ring :- command-ring)
+    (atomic-fxbox-ref r.head-af (memory-order acquire))))
+
+(def (command-ring-tail (ring : command-ring)) => :fixnum
+  (using (r ring :- command-ring)
+    (atomic-fxbox-ref r.tail-af (memory-order acquire))))
+
+(def (command-ring-epoch (ring : command-ring)) => :fixnum
+  (using (r ring :- command-ring)
+    (atomic-fxbox-ref r.epoch-af (memory-order acquire))))
 
 (def (create-command-ring (capacity : :fixnum := 1024))
   => command-ring
@@ -56,59 +76,72 @@
   (make-command-ring capacity
                      (fx- capacity 1)
                      (make-u64vector (fx* capacity +words-per-slot+) 0)
-                     0 0 1))
+                     (make-atomic-fxbox 0)
+                     (make-atomic-fxbox 0)
+                     (make-atomic-fxbox 1)
+                     (make-completion-fifo-gate 'command-ring)))
 
 (def (ring-current-epoch (ring : command-ring))
   => :fixnum
   (using (r ring :- command-ring)
-    r.epoch))
+    (atomic-fxbox-ref r.epoch-af (memory-order acquire))))
 
 (def (ring-epoch-fence! (ring : command-ring))
   => :fixnum
   (using (r ring :- command-ring)
-    (let ((next (fx+ r.epoch 1)))
-      (set! r.epoch next)
-      next)))
+    (fx+ (atomic-fxbox-fetch-add! r.epoch-af 1 (memory-order acquire-release)) 1)))
 
-;;; Zero-allocation hot-path write directly into the flat u64 slab.
+(def (%u64-word-valid? (v : :integer)) => :boolean
+  (and (exact-integer? v) (>= v 0) (<= v +u64-max+)))
+
+;;; Zero-allocation hot-path write directly into the flat u64 slab under the
+;;; leaf CLH gate with acquire-release index advancement for MPMC safety.
 (def (ring-enqueue! (ring : command-ring)
                     (opcode : :integer)
                     (cont-id : :integer)
                     (block-id : :integer))
   => :boolean
-  (using (r ring :- command-ring)
-    (let ((head r.head)
-          (tail r.tail)
-          (cap r.capacity))
-      (if (fx>= (fx- head tail) cap)
-        #f
-        (let* ((slot (bitwise-and head r.mask))
-               (base (fx* slot +words-per-slot+))
-               (buf r.buf))
-          (u64vector-set! buf base opcode)
-          (u64vector-set! buf (fx+ base 1) r.epoch)
-          (u64vector-set! buf (fx+ base 2) cont-id)
-          (u64vector-set! buf (fx+ base 3) block-id)
-          (set! r.head (fx+ head 1))
-          #t)))))
+  (if (not (and (%u64-word-valid? opcode)
+                (%u64-word-valid? cont-id)
+                (%u64-word-valid? block-id)))
+    #f
+    (using (r ring :- command-ring)
+      (with-completion-fifo-gate r.gate
+        (let ((head (atomic-fxbox-ref r.head-af (memory-order acquire)))
+              (tail (atomic-fxbox-ref r.tail-af (memory-order acquire)))
+              (cap  r.capacity))
+          (if (fx>= (fx- head tail) cap)
+            #f
+            (let* ((slot (bitwise-and head r.mask))
+                   (base (fx* slot +words-per-slot+))
+                   (buf  r.buf)
+                   (ep   (atomic-fxbox-ref r.epoch-af (memory-order acquire))))
+              (u64vector-set! buf base opcode)
+              (u64vector-set! buf (fx+ base 1) ep)
+              (u64vector-set! buf (fx+ base 2) cont-id)
+              (u64vector-set! buf (fx+ base 3) block-id)
+              (atomic-fxbox-fetch-add! r.head-af 1 (memory-order acquire-release))
+              #t)))))))
 
-;;; Zero-allocation hot-path consumer poll (simulates Persistent Megakernel SM reader).
+;;; Zero-allocation hot-path consumer poll under the leaf CLH gate with
+;;; acquire-release tail advancement (simulates Persistent Megakernel SM reader).
 (def (ring-dequeue-checksum! (ring : command-ring))
   => :integer
   (using (r ring :- command-ring)
-    (let ((head r.head)
-          (tail r.tail))
-      (if (fx= head tail)
-        -1
-        (let* ((slot (bitwise-and tail r.mask))
-               (base (fx* slot +words-per-slot+))
-               (buf r.buf)
-               (op (u64vector-ref buf base))
-               (ep (u64vector-ref buf (fx+ base 1)))
-               (cid (u64vector-ref buf (fx+ base 2)))
-               (bid (u64vector-ref buf (fx+ base 3))))
-          (set! r.tail (fx+ tail 1))
-          (:- (+ op ep cid bid) :integer))))))
+    (with-completion-fifo-gate r.gate
+      (let ((head (atomic-fxbox-ref r.head-af (memory-order acquire)))
+            (tail (atomic-fxbox-ref r.tail-af (memory-order acquire))))
+        (if (fx= head tail)
+          -1
+          (let* ((slot (bitwise-and tail r.mask))
+                 (base (fx* slot +words-per-slot+))
+                 (buf  r.buf)
+                 (op   (u64vector-ref buf base))
+                 (ep   (u64vector-ref buf (fx+ base 1)))
+                 (cid  (u64vector-ref buf (fx+ base 2)))
+                 (bid  (u64vector-ref buf (fx+ base 3))))
+            (atomic-fxbox-fetch-add! r.tail-af 1 (memory-order acquire-release))
+            (:- (+ op ep cid bid) :integer)))))))
 
 ;;; Microbenchmark proving sub-microsecond off-heap dispatch throughput (ADR-0002).
 (def (benchmark-ring-throughput (ops : :fixnum := 100000))

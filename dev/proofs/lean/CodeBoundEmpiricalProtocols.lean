@@ -575,9 +575,39 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "moe-exfold-tripath:goal:exfold-tripath-fanin-and-reduction-corner",
                      goalAttackProbe "moe-exfold-tripath:goal:exfold-tripath-master-safety",
                      optimizationRefuteProbe "moe-exfold-tripath:attack:moe-exfold-naive-spine-fold-and-fanin-overflow-counterexample"]
+  bind: completionGateFifoSafetyProtocol entry: completionGateFifoSafetyEntry
+    require_probes: [boundaryKillProbe "completion-gate-fifo-safety:clh-fifo-handoff-and-unwind-bounds",
+                     concurrencyKillProbe "completion-gate-fifo-safety:concurrent-8thread-clh-mutex-storm",
+                     goalAttackProbe "completion-gate-fifo-safety:goal:clh-fifo-waiter-handoff-and-exception-unwind-corner",
+                     goalAttackProbe "completion-gate-fifo-safety:goal:zero-mutex-breach-or-deadlock-leak",
+                     backwardRefuteProbe "completion-gate-fifo-safety:attack:completion-gate-exception-leak-or-double-owner"]
+  bind: ascentSchedulerPlasSlaAdmissionProtocol entry: ascentSchedulerPlasSlaAdmissionEntry
+    require_probes: [boundaryKillProbe "ascent-scheduler-plas-sla-admission:total-order-aging-and-sla-bounds",
+                     concurrencyKillProbe "ascent-scheduler-plas-sla-admission:concurrent-8thread-deterministic-sort",
+                     goalAttackProbe "ascent-scheduler-plas-sla-admission:goal:aged-urgent-and-plas-admission-corner",
+                     goalAttackProbe "ascent-scheduler-plas-sla-admission:goal:zero-starvation-or-order-violation",
+                     backwardRefuteProbe "ascent-scheduler-plas-sla-admission:attack:ascent-plas-starvation-bypass-over-aged-candidate"]
+  bind: kernelTileAlgebraAndCommandRingSafetyProtocol entry: kernelTileAlgebraAndCommandRingSafetyEntry
+    require_probes: [boundaryKillProbe "kernel-tile-algebra-and-command-ring-safety:tile-sram-mma-and-ring-bounds",
+                     concurrencyKillProbe "kernel-tile-algebra-and-command-ring-safety:concurrent-spsc-ring-checksum-storm",
+                     goalAttackProbe "kernel-tile-algebra-and-command-ring-safety:goal:ring-wrap-epoch-fence-and-tile-algebra-corner",
+                     goalAttackProbe "kernel-tile-algebra-and-command-ring-safety:goal:zero-ring-overflow-underflow-or-tile-spill",
+                     backwardRefuteProbe "kernel-tile-algebra-and-command-ring-safety:attack:command-ring-overflow-or-sram-spill-breach"]
+  bind: modelSpecAndKernelCapabilityMatrixSafetyProtocol entry: modelSpecAndKernelCapabilityMatrixSafetyEntry
+    require_probes: [boundaryKillProbe "model-spec-and-kernel-capability-matrix-safety:spec-sizing-and-audit-0ulp-bounds",
+                     concurrencyKillProbe "model-spec-and-kernel-capability-matrix-safety:concurrent-8thread-audit-resolution",
+                     goalAttackProbe "model-spec-and-kernel-capability-matrix-safety:goal:audit-upgrade-fast-route-reject-and-kv-sizing-corner",
+                     goalAttackProbe "model-spec-and-kernel-capability-matrix-safety:goal:zero-audit-downgrade-or-unaligned-kv-block",
+                     backwardRefuteProbe "model-spec-and-kernel-capability-matrix-safety:attack:audit-regime-fast-commodity-downgrade"]
+  bind: deviceSlabLifecycleAndReclaimSafetyProtocol entry: deviceSlabLifecycleAndReclaimSafetyEntry
+    require_probes: [boundaryKillProbe "device-slab-lifecycle-and-reclaim-safety:alignment-generation-and-reclaim-bounds",
+                     concurrencyKillProbe "device-slab-lifecycle-and-reclaim-safety:concurrent-8thread-alloc-retire-reclaim-storm",
+                     goalAttackProbe "device-slab-lifecycle-and-reclaim-safety:goal:slab-alloc-retire-reset-and-exact-once-reclaim-corner",
+                     goalAttackProbe "device-slab-lifecycle-and-reclaim-safety:goal:zero-uaf-double-reclaim-or-slab-overflow",
+                     backwardRefuteProbe "device-slab-lifecycle-and-reclaim-safety:attack:device-slab-reclaim-while-live-or-double-free"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Twelve Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Seventeen Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

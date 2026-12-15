@@ -13,8 +13,12 @@
       concurrent multi-thread interleavings ONLY (zero duplication).
 -/
 
+import Lean.Data.Json
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.DeviceActuatorLifecycleSafety
 
@@ -223,5 +227,92 @@ theorem actuator_meta_patch_batch_fold_sound
     (patches : List (Patch ActuatorMetaSlot ActuatorMetaSlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+-- ---------------------------------------------------------------------------
+-- 6. Machine-Checked `BackwardSearch` Refutation & Code-Bound `LeanPoo` Contract
+-- ---------------------------------------------------------------------------
+
+private def buggyLiveReclaimStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 0) => [("alloc-slice", (1, 0, 0))]
+  | (1, 0, 0) => [("faulty-reclaim-with-live-slices", (1, 1, 1))]
+  | _ => []
+
+private def buggyLiveReclaimSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0))
+    [(0, 0, 0), (1, 0, 0), (1, 1, 1)]
+    buggyLiveReclaimStep
+
+theorem backward_search_refutes_reclaim_while_live :
+    ¬ (∀ s, LeanPoo.Verification.Reachable buggyLiveReclaimSys.isInit
+        buggyLiveReclaimSys.stepRel s → s.2.2 = 0) := by
+  apply LeanPoo.Verification.backwardSearch_refutes_invariant
+    buggyLiveReclaimSys [(1, 1, 1)] (fun s => s.2.2 = 0)
+    6 32 ((32 + 1 + 1) * 16)
+    { initial := (0, 0, 0)
+      steps := [("alloc-slice", (1, 0, 0)),
+                ("faulty-reclaim-with-live-slices", (1, 1, 1))] }
+  · intro s hs hInv
+    simp only [List.mem_singleton] at hs
+    subst hs
+    simp at hInv
+  · rfl
+
+private def fixedQuiescedReclaimStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 0) => [("alloc-slice", (1, 0, 0))]
+  | (1, 0, 0) => [("reclaim-rejected-while-live", (1, 0, 0)),
+                  ("retire-slice", (0, 0, 0))]
+  | _ => []
+
+private def fixedQuiescedReclaimSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0))
+    [(0, 0, 0), (1, 0, 0), (1, 1, 1)]
+    fixedQuiescedReclaimStep
+
+theorem backward_search_fixed_quiesced_reclaim_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedQuiescedReclaimSys [(1, 1, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedSlabAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyLiveReclaimSys [(1, 1, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("liveSlices", Lean.Json.num s.1),
+           ("reclaimCalls", Lean.Json.num s.2.1),
+           ("uafViolations", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedSlabAttackJson).isOk == true
+#guard (exportedSlabAttackJson.splitOn "faulty-reclaim-with-live-slices").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  deviceSlabLifecycleAndReclaimSafetyEntry
+  proves: [quarantine_blocks_reclaim_while_inflight,
+           quarantine_admits_reclaim_once_quiesced,
+           live_slot_never_reclaimed_as_quarantine,
+           advance_completed_monotonic,
+           advance_completed_never_overtakes_active_ticket,
+           stale_handle_rejected_after_k_recycles,
+           freed_handle_always_rejected,
+           dummy_sentinel_always_admissible,
+           non_dummy_freed_handle_fail_closed,
+           non_dummy_oob_handle_fail_closed,
+           grow_capacity_strictly_increases,
+           grow_capacity_preserves_existing_indices,
+           align_up_ge,
+           bump_slab_slice_disjoint_from_prior,
+           actuator_meta_patch_exact_unbounded,
+           actuator_meta_patch_batch_fold_sound,
+           backward_search_refutes_reclaim_while_live,
+           backward_search_fixed_quiesced_reclaim_exhausts]
 
 end Kontinuum.DeviceActuatorLifecycleSafety

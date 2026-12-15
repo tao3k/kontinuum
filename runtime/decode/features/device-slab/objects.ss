@@ -60,7 +60,7 @@
                          (storage-kind : :fixnum := 1)
                          (policy DeviceSlabPolicyBase.))
   => device-slab
-  (let ((sid   (atomic-fxbox-fetch-add! *next-slab-id-af* 1 (memory-order relaxed)))
+  (let ((sid   (atomic-fxbox-fetch-add! *next-slab-id-af* 1 (memory-order acquire-release)))
         (align (fxmax 16 (:- (device-slab-policy-align policy) :fixnum))))
     (make-device-slab sid backing-buf-id storage-kind
                       (fxmax 0 capacity) align 0 0 0

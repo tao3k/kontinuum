@@ -18,7 +18,7 @@
 (def *completion-gate-fault-count* (make-atomic-fxbox 0))
 (def (completion-gate-fault-count) => :fixnum (atomic-fxbox-ref *completion-gate-fault-count* (memory-order acquire)))
 (def (reset-completion-gate-fault-count!) => :void (atomic-fxbox-set! *completion-gate-fault-count* 0 (memory-order release)) (void))
-(def (%completion-gate-record-fault! _e) (atomic-fxbox-fetch-add! *completion-gate-fault-count* 1 (memory-order relaxed)) (void))
+(def (%completion-gate-record-fault! _e) (atomic-fxbox-fetch-add! *completion-gate-fault-count* 1 (memory-order acquire-release)) (void))
 
 (def (make-completion-fifo-gate (tag : :symbol := 'fifo-gate)) => AtomicBox
   (void tag)
