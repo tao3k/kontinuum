@@ -26,6 +26,10 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
+                 host-console-error-port)
+        (only-in "device-program.ss" gpu-prog-has-recurrent? gpu-program-has-moe?)
+        (only-in "super-topm-topology.ss" super-topm-discover-global-layers)
         "graph-dispatch-encoder.ss"
         "superstage-fusion-rewriter.ss"
         "gpu-weight-arena.ss"
@@ -45,6 +49,8 @@
   c4-rewriter-stack-sync!
   c4-rewriter-stack-set-superstage!
   c4-rewriter-stack-attach-superstage!
+  c4-rewriter-stack-attach-live-four-dim!
+  c4-rewriter-stack-free-owned!
   c4-rewriter-stack-set-q4gpu!
   c4-rewriter-stack-set-pvm!
   c4-rewriter-stack-set-super32!
@@ -187,11 +193,96 @@
                                            (tenc : graph-tape-encoder))
   (let ((bank (superstage-fusion-bank-discover! tenc)))
     (if (or (fx> (superstage-fusion-bank-plan-gdn-conv-l2 bank) 0)
-            (fx> (superstage-fusion-bank-plan-rmsnorm-merge bank) 0))
+            (fx> (superstage-fusion-bank-plan-rmsnorm-merge bank) 0)
+            (fx> (superstage-fusion-bank-plan-router-dual bank) 0))
       (begin
         (c4-rewriter-stack-set-superstage! stack tenc bank)
         bank)
       #f)))
+
+;; SSOT `0-ULP` Live 4D Serving Stack Attachment (`FourDimLiveServingAndTokenBudgetSafety.lean`,
+;; Theorems `FDLS-1..FDLS-3` & `[RED-NEG-FDLS-1]`):
+;;   - Dim 2 `SuperstageFusionRewriter.` (`0 B` GPU alloc): always attached when patterns exist.
+;;   - Dim 3 `MimoFlashAttentionBank.` (`< 4 MiB` GPU alloc): always attached on global-GQA models.
+;;   - Dim 2 `Q4GpuWeightArena.` (`pareto-f32`) + `PersistentMegakernelVM`: attached iff non-MoE,
+;;     `Q4_0` dense admissible, AND `avail-ram-mb >= est-pack-mb + floor-ram-mb`.
+(def (c4-rewriter-stack-attach-live-four-dim! (stack : c4-rewriter-stack)
+                                              prog
+                                              (tenc : graph-tape-encoder)
+                                              (avail-ram-mb : :fixnum)
+                                              (floor-ram-mb : :fixnum := 8192)) => :list
+  (when prog (gpu-prog-has-recurrent? prog))
+  (let* ((ssf      (c4-rewriter-stack-attach-superstage! stack tenc))
+         (g-layers (if prog (super-topm-discover-global-layers prog) '()))
+         (mimo     (and prog (pair? g-layers)
+                        (with-catch
+                          (lambda (e)
+                            (display "[c4-stack] mimo-flash attach skipped: " (host-console-error-port))
+                            (display-exception e (host-console-error-port))
+                            #f)
+                          (lambda ()
+                            (let ((mb (mimo-flash-bank-discover! prog)))
+                              (c4-rewriter-stack-set-mimo-flash! stack tenc mb)
+                              mb)))))
+         (has-moe? (and prog (gpu-program-has-moe? prog)))
+         (est-b    (if (and prog (not has-moe?)) (q4gpu-arena-estimate-bytes prog) 0))
+         (est-mb   (quotient (+ est-b 1048575) 1048576))
+         (peak-mb  (* 2 est-mb))
+         (admit-q4 (and (not has-moe?)
+                        (> est-b 0)
+                        (<= est-b +q4gpu-auto-max-dense-bytes+)
+                        (>= avail-ram-mb (+ peak-mb floor-ram-mb))))
+         (q4ar     (and admit-q4
+                        (with-catch
+                          (lambda (e)
+                            (display "[c4-stack] q4gpu-arena attach skipped: " (host-console-error-port))
+                            (display-exception e (host-console-error-port))
+                            #f)
+                          (lambda ()
+                            (let ((a (q4gpu-arena-create prog)))
+                              (when (q4gpu-weight-arena? a)
+                                (c4-rewriter-stack-set-q4gpu!
+                                  stack tenc a mode: 'pareto-f32 min-b: 1 max-b: 64))
+                              a)))))
+         (pvm      (and (q4gpu-weight-arena? q4ar)
+                        (with-catch
+                          (lambda (e)
+                            (display "[c4-stack] persistent-megakernel attach skipped: " (host-console-error-port))
+                            (display-exception e (host-console-error-port))
+                            #f)
+                          (lambda ()
+                            (let ((b (persistent-megakernel-bank-create!
+                                       prog q4gpu-arena: q4ar)))
+                              (when (persistent-megakernel-bank? b)
+                                (c4-rewriter-stack-set-pvm! stack tenc b))
+                              b))))))
+    `((superstage-fusion     . ,(and (superstage-fusion-bank? ssf) #t))
+      (mimo-flash            . ,(and (mimo-flash-bank? mimo) #t))
+      (q4gpu-arena           . ,(and (q4gpu-weight-arena? q4ar) #t))
+      (persistent-megakernel . ,(and (persistent-megakernel-bank? pvm) #t))
+      (est-pack-mb           . ,est-mb)
+      (active-layers         . ,(c4-rewriter-stack-active-layers stack)))))
+
+;; Deterministic owned-GPU teardown BEFORE `model-session-close!` (`Theorem FDLS-8`).
+(def (c4-rewriter-stack-free-owned! (stack : c4-rewriter-stack)
+                                    (tenc-opt #f)) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (let ((pvm  st.pvm-bank)
+          (mimo st.mimo-flash-bank)
+          (q4   (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
+      (set! st.superstage-bank #f)
+      (set! st.q4gpu-entry #f)
+      (set! st.pvm-bank #f)
+      (set! st.mimo-flash-bank #f)
+      (when (graph-tape-encoder? tenc-opt)
+        (c4-rewriter-stack-sync! stack (:- tenc-opt graph-tape-encoder)))
+      (when (persistent-megakernel-bank? pvm)
+        (with-catch void (lambda () (persistent-megakernel-bank-free! (:- pvm persistent-megakernel-bank)))))
+      (when (mimo-flash-bank? mimo)
+        (with-catch void (lambda () (mimo-flash-bank-free! (:- mimo mimo-flash-bank)))))
+      (when (q4gpu-weight-arena? q4)
+        (with-catch void (lambda () (q4gpu-arena-free! (:- q4 q4gpu-weight-arena)))))))
+  (void))
 
 (def (c4-rewriter-stack-set-q4gpu! (stack : c4-rewriter-stack)
                                    (tenc : graph-tape-encoder)

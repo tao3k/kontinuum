@@ -313,6 +313,26 @@
               (subu8vector-move! raw-tmp 0 n out-u8 0)
               n)))))))
 
+;; SSOT EOS sanitizer (`FourDimLiveServingAndTokenBudgetSafety.lean` Thm FDLS-10 &
+;; `[RED-NEG-FDLS-5]`): drops single-byte printable ASCII mis-tags (e.g. Qwen3.5 `"`
+;; at token ID `1`) whenever at least one special EOS token remains.
+(def (%sanitize-session-eos-ids tok raw-eos)
+  (if (not (and tok (pair? raw-eos)))
+    raw-eos
+    (let* ((tmp  (make-u8vector 64 0))
+           (kept (let lp ((xs raw-eos) (acc '()))
+                   (if (null? xs)
+                     (reverse acc)
+                     (let* ((id   (car xs))
+                            (rlen (if (and (fixnum? id) (fx>= id 0))
+                                    (c-kont-tok-decode-piece-into-u8 tok id tmp)
+                                    0))
+                            (p1?  (and (fx= rlen 1)
+                                       (let ((b (u8vector-ref tmp 0)))
+                                         (and (fx>= b 32) (fx<= b 126))))))
+                       (lp (cdr xs) (if p1? acc (cons id acc))))))))
+      (if (pair? kept) kept raw-eos))))
+
 (def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
   (let ((store (gguf-mmap-store-open gguf-path)))
     (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
@@ -331,7 +351,8 @@
           (gguf-mmap-store-close! store)
           (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
         (.call (active-graph-pipeline-profile) .stage-libraries! g)
-        (let-values (((encode-turns-fn eos-ids clean-bytes-fn) (builder store g max-seq-len)))
+        (let-values (((encode-turns-fn raw-eos-ids clean-bytes-fn) (builder store g max-seq-len)))
+          (let ((eos-ids (%sanitize-session-eos-ids tok raw-eos-ids)))
           (gpu-prog-reset! g)
           (let ((mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
                 (tenc (make-metal-tape-encoder g DispatchPolicy.)))
@@ -345,7 +366,7 @@
                     tenc (box #f)
                     (vector (make-u32vector 4 0) (make-s32vector 1 0)
                             (make-s32vector 1 -1) (make-u32vector 4 0)
-                            (make-u8vector 256 0)))))))))
+                            (make-u8vector 256 0))))))))))
 
 (def (model-session-close! sess)
   (when (vector? sess)

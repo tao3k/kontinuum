@@ -21,6 +21,8 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-free-owned!)
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
@@ -75,7 +77,8 @@
    prefix-evict-req-b
    (evict-hook-id     : :symbol)
    evict-cb-box
-   conv-coord)
+   conv-coord
+   c4-stack)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -86,7 +89,7 @@
     (make-full-rt-worker-ctx
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
-      (make-atomic-box #f) (make-serving-convergence-coordinator))))
+      (make-atomic-box #f) (make-serving-convergence-coordinator) #f)))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -223,6 +226,10 @@
         (when (span-kernel-supervisor? w.span-sup)
           (with-catch void (lambda () (stop-span-kernel-supervisor! w.span-sup)))
           (set! w.span-sup #f))
+        (when (c4-rewriter-stack? w.c4-stack)
+          (let ((tenc (and w.rt (make-metal-tape-encoder (model-session-graph w.rt)))))
+            (with-catch void (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
+          (set! w.c4-stack #f))
         (when w.rt
           (with-catch void (lambda () (model-session-close! w.rt)))
           (set! w.rt #f))

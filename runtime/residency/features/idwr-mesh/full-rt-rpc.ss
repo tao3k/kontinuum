@@ -23,15 +23,23 @@
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/decode/types
         (only-in :tao3k/kontinuum/runtime/decode/device-program
-                 gpu-prog-pos gpu-prog-op-count gpu-program-weight-dtypes gpu-program-n-weights)
+                 gpu-prog-pos gpu-prog-max-seq gpu-prog-op-count gpu-prog-has-recurrent?
+                 gpu-program-weight-dtypes gpu-program-n-weights
+                 gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
+                 gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!)
         (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
                  graph-tape-compile-or-patch-range!)
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+                 c4-rewriter-stack? create-c4-rewriter-stack
+                 c4-rewriter-stack-attach-live-four-dim!
+                 c4-rewriter-stack-free-owned!)
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-available-ram-bytes)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-path-expand host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
@@ -105,24 +113,40 @@
 (def (%now-us)
   (inexact->exact (round (* (host-clock-now-s) 1000000.0))))
 
+(def (%live-avail-ram-mb) => :fixnum
+  (let ((b (host-hw-available-ram-bytes)))
+    (if (and (integer? b) (> b 0))
+      (:- (quotient b 1048576) :fixnum)
+      16384)))
+
+;; SSOT dynamic session `max_seq` (`FourDimLiveServingAndTokenBudgetSafety.lean` Thm FDLS-6).
+(def (%resolve-session-max-seq) => :fixnum
+  (if (fx>= (%live-avail-ram-mb) 10240) 8192 4096))
+
 (def (%ensure-slot-session-locked! host (st : full-rt-worker-ctx) (slot : :fixnum) gguf close-moe-fn)
   (let ((cur-slot (full-rt-worker-ctx-active-slot st))
         (cur-rt   (full-rt-worker-ctx-rt st)))
     ;; Strict single-active-big-model invariant (`active_big <= 1`):
-    ;; unload any sliding-MoE slab AND any different-slot full runtime before open!
+    ;; free owned 4D C4 stack BEFORE closing any previous runtime (`Theorem FDLS-8`).
     (when (or (not cur-rt) (not (fx= cur-slot slot)))
       (full-rt-worker-release-prefix-locked! st #f)
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
+      (let ((cur-c4 (full-rt-worker-ctx-c4-stack st)))
+        (when (c4-rewriter-stack? cur-c4)
+          (let ((tenc (and cur-rt (make-metal-tape-encoder (model-session-graph cur-rt)))))
+            (with-catch void (lambda () (c4-rewriter-stack-free-owned! cur-c4 tenc))))
+          (set! (full-rt-worker-ctx-c4-stack st) #f)))
       (when cur-rt
         (with-catch void (lambda () (model-session-close! cur-rt)))
         (set! (full-rt-worker-ctx-rt st) #f))
       (close-moe-fn)
-      (let* ((gdir (path-directory gguf))
-             (t1   (host-storage-path-expand "tokenizer/tokenizer.json" gdir))
-             (t2   (host-storage-path-expand "tokenizer.json" gdir))
-             (tokp (cond ((host-storage-file-exists? t1) t1) ((host-storage-file-exists? t2) t2) (else #f)))
-             (new-rt (if tokp (open-model-session gguf 2048 tokp) (open-model-session gguf 2048))))
+      (let* ((gdir    (path-directory gguf))
+             (t1      (host-storage-path-expand "tokenizer/tokenizer.json" gdir))
+             (t2      (host-storage-path-expand "tokenizer.json" gdir))
+             (tokp    (cond ((host-storage-file-exists? t1) t1) ((host-storage-file-exists? t2) t2) (else #f)))
+             (max-seq (%resolve-session-max-seq))
+             (new-rt  (if tokp (open-model-session gguf max-seq tokp) (open-model-session gguf max-seq))))
         (unless new-rt (error "open-model-session failed" gguf))
         (set! (full-rt-worker-ctx-rt st) new-rt)
         (set! (full-rt-worker-ctx-active-slot st) slot)
@@ -150,17 +174,22 @@
         (if (.@ strat use-scheme-amx?)
           (.call pp .stage-all! prog #f (%prog-unique-weight-dtypes prog))
           (.call pp .stage-libraries! prog))
-        (let* ((act (make-metal-wave-actuator prog))
-               (b   (make-actuator-decode-backend
-                      act
-                      (model-session-eos-ids rt)
-                      (model-session-mtp-draft-fn rt)
-                      #f
-                      (lambda (na lslot . rest)
-                        (apply model-session-mtp-advance! rt na lslot rest))
-                      #f
-                      #f
-                      use-span?)))
+        (let* ((tenc (make-metal-tape-encoder prog))
+               (c4   (create-c4-rewriter-stack))
+               (_4d  (c4-rewriter-stack-attach-live-four-dim!
+                       c4 prog tenc (%live-avail-ram-mb) 8192))
+               (act  (make-metal-wave-actuator prog))
+               (b    (make-actuator-decode-backend
+                       act
+                       (model-session-eos-ids rt)
+                       (model-session-mtp-draft-fn rt)
+                       #f
+                       (lambda (na lslot . rest)
+                         (apply model-session-mtp-advance! rt na lslot rest))
+                       #f
+                       #f
+                       use-span?)))
+          (set! (full-rt-worker-ctx-c4-stack st) c4)
           (set! (full-rt-worker-ctx-backend st) b)
           b))))
 
@@ -208,21 +237,37 @@
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
               (%ensure-slot-backend-locked! st strat #f)
               ;; Pure-CPU PSO pre-resolution (`0 MB` weight page-faults, zero GPU
-              ;; submit, zero residency pressure): resolves all B=1 decode and
-              ;; B=16 prefill Metal PSOs into `gpu-program-pso-cache` + `d->dyn_psos`.
+              ;; submit, zero residency pressure): resolves B=1 decode, B=2/4/8
+              ;; speculative tree-spec, and B=16 prefill Metal PSOs on the exact
+              ;; 4D-attached tape encoder (`Theorem FDLS-4`).
               (unless was-warm?
-                (let* ((rt   (full-rt-worker-ctx-rt st))
-                       (prog (model-session-graph rt))
-                       (nops (:- (gpu-prog-op-count prog) :fixnum))
-                       (tenc (make-metal-tape-encoder prog)))
+                (let* ((rt       (full-rt-worker-ctx-rt st))
+                       (prog     (model-session-graph rt))
+                       (nops     (:- (gpu-prog-op-count prog) :fixnum))
+                       (tenc     (make-metal-tape-encoder prog))
+                       (has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+                       (old-save (gpu-program-wave-save-recur-in? prog))
+                       (old-ro   (gpu-program-wave-gdn-readonly? prog)))
                   (when (fx> nops 0)
                     (with-catch
                       (lambda (e)
                         (display "[full-rt-worker] warm PSO pre-resolve warning: " (host-console-error-port))
                         (display-exception e (host-console-error-port)))
                       (lambda ()
-                        (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
-                        (graph-tape-compile-or-patch-range! tenc 0 nops 16 0 #f 0))))))
+                        (dynamic-wind
+                          void
+                          (lambda ()
+                            (set! (gpu-program-wave-save-recur-in? prog) #f)
+                            (set! (gpu-program-wave-gdn-readonly? prog) 0)
+                            (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
+                            (graph-tape-compile-or-patch-range! tenc 0 nops 16 0 #f 0)
+                            (set! (gpu-program-wave-save-recur-in? prog) has-rec?)
+                            (set! (gpu-program-wave-gdn-readonly? prog) (if has-rec? 2 0))
+                            (for-each (lambda (b) (graph-tape-compile-or-patch-range! tenc 0 nops b 0 #t 0))
+                                      '(2 4 8)))
+                          (lambda ()
+                            (set! (gpu-program-wave-save-recur-in? prog) old-save)
+                            (set! (gpu-program-wave-gdn-readonly? prog) old-ro))))))))
               (let* ((rt  (full-rt-worker-ctx-rt st))
                      (vs  (model-session-vocab-size rt))
                      (dt  (max 1 (- (%now-us) t0)))
@@ -255,6 +300,7 @@
             (let* ((t0 (%now-us))
                    (gguf (list-ref (cdr entry) 1)))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+              (%ensure-slot-backend-locked! st (resolve-decode-strategy "tree-spec") #f)
               (let-values (((ntoks _saved) (full-rt-worker-begin-chat-lcp-locked! st turns-str)))
                 (let* ((rt  (full-rt-worker-ctx-rt st))
                        (vs  (model-session-vocab-size rt))
@@ -332,7 +378,7 @@
     (lambda ()
       (let* ((slot      (max 1 (%get-u32 req 4)))
              (tlen      (%get-u32 req 5))
-             (max-toks  (max 1 (min 2048 (%get-u32 req 6))))
+             (req-max   (max 1 (min 65536 (%get-u32 req 6))))
              (temp      (exact->inexact (/ (%get-u32 req 7) 1000.0)))
              (seed      (max 1 (%get-u32 req 8)))
              (slen      (%get-u32 req 9))
@@ -346,22 +392,31 @@
             (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
           (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
-            (let* ((t0 (%now-us))
-                   (gguf (list-ref (cdr entry) 1)))
+            (let* ((t0        (%now-us))
+                   (gguf      (list-ref (cdr entry) 1))
+                   (use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
+                   (strat     (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
+                                          (lambda () (resolve-decode-strategy strat-nm)))))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+              ;; Attach 4D C4 stack BEFORE prefill so cold Turn 1 prefill runs fused (`Theorem FDLS-4`).
+              (let ((bk (%ensure-slot-backend-locked! st strat use-span?)))
               (let-values (((ntoks _saved) (full-rt-worker-begin-chat-lcp-locked! st turns-str)))
                 (let* ((rt   (full-rt-worker-ctx-rt st))
+                       (prog (model-session-graph rt))
                        (vs   (model-session-vocab-size rt))
                        (dt   (max 1 (- (%now-us) t0)))
                        (rss0 (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
                   (if (<= ntoks 0)
                     (begin
+                      (display "[full-rt-worker] stream begin-chat failed ntoks=" (host-console-error-port))
+                      (display ntoks (host-console-error-port))
+                      (newline (host-console-error-port))
+                      (force-output (host-console-error-port))
                       (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
                       (force-output conn))
-                    (let* ((use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
-                           (strat (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
-                                              (lambda () (resolve-decode-strategy strat-nm))))
-                           (bk    (%ensure-slot-backend-locked! st strat use-span?))
+                    (let* ((kv-rem       (fxmax 1 (fx- (:- (gpu-prog-max-seq prog) :fixnum)
+                                                       (:- (gpu-prog-pos prog) :fixnum))))
+                           (max-toks     (fxmax 1 (fxmin req-max kv-rem)))
                            (pos-before   (full-rt-worker-ctx-live-kv-len st))
                            (first-in-tok (:- (model-session-next-input-tok rt) :fixnum))
                            (emitted-rev  (box '()))
@@ -477,18 +532,23 @@
                                   (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
                                     (list 0 (unbox step-box) eos-len rss-end))
                                   out-u8 eos-len))))
-                          (with-catch void (lambda ()
-                            (host-port-write-subu8vector!
-                              (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
-                                (list (vector-ref tel-summary 0)
-                                      (vector-ref tel-summary 1)
-                                      (vector-ref tel-summary 2)
-                                      (vector-ref tel-summary 3)
-                                      (vector-ref tel-summary 4)
-                                      (vector-ref tel-summary 5)
-                                      rss-end 0))
-                              0 64 conn)
-                            (force-output conn))))))))))))))))
+                          (let* ((emitted-n (vector-ref tel-summary 0))
+                                 (em-rev    (unbox emitted-rev))
+                                 (eos-hit?  (and (pair? em-rev)
+                                                 (memv (car em-rev) (model-session-eos-ids rt))))
+                                 (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0)))
+                            (with-catch void (lambda ()
+                              (host-port-write-subu8vector!
+                                (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
+                                  (list emitted-n
+                                        (vector-ref tel-summary 1)
+                                        (vector-ref tel-summary 2)
+                                        (vector-ref tel-summary 3)
+                                        (vector-ref tel-summary 4)
+                                        (vector-ref tel-summary 5)
+                                        rss-end 0 fr-code))
+                                0 64 conn)
+                              (force-output conn))))))))))))))))))
 
 ;; Coordinator-side RPC clients (0 MB GPU in Coordinator!)
 (def (remote-moe-full-prefill! client slot turns-str)
@@ -622,7 +682,8 @@
                   (avg-tau               . ,(/ (%get-u32 frm 8) 100.0))
                   (elapsed-ms            . ,(%get-u32 frm 9))
                   (end-rss-mb            . ,(%get-u32 frm 10))
-                  (total-nan-inf         . ,(%get-u32 frm 11)))))
+                  (total-nan-inf         . ,(%get-u32 frm 11))
+                  (finish-reason         . ,(if (= (%get-u32 frm 12) 1) 'length 'stop)))))
          (else
           (remote-moe-full-stream-close! h)
           (error "remote-moe-full-stream-next!: worker stream error status" st)))))))

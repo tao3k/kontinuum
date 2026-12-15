@@ -424,8 +424,8 @@ def run_turn(
     raw_completions: bool,
     include_usage_opt: bool = True,
     decode_strategy: Optional[str] = None,
-) -> Tuple[str, int, int, float, float, bool]:
-    """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage)."""
+) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
+    """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
     first_tok_t: Optional[float] = None
     chunks: List[str] = []
@@ -433,6 +433,7 @@ def run_turn(
     prompt_toks = 0
     comp_toks = 0
     exact_usage = False
+    finish_reason: Optional[str] = None
     extra_stream: Dict[str, Any] = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
     extra_body = {"extra_body": {"decode_strategy": decode_strategy}} if decode_strategy else {}
 
@@ -449,6 +450,8 @@ def run_turn(
             )
             for ev in resp:
                 if ev.choices:
+                    if getattr(ev.choices[0], "finish_reason", None):
+                        finish_reason = ev.choices[0].finish_reason
                     delta = ev.choices[0].text or ""
                     if delta:
                         if first_tok_t is None:
@@ -469,6 +472,8 @@ def run_turn(
                 stream=False,
             )
             first_tok_t = time.perf_counter()
+            if resp.choices:
+                finish_reason = getattr(resp.choices[0], "finish_reason", None)
             text = (resp.choices[0].text or "") if resp.choices else ""
             chunks.append(text)
             sys.stdout.write(text)
@@ -486,6 +491,8 @@ def run_turn(
         )
         for ev in resp:
             if ev.choices:
+                if getattr(ev.choices[0], "finish_reason", None):
+                    finish_reason = ev.choices[0].finish_reason
                 delta = ev.choices[0].delta.content or ""
                 if delta:
                     if first_tok_t is None:
@@ -507,6 +514,8 @@ def run_turn(
             **extra_body,  # type: ignore[arg-type]
         )
         first_tok_t = time.perf_counter()
+        if resp.choices:
+            finish_reason = getattr(resp.choices[0], "finish_reason", None)
         text = (resp.choices[0].message.content or "") if resp.choices else ""
         chunks.append(text)
         sys.stdout.write(text)
@@ -518,7 +527,7 @@ def run_turn(
     ttft_s = (first_tok_t - t0) if first_tok_t is not None else total_s
     if not exact_usage:
         comp_toks = non_empty_chunks
-    return "".join(chunks), prompt_toks, comp_toks, ttft_s, total_s, exact_usage
+    return "".join(chunks), prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason
 
 
 def format_stats(
@@ -584,7 +593,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", "kontinuum"), help="API key")
     p.add_argument("--model", default=None, help="Model ID (auto-detected from /v1/models or preset if omitted)")
     p.add_argument("--system", default=None, help="Optional system prompt")
-    p.add_argument("--max-tokens", type=int, default=256, help="Max completion tokens per turn")
+    p.add_argument("--max-tokens", type=int, default=2048, help="Max completion tokens per turn (default: 2048)")
     p.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (default: 0.0)")
     p.add_argument("--no-stream", action="store_true", help="Disable SSE streaming")
     p.add_argument("--completions", action="store_true", help="Use raw /v1/completions instead of chat")
@@ -630,7 +639,7 @@ def run_chat_session(
     preferred = spec.default_model if spec is not None else None
     model = resolve_model(client, args.model, preferred=preferred)
     stream = not args.no_stream
-    max_tokens = min(args.max_tokens, 1024) if (is_idwr and args.max_tokens > 1024) else args.max_tokens
+    max_tokens = max(1, args.max_tokens)
     temperature = args.temperature
     strategy = args.strategy
 
@@ -647,7 +656,7 @@ def run_chat_session(
         if is_idwr and args.completions:
             print("[note] IDWR SSE gateway serves /v1/chat/completions; ignoring --completions", file=sys.stderr)
         messages.append({"role": "user", "content": args.prompt})
-        reply, pt, ct, ttft_s, total_s, exact = run_turn(
+        reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
             client,
             model,
             messages,
@@ -660,7 +669,10 @@ def run_chat_session(
         )
         if not reply.endswith("\n"):
             print()
-        print(f"\n[speed] model={model} | {format_stats(pt, ct, ttft_s, total_s, stream, exact)}")
+        fr_tag = f" | finish={fin_reason}" if fin_reason else ""
+        print(f"\n[speed] model={model} | {format_stats(pt, ct, ttft_s, total_s, stream, exact)}{fr_tag}")
+        if fin_reason == "length":
+            print("[note] output reached max_tokens; pass --max-tokens N (e.g. 4096) for longer replies.")
         return 0
 
     mode = "completions" if (args.completions and not is_idwr) else "chat"
@@ -762,8 +774,7 @@ def run_chat_session(
             continue
         if user_text.startswith("/max "):
             try:
-                req_max = max(1, int(user_text.split(None, 1)[1]))
-                max_tokens = min(req_max, 1024) if is_idwr else req_max
+                max_tokens = max(1, int(user_text.split(None, 1)[1]))
                 print(f"[max_tokens={max_tokens}]\n")
             except ValueError:
                 print("[usage: /max <positive int>]\n")
@@ -780,7 +791,7 @@ def run_chat_session(
         sys.stdout.write("Assistant> ")
         sys.stdout.flush()
         try:
-            reply, pt, ct, ttft_s, total_s, exact = run_turn(
+            reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
                 client,
                 model,
                 messages,
@@ -802,7 +813,11 @@ def run_chat_session(
 
         if not reply.endswith("\n"):
             print()
-        print(f"[speed] model={model} | {format_stats(pt, ct, ttft_s, total_s, stream, exact)}\n")
+        fr_tag = f" | finish={fin_reason}" if fin_reason else ""
+        print(f"[speed] model={model} | {format_stats(pt, ct, ttft_s, total_s, stream, exact)}{fr_tag}")
+        if fin_reason == "length":
+            print("[note] output reached max_tokens; type `/max 4096` (or higher) for longer replies.")
+        print()
         if not (args.completions and not is_idwr):
             messages.append({"role": "assistant", "content": reply})
         tot_turns += 1

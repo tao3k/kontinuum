@@ -38,8 +38,10 @@
   +q4gpu-tile-bytes+
   +q4gpu-auto-max-dense-bytes+
   (struct-out q4gpu-weight-arena)
+  q4gpu-arena-estimate-bytes
   q4gpu-arena-admissible-dense?
   q4gpu-arena-create
+  q4gpu-arena-free!
   q4gpu-arena-install-rewriter!
   q4gpu-arena-restore-rewriter!
   q4gpu-arena-clear-rewriter!
@@ -59,10 +61,9 @@
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
 (def (%valid-w? (wid : :fixnum)) => :boolean (and (fx>= wid 0) (fx< wid #x80000000)))
 
-;; Model-blind admission: admits ANY dense or MoE shared-dense `Q4_0` backbone
-;; whose eligible `LINEAR` / `GLU_LINEAR` / `LM_HEAD_ARGMAX` (`K % 64 == 0`)
-;; tensors fit within `max-bytes` (`<= 4,608 MiB`).
-(def (q4gpu-arena-admissible-dense? prog (max-bytes : :fixnum := +q4gpu-auto-max-dense-bytes+)) => :boolean
+;; SSOT byte estimator for eligible dense `Q4_0` `LINEAR` / `GLU_LINEAR` /
+;; `LM_HEAD_ARGMAX` (`K % 64 == 0`) tensors (`FourDimLiveServingAndTokenBudgetSafety.lean`).
+(def (q4gpu-arena-estimate-bytes prog) => :integer
   (let ((nops (gpu-prog-op-count prog))
         (v    (make-u32vector 40 0))
         (seen (make-hash-table-eqv))
@@ -80,7 +81,14 @@
                               (set! tot (+ tot (* (%cdiv N 32) (fxquotient K 64) +q4gpu-tile-bytes+)))))))
                 (add! (u32vector-ref v 9))
                 (when (fx= k +mg-op-glu-linear+) (add! (u32vector-ref v 10)))))))))
-    (and (fx> tot 0) (<= tot max-bytes))))
+    (:- tot :integer)))
+
+;; Model-blind admission: admits ANY dense or MoE shared-dense `Q4_0` backbone
+;; whose eligible `LINEAR` / `GLU_LINEAR` / `LM_HEAD_ARGMAX` (`K % 64 == 0`)
+;; tensors fit within `max-bytes` (`<= 4,608 MiB`).
+(def (q4gpu-arena-admissible-dense? prog (max-bytes : :fixnum := +q4gpu-auto-max-dense-bytes+)) => :boolean
+  (let ((tot (q4gpu-arena-estimate-bytes prog)))
+    (and (> tot 0) (<= tot max-bytes))))
 
 (defstruct q4gpu-weight-arena
   (prog
@@ -537,6 +545,20 @@
                        (else (chain i op B emit-tg! rem)))))))))))
       (graph-tape-invalidate-tapes! tenc)
       prev)))
+
+(def (q4gpu-arena-free! (arena : q4gpu-weight-arena)) => :void
+  (using (a arena :- q4gpu-weight-arena)
+    (when (hash-table? a.wmap)
+      (hash-for-each
+        (lambda (_wid bid)
+          (when (and (fixnum? bid) (fx>= bid 0))
+            (gpu-prog-free-buf! a.prog bid)))
+        a.wmap)
+      (hash-clear! a.wmap))
+    (when (fx>= a.sk-buf 0)
+      (gpu-prog-free-buf! a.prog a.sk-buf)
+      (set! a.sk-buf -1)))
+  (void))
 
 (def (q4gpu-arena-restore-rewriter! tenc prev) => :void
   (if prev

@@ -338,6 +338,9 @@
          (ntoks  (length (unbox pieces)))
          (val    (let ((p (assq 'value _res))) (and p (cdr p))))
          (gv     (lambda (k d) (let ((p (and (list? val) (assq k val)))) (if p (cdr p) d))))
+         (fr     (if (or (eq? (gv 'finish-reason 'stop) 'length) (>= ntoks max-toks))
+                   "length"
+                   "stop"))
          (max-ab (unbox (.@ plane max-active-big-box))))
     (http-send-json! conn "200 OK"
       (hash ("id" "chatcmpl-kont")
@@ -346,7 +349,7 @@
             ("choices" (list (hash ("index" 0)
                                    ("message" (hash ("role" "assistant")
                                                     ("content" text)))
-                                   ("finish_reason" "stop"))))
+                                   ("finish_reason" fr))))
             ("usage" (hash ("completion_tokens" ntoks)))
             ("decode_telemetry"
              (hash ("strategy" strategy)
@@ -380,7 +383,9 @@
       (http-send-json! conn "400 Bad Request"
         (hash ("error" "invalid-json-body")))
       (let* ((m-str    (rc-opt-string req "model" ""))
-             (raw-max  (rc-opt-exact-int req "max_tokens" 256 1 +rc-max-u32+))
+             (raw-max  (if (and (hash-table? req) (hash-key? req "max_completion_tokens"))
+                         (rc-opt-exact-int req "max_completion_tokens" 2048 1 +rc-max-u32+)
+                         (rc-opt-exact-int req "max_tokens" 2048 1 +rc-max-u32+)))
              (temp     (rc-opt-finite-float req "temperature" 0.0 0.0 2.0))
              (strategy (rc-opt-string req "decode_strategy" "tree-spec"))
              (stream?  (rc-opt-bool req "stream" #t))
@@ -397,7 +402,7 @@
          (else
           (let-values (((_is-compact? slot model-id)
                         (delimited-gateway-resolve-model-slot gw m-str body)))
-            (let* ((max-toks      (max 1 (min 1024 raw-max)))
+            (let* ((max-toks      (max 1 (min 65536 raw-max)))
                    (turns-wire    (%extract-chat-turns-wire req body))
                    (stream-false? (not stream?)))
               (%with-serialized-big-admission! gw
@@ -407,7 +412,9 @@
                   (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
                   (let* ((plane    (.@ gw plane))
                          (strm     (.@ gw streamer))
-                         (disconn? (box #f)))
+                         (disconn? (box #f))
+                         (sent-cnt (box 0))
+                         (fin-rsn  (box "stop")))
                     (with-catch
                       (lambda (_e) (set-box! disconn? #t))
                       (lambda ()
@@ -420,36 +427,49 @@
                           (force-output conn))))
                     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
                     (unless (unbox disconn?)
-                      (with-idwr-commit-barrier
-                        (lambda ()
-                    (with-token-stream-handler
-                      strm
-                      (lambda (step _tid piece)
-                        (with-catch
-                          (lambda (_e)
-                            (set-box! disconn? #t)
-                            (let ((sent-n (max 1 step))
-                                  (delta  (max 0 (- max-toks (+ step 1)))))
-                              (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
-                              (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
-                              (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
-                          (lambda ()
-                            (http-send-sse-json! conn
-                              (hash ("id" "chatcmpl-kont")
-                                    ("object" "chat.completion.chunk")
-                                    ("model" model-id)
-                                    ("choices" (list (hash ("index" 0)
-                                                           ("delta" (hash ("content" piece)))
-                                                           ("finish_reason" #!void)))))))))
-                      (lambda (_step _tid _piece) (unbox disconn?))
-                      (lambda ()
-                        (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy)))))
+                      (let ((sres
+                              (with-idwr-commit-barrier
+                                (lambda ()
+                                  (with-token-stream-handler
+                                    strm
+                                    (lambda (step _tid piece)
+                                      (set-box! sent-cnt (+ (unbox sent-cnt) 1))
+                                      (with-catch
+                                        (lambda (_e)
+                                          (set-box! disconn? #t)
+                                          (let ((sent-n (max 1 step))
+                                                (delta  (max 0 (- max-toks (+ step 1)))))
+                                            (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
+                                            (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
+                                            (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
+                                        (lambda ()
+                                          (http-send-sse-json! conn
+                                            (hash ("id" "chatcmpl-kont")
+                                                  ("object" "chat.completion.chunk")
+                                                  ("model" model-id)
+                                                  ("choices" (list (hash ("index" 0)
+                                                                         ("delta" (hash ("content" piece)))
+                                                                         ("finish_reason" #!void)))))))))
+                                    (lambda (_step _tid _piece) (unbox disconn?))
+                                    (lambda ()
+                                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy)))))))
+                        (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
+                               (wfr (and (list? val) (let ((p (assq 'finish-reason val))) (and p (cdr p))))))
+                          (when (or (eq? wfr 'length) (>= (unbox sent-cnt) max-toks))
+                            (set-box! fin-rsn "length")))))
                   (unless (unbox disconn?)
                     (with-catch void
                       (lambda ()
+                        (http-send-sse-json! conn
+                          (hash ("id" "chatcmpl-kont")
+                                ("object" "chat.completion.chunk")
+                                ("model" model-id)
+                                ("choices" (list (hash ("index" 0)
+                                                       ("delta" (hash))
+                                                       ("finish_reason" (unbox fin-rsn)))))))
                         (let ((done (string->utf8 "data: [DONE]\n\n")))
                           (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
-                          (force-output conn))))))))))))))))))
+                          (force-output conn)))))))))))))))))
 
 (def (%dispatch-http-conn! gw conn)
   (try
