@@ -8,7 +8,16 @@
       "banked-gdn-pool-and-safe-quotient",
       "prewarm-egraph-autolock",
       "mesh-gateway-sync-lifecycle",
-      "chat-turn-prefix-and-worker-lifecycle"
+      "chat-turn-prefix-and-worker-lifecycle",
+      "cluster-router-epp-lifecycle",
+      "cluster-traffic-governance-sync",
+      "state-handoff-sync-and-seal",
+      "actor-direct-forward-dispatch",
+      "direct-reply-quorum-and-fence",
+      "micro-stream-broker",
+      "lockfree-topic-and-affinity-directory",
+      "emmu-kv-branch-steal-table",
+      "emmu-seqlock-directory-atomic-hydrate"
     ]
   }
 }

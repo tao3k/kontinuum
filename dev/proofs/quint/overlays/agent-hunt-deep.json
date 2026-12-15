@@ -1,0 +1,11 @@
+{
+  "defaultProfile": "agent-deep",
+  "noisePolicy": "quarantine-exploratory",
+  "rules": [
+    {
+      "extends": "exploratory-deep",
+      "name": "deep-hunt-all-specs",
+      "match": ""
+    }
+  ]
+}

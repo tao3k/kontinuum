@@ -11,6 +11,7 @@
 ;;;     governed multi-episode LLM callback harness (pure zero-FFI).
 
 (import :std/test
+        :std/sync/atomic
         :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator)
 
 (export runtime-long-horizon-resumable-coordinator-test)
@@ -43,7 +44,9 @@
     (check (= (%aget s 'goodhart-accepted) 0) => #t)
     (check (= (%aget s 'resume-lost-milestones) 0) => #t)
     (check (= (%aget s 'resume-corrupt-recoveries) 0) => #t)
-    (check (<= (%aget s 'resume-active-slots) 8) => #t)
+    (check (<= (%aget s 'resume-active-slots) 3) => #t)
+    (check (> (%aget s 'resume-compactions) 0) => #t)
+    (check (> (s64vector-ref (vector-ref rt 4) 3) 0) => #t)
     (check (= (%aget s 'branch-leaks) 0) => #t)
     (check (= (%aget s 'world-stale-commits) 0) => #t)
     (check (= (%aget s 'world-clean-cone-wasted) 0) => #t)
@@ -89,4 +92,5 @@
         (check (= (%aget res 'crashes-recovered) 2) => #t)
         (check (= (%aget res 'm8-stale-blocked-probes) 5) => #t)
         (check (= (%aget res 'm9-stale-blocked-probes) 2) => #t)
-        (check (< (%aget res 'gov-prompt-chars) (%aget res 'flat-equiv-chars)) => #t)))))
+        (check (< (%aget res 'gov-prompt-chars) (%aget res 'flat-equiv-chars)) => #t)
+        (check (= (length (atomic-box-ref (vector-ref rt 5))) 4) => #t)))))

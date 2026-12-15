@@ -27,6 +27,10 @@
   0 warnings, 0 sorry, 0 admit, 0 axiom).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuShortlistC4Diamond
 
 /-! ## Section 1: 6-Backend Neutrality & EMMU-KV Lineage Addressing -/
@@ -514,5 +518,51 @@ theorem shortlist_lmhead_bytes_saved (V S r : Nat) (hr : r > 0) (hS : S < V) :
 theorem concrete_shortlist_30x_reduction :
     8192 * 30 ≤ 248320 ∧ 8192 * 32 = 262144 := by
   decide
+
+/-! ## Constructive Refutation of Naive DFS & Cosine-Only Approx KV Reuse -/
+
+/-- Strict 0-ULP C4 diamond composer gate: visits shared root once and forbids
+    shifted-state reuse whenever `strictZeroUlp = true`, regardless of cosine similarity. -/
+def cfourDiamondZeroUlpSafe (p : Nat × Nat × Bool × Bool) : Bool :=
+  let (cosMilli, threshMilli, strictZeroUlp, allowApprox) := p
+  (!strictZeroUlp) && allowApprox && (cosMilli ≥ threshMilli)
+
+/-- Naive speculative grafter ignores `strictZeroUlp` whenever cosine similarity passes. -/
+def naiveCosineOnlyApproxReuse (p : Nat × Nat × Bool × Bool) : Bool :=
+  let (cosMilli, threshMilli, _, allowApprox) := p
+  allowApprox && (cosMilli ≥ threshMilli)
+
+/-- Constructive `AlgorithmicRefutation`: at `(cos=990, thresh=950, strictZeroUlp=true, allowApprox=true)`,
+    the naive cosine-only grafter enables approximate KV reuse while real `plan-hot-suffix-graft`
+    strictly forces `reuse-shifted-state? = false` under `strict-zero-ulp? = true`. -/
+theorem diamond_suffix_naive_dfs_and_approx_zero_ulp_refuted :
+    ¬ (∀ x, (cfourDiamondZeroUlpSafe x == naiveCosineOnlyApproxReuse x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(990, 950, true, true)]
+    cfourDiamondZeroUlpSafe
+    naiveCosineOnlyApproxReuse
+    (fun _ s o => s == o)
+    (990, 950, true, true)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract diamondSuffixSalvageContract
+  entry:          diamondSuffixSalvageEntry
+  require_probes: [conformanceProbe "diamond-suffix-salvage:quint-loader-check",
+                   goalAttackProbe "diamond-suffix-salvage:goal:emmu-shortlist-diamond-wave-and-single-root-corner",
+                   goalAttackProbe "diamond-suffix-salvage:goal:emmu-shortlist-diamond-master-safety",
+                   optimizationRefuteProbe "diamond-suffix-salvage:attack:diamond-suffix-naive-dfs-and-approx-zero-ulp-counterexample"]
+  proves:         [salvage_strictly_beats_chain_reset,
+                   greedyVerifyCount_sound,
+                   ast_skeleton_budget_conserved,
+                   shortlist_lmhead_bytes_saved,
+                   diamond_suffix_naive_dfs_and_approx_zero_ulp_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.EmmuShortlistC4Diamond

@@ -17,6 +17,10 @@
     7. `moe_strata_live_pin_prevents_evict_and_zero_leak_on_unwind`
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.Step2DraftProviderMixedDepthMoe
 
 /-- DraftProvider precedence order:
@@ -153,5 +157,51 @@ theorem moe_strata_live_pin_prevents_evict_and_zero_leak_on_unwind
     pinnedAfter = 0 := by
   dsimp only
   omega
+
+/-! ## Constructive Refutation of Naive Short-Match & Unmerged-Trie Suffix Drafting -/
+
+/-- Exact longest-match-first suffix selector honoring `minNFloor` and prefix deduplication. -/
+def longestPrefixSuffixDraftSelect (p : Nat × Nat × Nat × Nat × Nat) : Nat :=
+  let (longLen, shortLen, floorLen, longTok, shortTok) := p
+  if longLen ≥ floorLen && longLen ≥ shortLen then longTok
+  else if shortLen ≥ floorLen then shortTok
+  else 0
+
+/-- Naive recency-only short-match drafter ignores longest-match priority and `minNFloor`. -/
+def naiveShortMatchSuffixSelect (p : Nat × Nat × Nat × Nat × Nat) : Nat :=
+  let (_, _, _, _, shortTok) := p
+  shortTok
+
+/-- Constructive `AlgorithmicRefutation`: when a 4-gram continuation (`77`) competes with
+    a noisier 2-gram continuation (`88`) at floor `3`, naive recency picks `88` while real
+    `suffix-drafter-propose-into!` strictly selects the longest 4-gram match `77`. -/
+theorem suffix_automaton_naive_short_match_and_dup_trie_refuted :
+    ¬ (∀ x, (longestPrefixSuffixDraftSelect x == naiveShortMatchSuffixSelect x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(4, 2, 3, 77, 88)]
+    longestPrefixSuffixDraftSelect
+    naiveShortMatchSuffixSelect
+    (fun _ s o => s == o)
+    (4, 2, 3, 77, 88)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract suffixAutomatonDrafterContract
+  entry:          suffixAutomatonDrafterEntry
+  require_probes: [conformanceProbe "suffix-automaton-drafter:quint-loader-check",
+                   goalAttackProbe "suffix-automaton-drafter:goal:draft-provider-mixed-depth-tree-corner",
+                   goalAttackProbe "suffix-automaton-drafter:goal:draft-provider-mixed-depth-master-safety",
+                   algebraicLawRefuteProbe "suffix-automaton-drafter:attack:suffix-automaton-naive-short-match-and-dup-trie-counterexample"]
+  proves:         [mixed_depth_layer_compute_strict_savings,
+                   mixed_depth_coda_restore_exact_for_hard_only,
+                   moe_strata_live_pin_prevents_evict_and_zero_leak_on_unwind,
+                   suffix_automaton_naive_short_match_and_dup_trie_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Step2DraftProviderMixedDepthMoe

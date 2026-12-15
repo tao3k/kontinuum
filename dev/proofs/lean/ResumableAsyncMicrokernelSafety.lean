@@ -8,6 +8,10 @@
 --
 -- Verified with `lean -DwarningAsError=true` (zero external imports, zero holes).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.ResumableAsyncMicrokernel
 
 /-- Constants aligned with ADR-0112..0113, ADR-0122, REQ-IDWR-69..71, REQ-EMMU-78..79. -/
@@ -348,5 +352,50 @@ theorem full_drain_async_ledger_zero_leaks (l : AsyncWaveLedger) (hwf : l.wf) :
   unfold AsyncWaveLedger.reap
   dsimp only
   omega
+
+/-! ## Constructive Refutation of Naive Stale-Branch & Unverified-Drift Admission -/
+
+/-- Guarded six-plane coordinator admits a commit iff winner epoch matches live epoch
+    and the candidate cone has zero dirty drift bits. -/
+def guardedResumableCommitAdmit (p : Nat × Nat × Nat) : Bool :=
+  let (liveEpoch, branchEpoch, dirtyConeMask) := p
+  (branchEpoch == liveEpoch) && (dirtyConeMask == 0)
+
+/-- Naive coordinator admits any completed branch without checking M8 epoch or M9 dirty cone. -/
+def naiveUnfencedResumableCommit (_p : Nat × Nat × Nat) : Bool :=
+  true
+
+/-- Constructive `AlgorithmicRefutation`: on `(liveEpoch=5, branchEpoch=4, dirtyConeMask=4)`,
+    the naive unfenced coordinator admits stale branch + dirty cone while real
+    `long-horizon-resumable-coordinator` strictly rejects both M8 and M9 hazards. -/
+theorem resumable_coordinator_naive_stale_branch_and_drift_refuted :
+    ¬ (∀ x, (guardedResumableCommitAdmit x == naiveUnfencedResumableCommit x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(5, 4, 4)]
+    guardedResumableCommitAdmit
+    naiveUnfencedResumableCommit
+    (fun _ s o => s == o)
+    (5, 4, 4)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract longHorizonResumableCoordinatorContract
+  entry:          longHorizonResumableCoordinatorEntry
+  require_probes: [conformanceProbe "long-horizon-resumable-coordinator:quint-loader-check",
+                   goalAttackProbe "long-horizon-resumable-coordinator:goal:resumable-async-microkernel-commit-and-version-corner",
+                   goalAttackProbe "long-horizon-resumable-coordinator:goal:resumable-async-microkernel-master-safety",
+                   optimizationRefuteProbe "long-horizon-resumable-coordinator:attack:long-horizon-resumable-naive-stale-branch-and-unverified-drift-counterexample"]
+  proves:         [graded_k_always_within_bounds,
+                   low_margin_marks_cegar_dirty,
+                   causal_leaf_tail_in_bounds,
+                   full_drain_async_ledger_zero_leaks,
+                   resumable_coordinator_naive_stale_branch_and_drift_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.ResumableAsyncMicrokernel

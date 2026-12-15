@@ -20,7 +20,8 @@
       "bitemporal-federated-lineage",
       "long-horizon-lineage-coordinator",
       "overclock-pareto-calibration",
-      "bitemporal-cone-eval"
+      "bitemporal-cone-eval",
+      "long-horizon-resumable-coordinator"
     ]
   }
 }

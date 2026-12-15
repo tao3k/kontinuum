@@ -244,7 +244,16 @@
     (let ((sp (make-padded-cpu-stripes)))
       (padded-cpu-stripe-inc! (car sp))
       (assert-eq! 'stripe-sum-1 (padded-cpu-stripe-sum (car sp)) 1))
-    (assert-eq! 'ce-radius-cap (gambit-emmu-slab-record-counterexample! slab 5 10) 9))
+    (assert-eq! 'ce-radius-cap (gambit-emmu-slab-record-counterexample! slab 5 10) 9)
+    (assert-eq! 'ce-radius-persisted (gambit-emmu-slab-trust-radius slab 5) 9)
+    (assert-eq! 'ce-radius-shrinks (cdr (assq 'radius-shrinks (gambit-emmu-slab-stats slab))) 1)
+    ;; Verify dir-delete clears slot-dir-keys reverse mapping on valid slot and ignores absent keys safely.
+    (gambit-emmu-slab-dir-put! slab 777 2)
+    (assert-eq! 'dir-delete-hit (gambit-emmu-slab-dir-delete! slab 777) #t)
+    (assert-eq! 'dir-delete-clears-slot-key (u64vector-ref (gambit-emmu-slab-slot-dir-keys slab) 2) 0)
+    (gambit-emmu-slab-dir-put! slab 888 7)
+    (assert-eq! 'dir-delete-miss (gambit-emmu-slab-dir-delete! slab 999999) #f)
+    (assert-true! 'dir-delete-miss-preserves-slot7 (> (u64vector-ref (gambit-emmu-slab-slot-dir-keys slab) 7) 0)))
   ;; Verify DUSA lane packing clamp & ShortCircuitEmmu POO contract admissibility
   (let ((w3  (dusa-pack-lanes (u8vector 1 2 3)))
         (w30 (dusa-pack-lanes (make-u8vector 30 3)))

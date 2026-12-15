@@ -1,0 +1,35 @@
+{
+  "name": "long-horizon-resumable-coordinator",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-conv",
+    "witness-replay"
+  ],
+  "main": "resumable_async_microkernel",
+  "spec": "dev/proofs/quint/resumable-async-microkernel/resumable_async_microkernel.qnt",
+  "sources": [
+    "reasoning/lineage/long-horizon-resumable-coordinator.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/lineage/long-horizon-resumable-coordinator-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "resumable-async-microkernel-commit-and-version-corner",
+      "predicate": "committedCount >= 1 and s0Version == committedCount and allInvariants",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "resumable-async-microkernel-master-safety",
+      "predicate": "allInvariants"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "long-horizon-resumable-naive-stale-branch-and-unverified-drift-counterexample"
+    }
+  ]
+}

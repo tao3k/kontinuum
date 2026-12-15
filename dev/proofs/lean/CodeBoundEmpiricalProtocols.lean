@@ -521,9 +521,29 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-shared-table-and-atomic-stats-safety:goal:cow-gated-table-and-atomic-stats-corner",
                      goalAttackProbe "global-shared-table-and-atomic-stats-safety:goal:zero-lost-increments-or-bucket-corruption",
                      backwardRefuteProbe "global-shared-table-and-atomic-stats-safety:attack:unlocked-stats-vector-rmw-lost-increment"]
+  bind: diamondSuffixSalvageProtocol entry: diamondSuffixSalvageEntry
+    require_probes: [conformanceProbe "diamond-suffix-salvage:quint-loader-check",
+                     goalAttackProbe "diamond-suffix-salvage:goal:emmu-shortlist-diamond-wave-and-single-root-corner",
+                     goalAttackProbe "diamond-suffix-salvage:goal:emmu-shortlist-diamond-master-safety",
+                     optimizationRefuteProbe "diamond-suffix-salvage:attack:diamond-suffix-naive-dfs-and-approx-zero-ulp-counterexample"]
+  bind: moeSpineShaperProtocol entry: moeSpineShaperEntry
+    require_probes: [conformanceProbe "moe-spine-shaper:quint-loader-check",
+                     goalAttackProbe "moe-spine-shaper:goal:moe-ple-burst-active-pinned-wave-corner",
+                     goalAttackProbe "moe-spine-shaper:goal:moe-ple-burst-master-safety",
+                     optimizationRefuteProbe "moe-spine-shaper:attack:moe-spine-naive-wide-fork-union-blowup-counterexample"]
+  bind: suffixAutomatonDrafterProtocol entry: suffixAutomatonDrafterEntry
+    require_probes: [conformanceProbe "suffix-automaton-drafter:quint-loader-check",
+                     goalAttackProbe "suffix-automaton-drafter:goal:draft-provider-mixed-depth-tree-corner",
+                     goalAttackProbe "suffix-automaton-drafter:goal:draft-provider-mixed-depth-master-safety",
+                     algebraicLawRefuteProbe "suffix-automaton-drafter:attack:suffix-automaton-naive-short-match-and-dup-trie-counterexample"]
+  bind: longHorizonResumableCoordinatorProtocol entry: longHorizonResumableCoordinatorEntry
+    require_probes: [conformanceProbe "long-horizon-resumable-coordinator:quint-loader-check",
+                     goalAttackProbe "long-horizon-resumable-coordinator:goal:resumable-async-microkernel-commit-and-version-corner",
+                     goalAttackProbe "long-horizon-resumable-coordinator:goal:resumable-async-microkernel-master-safety",
+                     optimizationRefuteProbe "long-horizon-resumable-coordinator:attack:long-horizon-resumable-naive-stale-branch-and-unverified-drift-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Two Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Six Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

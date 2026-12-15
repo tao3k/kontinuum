@@ -25,7 +25,15 @@
       "emmu-stratified-quant-cow",
       "emmu-streaming-fabric-codec",
       "global-seqlock-fence-safety",
-      "plas-tree-reshaper"
+      "plas-tree-reshaper",
+      "resumable-wiring-and-holographic-moe",
+      "weight-wiring-and-attention-cert",
+      "serving-acceleration-convergence",
+      "cold-boot-and-mmap-prefill",
+      "breaker-birth-and-sse-framing",
+      "diamond-suffix-salvage",
+      "moe-spine-shaper",
+      "suffix-automaton-drafter"
     ]
   }
 }

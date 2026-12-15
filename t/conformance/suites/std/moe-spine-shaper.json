@@ -1,0 +1,35 @@
+{
+  "name": "moe-spine-shaper",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "moe_ple_burst",
+  "spec": "dev/proofs/quint/moe-ple-burst/moe_ple_burst.qnt",
+  "sources": [
+    "std/algorithms/moe-spine-shaper.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/moe-spine-shaper-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "moe-ple-burst-active-pinned-wave-corner",
+      "predicate": "pinned.size() >= 1 and invAll",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "moe-ple-burst-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "moe-spine-naive-wide-fork-union-blowup-counterexample"
+    }
+  ]
+}

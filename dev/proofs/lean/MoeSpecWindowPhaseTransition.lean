@@ -20,6 +20,10 @@
       verify rather than serial `B=1` bytes per *accepted* token.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.Challenge.C1MoeSpecWindow
 
 /-! ### 1. List-Based Exact Unique Expert & Bucket Deduplication -/
@@ -370,5 +374,47 @@ theorem id_strata_eviction_refutation_and_soundness :
       have hne : id ≠ v := fun heq => hnv (heq ▸ hid)
       exact (List.mem_erase_of_ne hne).mpr (hsub id hid)
     · exact ⟨hnd, hcap, hsub⟩
+
+/-! ### 6. Constructive Refutation of Naive Wide-Fork MoE Union Blowup -/
+
+/-- Real MoE spine shaper conservation inequality (`tDraft + tDense + cExp * U < kAcc * (tDense + cExp * topK)`). -/
+def moeSpineBeatsSerialBaseline (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (tDraft, tDense, cExp, topK, unionU, kAcc) := p
+  tDraft + tDense + cExp * unionU < kAcc * (tDense + cExp * topK)
+
+/-- Real spine shaper clamps distinct expert union `U <= 8` before evaluating profitability. -/
+def clampedMoeSpineProfitable (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (tDraft, tDense, cExp, topK, unionU, kAcc) := p
+  moeSpineBeatsSerialBaseline (tDraft, tDense, cExp, topK, Nat.min unionU 8, kAcc)
+
+/-- Constructive `AlgorithmicRefutation`: at `(tDraft=2, tDense=10, cExp=4, topK=4, naiveU=12, kAcc=2)`,
+    unbounded wide-fork union `U=12` fails to beat serial `B=1` (`60 >= 52`) while the
+    `U <= 8` union-capped spine shaper strictly beats serial `B=1` (`44 < 52`). -/
+theorem moe_spine_naive_wide_fork_union_blowup_refuted :
+    ¬ (∀ x, (clampedMoeSpineProfitable x == moeSpineBeatsSerialBaseline x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(2, 10, 4, 4, 12, 2)]
+    clampedMoeSpineProfitable
+    moeSpineBeatsSerialBaseline
+    (fun _ s o => s == o)
+    (2, 10, 4, 4, 12, 2)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract moeSpineShaperContract
+  entry:          moeSpineShaperEntry
+  require_probes: [conformanceProbe "moe-spine-shaper:quint-loader-check",
+                   goalAttackProbe "moe-spine-shaper:goal:moe-ple-burst-active-pinned-wave-corner",
+                   goalAttackProbe "moe-spine-shaper:goal:moe-ple-burst-master-safety",
+                   optimizationRefuteProbe "moe-spine-shaper:attack:moe-spine-naive-wide-fork-union-blowup-counterexample"]
+  proves:         [id_strata_eviction_refutation_and_soundness,
+                   moe_spine_naive_wide_fork_union_blowup_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Challenge.C1MoeSpecWindow

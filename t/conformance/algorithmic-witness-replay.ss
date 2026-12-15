@@ -44,7 +44,7 @@
         :tao3k/kontinuum/std/lease/execution-residency-governor
         :tao3k/kontinuum/std/lease/sparse-expert-residency
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
-        (only-in :clan/poo/object .@ .o .+)
+        (only-in :clan/poo/object .@ .o .+ .call)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-context-drafter
         :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
         :tao3k/kontinuum/std/algorithms/epistemic-sync-governor
@@ -72,13 +72,18 @@
         :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
-        :tao3k/kontinuum/reasoning/temporal-causality/store)
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
+        :tao3k/kontinuum/std/algorithms/moe-spine-shaper
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator)
 
 (export main)
 
 (include "itf-harness.ss")
 (include "algorithmic-witness-replay-ext.ss")
 (include "algorithmic-witness-replay-ext2.ss")
+(include "algorithmic-witness-replay-ext3.ss")
 
 (def (replay-asymmetric-silicon-energy wit exp act)
   (let* ((k-ops (jref wit "kOps"))
@@ -494,6 +499,14 @@
        (replay-pareto-uncapped-sybil-and-non-ulp-custody wit))
       ((string=? prop "naive-single-axis-valid-time-filter-matches-bitemporal-cone-dominance")
        (replay-bitemporal-cone-single-axis-and-unobserved-bypass wit))
+      ((string=? prop "naive-dfs-and-approx-kv-reuse-match-c4-diamond-zero-ulp-salvage")
+       (replay-diamond-suffix-naive-dfs-and-approx-zero-ulp wit))
+      ((string=? prop "naive-wide-fork-moe-drafter-beats-b1-and-respects-union-cap")
+       (replay-moe-spine-naive-wide-fork-union-blowup wit))
+      ((string=? prop "naive-short-match-and-unmerged-trie-match-longest-prefix-suffix-drafter")
+       (replay-suffix-automaton-naive-short-match-and-dup-trie wit))
+      ((string=? prop "naive-stale-branch-and-unverified-drift-match-six-plane-resumable-coordinator")
+       (replay-long-horizon-resumable-naive-stale-branch-and-drift wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

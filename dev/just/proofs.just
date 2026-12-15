@@ -150,24 +150,25 @@ verify-mutations *args:
 verify-quint-spec spec *args:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
+    pol="$root/dev/proofs/quint/quint-policy.json"; \
     t="{{ trim_end_match(spec, '/') }}"; \
     s=$(basename "$t" .qnt); s="${s%_adversarial}"; \
     if [ -x "$lp/.lake/build/bin/leanpoo-verify" ]; then \
       if [ -f "$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-verify" --fast --file "$t" --workers "{{ formal_workers }}" \
-          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+        "$lp/.lake/build/bin/leanpoo-verify" --quint-policy --policy "$pol" \
+          --file "$t" --workers "{{ formal_workers }}" --root "$root" {{ args }}; \
       elif [ -f "dev/proofs/quint/$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-verify" --fast --file "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
-          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+        "$lp/.lake/build/bin/leanpoo-verify" --quint-policy --policy "$pol" \
+          --file "dev/proofs/quint/$t" --workers "{{ formal_workers }}" --root "$root" {{ args }}; \
       elif [ -d "$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-verify" --fast --scan "$t" --workers "{{ formal_workers }}" \
-          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+        "$lp/.lake/build/bin/leanpoo-verify" --quint-policy --policy "$pol" \
+          --scan "$t" --workers "{{ formal_workers }}" --root "$root" {{ args }}; \
       elif [ -d "dev/proofs/quint/$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-verify" --fast --scan "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
-          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+        "$lp/.lake/build/bin/leanpoo-verify" --quint-policy --policy "$pol" \
+          --scan "dev/proofs/quint/$t" --workers "{{ formal_workers }}" --root "$root" {{ args }}; \
       else \
-        "$lp/.lake/build/bin/leanpoo-verify" --fast --scan dev/proofs/quint --only "$s" --workers "{{ formal_workers }}" \
-          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+        "$lp/.lake/build/bin/leanpoo-verify" --quint-policy --policy "$pol" \
+          --only "$s" --workers "{{ formal_workers }}" --root "$root" {{ args }}; \
       fi && echo "QUINT_SPEC_OK (spec=${s})"; \
     else \
       just --justfile "{{ justfile() }}" _formal quint --filter "/${s}" {{ args }} && echo "QUINT_SPEC_OK (spec=${s})"; \
@@ -317,8 +318,7 @@ emit-leanpoo-quint *args: _build-leanpoo-quint-oleans
 
 # Verify all `LeanPoo.Quint` POO specs compile warning-free, checked-in `.qnt` files
 # have 0-byte drift (`--check`), and pass parallel content-addressed cached Quint
-# verification via `LeanPoo.Quint.Runner` (default `--fast`: native Rust `quint test`
-# + `quint run` + red-team negative mutant refutation with 0 JVM startup).
+# verification via `LeanPoo.Quint.Policy` (`dev/proofs/quint/quint-policy.json`).
 [group('proofs')]
 verify-leanpoo-quint *args: _build-leanpoo-quint-oleans
     @set -euo pipefail; \
@@ -327,36 +327,45 @@ verify-leanpoo-quint *args: _build-leanpoo-quint-oleans
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" \
-      --verify --fast --workers "{{ formal_workers }}" \
-      --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}); \
+      --quint-policy --policy "$root/dev/proofs/quint/quint-policy.json" \
+      --workers "{{ formal_workers }}" --root "$root" {{ args }}); \
     echo "KONTINUUM_LEANPOO_QUINT_VERIFY_ALL_OK"
 
-# Verify EVERY `.qnt` specification in `dev/proofs/quint/` directly via
-# `LeanPoo.Quint.Loader` + `LeanPoo.Quint.ProcessGuard` + `LeanPoo.Quint.Runner`
-# (uses compiled native `leanpoo-quint` binary for sub-second cached scans).
+# Verify EVERY `.qnt` specification in `dev/proofs/quint/` via the strict
+# JSON-POO Quint Policy Engine (`LeanPoo.Quint.Policy` + external-import
+# `loadQuintFileResolved` + C4 `$sealed`/`$min`/`$max` contracts + cache).
 [group('proofs')]
 verify-quint-all *args: _build-leanpoo-quint-oleans
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; olean="$root/.cache/lean-olean"; \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
-    "$lp/.lake/build/bin/leanpoo-verify" \
-      --fast --scan dev/proofs/quint --quiet --workers "{{ formal_workers }}" \
-      --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+    "$lp/.lake/build/bin/leanpoo-verify" --quint-policy \
+      --policy "$root/dev/proofs/quint/quint-policy.json" \
+      --quiet --workers "{{ formal_workers }}" --root "$root" {{ args }}; \
     echo "KONTINUUM_QUINT_ALL_VERIFY_OK"
 
-# Verify all `.qnt` files under a specific directory via `LeanPoo.Quint.Loader`
-# + `ProcessGuard` + content-addressed receipt cache.
+# Run declarative Quint Policy verification with custom profile or agent overlay
+# (e.g., `just verify-quint-policy --overlay dev/proofs/quint/overlays/agent-hunt-deep.json`).
+[group('proofs')]
+verify-quint-policy *args:
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
+    "$lp/.lake/build/bin/leanpoo-verify" --quint-policy \
+      --policy "$root/dev/proofs/quint/quint-policy.json" \
+      --workers "{{ formal_workers }}" --root "$root" {{ args }}
+
+# Verify all `.qnt` files under a specific directory via `LeanPoo.Quint.Policy`.
 [group('proofs')]
 verify-quint-dir dir *args:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
-    "$lp/.lake/build/bin/leanpoo-verify" \
-      --fast --scan "{{ dir }}" --workers "{{ formal_workers }}" \
-      --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}
+    "$lp/.lake/build/bin/leanpoo-verify" --quint-policy \
+      --policy "$root/dev/proofs/quint/quint-policy.json" \
+      --scan "{{ dir }}" --workers "{{ formal_workers }}" --root "$root" {{ args }}
 
 # Bounded Apalache SMT model checking + red-team mutant refutation via
-# `LeanPoo.Quint.Runner`'s host-bounded multi-port server pool and receipt cache.
+# declarative `bmc-apalache.json` JSON-POO overlay.
 [group('proofs')]
 verify-leanpoo-quint-bmc *args: _build-leanpoo-quint-oleans
     @set -euo pipefail; \
@@ -365,5 +374,6 @@ verify-leanpoo-quint-bmc *args: _build-leanpoo-quint-oleans
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" \
-      --verify --apalache --mutants --workers 4 \
-      --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }})
+      --quint-policy --policy "$root/dev/proofs/quint/quint-policy.json" \
+      --overlay "$root/dev/proofs/quint/overlays/bmc-apalache.json" \
+      --root "$root" {{ args }})
