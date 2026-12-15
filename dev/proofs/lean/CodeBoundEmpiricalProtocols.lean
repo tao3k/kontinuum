@@ -332,9 +332,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-atomic-box-cas-rmw:goal:cas-rmw-slot-cap-and-drain-corner",
                      goalAttackProbe "global-atomic-box-cas-rmw:goal:zero-lost-update-or-dup-slot-regression",
                      backwardRefuteProbe "global-atomic-box-cas-rmw:attack:nonatomic-rmw-lost-update-race"]
+  bind: executionResidencyGovernorProtocol entry: executionResidencyGovernorEntry
+    require_probes: [conformanceProbe "execution-residency-governor:quint-loader-check",
+                     goalAttackProbe "execution-residency-governor:goal:exec-residency-breaker-and-recycle-corner",
+                     goalAttackProbe "execution-residency-governor:goal:execution-residency-governor-master-safety",
+                     optimizationRefuteProbe "execution-residency-governor:attack:exec-residency-high-pressure-stale-release-counterexample"]
+  bind: sparseExpertResidencyProtocol entry: sparseExpertResidencyEntry
+    require_probes: [conformanceProbe "sparse-expert-residency:quint-loader-check",
+                     goalAttackProbe "sparse-expert-residency:goal:sparse-expert-wave-pin-and-pressure-shift-corner",
+                     goalAttackProbe "sparse-expert-residency:goal:sparse-expert-residency-master-safety",
+                     theoreticalBoundRefuteProbe "sparse-expert-residency:attack:sparse-expert-naive-pinned-evict-counterexample"]
+  bind: jointToolEffectHandoffRewindProtocol entry: jointToolEffectHandoffRewindEntry
+    require_probes: [conformanceProbe "joint-tool-effect-handoff-rewind:quint-loader-check",
+                     goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-commit-reject-and-floor-breach-corner",
+                     goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-effect-handoff-rewind-master-safety",
+                     algebraicLawRefuteProbe "joint-tool-effect-handoff-rewind:attack:joint-tool-ghost-handoff-floor-breach-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty-Seven Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

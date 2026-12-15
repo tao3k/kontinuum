@@ -16,6 +16,9 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.ExecutionResidencyGovernorSafety
 
@@ -320,5 +323,46 @@ theorem thm24_exec_patch_batch_fold_sound
     (patches : List (Patch ExecResidencySlot ExecResidencySlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+/-! ## 5. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def execHighPressureWitness : Bool × Bool × Nat :=
+  (true, true, 3)
+
+def execGuardedDecodeAdmit (p : Bool × Bool × Nat) : Bool :=
+  let (ag, ma, lvl) := p
+  decodeWaveAdmit ag ma lvl
+
+def naiveAlwaysAdmitDecode (_p : Bool × Bool × Nat) : Bool :=
+  true
+
+theorem exec_unguarded_high_pressure_and_stale_release_refuted_constructively :
+    ¬ (∀ p : Bool × Bool × Nat,
+      (execGuardedDecodeAdmit p == naiveAlwaysAdmitDecode p) = true) :=
+  refuteOptimization_disproves [execHighPressureWitness]
+    execGuardedDecodeAdmit
+    naiveAlwaysAdmitDecode
+    (fun _ a b => a == b)
+    execHighPressureWitness rfl
+
+bind_code_contract executionResidencyGovernorContract
+  entry: executionResidencyGovernorEntry
+  require_probes: [conformanceProbe "execution-residency-governor:quint-loader-check",
+                   goalAttackProbe "execution-residency-governor:goal:exec-residency-breaker-and-recycle-corner",
+                   goalAttackProbe "execution-residency-governor:goal:execution-residency-governor-master-safety",
+                   optimizationRefuteProbe "execution-residency-governor:attack:exec-residency-high-pressure-stale-release-counterexample"]
+  proves: [thm4_dram_reclaim_unconditionally_breaker_immune,
+           thm5_decode_wave_fail_closed_under_breaker,
+           thm9_prewarm_suppressed_at_elevated_pressure,
+           thm23_exec_patch_exact_unbounded,
+           exec_unguarded_high_pressure_and_stale_release_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.ExecutionResidencyGovernorSafety

@@ -19,6 +19,9 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.SparseExpertResidencySafety
 
@@ -340,5 +343,44 @@ theorem sparse_residency_patch_batch_fold_sound
     (patches : List (Patch SparseResidencySlot SparseResidencySlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+/-! ## 5. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def sparsePinnedTierWitness : ExpertResidencyTier :=
+  .wavePinnedActive
+
+def naiveFlatAlwaysEvictable (_t : ExpertResidencyTier) : Bool :=
+  true
+
+theorem sparse_expert_naive_flat_eviction_refuted_constructively :
+    ¬ (∀ t : ExpertResidencyTier,
+      (evictableTier t == naiveFlatAlwaysEvictable t) = true) :=
+  refuteOptimization_disproves [sparsePinnedTierWitness]
+    evictableTier
+    naiveFlatAlwaysEvictable
+    (fun _ a b => a == b)
+    sparsePinnedTierWitness rfl
+
+bind_code_contract sparseExpertResidencyContract
+  entry: sparseExpertResidencyEntry
+  require_probes: [conformanceProbe "sparse-expert-residency:quint-loader-check",
+                   goalAttackProbe "sparse-expert-residency:goal:sparse-expert-wave-pin-and-pressure-shift-corner",
+                   goalAttackProbe "sparse-expert-residency:goal:sparse-expert-residency-master-safety",
+                   theoreticalBoundRefuteProbe "sparse-expert-residency:attack:sparse-expert-naive-pinned-evict-counterexample"]
+  proves: [spine_never_evictable,
+           wave_pinned_never_evictable,
+           trace_preserves_budget_invariant,
+           micro_wave_partition_complete,
+           micro_wave_partition_feasible,
+           trim_scratch_monotonic_and_preserves_active_pin,
+           sparse_expert_naive_flat_eviction_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.SparseExpertResidencySafety

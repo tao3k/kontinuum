@@ -1,0 +1,60 @@
+{
+  "premiseRules": [
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-raw-box-${self.opTag}",
+      "domain": "concurrency-safety",
+      "pattern": "${self.opPattern}",
+      "$variants": [
+        { "opTag": "set-box", "opPattern": "(set-box!" },
+        { "opTag": "unbox", "opPattern": "(unbox " },
+        { "opTag": "unsafe-set-box", "opPattern": "(##set-box!" },
+        { "opTag": "unsafe-unbox", "opPattern": "(##unbox " }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "closed-attack-witness-schema-registry",
+      "domain": "formal-evidence",
+      "kind": "closedRegistry",
+      "roots": ["dev/proofs/attacks"],
+      "suffixes": [".json"],
+      "extractPrefix": "leanpoo.",
+      "registry": {
+        "$import": "t/conformance/prod-planes.json#attackSchemaRegistry"
+      }
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "atomic-cell-capability-contract-across-files",
+      "domain": "concurrency-safety",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["std/contracts", "runtime/concurrency"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "requiredTokens": [
+        "make-atomic-box",
+        "atomic-box-ref",
+        "atomic-box-set!",
+        "atomic-box-compare-and-swap!",
+        "atomic-box-swap!"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "lean-code-bound-bridge-across-files",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "CodeBoundEmpiricalProtocols",
+        "LiveRefutationReceipts",
+        "bind_code_contract"
+      ]
+    }
+  ]
+}

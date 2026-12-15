@@ -18,6 +18,7 @@
         (only-in :std/encoding/json/util read-json json->alist)
         (only-in :tao3k/kontinuum/std/telemetry/collector telemetry-sink-read-slot)
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool actor-direct-call)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor)
 
@@ -150,17 +151,36 @@
           (fail! "pd-slab-waiter-woke-prematurely"))
         (unless (fx= (atomic-fxbox-ref got-cnt (memory-order acquire)) 2)
           (fail! "pd-slab-waiter-cnt-mismatch" 'cnt (atomic-fxbox-ref got-cnt (memory-order acquire))))))
+    ;; Try-take-ready telemetry decrement check: draining ready slabs MUST decrement live-slabs & live-bytes!
+    (let* ((t-stream 93)
+           (st-pre   (pd-slab-stage-stats))
+           (l-pre    (stat-ref st-pre 'live-slabs))
+           (b-pre    (stat-ref st-pre 'live-bytes)))
+      (pd-slab-stage-put-item! stage-id "peer-try" t-stream 0 't0 32 shm?: #t)
+      (let-values (((ready? _sl cnt bts) (pd-slab-stage-try-take-ready! stage-id t-stream 1)))
+        (unless (and ready? (fx= cnt 1) (fx= bts 32))
+          (fail! "pd-slab-try-take-ready-mismatch" 'ready ready? 'cnt cnt 'bts bts)))
+      (let ((st-post (pd-slab-stage-stats)))
+        (unless (and (fx= (stat-ref st-post 'live-slabs) l-pre)
+                     (fx= (stat-ref st-post 'live-bytes) b-pre))
+          (fail! "pd-slab-try-take-ready-telemetry-leak"
+                 'live-before l-pre 'live-after (stat-ref st-post 'live-slabs)
+                 'bytes-before b-pre 'bytes-after (stat-ref st-post 'live-bytes)))))
     (pd-slab-stage-purge-stage! stage-id)
     (pd-slab-stage-bind-release-hook! stage-id #f)
     (displayln "[REFUTE-PROBE] kind=concurrency id=pd-slab-stage:no-closed-ct-zombie-after-purge")))
 
 ;; Live shard telemetry-effect & real shard-epoch restart verification probe.
 (def (probe-supervisor-telemetry-and-shard-epoch!)
-  (let ((sup (make-test-supervisor)))
+  (let* ((sup    (make-test-supervisor))
+         (sv     (adaptive-actor-supervisor-shards-vec sup))
+         (sh0    (vector-ref sv 0))
+         (peer0  #f))
     (unwind-protect
-      (let* ((sv  (adaptive-actor-supervisor-shards-vec sup))
-             (sh0 (vector-ref sv 0))
-             (ep0 (adaptive-actor-shard-epoch sh0)))
+      (let ((ep0 (adaptive-actor-shard-epoch sh0))
+            (win (adaptive-actor-supervisor-restart-window-ms sup)))
+        (unless (fx> win 10)
+          (fail! "sup-restart-window-clamped-too-low" 'win win))
         (let-values (((_c0 sum0 _mx0 _l0) (telemetry-sink-read-slot default-adaptive-actor-telemetry-sink 0)))
           (let ((r (adaptive-actor-dispatch-call! sup
                      (lambda () (perform fx-actor-telemetry 0 7) 'ok))))
@@ -172,8 +192,19 @@
         (let ((fres (adaptive-actor-trigger-shard-fault! sup 0 'epoch-probe))
               (ep1  (adaptive-actor-shard-epoch sh0)))
           (unless (and (eq? fres 'restarted) (fx> ep1 ep0))
-            (fail! "sup-shard-epoch-not-restarted" 'res fres 'ep0 ep0 'ep1 ep1))))
-      (stop-adaptive-actor-supervisor! sup))))
+            (fail! "sup-shard-epoch-not-restarted" 'res fres 'ep0 ep0 'ep1 ep1))
+          (set! peer0 (adaptive-actor-shard-peer-slot sh0))))
+      (stop-adaptive-actor-supervisor! sup))
+    ;; After `stop-adaptive-actor-supervisor!`, shard peer MUST have received 'stop and terminated
+    (when peer0
+      (let ((still-alive?
+              (with-catch
+                (lambda (_e) #f)
+                (lambda ()
+                  (eq? (actor-direct-call peer0 'stop proto:/kontinuum-adaptive-actor-pool timeout: 0.15)
+                       'stopped)))))
+        (when still-alive?
+          (fail! "sup-shard-peer-survived-stop"))))))
 
 (def (replay-trace! path)
   (let* ((doc      (call-with-input-file path read-json))

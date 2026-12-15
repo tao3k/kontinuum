@@ -1,0 +1,48 @@
+{
+  "name": "sparse-expert-residency",
+  "extends": "native-gxtest",
+  "domains": [
+    "theoretical-bound",
+    "optimization-refinement",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/sparse_expert_residency_spec.qnt",
+  "main": "sparse_expert_residency_spec",
+  "sources": [
+    "std/lease/sparse-expert-residency.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/lease/sparse-expert-residency-pure-pbt-test.ss"
+  ],
+  "fault": {
+    "anchor": "pinCount.get(victim) == 0,",
+    "mutant": "pinCount.get(victim) >= 0,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "sparse-expert-wave-pin-and-pressure-shift-corner",
+      "predicate": "waveActive and activeSubWave.size() >= 1 and expertBudget == 1",
+      "mode": "reach",
+      "maxSamples": 600,
+      "maxSteps": 30
+    },
+    {
+      "name": "sparse-expert-residency-master-safety",
+      "predicate": "InvAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "sparse-expert-naive-pinned-evict-counterexample",
+      "traceFile": "dev/proofs/attacks/sparse-expert-naive-pinned-evict-counterexample.json",
+      "expectRejected": true,
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ]
+    }
+  ]
+}

@@ -239,6 +239,14 @@
         (check (u64vector-ref out10 1) => 1)
         (packstore-close! ps)
         (check (file-exists? path) => #t)
+        ;; Re-open persisted packstore from disk to verify full binary deserialization & bounds checks
+        (let ((ps2 (packstore-open path 64 64 65536)))
+          (check (content-packstore? ps2) => #t)
+          (packstore-stats! ps2 out10)
+          (check (u64vector-ref out10 1) => 1)
+          (check (packstore-restore! ps2 1 (make-u8vector 32 8) (make-u8vector 32 5)
+                                     (make-f32vector 16 0.0) r-heads 2 8 r-seam 8 out10) => 1)
+          (packstore-close! ps2))
         ;; Verify standalone atomic cartridge header flag `+cart-flag-has-cow+` when `cow-cnt > 0`
         (let* ((cpath (string-append path ".kcart"))
                (out6  (make-u64vector 6 0))

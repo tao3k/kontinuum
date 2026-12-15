@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -479,5 +483,48 @@ theorem joint_const_envelope_dominates_transcript
     st.peakPayloadSlots < horizon := by
   rcases hSafe with ⟨_, _, _, _, _, _, _, _, _, hPeak, _, _, _⟩
   omega
+
+/-! ## Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def jointFloorWitness : Nat × Nat :=
+  (12, 24)
+
+def guardedFloorRewindAdmit (p : Nat × Nat) : Bool :=
+  let (targetPos, floorPos) := p
+  decide (floorPos ≤ targetPos)
+
+def naiveUnguardedFloorRewindAdmit (_p : Nat × Nat) : Bool :=
+  true
+
+theorem joint_naive_ghost_handoff_and_floor_breach_refuted_constructively :
+    ¬ (∀ p : Nat × Nat,
+      (guardedFloorRewindAdmit p == naiveUnguardedFloorRewindAdmit p) = true) :=
+  refuteOptimization_disproves [jointFloorWitness]
+    guardedFloorRewindAdmit
+    naiveUnguardedFloorRewindAdmit
+    (fun _ a b => a == b)
+    jointFloorWitness rfl
+
+bind_code_contract jointToolEffectHandoffRewindContract
+  entry: jointToolEffectHandoffRewindEntry
+  require_probes: [conformanceProbe "joint-tool-effect-handoff-rewind:quint-loader-check",
+                   goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-commit-reject-and-floor-breach-corner",
+                   goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-effect-handoff-rewind-master-safety",
+                   algebraicLawRefuteProbe "joint-tool-effect-handoff-rewind:attack:joint-tool-ghost-handoff-floor-breach-counterexample"]
+  proves: [arbitrary_joint_trace_preserves_safety,
+           compensated_tool_handoff_rejected,
+           uncommitted_tool_handoff_rejected,
+           irreversible_floor_rewind_blocked,
+           unclosed_think_handoff_rejected,
+           joint_const_envelope_dominates_transcript,
+           joint_naive_ghost_handoff_and_floor_breach_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.JointToolEffectHandoffAndRewindSafety

@@ -198,6 +198,23 @@
     (assert-eq! 'b-closed (lazy-overclock-closed? ctx) #t)
     (assert-eq! 'b-post-alloc (lazy-alloc-overclock! ctx 0 +unit-bytes+) 0)
     (assert-eq! 'b-post-epoch (lazy-advance-epoch! ctx) 0))
+  ;; C4 rank auto-eviction order probe: higher C4 rank (30) MUST be evicted before lower rank (10)
+  (let ((c2 (lazy-overclock-create 1 4 +unit-bytes+ (* 16 +unit-bytes+) 0 1)))
+    (lazy-set-c4-rank! c2 0 0 10)
+    (lazy-set-c4-rank! c2 0 1 30)
+    (lazy-load-expert! c2 0 0)
+    (lazy-load-expert! c2 0 1)
+    (lazy-alloc-overclock! c2 0 (* 2 +unit-bytes+))
+    (lazy-overclock-with-lock c2
+      (lambda ()
+        (vector-set! (lazy-overclock-ctx-hot-pool-slabs c2) 0 'slab-r10)
+        (vector-set! (lazy-overclock-ctx-hot-pool-slabs c2) 1 'slab-r30)
+        (lazy-overclock-ctx-hot-pool-slots-set! c2 2)
+        (lazy-overclock-ctx-hot-pool-bytes-set! c2 (* 2 +unit-bytes+))))
+    (assert-eq! 'c4-shed-1 (lazy-shed-overclock! c2 +unit-bytes+) +unit-bytes+)
+    (assert-eq! 'c4-keep-low-rank (and (vector-ref (lazy-overclock-ctx-hot-pool-slabs c2) 0) #t) #t)
+    (assert-eq! 'c4-evict-high-rank (vector-ref (lazy-overclock-ctx-hot-pool-slabs c2) 1) #f)
+    (lazy-overclock-destroy! c2))
   (displayln "[REFUTE-PROBE] kind=boundary id=lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard"))
 
 ;; Live Red-Team Concurrency Probe:

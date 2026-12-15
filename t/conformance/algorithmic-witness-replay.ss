@@ -40,11 +40,15 @@
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
-        :tao3k/kontinuum/std/lease/memory-floor-governor)
+        :tao3k/kontinuum/std/lease/memory-floor-governor
+        :tao3k/kontinuum/std/lease/execution-residency-governor
+        :tao3k/kontinuum/std/lease/sparse-expert-residency
+        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff)
 
 (export main)
 
 (include "itf-harness.ss")
+(include "algorithmic-witness-replay-ext.ss")
 
 (def (replay-asymmetric-silicon-energy wit exp act)
   (let* ((k-ops (jref wit "kOps"))
@@ -349,268 +353,6 @@
             (displayln "[WITNESS-UNREJECTED] bad-adm=" bad-adm? " obs-cost=" obs-cost)
             (exit 0)))))))
 
-(def (replay-graph-diff-overlap wit)
-  (let* ((na    (jref wit "nodeA"))
-         (nb    (jref wit "nodeB"))
-         (nb-ok (jref wit "disjointNodeB"))
-         (ca    (jref wit "coneA"))
-         (cb    (jref wit "coneB"))
-         (toks  (jref wit "tokensPerOp"))
-         (gdm   (graph-diff-morphism-create 64))
-         (ep0   (graph-diff-epoch gdm)))
-    (graph-diff-stage-reset! gdm)
-    (graph-diff-stage-push! gdm na 11 ep0 ca #t toks)
-    (graph-diff-stage-push! gdm nb 22 ep0 cb #t toks)
-    (let* ((bad-res (graph-diff-commit-staged-fast! gdm))
-           (ep1     (graph-diff-epoch gdm)))
-      (graph-diff-stage-reset! gdm)
-      (graph-diff-stage-push! gdm na 11 ep1 ca #t toks)
-      (graph-diff-stage-push! gdm nb-ok 22 ep1 cb #t toks)
-      (let ((ok-res (graph-diff-commit-staged-fast! gdm)))
-        (unless (eq? ok-res 'committed)
-          (displayln "[WITNESS-CONTROL-FAIL] disjoint graph-diff commit failed: " ok-res)
-          (exit 0))
-        (if (and (eq? bad-res 'reject-overlap) (fx= ep1 ep0))
-          (begin
-            (displayln "[WITNESS-REJECTED] graph-diff-morphism rejected overlapping write-set commit: " bad-res)
-            (exit 1))
-          (begin
-            (displayln "[WITNESS-UNREJECTED] bad-res=" bad-res " ep0=" ep0 " ep1=" ep1)
-            (exit 0)))))))
-
-(def (replay-sediment-naive-ttl wit)
-  (let* ((ttl-days (jref wit "ttlDays"))
-         (age-days (jref wit "ageDays"))
-         (eid      (jref wit "entityId"))
-         (rank     (jref wit "authorityRank"))
-         (naive-ok? (<= age-days ttl-days))
-         (n0 (make-epistemic-org-node
-               eid #f eid 1 0 eid '("invariant") '(("CONTENT_DIGEST" . "d0"))
-               '() '() '() #f 'committed 0 1 99999 1 rank "orbital_a" 64 32 16 '()))
-         (ht (make-hash-table)))
-    (hash-put! ht eid n0)
-    (let* ((idx  (epistemic-build-org-graph-index (make-epistemic-org-graph (list n0) '() ht)))
-           (proj (micro-graphar-compile-index idx generation-id: 1 domain-id: "orbital_a"))
-           (hfn  (lambda (s) (number->string (string-length s) 16)))
-           (man  (sediment-build-snapshot-manifest proj hfn domain-id: "orbital_a" created-kt: 1))
-           (hr   (sediment-hydrate-zero-trust man "orbital_a" hfn simulated-age-days: age-days))
-           (eids (map sediment-fact-record-entity-id (sediment-hydration-receipt-active-facts hr))))
-      (if (and (sediment-hydration-receipt-admitted? hr)
-               (pair? (member eid eids))
-               (not naive-ok?))
-        (begin
-          (displayln "[WITNESS-REJECTED] epistemic-sediment-lifecycle retained " eid
-                     " at age=" age-days "d while naive TTL=" ttl-days "d dropped it")
-          (exit 1))
-        (begin
-          (displayln "[WITNESS-UNREJECTED] retained=" (pair? (member eid eids)) " naive=" naive-ok?)
-          (exit 0))))))
-
-(def (replay-worklist-dred-cycle wit)
-  (let* ((nodes-list (jref wit "cycleNodes"))
-         (a-id (car nodes-list))
-         (b-id (cadr nodes-list))
-         (n-root (make-epistemic-org-node
-                   "grounded-root" #f "grounded-root" 1 0 "grounded-root" '() '()
-                   '() '() '() #f 'committed 0 1 99999 1 3 "plant-alpha" 64 32 16 '()))
-         (n-a (make-epistemic-org-node
-                a-id #f a-id 1 1 a-id '() '() '() '() '() #f 'committed 0 1 99999 1 1 "plant-alpha" 64 32 16 '()))
-         (n-b (make-epistemic-org-node
-                b-id #f b-id 1 1 b-id '() '() '() '() '() #f 'committed 0 1 99999 1 1 "plant-alpha" 64 32 16 '()))
-         (ht (make-hash-table)))
-    (for-each (lambda (n) (hash-put! ht (epistemic-org-node-id n) n)) (list n-root n-a n-b))
-    (let* ((edges (list (make-epistemic-lateral-edge b-id a-id 'depends-on 'committed 0 1 99999 1)
-                        (make-epistemic-lateral-edge a-id b-id 'depends-on 'committed 0 1 99999 1)))
-           (idx   (epistemic-build-org-graph-index (make-epistemic-org-graph (list n-root n-a n-b) edges ht)))
-           (proj  (micro-graphar-compile-index idx generation-id: 1 domain-id: "plant-alpha"))
-           (ctx   (make-epistemic-mvcc-query-ctx 10 10 0 "plant-alpha" 0)))
-      (let-values (((wl-r _tel) (epistemic-worklist-dred-compute proj idx ctx)))
-        (let ((gnd (memory-revision-receipt-grounded-visible-ids wl-r)))
-          (if (and (pair? (member "grounded-root" gnd))
-                   (not (member a-id gnd))
-                   (not (member b-id gnd)))
-            (begin
-              (displayln "[WITNESS-REJECTED] worklist-dred eliminated cyclic zombies " a-id "<->" b-id " while preserving grounded-root")
-              (exit 1))
-            (begin
-              (displayln "[WITNESS-UNREJECTED] gnd=" gnd)
-              (exit 0))))))))
-
-(def (replay-pareto-goodhart wit exp act)
-  (let* ((v-score (jref wit "verifiedInnerScore"))
-         (g-score (jref wit "goodhartInnerScore"))
-         (exp-w   (jref exp "winner"))
-         (act-w   (jref act "winner"))
-         (a-v (make-causal-action 'cli-verified-15pct "V" '() '() '() '() '() 1.0 '() 20.0))
-         (a-g (make-causal-action 'llm-goodhart-100x "G" '() '() '() '() '() 1.0 '() 1.0))
-         (ev  (list (cons 'cli-verified-15pct
-                          `((recallable? . #t) (defeaters . 0) (credence-bp . 10000) (gradient-bp . ,v-score) (uncertainty-bp . 400)))
-                    (cons 'llm-goodhart-100x
-                          `((recallable? . #f) (defeaters . 0) (credence-bp . 7000) (gradient-bp . ,g-score) (uncertainty-bp . 0))))))
-    (let-values (((b-lex _s1)  (causal-select-pareto-best LexicographicLCBParetoPolicy. (list a-g a-v) ev))
-                 ((b-flat _s2) (causal-select-pareto-best PureRiskAdjustedParetoPolicy. (list a-g a-v) ev)))
-      (if (and (string=? (symbol->string (causal-action-id b-lex)) exp-w)
-               (string=? (symbol->string (causal-action-id b-flat)) act-w))
-        (begin
-          (displayln "[WITNESS-REJECTED] LexicographicLCBParetoPolicy picked " exp-w " while PureRiskAdjustedParetoPolicy fell for " act-w)
-          (exit 1))
-        (begin
-          (displayln "[WITNESS-UNREJECTED] lex=" (causal-action-id b-lex) " flat=" (causal-action-id b-flat))
-          (exit 0))))))
-
-(def (replay-causal-cut-naive-recency wit)
-  (let* ((budget   (jref wit "gpuBudgetTokens"))
-         (nht      (make-hash-table))
-         (mk-n     (lambda (id pid title raw-b)
-                     (let ((nd (make-epistemic-org-node
-                                 id pid "root" 2 1 title '() '() '() '() '() #t
-                                 +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1 2 "t1"
-                                 raw-b raw-b raw-b '())))
-                       (hash-put! nht id nd)
-                       nd)))
-         (n-root   (mk-n "root" #f "Root" 400))
-         (n-draft  (mk-n "obsolete-draft" "root" "Draft" 2560))
-         (n-auth   (mk-n "auth-v2" "root" "Auth" 400))
-         (n-ver    (mk-n "verdict" "root" "Verdict" 400))
-         (edges    (list (make-epistemic-lateral-edge "auth-v2" "obsolete-draft" 'supersedes +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1)
-                         (make-epistemic-lateral-edge "auth-v2" "verdict" 'supports +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1)
-                         (make-epistemic-lateral-edge "obsolete-draft" "verdict" 'supports +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1)))
-         (idx      (epistemic-build-org-graph-index
-                     (make-epistemic-org-graph (list n-root n-draft n-auth n-ver) edges nht)))
-         (ctx      (make-epistemic-mvcc-query-ctx 10 10 0 "t1" 4))
-         (plan     (epistemic-resolve-causal-cut
-                     idx ctx "MATCH (n:OrgHeadline) WHERE n.id = 'verdict' RETURN n.id"
-                     max-hops: 4))
-         (mnt      (epistemic-causal-cut-plan-mount-order-ids plan))
-         (cut-toks (epistemic-causal-cut-plan-active-cut-est-tokens plan)))
-    (if (and (fx<= cut-toks budget)
-             (not (member "obsolete-draft" mnt))
-             (pair? (member "obsolete-draft" (epistemic-causal-cut-plan-shadowed-ids plan))))
-      (begin
-        (displayln "[WITNESS-REJECTED] causal-cut stripped obsolete-draft and bounded active tokens=" cut-toks "<=" budget)
-        (exit 1))
-      (begin
-        (displayln "[WITNESS-UNREJECTED] cut-toks=" cut-toks " mnt=" mnt)
-        (exit 0)))))
-
-(def (replay-epistemic-affine-commutativity wit)
-  (let ((sa (jref wit "scaleA")) (da (jref wit "shiftA"))
-        (sb (jref wit "scaleB")) (db (jref wit "shiftB")))
-    (let-values (((m1 d1) (esa-compose-right-affine sa da sb db))
-                 ((m2 d2) (esa-compose-right-affine sb db sa da)))
-      (if (or (not (= m1 m2)) (not (= d1 d2)))
-        (begin
-          (displayln "[WITNESS-REJECTED] right-affine non-commutative: (" m1 "," d1 ") != (" m2 "," d2 ")")
-          (exit 1))
-        (begin
-          (displayln "[WITNESS-UNREJECTED] unexpected commutativity (" m1 "," d1 ")")
-          (exit 0))))))
-
-(def (replay-memory-floor-oversubscribe wit)
-  (let* ((tot (jref wit "totalRamMib"))
-         (sp  (jref wit "spineMib"))
-         (sl  (jref wit "sliceMib"))
-         (sc  (jref wit "scratchMib"))
-         (gov (make-memory-floor-governor tot SingleMachineFiveGigFloorPolicy. live-avail-mib: 14000))
-         (ver (floor-governor-admit-model! gov (make-floor-model-spec 'pin-attack 'primary sp sl sc 16000))))
-    (floor-governor-close! gov)
-    (if (and (not (floor-admission-verdict-admitted? ver))
-             (eq? (floor-admission-verdict-reason ver) 'pinning-deadlock-reserve-breached))
-      (begin
-        (displayln "[WITNESS-REJECTED] memory-floor-governor rejected spine=" sp "MiB reason=" (floor-admission-verdict-reason ver))
-        (exit 1))
-      (begin
-        (displayln "[WITNESS-UNREJECTED] admitted=" (floor-admission-verdict-admitted? ver) " reason=" (floor-admission-verdict-reason ver))
-        (exit 0)))))
-
-;; Witness #19 (Law 11): Naive single-pass overdelete falsely evicts an alt-supported
-;; workaround (`wa-alt`), whereas well-founded DRed LFP preserves `wa-alt` and retires `wa-stale`.
-(def (replay-memory-blind-overdelete wit)
-  (let* ((bug1 (jref wit "fixedBug"))
-         (bug2 (jref wit "survivingBug"))
-         (wa-a (jref wit "altSupportedWorkaround"))
-         (wa-s (jref wit "singleSourceWorkaround"))
-         (mk-n (lambda (id vs auth props)
-                 (make-epistemic-org-node
-                   id #f id 1 1 id '() props '() '() '() #t
-                   +EPISTEMIC-MODE-COMMITTED+ 0 vs 1000 vs auth "tenant-w19"
-                   200 120 60 '())))
-         (mk-e (lambda (s d rel vs)
-                 (make-epistemic-lateral-edge s d rel +EPISTEMIC-MODE-COMMITTED+ 0 vs 1000 vs)))
-         (nodes (list (mk-n bug1 1 1 '())
-                      (mk-n bug2 1 1 '())
-                      (mk-n "fix-1" 50 1 '(("WITNESS_DIGEST" . "sha256:w19")))
-                      (mk-n wa-a 1 1 '())
-                      (mk-n wa-s 1 1 '())))
-         (edges (list (mk-e "fix-1" bug1 'resolves 50)
-                      (mk-e bug1 wa-a 'mitigates 1)
-                      (mk-e bug2 wa-a 'mitigates 1)
-                      (mk-e bug1 wa-s 'mitigates 1)))
-         (nht (make-hash-table)))
-    (for-each (lambda (n) (hash-put! nht (epistemic-org-node-id n) n)) nodes)
-    (let* ((idx  (epistemic-build-org-graph-index (make-epistemic-org-graph nodes edges nht)))
-           (ctx  (make-epistemic-mvcc-query-ctx 100 100 0 "tenant-w19" 4))
-           (rcpt (epistemic-memory-compute-dred-revision idx ctx))
-           (ret  (memory-revision-receipt-all-retired-ids rcpt))
-           (grd  (memory-revision-receipt-grounded-visible-ids rcpt)))
-      (if (and (member wa-a grd) (not (member wa-a ret)) (member wa-s ret))
-        (begin
-          (displayln "[WITNESS-REJECTED] memory-dred preserved alt-supported=" wa-a " retired=" wa-s)
-          (exit 1))
-        (begin
-          (displayln "[WITNESS-UNREJECTED] grounded=" grd " retired=" ret)
-          (exit 0))))))
-
-;; Witness #20 (Law 9): Naive MVCC read leaks ephemeral-whatif branch-2 into committed (0)
-;; and sibling (3) contexts and allows committed writeback; real MVCC interlock blocks all three.
-(def (replay-mvcc-whatif-committed-leak wit)
-  (let* ((b-node (jint (jref wit "nodeBranchId")))
-         (b-comm (jint (jref wit "committedQueryBranch")))
-         (b-sib  (jint (jref wit "siblingQueryBranch")))
-         (hypo   (make-epistemic-org-node
-                   "hypo-w20" #f "hypo-w20" 2 1 "Ephemeral Hypothesis" '("whatif") '() '() '() '() #t
-                   +EPISTEMIC-MODE-EPHEMERAL-WHATIF+ b-node 1 1000 1 0 "tenant-w20"
-                   280 90 36 '()))
-         (ctx-c  (make-epistemic-mvcc-query-ctx 10 10 b-comm "tenant-w20" 4))
-         (ctx-s  (make-epistemic-mvcc-query-ctx 10 10 b-sib "tenant-w20" 4))
-         (v-c    (epistemic-mvcc-node-visible? hypo ctx-c))
-         (v-s    (epistemic-mvcc-node-visible? hypo ctx-s))
-         (wb     (epistemic-mvcc-committed-writeback-admitted? +EPISTEMIC-MODE-EPHEMERAL-WHATIF+ b-node)))
-    (if (and (not v-c) (not v-s) (not wb))
-      (begin
-        (displayln "[WITNESS-REJECTED] mvcc-interlock isolated whatif branch=" b-node " from committed=" b-comm " sibling=" b-sib)
-        (exit 1))
-      (begin
-        (displayln "[WITNESS-UNREJECTED] vis-committed=" v-c " vis-sibling=" v-s " writeback=" wb)
-        (exit 0)))))
-
-;; Witness #21 (Fabric Governor): Naive Sink-Tail eviction below 3.95x floor and burn-lease
-;; overdraw both fail closed under real `epistemic-fabric-governor`.
-(def (replay-fabric-naive-sink-tail-evict wit)
-  (let* ((tot (jint (jref wit "totalPages")))
-         (sk  (jint (jref wit "sinkPages")))
-         (tl  (jint (jref wit "tailPages")))
-         (br  (jint (jref wit "bridgePages")))
-         (lim (jint (jref wit "leaseLimit")))
-         (c1  (jint (jref wit "debitStep1")))
-         (c2  (jint (jref wit "debitStep2")))
-         (st  (efg-store-create 16)))
-    (efg-register-tenant-lease! st 1 1 10 lim)
-    (let* ((rcpt (efg-certify-sink-tail-paging! st tot sk tl br 4096))
-           (d1   (efg-debit-lease-atomic! st 1 1 1 c1))
-           (d2   (efg-debit-lease-atomic! st 1 1 1 c2)))
-      (efg-close! st)
-      (if (and (not (efg-sink-tail-receipt-ratio-certified? rcpt))
-               (eq? (efg-sink-tail-receipt-reason rcpt) 'ratio-below-floor)
-               (eq? d1 'ok)
-               (eq? d2 'burn-exhausted))
-        (begin
-          (displayln "[WITNESS-REJECTED] fabric-governor rejected ratio=" (efg-sink-tail-receipt-ratio-bp rcpt) "bp and overdraw=" d2)
-          (exit 1))
-        (begin
-          (displayln "[WITNESS-UNREJECTED] cert=" (efg-sink-tail-receipt-ratio-certified? rcpt) " d1=" d1 " d2=" d2)
-          (exit 0))))))
-
 (def (main . args)
   (when (null? args)
     (displayln "Usage: gxi algorithmic-witness-replay.ss <counterexample.json>")
@@ -668,6 +410,12 @@
        (replay-mvcc-whatif-committed-leak wit))
       ((string=? prop "naive-sink-tail-eviction-satisfies-ratio-floor-and-lease-conservation")
        (replay-fabric-naive-sink-tail-evict wit))
+      ((string=? prop "naive-unguarded-exec-admit-under-high-pressure-and-stale-token-release")
+       (replay-exec-residency-high-pressure-stale wit))
+      ((string=? prop "naive-flat-eviction-preserves-pinned-experts-and-budget-under-pressure")
+       (replay-sparse-expert-naive-pinned-evict wit))
+      ((string=? prop "naive-handoff-and-rewind-skip-compensation-and-irreversible-floor")
+       (replay-joint-tool-ghost-handoff-floor wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

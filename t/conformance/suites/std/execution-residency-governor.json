@@ -1,0 +1,48 @@
+{
+  "name": "execution-residency-governor",
+  "extends": "native-gxtest",
+  "domains": [
+    "optimization-refinement",
+    "theoretical-bound",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/execution_residency_governor_spec.qnt",
+  "main": "execution_residency_governor_spec",
+  "sources": [
+    "std/lease/execution-residency-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/lease/execution-residency-governor-pure-pbt-test.ss"
+  ],
+  "fault": {
+    "anchor": "val admitted = not(breakerOpen) and memAdmit and (pressureLvl < 2)",
+    "mutant": "val admitted = true"
+  },
+  "adversarialGoals": [
+    {
+      "name": "exec-residency-breaker-and-recycle-corner",
+      "predicate": "breakerOpen and allocBufs >= 1 and freeBufs >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "execution-residency-governor-master-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "exec-residency-high-pressure-stale-release-counterexample",
+      "traceFile": "dev/proofs/attacks/exec-residency-high-pressure-stale-release-counterexample.json",
+      "expectRejected": true,
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ]
+    }
+  ]
+}

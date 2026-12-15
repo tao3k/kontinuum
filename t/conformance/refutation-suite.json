@@ -1,6 +1,12 @@
 {
   "schema": "lean-poo.refutation-suite.v2",
   "defaultProfile": "balanced",
+  "requirePremises": true,
+  "$sealed": [
+    "requirePremises",
+    "overlayAdapters",
+    "commandAdapters"
+  ],
   "profiles": {
     "agent-hunt": {
       "extends": "aggressive",
@@ -36,7 +42,22 @@
     }
   },
   "targetTemplates": {
+    "target-contract-base": {
+      "$required": [
+        "name",
+        "sources"
+      ],
+      "$each": {
+        "adversarialGoals": {
+          "$min": {
+            "maxSamples": 300,
+            "maxSteps": 20
+          }
+        }
+      }
+    },
     "quint-itf-gxi": {
+      "extends": "target-contract-base",
       "kind": "quint-itf",
       "traces": 10,
       "maxSteps": 30,
@@ -50,11 +71,43 @@
       ]
     },
     "native-gxtest": {
+      "extends": "target-contract-base",
       "kind": "native-test",
       "implCmd": "gxtest"
     }
   },
+  "ruleTemplates": {
+    "blocking-premise-base": {
+      "tier": "blocking",
+      "$sealed": [
+        "tier"
+      ],
+      "$required": [
+        "name",
+        "roots",
+        "kind"
+      ],
+      "$appendOnly": [
+        "roots",
+        "allowlist"
+      ]
+    },
+    "scheme-prod-forbid": {
+      "extends": "blocking-premise-base",
+      "kind": "forbidPattern",
+      "roots": {
+        "$import": "t/conformance/prod-planes.json#prodRoots"
+      },
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      }
+    }
+  },
   "includes": [
-    "t/conformance/suites"
+    "t/conformance/suites",
+    "t/conformance/premises"
   ]
 }
