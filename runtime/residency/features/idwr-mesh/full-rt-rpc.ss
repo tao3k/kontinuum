@@ -22,6 +22,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
                  full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
+                 bg-prefetch-should-yield?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl current-enable-thinking?)
@@ -134,6 +136,7 @@
   (if (fx>= (%live-avail-ram-mb) 10240) 8192 4096))
 
 (def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
+(def %full-rt-active-turns (make-atomic-fxbox 0))
 
 (def (full-rt-rpc-io-fault-count) => :fixnum
   (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
@@ -167,9 +170,9 @@
                 (try
                   (let lp ((i 0))
                     (when (and (fx< i lim)
-                               (fx> (full-rt-compute-async-prefetch-budget-mb
-                                      (%live-avail-ram-mb) floor-mb 4)
-                                    0))
+                               (not (bg-prefetch-should-yield?
+                                      (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))
+                                      (%live-avail-ram-mb) floor-mb)))
                       (let ((k (host-port-read-subu8vector! buf 0 4194304 p)))
                         (when (and (fixnum? k) (fx> k 0))
                           (lp (fx+ i 1))))))
@@ -220,7 +223,8 @@
             (let ((tt (vector-ref wd i)))
               (lp (fx+ i 1) (if (memv tt acc) acc (cons tt acc))))))))))
 
-(def (%ensure-slot-backend-locked! (st : full-rt-worker-ctx) strat (use-span? : :boolean))
+(def (%ensure-slot-backend-locked! (st : full-rt-worker-ctx) strat (use-span? : :boolean)
+                                   (allow-sync-pack? : :boolean := #f))
   (or (full-rt-worker-ctx-backend st)
       (let* ((rt   (full-rt-worker-ctx-rt st))
              (prog (model-session-graph rt))
@@ -231,7 +235,8 @@
         (let* ((tenc (make-metal-tape-encoder prog))
                (c4   (create-c4-rewriter-stack))
                (_4d  (c4-rewriter-stack-attach-live-four-dim!
-                       c4 prog tenc (%live-avail-ram-mb) 8192))
+                       c4 prog tenc (%live-avail-ram-mb) 8192
+                       allow-sync-arena-pack?: allow-sync-pack?))
                (act  (make-metal-wave-actuator prog))
                (b    (make-actuator-decode-backend
                        act
@@ -290,7 +295,8 @@
                                      (fx= (full-rt-worker-ctx-active-slot st) slot)
                                      (full-rt-worker-ctx-backend st))))
                 (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
-                (%ensure-slot-backend-locked! st strat #f)
+                (%ensure-slot-backend-locked! st strat #f
+                  (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))
                 ;; Minimal-lock pure-CPU PSO pre-resolution (`B=1` decode + `B=16` prefill):
                 ;; cuts warm FIFO lock hold time so Turn 1 never stalls behind `B=2/4/8`.
                 (unless was-warm?
@@ -445,7 +451,10 @@
           (begin
             (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
-          (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
+          (begin
+            (atomic-fxbox-fetch-add! %full-rt-active-turns 1 (memory-order acquire-release))
+            (try
+              (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
             (let* ((t0        (%now-us))
                    (gguf      (list-ref (cdr entry) 1))
                    (use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
@@ -604,12 +613,15 @@
                                         (vector-ref tel-summary 5)
                                         rss-end 0 fr-code))
                                 0 64 conn)
-                              (force-output conn))))))))))))))))))
+                              (force-output conn)))))))))))))
+              (finally (atomic-fxbox-fetch-sub! %full-rt-active-turns 1 (memory-order acquire-release))))))))))
+
+(def (%client-next-seq! client) => :fixnum
+  (fx+ (atomic-fxbox-fetch-add! (.@ client seq-box) 1 (memory-order relaxed)) 1))
 
 ;; Coordinator-side RPC clients (0 MB GPU in Coordinator!)
 (def (remote-moe-full-prefill! client slot turns-str)
-  (let* ((seq (+ (unbox (.@ client seq-box)) 1))
-         (_ (set-box! (.@ client seq-box) seq))
+  (let* ((seq (%client-next-seq! client))
          (pbytes (string->utf8 turns-str))
          (plen (u8vector-length pbytes))
          (hdr (%enc-frame +op-idwr-full-prefill+ seq 0 (list slot plen)))
@@ -632,8 +644,7 @@
       (finally (%full-rt-rpc-step! "prefill-client-close" (lambda () (host-port-close! conn)))))))
 
 (def (remote-moe-full-step! client (temperature 0.0) (seed 42))
-  (let* ((seq (+ (unbox (.@ client seq-box)) 1))
-         (_ (set-box! (.@ client seq-box) seq))
+  (let* ((seq (%client-next-seq! client))
          (tm (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
          (hdr (%enc-frame +op-idwr-full-step+ seq 0 (list tm (max 1 seed))))
          (conn (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
@@ -665,8 +676,7 @@
                                    (temperature 0.0) (seed 42)
                                    (strategy-name "tree-spec")
                                    (enable-thinking? 'inherit))
-  (let* ((seq (+ (unbox (.@ client seq-box)) 1))
-         (_ (set-box! (.@ client seq-box) seq))
+  (let* ((seq (%client-next-seq! client))
          (tbytes (string->utf8 turns-str))
          (tlen   (u8vector-length tbytes))
          (sbytes (string->utf8 (if (string? strategy-name) strategy-name "tree-spec")))
@@ -747,8 +757,7 @@
           (error "remote-moe-full-stream-next!: worker stream error status" st)))))))
 
 (def (remote-moe-full-warm! client slot)
-  (let* ((seq  (+ (unbox (.@ client seq-box)) 1))
-         (_    (set-box! (.@ client seq-box) seq))
+  (let* ((seq  (%client-next-seq! client))
          (req  (%enc-frame +op-idwr-full-warm+ seq 0 (list slot)))
          (conn (host-transport-open-tcp-client
                  (list server-address: (.@ client host-addr)

@@ -202,9 +202,20 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [conformanceProbe "std-sync-channel-convergence:quint-loader-check",
                      goalAttackProbe "std-sync-channel-convergence:goal:bundle-publish-and-worker-drain-corner",
                      goalAttackProbe "std-sync-channel-convergence:goal:zero-deadlock-alias-or-torn-read-safety"]
+  bind: coldBootAndMmapPrefillProtocol entry: coldBootAndMmapPrefillEntry
+    require_probes: [boundaryKillProbe "cold-boot-and-mmap-prefill:chunk-lazy-cache-and-turn1-pack-bounds",
+                     concurrencyKillProbe "cold-boot-and-mmap-prefill:concurrent-active-turn-preempts-prefetch",
+                     goalAttackProbe "cold-boot-and-mmap-prefill:goal:reach-safe-large-mmap-and-cache-lifecycle",
+                     goalAttackProbe "cold-boot-and-mmap-prefill:goal:reach-warm-pack-and-active-turn-yield",
+                     goalAttackProbe "cold-boot-and-mmap-prefill:goal:refute-cold-boot-and-mmap-safety",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:monolithic-no-readahead-storm",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:eager-base-msl-compile",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:corrupt-artifact-cache",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:turn1-sync-pack-and-bg-contention",
+                     backwardReachProbe "cold-boot-and-mmap-prefill:attack:defensive-cold-boot-recovery"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Five Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Six Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

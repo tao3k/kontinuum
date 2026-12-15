@@ -302,8 +302,8 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, void *mmap_base, uint6
     uint64_t max_buf = (uint64_t)[d->dev maxBufferLength];
     size_t ps = (size_t)sysconf(_SC_PAGESIZE);
     uint64_t pmask = ~(uint64_t)(ps - 1u);
-    uint64_t pref_cap = 16ULL * 1024ULL * 1024ULL * 1024ULL;
-    uint64_t overlap = 512ULL * 1024ULL * 1024ULL;
+    uint64_t pref_cap = 256ULL * 1024ULL * 1024ULL;
+    uint64_t overlap = 64ULL * 1024ULL * 1024ULL;
     uint64_t cap = (pref_cap < max_buf) ? pref_cap : (max_buf & pmask);
     if (overlap >= cap / 2ULL) overlap = (cap / 4ULL) & pmask;
     uint64_t step = (cap - overlap) & pmask;
@@ -352,7 +352,7 @@ static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_pat
     if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return -1; }
     uint64_t mlen = (uint64_t)st.st_size;
 #ifdef F_RDAHEAD
-    if (mlen >= (8ULL << 30)) (void)fcntl(fd, F_RDAHEAD, 0);
+    (void)fcntl(fd, F_RDAHEAD, 1);
 #endif
     void *base = mmap(NULL, (size_t)mlen, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
@@ -831,8 +831,66 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                 return (int32_t)wid;
             }
         }
+        /* Fallback for oversized/boundary-spanning tensors: create a dedicated
+         * page-aligned zero-copy MTLBuffer covering ONLY this tensor span so we
+         * never force monolithic 16 GiB whole-file GPU wiring. */
+        size_t ps = (size_t)sysconf(_SC_PAGESIZE);
+        uint64_t pmask = ~(uint64_t)(ps - 1u);
+        uint64_t aligned_off = byte_off & pmask;
+        uint64_t rel_off = byte_off - aligned_off;
+        uint64_t span_end = byte_off + byte_len;
+        uint64_t aligned_end = (span_end + ps - 1u) & pmask;
+        if (aligned_end > reg->mmap_len) aligned_end = reg->mmap_len;
+        uint64_t aligned_len = aligned_end - aligned_off;
+        /* Check existing dedicated chunks first for exact dedup */
+        for (uint32_t ci = 0u; ci < d->n_chunks; ++ci) {
+            uint64_t cs = d->chunk_starts[ci], cl = d->chunk_lens[ci];
+            if (d->mmap_chunks[ci] != nil &&
+                cs == aligned_off && cl == aligned_len &&
+                byte_off >= cs && byte_off + byte_len <= cs + cl) {
+                for (uint32_t w = 0u; w < d->n_weights; ++w) {
+                    if (d->weights[w].chunk == ci &&
+                        d->weights[w].off == rel_off &&
+                        d->weights[w].n_bytes == byte_len) {
+                        pthread_rwlock_unlock(&d->lock);
+                        return (int32_t)w;
+                    }
+                }
+                if (!dev_grow_weights_locked(d, d->n_weights + 1u)) {
+                    pthread_rwlock_unlock(&d->lock);
+                    return -1;
+                }
+                uint32_t wid = d->n_weights++;
+                d->weights[wid].chunk   = ci;
+                d->weights[wid].off     = rel_off;
+                d->weights[wid].n_bytes = byte_len;
+                pthread_rwlock_unlock(&d->lock);
+                return (int32_t)wid;
+            }
+        }
+        if (!dev_grow_chunks_locked(d, d->n_chunks + 1u) ||
+            !dev_grow_weights_locked(d, d->n_weights + 1u)) {
+            pthread_rwlock_unlock(&d->lock);
+            return -1;
+        }
+        id<MTLBuffer> tb = [d->dev newBufferWithBytesNoCopy:(uint8_t *)reg->mmap_base + aligned_off
+                                                    length:(NSUInteger)aligned_len
+                                                   options:MTLResourceStorageModeShared
+                                               deallocator:nil];
+        if (!tb) {
+            pthread_rwlock_unlock(&d->lock);
+            return -4;
+        }
+        uint32_t ci = d->n_chunks++;
+        d->chunk_starts[ci] = aligned_off;
+        d->chunk_lens[ci]   = aligned_len;
+        d->mmap_chunks[ci]  = tb;
+        uint32_t wid = d->n_weights++;
+        d->weights[wid].chunk   = ci;
+        d->weights[wid].off     = rel_off;
+        d->weights[wid].n_bytes = byte_len;
         pthread_rwlock_unlock(&d->lock);
-        return -4;
+        return (int32_t)wid;
     }
 }
 
@@ -905,9 +963,10 @@ int32_t kont_gpu_dev_load_library(kont_gpu_device_t *d, uint32_t lib_slot,
                                   const char *shader_src, int32_t fast_math) {
     if (!d || !shader_src || lib_slot >= KONT_GPU_MAX_LIB_SLOTS) return -1;
     size_t src_len = strlen(shader_src);
-    /* Large multi-kernel translation units (>128 KiB) are indexed lazily into
-     * preamble + per-entry slices so unused kernels pay zero Metal frontend cost. */
-    if (src_len > 131072u) {
+    /* Multi-kernel translation units (>16 KiB, including ~74 KiB base_msl and
+     * ~3 MiB batch_msl) are indexed lazily into preamble + per-entry slices so
+     * unused kernels pay zero Metal frontend cost and hit MTLBinaryArchive. */
+    if (src_len > 16384u) {
         kont_gpu_lazy_lib_t lz;
         if (dev_parse_lazy_lib(shader_src, src_len, fast_math, &lz)) {
             pthread_rwlock_wrlock(&d->lock);
@@ -1045,7 +1104,10 @@ int32_t kont_gpu_dev_resolve_pso(kont_gpu_device_t *d, uint32_t lib_slot,
         if (arch_miss && d->bin_archive && pdesc) {
             NSError *aerr = nil;
             if ([d->bin_archive addComputePipelineFunctionsWithDescriptor:pdesc error:&aerr]) {
-                d->bin_archive_dirty = 1;
+                d->bin_archive_dirty++;
+                if (d->bin_archive_dirty >= 16) {
+                    dev_flush_binary_archive_locked(d);
+                }
             }
         }
         /* Double-checked dedup under write lock */

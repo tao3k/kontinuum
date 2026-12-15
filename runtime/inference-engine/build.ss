@@ -8,7 +8,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("bpe-tokenizer"
+      '("bpe-snapshot-cache"
+        "bpe-tokenizer"
         "dtype-bridge"
         "execution-policy"
         "features/engine-state-index/interface"

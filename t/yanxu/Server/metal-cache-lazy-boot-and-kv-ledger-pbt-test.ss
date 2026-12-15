@@ -9,7 +9,10 @@
 ;;;   4. Serialized `+op-idwr-full-warm+` contract & lazy tokenizer deferral
 
 (import :std/test
+        :std/sync/atomic
         (only-in :clan/poo/object .call .@)
+        :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
@@ -48,7 +51,19 @@
       (check (string-contains (kontinuum-usage-string) "kontinuum worker") ? values)
       (check (string-contains (kontinuum-usage-string) "kontinuum repl") ? values)
       (check (string-contains (kontinuum-usage-string) "kontinuum desktop") => #f)
-      (check +op-idwr-full-warm+ => 28))
+      (check +op-idwr-full-warm+ => 28)
+      ;; Regression guard: remote-moe-worker-client seq-box MUST be an atomic-fxbox
+      ;; (catches any unbox/set-box! mismatch in full-rt-rpc Coordinator clients).
+      (let* ((cli (make-remote-moe-worker-client 19999 "127.0.0.1"))
+             (sb  (.@ cli seq-box)))
+        (check (atomic-fxbox? sb) => #t)
+        (check (fx= (atomic-fxbox-fetch-add! sb 1 (memory-order relaxed)) 100) => #t))
+      ;; Cold-boot & mmap prefill SSOT guard checks
+      (check (<= (metal-mmap-plan-chunk-mb 16200 12797) +metal-mmap-max-chunk-mb+) => #t)
+      (check (metal-mmap-readahead-enabled? 16200) => #t)
+      (check (metal-msl-should-lazy-slice? 73948) => #t)
+      (check (turn-allow-sync-arena-pack? #f 1 17069 2254 8192) => #f)
+      (check (bg-prefetch-should-yield? 1 17069 8192) => #t))
 
     (test-case "2. Memoized MSL emission + lazy per-kernel Metal slicing + dtype-filtered AMX"
       (let* ((pp  (active-graph-pipeline-profile))

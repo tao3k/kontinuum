@@ -22,6 +22,7 @@
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         :tao3k/kontinuum/std/ops/byte-codec-ops
         :tao3k/kontinuum/std/ops/binary-cursor-ops
+        :tao3k/kontinuum/runtime/inference-engine/bpe-snapshot-cache
         (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
                  vocab-bitset? vocab-bitset-vocab-size vocab-bitset-ban!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type host-storage-path-expand host-storage-path-normalize)
@@ -185,8 +186,36 @@
                           vht (%build-byte->id vht raw-u8 raw-offs raw-lens)
                           ma mb mr mo mmask sp-bytes sp-ids sp-first))))))))))
 
+(def (%bpe-table->snapshot-vec tbl)
+  (vector (bpe-table-num-tokens tbl) (bpe-table-eos-id tbl) (bpe-table-is-spm? tbl)
+          (bpe-table-raw-u8 tbl) (bpe-table-raw-offs tbl) (bpe-table-raw-lens tbl)
+          (bpe-table-dec-u8 tbl) (bpe-table-dec-offs tbl) (bpe-table-dec-lens tbl)
+          (bpe-table-vht tbl) (bpe-table-byte->id tbl)
+          (bpe-table-ma tbl) (bpe-table-mb tbl) (bpe-table-mr tbl) (bpe-table-mo tbl)
+          (bpe-table-mmask tbl)
+          (bpe-table-sp-bytes tbl) (bpe-table-sp-ids tbl) (bpe-table-sp-first tbl)))
+
+(def (%snapshot-vec->bpe-table v)
+  (make-bpe-table
+    (vector-ref v 0) (vector-ref v 1) (vector-ref v 2)
+    (vector-ref v 3) (vector-ref v 4) (vector-ref v 5)
+    (vector-ref v 6) (vector-ref v 7) (vector-ref v 8)
+    (vector-ref v 9) (vector-ref v 10)
+    (vector-ref v 11) (vector-ref v 12) (vector-ref v 13) (vector-ref v 14)
+    (vector-ref v 15)
+    (vector-ref v 16) (vector-ref v 17) (vector-ref v 18)))
+
 ;; HuggingFace `tokenizer.json` loader via Gerbil stdlib `:std/encoding/json`
+;; with fail-closed checksum-validated `.kbpe` binary snapshot cache.
 (def (%load-hf-json-table path)
+  (let ((cached (bpe-snapshot-cache-try-load path)))
+    (if cached
+      (%snapshot-vec->bpe-table cached)
+      (let ((tbl (%parse-hf-json-table path)))
+        (when tbl (bpe-snapshot-cache-save! path (%bpe-table->snapshot-vec tbl)))
+        tbl))))
+
+(def (%parse-hf-json-table path)
   (let* ((root  (host-storage-call-with-input-file path (lambda (p) (read-json p +json-read-opts+))))
          (model (and (hash-table? root) (hash-get root "model")))
          (vocab (and (hash-table? model) (hash-get model "vocab"))))

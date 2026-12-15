@@ -440,10 +440,7 @@ class _TtftWaitIndicator:
                     return
                 dt = time.perf_counter() - self._t0
                 msg = f"[{self._label} {dt:.1f}s...]"
-                pad = max(0, self._shown_len - len(msg))
-                if self._shown_len > 0:
-                    sys.stdout.write("\b" * self._shown_len)
-                sys.stdout.write(msg + (" " * pad) + ("\b" * pad))
+                sys.stdout.write(f"\rAssistant> {msg}\033[K")
                 sys.stdout.flush()
                 self._shown_len = len(msg)
 
@@ -451,7 +448,7 @@ class _TtftWaitIndicator:
         self._stop.set()
         with self._lock:
             if not self._cleared and self._shown_len > 0:
-                sys.stdout.write("\b" * self._shown_len + (" " * self._shown_len) + "\b" * self._shown_len)
+                sys.stdout.write("\rAssistant> \033[K")
                 sys.stdout.flush()
                 self._shown_len = 0
             self._cleared = True

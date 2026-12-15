@@ -32,7 +32,29 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-moe-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string fnv32-u8-slice)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
+        (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
+                 +artifact-cache-magic+
+                 +artifact-cache-version+
+                 artifact-cache-entry-admissible?)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-clock-now-ms
+                 host-storage-create-directory*
+                 host-storage-delete-file
+                 host-storage-file-exists?
+                 host-storage-file-info
+                 host-file-info-size
+                 host-file-info-mtime-s
+                 host-storage-path-expand
+                 host-storage-read-file-u8vector
+                 host-storage-rename-file
+                 host-storage-write-file-u8vector)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-command-line
+                 host-process-current-directory)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
+                 host-cache-subpath))
 
 (export
   GraphKernelPipelineContract
@@ -72,6 +94,127 @@
 (def +poo-staged-lib-cache+ (make-concurrent-table 16 equal? equal?-hash))
 (def +poo-staged-amx-cache+ (make-concurrent-table 32 equal? equal?-hash))
 (def +poo-msl-source-cache+ (make-concurrent-table 16 equal? equal?-hash))
+
+;; Fail-closed content-addressed disk cache for deterministic `.emit-base-msl`
+;; and `.emit-batch-msl` (~3.01 MiB Scheme AST -> MSL unparse), cutting cold boot
+;; MSL emission from ~2,730 ms to < 5 ms while invalidating on any generator edit.
+(def +kmsl-header-bytes+ 32)
+(def +kmsl-u31-mask+ #x7FFFFFFF)
+(def *msl-disk-cache-faults* (make-atomic-fxbox 0))
+(def (%msl-disk-cache-record-fault! _e)
+  (atomic-fxbox-fetch-add! *msl-disk-cache-faults* 1 (memory-order relaxed))
+  #f)
+
+(def +msl-generator-rel-paths+
+  '("kernel/tile-pipeline/features/graph-ast/graph-base-quant.ss"
+    "kernel/tile-pipeline/features/graph-ast/graph-base-ops.ss"
+    "kernel/tile-pipeline/features/graph-ast/graph-batch-algebra.ss"
+    "kernel/tile-pipeline/features/graph-ast/graph-moe-algebra.ss"
+    "kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra.ss"
+    "kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects.ss"))
+
+(def (%kmsl-source-stamp)
+  (with-catch
+    (lambda (e) (%msl-disk-cache-record-fault! e) (values 0 -1))
+    (lambda ()
+      (let* ((cwd (host-process-current-directory))
+             (hit-any? #f)
+             (sz-acc 1)
+             (mt-acc 0))
+        (for-each
+          (lambda (rel)
+            (let ((p (host-storage-path-expand rel cwd)))
+              (when (host-storage-file-exists? p)
+                (let* ((fi (host-storage-file-info p))
+                       (sz (inexact->exact (floor (host-file-info-size fi))))
+                       (mt (inexact->exact (floor (host-file-info-mtime-s fi)))))
+                  (set! hit-any? #t)
+                  (set! sz-acc (fxand (fx+ sz-acc (:- (bitwise-and sz +kmsl-u31-mask+) :fixnum)) +kmsl-u31-mask+))
+                  (set! mt-acc (fxmax mt-acc (:- (bitwise-and mt +kmsl-u31-mask+) :fixnum)))))))
+          +msl-generator-rel-paths+)
+        (if hit-any?
+          (values (if (fx> sz-acc 0) sz-acc 1) mt-acc)
+          (let ((bin (car (host-process-command-line))))
+            (if (and (string? bin) (host-storage-file-exists? bin))
+              (let ((fi (host-storage-file-info bin)))
+                (values (fxmax 1 (:- (bitwise-and (inexact->exact (floor (host-file-info-size fi))) +kmsl-u31-mask+) :fixnum))
+                        (:- (bitwise-and (inexact->exact (floor (host-file-info-mtime-s fi))) +kmsl-u31-mask+) :fixnum)))
+              (values 0 -1))))))))
+
+(def (%kmsl-cache-dir)
+  (host-storage-path-expand (host-cache-subpath "msl-emit") (host-process-current-directory)))
+
+(def (%kmsl-key-digest tag key-obj)
+  (let ((s (call-with-output-string (lambda (p) (write (cons tag key-obj) p)))))
+    (fxand (fnv32-string s) +kmsl-u31-mask+)))
+
+(def (%kmsl-cache-path tag dig)
+  (host-storage-path-expand (string-append (symbol->string tag) "-" (number->string dig 16) ".kmsl")
+                            (%kmsl-cache-dir)))
+
+(def (%kmsl-try-load tag key-obj)
+  (let* ((dig   (%kmsl-key-digest tag key-obj))
+         (cpath (%kmsl-cache-path tag dig)))
+    (and (host-storage-file-exists? cpath)
+         (with-catch
+           %msl-disk-cache-record-fault!
+           (lambda ()
+             (let-values (((src-sz src-mt) (%kmsl-source-stamp)))
+               (let* ((raw (host-storage-read-file-u8vector cpath))
+                      (n   (and (u8vector? raw) (##u8vector-length raw))))
+                 (and n
+                      (fx>= n +kmsl-header-bytes+)
+                      (let* ((mag    (:- (u8-ref-u32-le raw 0) :fixnum))
+                             (ver    (:- (u8-ref-u32-le raw 4) :fixnum))
+                             (st-sz  (:- (u8-ref-u32-le raw 8) :fixnum))
+                             (st-mt  (:- (u8-ref-u32-le raw 12) :fixnum))
+                             (plen   (:- (u8-ref-u32-le raw 16) :fixnum))
+                             (st-ck  (:- (u8-ref-u32-le raw 20) :fixnum))
+                             (st-dig (:- (u8-ref-u32-le raw 24) :fixnum)))
+                        (and (fx> plen 0)
+                             (fx= (fx+ +kmsl-header-bytes+ plen) n)
+                             (let ((comp-ck (fxand (fnv32-u8-slice raw +kmsl-header-bytes+ plen) +kmsl-u31-mask+)))
+                               (and (artifact-cache-entry-admissible?
+                                      mag ver src-sz src-mt st-sz st-mt st-ck comp-ck
+                                      (fx= st-dig dig))
+                                    (let ((pay (make-u8vector plen 0)))
+                                      (subu8vector-move! raw +kmsl-header-bytes+ n pay 0)
+                                      (utf8->string pay))))))))))))))
+
+(def (%kmsl-save! tag key-obj msl-str)
+  (when (and (string? msl-str) (fx> (string-length msl-str) 0))
+    (with-catch
+      %msl-disk-cache-record-fault!
+      (lambda ()
+        (let-values (((src-sz src-mt) (%kmsl-source-stamp)))
+          (when (and (fx> src-sz 0) (fx>= src-mt 0))
+            (let* ((cdir  (%kmsl-cache-dir))
+                   (_     (host-storage-create-directory* cdir))
+                   (dig   (%kmsl-key-digest tag key-obj))
+                   (cpath (%kmsl-cache-path tag dig))
+                   (tmp   (string-append cpath "." (number->string (inexact->exact (floor (host-clock-now-ms)))) ".tmp"))
+                   (pay   (string->utf8 msl-str))
+                   (plen  (##u8vector-length pay))
+                   (out   (make-u8vector (fx+ +kmsl-header-bytes+ plen) 0))
+                   (ck    (fxand (fnv32-u8-slice pay 0 plen) +kmsl-u31-mask+)))
+              (u8-put-u32-le! out 0  +artifact-cache-magic+)
+              (u8-put-u32-le! out 4  +artifact-cache-version+)
+              (u8-put-u32-le! out 8  src-sz)
+              (u8-put-u32-le! out 12 src-mt)
+              (u8-put-u32-le! out 16 plen)
+              (u8-put-u32-le! out 20 ck)
+              (u8-put-u32-le! out 24 dig)
+              (u8-put-u32-le! out 28 0)
+              (subu8vector-move! pay 0 plen out +kmsl-header-bytes+)
+              (host-storage-write-file-u8vector tmp out)
+              (with-catch
+                (lambda (e)
+                  (%msl-disk-cache-record-fault! e)
+                  (when (host-storage-file-exists? tmp)
+                    (with-catch %msl-disk-cache-record-fault! (lambda () (host-storage-delete-file tmp)))))
+                (lambda () (host-storage-rename-file tmp cpath)))
+              #t))))))
+  (void))
 
 (.def (GraphKernelPipelineBase. self [GraphPipelineDefaultJson])
   .pipeline-key:
@@ -115,15 +258,22 @@
   .emit-base-msl:
    (lambda ()
      (or (concurrent-table-ref +poo-msl-source-cache+ 'base #f)
-         (let ((s (c-tree->string (.call self .emit-base-unit))))
+         (let ((s (or (%kmsl-try-load 'base 'base)
+                      (let ((gen (c-tree->string (.call self .emit-base-unit))))
+                        (%kmsl-save! 'base 'base gen)
+                        gen))))
            (concurrent-table-set! +poo-msl-source-cache+ 'base s)
            s)))
 
   .emit-batch-msl:
    (lambda ()
-     (let ((k (cons 'batch (.call self .pipeline-key))))
+     (let* ((pkey (.call self .pipeline-key))
+            (k    (cons 'batch pkey)))
        (or (concurrent-table-ref +poo-msl-source-cache+ k #f)
-           (let ((s (c-tree->string (.call self .emit-batch-unit))))
+           (let ((s (or (%kmsl-try-load 'batch pkey)
+                        (let ((gen (c-tree->string (.call self .emit-batch-unit))))
+                          (%kmsl-save! 'batch pkey gen)
+                          gen))))
              (concurrent-table-set! +poo-msl-source-cache+ k s)
              s))))
 

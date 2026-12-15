@@ -24,6 +24,7 @@
         :std/io
         :std/interface
         :std/sync/atomic
+        :std/sync/atomic
         (only-in :clan/poo/object .o)
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
@@ -313,7 +314,7 @@
                  (srv    (open-tcp-server (list server-address: "127.0.0.1" port-number: 0 reuse-address: #t)))
                  (port   (socket-info-port-number (tcp-server-socket-info srv)))
                  (run-b  (make-atomic-fxbox 1))
-                 (client (.o host-addr: "127.0.0.1" tcp-port: port seq-box: (box 0)))
+                 (client (.o host-addr: "127.0.0.1" tcp-port: port seq-box: (make-atomic-fxbox 0)))
                  (rd-u32 (lambda (buf idx)
                            (fxior (u8vector-ref buf (fx* idx 4))
                                   (fxarithmetic-shift-left (u8vector-ref buf (fx+ (fx* idx 4) 1)) 8)

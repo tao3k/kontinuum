@@ -26,6 +26,8 @@
 
 (import :std/sync/atomic (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
+                 turn-allow-sync-arena-pack?)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
         (only-in "device-program.ss" gpu-prog-has-recurrent? gpu-program-has-moe?)
@@ -215,7 +217,8 @@
                                               prog
                                               (tenc : graph-tape-encoder)
                                               (avail-ram-mb : :fixnum)
-                                              (floor-ram-mb : :fixnum := 8192)) => :list
+                                              (floor-ram-mb : :fixnum := 8192)
+                                              allow-sync-arena-pack?: (allow-pack? : :boolean := #t)) => :list
   (when prog (gpu-prog-has-recurrent? prog))
   (let* ((ssf      (c4-rewriter-stack-attach-superstage! stack tenc))
          (g-layers (if prog (super-topm-discover-global-layers prog) '()))
@@ -232,11 +235,10 @@
          (has-moe? (and prog (gpu-program-has-moe? prog)))
          (est-b    (if (and prog (not has-moe?)) (q4gpu-arena-estimate-bytes prog) 0))
          (est-mb   (quotient (+ est-b 1048575) 1048576))
-         (peak-mb  (* 2 est-mb))
          (admit-q4 (and (not has-moe?)
                         (> est-b 0)
                         (<= est-b +q4gpu-auto-max-dense-bytes+)
-                        (>= avail-ram-mb (+ peak-mb floor-ram-mb))))
+                        (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-mb floor-ram-mb)))
          (q4ar     (and admit-q4
                         (with-catch
                           (lambda (e)
