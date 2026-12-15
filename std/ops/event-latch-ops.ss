@@ -93,20 +93,22 @@
   (list (cons 'name    (event-latch-name latch))
         (cons 'epoch   (event-latch-epoch latch))
         (cons 'closed? (event-latch-closed? latch))
-        (cons 'signals (atomic-fxbox-ref (event-latch-signals-box latch) 'relaxed))
-        (cons 'wakeups (atomic-fxbox-ref (event-latch-wakeups-box latch) 'relaxed))))
+        (cons 'signals (atomic-fxbox-ref (event-latch-signals-box latch) 'acquire))
+        (cons 'wakeups (atomic-fxbox-ref (event-latch-wakeups-box latch) 'acquire))))
 
 ;; Lock-free broadcast wakeup:
-;;   1. Increment `epoch-box` with `acquire-release` so any waiter checking after
+;;   1. Increment `signals-box` BEFORE `epoch-box` with `acquire-release` so any
+;;      observer seeing `epoch >= k` is guaranteed on ARM64 to observe `signals >= k`.
+;;   2. Increment `epoch-box` with `acquire-release` so any waiter checking after
 ;;      this point immediately takes the fast path.
-;;   2. Swap `comp-box` with a fresh completion and post the previous completion so
-;;      every waiter that captured `old-comp` before step 1 wakes immediately.
+;;   3. Swap `comp-box` with a fresh completion and post the previous completion so
+;;      every waiter that captured `old-comp` before step 2 wakes immediately.
 (def (event-latch-signal! (latch : event-latch)) => :fixnum
+  (atomic-fxbox-fetch-add! (event-latch-signals-box latch) 1 'acquire-release)
   (let* ((prev-ep (atomic-fxbox-fetch-add! (event-latch-epoch-box latch) 1 'acquire-release))
          (next-ep (fx+ prev-ep 1))
          (fresh   (make-completion (event-latch-name latch)))
          (old     (atomic-box-swap! (event-latch-comp-box latch) fresh 'acquire-release)))
-    (atomic-fxbox-fetch-add! (event-latch-signals-box latch) 1 'relaxed)
     (completion-try-post! old 'signaled)
     next-ep))
 
@@ -137,10 +139,10 @@
              (ep     (event-latch-epoch latch)))
         (cond
           (closed
-           (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'relaxed)
+           (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'acquire-release)
            'closed)
           ((fx> ep since-epoch)
-           (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'relaxed)
+           (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'acquire-release)
            'signaled)
           ((and deadline (fl>= (%now-s) deadline))
            'timeout)
@@ -150,10 +152,10 @@
                         (completion-wait! comp))))
              (cond
                ((event-latch-closed? latch)
-                (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'relaxed)
+                (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'acquire-release)
                 'closed)
                ((fx> (event-latch-epoch latch) since-epoch)
-                (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'relaxed)
+                (atomic-fxbox-fetch-add! (event-latch-wakeups-box latch) 1 'acquire-release)
                 'signaled)
                ((eq? res %latch-timeout-sentinel)
                 'timeout)

@@ -181,3 +181,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/std/global-atomic-singleton-replace-and-ordering-safety.sysml][global-atomic-singleton-replace-and-ordering-safety.sysml]]
 - [[file:../../dev/sysml/std/global-seqlock-fence-safety.sysml][global-seqlock-fence-safety.sysml]]
 - [[file:../../dev/sysml/std/global-shared-table-and-atomic-stats-safety.sysml][global-shared-table-and-atomic-stats-safety.sysml]]
+- [[file:../../dev/sysml/std/global-mixed-atomic-struct-and-latch-ordering-safety.sysml][global-mixed-atomic-struct-and-latch-ordering-safety.sysml]]

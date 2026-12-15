@@ -620,15 +620,13 @@
                                         (if (not ok?)
                                           (begin
                                             (when (eq? mstatus 'proof-invalid)
-                                              (set! (byzantine-capsule-mesh-node-forgeries-slashed mnode)
-                                                    (fx+ (byzantine-capsule-mesh-node-forgeries-slashed mnode) 1)))
+                                              (byzantine-capsule-mesh-node-inc-forgeries-slashed! mnode))
                                             (make-cxl-rdma-consume-receipt
                                               #f mstatus rt sidx -1 0 hr p-votes brem))
                                           (begin
                                             (hash-put! ep.replay-seen-tbl mac-dig #t)
                                             (when (eq? rt 'tier-c-tie-band-1wave-reanchor)
-                                              (set! (byzantine-capsule-mesh-node-honest-tie-reanchors mnode)
-                                                    (fx+ (byzantine-capsule-mesh-node-honest-tie-reanchors mnode) 1)))
+                                              (byzantine-capsule-mesh-node-inc-honest-tie-reanchors! mnode))
                                             (let ((fslot (if (eq? rt 'tier-c-zero-rereason-l0-seeded)
                                                            (fwht-capsule-pool-publish!
                                                              (byzantine-capsule-mesh-node-fwht-pool mnode)

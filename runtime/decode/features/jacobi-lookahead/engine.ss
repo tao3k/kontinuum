@@ -68,6 +68,7 @@
   make-closure-sub-ms-draft-slot-iface
   ;; Planner & online break-even ROI governor
   (struct-out jacobi-lookahead-planner)
+  jacobi-lookahead-planner-sub-ms-slot-opt
   create-jacobi-lookahead-planner
   make-jacobi-lookahead-planner-iface
   jacobi-plan-disjoint-wave!
@@ -471,12 +472,15 @@
    (last-wave-canary?     : :boolean)
    (last-wave-had-j?      : :boolean)
    (pool                  : jacobi-ngram-pool)
-   (sub-ms-slot-opt       : :t)
+   (sub-ms-slot-box       : :t)
    (scratch-j-toks        : :s32vector)
    (state-gen-ab          : :t))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#jacobi-lookahead-planner)
+
+(def (jacobi-lookahead-planner-sub-ms-slot-opt (planner : jacobi-lookahead-planner))
+  (atomic-box-ref (jacobi-lookahead-planner-sub-ms-slot-box planner) (memory-order acquire)))
 
 (def (create-jacobi-lookahead-planner
        (initial-budget      : :fixnum := 2)
@@ -498,14 +502,14 @@
       0 0 0 0 0 0
       1.0 1.0 #f #f
       (make-jacobi-ngram-pool-empty pool-capacity)
-      slot
+      (make-atomic-box slot)
       (make-s32vector 16 0)
       (make-atomic-fxbox 0))))
 
 (def (jacobi-planner-attach-sub-ms-slot! (planner : jacobi-lookahead-planner) slot-opt) => :boolean
   (if (or (not slot-opt) (SubMsDraftSlotIface? slot-opt))
     (begin
-      (set! (jacobi-lookahead-planner-sub-ms-slot-opt planner) slot-opt)
+      (atomic-box-set! (jacobi-lookahead-planner-sub-ms-slot-box planner) slot-opt (memory-order release))
       #t)
     #f))
 
@@ -525,8 +529,9 @@
     (set! p.last-wave-canary? #f)
     (set! p.last-wave-had-j? #f)
     (jacobi-ngram-pool-reset! p.pool)
-    (when (and p.sub-ms-slot-opt (SubMsDraftSlotIface? p.sub-ms-slot-opt))
-      (SubMsDraftSlotIface-reset-slot! p.sub-ms-slot-opt))
+    (let ((slot (atomic-box-ref p.sub-ms-slot-box (memory-order acquire))))
+      (when (and slot (SubMsDraftSlotIface? slot))
+        (SubMsDraftSlotIface-reset-slot! slot)))
     (atomic-fxbox-fetch-add! p.state-gen-ab 1 (memory-order acquire-release)))
   (void))
 
@@ -564,10 +569,10 @@
            (root-tok  (s32vector-ref toks 0))
            (cand-n    (if (fx<= j-target 0)
                         0
-                        (let* ((sub-n (if (and p.sub-ms-slot-opt
-                                               (SubMsDraftSlotIface? p.sub-ms-slot-opt))
+                        (let* ((slot  (atomic-box-ref p.sub-ms-slot-box (memory-order acquire)))
+                               (sub-n (if (and slot (SubMsDraftSlotIface? slot))
                                         (:- (SubMsDraftSlotIface-propose-lookahead!
-                                              p.sub-ms-slot-opt anchor p.scratch-j-toks j-target)
+                                              slot anchor p.scratch-j-toks j-target)
                                             :fixnum)
                                         0))
                                (clamped-sub (fxmax 0 (fxmin j-target sub-n))))

@@ -143,32 +143,32 @@
     ((or (not (string=? method "POST"))
          (%path-has-smuggling? path)
          (not (canonical-client-route? path)))
-     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-route-box disp) 1 'relaxed)
+     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-route-box disp) 1 'acquire-release)
      (make-route-ingress-verdict #f 404 "route_not_admitted"
                                  "route violates canonical OpenAI serving allowlist"))
     ;; Gate 2: Raw payload byte-size ceiling BEFORE parser/backend work
     ((fx> (string-length raw-body) max-body-bytes)
-     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-size-box disp) 1 'relaxed)
+     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-size-box disp) 1 'acquire-release)
      (make-route-ingress-verdict #f 413 "payload_too_large"
                                  "request body exceeds maximum allowed byte ceiling"))
     ;; Gate 3: Canonical JSON request firewall
     ((not (hash-table? parsed-obj))
-     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-bounds-box disp) 1 'relaxed)
+     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-bounds-box disp) 1 'acquire-release)
      (make-route-ingress-verdict #f 400 "invalid_json_body"
                                  "request body must be a valid JSON object"))
     ((or (validate-canonical-generate-request parsed-obj)
          (%check-extra-inference-bounds parsed-obj))
      => (lambda (err-msg)
-          (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-bounds-box disp) 1 'relaxed)
+          (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-bounds-box disp) 1 'acquire-release)
           (make-route-ingress-verdict #f 400 "invalid_request_error" err-msg)))
     ;; Gate 4: Unified memory-governor admission fence
     ((and require-memory-admit? (not (memory-governor-admit-allowed?)))
      (memory-governor-record-reject!)
-     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-memory-box disp) 1 'relaxed)
+     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-memory-box disp) 1 'acquire-release)
      (make-route-ingress-verdict #f 503 "memory_budget_exceeded"
                                  "unified memory budget saturated; failing closed before backend dispatch"))
     (else
-     (atomic-fxbox-fetch-add! (unified-route-dispatcher-admitted-box disp) 1 'relaxed)
+     (atomic-fxbox-fetch-add! (unified-route-dispatcher-admitted-box disp) 1 'acquire-release)
      (make-route-ingress-verdict #t 200 "" ""))))
 
 ;; Unified firewall + wait-free backend dispatch.

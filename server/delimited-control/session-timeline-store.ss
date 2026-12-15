@@ -104,7 +104,7 @@
         (fx= prev 0)))))
 
 (def (%bump-box! box)
-  (when box (atomic-fxbox-fetch-add! box 1 'relaxed)))
+  (when box (atomic-fxbox-fetch-add! box 1 'acquire-release)))
 
 (def (timeline-store-telemetry-alist store)
   (let ((rd (lambda (b) (if b (atomic-fxbox-ref b 'acquire) 0))))

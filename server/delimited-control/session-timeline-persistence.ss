@@ -30,7 +30,7 @@
 (def %timeline-tmp-nonce-box (make-atomic-fxbox 0))
 
 (def (timeline-next-atomic-tmp-nonce!)
-  (fx+ 1 (atomic-fxbox-fetch-add! %timeline-tmp-nonce-box 1 'relaxed)))
+  (fx+ 1 (atomic-fxbox-fetch-add! %timeline-tmp-nonce-box 1 'acquire-release)))
 
 (def (timeline-atomic-tmp-nonce)
   (atomic-fxbox-ref %timeline-tmp-nonce-box 'acquire))
@@ -49,7 +49,7 @@
                ((disk-loads)   (and (.has? store disk-loads-box)   (.@ store disk-loads-box)))
                (else #f))))
       (when b
-        (atomic-fxbox-fetch-add! b 1 'relaxed)))))
+        (atomic-fxbox-fetch-add! b 1 'acquire-release)))))
 
 (def (timeline-write-atomic-record! path rec)
   (let* ((seq (timeline-next-atomic-tmp-nonce!))

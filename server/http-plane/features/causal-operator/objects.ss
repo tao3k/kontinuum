@@ -122,7 +122,7 @@
          (evict (%drop-first-n next cap)))
     (atomic-box-update! (star-root-prefix-pool-entries-box pool) (lambda (_cur) kept))
     (when (pair? evict)
-      (atomic-fxbox-fetch-add! (star-root-prefix-pool-evicts-box pool) (length evict) 'relaxed))
+      (atomic-fxbox-fetch-add! (star-root-prefix-pool-evicts-box pool) (length evict) 'acquire-release))
     (if old (cons old evict) evict)))
 
 (def %star-root-slot-release-faults-box (make-atomic-fxbox 0))
@@ -137,7 +137,7 @@
 (def (%star-root-release-slot-safe! gdn-pool (sid : :fixnum)) => :void
   (with-catch
     (lambda (_e)
-      (atomic-fxbox-fetch-add! %star-root-slot-release-faults-box 1 'relaxed)
+      (atomic-fxbox-fetch-add! %star-root-slot-release-faults-box 1 'acquire-release)
       (void))
     (lambda ()
       (gdn-pool-release-slot! gdn-pool sid)
@@ -194,8 +194,8 @@
             (let-values (((tot saved) (model-session-begin-chat-with-prefix! sess rtoks full-wire #f)))
               (gdn-pool-drain-tickets! gdn-pool)
               (when (and entry (fx> saved 0))
-                (atomic-fxbox-fetch-add! (star-root-slot-entry-hits-box entry) 1 'relaxed)
-                (atomic-fxbox-fetch-add! (star-root-slot-entry-saved-box entry) saved 'relaxed))
+                (atomic-fxbox-fetch-add! (star-root-slot-entry-hits-box entry) 1 'acquire-release)
+                (atomic-fxbox-fetch-add! (star-root-slot-entry-saved-box entry) saved 'acquire-release))
               (values tot saved))
             (values (model-session-begin-chat-ex! sess full-wire #f) 0)))
         (let* ((probe-toks (model-session-encode-chat-tokens
@@ -257,7 +257,7 @@
                 (if (and (fx>= (hash-length tbl) cap) (pair? o))
                   (let ((victim (car o)))
                     (hash-remove! tbl victim)
-                    (atomic-fxbox-fetch-add! (tenant-lineage-registry-evicts-box reg) 1 'relaxed)
+                    (atomic-fxbox-fetch-add! (tenant-lineage-registry-evicts-box reg) 1 'acquire-release)
                     (evlp (cdr o)))
                   (let ((slot (make-tenant-lineage-slot
                                 tenant-key

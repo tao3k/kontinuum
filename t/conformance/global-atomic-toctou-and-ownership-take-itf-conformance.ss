@@ -277,13 +277,19 @@
     (.call st .invalidate-snapshot!)
     (let ((h3 (.call st .lowered)))
       (assert-true! 'proto-rebuilt (not (eq? h1 h3))))
-    (let* ((cache (clos-gen-cache-create
+    (let* ((gen-ref (make-atomic-fxbox 0))
+           (cache (clos-gen-cache-create
                     'execute-stage-for-regime
                     (lambda (_gf _gen)
-                      (lambda (reg s ctx) (execute-stage-for-regime reg s ctx)))))
+                      (let ((v (fx+ 1 (atomic-fxbox-fetch-add! gen-ref 1 (memory-order acquire-release)))))
+                        (lambda (reg s ctx) (fx+ v (execute-stage-for-regime reg s ctx)))))))
            (r1 (clos-gen-cache-call-fast! cache 'exploratory st 5)))
-      (assert-eq! 'clos-cache-res r1 6)
+      (assert-eq! 'clos-cache-res r1 7)
       (assert-eq! 'clos-cache-hits (clos-gen-cache-hits cache) 1)
+      (clos-bump-epoch! 'execute-stage-for-regime)
+      (let ((r2 (clos-gen-cache-call-fast! cache 'exploratory st 5)))
+        (assert-eq! 'clos-cache-res-after-bump r2 8)
+        (assert-eq! 'clos-cache-refreshes (clos-gen-cache-refreshes cache) 1))
       (assert-true! 'clos-cache-sync-noop (not (clos-gen-cache-sync! cache))))
     (let ((cs (.mix (.o name: 'cadence-probe trigger-every: 2) CadenceStageProto.)))
       (assert-true! 'cad-fire-2 (.call cs .should-fire? #f 2))

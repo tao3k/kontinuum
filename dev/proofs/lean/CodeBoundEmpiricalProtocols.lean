@@ -541,9 +541,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "long-horizon-resumable-coordinator:goal:resumable-async-microkernel-commit-and-version-corner",
                      goalAttackProbe "long-horizon-resumable-coordinator:goal:resumable-async-microkernel-master-safety",
                      optimizationRefuteProbe "long-horizon-resumable-coordinator:attack:long-horizon-resumable-naive-stale-branch-and-unverified-drift-counterexample"]
+  bind: globalMixedAtomicStructAndLatchOrderingSafetyProtocol entry: globalMixedAtomicStructAndLatchOrderingSafetyEntry
+    require_probes: [boundaryKillProbe "global-mixed-atomic-struct-and-latch-ordering-safety:clos-latch-and-residency-bounds",
+                     concurrencyKillProbe "global-mixed-atomic-struct-and-latch-ordering-safety:concurrent-8thread-mixed-atomic-storm",
+                     goalAttackProbe "global-mixed-atomic-struct-and-latch-ordering-safety:goal:monotonic-clos-ordered-latch-and-gated-residency-corner",
+                     goalAttackProbe "global-mixed-atomic-struct-and-latch-ordering-safety:goal:zero-epoch-regression-latch-reorder-or-budget-breach",
+                     backwardRefuteProbe "global-mixed-atomic-struct-and-latch-ordering-safety:attack:unlocked-clos-fast-fn-epoch-regression"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Six Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Seven Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

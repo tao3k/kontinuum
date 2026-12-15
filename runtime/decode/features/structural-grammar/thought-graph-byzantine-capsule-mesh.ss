@@ -45,6 +45,10 @@
 (export
   (struct-out byzantine-capsule-gossip-envelope)
   (struct-out byzantine-capsule-mesh-node)
+  byzantine-capsule-mesh-node-honest-tie-reanchors
+  byzantine-capsule-mesh-node-forgeries-slashed
+  byzantine-capsule-mesh-node-inc-honest-tie-reanchors!
+  byzantine-capsule-mesh-node-inc-forgeries-slashed!
   (struct-out byzantine-capsule-admit-outcome)
   (struct-out byzantine-capsule-gossip-sync-report)
   (struct-out byzantine-capsule-mesh-bench-row)
@@ -72,17 +76,29 @@
   id: tao3k/kontinuum#byzantine-capsule-gossip-envelope)
 
 (defstruct byzantine-capsule-mesh-node
-  ((node-id              : :string)
-   (silicon-profile      : :symbol)
-   (mesh                 : byzantine-epistemic-mesh)
-   (fwht-pool            : thought-fwht-shared-capsule-pool)
-   (slot->envelope       : :vector)
-   (spec-registry        : :t)
-   (honest-tie-reanchors : :fixnum)
-   (forgeries-slashed    : :fixnum))
+  ((node-id                  : :string)
+   (silicon-profile          : :symbol)
+   (mesh                     : byzantine-epistemic-mesh)
+   (fwht-pool                : thought-fwht-shared-capsule-pool)
+   (slot->envelope           : :vector)
+   (spec-registry            : :t)
+   (honest-tie-reanchors-box : AtomicFxBox)
+   (forgeries-slashed-box    : AtomicFxBox))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#byzantine-capsule-mesh-node)
+
+(def (byzantine-capsule-mesh-node-honest-tie-reanchors (node : byzantine-capsule-mesh-node)) => :fixnum
+  (atomic-fxbox-ref (byzantine-capsule-mesh-node-honest-tie-reanchors-box node) (memory-order acquire)))
+
+(def (byzantine-capsule-mesh-node-forgeries-slashed (node : byzantine-capsule-mesh-node)) => :fixnum
+  (atomic-fxbox-ref (byzantine-capsule-mesh-node-forgeries-slashed-box node) (memory-order acquire)))
+
+(def (byzantine-capsule-mesh-node-inc-honest-tie-reanchors! (node : byzantine-capsule-mesh-node)) => :fixnum
+  (fx+ 1 (atomic-fxbox-fetch-add! (byzantine-capsule-mesh-node-honest-tie-reanchors-box node) 1 (memory-order acquire-release))))
+
+(def (byzantine-capsule-mesh-node-inc-forgeries-slashed! (node : byzantine-capsule-mesh-node)) => :fixnum
+  (fx+ 1 (atomic-fxbox-fetch-add! (byzantine-capsule-mesh-node-forgeries-slashed-box node) 1 (memory-order acquire-release))))
 
 (defstruct byzantine-capsule-admit-outcome
   ((admitted?          : :boolean)
@@ -141,7 +157,8 @@
         (hash-put! stbl (compute-ascent-spec-digest-u60 (:- sp ascent-think-spec)) sp))
       specs)
     (make-byzantine-capsule-mesh-node
-      node-id silicon-profile m pool (make-vector cap #f) stbl 0 0)))
+      node-id silicon-profile m pool (make-vector cap #f) stbl
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (begin-capsule-mesh-vsync-frame!
        (node        : byzantine-capsule-mesh-node)
@@ -257,13 +274,13 @@
           (cond
             ((not ok?)
              (when (eq? status 'proof-invalid)
-               (set! nd.forgeries-slashed (fx+ nd.forgeries-slashed 1)))
+               (atomic-fxbox-fetch-add! nd.forgeries-slashed-box 1 (memory-order acquire-release)))
              (make-byzantine-capsule-admit-outcome
                #f status rt -1 -1 hr v-ig))
             (else
              (vector-set! nd.slot->envelope mslot env)
              (when (eq? rt 'tier-c-tie-band-1wave-reanchor)
-               (set! nd.honest-tie-reanchors (fx+ nd.honest-tie-reanchors 1)))
+               (atomic-fxbox-fetch-add! nd.honest-tie-reanchors-box 1 (memory-order acquire-release)))
              (let* ((sp (:- (hash-get nd.spec-registry
                               (thought-certified-lemma-capsule-spec-digest-u60 c))
                             ascent-think-spec))

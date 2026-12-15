@@ -32,6 +32,8 @@
                  dh-gdn-pool-drain-tickets!
                  dh-gdn-pool-alloc-and-snapshot-async!)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head-core.ss"
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
@@ -139,32 +141,45 @@
 
 (defstruct decision-head-prefix-cache
   (sess pool slot-id prefix-toks hits misses tokens-saved promotions
-   bound-slot-epoch bound-world-epoch bound-policy-epoch lease-slab)
+   bound-slot-epoch bound-world-epoch bound-policy-epoch lease-slab gate)
+  constructor: :init!
   final: #t)
+
+(defmethod {:init! decision-head-prefix-cache}
+  (lambda (self sess pool slot-id prefix-toks hits misses tokens-saved promotions
+           bound-slot-epoch bound-world-epoch bound-policy-epoch lease-slab
+           (gate (make-completion-fifo-gate 'dh-prefix-cache)))
+    (struct-instance-init! self sess pool slot-id prefix-toks hits misses tokens-saved promotions
+                           bound-slot-epoch bound-world-epoch bound-policy-epoch lease-slab gate)))
 
 (def (decision-head-prefix-cache-new sess (lease-slab #f))
   (let ((pool (dh-session-gdn-pool sess))
         (ls   (if (decision-head-uma-lease? lease-slab) lease-slab (uma-lease-create))))
-    (make-decision-head-prefix-cache sess pool -1 '() 0 0 0 0 0 0 0 ls)))
+    (make-decision-head-prefix-cache sess pool -1 '() 0 0 0 0 0 0 0 ls
+                                     (make-completion-fifo-gate 'dh-prefix-cache))))
 
 (def (decision-head-prefix-cache-release! cache)
-  (let ((sid (decision-head-prefix-cache-slot-id cache)))
+  (let ((sid (with-completion-fifo-gate (decision-head-prefix-cache-gate cache)
+               (let ((cur (decision-head-prefix-cache-slot-id cache)))
+                 (when (fx>= cur 0)
+                   (set! (decision-head-prefix-cache-slot-id cache) -1)
+                   (set! (decision-head-prefix-cache-prefix-toks cache) '())
+                   (set! (decision-head-prefix-cache-bound-slot-epoch cache) 0)
+                   (set! (decision-head-prefix-cache-bound-world-epoch cache) 0)
+                   (set! (decision-head-prefix-cache-bound-policy-epoch cache) 0))
+                 cur))))
     (when (fx>= sid 0)
-      (dh-gdn-pool-release-slot! (decision-head-prefix-cache-pool cache) sid)
-      (set! (decision-head-prefix-cache-slot-id cache) -1)
-      (set! (decision-head-prefix-cache-prefix-toks cache) '())
-      (set! (decision-head-prefix-cache-bound-slot-epoch cache) 0)
-      (set! (decision-head-prefix-cache-bound-world-epoch cache) 0)
-      (set! (decision-head-prefix-cache-bound-policy-epoch cache) 0))))
+      (dh-gdn-pool-release-slot! (decision-head-prefix-cache-pool cache) sid))))
 
 (def (%dh-bind-anchor! cache pool sid toks world-epoch policy-epoch)
   (let* ((sinfo (dh-gdn-pool-slot-info pool sid))
          (sep   (if (pair? sinfo) (cdr (assq 'epoch sinfo)) 1)))
-    (set! (decision-head-prefix-cache-slot-id cache) sid)
-    (set! (decision-head-prefix-cache-prefix-toks cache) toks)
-    (set! (decision-head-prefix-cache-bound-slot-epoch cache) sep)
-    (set! (decision-head-prefix-cache-bound-world-epoch cache) world-epoch)
-    (set! (decision-head-prefix-cache-bound-policy-epoch cache) policy-epoch)
+    (with-completion-fifo-gate (decision-head-prefix-cache-gate cache)
+      (set! (decision-head-prefix-cache-slot-id cache) sid)
+      (set! (decision-head-prefix-cache-prefix-toks cache) toks)
+      (set! (decision-head-prefix-cache-bound-slot-epoch cache) sep)
+      (set! (decision-head-prefix-cache-bound-world-epoch cache) world-epoch)
+      (set! (decision-head-prefix-cache-bound-policy-epoch cache) policy-epoch))
     (uma-lease-record-prefix-seed! (decision-head-prefix-cache-lease-slab cache)
                                    sid sep world-epoch policy-epoch)))
 
@@ -172,30 +187,34 @@
 ;; Evicts and releases the cached GDN slot immediately whenever `slot-id >= soft-limit`,
 ;; the slot is unallocated/reused (ABA epoch drift), or `world-epoch` / `policy-epoch` drifted.
 (def (decision-head-prefix-cache-validate! cache (world-epoch 1) (policy-epoch 1))
-  (let* ((pool  (decision-head-prefix-cache-pool cache))
-         (sid   (decision-head-prefix-cache-slot-id cache))
-         (ls    (decision-head-prefix-cache-lease-slab cache))
-         (slim  (dh-gdn-pool-soft-slot-limit pool))
-         (sinfo (if (fx>= sid 0) (dh-gdn-pool-slot-info pool sid) #f))
-         (alloc? (and (pair? sinfo) (cdr (assq 'allocated? sinfo)) #t))
-         (cur-ep (if (pair? sinfo) (cdr (assq 'epoch sinfo)) 0))
-         (v     (uma-lease-check-prefix-anchor!
-                 ls sid slim alloc? cur-ep
-                 (decision-head-prefix-cache-bound-slot-epoch cache)
-                 world-epoch (decision-head-prefix-cache-bound-world-epoch cache)
-                 policy-epoch (decision-head-prefix-cache-bound-policy-epoch cache))))
-    (unless (eq? v 'hit-clean)
-      (decision-head-prefix-cache-release! cache))
-    v))
+  (let-values (((sid bsep bwep bpep)
+                (with-completion-fifo-gate (decision-head-prefix-cache-gate cache)
+                  (values (decision-head-prefix-cache-slot-id cache)
+                          (decision-head-prefix-cache-bound-slot-epoch cache)
+                          (decision-head-prefix-cache-bound-world-epoch cache)
+                          (decision-head-prefix-cache-bound-policy-epoch cache)))))
+    (let* ((pool  (decision-head-prefix-cache-pool cache))
+           (ls    (decision-head-prefix-cache-lease-slab cache))
+           (slim  (dh-gdn-pool-soft-slot-limit pool))
+           (sinfo (if (fx>= sid 0) (dh-gdn-pool-slot-info pool sid) #f))
+           (alloc? (and (pair? sinfo) (cdr (assq 'allocated? sinfo)) #t))
+           (cur-ep (if (pair? sinfo) (cdr (assq 'epoch sinfo)) 0))
+           (v     (uma-lease-check-prefix-anchor!
+                   ls sid slim alloc? cur-ep
+                   bsep world-epoch bwep policy-epoch bpep)))
+      (unless (eq? v 'hit-clean)
+        (decision-head-prefix-cache-release! cache))
+      v)))
 
 (def (decision-head-prefix-cache-stats cache)
   (append
-    (list (cons 'slot-id      (decision-head-prefix-cache-slot-id cache))
-          (cons 'prefix-len   (length (decision-head-prefix-cache-prefix-toks cache)))
-          (cons 'hits         (decision-head-prefix-cache-hits cache))
-          (cons 'misses       (decision-head-prefix-cache-misses cache))
-          (cons 'promotions   (decision-head-prefix-cache-promotions cache))
-          (cons 'tokens-saved (decision-head-prefix-cache-tokens-saved cache)))
+    (with-completion-fifo-gate (decision-head-prefix-cache-gate cache)
+      (list (cons 'slot-id      (decision-head-prefix-cache-slot-id cache))
+            (cons 'prefix-len   (length (decision-head-prefix-cache-prefix-toks cache)))
+            (cons 'hits         (decision-head-prefix-cache-hits cache))
+            (cons 'misses       (decision-head-prefix-cache-misses cache))
+            (cons 'promotions   (decision-head-prefix-cache-promotions cache))
+            (cons 'tokens-saved (decision-head-prefix-cache-tokens-saved cache))))
     (uma-lease-telemetry (decision-head-prefix-cache-lease-slab cache))))
 
 (def (%toks-prefix? pfx full)
@@ -246,10 +265,11 @@
                           sess ptoks turns-wire enable-thinking?)))
             (dh-gdn-pool-drain-tickets! pool)
             (when (fx> saved 0)
-              (set! (decision-head-prefix-cache-hits cache)
-                    (fx+ (decision-head-prefix-cache-hits cache) 1))
-              (set! (decision-head-prefix-cache-tokens-saved cache)
-                    (fx+ (decision-head-prefix-cache-tokens-saved cache) saved)))
+              (with-completion-fifo-gate (decision-head-prefix-cache-gate cache)
+                (set! (decision-head-prefix-cache-hits cache)
+                      (fx+ (decision-head-prefix-cache-hits cache) 1))
+                (set! (decision-head-prefix-cache-tokens-saved cache)
+                      (fx+ (decision-head-prefix-cache-tokens-saved cache) saved))))
             (values tot saved))
           (let ((tot (dh-session-begin-chat-ex! sess turns-wire enable-thinking?)))
             (values tot 0))))
@@ -298,10 +318,11 @@
           (let-values (((rc _rpos _rep _rtok) (dh-gdn-pool-restore-slot-async! pool sid 0)))
             (unless (= rc 0)
               (error "decision-head-score-session!: prefix-anchor restore failed" rc sid))
-            (set! (decision-head-prefix-cache-hits prefix-cache)
-                  (fx+ (decision-head-prefix-cache-hits prefix-cache) 1))
-            (set! (decision-head-prefix-cache-tokens-saved prefix-cache)
-                  (fx+ (decision-head-prefix-cache-tokens-saved prefix-cache) clen))
+            (with-completion-fifo-gate (decision-head-prefix-cache-gate prefix-cache)
+              (set! (decision-head-prefix-cache-hits prefix-cache)
+                    (fx+ (decision-head-prefix-cache-hits prefix-cache) 1))
+              (set! (decision-head-prefix-cache-tokens-saved prefix-cache)
+                    (fx+ (decision-head-prefix-cache-tokens-saved prefix-cache) clen)))
             ;; M29 Ping-Pong Promotion: allocate NEW M15 slot strictly BEFORE releasing `sid`
             (if (fx> slen clen)
               (let ((delta-toks (%toks-take (%toks-drop q-toks clen) (fx- slen clen)))
@@ -311,8 +332,9 @@
                   (when (fx>= new-sid 0)
                     (%dh-bind-anchor! prefix-cache pool new-sid (%toks-take q-toks slen)
                                       world-epoch policy-epoch)
-                    (set! (decision-head-prefix-cache-promotions prefix-cache)
-                          (fx+ (decision-head-prefix-cache-promotions prefix-cache) 1))
+                    (with-completion-fifo-gate (decision-head-prefix-cache-gate prefix-cache)
+                      (set! (decision-head-prefix-cache-promotions prefix-cache)
+                            (fx+ (decision-head-prefix-cache-promotions prefix-cache) 1)))
                     (dh-gdn-pool-release-slot! pool sid)))
                 (let-values (((_hb r _hd) (dh-session-forward-hidden! sess quest-toks)))
                   (set! q-row r)))
@@ -321,8 +343,9 @@
           ;; Cache MISS: release old anchor & seed fresh
           (begin
             (decision-head-prefix-cache-release! prefix-cache)
-            (set! (decision-head-prefix-cache-misses prefix-cache)
-                  (fx+ (decision-head-prefix-cache-misses prefix-cache) 1))
+            (with-completion-fifo-gate (decision-head-prefix-cache-gate prefix-cache)
+              (set! (decision-head-prefix-cache-misses prefix-cache)
+                    (fx+ (decision-head-prefix-cache-misses prefix-cache) 1)))
             (dh-session-reset! sess)
             (if (fx> slen 0)
               (let ((atoks (%toks-take q-toks slen))

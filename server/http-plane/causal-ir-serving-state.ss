@@ -90,8 +90,8 @@
 
 (def (cir-device-cache-record-root-hit! (mc : cir-device-cache) (saved : :fixnum))
   (when (fx> saved 0)
-    (atomic-fxbox-fetch-add! (cir-device-cache-root-hits-box mc) 1 'relaxed)
-    (atomic-fxbox-fetch-add! (cir-device-cache-root-saved-box mc) saved 'relaxed))
+    (atomic-fxbox-fetch-add! (cir-device-cache-root-hits-box mc) 1 'acquire-release)
+    (atomic-fxbox-fetch-add! (cir-device-cache-root-saved-box mc) saved 'acquire-release))
   (void))
 
 (def (cir-device-cache-lifecycle (mc : cir-device-cache)) => :fixnum
@@ -145,31 +145,31 @@
 (def (%cir-release-step! (thunk : :procedure)) => :void
   (with-catch
     (lambda (_e)
-      (atomic-fxbox-fetch-add! %cir-release-faults-box 1 'relaxed)
+      (atomic-fxbox-fetch-add! %cir-release-faults-box 1 'acquire-release)
       (void))
     (lambda ()
       (thunk)
       (void))))
 
 (def (causal-ir-record-request-served!)
-  (atomic-fxbox-fetch-add! %cir-requests-served-box 1 'relaxed)
+  (atomic-fxbox-fetch-add! %cir-requests-served-box 1 'acquire-release)
   (void))
 
 (def (causal-ir-record-gpu-invocation!)
-  (atomic-fxbox-fetch-add! %cir-gpu-invocations-box 1 'relaxed)
+  (atomic-fxbox-fetch-add! %cir-gpu-invocations-box 1 'acquire-release)
   (void))
 
 (def (causal-ir-record-lifter-short-circuit!)
-  (atomic-fxbox-fetch-add! %cir-lifter-short-circuits-box 1 'relaxed)
+  (atomic-fxbox-fetch-add! %cir-lifter-short-circuits-box 1 'acquire-release)
   (void))
 
 (def (causal-ir-record-resource-spoofs! (n : :fixnum))
   (when (fx> n 0)
-    (atomic-fxbox-fetch-add! %cir-resource-spoofs-box n 'relaxed))
+    (atomic-fxbox-fetch-add! %cir-resource-spoofs-box n 'acquire-release))
   (void))
 
 (def (causal-ir-record-payload-reject!)
-  (atomic-fxbox-fetch-add! %cir-payload-rejects-box 1 'relaxed)
+  (atomic-fxbox-fetch-add! %cir-payload-rejects-box 1 'acquire-release)
   (void))
 
 (def (causal-ir-registry-capacity) => :fixnum
@@ -253,7 +253,7 @@
                     (and eff-sess (model-session-gdn-pool eff-sess)))))))
           (when (procedure? on-release-hook)
             (%cir-release-step! (lambda () (on-release-hook mc))))
-          (atomic-fxbox-fetch-add! %cir-shutdown-cleanups-box 1 'relaxed)
+          (atomic-fxbox-fetch-add! %cir-shutdown-cleanups-box 1 'acquire-release)
           #t)
         (begin
           (when won-lifecycle?
@@ -273,7 +273,7 @@
               (when (cir-runtime-entry? old-entry)
                 (%fxbox-cas? (cir-runtime-entry-lifecycle-box old-entry)
                              +cir-lifecycle-active+ +cir-lifecycle-closing+)
-                (atomic-fxbox-fetch-add! %cir-registry-evictions-box 1 'relaxed)
+                (atomic-fxbox-fetch-add! %cir-registry-evictions-box 1 'acquire-release)
                 (set! evicted (cons old-entry evicted))))
             (lp)))))
     evicted))

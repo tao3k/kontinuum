@@ -16,6 +16,8 @@
 ;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, ZERO `:t`/`Any`.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
@@ -94,7 +96,8 @@
    (primary-reason  : :symbol)
    (aux-admitted?   : :boolean)
    (aux-reason      : :symbol)
-   shadow-anchor-coord)
+   shadow-anchor-coord
+   gate)
   final: #t)
 
 (def (%file-size-bytes-safe (p : :string)) => :integer
@@ -117,7 +120,8 @@
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
     (if (not (substrate-floor-gov? fg))
-      (make-single-machine-residency-binding #f #f #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted #f)
+      (make-single-machine-residency-binding #f #f #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted #f
+                                             (make-completion-fifo-gate 'single-machine-residency-binding))
       (let* ((eff-fl   (substrate-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
@@ -180,7 +184,8 @@
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
           fg sw #f #f arb0 cmp0 df0 cf0 tc0 #f host-tot host-avail host-pres ok?
-          (substrate-floor-verdict-reason verdict) #f 'unmounted sc0)))))
+          (substrate-floor-verdict-reason verdict) #f 'unmounted sc0
+          (make-completion-fifo-gate 'single-machine-residency-binding))))))
 
 ;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
 ;; the unified low-memory killer stack (`MixedPrecisionExpertPool`,
@@ -207,11 +212,13 @@
                           (c4-model-lazy-attach-stratum! model stratum usable rolling-window-layers 1 2)))))
         (when (c4-lazy-handle? lh)
           (c4-lazy-handle-bootstrap-floor! lh)
-          ;; Destroy any prior lazy-handle cleanly before installing replacement!
-          (let ((old-lh (single-machine-residency-binding-lazy-handle binding)))
+          ;; Swap lazy-handle atomically under leaf gate and destroy superseded handle outside gate.
+          (let ((old-lh (with-completion-fifo-gate (single-machine-residency-binding-gate binding)
+                          (let ((prev (single-machine-residency-binding-lazy-handle binding)))
+                            (set! (single-machine-residency-binding-lazy-handle binding) lh)
+                            prev))))
             (when (and (c4-lazy-handle? old-lh) (not (eq? old-lh lh)))
               (%residency-teardown-step! (lambda () (c4-lazy-handle-destroy! old-lh)))))
-          (set! (single-machine-residency-binding-lazy-handle binding) lh)
           ;; Wire floor-conserved MixedPrecisionExpertPool + CrossPlaneMemoryArbitrator +
           ;; HybridComputeOffloadRouter AND atomically rebind ALL 5 dependent DRAM/KV/Shadow
           ;; fabrics onto the SAME live `arb` BEFORE closing `old-arb`!
@@ -238,41 +245,44 @@
                            floor-budget-bytes: kv-b
                            bank-bytes: (max 65536 (quotient kv-b 8)) arbitrator: arb))
                  (sc1    (make-metal-shadow-anchor-coordinator
-                           comp-fabric: cf1 tier-cascade: tc1 floor-budget-bytes: kv-b))
-                 (old-sc  (single-machine-residency-binding-shadow-anchor-coord binding))
-                 (old-tc  (single-machine-residency-binding-tier-cascade binding))
-                 (old-cf  (single-machine-residency-binding-comp-fabric binding))
-                 (old-df  (single-machine-residency-binding-dram-fabric binding))
-                 (old-cmp (single-machine-residency-binding-kv-compactor binding))
-                 (old-arb (single-machine-residency-binding-arbitrator binding))
-                 (old-mp  (single-machine-residency-binding-mp-pool binding)))
-            ;; Stage 1: Atomically publish ALL 6 live objects + advance `arb-gen` BEFORE closing old!
-            (set! (single-machine-residency-binding-mp-pool binding) mp)
-            (set! (single-machine-residency-binding-arbitrator binding) arb)
-            (set! (single-machine-residency-binding-kv-compactor binding) cmp1)
-            (set! (single-machine-residency-binding-dram-fabric binding) df1)
-            (set! (single-machine-residency-binding-comp-fabric binding) cf1)
-            (set! (single-machine-residency-binding-tier-cascade binding) tc1)
-            (set! (single-machine-residency-binding-shadow-anchor-coord binding) sc1)
-            (set! (single-machine-residency-binding-hybrid-router binding) hr)
-            (memory-governor-attach-arbitrator! arb)
-            (memory-governor-attach-kv-compactor! cmp1)
-            (memory-governor-attach-dram-fabric! df1)
-            (memory-governor-attach-compositional-fabric! cf1)
-            (memory-governor-attach-tier-cascade! tc1)
-            (memory-governor-attach-shadow-anchor-coord! sc1)
-            (moe-strata-attach-low-memory-stack! mp arb hr)
-            (let ((dto (memory-governor-dual-track-orchestrator)))
-              (when (dual-track-headroom-orchestrator? dto)
-                (.call dto .record-atomic-arbitrator-rebind! (fx+ (.call dto .arb-gen) 1))))
-            ;; Stage 2: Close superseded handles cleanly AFTER rebind is globally visible!
-            (when old-sc  (%residency-teardown-step! (lambda () (.call old-sc .close!))))
-            (when old-tc  (%residency-teardown-step! (lambda () (.call old-tc .close!))))
-            (when old-cf  (%residency-teardown-step! (lambda () (.call old-cf .close!))))
-            (when old-df  (%residency-teardown-step! (lambda () (.call old-df .close!))))
-            (when old-cmp (%residency-teardown-step! (lambda () (.call old-cmp .close!))))
-            (when old-arb (%residency-teardown-step! (lambda () (.call old-arb .close!))))
-            (when old-mp  (%residency-teardown-step! (lambda () (.call old-mp .close!))))))
+                           comp-fabric: cf1 tier-cascade: tc1 floor-budget-bytes: kv-b)))
+            ;; Stage 1: Atomically swap ALL live handles under leaf gate BEFORE closing old!
+            (let-values (((old-sc old-tc old-cf old-df old-cmp old-arb old-mp)
+                          (with-completion-fifo-gate (single-machine-residency-binding-gate binding)
+                            (let ((p-sc  (single-machine-residency-binding-shadow-anchor-coord binding))
+                                  (p-tc  (single-machine-residency-binding-tier-cascade binding))
+                                  (p-cf  (single-machine-residency-binding-comp-fabric binding))
+                                  (p-df  (single-machine-residency-binding-dram-fabric binding))
+                                  (p-cmp (single-machine-residency-binding-kv-compactor binding))
+                                  (p-arb (single-machine-residency-binding-arbitrator binding))
+                                  (p-mp  (single-machine-residency-binding-mp-pool binding)))
+                              (set! (single-machine-residency-binding-mp-pool binding) mp)
+                              (set! (single-machine-residency-binding-arbitrator binding) arb)
+                              (set! (single-machine-residency-binding-kv-compactor binding) cmp1)
+                              (set! (single-machine-residency-binding-dram-fabric binding) df1)
+                              (set! (single-machine-residency-binding-comp-fabric binding) cf1)
+                              (set! (single-machine-residency-binding-tier-cascade binding) tc1)
+                              (set! (single-machine-residency-binding-shadow-anchor-coord binding) sc1)
+                              (set! (single-machine-residency-binding-hybrid-router binding) hr)
+                              (values p-sc p-tc p-cf p-df p-cmp p-arb p-mp)))))
+              (memory-governor-attach-arbitrator! arb)
+              (memory-governor-attach-kv-compactor! cmp1)
+              (memory-governor-attach-dram-fabric! df1)
+              (memory-governor-attach-compositional-fabric! cf1)
+              (memory-governor-attach-tier-cascade! tc1)
+              (memory-governor-attach-shadow-anchor-coord! sc1)
+              (moe-strata-attach-low-memory-stack! mp arb hr)
+              (let ((dto (memory-governor-dual-track-orchestrator)))
+                (when (dual-track-headroom-orchestrator? dto)
+                  (.call dto .record-atomic-arbitrator-rebind! (fx+ (.call dto .arb-gen) 1))))
+              ;; Stage 2: Close superseded handles cleanly OUTSIDE gate AFTER rebind is globally visible!
+              (when old-sc  (%residency-teardown-step! (lambda () (.call old-sc .close!))))
+              (when old-tc  (%residency-teardown-step! (lambda () (.call old-tc .close!))))
+              (when old-cf  (%residency-teardown-step! (lambda () (.call old-cf .close!))))
+              (when old-df  (%residency-teardown-step! (lambda () (.call old-df .close!))))
+              (when old-cmp (%residency-teardown-step! (lambda () (.call old-cmp .close!))))
+              (when old-arb (%residency-teardown-step! (lambda () (.call old-arb .close!))))
+              (when old-mp  (%residency-teardown-step! (lambda () (.call old-mp .close!)))))))
         lh))))
 
 ;; Gate `install-decision-head-runtime!` strictly through `MemoryFloorGovernor`.
@@ -289,15 +299,17 @@
        (values #f #f 'no-decision-head))
       ((or (not (substrate-floor-gov? fg))
            (not (single-machine-residency-binding-primary-admitted? binding)))
-       (set! (single-machine-residency-binding-aux-admitted? binding) #f)
-       (set! (single-machine-residency-binding-aux-reason binding) 'residency-guard-unavailable)
+       (with-completion-fifo-gate (single-machine-residency-binding-gate binding)
+         (set! (single-machine-residency-binding-aux-admitted? binding) #f)
+         (set! (single-machine-residency-binding-aux-reason binding) 'residency-guard-unavailable))
        (values #f #f 'residency-guard-unavailable))
       (else
        (let-values (((gguf _tok) (discover-decision-head-gguf-and-tok model-dir dtype-req)))
          (if (not (and (string? gguf) (host-storage-file-exists? gguf)))
            (begin
-             (set! (single-machine-residency-binding-aux-admitted? binding) #f)
-             (set! (single-machine-residency-binding-aux-reason binding) 'aux-gguf-missing)
+             (with-completion-fifo-gate (single-machine-residency-binding-gate binding)
+               (set! (single-machine-residency-binding-aux-admitted? binding) #f)
+               (set! (single-machine-residency-binding-aux-reason binding) 'aux-gguf-missing))
              (values #f #f 'aux-gguf-missing))
            (let* ((gbytes (if (fx> (%file-size-bytes-safe gguf) 0) (%file-size-bytes-safe gguf) (* 512 1024 1024)))
                   (aspec  (derive-aux-decision-floor-spec 'aux-decision gbytes gdn-slots max-seq))
@@ -315,26 +327,44 @@
                        (lambda () (decision-head-runtime-hibernate! rt))
                        (lambda () (decision-head-runtime-rehydrate! rt))
                        #f #f)))
-                 (set! (single-machine-residency-binding-aux-admitted? binding) #t)
-                 (set! (single-machine-residency-binding-aux-reason binding) 'admitted)
+                 (with-completion-fifo-gate (single-machine-residency-binding-gate binding)
+                   (set! (single-machine-residency-binding-aux-admitted? binding) #t)
+                   (set! (single-machine-residency-binding-aux-reason binding) 'admitted))
                  (values rt #t 'admitted))
                (begin
-                 (set! (single-machine-residency-binding-aux-admitted? binding) #f)
-                 (set! (single-machine-residency-binding-aux-reason binding) 'blocked-by-single-machine-floor)
+                 (with-completion-fifo-gate (single-machine-residency-binding-gate binding)
+                   (set! (single-machine-residency-binding-aux-admitted? binding) #f)
+                   (set! (single-machine-residency-binding-aux-reason binding) 'blocked-by-single-machine-floor))
                  (values #f #f 'blocked-by-single-machine-floor))))))))))
 
 (def (shutdown-single-machine-residency! binding) => :void
   (when (single-machine-residency-binding? binding)
-    (let ((fg  (single-machine-residency-binding-floor-gov binding))
-          (sw  (single-machine-residency-binding-track-switcher binding))
-          (lh  (single-machine-residency-binding-lazy-handle binding))
-          (mp  (single-machine-residency-binding-mp-pool binding))
-          (arb (single-machine-residency-binding-arbitrator binding))
-          (cmp (single-machine-residency-binding-kv-compactor binding))
-          (df  (single-machine-residency-binding-dram-fabric binding))
-          (cf  (single-machine-residency-binding-comp-fabric binding))
-          (tc  (single-machine-residency-binding-tier-cascade binding))
-          (sc  (single-machine-residency-binding-shadow-anchor-coord binding)))
+    ;; Claim and clear all live handles exclusively under leaf gate so concurrent
+    ;; shutdown callers never double-close any fabric, pool, or lazy handle.
+    (let-values (((fg sw lh mp arb cmp df cf tc sc)
+                  (with-completion-fifo-gate (single-machine-residency-binding-gate binding)
+                    (let ((fg0  (single-machine-residency-binding-floor-gov binding))
+                          (sw0  (single-machine-residency-binding-track-switcher binding))
+                          (lh0  (single-machine-residency-binding-lazy-handle binding))
+                          (mp0  (single-machine-residency-binding-mp-pool binding))
+                          (arb0 (single-machine-residency-binding-arbitrator binding))
+                          (cmp0 (single-machine-residency-binding-kv-compactor binding))
+                          (df0  (single-machine-residency-binding-dram-fabric binding))
+                          (cf0  (single-machine-residency-binding-comp-fabric binding))
+                          (tc0  (single-machine-residency-binding-tier-cascade binding))
+                          (sc0  (single-machine-residency-binding-shadow-anchor-coord binding)))
+                      (set! (single-machine-residency-binding-shadow-anchor-coord binding) #f)
+                      (set! (single-machine-residency-binding-tier-cascade binding) #f)
+                      (set! (single-machine-residency-binding-comp-fabric binding) #f)
+                      (set! (single-machine-residency-binding-dram-fabric binding) #f)
+                      (set! (single-machine-residency-binding-kv-compactor binding) #f)
+                      (set! (single-machine-residency-binding-arbitrator binding) #f)
+                      (set! (single-machine-residency-binding-mp-pool binding) #f)
+                      (set! (single-machine-residency-binding-hybrid-router binding) #f)
+                      (set! (single-machine-residency-binding-lazy-handle binding) #f)
+                      (set! (single-machine-residency-binding-track-switcher binding) #f)
+                      (set! (single-machine-residency-binding-floor-gov binding) #f)
+                      (values fg0 sw0 lh0 mp0 arb0 cmp0 df0 cf0 tc0 sc0)))))
       (moe-strata-attach-low-memory-stack! #f #f #f)
       (let ((dto (memory-governor-dual-track-orchestrator)))
         (memory-governor-attach-dual-track-orchestrator! #f)
@@ -346,33 +376,17 @@
       (memory-governor-attach-dram-fabric! #f)
       (memory-governor-attach-kv-compactor! #f)
       (memory-governor-attach-arbitrator! #f)
-      (when sc
-        (%residency-teardown-step! (lambda () (.call sc .close!)))
-        (set! (single-machine-residency-binding-shadow-anchor-coord binding) #f))
-      (when tc
-        (%residency-teardown-step! (lambda () (.call tc .close!)))
-        (set! (single-machine-residency-binding-tier-cascade binding) #f))
-      (when cf
-        (%residency-teardown-step! (lambda () (.call cf .close!)))
-        (set! (single-machine-residency-binding-comp-fabric binding) #f))
-      (when df
-        (%residency-teardown-step! (lambda () (.call df .close!)))
-        (set! (single-machine-residency-binding-dram-fabric binding) #f))
-      (when cmp
-        (%residency-teardown-step! (lambda () (.call cmp .close!)))
-        (set! (single-machine-residency-binding-kv-compactor binding) #f))
-      (when arb
-        (%residency-teardown-step! (lambda () (.call arb .close!)))
-        (set! (single-machine-residency-binding-arbitrator binding) #f))
-      (when mp
-        (%residency-teardown-step! (lambda () (.call mp .close!)))
-        (set! (single-machine-residency-binding-mp-pool binding) #f))
-      (set! (single-machine-residency-binding-hybrid-router binding) #f)
+      (when sc  (%residency-teardown-step! (lambda () (.call sc .close!))))
+      (when tc  (%residency-teardown-step! (lambda () (.call tc .close!))))
+      (when cf  (%residency-teardown-step! (lambda () (.call cf .close!))))
+      (when df  (%residency-teardown-step! (lambda () (.call df .close!))))
+      (when cmp (%residency-teardown-step! (lambda () (.call cmp .close!))))
+      (when arb (%residency-teardown-step! (lambda () (.call arb .close!))))
+      (when mp  (%residency-teardown-step! (lambda () (.call mp .close!))))
       (when (track-switch-coordinator? sw)
         (track-switcher-close! sw))
       (when (c4-lazy-handle? lh)
-        (c4-lazy-handle-destroy! lh)
-        (set! (single-machine-residency-binding-lazy-handle binding) #f))
+        (c4-lazy-handle-destroy! lh))
       (decision-head-runtime-attach-floor-governor! #f)
       (delc-session-attach-floor-governor! #f)
       (residency-wave-guard-attach-circuit-breaker! #f)

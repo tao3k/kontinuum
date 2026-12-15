@@ -2921,6 +2921,30 @@ def main() -> int:
                         (fp, f"unlocked-stats-vec-rmw-{tgt_v}-L{idx_l + 1}")
                     )
 
+    # Zero-allowlist hard gate banning raw `'relaxed` atomic memory-order symbols
+    # and unlocked struct mutations on mixed-atomic shared controllers/caches across
+    # all production planes.
+    global_prod_mixed_atomic_struct_and_raw_relaxed_violations = []
+    _raw_relaxed_sym_re = re.compile(r"'\s*relaxed\b")
+    _mixed_atomic_set_re = re.compile(
+        r"\(set!\s+\((clos-gen-cache-fast-fn|device-slab-(?:cursor|live-slices|retired-bytes|reclaimed\?|slice-live\?)|sparse-expert-(?:controller|slot)-[a-z0-9_?+-]+|decision-head-prefix-cache-[a-z0-9_?+-]+|jacobi-lookahead-planner-sub-ms-slot-opt|byzantine-capsule-mesh-node-(?:forgeries-slashed|honest-tie-reanchors)|single-machine-residency-binding-[a-z0-9_?+-]+)\b"
+    )
+    for fp, raw_txt in _c10_code_cache:
+        clines = raw_txt.splitlines()
+        for idx_l, ln_txt in enumerate(clines):
+            if _raw_relaxed_sym_re.search(ln_txt):
+                global_prod_mixed_atomic_struct_and_raw_relaxed_violations.append(
+                    (fp, f"raw-relaxed-symbol-L{idx_l + 1}")
+                )
+            m_mas = _mixed_atomic_set_re.search(ln_txt)
+            if m_mas:
+                ctx_window = "\n".join(clines[max(0, idx_l - 65):idx_l + 1])
+                has_enclosing_gate = any(tok in ctx_window for tok in _shared_tbl_gate_toks)
+                if not has_enclosing_gate:
+                    global_prod_mixed_atomic_struct_and_raw_relaxed_violations.append(
+                        (fp, f"unlocked-mixed-atomic-set-{m_mas.group(1)}-L{idx_l + 1}")
+                    )
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -3024,6 +3048,7 @@ def main() -> int:
         f"GLOBAL_PROD_RELAXED_ATOMIC_BOX_OR_FXBOX_WRITE_VIOLATIONS={len(global_prod_relaxed_atomic_box_or_fxbox_write_violations)} "
         f"GLOBAL_PROD_SEQLOCK_MISSING_MEMORY_FENCE_VIOLATIONS={len(global_prod_seqlock_missing_memory_fence_violations)} "
         f"GLOBAL_PROD_UNLOCKED_SHARED_TABLE_OR_STATS_RMW_VIOLATIONS={len(global_prod_unlocked_shared_table_or_stats_rmw_violations)} "
+        f"GLOBAL_PROD_MIXED_ATOMIC_STRUCT_AND_RAW_RELAXED_VIOLATIONS={len(global_prod_mixed_atomic_struct_and_raw_relaxed_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -3465,6 +3490,10 @@ def main() -> int:
     if global_prod_unlocked_shared_table_or_stats_rmw_violations:
         hard_failures.append(
             f"GLOBAL_PROD_UNLOCKED_SHARED_TABLE_OR_STATS_RMW_VIOLATIONS={global_prod_unlocked_shared_table_or_stats_rmw_violations[:10]}"
+        )
+    if global_prod_mixed_atomic_struct_and_raw_relaxed_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_MIXED_ATOMIC_STRUCT_AND_RAW_RELAXED_VIOLATIONS={global_prod_mixed_atomic_struct_and_raw_relaxed_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

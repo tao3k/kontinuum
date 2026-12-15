@@ -39,7 +39,8 @@
    (live-slices      : :fixnum)
    (retired-bytes    : :fixnum)
    (gen-af           : :t)
-   (reclaimed?       : :boolean))
+   (reclaimed?       : :boolean)
+   (gate             : :t))
   transparent: #t)
 
 (.def (DeviceSlabPolicyBase. self [])

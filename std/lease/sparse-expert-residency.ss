@@ -10,6 +10,8 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ object?)
         (only-in :clan/poo/mop .defgeneric prototype)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         "moe-exfold-tripath.ss"
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
@@ -78,7 +80,8 @@
    (thrash-count        : :fixnum)
    (prefetch-cooldown   : :fixnum)
    (slots-ht            : :t)
-   (policy              : :t))
+   (policy              : :t)
+   (gate                : :t))
   transparent: #t)
 
 ;; C4-linearized multi-platform POO hierarchy
@@ -204,7 +207,8 @@
     (fxmax 1 expert-budget-bytes)
     0 0 0 0 0 0
     (make-hash-table)
-    policy))
+    policy
+    (make-completion-fifo-gate 'sparse-expert-controller)))
 
 (def (%expert-key (layer-id : :fixnum) (expert-id : :fixnum))
   (cons layer-id expert-id))
@@ -213,27 +217,29 @@
                                     (spine-id : :symbol)
                                     (byte-size : :fixnum))
   => sparse-expert-slot
-  (let* ((sz (fxmax 0 byte-size))
-         (sl (make-sparse-expert-slot spine-id -1 -1 sz
-                                      +tier-spine-locked+ 999999 #t 0 0 -1000000)))
-    (hash-put! (sparse-expert-controller-slots-ht ctrl) spine-id sl)
-    (set! (sparse-expert-controller-spine-bytes ctrl)
-          (fx+ (sparse-expert-controller-spine-bytes ctrl) sz))
-    sl))
+  (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+    (let* ((sz (fxmax 0 byte-size))
+           (sl (make-sparse-expert-slot spine-id -1 -1 sz
+                                        +tier-spine-locked+ 999999 #t 0 0 -1000000)))
+      (hash-put! (sparse-expert-controller-slots-ht ctrl) spine-id sl)
+      (set! (sparse-expert-controller-spine-bytes ctrl)
+            (fx+ (sparse-expert-controller-spine-bytes ctrl) sz))
+      sl)))
 
 (def (sparse-expert-register! (ctrl : sparse-expert-controller)
                               (layer-id : :fixnum)
                               (expert-id : :fixnum)
                               (byte-size : :fixnum))
   => sparse-expert-slot
-  (let* ((k  (%expert-key layer-id expert-id))
-         (ht (sparse-expert-controller-slots-ht ctrl))
-         (ex (hash-get ht k)))
-    (or ex
-        (let ((sl (make-sparse-expert-slot k layer-id expert-id (fxmax 1 byte-size)
-                                           +tier-cold-mmap+ 0 #f 0 0 -1000000)))
-          (hash-put! ht k sl)
-          sl))))
+  (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+    (let* ((k  (%expert-key layer-id expert-id))
+           (ht (sparse-expert-controller-slots-ht ctrl))
+           (ex (hash-get ht k)))
+      (or ex
+          (let ((sl (make-sparse-expert-slot k layer-id expert-id (fxmax 1 byte-size)
+                                             +tier-cold-mmap+ 0 #f 0 0 -1000000)))
+            (hash-put! ht k sl)
+            sl)))))
 
 ;; Select strictly lowest-precedence UNPINNED evictable resident victim:
 ;;   1. tier-rank ascending (`WarmPrefetch` (2) strictly before `HotRegime` (3))
@@ -265,20 +271,18 @@
       (sparse-expert-controller-slots-ht ctrl))
     best))
 
-;; Evict unpinned resident experts in C4 order until `resident-bytes <= target-bytes`
-;; or no evictable victims remain. Invokes optional `evict-cb` on each evicted slot.
-(def (sparse-expert-evict-unpinned! (ctrl : sparse-expert-controller)
-                                    (target-bytes : :fixnum)
-                                    (evict-cb #f))
-  => :fixnum
-  (let ((evicted-cnt 0)
-        (ep (sparse-expert-controller-epoch ctrl)))
-    (let lp ()
+;; Leaf-locked eviction helper: collects evicted slots in order so caller runs
+;; optional `evict-cb` strictly outside the controller gate.
+(def (%sparse-expert-evict-unpinned-locked! (ctrl : sparse-expert-controller)
+                                            (target-bytes : :fixnum))
+  => :list
+  (let ((ep (sparse-expert-controller-epoch ctrl)))
+    (let lp ((evicted-rev '()))
       (if (fx<= (sparse-expert-controller-resident-bytes ctrl) target-bytes)
-        evicted-cnt
+        (reverse evicted-rev)
         (let ((v (%pick-c4-victim ctrl)))
           (if (not v)
-            evicted-cnt
+            (reverse evicted-rev)
             (let ((sl (:- v sparse-expert-slot)))
               (set! (sparse-expert-slot-resident? sl) #f)
               (set! (sparse-expert-slot-tier-rank sl) +tier-cold-mmap+)
@@ -287,9 +291,19 @@
                     (fxmax 0 (fx- (sparse-expert-controller-resident-bytes ctrl)
                                   (sparse-expert-slot-byte-size sl))))
               (%inc! *ser-evictions-af* 1)
-              (when evict-cb (evict-cb sl))
-              (set! evicted-cnt (fx+ evicted-cnt 1))
-              (lp))))))))
+              (lp (cons sl evicted-rev)))))))))
+
+;; Evict unpinned resident experts in C4 order until `resident-bytes <= target-bytes`
+;; or no evictable victims remain. Invokes optional `evict-cb` strictly outside gate.
+(def (sparse-expert-evict-unpinned! (ctrl : sparse-expert-controller)
+                                    (target-bytes : :fixnum)
+                                    (evict-cb #f))
+  => :fixnum
+  (let ((evicted (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+                   (%sparse-expert-evict-unpinned-locked! ctrl target-bytes))))
+    (when evict-cb
+      (for-each evict-cb evicted))
+    (length evicted)))
 
 ;; Admit and wave-pin a micro-wave of expert keys `(layer-id . expert-id)` list.
 ;; Evicts ONLY unpinned C4 victims to guarantee `resident-bytes <= expert-budget-bytes`.
@@ -299,94 +313,100 @@
                                     (expert-keys : :list)
                                     (evict-cb #f)
                                     (load-cb #f))
-  (let* ((ht     (sparse-expert-controller-slots-ht ctrl))
-         (pol    (sparse-expert-controller-policy ctrl))
-         (ep     (fx+ (sparse-expert-controller-epoch ctrl) 1))
-         (tw     (:- (sparse-residency-thrash-window pol) :fixnum))
-         (tc     (:- (sparse-residency-thrash-cooldown pol) :fixnum))
-         (budget (sparse-expert-controller-expert-budget-bytes ctrl))
-         ;; Resolve unique slots for this sub-wave
-         (seen   (make-hash-table))
-         (slots  (let lp ((ks expert-keys) (acc '()))
-                   (if (null? ks)
-                     (reverse acc)
-                     (let* ((k  (car ks))
-                            (sl (hash-get ht k)))
-                       (if (and sl (not (hash-get seen k)))
-                         (begin (hash-put! seen k #t) (lp (cdr ks) (cons sl acc)))
-                         (lp (cdr ks) acc))))))
-         (need-new-bytes
-          (let lp ((ss slots) (acc 0))
-            (if (null? ss) acc
-              (let ((sl (:- (car ss) sparse-expert-slot)))
-                (lp (cdr ss) (if (sparse-expert-slot-resident? sl)
-                               acc
-                               (fx+ acc (sparse-expert-slot-byte-size sl))))))))
-         (need-pin-bytes
-          (let lp ((ss slots) (acc 0))
-            (if (null? ss) acc
-              (let ((sl (:- (car ss) sparse-expert-slot)))
-                (lp (cdr ss) (if (fx> (sparse-expert-slot-pin-count sl) 0)
-                               acc
-                               (fx+ acc (sparse-expert-slot-byte-size sl)))))))))
-    (set! (sparse-expert-controller-epoch ctrl) ep)
-    (when (fx> (sparse-expert-controller-prefetch-cooldown ctrl) 0)
-      (set! (sparse-expert-controller-prefetch-cooldown ctrl)
-            (fx- (sparse-expert-controller-prefetch-cooldown ctrl) 1)))
-    ;; Fail-closed if pinned set itself would exceed budget (caller must split via `partition-micro-waves`)
-    (if (fx> (fx+ (sparse-expert-controller-pinned-bytes ctrl) need-pin-bytes) budget)
-      (values #f '())
-      (begin
-        ;; Evict unpinned C4 victims to create headroom for cold experts in this sub-wave
-        (when (fx> (fx+ (sparse-expert-controller-resident-bytes ctrl) need-new-bytes) budget)
-          (sparse-expert-evict-unpinned! ctrl (fxmax 0 (fx- budget need-new-bytes)) evict-cb))
-        (if (fx> (fx+ (sparse-expert-controller-resident-bytes ctrl) need-new-bytes) budget)
-          (values #f '())
-          (begin
-            (for-each
-              (lambda (v)
-                (let ((sl (:- v sparse-expert-slot)))
-                  (unless (sparse-expert-slot-resident? sl)
-                    ;; Detect rapid re-fault after eviction -> thrash cooldown!
-                    (when (fx<= (fx- ep (sparse-expert-slot-last-evict-epoch sl)) tw)
-                      (set! (sparse-expert-controller-thrash-count ctrl)
-                            (fx+ (sparse-expert-controller-thrash-count ctrl) 1))
-                      (set! (sparse-expert-controller-prefetch-cooldown ctrl) tc)
-                      (%inc! *ser-thrash-events-af* 1))
-                    (when load-cb (load-cb sl))
-                    (set! (sparse-expert-slot-resident? sl) #t)
-                    (set! (sparse-expert-controller-resident-bytes ctrl)
-                          (fx+ (sparse-expert-controller-resident-bytes ctrl)
-                               (sparse-expert-slot-byte-size sl))))
-                  (when (fx= (sparse-expert-slot-pin-count sl) 0)
-                    (set! (sparse-expert-controller-pinned-bytes ctrl)
-                          (fx+ (sparse-expert-controller-pinned-bytes ctrl)
-                               (sparse-expert-slot-byte-size sl))))
-                  (set! (sparse-expert-slot-pin-count sl)
-                        (fx+ (sparse-expert-slot-pin-count sl) 1))
-                  (set! (sparse-expert-slot-tier-rank sl) +tier-wave-pinned+)
-                  (set! (sparse-expert-slot-decayed-freq sl)
-                        (fx+ (sparse-expert-slot-decayed-freq sl) 1))
-                  (set! (sparse-expert-slot-last-used-epoch sl) ep)))
-              slots)
-            (%inc! *ser-waves-admitted-af* 1)
-            (values #t slots)))))))
+  (let-values (((ok? slots evicted loaded)
+                (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+                  (let* ((ht     (sparse-expert-controller-slots-ht ctrl))
+                         (pol    (sparse-expert-controller-policy ctrl))
+                         (ep     (fx+ (sparse-expert-controller-epoch ctrl) 1))
+                         (tw     (:- (sparse-residency-thrash-window pol) :fixnum))
+                         (tc     (:- (sparse-residency-thrash-cooldown pol) :fixnum))
+                         (budget (sparse-expert-controller-expert-budget-bytes ctrl))
+                         (seen   (make-hash-table))
+                         (slots  (let lp ((ks expert-keys) (acc '()))
+                                   (if (null? ks)
+                                     (reverse acc)
+                                     (let* ((k  (car ks))
+                                            (sl (hash-get ht k)))
+                                       (if (and sl (not (hash-get seen k)))
+                                         (begin (hash-put! seen k #t) (lp (cdr ks) (cons sl acc)))
+                                         (lp (cdr ks) acc))))))
+                         (need-new-bytes
+                          (let lp ((ss slots) (acc 0))
+                            (if (null? ss) acc
+                              (let ((sl (:- (car ss) sparse-expert-slot)))
+                                (lp (cdr ss) (if (sparse-expert-slot-resident? sl)
+                                               acc
+                                               (fx+ acc (sparse-expert-slot-byte-size sl))))))))
+                         (need-pin-bytes
+                          (let lp ((ss slots) (acc 0))
+                            (if (null? ss) acc
+                              (let ((sl (:- (car ss) sparse-expert-slot)))
+                                (lp (cdr ss) (if (fx> (sparse-expert-slot-pin-count sl) 0)
+                                               acc
+                                               (fx+ acc (sparse-expert-slot-byte-size sl)))))))))
+                    (set! (sparse-expert-controller-epoch ctrl) ep)
+                    (when (fx> (sparse-expert-controller-prefetch-cooldown ctrl) 0)
+                      (set! (sparse-expert-controller-prefetch-cooldown ctrl)
+                            (fx- (sparse-expert-controller-prefetch-cooldown ctrl) 1)))
+                    (if (fx> (fx+ (sparse-expert-controller-pinned-bytes ctrl) need-pin-bytes) budget)
+                      (values #f '() '() '())
+                      (let ((evicted
+                             (if (fx> (fx+ (sparse-expert-controller-resident-bytes ctrl) need-new-bytes) budget)
+                               (%sparse-expert-evict-unpinned-locked!
+                                 ctrl (fxmax 0 (fx- budget need-new-bytes)))
+                               '())))
+                        (if (fx> (fx+ (sparse-expert-controller-resident-bytes ctrl) need-new-bytes) budget)
+                          (values #f '() evicted '())
+                          (let ((loaded-rev '()))
+                            (for-each
+                              (lambda (v)
+                                (let ((sl (:- v sparse-expert-slot)))
+                                  (unless (sparse-expert-slot-resident? sl)
+                                    (when (fx<= (fx- ep (sparse-expert-slot-last-evict-epoch sl)) tw)
+                                      (set! (sparse-expert-controller-thrash-count ctrl)
+                                            (fx+ (sparse-expert-controller-thrash-count ctrl) 1))
+                                      (set! (sparse-expert-controller-prefetch-cooldown ctrl) tc)
+                                      (%inc! *ser-thrash-events-af* 1))
+                                    (set! loaded-rev (cons sl loaded-rev))
+                                    (set! (sparse-expert-slot-resident? sl) #t)
+                                    (set! (sparse-expert-controller-resident-bytes ctrl)
+                                          (fx+ (sparse-expert-controller-resident-bytes ctrl)
+                                               (sparse-expert-slot-byte-size sl))))
+                                  (when (fx= (sparse-expert-slot-pin-count sl) 0)
+                                    (set! (sparse-expert-controller-pinned-bytes ctrl)
+                                          (fx+ (sparse-expert-controller-pinned-bytes ctrl)
+                                               (sparse-expert-slot-byte-size sl))))
+                                  (set! (sparse-expert-slot-pin-count sl)
+                                        (fx+ (sparse-expert-slot-pin-count sl) 1))
+                                  (set! (sparse-expert-slot-tier-rank sl) +tier-wave-pinned+)
+                                  (set! (sparse-expert-slot-decayed-freq sl)
+                                        (fx+ (sparse-expert-slot-decayed-freq sl) 1))
+                                  (set! (sparse-expert-slot-last-used-epoch sl) ep)))
+                              slots)
+                            (%inc! *ser-waves-admitted-af* 1)
+                            (values #t slots evicted (reverse loaded-rev))))))))))
+    (when (and evict-cb (pair? evicted))
+      (for-each evict-cb evicted))
+    (when (and load-cb (pair? loaded))
+      (for-each load-cb loaded))
+    (values ok? slots)))
 
 ;; Complete an active sub-wave: decrement wave pins & demote unpinned slots to HotRegime (3).
 (def (sparse-expert-complete-sub-wave! (ctrl : sparse-expert-controller) (pinned-slots : :list)) => :void
-  (for-each
-    (lambda (v)
-      (let ((sl (:- v sparse-expert-slot)))
-        (when (and (not (fx= (sparse-expert-slot-tier-rank sl) +tier-spine-locked+))
-                   (fx> (sparse-expert-slot-pin-count sl) 0))
-          (let ((np (fx- (sparse-expert-slot-pin-count sl) 1)))
-            (set! (sparse-expert-slot-pin-count sl) np)
-            (when (fx= np 0)
-              (set! (sparse-expert-slot-tier-rank sl) +tier-hot-regime+)
-              (set! (sparse-expert-controller-pinned-bytes ctrl)
-                    (fxmax 0 (fx- (sparse-expert-controller-pinned-bytes ctrl)
-                                  (sparse-expert-slot-byte-size sl)))))))))
-    pinned-slots)
+  (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+    (for-each
+      (lambda (v)
+        (let ((sl (:- v sparse-expert-slot)))
+          (when (and (not (fx= (sparse-expert-slot-tier-rank sl) +tier-spine-locked+))
+                     (fx> (sparse-expert-slot-pin-count sl) 0))
+            (let ((np (fx- (sparse-expert-slot-pin-count sl) 1)))
+              (set! (sparse-expert-slot-pin-count sl) np)
+              (when (fx= np 0)
+                (set! (sparse-expert-slot-tier-rank sl) +tier-hot-regime+)
+                (set! (sparse-expert-controller-pinned-bytes ctrl)
+                      (fxmax 0 (fx- (sparse-expert-controller-pinned-bytes ctrl)
+                                    (sparse-expert-slot-byte-size sl)))))))))
+      pinned-slots))
   (void))
 
 ;; Speculative prefetch: strictly requires `prefetch-cooldown == 0` AND existing free
@@ -395,25 +415,31 @@
                                           expert-key
                                           (prefetch-cb #f))
   => :boolean
-  (let ((sl (hash-get (sparse-expert-controller-slots-ht ctrl) expert-key)))
-    (if (or (not sl)
-            (sparse-expert-slot-resident? (:- sl sparse-expert-slot))
-            (fx> (sparse-expert-controller-prefetch-cooldown ctrl) 0))
-      (begin (%inc! *ser-prefetch-skips-af* 1) #f)
-      (let* ((s  (:- sl sparse-expert-slot))
-             (sz (sparse-expert-slot-byte-size s)))
-        (if (fx> (fx+ (sparse-expert-controller-resident-bytes ctrl) sz)
-                 (sparse-expert-controller-expert-budget-bytes ctrl))
-          (begin (%inc! *ser-prefetch-skips-af* 1) #f)
-          (begin
-            (when prefetch-cb (prefetch-cb s))
-            (set! (sparse-expert-slot-resident? s) #t)
-            (set! (sparse-expert-slot-tier-rank s) +tier-warm-prefetch+)
-            (set! (sparse-expert-slot-last-used-epoch s) (sparse-expert-controller-epoch ctrl))
-            (set! (sparse-expert-controller-resident-bytes ctrl)
-                  (fx+ (sparse-expert-controller-resident-bytes ctrl) sz))
-            (%inc! *ser-prefetch-admits-af* 1)
-            #t))))))
+  (let ((prefetched
+         (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+           (let ((sl (hash-get (sparse-expert-controller-slots-ht ctrl) expert-key)))
+             (if (or (not sl)
+                     (sparse-expert-slot-resident? (:- sl sparse-expert-slot))
+                     (fx> (sparse-expert-controller-prefetch-cooldown ctrl) 0))
+               (begin (%inc! *ser-prefetch-skips-af* 1) #f)
+               (let* ((s  (:- sl sparse-expert-slot))
+                      (sz (sparse-expert-slot-byte-size s)))
+                 (if (fx> (fx+ (sparse-expert-controller-resident-bytes ctrl) sz)
+                          (sparse-expert-controller-expert-budget-bytes ctrl))
+                   (begin (%inc! *ser-prefetch-skips-af* 1) #f)
+                   (begin
+                     (set! (sparse-expert-slot-resident? s) #t)
+                     (set! (sparse-expert-slot-tier-rank s) +tier-warm-prefetch+)
+                     (set! (sparse-expert-slot-last-used-epoch s) (sparse-expert-controller-epoch ctrl))
+                     (set! (sparse-expert-controller-resident-bytes ctrl)
+                           (fx+ (sparse-expert-controller-resident-bytes ctrl) sz))
+                     (%inc! *ser-prefetch-admits-af* 1)
+                     s))))))))
+    (if prefetched
+      (begin
+        (when prefetch-cb (prefetch-cb prefetched))
+        #t)
+      #f)))
 
 ;; Dynamic mid-flight OS memory pressure budget shift: updates budget, activates
 ;; prefetch cooldown on shrinkage, and immediately drains unpinned excess.
@@ -421,14 +447,20 @@
                                   (new-budget-bytes : :fixnum)
                                   (evict-cb #f))
   => :fixnum
-  (let ((old-b (sparse-expert-controller-expert-budget-bytes ctrl))
-        (nb    (fxmax 1 new-budget-bytes)))
-    (set! (sparse-expert-controller-expert-budget-bytes ctrl) nb)
-    (%inc! *ser-pressure-shifts-af* 1)
-    (when (fx< nb old-b)
-      (set! (sparse-expert-controller-prefetch-cooldown ctrl)
-            (fxmax 2 (sparse-expert-controller-prefetch-cooldown ctrl)))
-      (sparse-expert-evict-unpinned! ctrl nb evict-cb))
+  (let-values (((nb evicted)
+                (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+                  (let ((old-b (sparse-expert-controller-expert-budget-bytes ctrl))
+                        (nb    (fxmax 1 new-budget-bytes)))
+                    (set! (sparse-expert-controller-expert-budget-bytes ctrl) nb)
+                    (%inc! *ser-pressure-shifts-af* 1)
+                    (if (fx< nb old-b)
+                      (begin
+                        (set! (sparse-expert-controller-prefetch-cooldown ctrl)
+                              (fxmax 2 (sparse-expert-controller-prefetch-cooldown ctrl)))
+                        (values nb (%sparse-expert-evict-unpinned-locked! ctrl nb)))
+                      (values nb '()))))))
+    (when (and evict-cb (pair? evicted))
+      (for-each evict-cb evicted))
     nb))
 
 ;; ============================================================================
@@ -528,13 +560,14 @@
         routed))))
 
 (def (sparse-expert-controller-stats (ctrl : sparse-expert-controller)) => :list
-  (list (cons 'expert-budget-bytes (sparse-expert-controller-expert-budget-bytes ctrl))
-        (cons 'spine-bytes         (sparse-expert-controller-spine-bytes ctrl))
-        (cons 'resident-bytes      (sparse-expert-controller-resident-bytes ctrl))
-        (cons 'pinned-bytes        (sparse-expert-controller-pinned-bytes ctrl))
-        (cons 'epoch               (sparse-expert-controller-epoch ctrl))
-        (cons 'thrash-count        (sparse-expert-controller-thrash-count ctrl))
-        (cons 'prefetch-cooldown   (sparse-expert-controller-prefetch-cooldown ctrl))))
+  (with-completion-fifo-gate (sparse-expert-controller-gate ctrl)
+    (list (cons 'expert-budget-bytes (sparse-expert-controller-expert-budget-bytes ctrl))
+          (cons 'spine-bytes         (sparse-expert-controller-spine-bytes ctrl))
+          (cons 'resident-bytes      (sparse-expert-controller-resident-bytes ctrl))
+          (cons 'pinned-bytes        (sparse-expert-controller-pinned-bytes ctrl))
+          (cons 'epoch               (sparse-expert-controller-epoch ctrl))
+          (cons 'thrash-count        (sparse-expert-controller-thrash-count ctrl))
+          (cons 'prefetch-cooldown   (sparse-expert-controller-prefetch-cooldown ctrl)))))
 
 (register-sparse-expert-residency-port-capability!
   (make-sparse-expert-residency-port-capability

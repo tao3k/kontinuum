@@ -16,6 +16,8 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ object?)
         (only-in :clan/poo/mop .defgeneric prototype)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         "types.ss")
 
@@ -62,87 +64,102 @@
         (align (fxmax 16 (:- (device-slab-policy-align policy) :fixnum))))
     (make-device-slab sid backing-buf-id storage-kind
                       (fxmax 0 capacity) align 0 0 0
-                      (make-atomic-fxbox 1) #f)))
+                      (make-atomic-fxbox 1) #f
+                      (make-completion-fifo-gate 'device-slab))))
 
 ;; Monotonic aligned bump sub-allocation:
 ;; Guarantees pairwise disjoint `[offset, offset + size)` slices within `capacity`.
 ;; Returns `(values slice-or-#f ok?)`.
 (def (device-slab-alloc! (slab : device-slab) (req-bytes : :fixnum))
-  (if (or (device-slab-reclaimed? slab) (fx<= req-bytes 0))
+  (if (fx<= req-bytes 0)
     (values #f #f)
-    (let* ((aligned-off (slab-align-up (device-slab-cursor slab)
-                                       (device-slab-align-bytes slab)))
-           (end-off     (fx+ aligned-off req-bytes)))
-      (if (fx> end-off (device-slab-capacity slab))
+    (with-completion-fifo-gate (device-slab-gate slab)
+      (if (device-slab-reclaimed? slab)
         (values #f #f)
-        (let* ((gen (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire)))
-               (sl  (make-device-slab-slice
-                      (device-slab-slab-id slab)
-                      (device-slab-backing-buf-id slab)
-                      aligned-off req-bytes gen #t)))
-          (set! (device-slab-cursor slab) end-off)
-          (set! (device-slab-live-slices slab) (fx+ (device-slab-live-slices slab) 1))
-          (values sl #t))))))
+        (let* ((aligned-off (slab-align-up (device-slab-cursor slab)
+                                           (device-slab-align-bytes slab)))
+               (end-off     (fx+ aligned-off req-bytes)))
+          (if (fx> end-off (device-slab-capacity slab))
+            (values #f #f)
+            (let* ((gen (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire)))
+                   (sl  (make-device-slab-slice
+                          (device-slab-slab-id slab)
+                          (device-slab-backing-buf-id slab)
+                          aligned-off req-bytes gen #t)))
+              (set! (device-slab-cursor slab) end-off)
+              (set! (device-slab-live-slices slab) (fx+ (device-slab-live-slices slab) 1))
+              (values sl #t))))))))
 
 ;; Retire a previously allocated slice (idempotent / fail-closed against double-free).
 (def (device-slab-retire-slice! (slab : device-slab) (sl : device-slab-slice)) => :boolean
-  (let ((cur-gen (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire))))
-    (if (and (not (device-slab-reclaimed? slab))
-             (device-slab-slice-live? sl)
-             (fx= (device-slab-slice-slab-id sl) (device-slab-slab-id slab))
-             (fx= (device-slab-slice-gen sl) cur-gen)
-             (fx> (device-slab-live-slices slab) 0))
-      (begin
-        (set! (device-slab-slice-live? sl) #f)
-        (set! (device-slab-live-slices slab) (fx- (device-slab-live-slices slab) 1))
-        (set! (device-slab-retired-bytes slab)
-              (fx+ (device-slab-retired-bytes slab) (device-slab-slice-size sl)))
-        #t)
-      #f)))
+  (with-completion-fifo-gate (device-slab-gate slab)
+    (let ((cur-gen (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire))))
+      (if (and (not (device-slab-reclaimed? slab))
+               (device-slab-slice-live? sl)
+               (fx= (device-slab-slice-slab-id sl) (device-slab-slab-id slab))
+               (fx= (device-slab-slice-gen sl) cur-gen)
+               (fx> (device-slab-live-slices slab) 0))
+        (begin
+          (set! (device-slab-slice-live? sl) #f)
+          (set! (device-slab-live-slices slab) (fx- (device-slab-live-slices slab) 1))
+          (set! (device-slab-retired-bytes slab)
+                (fx+ (device-slab-retired-bytes slab) (device-slab-slice-size sl)))
+          #t)
+        #f))))
 
 ;; Strict ABA/UAF generation check on any sub-slice handle.
 (def (device-slab-slice-valid? (slab : device-slab) (sl : device-slab-slice)) => :boolean
-  (and (not (device-slab-reclaimed? slab))
-       (device-slab-slice-live? sl)
-       (fx= (device-slab-slice-slab-id sl) (device-slab-slab-id slab))
-       (fx= (device-slab-slice-gen sl)
-            (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire)))))
+  (with-completion-fifo-gate (device-slab-gate slab)
+    (and (not (device-slab-reclaimed? slab))
+         (device-slab-slice-live? sl)
+         (fx= (device-slab-slice-slab-id sl) (device-slab-slab-id slab))
+         (fx= (device-slab-slice-gen sl)
+              (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire))))))
 
 ;; Reset bump cursor to 0 and bump generation when all slices are retired.
 ;; Invalidates all prior generation tokens across arbitrary recycle epochs!
 (def (device-slab-reset-if-quiesced! (slab : device-slab)) => :boolean
-  (if (and (not (device-slab-reclaimed? slab))
-           (fx= (device-slab-live-slices slab) 0))
-    (begin
-      (set! (device-slab-cursor slab) 0)
-      (set! (device-slab-retired-bytes slab) 0)
-      (atomic-fxbox-fetch-add! (device-slab-gen-af slab) 1 (memory-order acquire-release))
-      #t)
-    #f))
+  (with-completion-fifo-gate (device-slab-gate slab)
+    (if (and (not (device-slab-reclaimed? slab))
+             (fx= (device-slab-live-slices slab) 0))
+      (begin
+        (set! (device-slab-cursor slab) 0)
+        (set! (device-slab-retired-bytes slab) 0)
+        (atomic-fxbox-fetch-add! (device-slab-gen-af slab) 1 (memory-order acquire-release))
+        #t)
+      #f)))
 
 ;; Physically reclaim the backing GPU/UMA buffer via caller-supplied reclaim closure
 ;; (e.g., `(lambda (bid) (gpu-prog-free-buf! prog bid))`) strictly when quiesced.
+;; Claims reclamation exclusively under leaf gate and runs `reclaim-fn` outside gate.
 (def (device-slab-reclaim-backing! (slab : device-slab) reclaim-fn) => :boolean
-  (if (and (not (device-slab-reclaimed? slab))
-           (fx= (device-slab-live-slices slab) 0))
-    (begin
-      (atomic-fxbox-fetch-add! (device-slab-gen-af slab) 1 (memory-order acquire-release))
-      (set! (device-slab-reclaimed? slab) #t)
-      (set! (device-slab-cursor slab) 0)
-      (when (and reclaim-fn (fx>= (device-slab-backing-buf-id slab) 0))
-        (reclaim-fn (device-slab-backing-buf-id slab)))
-      #t)
-    #f))
+  (let ((claimed-bid
+         (with-completion-fifo-gate (device-slab-gate slab)
+           (if (and (not (device-slab-reclaimed? slab))
+                    (fx= (device-slab-live-slices slab) 0))
+             (begin
+               (atomic-fxbox-fetch-add! (device-slab-gen-af slab) 1 (memory-order acquire-release))
+               (set! (device-slab-reclaimed? slab) #t)
+               (set! (device-slab-cursor slab) 0)
+               (device-slab-backing-buf-id slab))
+             #f))))
+    (if claimed-bid
+      (begin
+        (when (and reclaim-fn (fx>= (:- claimed-bid :fixnum) 0))
+          (reclaim-fn claimed-bid))
+        #t)
+      #f)))
 
 (def (device-slab-stats (slab : device-slab)) => :list
-  (list (cons 'slab-id        (device-slab-slab-id slab))
-        (cons 'backing-buf-id (device-slab-backing-buf-id slab))
-        (cons 'capacity       (device-slab-capacity slab))
-        (cons 'cursor         (device-slab-cursor slab))
-        (cons 'live-slices    (device-slab-live-slices slab))
-        (cons 'retired-bytes  (device-slab-retired-bytes slab))
-        (cons 'gen            (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire)))
-        (cons 'reclaimed?     (device-slab-reclaimed? slab))))
+  (with-completion-fifo-gate (device-slab-gate slab)
+    (list (cons 'slab-id        (device-slab-slab-id slab))
+          (cons 'backing-buf-id (device-slab-backing-buf-id slab))
+          (cons 'capacity       (device-slab-capacity slab))
+          (cons 'cursor         (device-slab-cursor slab))
+          (cons 'live-slices    (device-slab-live-slices slab))
+          (cons 'retired-bytes  (device-slab-retired-bytes slab))
+          (cons 'gen            (atomic-fxbox-ref (device-slab-gen-af slab) (memory-order acquire)))
+          (cons 'reclaimed?     (device-slab-reclaimed? slab)))))
 
 (def DeviceSlabExports
   (.o (feature := 'device-slab)

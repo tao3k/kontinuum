@@ -64,6 +64,7 @@
   reset-stage-qualifier-audit-stats!
   ;; Generation-checked O(1) CLOS dispatch cache
   (struct-out clos-gen-cache)
+  clos-gen-cache-fast-fn
   clos-gen-cache-create
   clos-gen-cache-generation
   clos-gen-cache-epoch
@@ -289,7 +290,7 @@
    (gen-box          : :t)
    (epoch-box        : :t)
    (cached-epoch-box : :t)
-   (fast-fn          : :procedure)
+   (fast-fn-box      : :t)
    (resolve-fn       : :procedure)
    (hits-box         : :t)
    (misses-box       : :t)
@@ -308,11 +309,15 @@
       (make-atomic-fxbox gen0)
       ep-box
       (make-atomic-fxbox ep0)
-      fn0
+      (make-atomic-box (cons ep0 fn0))
       resolve-fn
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0))))
+
+(def (clos-gen-cache-fast-fn (c : clos-gen-cache)) => :procedure
+  (:- (cdr (atomic-box-ref (clos-gen-cache-fast-fn-box c) (memory-order acquire)))
+      :procedure))
 
 (def (clos-gen-cache-generation (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-gen-box c) (memory-order acquire)))
@@ -329,16 +334,29 @@
 (def (clos-gen-cache-refreshes (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-refreshes-box c) (memory-order acquire)))
 
+;; Wait-free monotonic-epoch publication of `(cons epoch . fast-fn)` so concurrent
+;; refreshes can never tear `(epoch, fn)` or regress `fast-fn` to an older epoch.
+(def (%clos-gen-cache-publish-fn! (c : clos-gen-cache) (ep : :fixnum) (fn : :procedure)) => :procedure
+  (let ((fbox (clos-gen-cache-fast-fn-box c)))
+    (let lp ()
+      (let ((cur (atomic-box-ref fbox (memory-order acquire))))
+        (if (and (pair? cur) (fx> (:- (car cur) :fixnum) ep))
+          (:- (cdr cur) :procedure)
+          (let ((nxt (cons ep fn)))
+            (if (eq? (atomic-box-compare-and-swap! fbox cur nxt (memory-order acquire-release)) cur)
+              fn
+              (lp))))))))
+
 (def (%clos-gen-cache-refresh! (c : clos-gen-cache) (cur-ep : :fixnum))
   (let* ((gf      (clos-gen-cache-gf-obj c))
          (cur-gen (clos-generic-generation gf))
          (new-fn  ((clos-gen-cache-resolve-fn c) gf cur-gen)))
     (atomic-fxbox-fetch-add! (clos-gen-cache-misses-box c) 1 (memory-order relaxed))
-    (set! (clos-gen-cache-fast-fn c) new-fn)
-    (atomic-fxbox-set! (clos-gen-cache-gen-box c) cur-gen (memory-order release))
-    (atomic-fxbox-set! (clos-gen-cache-cached-epoch-box c) cur-ep (memory-order release))
-    (atomic-fxbox-fetch-add! (clos-gen-cache-refreshes-box c) 1 (memory-order relaxed))
-    new-fn))
+    (let ((pub-fn (%clos-gen-cache-publish-fn! c cur-ep new-fn)))
+      (atomic-fxbox-set! (clos-gen-cache-gen-box c) cur-gen (memory-order release))
+      (atomic-fxbox-set! (clos-gen-cache-cached-epoch-box c) cur-ep (memory-order release))
+      (atomic-fxbox-fetch-add! (clos-gen-cache-refreshes-box c) 1 (memory-order relaxed))
+      pub-fn)))
 
 ;; Cold-path reconciliation barrier against raw untracked `.defmethod` calls.
 ;; Returns `#t` if an untracked CLOS generation bump was detected & reconciled.
@@ -353,15 +371,16 @@
         #t))))
 
 ;; Sub-50ns lock-free atomic-epoch hot-path dispatch (ZERO POO reflection, 0 B/op!).
+;; Reads `(cons ep . fn)` atomically via `acquire` so `ep` and `fn` are never torn.
 (def (clos-gen-cache-call-fast! (c : clos-gen-cache) arg1 arg2 arg3)
   (declare (not safe))
   (using (cache c :- clos-gen-cache)
-    (let ((cur-ep    (atomic-fxbox-ref cache.epoch-box (memory-order acquire)))
-          (cached-ep (atomic-fxbox-ref cache.cached-epoch-box (memory-order acquire))))
-      (if (##fx= cur-ep cached-ep)
+    (let ((cur-ep (atomic-fxbox-ref cache.epoch-box (memory-order acquire)))
+          (entry  (atomic-box-ref cache.fast-fn-box (memory-order acquire))))
+      (if (and (pair? entry) (##fx= cur-ep (car entry)))
         (begin
           (atomic-fxbox-fetch-add! cache.hits-box 1 (memory-order relaxed))
-          (cache.fast-fn arg1 arg2 arg3))
+          ((cdr entry) arg1 arg2 arg3))
         (let ((new-fn (%clos-gen-cache-refresh! c cur-ep)))
           (new-fn arg1 arg2 arg3))))))
 
