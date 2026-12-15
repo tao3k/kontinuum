@@ -172,9 +172,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety"]
   bind: concurrencyPoolActorTeardownProtocol entry: concurrencyPoolActorTeardownEntry
     require_probes: [conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check"]
+  bind: chatTurnPrefixAndWorkerLifecycleProtocol entry: chatTurnPrefixAndWorkerLifecycleEntry
+    require_probes: [boundaryKillProbe "chat-turn-prefix-and-worker-lifecycle:longest-prefix-cli-bounds-and-prefetch-floor",
+                     concurrencyKillProbe "chat-turn-prefix-and-worker-lifecycle:concurrent-parent-pipe-eof-zero-orphan-completion",
+                     goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-long-turn-live-hit",
+                     goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-zero-orphan-and-help",
+                     goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:refute-lifecycle-invariants"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Thirty-Nine Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

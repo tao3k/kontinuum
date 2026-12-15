@@ -8,6 +8,8 @@
 ;;;            Per-Turn Token Cache (`0` mutexes, `O(1)` amortized turn encode).
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
+                 gemma4-template-opens-thinking? qwen4-template-opens-thinking?)
         :tao3k/kontinuum/models/mtl-graph/dsl)
 
 (export
@@ -94,7 +96,8 @@
             (set! acc (append (reverse (%spm-encode-text tok "model\n" nl)) acc))
             (set! acc (cons c-st acc))
             (set! acc (append (reverse (%spm-encode-text tok "thought\n" nl)) acc))
-            (set! acc (cons c-en acc))
+            (unless (gemma4-template-opens-thinking? (and (current-enable-thinking?) #t))
+              (set! acc (cons c-en acc)))
             (reverse acc)))))
      ((string=? tmpl-kind "qwen4-chatml")
       ;; template-tokens: [im_start=248045, im_end=248046, think_start=248068, think_end=248069]
@@ -120,7 +123,7 @@
             (set! acc (cons im-s acc))
             (set! acc (append (reverse (mg-tok-encode-list tok "assistant\n")) acc))
             (set! acc (cons th-s acc))
-            (if (current-enable-thinking?)
+            (if (qwen4-template-opens-thinking? (and (current-enable-thinking?) #t))
               (set! acc (append (reverse (mg-tok-encode-list tok "\n")) acc))
               (begin
                 (set! acc (append (reverse (mg-tok-encode-list tok "\n\n")) acc))

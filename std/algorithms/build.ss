@@ -194,6 +194,7 @@
         "features/suffix-automaton/objects"
         "tool-effect-and-causal-handoff"
         "turn-quiescent-config-governor"
+        "chat-turn-lifecycle-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

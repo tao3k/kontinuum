@@ -14,16 +14,29 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
+                 +worker-pipe-arm-byte+ worker-usage-string
+                 parse-worker-cli-args worker-parent-eof-should-stop?)
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-exit!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-storage-file-exists? host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-models-root)
+                 host-models-root host-port-read-subu8vector!)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
-                 host-console-displayln host-console-flush-stdout!))
+                 host-console-display host-console-displayln
+                 host-console-emit-stderr! host-console-flush-stdout!
+                 host-console-input-port))
 
 (export
+  +worker-pipe-arm-byte+
+  worker-usage-string
+  parse-worker-cli-args
+  worker-parent-eof-should-stop?
   run-idwr-moe-worker!
   main moe-worker-main-fault-count reset-moe-worker-main-fault-count!)
 
@@ -98,7 +111,37 @@
          (host     (make-single-active-big-moe-host registry 0 oj-decide-fn))
          (done-cmp (make-completion 'idwr-moe-worker-shutdown))
          (srv      (spawn-moe-fast-rpc-server! tcp-port host
-                     (lambda () (completion-try-post! done-cmp #t)))))
+                     (lambda () (completion-try-post! done-cmp #t))))
+         ;; Zero-polling parent-pipe EOF watchdog (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`):
+         ;; if parent gateway sends arm byte 'A' (65) on stdin pipe, OS pipe EOF on parent exit
+         ;; or SIGKILL instantaneously triggers clean shutdown + GPU teardown (zero orphans!).
+         (_eof-th  (host-thread-spawn/name 'worker-parent-eof-watch
+                     (lambda ()
+                       (let ((armed? #f))
+                         (with-catch
+                           (lambda (e)
+                             (host-console-emit-stderr!
+                               (string-append
+                                 "[moe-worker] parent-pipe-watch fault: "
+                                 (if (error? e) (error-message e) (object->string e))
+                                 "\n"))
+                             (when armed?
+                               (completion-try-post! done-cmp #t)))
+                           (lambda ()
+                             (let* ((inp (host-console-input-port))
+                                    (b1  (make-u8vector 1 0))
+                                    (k1  (host-port-read-subu8vector! b1 0 1 inp)))
+                               (when (and (fixnum? k1) (fx= k1 1)
+                                          (fx= (u8vector-ref b1 0) +worker-pipe-arm-byte+))
+                                 (set! armed? #t)
+                                 (let ((b2 (make-u8vector 1 0)))
+                                   (let lp ()
+                                     (let ((k2 (host-port-read-subu8vector! b2 0 1 inp)))
+                                       (if (worker-parent-eof-should-stop?
+                                             +worker-pipe-arm-byte+
+                                             (if (fixnum? k2) k2 0))
+                                         (completion-try-post! done-cmp #t)
+                                         (lp))))))))))))))
     (try
       (host-console-displayln "MOE_WORKER_READY port=" tcp-port " openjev_slot=0 lazy=1")
       (host-console-flush-stdout!)
@@ -115,5 +158,16 @@
         (host-console-flush-stdout!)))))
 
 (def (main . args)
-  (let ((port (if (pair? args) (or (string->number (car args)) 19427) 19427)))
-    (run-idwr-moe-worker! port)))
+  (let ((parsed (parse-worker-cli-args args)))
+    (cond
+     ((eq? parsed 'help)
+      (host-console-display (worker-usage-string))
+      (host-console-flush-stdout!))
+     ((and (pair? parsed) (eq? (car parsed) 'port))
+      (run-idwr-moe-worker! (cdr parsed)))
+     (else
+      (host-console-emit-stderr!
+        (string-append "kontinuum worker: "
+                       (if (pair? parsed) (cdr parsed) "invalid arguments")
+                       "\n" (worker-usage-string)))
+      (host-process-exit! 2)))))

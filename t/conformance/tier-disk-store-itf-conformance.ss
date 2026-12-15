@@ -397,11 +397,22 @@
             (emmu-arena-destroy! put-arena)
             (rm-rf! dir))))
       (probe-inplace-corruption-self-heal! tag)
-      (unless (and (engine-contract-admissible? EmmuKvTierDiskStoreEngine.
+      (unless (and (fx= (emmu-arena-bench-cow-ops 4) 4)
+                   (engine-contract-admissible? EmmuKvTierDiskStoreEngine.
                      `((max-bytes . ,+max-bytes+) (bytes-per-block . ,+bpb+)))
                    (not (engine-contract-admissible? EmmuKvTierDiskStoreEngine.
                           `((max-bytes . 128) (bytes-per-block . ,+bpb+)))))
         (error "CONFORMANCE_DISK_CONTRACT_ADMISSIBILITY_FAILED"))
+      (let* ((ca (emmu-arena-create 8 +bpb+))
+             (r0 (emmu-seq-create ca 4)))
+        (emmu-seq-append-new-block! r0)
+        (let ((c1 (emmu-seq-fork r0)))
+          (emmu-seq-release-all! c1))
+        (emmu-seq-release-all! r0)
+        (let ((leaked (emmu-arena-live-blocks ca)))
+          (emmu-arena-destroy! ca)
+          (unless (fx= leaked 0)
+            (error "CONFORMANCE_ARENA_COW_PREFIX_LEAK" leaked))))
       (displayln "[REFUTE-PROBE] kind=fault id=tier-disk-store:inplace-corrupt-self-heal")
       (displayln "CONFORMANCE-OK steps=" n-states))))
 

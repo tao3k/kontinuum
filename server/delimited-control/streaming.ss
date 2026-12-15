@@ -135,14 +135,15 @@
 
 (def (idwr-eff-full-chat-stream! plane streamer slot turns-wire max-tokens
                                  (temperature 0.0) (seed 42)
-                                 (decode-strategy "tree-spec"))
+                                 (decode-strategy "tree-spec")
+                                 (enable-thinking? 'inherit))
   ;; Real coherent Metal 3 full-model streaming (Gemma-4-26B-A4B / Qwen4-35B-A3B):
   ;; Uses Opcode 27 (`+op-idwr-full-stream+`) barrier-free persistent single-TCP
   ;; cursor (`rpcReconnects == 0`, 0 MB GPU in Coordinator, `active_big <= 1`)!
   (let* ((sess   (.@ plane session))
          (client (unbox (.@ sess client-box)))
          (h      (open-remote-moe-full-stream!
-                   client slot turns-wire max-tokens temperature seed decode-strategy)))
+                   client slot turns-wire max-tokens temperature seed decode-strategy enable-thinking?)))
     (set-box! (.@ plane max-active-big-box)
               (max (unbox (.@ plane max-active-big-box)) 1))
     (try

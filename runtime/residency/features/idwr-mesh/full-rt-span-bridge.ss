@@ -16,6 +16,8 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
+        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
+                 full-rt-select-prefix-reuse-strategy)
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
@@ -44,6 +46,7 @@
   full-rt-worker-prefix-stats
   full-rt-worker-release-prefix-locked!
   full-rt-worker-drain-evict-locked!
+  full-rt-select-prefix-reuse-strategy
   full-rt-worker-begin-chat-lcp-locked!
   full-rt-worker-run-span-first-stream!
   full-rt-span-cleanup-fault-count
@@ -290,22 +293,22 @@
                           0))
              (clen      (length (full-rt-worker-ctx-prefix-pf-toks w)))
              (mt-len    (length (full-rt-worker-ctx-mt-pf-toks w)))
-             (exact-sl? (and (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
-                             (fx> clen 0) (fx= clen (fx- n-pids 1))
+             (pf-ok?    (and (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
+                             (fx> clen 0)
                              (%frt-prefix? (full-rt-worker-ctx-prefix-pf-toks w) pids)))
-             (mt-sl?    (and (not exact-sl?)
-                             (fx>= (full-rt-worker-ctx-mt-slot-id w) 0)
-                             (fx> mt-len 0) (fx< mt-len n-pids)
-                             (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids)))
-             (live-ex?  (and (not exact-sl?) (not mt-sl?)
-                             live-ok? (fx> live-lcp 0) (fx= live-lcp (full-rt-worker-ctx-live-kv-len w))))
-             (gqa-rw?   (and (not exact-sl?) (not mt-sl?) (not live-ex?)
-                             live-ok? (not has-rec?) (fx> live-lcp 0) (fx< live-lcp (full-rt-worker-ctx-live-kv-len w))))
-             (slot-ok?  (and (not exact-sl?) (not mt-sl?) (not live-ex?) (not gqa-rw?)
-                             (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
-                             (fx> clen 0) (fx< clen n-pids)
-                             (%frt-prefix? (full-rt-worker-ctx-prefix-pf-toks w) pids)))
-             (wbox      (box 0))
+             (mt-ok?    (and (fx>= (full-rt-worker-ctx-mt-slot-id w) 0)
+                             (fx> mt-len 0)
+                             (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids))))
+        (let-values (((reuse-strat _reuse-len)
+                      (full-rt-select-prefix-reuse-strategy
+                        n-pids clen (and pf-ok? (fx= clen (fx- n-pids 1))) pf-ok?
+                        mt-len mt-ok? live-ok? (full-rt-worker-ctx-live-kv-len w) live-lcp has-rec?)))
+          (let* ((exact-sl? (eq? reuse-strat 'exact-slot))
+                 (mt-sl?    (eq? reuse-strat 'mt-slot))
+                 (live-ex?  (eq? reuse-strat 'live-exact))
+                 (gqa-rw?   (eq? reuse-strat 'gqa-rewind))
+                 (slot-ok?  (eq? reuse-strat 'prefix-slot))
+                 (wbox      (box 0))
              (snap-mt!
                (lambda ()
                  (when (and nominal? (fx> new-anc 0) (fx> n-pids 1))
@@ -426,7 +429,7 @@
                       (set! (full-rt-worker-ctx-prefix-pf-toks w) ptoks)
                       (.call (full-rt-worker-ctx-conv-coord w) .record-live-anchor! ptoks 0))))))))
         (full-rt-worker-drain-evict-locked! w)
-        (values ntok sv)))))
+        (values ntok sv)))))))
 
 ;; ============================================================================
 ;; 2. Zero-Alloc IDWR TCP SpanEmitter & Guarded Metal WaveActuator

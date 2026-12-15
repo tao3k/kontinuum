@@ -414,6 +414,103 @@ def _extract_usage(obj: object) -> Tuple[int, int, bool]:
     return pt, ct, ct > 0 or pt > 0
 
 
+class _TtftWaitIndicator:
+    """Shows a non-intrusive live `[warming/prefill 0.8s...]` timer on TTY until first token."""
+
+    def __init__(self, label: str = "warming/prefill") -> None:
+        self._label = label
+        self._stop = threading.Event()
+        self._cleared = False
+        self._shown_len = 0
+        self._is_tty = sys.stdout.isatty()
+        self._t0 = time.perf_counter()
+        self._lock = threading.Lock()
+        self._th: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if not self._is_tty:
+            return
+        self._th = threading.Thread(target=self._run, daemon=True)
+        self._th.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(0.15):
+            with self._lock:
+                if self._cleared:
+                    return
+                dt = time.perf_counter() - self._t0
+                msg = f"[{self._label} {dt:.1f}s...]"
+                pad = max(0, self._shown_len - len(msg))
+                if self._shown_len > 0:
+                    sys.stdout.write("\b" * self._shown_len)
+                sys.stdout.write(msg + (" " * pad) + ("\b" * pad))
+                sys.stdout.flush()
+                self._shown_len = len(msg)
+
+    def clear(self) -> None:
+        self._stop.set()
+        with self._lock:
+            if not self._cleared and self._shown_len > 0:
+                sys.stdout.write("\b" * self._shown_len + (" " * self._shown_len) + "\b" * self._shown_len)
+                sys.stdout.flush()
+                self._shown_len = 0
+            self._cleared = True
+        if self._th is not None:
+            self._th.join(timeout=0.3)
+
+
+class _ThinkingStreamRenderer:
+    """Renders thinking segments (`</think>` / `<channel|>`) with clear visual separation."""
+
+    def __init__(self, thinking_enabled: bool) -> None:
+        self._in_think = thinking_enabled
+        self._started = False
+        self._is_tty = sys.stdout.isatty()
+        self._pending = ""
+
+    def emit(self, chunk: str) -> None:
+        if not chunk:
+            return
+        if not self._started:
+            self._started = True
+            if self._in_think:
+                sys.stdout.write("\033[2m[Thinking]\n" if self._is_tty else "[Thinking]\n")
+        if not self._in_think:
+            sys.stdout.write(chunk)
+            sys.stdout.flush()
+            return
+        buf = self._pending + chunk
+        for marker in ("</think>", "<channel|>"):
+            idx = buf.find(marker)
+            if idx >= 0:
+                before = buf[:idx]
+                after = buf[idx + len(marker):].lstrip("\r\n")
+                if before:
+                    sys.stdout.write(before)
+                sys.stdout.write("\n[/Thinking]\033[0m\n" if self._is_tty else "\n[/Thinking]\n")
+                self._in_think = False
+                self._pending = ""
+                if after:
+                    sys.stdout.write(after)
+                sys.stdout.flush()
+                return
+        keep = min(len(buf), 12)
+        flush_part = buf[:-keep] if len(buf) > keep else ""
+        self._pending = buf[len(flush_part):]
+        if flush_part:
+            sys.stdout.write(flush_part)
+            sys.stdout.flush()
+
+    def finish(self) -> None:
+        if self._pending:
+            sys.stdout.write(self._pending)
+            self._pending = ""
+        if self._started and self._in_think:
+            sys.stdout.write("\n[/Thinking]\033[0m" if self._is_tty else "\n[/Thinking]")
+            self._in_think = False
+        sys.stdout.flush()
+
+
 def run_turn(
     client: OpenAI,
     model: str,
@@ -424,6 +521,7 @@ def run_turn(
     raw_completions: bool,
     include_usage_opt: bool = True,
     decode_strategy: Optional[str] = None,
+    enable_thinking: bool = False,
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
@@ -435,92 +533,104 @@ def run_turn(
     exact_usage = False
     finish_reason: Optional[str] = None
     extra_stream: Dict[str, Any] = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
-    extra_body = {"extra_body": {"decode_strategy": decode_strategy}} if decode_strategy else {}
-
-    if raw_completions:
-        prompt = messages[-1]["content"]
-        if stream:
-            resp = client.completions.create(
+    eb: Dict[str, Any] = {"enable_thinking": enable_thinking}
+    if decode_strategy:
+        eb["decode_strategy"] = decode_strategy
+    extra_body: Dict[str, Any] = {"extra_body": eb}
+    wait_ind = _TtftWaitIndicator("thinking/prefill" if enable_thinking else "warming/prefill")
+    renderer = _ThinkingStreamRenderer(enable_thinking and not raw_completions)
+    wait_ind.start()
+    try:
+        if raw_completions:
+            prompt = messages[-1]["content"]
+            if stream:
+                resp = client.completions.create(
+                    model=model,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    stream=True,
+                    **extra_stream,  # type: ignore[arg-type]
+                )
+                for ev in resp:
+                    if ev.choices:
+                        if getattr(ev.choices[0], "finish_reason", None):
+                            finish_reason = ev.choices[0].finish_reason
+                        delta = ev.choices[0].text or ""
+                        if delta:
+                            if first_tok_t is None:
+                                first_tok_t = time.perf_counter()
+                                wait_ind.clear()
+                            non_empty_chunks += 1
+                            chunks.append(delta)
+                            sys.stdout.write(delta)
+                            sys.stdout.flush()
+                    pt, ct, ok = _extract_usage(ev)
+                    if ok:
+                        prompt_toks, comp_toks, exact_usage = pt, ct, True
+            else:
+                resp = client.completions.create(
+                    model=model,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    stream=False,
+                )
+                first_tok_t = time.perf_counter()
+                wait_ind.clear()
+                if resp.choices:
+                    finish_reason = getattr(resp.choices[0], "finish_reason", None)
+                text = (resp.choices[0].text or "") if resp.choices else ""
+                chunks.append(text)
+                sys.stdout.write(text)
+                sys.stdout.flush()
+                prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
+        elif stream:
+            resp = client.chat.completions.create(
                 model=model,
-                prompt=prompt,
+                messages=messages,  # type: ignore[arg-type]
                 max_tokens=max_tokens,
                 temperature=temperature,
                 stream=True,
                 **extra_stream,  # type: ignore[arg-type]
+                **extra_body,  # type: ignore[arg-type]
             )
             for ev in resp:
                 if ev.choices:
                     if getattr(ev.choices[0], "finish_reason", None):
                         finish_reason = ev.choices[0].finish_reason
-                    delta = ev.choices[0].text or ""
+                    delta = ev.choices[0].delta.content or ""
                     if delta:
                         if first_tok_t is None:
                             first_tok_t = time.perf_counter()
+                            wait_ind.clear()
                         non_empty_chunks += 1
                         chunks.append(delta)
-                        sys.stdout.write(delta)
-                        sys.stdout.flush()
+                        renderer.emit(delta)
                 pt, ct, ok = _extract_usage(ev)
                 if ok:
                     prompt_toks, comp_toks, exact_usage = pt, ct, True
+            renderer.finish()
         else:
-            resp = client.completions.create(
+            resp = client.chat.completions.create(
                 model=model,
-                prompt=prompt,
+                messages=messages,  # type: ignore[arg-type]
                 max_tokens=max_tokens,
                 temperature=temperature,
                 stream=False,
+                **extra_body,  # type: ignore[arg-type]
             )
             first_tok_t = time.perf_counter()
+            wait_ind.clear()
             if resp.choices:
                 finish_reason = getattr(resp.choices[0], "finish_reason", None)
-            text = (resp.choices[0].text or "") if resp.choices else ""
+            text = (resp.choices[0].message.content or "") if resp.choices else ""
             chunks.append(text)
-            sys.stdout.write(text)
-            sys.stdout.flush()
+            renderer.emit(text)
+            renderer.finish()
             prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
-    elif stream:
-        resp = client.chat.completions.create(
-            model=model,
-            messages=messages,  # type: ignore[arg-type]
-            max_tokens=max_tokens,
-            temperature=temperature,
-            stream=True,
-            **extra_stream,  # type: ignore[arg-type]
-            **extra_body,  # type: ignore[arg-type]
-        )
-        for ev in resp:
-            if ev.choices:
-                if getattr(ev.choices[0], "finish_reason", None):
-                    finish_reason = ev.choices[0].finish_reason
-                delta = ev.choices[0].delta.content or ""
-                if delta:
-                    if first_tok_t is None:
-                        first_tok_t = time.perf_counter()
-                    non_empty_chunks += 1
-                    chunks.append(delta)
-                    sys.stdout.write(delta)
-                    sys.stdout.flush()
-            pt, ct, ok = _extract_usage(ev)
-            if ok:
-                prompt_toks, comp_toks, exact_usage = pt, ct, True
-    else:
-        resp = client.chat.completions.create(
-            model=model,
-            messages=messages,  # type: ignore[arg-type]
-            max_tokens=max_tokens,
-            temperature=temperature,
-            stream=False,
-            **extra_body,  # type: ignore[arg-type]
-        )
-        first_tok_t = time.perf_counter()
-        if resp.choices:
-            finish_reason = getattr(resp.choices[0], "finish_reason", None)
-        text = (resp.choices[0].message.content or "") if resp.choices else ""
-        chunks.append(text)
-        sys.stdout.write(text)
-        sys.stdout.flush()
-        prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
+    finally:
+        wait_ind.clear()
 
     t1 = time.perf_counter()
     total_s = max(t1 - t0, 1e-9)
@@ -595,6 +705,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--system", default=None, help="Optional system prompt")
     p.add_argument("--max-tokens", type=int, default=2048, help="Max completion tokens per turn (default: 2048)")
     p.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (default: 0.0)")
+    p.add_argument("--thinking", action="store_true", help="Enable visible reasoning/thinking chain (default: off)")
     p.add_argument("--no-stream", action="store_true", help="Disable SSE streaming")
     p.add_argument("--completions", action="store_true", help="Use raw /v1/completions instead of chat")
     p.add_argument("--prompt", default=None, help="Run a single prompt and exit")
@@ -642,6 +753,7 @@ def run_chat_session(
     max_tokens = max(1, args.max_tokens)
     temperature = args.temperature
     strategy = args.strategy
+    enable_thinking = bool(args.thinking)
 
     def init_messages() -> List[Dict[str, str]]:
         return [{"role": "system", "content": args.system}] if args.system else []
@@ -666,6 +778,7 @@ def run_chat_session(
             args.completions and not is_idwr,
             include_usage_opt=not is_idwr,
             decode_strategy=args.strategy,
+            enable_thinking=enable_thinking,
         )
         if not reply.endswith("\n"):
             print()
@@ -679,7 +792,8 @@ def run_chat_session(
     tag = f"preset={spec.name} ({spec.engine})" if (server is not None and spec is not None) else "external"
     print(
         f"Kontinuum Chat Bench ({tag}) | url={base_url} | model={model} | "
-        f"mode={mode} | stream={stream} | max_tokens={max_tokens} | temp={temperature}"
+        f"mode={mode} | stream={stream} | thinking={'on' if enable_thinking else 'off'} | "
+        f"max_tokens={max_tokens} | temp={temperature}"
     )
     if is_idwr:
         print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
@@ -704,7 +818,7 @@ def run_chat_session(
 
     _trigger_bg_warm(model)
     print(
-        "Commands: /models, /model <id>, /strategy <name>, /reset, /stats, /metrics, "
+        "Commands: /models, /model <id>, /think [on|off], /strategy <name>, /reset, /stats, /metrics, "
         "/logs, /max <N>, /temp <F>, /stream, /help, /quit\n"
     )
 
@@ -728,9 +842,19 @@ def run_chat_session(
             continue
         if user_text == "/help":
             print(
-                "Commands: /models, /model <id>, /strategy <name>, /reset, /stats, /metrics, "
+                "Commands: /models, /model <id>, /think [on|off], /strategy <name>, /reset, /stats, /metrics, "
                 "/logs, /max <N>, /temp <F>, /stream, /quit\n"
             )
+            continue
+        if user_text == "/think" or user_text.startswith("/think "):
+            arg = user_text[6:].strip().lower()
+            if arg in ("on", "1", "true"):
+                enable_thinking = True
+            elif arg in ("off", "0", "false"):
+                enable_thinking = False
+            else:
+                enable_thinking = not enable_thinking
+            print(f"[thinking={'on' if enable_thinking else 'off'}]\n")
             continue
         if user_text == "/models":
             avail = list_server_models(client)
@@ -801,6 +925,7 @@ def run_chat_session(
                 args.completions and not is_idwr,
                 include_usage_opt=not is_idwr,
                 decode_strategy=strategy,
+                enable_thinking=enable_thinking,
             )
         except KeyboardInterrupt:
             print("\n[interrupted]\n")

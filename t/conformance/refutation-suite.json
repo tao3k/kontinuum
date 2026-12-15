@@ -1053,6 +1053,48 @@
       "implArgs": [
         "t/yanxu/Runtime/concurrency/actor-worker-pool-single-authority-convergence-pbt-test.ss"
       ]
+    },
+    {
+      "name": "chat-turn-prefix-and-worker-lifecycle",
+      "spec": "dev/proofs/quint/chat_turn_prefix_and_worker_lifecycle_spec.qnt",
+      "main": "chat_turn_prefix_and_worker_lifecycle_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "std/algorithms/chat-turn-lifecycle-policy.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/chat-turn-prefix-and-worker-lifecycle-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "adversarialGoals": [
+        {
+          "name": "reach-long-turn-live-hit",
+          "predicate": "longTurnLiveHits >= 1",
+          "mode": "reach",
+          "maxSamples": 300,
+          "maxSteps": 30
+        },
+        {
+          "name": "reach-zero-orphan-and-help",
+          "predicate": "cleanEofStops >= 1 and helpExitCount >= 1",
+          "mode": "reach",
+          "maxSamples": 300,
+          "maxSteps": 30
+        },
+        {
+          "name": "refute-lifecycle-invariants",
+          "predicate": "wastedRecompute == 0 and helpHangs == 0 and orphanLeaks == 0 and prefetchFloorViolations == 0",
+          "mode": "refute",
+          "maxSamples": 300,
+          "maxSteps": 30
+        }
+      ],
+      "fault": {
+        "anchor": "if (liveBest > 0 and liveBest >= mtBest)",
+        "mutant": "if (liveBest > 0 and mtBest == 0)"
+      }
     }
   ]
 }

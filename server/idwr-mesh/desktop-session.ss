@@ -22,7 +22,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
+                 host-default-loopback-address host-port-close! host-port-write-subu8vector!))
 
 (export
   idwr-preemptible-handoff-admitted?
@@ -95,16 +96,24 @@
   (let* ((gxi-bin (%resolve-worker-gxi-bin gxi-bin))
          (port (or port-override (.@ sess tcp-port)))
          (p-opt (string-append "-:p" (number->string (fxmax 1 (host-os-port-processor-count)))))
-         (argv (if (%gxi-interpreter-bin? gxi-bin)
+         (is-gxi? (%gxi-interpreter-bin? gxi-bin))
+         (argv (if is-gxi?
                  (list p-opt (.@ sess worker-script) (number->string port))
                  (list p-opt "worker" (number->string port))))
          (proc (host-process-spawn gxi-bin argv
-                                   stdin?: #f stdout?: #t stderr?: #f)))
+                                   stdin?: (not is-gxi?) stdout?: #t stderr?: #f)))
     (let wait-ready ()
       (let ((line (read-line proc)))
         (when (eof-object? line) (error "DesktopSessionController: worker exited before READY"))
         (unless (string-prefix? "MOE_WORKER_READY" line)
           (wait-ready))))
+    ;; Arm zero-polling parent-pipe EOF watchdog on AOT worker (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`)
+    (unless is-gxi?
+      (with-catch %desktop-session-record-fault!
+        (lambda ()
+          (let ((arm (make-u8vector 1 65)))
+            (host-port-write-subu8vector! arm 0 1 proc)
+            (force-output proc)))))
     (set-box! (.@ sess proc-box) proc)
     (set-box! (.@ sess client-box) (make-remote-moe-worker-client port (host-default-loopback-address)))
     (set-box! (.@ sess closed-box) #f)

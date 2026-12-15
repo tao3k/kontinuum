@@ -327,7 +327,7 @@
       (hash-get req "prompt"))
      (else fallback-body))))
 
-(def (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
+(def (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy enable-thinking?)
   (let* ((plane  (.@ gw plane))
          (strm   (.@ gw streamer))
          (pieces (box '()))
@@ -338,7 +338,7 @@
                (set-box! pieces (cons piece (unbox pieces))))
              (lambda (_step _tid _piece) #f)
              (lambda ()
-               (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy))))
+               (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy enable-thinking?))))
          (text   (apply string-append (reverse (unbox pieces))))
          (ntoks  (length (unbox pieces)))
          (val    (let ((p (assq 'value _res))) (and p (cdr p))))
@@ -394,13 +394,14 @@
              (temp     (rc-opt-finite-float req "temperature" 0.0 0.0 2.0))
              (strategy (rc-opt-string req "decode_strategy" "tree-spec"))
              (stream?  (rc-opt-bool req "stream" #t))
+             (think?   (rc-opt-bool req "enable_thinking" #f))
              (prompt-v (rc-opt-string req "prompt" "")))
         (cond
          ((eq? temp 'invalid)
           (http-send-json! conn "400 Bad Request"
             (hash ("error" "invalid-temperature")
                   ("detail" "temperature must be a finite real in [0.0, 2.0]"))))
-         ((or (rc-any-invalid? (list m-str raw-max strategy stream? prompt-v))
+         ((or (rc-any-invalid? (list m-str raw-max strategy stream? think? prompt-v))
               (not (%valid-chat-messages? req)))
           (http-send-json! conn "400 Bad Request"
             (hash ("error" "invalid-chat-parameter"))))
@@ -414,7 +415,7 @@
               (lambda ()
                 (%ensure-worker-alive! gw)
                 (if stream-false?
-                  (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
+                  (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy think?)
                   (let* ((plane    (.@ gw plane))
                          (strm     (.@ gw streamer))
                          (disconn? (box #f))
@@ -457,7 +458,7 @@
                                                                          ("finish_reason" #!void)))))))))
                                     (lambda (_step _tid _piece) (unbox disconn?))
                                     (lambda ()
-                                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy)))))))
+                                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy think?)))))))
                         (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
                                (wfr (and (list? val) (let ((p (assq 'finish-reason val))) (and p (cdr p))))))
                           (when (or (eq? wfr 'length) (>= (unbox sent-cnt) max-toks))
