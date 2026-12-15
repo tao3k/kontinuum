@@ -283,7 +283,9 @@
                  (new-ep   (fx+ (%struct-fx-add! adaptive-actor-shard sh epoch-slot 1) 1)))
             (%spawn-shard-actor! sup sh new-ep)
             (when (LocalActor? old-peer)
-              (with-catch void (lambda () (-> old-peer 'retire proto:/kontinuum-adaptive-actor-pool)))))))
+              (with-catch
+                (lambda (_e) (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 14 1))
+                (lambda () (-> old-peer 'retire proto:/kontinuum-adaptive-actor-pool)))))))
       indices))
   (void))
 
@@ -420,7 +422,8 @@
         (let* ((sh   (vector-ref sv i))
                (peer (and sh (struct-atomic-ref adaptive-actor-shard sh peer-slot acquire))))
           (when (LocalActor? peer)
-            (with-catch void
+            (with-catch
+              (lambda (_e) (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 14 1))
               (lambda () (actor-direct-call peer 'stop proto:/kontinuum-adaptive-actor-pool timeout: 2.0))))))
       #t)
     #f))

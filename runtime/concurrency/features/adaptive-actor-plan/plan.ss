@@ -75,7 +75,8 @@
       adaptive-actor-plan-rescales
       adaptive-actor-nursery-waves
       adaptive-actor-telemetry-probe-faults
-      adaptive-actor-reply-delivery-faults)))
+      adaptive-actor-reply-delivery-faults
+      adaptive-actor-lifecycle-faults)))
 
 (.def (AdaptiveActorTelemetryCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'adaptive-supervised-actor-protocol-telemetry
@@ -109,7 +110,8 @@
           (cons 'plan-rescales          (rd 10))
           (cons 'nursery-waves          (rd 11))
           (cons 'telemetry-probe-faults (rd 12))
-          (cons 'reply-delivery-faults  (rd 13)))))
+          (cons 'reply-delivery-faults  (rd 13))
+          (cons 'lifecycle-faults       (rd 14)))))
 
 ;; ============================================================================
 ;; 2. Sealed Value Structs (`final: #t`)

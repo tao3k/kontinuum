@@ -29,6 +29,7 @@
         :std/sync/completion
         :std/sync/threads
         (only-in :clan/poo/object .def .@ force-object)
+        :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         "./types.ss"
@@ -190,8 +191,12 @@
 (def (stop-event-burst-actor! (act : event-burst-actor)) => :void
   (using (a act :- event-burst-actor)
     (when (fx= (atomic-fxbox-swap! a.stop-flag 1 (memory-order acquire-release)) 0)
-      (with-catch void (lambda () (thread-send-fast! a.thread +event-burst-stop-sentinel+))))
-    (with-catch void (lambda () (host-thread-join! a.thread))))
+      (with-catch
+        (lambda (_e) (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 14 1))
+        (lambda () (thread-send-fast! a.thread +event-burst-stop-sentinel+))))
+    (with-catch
+      (lambda (_e) (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 14 1))
+      (lambda () (host-thread-join! a.thread))))
   (void))
 
 (defstruct runtime-adaptive-actor-supervisor-adapter () final: #t)

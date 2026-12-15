@@ -12,7 +12,7 @@
 ;;;     into a regime-conditioned Markov expert predictor that pre-warms the bounded
 ;;;     LFU-Aging L1 pool before real Metal 3 AMX GPU waves execute on `bytesNoCopy` slots.
 
-(import (only-in :clan/poo/object .def .o .@ .call)
+(import (only-in :clan/poo/object .def .o .@ .call force-object)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb host-process-current-pid)
@@ -542,3 +542,8 @@
           (rss-mb          . ,rss-mb)
           (slab-mb         . ,(cdr (assq 'peak-mtl-mb r)))
           (total-bytes     . ,(* (cdr (assq 'total-unique-loads r)) 1048576)))))))
+
+(for-each force-object
+          (list MarkovExpertTrajectoryPredictor.
+                ZeroCopyMetalMoeActuator.
+                SlidingWindowMoeScheduler.))

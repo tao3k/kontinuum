@@ -41,6 +41,8 @@
   io-lane-completed-count
   io-lane-error-count
   io-lane-rejected-count
+  io-lane-completion-fault-count
+  io-lane-teardown-fault-count
   io-lane-closing?
   io-lane-submit-in-flight-count
   io-lane-telemetry-entries)
@@ -63,14 +65,35 @@
   (:- (atomic-box-ref %exec-io-lifecycle-box (memory-order acquire)) %io-lane-lifecycle-state))
 
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for Lane B counters.
-(def %io-lane-tags '(lane-b-submitted lane-b-completed lane-b-errors lane-b-rejected))
-(def (%make-io-lane-sink) (make-still-telemetry-sink 4 %io-lane-tags))
+(def %io-lane-tags
+  '(lane-b-submitted lane-b-completed lane-b-errors lane-b-rejected
+    lane-b-completion-faults lane-b-teardown-faults))
+(def (%make-io-lane-sink) (make-still-telemetry-sink 6 %io-lane-tags))
 (def %io-lane-sink-box (make-atomic-box (%make-io-lane-sink)))
 (def (%io-lane-sink) (atomic-box-ref %io-lane-sink-box (memory-order acquire)))
-(def %io-slot-submitted 0)
-(def %io-slot-completed 1)
-(def %io-slot-errors    2)
-(def %io-slot-rejected  3)
+(def %io-slot-submitted         0)
+(def %io-slot-completed         1)
+(def %io-slot-errors            2)
+(def %io-slot-rejected          3)
+(def %io-slot-completion-faults 4)
+(def %io-slot-teardown-faults   5)
+
+(def (%io-post-completion-accounted! comp val) => :void
+  (when (Completion? comp)
+    (with-catch
+      (lambda (_e)
+        (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-completion-faults 1))
+      (lambda ()
+        (unless (completion-try-post! comp val)
+          (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-completion-faults 1)))))
+  (void))
+
+(def (%io-teardown-accounted! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-teardown-faults 1))
+    thunk)
+  (void))
 
 (def (%io-slot-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
@@ -91,6 +114,12 @@
 
 (def (io-lane-rejected-count) => :fixnum
   (%io-slot-sum %io-slot-rejected))
+
+(def (io-lane-completion-fault-count) => :fixnum
+  (%io-slot-sum %io-slot-completion-faults))
+
+(def (io-lane-teardown-fault-count) => :fixnum
+  (%io-slot-sum %io-slot-teardown-faults))
 
 (def (io-lane-telemetry-entries) => :list
   (telemetry-sink-snapshot (%io-lane-sink)))
@@ -121,13 +150,11 @@
           (with-catch
             (lambda (err)
               (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-errors 1)
-              (when (Completion? comp)
-                (with-catch void (lambda () (completion-post! comp (cons 'err err))))))
+              (%io-post-completion-accounted! comp (cons 'err err)))
             (lambda ()
               (let ((res (thunk)))
                 (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-completed 1)
-                (when (Completion? comp)
-                  (with-catch void (lambda () (completion-post! comp (cons 'ok res))))))))))
+                (%io-post-completion-accounted! comp (cons 'ok res)))))))
        ((symbol? tag)
         (let ((h (with-io-lock %exec-io-mu
                    (hash-get %exec-io-handlers tag))))
@@ -154,9 +181,9 @@
       (:-
         (with-catch
           (lambda (e)
-            (for-each (lambda (_th) (with-catch void (lambda () (channel-put ch 'shutdown)))) ths)
-            (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) ths)
-            (with-catch void (lambda () (channel-close ch)))
+            (for-each (lambda (_th) (%io-teardown-accounted! (lambda () (channel-put ch 'shutdown)))) ths)
+            (for-each (lambda (th) (%io-teardown-accounted! (lambda () (host-thread-join! th)))) ths)
+            (%io-teardown-accounted! (lambda () (channel-close ch)))
             (raise e))
           (lambda ()
             (let lp ((i 0))
@@ -217,14 +244,14 @@
                     #f)))))))
     (if (not ch)
       (begin
-        (with-catch void (lambda () (completion-post! comp (cons 'err 'io-lane-shutdown))))
+        (%io-post-completion-accounted! comp (cons 'err 'io-lane-shutdown))
         comp)
       (begin
         (unwind-protect
           (with-catch
             (lambda (err)
               (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-rejected 1)
-              (with-catch void (lambda () (completion-post! comp (cons 'err err)))))
+              (%io-post-completion-accounted! comp (cons 'err err)))
             (lambda ()
               (channel-put ch (vector 'io-thunk tag thunk comp))))
           (let ((prev (:- (atomic-fxbox-fetch-sub! %exec-io-submit-in-flight-b 1 (memory-order acquire-release))
@@ -281,9 +308,9 @@
             ;; Re-check in case the last submitter finished right before arming.
             (when (fx> (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire)) :fixnum) 0)
               (completion-wait! drain-comp)))
-          (for-each (lambda (_th) (with-catch void (lambda () (channel-put ch 'shutdown)))) ths)
-          (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) ths)
-          (with-catch void (lambda () (channel-close ch))))
+          (for-each (lambda (_th) (%io-teardown-accounted! (lambda () (channel-put ch 'shutdown)))) ths)
+          (for-each (lambda (th) (%io-teardown-accounted! (lambda () (host-thread-join! th)))) ths)
+          (%io-teardown-accounted! (lambda () (channel-close ch))))
         (begin
           (with-io-lock %exec-io-mu
             (atomic-box-set! %exec-io-lifecycle-box

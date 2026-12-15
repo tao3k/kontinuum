@@ -93,7 +93,8 @@
    (_p5 : :fixnum) (_p6 : :fixnum) (_p7 : :fixnum) (_p8 : :fixnum)
    (stat-cancels       :- :fixnum)
    (stat-stale-ignored :- :fixnum)
-   (stat-wakes-sent    :- :fixnum))
+   (stat-wakes-sent    :- :fixnum)
+   (stat-wake-faults   :- :fixnum))
   final: #t
   id: tao3k/kontinuum#race-cancel-fence)
 
@@ -118,6 +119,13 @@
       (unless (fx= prev cur) (lp))))
   (void))
 
+(def (%rcf-inc-wake-faults! (f : race-cancel-fence)) => :void
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref race-cancel-fence f stat-wake-faults relaxed) :fixnum))
+           (prev (:- (struct-atomic-cas! race-cancel-fence f stat-wake-faults cur (fx+ cur 1) relaxed) :fixnum)))
+      (unless (fx= prev cur) (lp))))
+  (void))
+
 (def (new-race-cancel-fence (min-buckets : :fixnum := 256)) => race-cancel-fence
   (let ((mus  (make-vector +race-fence-shards+ #f))
         (tbls (make-vector +race-fence-shards+ #f)))
@@ -128,7 +136,7 @@
       (%make-rc-ct min-buckets)
       mus tbls
       0 0 0 0 0 0 0 0
-      0 0 0)))
+      0 0 0 0)))
 
 ;; Obtain (or atomically install) the per-`race-id` monotonic `max-cancelled-epoch` box.
 ;; Hot per-token decode loops cache this box and run `race-box-cancelled-at-epoch?`
@@ -198,7 +206,8 @@
               (%rcf-inc-cancels! f)
               (for-each
                 (lambda (th)
-                  (with-catch void
+                  (with-catch
+                    (lambda (_e) (%rcf-inc-wake-faults! f))
                     (lambda ()
                       (thread-send-fast! (:- th :thread) (list 'kont-race-cancel race-id eff-ep))
                       (%rcf-inc-wakes! f))))
@@ -230,7 +239,8 @@
                       0))))))
         (if (fx> (:- cancelled-ep :fixnum) 0)
           (begin
-            (with-catch void
+            (with-catch
+              (lambda (_e) (%rcf-inc-wake-faults! f))
               (lambda ()
                 (thread-send-fast! th (list 'kont-race-cancel race-id cancelled-ep))
                 (%rcf-inc-wakes! f)))
@@ -271,7 +281,8 @@
     `((active_fences . ,(%rc-size f.ct))
       (cancels_total . ,(:- (struct-atomic-ref race-cancel-fence f stat-cancels acquire) :fixnum))
       (stale_cancels_ignored . ,(:- (struct-atomic-ref race-cancel-fence f stat-stale-ignored acquire) :fixnum))
-      (wake_msgs_sent . ,(:- (struct-atomic-ref race-cancel-fence f stat-wakes-sent acquire) :fixnum)))))
+      (wake_msgs_sent . ,(:- (struct-atomic-ref race-cancel-fence f stat-wakes-sent acquire) :fixnum))
+      (wake_faults . ,(:- (struct-atomic-ref race-cancel-fence f stat-wake-faults acquire) :fixnum)))))
 
 ;; ============================================================================
 ;; 2. Lock-Free Zero-Condvar Inline-Atomic Streaming First-Winner Race Arbiter
@@ -636,6 +647,15 @@
 
 ;; Structured runner over `issuer-thunk-pairs`: `((issuer-id . (lambda (cancel-box) ...)) ...)`.
 ;; Uses native `spawn-actor` and rolls back already-spawned actors on startup faults.
+(def %calm-quorum-join-faults-b (make-atomic-fxbox 0))
+
+(def (%calm-quorum-join-accounted! th) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %calm-quorum-join-faults-b 1 (memory-order relaxed)))
+    (lambda () (host-thread-join! th)))
+  (void))
+
 (def (calm-quorum-run! (required-k : :fixnum)
                        (monotone? : :boolean)
                        (issuer-thunk-pairs : :list)
@@ -650,7 +670,7 @@
           (with-catch
             (lambda (e)
               (fx-counter-set! cancel-box 1)
-              (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) started)
+              (for-each %calm-quorum-join-accounted! started)
               (raise e))
             (lambda ()
               (let lp ((xs issuer-thunk-pairs) (acc '()))
@@ -673,7 +693,7 @@
       (values status res closed?
               (lambda ()
                 (fx-counter-set! cancel-box 1)
-                (for-each (lambda (th) (with-catch void (lambda () (host-thread-join! th)))) threads))
+                (for-each %calm-quorum-join-accounted! threads))
               (calm-quorum-stats col)))))
 
 (def (calm-quorum-stats (col : calm-quorum-collector))

@@ -11,7 +11,10 @@
 ;;;   5. `(continuation +demand-ascent)` (`ContinuationDemandAscentIface`)
 
 (import :std/test
+        :std/sync/completion
         (only-in :clan/poo/object .@ object?)
+        :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/types
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         (prefix-in :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/interface adp.)
@@ -215,4 +218,35 @@
               (check (hash-ref jh "immune_count") => 2))
             (registry-unregister! reg k1)
             (registry-unregister! reg k2)
-            (registry-unregister! reg k3)))))))
+            (registry-unregister! reg k3)))))
+
+    (test-case "8. worker-io-lane completion faults, adaptive-actor lifecycle-faults, and race-cancel-fence wake_faults"
+      ;; 1. Worker I/O lane accounts pre-settled completion post failure instead of silently dropping
+      (io-lane-reset!)
+      (unwind-protect
+        (begin
+          (io-lane-start! 1)
+          (let ((pre (make-completion 'already-settled))
+                (done (make-completion 'io-thunk-ran)))
+            (completion-post! pre 'prior-val)
+            (check (io-lane-completion-fault-count) => 0)
+            (io-lane-submit! 'fault-probe (lambda () (completion-try-post! done #t) 'ok) pre)
+            (completion-wait! done)
+            ;; Wait for worker to finish posting into pre-settled completion
+            (let lp ((n 0))
+              (when (and (fx< n 200) (fx< (io-lane-completion-fault-count) 1))
+                (thread-yield!)
+                (lp (fx+ n 1))))
+            (check (fx>= (io-lane-completion-fault-count) 1) => #t)
+            (check (fx>= (io-lane-teardown-fault-count) 0) => #t)))
+        (io-lane-shutdown!))
+      ;; 2. Adaptive actor telemetry exposes lifecycle-faults slot 14
+      (let ((snap (adaptive-actor-telemetry-snapshot)))
+        (check (integer? (%alist-v snap 'lifecycle-faults)) => #t))
+      ;; 3. Race cancel fence exposes inline atomic wake_faults counter
+      (let* ((rf (new-race-cancel-fence 16))
+             (st (race-fence-stats rf)))
+        (check (%alist-v st 'wake_faults) => 0)
+        (check (race-cancel-with-epoch! rf "race-fault-check" 1) => #t)
+        (check (%alist-v (race-fence-stats rf) 'cancels_total) => 1)
+        (check (%alist-v (race-fence-stats rf) 'wake_faults) => 0)))))

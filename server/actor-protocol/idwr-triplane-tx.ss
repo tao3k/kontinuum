@@ -22,7 +22,7 @@
 ;;;      Workspace Plane (atomic multi-file rollback/commit), and Symbolic Plane
 ;;;      (`:gerbil-ascent` CDCL conflict learning) under `REQ-IDWR-17`.
 
-(import (only-in :clan/poo/object .def .o .@ .call .has?)
+(import (only-in :clan/poo/object .def .o .@ .call .has? force-object)
         :std/sync/atomic
         :std/sync/nursery
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid host-process-resolve-executable host-process-run-capture)
@@ -235,7 +235,7 @@
 ;;; 2. Live GPU Profile-Parameterized Proposer & Remote TCP fast-rpc Evaluator
 ;;; =========================================================================
 (.def (GpuModelProposerEngine. self [ModelProposerEngine.])
-  engine-id:        'native-gpu-proposer
+  engine-id:        'gpu-proposer
   role:             'proposer
   prompt-tokens:    (s32vector 1)
   max-new-tokens:   4
@@ -252,7 +252,7 @@
              (gen (idwr-emmu-scope-generate-tokens!
                     pscope dom pt max-new-tokens: max-new eos-token-id: eos)))
         (unless (and gen (> (s32vector-length gen) 0))
-          (error "NativeModelProposerEngine GPU decode failed" (.@ self engine-id)))
+          (error "GpuModelProposerEngine GPU decode failed" (.@ self engine-id)))
         (let ((raw (mapper gen ctx)))
           (map (lambda (c)
                  (append c (list (cons 'proposer-id (.@ self engine-id))
@@ -276,14 +276,13 @@
   role:       'evaluator
   actor-name: "idwr-remote-eval"
   port:       19420
-  seq-box:    (box 1000)
+  seq-box:    (make-atomic-fxbox 1000)
   evaluate:
     (lambda (parent-scope req-domain question-tokens candidates)
       (let* ((aname (.@ self actor-name))
              (p (.@ self port))
              (sb (.@ self seq-box))
-             (seq (unbox sb))
-             (_ (set-box! sb (fx+ seq 1)))
+             (seq (:- (atomic-fxbox-fetch-add! sb 1 (memory-order acquire-release)) :fixnum))
              (k (length candidates))
              (req (encode-fast-rpc-idwr-decide aname req-domain 0 k 0 0 0 seq +frpc-flag-req+))
              (dec (idwr-tcp-exchange-frame p req))
@@ -298,12 +297,15 @@
           (probs       . ,probs)
           (remote-fast-rpc . ,dec)))))
 
+(for-each force-object
+          (list GpuModelProposerEngine. RemoteFastRpcEvaluatorEngine.))
+
 (def (make-remote-fastrpc-evaluator-engine eid tcp-port actor-name: (aname "idwr-remote-eval"))
   (.o (:: @ RemoteFastRpcEvaluatorEngine.)
       engine-id: eid
       actor-name: aname
       port: tcp-port
-      seq-box: (box 2000)))
+      seq-box: (make-atomic-fxbox 2000)))
 
 ;;; =========================================================================
 ;;; 3. Workspace-Aware Real Formal Oracles (clang + cbmc --z3 + sysml)

@@ -17,8 +17,12 @@
 ;;;     zero polling sleeps and zero leaked COW slabs.
 
 (import :std/actor
+        :std/error
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
                  host-transport-string->address host-transport-address->string)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
+                 host-console-error-port)
         :std/string/utf8
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
@@ -50,7 +54,28 @@
         parse-ensemble-federated-peers-env
         attach-ensemble-federated-evolution!
         start-serve-ensemble-listener!
-        stop-serve-ensemble-listener!)
+        stop-serve-ensemble-listener!
+        serve-ensemble-teardown-fault-count
+        reset-serve-ensemble-teardown-fault-count!)
+
+(def %serve-ensemble-teardown-faults-b (make-atomic-fxbox 0))
+
+(def (serve-ensemble-teardown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %serve-ensemble-teardown-faults-b (memory-order acquire)) :fixnum))
+
+(def (reset-serve-ensemble-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %serve-ensemble-teardown-faults-b 0 (memory-order release))
+  (void))
+
+(def (%ensemble-teardown-step! (stage-label : :string) (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (e)
+      (atomic-fxbox-fetch-add! %serve-ensemble-teardown-faults-b 1 (memory-order acquire-release))
+      (display (string-append "[serve-ensemble] teardown " stage-label " fault: "
+                              (error-message e) "\n")
+               (host-console-error-port)))
+    thunk)
+  (void))
 
 (defstruct serve-ensemble-handle
   ((did            : :string)
@@ -140,20 +165,24 @@
   (when (serve-ensemble-handle? hdl)
     (using (h hdl :- serve-ensemble-handle)
       (when (current-cadence-orchestrator)
-        (with-catch void
+        (%ensemble-teardown-step! "unregister-cadence-stage"
           (lambda () (.call (current-cadence-orchestrator) .unregister-stage! 'federated-inbox-observer))))
       (when h.gossip-actor
-        (with-catch void (lambda () (stop-federated-strategy-gossip-actor! h.gossip-actor))))
-      (with-catch void
+        (%ensemble-teardown-step! "stop-gossip-actor"
+          (lambda () (stop-federated-strategy-gossip-actor! h.gossip-actor))))
+      (%ensemble-teardown-step! "stop-engine-actor"
         (lambda ()
           (engine-actor-call h.engine-peer 'stop timeout: 2.0)))
       (when (LocalActor? h.engine-peer)
-        (with-catch void
+        (%ensemble-teardown-step! "join-engine-actor"
           (lambda ()
             (host-thread-join! (LocalActor-thread h.engine-peer) 2.0))))
-      (with-catch void (lambda () (ensemble-host-close! h.ehost)))
-      (with-catch void (lambda () (host-ensemble-capability-context-close! h.cap-ctx)))
-      (with-catch void (lambda () (host-ensemble-keystore-close! h.keystore)))))
+      (%ensemble-teardown-step! "close-ensemble-host"
+        (lambda () (ensemble-host-close! h.ehost)))
+      (%ensemble-teardown-step! "close-capability-context"
+        (lambda () (host-ensemble-capability-context-close! h.cap-ctx)))
+      (%ensemble-teardown-step! "close-keystore"
+        (lambda () (host-ensemble-keystore-close! h.keystore)))))
   (void))
 
 (def (%trim-ws (s : :string)) => :string (str-trim s))

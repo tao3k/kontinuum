@@ -1503,6 +1503,74 @@ def main() -> int:
                 if re.search(r"\(with-catch\s+void\b", rf.read()):
                     actor_ctrl_fault_acct_and_mat_violations.append((no_silent_rel, "silent-with-catch-void"))
 
+    concurrency_lane_fault_and_atomic_rpc_violations = []
+    for req_rel, req_tokens in (
+        (
+            "dev/proofs/lean/ConcurrencyLaneFaultAccountingAndAtomicRpcSequencingSafety.lean",
+            ("theorem multi_step_preserves_lane_and_rpc_safety", "theorem atomic_issue_rpc_seq_preserves_nodup"),
+        ),
+        (
+            "dev/proofs/quint/concurrency_lane_fault_accounting_and_atomic_rpc_sequencing_negative_mutants.qnt",
+            ("action stepMut1", "action stepMut5", "val InvSafe"),
+        ),
+        (
+            "dev/sysml/runtime/thread-scheduler/concurrency-lane-fault-accounting-and-atomic-rpc-sequencing.sysml",
+            ("package ConcurrencyLaneFaultAccountingAndAtomicRpcSequencing", "part def AtomicRpcSequencerAndPooMaterialization"),
+        ),
+        (
+            "runtime/concurrency/features/worker-io-lane/lane.ss",
+            ("io-lane-completion-fault-count", "io-lane-teardown-fault-count", "%io-post-completion-accounted!"),
+        ),
+        (
+            "runtime/concurrency/features/adaptive-actor-plan/plan.ss",
+            ("adaptive-actor-lifecycle-faults", "(cons 'lifecycle-faults"),
+        ),
+        (
+            "runtime/concurrency/race-coordinator.ss",
+            ("stat-wake-faults", "%rcf-inc-wake-faults!", "(wake_faults ."),
+        ),
+        (
+            "server/actor-protocol/serve-ensemble.ss",
+            ("serve-ensemble-teardown-fault-count", "%ensemble-teardown-step!"),
+        ),
+        (
+            "server/actor-protocol/idwr-triplane-tx.ss",
+            ("(make-atomic-fxbox 1000)", "(make-atomic-fxbox 2000)", "atomic-fxbox-fetch-add! sb 1", "(for-each force-object"),
+        ),
+        (
+            "server/actor-protocol/idwr-markov-moe-mesh.ss",
+            ("(for-each force-object",),
+        ),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    concurrency_lane_fault_and_atomic_rpc_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            concurrency_lane_fault_and_atomic_rpc_violations.append((req_rel, "missing:file"))
+
+    for no_silent_rel in (
+        "runtime/concurrency/features/worker-io-lane/lane.ss",
+        "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss",
+        "runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime.ss",
+        "runtime/concurrency/race-coordinator.ss",
+        "server/actor-protocol/serve-ensemble.ss",
+    ):
+        if os.path.exists(no_silent_rel):
+            with open(no_silent_rel, "r", encoding="utf-8", errors="replace") as rf:
+                if re.search(r"\(with-catch\s+void\b", rf.read()):
+                    concurrency_lane_fault_and_atomic_rpc_violations.append((no_silent_rel, "silent-with-catch-void"))
+
+    if os.path.exists("server/actor-protocol/idwr-triplane-tx.ss"):
+        with open("server/actor-protocol/idwr-triplane-tx.ss", "r", encoding="utf-8", errors="replace") as rf:
+            tx_txt = rf.read()
+        if re.search(r"seq-box:\s*\(box\s+", tx_txt) or "(set-box! sb " in tx_txt:
+            concurrency_lane_fault_and_atomic_rpc_violations.append(
+                ("server/actor-protocol/idwr-triplane-tx.ss", "non-atomic-seq-box")
+            )
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1585,6 +1653,7 @@ def main() -> int:
         f"EAGER_CAPABILITY_MATERIALIZATION_AND_DIRECT_REPLY_FAULT_ISOLATION_VIOLATIONS={len(eager_cap_materialization_and_reply_fault_isolation_violations)} "
         f"TRANSITIVE_REGISTRY_MATERIALIZATION_AND_REGIME_LOAD_FAULT_VIOLATIONS={len(transitive_registry_mat_and_regime_load_fault_violations)} "
         f"ACTOR_CONTROL_PLANE_FAULT_ACCOUNTING_AND_MATERIALIZATION_VIOLATIONS={len(actor_ctrl_fault_acct_and_mat_violations)} "
+        f"CONCURRENCY_LANE_FAULT_ACCOUNTING_AND_ATOMIC_RPC_VIOLATIONS={len(concurrency_lane_fault_and_atomic_rpc_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1942,6 +2011,10 @@ def main() -> int:
     if actor_ctrl_fault_acct_and_mat_violations:
         hard_failures.append(
             f"ACTOR_CONTROL_PLANE_FAULT_ACCOUNTING_AND_MATERIALIZATION_VIOLATIONS={actor_ctrl_fault_acct_and_mat_violations[:10]}"
+        )
+    if concurrency_lane_fault_and_atomic_rpc_violations:
+        hard_failures.append(
+            f"CONCURRENCY_LANE_FAULT_ACCOUNTING_AND_ATOMIC_RPC_VIOLATIONS={concurrency_lane_fault_and_atomic_rpc_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

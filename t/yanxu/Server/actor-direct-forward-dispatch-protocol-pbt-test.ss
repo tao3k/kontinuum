@@ -35,7 +35,19 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
-        :tao3k/kontinuum/server/actor-protocol/cluster-router)
+        :tao3k/kontinuum/server/actor-protocol/cluster-router
+        (only-in :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
+                 GpuModelProposerEngine.
+                 RemoteFastRpcEvaluatorEngine.
+                 make-remote-fastrpc-evaluator-engine)
+        (only-in :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
+                 MarkovExpertTrajectoryPredictor.
+                 ZeroCopyMetalMoeActuator.
+                 SlidingWindowMoeScheduler.)
+        (only-in :tao3k/kontinuum/server/actor-protocol/serve-ensemble
+                 serve-ensemble-teardown-fault-count
+                 reset-serve-ensemble-teardown-fault-count!
+                 stop-serve-ensemble-listener!))
 
 (def (%al/nadfdp al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
@@ -350,4 +362,54 @@
                                   (lp (fx+ k 1)))))))
                         '(0 1 2 3 4 5 6 7))))
         (for-each thread-join! ths)
-        (check (atomic-fxbox-ref errs (memory-order acquire)) => 0)))))
+        (check (atomic-fxbox-ref errs (memory-order acquire)) => 0)))
+
+    (test-case "atomic RPC sequencer monotonicity, eager server actor POO materialization, and ensemble teardown accounting"
+      ;; 1. RemoteFastRpcEvaluatorEngine. and factory instances use lock-free atomic-fxbox seq-box
+      (let* ((proto-sb (.@ RemoteFastRpcEvaluatorEngine. seq-box))
+             (inst     (make-remote-fastrpc-evaluator-engine 'rpc-eval-test 19421))
+             (inst-sb  (.@ inst seq-box))
+             (seen     (make-vector 200 0))
+             (ths      (map (lambda (tid)
+                              (spawn
+                                (lambda ()
+                                  (let lp ((k 0))
+                                    (when (fx< k 25)
+                                      (let ((s (atomic-fxbox-fetch-add! inst-sb 1 (memory-order acquire-release))))
+                                        (vector-set! seen (fx+ (fx* tid 25) k) s))
+                                      (lp (fx+ k 1)))))))
+                            '(0 1 2 3 4 5 6 7))))
+        (check (atomic-fxbox? proto-sb) => #t)
+        (check (atomic-fxbox? inst-sb) => #t)
+        (for-each thread-join! ths)
+        ;; Every issued sequence in [2000, 2200) must appear exactly once (zero lost updates)
+        (let ((ht (make-hash-table)))
+          (let lp ((i 0))
+            (when (fx< i 200)
+              (let ((v (vector-ref seen i)))
+                (check (and (fx>= v 2000) (fx< v 2200)) => #t)
+                (hash-put! ht v #t))
+              (lp (fx+ i 1))))
+          (check (hash-length ht) => 200))
+        (check (atomic-fxbox-ref inst-sb (memory-order acquire)) => 2200))
+      ;; 2. Eagerly materialized server actor-protocol POO prototypes survive concurrent reads
+      (let* ((errs (make-atomic-fxbox 0))
+             (ths  (map (lambda (_i)
+                          (spawn
+                            (lambda ()
+                              (let lp ((k 0))
+                                (when (fx< k 100)
+                                  (unless (and (eq? (.@ GpuModelProposerEngine. role) 'proposer)
+                                               (eq? (.@ RemoteFastRpcEvaluatorEngine. role) 'evaluator)
+                                               (eq? (.@ ZeroCopyMetalMoeActuator. role) 'metal-moe-actuator)
+                                               (eq? (.@ SlidingWindowMoeScheduler. role) 'full-depth-moe-scheduler)
+                                               (flonum? (.@ MarkovExpertTrajectoryPredictor. decay)))
+                                    (atomic-fxbox-fetch-add! errs 1 (memory-order acquire-release)))
+                                  (lp (fx+ k 1)))))))
+                        '(0 1 2 3 4 5 6 7))))
+        (for-each thread-join! ths)
+        (check (atomic-fxbox-ref errs (memory-order acquire)) => 0))
+      ;; 3. Ensemble listener teardown fault counter resets cleanly and stays zero on benign null stop
+      (reset-serve-ensemble-teardown-fault-count!)
+      (stop-serve-ensemble-listener! #f)
+      (check (serve-ensemble-teardown-fault-count) => 0))))
