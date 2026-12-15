@@ -34,7 +34,8 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
         (interface-out OoppWaveBridgeIface)
@@ -84,7 +85,7 @@
                 (trace   (list-ref payload 2)))
             (if (and (procedure? client-alive?-fn) (not (client-alive?-fn stage-k)))
               (begin
-                (when (atomic-box? ab-b) (atomic-box-set! ab-b (+ (atomic-box-ref ab-b) 1)))
+                (when (atomic-box? ab-b) (atomic-box-update! ab-b (lambda (cur) (+ cur 1))))
                 (abort-effect-k! ek)
                 (hash ("status"            'aborted-sse-disconnect)
                       ("abort_after_stage" stage-k)
@@ -420,7 +421,7 @@
       (execute-rmsnorm-to-q8-fanout! voc-x voc-wn B-voc K-voc voc-eps voc-pre pool
                                   (vocab-wave-plan-workers voc-plan))
       (execute-vocab-sparse-rows-fanout! voc-plan voc-pre voc-wq6k voc-cands voc-out pool voc-mode)
-      (when (atomic-box? bcalls-b) (atomic-box-set! bcalls-b (+ (atomic-box-ref bcalls-b) 1)))
+      (when (atomic-box? bcalls-b) (atomic-box-update! bcalls-b (lambda (cur) (+ cur 1))))
       (let ((xnorm-cache voc-xnorm-in))
         (def (get-xnorm!)
           (unless xnorm-cache

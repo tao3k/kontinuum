@@ -35,7 +35,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-restart-recovery missing key" k))))
@@ -98,8 +99,8 @@
                   (error "packstore-checkpoint: hot cluster park failed" (.@ cl csid) pres))
                 (atomic-box-set! (.@ cl mat-box) #f)
                 (atomic-box-set! (.@ cl phase-box) 'symbolic)
-                (atomic-box-set! (.@ sbk cold-box) (cons cl (atomic-box-ref (.@ sbk cold-box))))
-                (atomic-box-set! (.@ sbk evictions-box) (+ (atomic-box-ref (.@ sbk evictions-box)) 1))
+                (atomic-box-update! (.@ sbk cold-box) (lambda (cur) (cons cl cur)))
+                (atomic-box-update! (.@ sbk evictions-box) (lambda (cur) (+ cur 1)))
                 (set! parked-now (+ parked-now 1))))
             hot)
           (atomic-box-set! (.@ sbk hot-box) '())

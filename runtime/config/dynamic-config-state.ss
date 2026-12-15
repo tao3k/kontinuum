@@ -20,6 +20,7 @@
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO C/FFI.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .@ .call .slot? object? force-object)
         :tao3k/kontinuum/profiles/config/types
@@ -294,9 +295,8 @@
                 (atomic-box-set! (dc-domain-entry-last-error-ab ent) #f (memory-order release))
                 (atomic-box-set! (dc-domain-entry-last-swap-us-ab ent) dt-us (memory-order release))
                 (when (pair? notes)
-                  (let ((prev (atomic-box-ref (dc-domain-entry-migration-notes-ab ent) (memory-order acquire))))
-                    (atomic-box-set! (dc-domain-entry-migration-notes-ab ent)
-                                     (append notes prev) (memory-order release))))
+                  (atomic-box-update! (dc-domain-entry-migration-notes-ab ent)
+                                      (lambda (prev) (append notes prev))))
                 (values #t ngen dt-us))
               (begin
                 (atomic-fxbox-fetch-add! (dc-domain-entry-rejected-reloads-af ent) 1 (memory-order relaxed))

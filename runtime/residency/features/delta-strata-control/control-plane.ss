@@ -17,7 +17,8 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export DeltaStrataControlPlaneProto.
         make-delta-strata-control-plane)
@@ -52,20 +53,20 @@
             (lsig (bundle-layer-sigs bdl)))
         (hash-put! bundle-fp-ht bid dig)
         (hash-put! bundle-lsig-ht bid lsig)
-        (atomic-box-set! fp-comp-b (+ (atomic-box-ref fp-comp-b) 1))
+        (atomic-box-update! fp-comp-b (lambda (cur) (+ cur 1)))
         dig))
     (def (lookup-bundle-fp! bid bdl)
       (let ((hit (hash-get bundle-fp-ht bid)))
         (if hit
           (begin
-            (atomic-box-set! fp-hits-b (+ (atomic-box-ref fp-hits-b) 1))
+            (atomic-box-update! fp-hits-b (lambda (cur) (+ cur 1)))
             hit)
           (cache-bundle-fp! bid bdl))))
     (def (lookup-bundle-lsig! bid bdl)
       (let ((hit (hash-get bundle-lsig-ht bid)))
         (if hit
           (begin
-            (atomic-box-set! fp-hits-b (+ (atomic-box-ref fp-hits-b) 1))
+            (atomic-box-update! fp-hits-b (lambda (cur) (+ cur 1)))
             hit)
           (begin
             (cache-bundle-fp! bid bdl)
@@ -109,7 +110,7 @@
                       (begin
                         (hash-put! bundles-ht bid bdl)
                         (let ((cfp (cache-bundle-fp! bid bdl)))
-                          (atomic-box-set! epoch-b (+ (atomic-box-ref epoch-b) 1))
+                          (atomic-box-update! epoch-b (lambda (cur) (+ cur 1)))
                           (values #t 200
                                   (hash ("bundle" (.call bdl .summary))
                                         ("content_fnv64" cfp)
@@ -174,7 +175,7 @@
                                                  active-bank: last-bk))
                                        (cfp (cache-bundle-fp! new-bid sealed)))
                                   (hash-put! bundles-ht new-bid sealed)
-                                  (atomic-box-set! epoch-b (+ (max (atomic-box-ref epoch-b) rep) 1))
+                                  (atomic-box-update! epoch-b (lambda (cur) (+ (max cur rep) 1)))
                                   (values #t 200
                                           (hash ("swapped_from"  (symbol->string old-bid))
                                                 ("bundle"        (.call sealed .summary))

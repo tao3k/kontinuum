@@ -53,7 +53,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *mesh-gateway-exec-fault-count* (make-atomic-fxbox 0))
 (def (mesh-gateway-exec-fault-count) (atomic-fxbox-ref *mesh-gateway-exec-fault-count* (memory-order acquire)))
@@ -382,8 +383,7 @@
                                 (begin
                                   (when (= (%req-key pb-res 'status) 429)
                                     (let ((lc (.@ gw lifecycle)))
-                                      (atomic-box-set! (.@ lc tenant-quota-rejects-box)
-                                                (+ (atomic-box-ref (.@ lc tenant-quota-rejects-box)) 1))))
+                                      (atomic-box-update! (.@ lc tenant-quota-rejects-box) (lambda (cur) (+ cur 1)))))
                                   (values pb-res '()))
                                 (let* ((ec-res (if p-paged?
                                                  #f

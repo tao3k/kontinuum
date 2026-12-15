@@ -28,7 +28,8 @@
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
 
 (export
   idwr-resilient-pruned-admitted?
@@ -95,8 +96,7 @@
   (let* ((t0 (%now-ms))
          (sess (.@ (.@ engine plane) session))
          (old-proc (atomic-box-ref (.@ sess proc-box)))
-         (new-port (atomic-box-ref (.@ engine next-port-box))))
-    (atomic-box-set! (.@ engine next-port-box) (+ new-port 1))
+         (new-port (atomic-box-update/old! (.@ engine next-port-box) (lambda (cur) (+ cur 1)))))
     ;; Reap dead OS worker cleanly without blocking
     (when old-proc
       (with-catch %resilient-search-record-fault! (lambda () (host-process-handle-status old-proc)))
@@ -105,8 +105,7 @@
     (atomic-box-set! (.@ sess client-box) #f)
     (session-open-worker! sess (car (host-process-command-line)) new-port)
     (let ((dt (- (%now-ms) t0)))
-      (atomic-box-set! (.@ engine crashes-recovered-box)
-                (+ (atomic-box-ref (.@ engine crashes-recovered-box)) 1))
+      (atomic-box-update! (.@ engine crashes-recovered-box) (lambda (cur) (+ cur 1)))
       (atomic-box-set! (.@ engine recovery-ms-box) dt)
       dt)))
 
@@ -157,8 +156,7 @@
           (promote-one-shot-continuation! raw-k)
           (atomic-box-set! (.@ plane multishot-promoted-box) 1)
           (map (lambda (cand)
-                 (atomic-box-set! (.@ engine branches-explored-box)
-                           (+ (atomic-box-ref (.@ engine branches-explored-box)) 1))
+                 (atomic-box-update! (.@ engine branches-explored-box) (lambda (cur) (+ cur 1)))
                  (let ((branch-res
                          (call-with-continuation-prompt
                            (lambda () (raw-k cand))
@@ -167,10 +165,8 @@
                              ;; Early-aborted branch: record saved compute, never run remaining layers!
                              (let ((saved (car prune-info))
                                    (reason (cadr prune-info)))
-                               (atomic-box-set! (.@ engine branches-pruned-box)
-                                         (+ (atomic-box-ref (.@ engine branches-pruned-box)) 1))
-                               (atomic-box-set! (.@ engine tokens-saved-box)
-                                         (+ (atomic-box-ref (.@ engine tokens-saved-box)) saved))
+                               (atomic-box-update! (.@ engine branches-pruned-box) (lambda (cur) (+ cur 1)))
+                               (atomic-box-update! (.@ engine tokens-saved-box) (lambda (cur) (+ cur saved)))
                                `((pruned . #t)
                                  (reason . ,reason)
                                  (tokens-saved . ,saved)))))))

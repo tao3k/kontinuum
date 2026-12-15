@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-open-tcp-client host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   +moe-rpc-magic+
@@ -220,7 +221,7 @@
            (_ (moe-host-close! host))
            (rss-after (quotient (c-kont-idwr-phys-footprint-kb) 1024))
            (dt-us (max 1 (- (%now-us) t0))))
-      (atomic-box-set! (.@ host swap-cnt-box) (+ (atomic-box-ref (.@ host swap-cnt-box)) 1))
+      (atomic-box-update! (.@ host swap-cnt-box) (lambda (cur) (+ cur 1)))
       `((active-slot   . 0)
         (active-big    . 0)
         (prev-unloaded . 1)
@@ -253,7 +254,7 @@
         (atomic-box-set! (.@ host sched-box) sc)
         (atomic-box-set! (.@ host active-slot-box) target-slot)
         (atomic-box-set! (.@ host active-spec-box) (list label nl slab winl mode (if ple-g 1 0)))
-        (atomic-box-set! (.@ host swap-cnt-box) (+ (atomic-box-ref (.@ host swap-cnt-box)) 1))
+        (atomic-box-update! (.@ host swap-cnt-box) (lambda (cur) (+ cur 1)))
         (let ((rss-after (quotient (c-kont-idwr-phys-footprint-kb) 1024))
               (dt-us (max 1 (- (%now-us) t0))))
           `((active-slot   . ,target-slot)
@@ -277,7 +278,7 @@
            (mode-sym (if (= mode-i 1) 'full-1cb 'sliding))
            (eids (%mk-layer-eids nl seed mod-e))
            (r (sliding-moe-run! sc eids (if (eq? mode-sym 'full-1cb) nl winl) mode-sym)))
-      (atomic-box-set! (.@ host step-cnt-box) (+ (atomic-box-ref (.@ host step-cnt-box)) 1))
+      (atomic-box-update! (.@ host step-cnt-box) (lambda (cur) (+ cur 1)))
       (cons (cons 'active-slot slot) r))))
 
 (def (moe-host-route-and-step! host task-kind pressure-arg seed)

@@ -42,7 +42,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   (struct-out full-rt-worker-ctx)
@@ -495,7 +496,7 @@
                                        (list 0 e.step-cnt plen e.rss-mb))
                        :u8vector)))
         (set! e.step-cnt (fx+ e.step-cnt 1))
-        (atomic-box-set! e.step-cnt-box (+ (atomic-box-ref e.step-cnt-box) 1))
+        (atomic-box-update! e.step-cnt-box (lambda (cur) (+ cur 1)))
         (when (fx> (fx+ e.wave-pos need) (u8vector-length e.wave-buf))
           (%idwr-em-flush! self))
         (when (fx= (atomic-fxbox-ref e.broken-b (memory-order acquire)) 0)

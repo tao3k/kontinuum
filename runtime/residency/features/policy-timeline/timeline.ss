@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export parse-adapted-model-spec
         PolicyBoundTimelineProto.
@@ -235,7 +236,7 @@
                                                     ("to_kv_tier"       live-kvt)
                                                     ("edge_fnv64_seal"  eseal))))
                                   (hash-put! sessions-ht sid kept)
-                                  (atomic-box-set! edges-b (append (atomic-box-ref edges-b) (list edge)))
+                                  (atomic-box-update! edges-b (lambda (cur) (append cur (list edge))))
                                   (values #t 200
                                           (hash ("admission"        "counterfactual-policy-branch")
                                                 ("session_id"       sid)
@@ -279,7 +280,7 @@
                                             ("cut_fnv64_seal"  cseal)
                                             ("fork_fnv64_seal" fseal))))
                           (hash-put! sessions-ht new-sid pref)
-                          (atomic-box-set! forks-b (append (atomic-box-ref forks-b) (list fedge)))
+                          (atomic-box-update! forks-b (lambda (cur) (append cur (list fedge))))
                           (values #t 200 fedge))))))))))
         .merge-branches!:
           (lambda ((target-sid : :string) (left-sid : :string) (right-sid : :string)
@@ -402,7 +403,7 @@
                                                   (hash-put! sessions-ht target-sid (append pref (list mcut)))
                                                   (hash-put! mnode "materialized_turn" tidx)
                                                   (hash-put! mnode "materialized_cut_seal" cseal)))
-                                              (atomic-box-set! merges-b (append (atomic-box-ref merges-b) (list mnode)))
+                                              (atomic-box-update! merges-b (lambda (cur) (append cur (list mnode))))
                                               (values #t 200 mnode))))))))))))))))))))
         .record-prune-edge!:
           (lambda ((target-sid : :string) (winner-sid : :string) (pruned-sid : :string)
@@ -432,7 +433,7 @@
                                       ("pruned_policy_seal" pruned-pseal)
                                       ("reason"             rsn)
                                       ("prune_fnv64_seal"   pseal))))
-                    (atomic-box-set! prunes-b (append (atomic-box-ref prunes-b) (list edge)))
+                    (atomic-box-update! prunes-b (lambda (cur) (append cur (list edge))))
                     (values #t 200 edge))))))
         .save-disk!:
           (lambda ((out-path : :string))

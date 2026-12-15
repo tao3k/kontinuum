@@ -33,7 +33,8 @@
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/proof-ledger
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   idwr-pruned-dag-automerge-admitted?
@@ -410,7 +411,7 @@
                               (probe-cm  (judge-branch-confidence-milli j bname slot probe-res hint)))
                          (if (judge-should-prune? j probe-cm)
                            (begin
-                             (atomic-box-set! pruned-conf-b (min (atomic-box-ref pruned-conf-b) probe-cm))
+                             (atomic-box-update! pruned-conf-b (lambda (cur) (min cur probe-cm)))
                              (when on-event!
                                (on-event! 'branch-pruned
                                           `((branch          . ,bname)
@@ -548,24 +549,24 @@
                                     (park-ab (atomic-box-ref (.@ plane tool-park-active-box)))
                                     (recl-mb (atomic-box-ref (.@ plane tool-park-reclaim-box))))
                                (list ok? park-ab recl-mb sub? obin sy-n cb-n chit? rcert))))))
-                  (atomic-box-set! verified-cnt (+ (atomic-box-ref verified-cnt) 1))
+                  (atomic-box-update! verified-cnt (lambda (cur) (+ cur 1)))
                   (if (list-ref vobs 7)
-                    (atomic-box-set! cache-hits (+ (atomic-box-ref cache-hits) 1))
-                    (atomic-box-set! cache-misses (+ (atomic-box-ref cache-misses) 1)))
+                    (atomic-box-update! cache-hits (lambda (cur) (+ cur 1)))
+                    (atomic-box-update! cache-misses (lambda (cur) (+ cur 1))))
                   (when (list-ref vobs 3)
                     (let ((n-run (max 1 (+ (list-ref vobs 5) (list-ref vobs 6)))))
-                      (atomic-box-set! subproc-cnt (+ (atomic-box-ref subproc-cnt) n-run)))
-                    (atomic-box-set! sysml-cnt (+ (atomic-box-ref sysml-cnt) (list-ref vobs 5)))
-                    (atomic-box-set! cbmc-cnt  (+ (atomic-box-ref cbmc-cnt)  (list-ref vobs 6)))
+                      (atomic-box-update! subproc-cnt (lambda (cur) (+ cur n-run))))
+                    (atomic-box-update! sysml-cnt (lambda (cur) (+ cur (list-ref vobs 5))))
+                    (atomic-box-update! cbmc-cnt (lambda (cur) (+ cur  (list-ref vobs 6))))
                     (when (list-ref vobs 0)
-                      (atomic-box-set! subproc-ok (+ (atomic-box-ref subproc-ok) 1))))
+                      (atomic-box-update! subproc-ok (lambda (cur) (+ cur 1)))))
                   (when (list-ref vobs 4)
                     (atomic-box-set! oracle-bin-b (list-ref vobs 4)))
-                  (atomic-box-set! park-ab-min (min (atomic-box-ref park-ab-min) (list-ref vobs 1)))
-                  (atomic-box-set! park-recl-max (max (atomic-box-ref park-recl-max) (list-ref vobs 2)))
+                  (atomic-box-update! park-ab-min (lambda (cur) (min cur (list-ref vobs 1))))
+                  (atomic-box-update! park-recl-max (lambda (cur) (max cur (list-ref vobs 2))))
                   (if (not (list-ref vobs 0))
                     (begin
-                      (atomic-box-set! failed-cnt (+ (atomic-box-ref failed-cnt) 1))
+                      (atomic-box-update! failed-cnt (lambda (cur) (+ cur 1)))
                       (when on-event!
                         (on-event! 'branch-verify-failed
                                    `((branch . ,bname) (model . ,mid)
@@ -584,7 +585,7 @@
                         (cdr (assq 'total-tokens res))
                         (cdr (assq 'total-ple-lookups res))
                         seed)
-                      (atomic-box-set! survivors (cons (list bname slot mid cm (list-ref vobs 8)) (atomic-box-ref survivors)))
+                      (atomic-box-update! survivors (lambda (cur) (cons (list bname slot mid cm (list-ref vobs 8)) cur)))
                       (when on-event!
                         (on-event! 'branch-verified
                                    `((branch . ,bname) (model . ,mid) (conf-milli . ,cm)

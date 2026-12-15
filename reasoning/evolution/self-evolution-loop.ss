@@ -37,7 +37,8 @@
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export (struct-out overclock-telemetry-window)
         (struct-out self-evolution-step-result)
@@ -244,16 +245,12 @@
 
 (def (self-evolution-register-mutator! (ctrl : self-evolution-controller) mutator) => :void
   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
-    (atomic-box-set! (self-evolution-controller-mutators-b ctrl)
-                     (append (atomic-box-ref (self-evolution-controller-mutators-b ctrl) (memory-order acquire)) (list mutator))
-                     (memory-order release)))
+    (atomic-box-update! (self-evolution-controller-mutators-b ctrl) (lambda (cur) (append cur (list mutator)))))
   (void))
 
 (def (self-evolution-register-guard! (ctrl : self-evolution-controller) guard) => :void
   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
-    (atomic-box-set! (self-evolution-controller-guards-b ctrl)
-                     (append (atomic-box-ref (self-evolution-controller-guards-b ctrl) (memory-order acquire)) (list guard))
-                     (memory-order release)))
+    (atomic-box-update! (self-evolution-controller-guards-b ctrl) (lambda (cur) (append cur (list guard)))))
   (void))
 
 (def (%lane-get (lw : :list) (k : :symbol) (defv : :fixnum)) => :fixnum
@@ -406,9 +403,7 @@
                    ("obs_dispatch_hits"      (overclock-telemetry-window-hot-pool-dispatch-hits win))
                    ("obs_host_pressure"      (overclock-telemetry-window-host-pressure-level win))
                    ("obs_ulp0_clean"         (overclock-telemetry-window-ulp0-clean? win)))))
-    (atomic-box-set! (self-evolution-controller-lineage-b ctrl)
-                     (cons rec (atomic-box-ref (self-evolution-controller-lineage-b ctrl) (memory-order acquire)))
-                     (memory-order release))))
+    (atomic-box-update! (self-evolution-controller-lineage-b ctrl) (lambda (cur) (cons rec cur)))))
 
 (def (%all-guards-pass? (guards : :list) (win : overclock-telemetry-window)
                         (base-tok : :integer) extra-metrics)

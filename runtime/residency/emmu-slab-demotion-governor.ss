@@ -26,7 +26,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export +slab-tier-ranks+
         slab-tier-rank
@@ -182,7 +183,7 @@
                (old-box  (make-atomic-box (if clear-payload? #f (atomic-box-ref slab-b)))))
           (when (> rep (atomic-box-ref max-ret-b))
             (atomic-box-set! max-ret-b rep))
-          (atomic-box-set! retired-b (cons (vector old-tier rep old-tot old-box) (atomic-box-ref retired-b)))))
+          (atomic-box-update! retired-b (lambda (cur) (cons (vector old-tier rep old-tot old-box) cur)))))
       (def (logical-mixed-payload hot warm)
         ;; Both K and V: `hot * bt * hd * 1 + warm * bt * (hd / 2)` times 2.
         (* 2 (+ (* hot btoks hdim)
@@ -206,8 +207,8 @@
           (atomic-box-set! act-scl-b scale-bytes-i8)
           (atomic-box-set! backing-b (mixed-backing-bytes))
           (atomic-box-set! last-scr-b scr)
-          (atomic-box-set! seql-mig-b (+ (atomic-box-ref seql-mig-b) migs))
-          (atomic-box-set! dem-cnt-b (+ (atomic-box-ref dem-cnt-b) 1))
+          (atomic-box-update! seql-mig-b (lambda (cur) (+ cur migs)))
+          (atomic-box-update! dem-cnt-b (lambda (cur) (+ cur 1)))
           (note-peak! scr)
           (values #t rsn (snapshot-unlocked))))
       (def (snapshot-unlocked)
@@ -280,7 +281,7 @@
                      ((not (memq target-tier '(fp32 fp16 int8 mixed-q4)))
                       (values #f 'unknown-slab-tier (snapshot-unlocked)))
                      ((not (valid-retire-epoch? retire-epoch))
-                      (atomic-box-set! rej-ep-b (+ (atomic-box-ref rej-ep-b) 1))
+                      (atomic-box-update! rej-ep-b (lambda (cur) (+ cur 1)))
                       (values #f 'retire-epoch-regression-denied (snapshot-unlocked)))
                      ((eq? cur-tier target-tier)
                       (values #t 'already-at-tier (snapshot-unlocked)))
@@ -306,7 +307,7 @@
                                     (atomic-box-set! act-scl-b 0)
                                     (atomic-box-set! backing-b (* total-elems 2))
                                     (atomic-box-set! last-scr-b 0)
-                                    (atomic-box-set! dem-cnt-b (+ (atomic-box-ref dem-cnt-b) 1))
+                                    (atomic-box-update! dem-cnt-b (lambda (cur) (+ cur 1)))
                                     (note-peak! 0)
                                     (values #t 'demoted-fp32-to-fp16 (snapshot-unlocked))))))))))
                      ((and (eq? cur-tier 'fp32) (eq? target-tier 'int8))
@@ -331,7 +332,7 @@
                                     (atomic-box-set! act-scl-b scale-bytes-i8)
                                     (atomic-box-set! backing-b (+ total-elems scale-bytes-i8))
                                     (atomic-box-set! last-scr-b scr)
-                                    (atomic-box-set! dem-cnt-b (+ (atomic-box-ref dem-cnt-b) 1))
+                                    (atomic-box-update! dem-cnt-b (lambda (cur) (+ cur 1)))
                                     (note-peak! scr)
                                     (values #t 'demoted-fp32-to-int8 (snapshot-unlocked))))))))))
                      ((and (eq? cur-tier 'fp16) (eq? target-tier 'int8))
@@ -354,7 +355,7 @@
                                   (atomic-box-set! act-scl-b scale-bytes-i8)
                                   (atomic-box-set! backing-b (+ total-elems scale-bytes-i8))
                                   (atomic-box-set! last-scr-b scr)
-                                  (atomic-box-set! dem-cnt-b (+ (atomic-box-ref dem-cnt-b) 1))
+                                  (atomic-box-update! dem-cnt-b (lambda (cur) (+ cur 1)))
                                   (note-peak! scr)
                                   (values #t 'demoted-fp16-to-int8 (snapshot-unlocked)))))))))
                      ((and (eq? cur-tier 'int8) (eq? target-tier 'mixed-q4))
@@ -424,8 +425,8 @@
                       (if (null? xs)
                         (begin
                           (atomic-box-set! retired-b (reverse keep))
-                          (atomic-box-set! recl-cnt-b (+ (atomic-box-ref recl-cnt-b) rcnt))
-                          (atomic-box-set! recl-byt-b (+ (atomic-box-ref recl-byt-b) rbyt))
+                          (atomic-box-update! recl-cnt-b (lambda (cur) (+ cur rcnt)))
+                          (atomic-box-update! recl-byt-b (lambda (cur) (+ cur rbyt)))
                           (let ((snap (snapshot-unlocked)))
                             (hash-put! snap "reclaimed_slabs" rcnt)
                             (hash-put! snap "reclaimed_bytes" rbyt)
@@ -475,7 +476,7 @@
                               (atomic-box-set! hot-blks-b hot)
                               (atomic-box-set! warm-blks-b warm)
                               (atomic-box-set! act-pay-b (logical-mixed-payload hot warm))
-                              (atomic-box-set! seql-mig-b (+ (atomic-box-ref seql-mig-b) 1))
+                              (atomic-box-update! seql-mig-b (lambda (cur) (+ cur 1)))
                               (values #t 'migrated (snapshot-unlocked))))))))))))
           .reset-fp32-slab!:
             ;; Only sanctioned way to restore `'fp32`: caller supplies a fresh lossless re-prefill.
@@ -489,7 +490,7 @@
                               (= (f32vector-length new-v-f32) per-side-elems)))
                     (values #f 'slab-length-mismatch (snapshot-unlocked)))
                    ((not (valid-retire-epoch? retire-epoch))
-                    (atomic-box-set! rej-ep-b (+ (atomic-box-ref rej-ep-b) 1))
+                    (atomic-box-update! rej-ep-b (lambda (cur) (+ cur 1)))
                     (values #f 'retire-epoch-regression-denied (snapshot-unlocked)))
                    ((not (and (f32vec-all-finite? new-k-f32)
                               (f32vec-all-finite? new-v-f32)))

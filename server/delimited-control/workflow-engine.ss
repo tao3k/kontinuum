@@ -25,7 +25,8 @@
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
+        :tao3k/kontinuum/server/delimited-control/dag-auto-merge
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   execute-verified-epistemic-workflow!
@@ -131,12 +132,12 @@
                                        (new-pid . ,(session-worker-pid sess))
                                        (sigkill-recovered . ,(- (atomic-box-ref last-crash-b) crash0))))))
                       (when res
-                        (atomic-box-set! v-steps (+ (atomic-box-ref v-steps) 1))
-                        (atomic-box-set! t-steps (+ (atomic-box-ref t-steps) 1))
-                        (atomic-box-set! sy-tot (+ (atomic-box-ref sy-tot) (cdr (assq 'sysml-subprocs-run res))))
-                        (atomic-box-set! cb-tot (+ (atomic-box-ref cb-tot) (cdr (assq 'cbmc-subprocs-run res))))
-                        (atomic-box-set! ch-tot (+ (atomic-box-ref ch-tot) (cdr (assq 'proof-cache-hits res))))
-                        (atomic-box-set! recl-max (max (atomic-box-ref recl-max) (cdr (assq 'parked-reclaimed-mb res))))
+                        (atomic-box-update! v-steps (lambda (cur) (+ cur 1)))
+                        (atomic-box-update! t-steps (lambda (cur) (+ cur 1)))
+                        (atomic-box-update! sy-tot (lambda (cur) (+ cur (cdr (assq 'sysml-subprocs-run res)))))
+                        (atomic-box-update! cb-tot (lambda (cur) (+ cur (cdr (assq 'cbmc-subprocs-run res)))))
+                        (atomic-box-update! ch-tot (lambda (cur) (+ cur (cdr (assq 'proof-cache-hits res)))))
+                        (atomic-box-update! recl-max (lambda (cur) (max cur (cdr (assq 'parked-reclaimed-mb res)))))
                         (let ((rec `((id . ,tid) (kind . "verified_merge")
                                      (model . ,(cdr (assq 'winner-model res)))
                                      (cp-weight . ,cpw)
@@ -144,7 +145,7 @@
                                      (proof-cert . ,(cdr (assq 'proof-cert res)))
                                      (cache-hits . ,(cdr (assq 'proof-cache-hits res)))
                                      (reclaimed-mb . ,(cdr (assq 'parked-reclaimed-mb res))))))
-                          (atomic-box-set! step-logs (cons rec (atomic-box-ref step-logs)))
+                          (atomic-box-update! step-logs (lambda (cur) (cons rec cur)))
                           (when on-event! (on-event! 'task-verified rec)))))
                     (let ((r (%resilient-workflow-call!
                                eng
@@ -158,14 +159,14 @@
                                        (old-pid . ,pre-pid)
                                        (new-pid . ,(session-worker-pid sess))
                                        (sigkill-recovered . ,(- (atomic-box-ref last-crash-b) crash0))))))
-                      (atomic-box-set! t-steps (+ (atomic-box-ref t-steps) 1))
+                      (atomic-box-update! t-steps (lambda (cur) (+ cur 1)))
                       (let ((rec `((id . ,tid) (kind . "turn")
                                    (model . ,mid)
                                    (cp-weight . ,cpw)
                                    (turn-idx . ,(cdr (assq 'turn-idx r)))
                                    (tokens . ,(cdr (assq 'tokens r)))
                                    (proof-cert . ""))))
-                        (atomic-box-set! step-logs (cons rec (atomic-box-ref step-logs)))
+                        (atomic-box-update! step-logs (lambda (cur) (cons rec cur)))
                         (when on-event! (on-event! 'task-complete rec)))))))
               order)))
         ;; Layer 4: Automatic Fail-Closed Dirty-Cone Self-Healing Rollback if speculative tail is unverified

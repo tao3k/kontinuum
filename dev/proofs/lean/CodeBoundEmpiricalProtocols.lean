@@ -326,9 +326,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "epistemic-fabric-governor:goal:fabric-graft-replay-and-sink-tail-corner",
                      goalAttackProbe "epistemic-fabric-governor:goal:epistemic-fabric-governor-master-safety",
                      theoreticalBoundRefuteProbe "epistemic-fabric-governor:attack:fabric-naive-sink-tail-evict-counterexample"]
+  bind: globalAtomicBoxCasRmwProtocol entry: globalAtomicBoxCasRmwEntry
+    require_probes: [boundaryKillProbe "global-atomic-box-cas-rmw:atomic-cell-ops-cas-and-header-bounds",
+                     concurrencyKillProbe "global-atomic-box-cas-rmw:concurrent-8thread-cas-rmw-and-allocator-storm",
+                     goalAttackProbe "global-atomic-box-cas-rmw:goal:cas-rmw-slot-cap-and-drain-corner",
+                     goalAttackProbe "global-atomic-box-cas-rmw:goal:zero-lost-update-or-dup-slot-regression",
+                     backwardRefuteProbe "global-atomic-box-cas-rmw:attack:nonatomic-rmw-lost-update-race"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty-Six Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty-Seven Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

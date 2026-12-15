@@ -10,6 +10,7 @@
 (declare (not safe) (block))
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate call-with-completion-fifo-gate)
         :std/list/walist
@@ -171,10 +172,8 @@
                                             (dc : epistemic-decision-collapse)) => :void
   (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
     (lambda ()
-      (let* ((bx (skill-cartridge-bank-attached-collapses-box bank))
-             (xs (atomic-box-ref bx (memory-order acquire))))
-        (unless (memq dc xs)
-          (atomic-box-set! bx (cons dc xs) (memory-order release))))
+      (atomic-box-update! (skill-cartridge-bank-attached-collapses-box bank)
+                          (lambda (xs) (if (memq dc xs) xs (cons dc xs))))
       (epistemic-decision-collapse-sync-foreign-rev-epoch!
         dc (skill-cartridge-bank-foreign-revocation-epoch bank))))
   (void))
@@ -183,9 +182,8 @@
                                             (dc : epistemic-decision-collapse)) => :void
   (call-with-completion-fifo-gate (skill-cartridge-bank-write-lock bank)
     (lambda ()
-      (let* ((bx (skill-cartridge-bank-attached-collapses-box bank))
-             (xs (atomic-box-ref bx (memory-order acquire))))
-        (atomic-box-set! bx (filter (lambda (x) (not (eq? x dc))) xs) (memory-order release)))))
+      (atomic-box-update! (skill-cartridge-bank-attached-collapses-box bank)
+                          (lambda (xs) (filter (lambda (x) (not (eq? x dc))) xs)))))
   (void))
 
 ;; Internal bounded linear probe (window <= 8 slots) inside monolithic `still` slab.

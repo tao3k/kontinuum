@@ -41,7 +41,8 @@
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (.def (MeshDistributedCacheAffinity. self)
   cache-engine: 'emmu-cache
@@ -191,8 +192,7 @@
         (ensure-hdr!)
         (mesh-with-owned-lock mtx
           (lambda ()
-            (atomic-box-set! (.@ lc responses-sse-count-box)
-                      (+ (atomic-box-ref (.@ lc responses-sse-count-box)) 1))))
+            (atomic-box-update! (.@ lc responses-sse-count-box) (lambda (cur) (+ cur 1)))))
         (%write-sse-event! conn ev-done
           (list->hash-table
             `(("type"     . ,ev-done)
@@ -242,7 +242,7 @@
              (inflight  (atomic-box-ref (.@ lc inflight-box))))
         (mesh-with-owned-lock mtx
           (lambda ()
-            (atomic-box-set! (.@ lc affinity-probes-box) (+ (atomic-box-ref (.@ lc affinity-probes-box)) 1))))
+            (atomic-box-update! (.@ lc affinity-probes-box) (lambda (cur) (+ cur 1)))))
         (let* ((same-fam? (and rec (string=? (%model-family (%aref rec 'model "")) (%model-family model))))
                (xm?       (and rec (not same-fam?)))
                (resident? (if rec #t #f))

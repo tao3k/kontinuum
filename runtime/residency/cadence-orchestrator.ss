@@ -30,7 +30,8 @@
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/wave-window-meter
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/wave-window-meter)
         CadenceStageProto.
@@ -100,10 +101,8 @@
     (lambda ((stage-name : :symbol))
       (let ((m (.@ self mu)))
         (with-completion-fifo-gate m
-          (atomic-box-set! (.@ self stages-b)
-                           (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) stage-name)))
-                                   (atomic-box-ref (.@ self stages-b) (memory-order acquire)))
-                           (memory-order release))
+          (atomic-box-update! (.@ self stages-b) (lambda (cur) (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) stage-name)))
+                                   cur)))
           (void))))
 
   .stage-names:

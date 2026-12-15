@@ -10,7 +10,8 @@
 ;;; bounded per-expert cooldown, and Rule #9 bidirectional waterfill recovery.
 
 (import (only-in :clan/poo/object .o .@ .call)
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export compute-pressure-adaptive-stratum-bps
         mesh-classify-expert-under-pressure
@@ -231,16 +232,16 @@
                                         (max 0 (- run-seq last-r))
                                         (+ eff-cd 1))))
                         (when (and pinned? (> pr 0))
-                          (atomic-box-set! pinprot-b (+ (atomic-box-ref pinprot-b) 1)))
+                          (atomic-box-update! pinprot-b (lambda (cur) (+ cur 1))))
                         (let-values (((admit? dst-sid reason)
                                       (vpt-migration-admitted-with-hysteresis
                                         mesh-obj hit-bps pinned? cur-sid
                                         eff-th base-bps pr eff-hyst elapsed eff-cd)))
                           (cond
                            ((eq? reason 'hysteresis-block)
-                            (atomic-box-set! hyst-blk-b (+ (atomic-box-ref hyst-blk-b) 1)))
+                            (atomic-box-update! hyst-blk-b (lambda (cur) (+ cur 1))))
                            ((eq? reason 'cooldown-block)
-                            (atomic-box-set! cd-blk-b (+ (atomic-box-ref cd-blk-b) 1)))
+                            (atomic-box-update! cd-blk-b (lambda (cur) (+ cur 1))))
                            (admit?
                             (let ((cmd (make-cmd-fn mesh-obj dst-sid 2)))
                               (validate-cmd-fn cmd)
@@ -251,10 +252,10 @@
                                   (record-mig! key run-seq)
                                   (set! staged (+ staged 1))
                                   (set! last-dst dst-sid)
-                                  (atomic-box-set! migs-b (+ (atomic-box-ref migs-b) 1))
+                                  (atomic-box-update! migs-b (lambda (cur) (+ cur 1)))
                                   (if (eq? reason 'demote)
-                                    (atomic-box-set! demotes-b (+ (atomic-box-ref demotes-b) 1))
-                                    (atomic-box-set! promotes-b (+ (atomic-box-ref promotes-b) 1)))
+                                    (atomic-box-update! demotes-b (lambda (cur) (+ cur 1)))
+                                    (atomic-box-update! promotes-b (lambda (cur) (+ cur 1))))
                                   (when (procedure? cb!) (cb! dst-sid))))))))))
                     cands)
                   (when (and (> staged 0) (procedure? pub-fn))

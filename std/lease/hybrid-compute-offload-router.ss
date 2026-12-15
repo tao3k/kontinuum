@@ -29,7 +29,8 @@
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  make-hybrid-offload-router-port-capability
-                 register-hybrid-offload-router-port-capability!))
+                 register-hybrid-offload-router-port-capability!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export HybridComputeOffloadRouter.
         make-hybrid-compute-offload-router
@@ -317,7 +318,7 @@
         (if (eq? cur 'plane0+1)
           (begin
             (hash-put! ht k 'plane0)
-            (atomic-box-set! rbx (max 0 (- (atomic-box-ref rbx) p1b)))
+            (atomic-box-update! rbx (lambda (cur) (max 0 (- cur p1b))))
             (atomic-fxbox-fetch-add! (.@ router p01-count-box) -1 (memory-order relaxed))
             (atomic-fxbox-fetch-add! (.@ router p0-count-box) 1 (memory-order relaxed))
             p1b)
@@ -340,7 +341,7 @@
                      (cur (hash-get ht k)))
                 (when (eq? cur 'plane0+1)
                   (hash-put! ht k 'plane0)
-                  (atomic-box-set! rbx (max 0 (- (atomic-box-ref rbx) p1b)))
+                  (atomic-box-update! rbx (lambda (cur) (max 0 (- cur p1b))))
                   (atomic-fxbox-fetch-add! (.@ router p01-count-box) -1 (memory-order relaxed))
                   (atomic-fxbox-fetch-add! (.@ router p0-count-box) 1 (memory-order relaxed))
                   (set! freed (+ freed p1b))))
@@ -361,12 +362,12 @@
           ((eq? cur 'plane0+1)
            (hash-remove! ht k)
            (let ((freed (+ p0b p1b)))
-             (atomic-box-set! rbx (max 0 (- (atomic-box-ref rbx) freed)))
+             (atomic-box-update! rbx (lambda (cur) (max 0 (- cur freed))))
              (atomic-fxbox-fetch-add! (.@ router p01-count-box) -1 (memory-order relaxed))
              freed))
           ((eq? cur 'plane0)
            (hash-remove! ht k)
-           (atomic-box-set! rbx (max 0 (- (atomic-box-ref rbx) p0b)))
+           (atomic-box-update! rbx (lambda (cur) (max 0 (- cur p0b))))
            (atomic-fxbox-fetch-add! (.@ router p0-count-box) -1 (memory-order relaxed))
            p0b)
           (else 0))))))

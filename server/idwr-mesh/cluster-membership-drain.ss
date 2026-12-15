@@ -45,7 +45,8 @@
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *cluster-membership-drain-fault-count* (make-atomic-fxbox 0))
 (def (cluster-membership-drain-fault-count) (atomic-fxbox-ref *cluster-membership-drain-fault-count* (memory-order acquire)))
@@ -262,7 +263,7 @@
                     (atomic-box-set! (.@ r next-bidx-box) (+ bidx 1))
                     (atomic-box-set! (.@ r backends-box) nxt)
                     (atomic-box-set! (.@ r pool-version-box) pver)
-                    (atomic-box-set! (.@ r registrations-box) (+ (atomic-box-ref (.@ r registrations-box)) 1))
+                    (atomic-box-update! (.@ r registrations-box) (lambda (cur) (+ cur 1)))
                     (atomic-fxbox-fetch-add! (.@ r last-healthy-atomic) 1 'acquire-release)
                     `((ok . #t) (status . 200) (backend-idx . ,bidx)
                       (url . ,url) (pool-version . ,pver) (node-count . ,(length nxt))))))))))))))
@@ -415,8 +416,7 @@
                                        (hash-put! (.@ r drained-map) src-idx #t)
                                        (let ((nv (+ (atomic-box-ref (.@ r pool-version-box)) 1)))
                                          (atomic-box-set! (.@ r pool-version-box) nv)
-                                         (atomic-box-set! (.@ r evacuations-box)
-                                                   (+ (atomic-box-ref (.@ r evacuations-box)) ev-ok))
+                                         (atomic-box-update! (.@ r evacuations-box) (lambda (cur) (+ cur ev-ok)))
                                          (atomic-fxbox-fetch-add! (.@ r state-migrations-atomic) ev-ok 'acquire-release)
                                          nv)))))
                       (update-snap-fn r (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
@@ -458,8 +458,7 @@
                             (hash-remove! (.@ r drained-map) src-idx)
                             (let ((nv (+ (atomic-box-ref (.@ r pool-version-box)) 1)))
                               (atomic-box-set! (.@ r pool-version-box) nv)
-                              (atomic-box-set! (.@ r deregistrations-box)
-                                        (+ (atomic-box-ref (.@ r deregistrations-box)) 1))
+                              (atomic-box-update! (.@ r deregistrations-box) (lambda (cur) (+ cur 1)))
                               nv))))))
             (update-snap-fn r (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
             `((ok . #t) (status . 200) (deregistered-url . ,src-url)

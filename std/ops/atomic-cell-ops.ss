@@ -19,6 +19,9 @@
         fx-counter-cas!
         fx-counter-add!
         fx-counter-max!
+        atomic-box-update!
+        atomic-box-update/old!
+        atomic-box-update/values!
         make-oneshot-cell
         oneshot-cell-state
         oneshot-cell-claim!
@@ -159,6 +162,46 @@
     (let ((cur (atomic-fxbox-ref b (memory-order acquire))))
       (when (fx> val cur)
         (unless (fx= (atomic-fxbox-compare-and-swap! b cur val (memory-order acquire-release)) cur)
+          (lp))))))
+
+;; Lock-free CAS-loop read-modify-write for an `atomic-box`.
+;; Applies pure transformer `fn` to the current snapshot and commits via
+;; `atomic-box-compare-and-swap!` with acquire-release ordering.
+;; Short-circuits with zero write traffic when `(eq? nxt cur)` and returns the
+;; committed value.
+(def (atomic-box-update! cell (fn : :procedure))
+  (let lp ()
+    (let* ((cur (atomic-box-ref cell (memory-order acquire)))
+           (nxt (fn cur)))
+      (if (eq? nxt cur)
+        cur
+        (if (eq? (atomic-box-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
+          nxt
+          (lp))))))
+
+;; Lock-free CAS-loop read-modify-write returning the previous snapshot `cur`
+;; observed immediately before the winning CAS (monotonic ID/slot/port
+;; allocators and atomic pop/decrement transitions).
+(def (atomic-box-update/old! cell (fn : :procedure))
+  (let lp ()
+    (let* ((cur (atomic-box-ref cell (memory-order acquire)))
+           (nxt (fn cur)))
+      (if (eq? nxt cur)
+        cur
+        (if (eq? (atomic-box-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
+          cur
+          (lp))))))
+
+;; Lock-free CAS-loop read-modify-write returning `(values old-val new-val)`
+;; from a single winning CAS transition.
+(def (atomic-box-update/values! cell (fn : :procedure))
+  (let lp ()
+    (let* ((cur (atomic-box-ref cell (memory-order acquire)))
+           (nxt (fn cur)))
+      (if (eq? nxt cur)
+        (values cur cur)
+        (if (eq? (atomic-box-compare-and-swap! cell cur nxt (memory-order acquire-release)) cur)
+          (values cur nxt)
           (lp))))))
 
 (def (make-oneshot-cell)

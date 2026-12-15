@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder)
+        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   ;; Re-exported KBP bilinear decoder & 128B still telemetry collector
@@ -523,7 +524,7 @@
   (using (r rec :- serving-convergence-trace-recorder)
     (with-completion-fifo-gate r.mu
       (when (fx< r.event-count +serving-convergence-trace-max-events+)
-        (atomic-box-set! r.events-b (cons ev (atomic-box-ref r.events-b)))
+        (atomic-box-update! r.events-b (lambda (cur) (cons ev cur)))
         (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 

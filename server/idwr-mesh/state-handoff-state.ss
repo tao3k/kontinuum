@@ -35,6 +35,7 @@
 
 (import (only-in :clan/poo/object .@)
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
@@ -78,11 +79,10 @@
 (def %handoff-lc-fifo-ab (make-atomic-box (make-handoff-lc-fifo-queue '() '())))
 
 (def (%handoff-lc-fifo-push! fifo-ab item)
-  (let ((q (atomic-box-ref fifo-ab (memory-order acquire))))
-    (atomic-box-set! fifo-ab
-                     (make-handoff-lc-fifo-queue (handoff-lc-fifo-queue-front q)
-                                                 (cons item (handoff-lc-fifo-queue-back q)))
-                     (memory-order release))))
+  (atomic-box-update! fifo-ab
+                      (lambda (q)
+                        (make-handoff-lc-fifo-queue (handoff-lc-fifo-queue-front q)
+                                                    (cons item (handoff-lc-fifo-queue-back q))))))
 
 (def (%handoff-lc-fifo-pop! fifo-ab)
   (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))

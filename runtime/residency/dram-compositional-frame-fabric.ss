@@ -33,7 +33,8 @@
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export +dram-compositional-max-seam-bps+
         (struct-out dram-prerope-frame)
@@ -217,8 +218,7 @@
 (def (%fab-free-frame-locked! fab (fr : dram-prerope-frame)) => :integer
   (let ((bs (dram-prerope-frame-byte-size fr)))
     (hash-remove! (.@ fab prerope-tbl) (dram-prerope-frame-frame-id fr))
-    (atomic-box-set! (.@ fab prerope-bytes-box)
-              (max 0 (- (atomic-box-ref (.@ fab prerope-bytes-box)) bs)))
+    (atomic-box-update! (.@ fab prerope-bytes-box) (lambda (cur) (max 0 (- cur bs))))
     bs))
 
 (def (%fab-release-lease-locked! fab (lease : dram-spec-share-lease)) => :integer
@@ -233,8 +233,7 @@
           (set! (dram-prerope-frame-verify-readers fr) rem)
           (if (and (fx= rem 0) (dram-prerope-frame-retired? fr))
             (begin
-              (atomic-box-set! (.@ fab deferred-reclaims-box)
-                        (fx+ (:- (atomic-box-ref (.@ fab deferred-reclaims-box)) :fixnum) 1))
+              (atomic-box-update! (.@ fab deferred-reclaims-box) (lambda (cur) (fx+ (:- cur :fixnum) 1)))
               (%fab-free-frame-locked! fab fr))
             0))))))
 
@@ -297,8 +296,7 @@
                                frame-id h-spine domain-tag policy-seal token-len
                                byte-size lm-copy ast-anchors seal gen 0 #f)))
                     (hash-put! (.@ self prerope-tbl) frame-id fr)
-                    (atomic-box-set! (.@ self prerope-bytes-box)
-                              (+ (- (atomic-box-ref (.@ self prerope-bytes-box)) old-b) byte-size))
+                    (atomic-box-update! (.@ self prerope-bytes-box) (lambda (cur) (+ (- cur old-b) byte-size)))
                     (values 'ok gen)))))))))))
 
   ;; Position-independent Pre-RoPE frame composition with segmented equidistant
@@ -323,8 +321,7 @@
                                 10000)))
                (if (not (compositional-seam-gate (.@ self policy) seam-defuse-tokens tot-toks))
                  (begin
-                   (atomic-box-set! (.@ self seam-fallbacks-box)
-                             (fx+ (atomic-box-ref (.@ self seam-fallbacks-box)) 1))
+                   (atomic-box-update! (.@ self seam-fallbacks-box) (lambda (cur) (fx+ cur 1)))
                    (values 'full-recompute-fallback '() '() seam-bps))
                  (let* ((spine-len 0)
                         (scope-len 0)
@@ -392,8 +389,7 @@
                                             (delc-rope-span-virtual-start sp)
                                             theta)))
                                   layout frames-ord)))
-                       (atomic-box-set! (.@ self compositions-ok-box)
-                                 (fx+ (atomic-box-ref (.@ self compositions-ok-box)) 1))
+                       (atomic-box-update! (.@ self compositions-ok-box) (lambda (cur) (fx+ cur 1)))
                        (values 'composed layout rotated seam-bps))))))
              (let* ((d (car xs))
                     (fid (and (pair? d) (car d)))
@@ -406,13 +402,11 @@
                   (values 'retired-frame '() '() 0))
                  ((not (and (string=? (dram-prerope-frame-domain-tag fr) query-domain-tag)
                             (string=? (dram-prerope-frame-policy-seal fr) query-policy-seal)))
-                  (atomic-box-set! (.@ self seal-rejects-box)
-                            (fx+ (atomic-box-ref (.@ self seal-rejects-box)) 1))
+                  (atomic-box-update! (.@ self seal-rejects-box) (lambda (cur) (fx+ cur 1)))
                   (values 'domain-mismatch '() '() 0))
                  ((and (.@ (.@ self policy) require-seal-verify?)
                        (not (%frame-integrity-ok? fr)))
-                  (atomic-box-set! (.@ self seal-rejects-box)
-                            (fx+ (atomic-box-ref (.@ self seal-rejects-box)) 1))
+                  (atomic-box-update! (.@ self seal-rejects-box) (lambda (cur) (fx+ cur 1)))
                   (values 'seal-mismatch '() '() 0))
                  ((not (memq stratum '(spine scope par-sibling frontier)))
                   (values 'invalid-stratum '() '() 0))
@@ -437,8 +431,7 @@
                                                           (gdn-cartridge-policy-seal cartridge))))
               ok?))
        (with-completion-fifo-gate (.@ self mu)
-         (atomic-box-set! (.@ self seal-rejects-box)
-                   (fx+ (atomic-box-ref (.@ self seal-rejects-box)) 1)))
+         (atomic-box-update! (.@ self seal-rejects-box) (lambda (cur) (fx+ cur 1))))
        (values 'seal-mismatch -1))
       ((not (%gdn-cartridge-f32-spectral-ok? cartridge))
        (values 'spectral-unstable -1))
@@ -469,8 +462,7 @@
                    (let* ((gen (fx+ (atomic-fxbox-fetch-add! (.@ self gen-seq-b) 1 (memory-order acquire-release)) 1))
                           (slot (make-dram-gdn-slot cid dtag pseal compress-q8? bs packed gen)))
                      (hash-put! (.@ self gdn-tbl) cid slot)
-                     (atomic-box-set! (.@ self gdn-bytes-box)
-                               (+ (- (atomic-box-ref (.@ self gdn-bytes-box)) old-b) bs))
+                     (atomic-box-update! (.@ self gdn-bytes-box) (lambda (cur) (+ (- cur old-b) bs)))
                      (values 'ok gen)))))))))))
 
   ;; Ordered associative composition of DRAM-resident GDN cartridges `(M_1 |> M_2 |> ... |> M_k)`.
@@ -495,8 +487,7 @@
                                 (values 'missing-cartridge '()))
                                ((not (and (= (dram-gdn-slot-domain-tag slot) query-domain-tag)
                                           (string=? (dram-gdn-slot-policy-seal slot) query-policy-seal)))
-                                (atomic-box-set! (.@ self seal-rejects-box)
-                                          (fx+ (atomic-box-ref (.@ self seal-rejects-box)) 1))
+                                (atomic-box-update! (.@ self seal-rejects-box) (lambda (cur) (fx+ cur 1)))
                                 (values 'domain-mismatch '()))
                                (else
                                 (let-values (((ok? c)
@@ -514,8 +505,7 @@
                                                     (values vok? cart))))))
                                   (if (not (and ok? (gdn-algebraic-cartridge? c)))
                                     (begin
-                                      (atomic-box-set! (.@ self seal-rejects-box)
-                                                (fx+ (atomic-box-ref (.@ self seal-rejects-box)) 1))
+                                      (atomic-box-update! (.@ self seal-rejects-box) (lambda (cur) (fx+ cur 1)))
                                       (values 'seal-mismatch '()))
                                     (lp (cdr xs) (cons c acc))))))))))))
          (if (not (eq? st 'ok))
@@ -529,8 +519,7 @@
                       (%gdn-cartridge-f32-spectral-ok? res))
                (begin
                  (with-completion-fifo-gate (.@ self mu)
-                   (atomic-box-set! (.@ self gdn-composes-box)
-                             (fx+ (:- (atomic-box-ref (.@ self gdn-composes-box)) :fixnum) 1)))
+                   (atomic-box-update! (.@ self gdn-composes-box) (lambda (cur) (fx+ (:- cur :fixnum) 1))))
                  (values 'ok res))
                (values 'compose-failed #f))))))))
 
@@ -593,8 +582,7 @@
                      (br (make-dram-spec-branch branch-id base-frame-id lease initial-tail-bytes 0 'active)))
                 (set! (dram-prerope-frame-verify-readers fr)
                       (fx+ (dram-prerope-frame-verify-readers fr) 1))
-                (atomic-box-set! (.@ self spec-tail-bytes-box)
-                          (+ (atomic-box-ref (.@ self spec-tail-bytes-box)) initial-tail-bytes))
+                (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (+ cur initial-tail-bytes)))
                 (hash-put! (.@ self spec-branch-tbl) branch-id br)
                 (values 'ok br)))))))))
 
@@ -622,8 +610,7 @@
                     (+ (dram-spec-branch-tail-bytes br) delta-bytes))
               (set! (dram-spec-branch-tail-tokens br)
                     (fx+ (dram-spec-branch-tail-tokens br) delta-tokens))
-              (atomic-box-set! (.@ self spec-tail-bytes-box)
-                        (+ (atomic-box-ref (.@ self spec-tail-bytes-box)) delta-bytes))
+              (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (+ cur delta-bytes)))
               'ok)))))))
 
   ;; Reject speculative branch — reclaims 100% of private tail bytes (`0` leak!)
@@ -641,11 +628,9 @@
               (set! (dram-spec-branch-tail-bytes br) 0)
               (set! (dram-spec-branch-tail-tokens br) 0)
               (hash-remove! (.@ self spec-branch-tbl) branch-id)
-              (atomic-box-set! (.@ self spec-tail-bytes-box)
-                        (max 0 (- (atomic-box-ref (.@ self spec-tail-bytes-box)) tb)))
+              (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (max 0 (- cur tb))))
               (let ((base-freed (%fab-release-lease-locked! self (dram-spec-branch-base-lease br))))
-                (atomic-box-set! (.@ self spec-rejects-box)
-                          (fx+ (atomic-box-ref (.@ self spec-rejects-box)) 1))
+                (atomic-box-update! (.@ self spec-rejects-box) (lambda (cur) (fx+ cur 1)))
                 (values 'rejected (+ tb base-freed)))))))))
 
   ;; Accept speculative branch after target verification; verifies base epoch gen.
@@ -667,13 +652,11 @@
               (set! (dram-spec-branch-status br) (if gen-ok? 'accepted 'stale-epoch))
               (set! (dram-spec-branch-tail-bytes br) 0)
               (hash-remove! (.@ self spec-branch-tbl) branch-id)
-              (atomic-box-set! (.@ self spec-tail-bytes-box)
-                        (max 0 (- (atomic-box-ref (.@ self spec-tail-bytes-box)) tb)))
+              (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (max 0 (- cur tb))))
               (%fab-release-lease-locked! self lease)
               (if gen-ok?
                 (begin
-                  (atomic-box-set! (.@ self spec-accepts-box)
-                            (fx+ (atomic-box-ref (.@ self spec-accepts-box)) 1))
+                  (atomic-box-update! (.@ self spec-accepts-box) (lambda (cur) (fx+ cur 1)))
                   (values 'accepted toks))
                 (values 'stale-epoch 0))))))))
 
@@ -714,9 +697,8 @@
                      (let ((slot (hash-get (.@ self gdn-tbl) cid)))
                        (when (dram-gdn-slot? slot)
                          (hash-remove! (.@ self gdn-tbl) cid)
-                         (atomic-box-set! (.@ self gdn-bytes-box)
-                                   (max 0 (- (atomic-box-ref (.@ self gdn-bytes-box))
-                                             (dram-gdn-slot-byte-size slot)))))))
+                         (atomic-box-update! (.@ self gdn-bytes-box) (lambda (cur) (max 0 (- cur
+                                             (dram-gdn-slot-byte-size slot))))))))
                    drop-gdn)
                  (when (< acc target-bytes)
                    (hash-for-each

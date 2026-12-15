@@ -34,7 +34,8 @@
                  serving-cell-peek
                  serving-cell-get-or-init!
                  serving-with-owned-lock)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *mesh-serving-sync-governor-fault-count* (make-atomic-fxbox 0))
 (def (mesh-serving-sync-governor-fault-count) (atomic-fxbox-ref *mesh-serving-sync-governor-fault-count* (memory-order acquire)))
@@ -348,19 +349,18 @@
   (:- (%mesh-lock mtx
         (if (atomic-box-ref draining-box)
           (begin
-            (atomic-box-set! drain-rejects-box (+ (atomic-box-ref drain-rejects-box) 1))
+            (atomic-box-update! drain-rejects-box (lambda (cur) (+ cur 1)))
             #f)
           (begin
-            (atomic-box-set! inflight-box (+ (atomic-box-ref inflight-box) 1))
+            (atomic-box-update! inflight-box (lambda (cur) (+ cur 1)))
             #t)))
       :boolean))
 
 (def (mesh-drain-leave! mtx draining-box inflight-box drained-total-box)
   (%mesh-lock mtx
-    (let ((cur (atomic-box-ref inflight-box)))
-      (atomic-box-set! inflight-box (max 0 (- cur 1)))
-      (when (atomic-box-ref draining-box)
-        (atomic-box-set! drained-total-box (+ (atomic-box-ref drained-total-box) 1))))))
+    (atomic-box-update! inflight-box (lambda (cur) (max 0 (- cur 1))))
+    (when (atomic-box-ref draining-box)
+      (atomic-box-update! drained-total-box (lambda (cur) (+ cur 1))))))
 
 (def (mesh-drain-begin! mtx draining-box inflight-box
                         draining-gate: (draining-gate #f))

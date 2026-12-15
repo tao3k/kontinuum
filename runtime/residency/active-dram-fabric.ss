@@ -16,7 +16,8 @@
         (only-in :clan/poo/object .o .mix .call .has? object?)
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
-        :tao3k/kontinuum/runtime/residency/dram-double-buffer-streamer)
+        :tao3k/kontinuum/runtime/residency/dram-double-buffer-streamer
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export +dram-landmark-bytes-per-slab+
         +dram-default-gpu-crossover-batch+
@@ -126,8 +127,8 @@
         (let ((sid (dram-active-slab-slab-id slab)))
           (when (eq? (hash-get slabs-ht sid) slab)
             (hash-remove! slabs-ht sid)
-            (atomic-box-set! slab-bytes-b (max 0 (- (atomic-box-ref slab-bytes-b) (dram-active-slab-resident-bytes slab))))
-            (atomic-box-set! idx-bytes-b  (max 0 (- (atomic-box-ref idx-bytes-b) +dram-landmark-bytes-per-slab+)))))))
+            (atomic-box-update! slab-bytes-b (lambda (cur) (max 0 (- cur (dram-active-slab-resident-bytes slab)))))
+            (atomic-box-update! idx-bytes-b (lambda (cur) (max 0 (- cur +dram-landmark-bytes-per-slab+))))))))
 
     (def (%score-slab-payload (q : :f32vector) mode seed dim key-raw key-packed)
       (cond
@@ -177,7 +178,7 @@
                      (set! (dram-active-slab-codec-epoch slab)
                            (fx+ (dram-active-slab-codec-epoch slab) 1))
                      (set! (dram-active-slab-resident-bytes slab) new-bytes)
-                     (atomic-box-set! slab-bytes-b (max 0 (- (atomic-box-ref slab-bytes-b) freed)))
+                     (atomic-box-update! slab-bytes-b (lambda (cur) (max 0 (- cur freed))))
                      (atomic-fxbox-fetch-add! compactions-b 1 (memory-order relaxed))
                      (values 'compacted freed))))))))))
 
@@ -234,8 +235,8 @@
                                               eff-orig eff-orig key-vec #f val-vec lo hi sketch
                                               1 0 #f)))
                                     (hash-put! slabs-ht slab-id s)
-                                    (atomic-box-set! slab-bytes-b (+ (- (atomic-box-ref slab-bytes-b) old-b) eff-orig))
-                                    (atomic-box-set! idx-bytes-b  (+ (- (atomic-box-ref idx-bytes-b) old-i) +dram-landmark-bytes-per-slab+))
+                                    (atomic-box-update! slab-bytes-b (lambda (cur) (+ (- cur old-b) eff-orig)))
+                                    (atomic-box-update! idx-bytes-b (lambda (cur) (+ (- cur old-i) +dram-landmark-bytes-per-slab+)))
                                     (values #t 'registered ngen)))))))))))))
 
             .fork-cow!:

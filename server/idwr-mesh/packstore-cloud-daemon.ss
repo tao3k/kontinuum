@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *packstore-cloud-daemon-fault-count* (make-atomic-fxbox 0))
 (def (packstore-cloud-daemon-fault-count) (atomic-fxbox-ref *packstore-cloud-daemon-fault-count* (memory-order acquire)))
@@ -137,8 +138,8 @@
                             (if (string=? (.@ (car xs) csid) csid)
                               acc
                               (cons (car xs) acc))))))))
-        (atomic-box-set! (.@ sbk hot-box) (keep (atomic-box-ref (.@ sbk hot-box))))
-        (atomic-box-set! (.@ sbk cold-box) (keep (atomic-box-ref (.@ sbk cold-box))))))
+        (atomic-box-update! (.@ sbk hot-box) (lambda (cur) (keep cur)))
+        (atomic-box-update! (.@ sbk cold-box) (lambda (cur) (keep cur)))))
     (.@ pb sessions)))
 
 ;; Lazy DRed retraction (without immediate compaction) so tombstones accumulate
@@ -163,8 +164,7 @@
       (let ((cr (emmu-cache-compact-pack-now! ec)))
         (if (cdr (assoc 'ok cr))
           (begin
-            (atomic-box-set! (.@ lc auto-compactions-box)
-                      (+ (atomic-box-ref (.@ lc auto-compactions-box)) 1))
+            (atomic-box-update! (.@ lc auto-compactions-box) (lambda (cur) (+ cur 1)))
             `((ok               . #t)
               (compacted        . #t)
               (threshold        . ,threshold)

@@ -13,6 +13,7 @@
 
 (import :std/encoding/json
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object
                  .@ .ref .slot? .all-slots object? object-slots
@@ -595,9 +596,8 @@
                                   (atomic-box-set! (dc-domain-entry-last-error-ab ent) #f (memory-order release))
                                   (atomic-box-set! (dc-domain-entry-last-swap-us-ab ent) dt-us (memory-order release))
                                   (when (pair? notes)
-                                    (let ((prev (atomic-box-ref (dc-domain-entry-migration-notes-ab ent) (memory-order acquire))))
-                                      (atomic-box-set! (dc-domain-entry-migration-notes-ab ent)
-                                                       (append notes prev) (memory-order release))))
+                                    (atomic-box-update! (dc-domain-entry-migration-notes-ab ent)
+                                                        (lambda (prev) (append notes prev))))
                                   (hash-put! committed-map (symbol->string canon)
                                              (hash ("before_gen" bgen)
                                                    ("active_gen" ngen)

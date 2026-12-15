@@ -23,7 +23,8 @@
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-default-loopback-address host-port-close! host-port-write-subu8vector!))
+                 host-default-loopback-address host-port-close! host-port-write-subu8vector!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   idwr-preemptible-handoff-admitted?
@@ -158,10 +159,10 @@
                      target-tokens e1-toks e2-toks (if e1-early 1 0)
                      cursor-ok e1-mode e2-mode e2-slab e2-reclaim
                      0 1 tot-nan)))
-    (atomic-box-set! (.@ sess turns-box) (+ (atomic-box-ref (.@ sess turns-box)) 1))
-    (atomic-box-set! (.@ sess tokens-box) (+ (atomic-box-ref (.@ sess tokens-box)) tot-toks))
-    (when e1-early (atomic-box-set! (.@ sess handoffs-box) (+ (atomic-box-ref (.@ sess handoffs-box)) 1)))
-    (atomic-box-set! (.@ sess reclaimed-mb-box) (+ (atomic-box-ref (.@ sess reclaimed-mb-box)) tot-reclaim))
+    (atomic-box-update! (.@ sess turns-box) (lambda (cur) (+ cur 1)))
+    (atomic-box-update! (.@ sess tokens-box) (lambda (cur) (+ cur tot-toks)))
+    (when e1-early (atomic-box-update! (.@ sess handoffs-box) (lambda (cur) (+ cur 1))))
+    (atomic-box-update! (.@ sess reclaimed-mb-box) (lambda (cur) (+ cur tot-reclaim)))
     `((chosen-slot        . ,(cdr (assq 'chosen-slot e1)))
       (target-tokens      . ,target-tokens)
       (epoch1-tokens      . ,e1-toks)

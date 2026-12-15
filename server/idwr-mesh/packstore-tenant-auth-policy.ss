@@ -31,7 +31,8 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?)
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *packstore-tenant-auth-policy-fault-count* (make-atomic-fxbox 0))
 (def (packstore-tenant-auth-policy-fault-count) (atomic-fxbox-ref *packstore-tenant-auth-policy-fault-count* (memory-order acquire)))
@@ -171,11 +172,9 @@
                          (atomic-box-set! (.@ lc auth-policy-path-box) path)
                          (atomic-box-set! (.@ lc auth-policy-version-box) new-ver)
                          (when (or (eq? p-src 'http) (eq? p-src 'sighup))
-                           (atomic-box-set! (.@ lc auth-policy-reloads-box)
-                                     (+ (atomic-box-ref (.@ lc auth-policy-reloads-box)) 1)))
+                           (atomic-box-update! (.@ lc auth-policy-reloads-box) (lambda (cur) (+ cur 1))))
                          (when (eq? p-src 'sighup)
-                           (atomic-box-set! (.@ lc auth-policy-sighup-box)
-                                     (+ (atomic-box-ref (.@ lc auth-policy-sighup-box)) 1)))
+                           (atomic-box-update! (.@ lc auth-policy-sighup-box) (lambda (cur) (+ cur 1))))
                          `((ok             . #t)
                            (status         . 200)
                            (policy-version . ,new-ver)
@@ -185,8 +184,7 @@
                            (reload-rejects . ,(atomic-box-ref (.@ lc auth-policy-rejects-box)))
                            (source         . ,p-src))))
                      (lambda (live-ver)
-                       (atomic-box-set! (.@ lc auth-policy-rejects-box)
-                                 (+ (atomic-box-ref (.@ lc auth-policy-rejects-box)) 1))
+                       (atomic-box-update! (.@ lc auth-policy-rejects-box) (lambda (cur) (+ cur 1)))
                        `((ok             . #f)
                          (status         . 409)
                          (error          . ,(if parsed "policy_version_rollback_rejected" "policy_reload_invalid"))
@@ -219,7 +217,7 @@
       (let ((b (case box-sym
                  ((auth-401) (.@ lc auth-401-box))
                  (else       (.@ lc auth-403-box)))))
-        (atomic-box-set! b (+ (atomic-box-ref b) 1))))))
+        (atomic-box-update! b (lambda (cur) (+ cur 1)))))))
 
 ;; Delegate HTTP-supplied `policy_path` traversal check to shared `cluster-safe-fs-path?` (`F23` / ADR-0181).
 (def (%safe-http-policy-path? p)

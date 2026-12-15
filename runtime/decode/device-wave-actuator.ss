@@ -40,7 +40,8 @@
         "composable-rewriter-stack.ss"
         "prewarm-egraph-autolock.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
 
 (export
   make-metal-tape-encoder
@@ -186,11 +187,9 @@
   (let ((p (and (atomic-box-ref prn-on?) (atomic-box-ref prn-seeded?) (atomic-box-ref prn-box))))
     (if (not p)
       #f
-      (let ((cd (atomic-box-ref cooldown-box)))
+      (let ((cd (atomic-box-update/old! cooldown-box (lambda (v) (if (> v 0) (- v 1) v)))))
         (if (> cd 0)
-          (begin
-            (atomic-box-set! cooldown-box (- cd 1))
-            #f)
+          #f
           p)))))
 
 (def (make-metal-wave-actuator prog (profile UnifiedAmxProfile.) (policy DispatchPolicy.))
@@ -639,9 +638,9 @@
                                      (when (>= rs 2)
                                        (let ((dt (- (host-clock-now-s) t0)))
                                          (if (<= rs 4)
-                                           (atomic-box-set! roi-base-s (+ (atomic-box-ref roi-base-s) dt))
-                                           (atomic-box-set! roi-prn-s (+ (atomic-box-ref roi-prn-s) dt)))))
-                                     (atomic-box-set! roi-step (+ rs 1))
+                                           (atomic-box-update! roi-base-s (lambda (cur) (+ cur dt)))
+                                           (atomic-box-update! roi-prn-s (lambda (cur) (+ cur dt))))))
+                                     (atomic-box-update! roi-step (lambda (cur) (+ cur 1)))
                                      (when (and (= rs 7) (> (atomic-box-ref roi-prn-s) (* (atomic-box-ref roi-base-s) 1.02)))
                                        (atomic-box-set! prn-on? #f)))
                                    (when (and prn (= r 0))

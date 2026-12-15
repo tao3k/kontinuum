@@ -49,7 +49,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
         :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def SnapshotPersistenceModeType
   (Union (Exactly "atomic-ab-sealed")
@@ -268,7 +269,7 @@
                                      ("payload_json"   . ,pay-str)))))
                      (bak-made (%ss-write-atomic-ab! target env-str (.ref proto 'keep-backup-generation))))
                 (atomic-box-set! (.@ ss gen-box) next-gen)
-                (atomic-box-set! (.@ ss checkpoints-box) (+ (atomic-box-ref (.@ ss checkpoints-box)) 1))
+                (atomic-box-update! (.@ ss checkpoints-box) (lambda (cur) (+ cur 1)))
                 (atomic-box-set! (.@ ss last-seal-box) seal-hex)
                 (when (= (string-length (atomic-box-ref (.@ ss state-file-box))) 0)
                   (atomic-box-set! (.@ ss state-file-box) target))
@@ -459,9 +460,9 @@
         (atomic-box-set! (.@ r backends-box) backends)
         (atomic-box-set! (.@ r next-bidx-box) (max (http-json-extract-int payload "next_bidx" (+ max-idx 1)) (+ max-idx 1)))
         (atomic-box-set! (.@ r pool-version-box) (max 1 (http-json-extract-int payload "pool_version" 1)))
-        (let* ((cur-snap (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire))
-               (new-ver  (max 1 (http-json-extract-int payload "policy_version" 1))))
-          (atomic-box-set! (.@ r policy-snapshot-atomic) (cons (car cur-snap) new-ver) 'release))
+        (let ((new-ver (max 1 (http-json-extract-int payload "policy_version" 1))))
+          (atomic-box-update! (.@ r policy-snapshot-atomic)
+                              (lambda (cur-snap) (cons (car cur-snap) new-ver))))
         (atomic-fxbox-set! (.@ r last-healthy-atomic) (length backends) 'release)
         (for-each (lambda (k) (hash-remove! omap k)) (hash-keys omap))
         (for-each (lambda (kv) (hash-put! omap (car kv) (cdr kv))) owner-pairs)
@@ -480,8 +481,8 @@
           (atomic-box-set! (.@ ro step-index-box)    (http-json-extract-int ro-h "step_index" -1))
           (atomic-box-set! (.@ ro current-weight-box)(http-json-extract-int ro-h "current_weight" 0))
           (when (pair? ro-steps) (atomic-box-set! (.@ ro steps-box) ro-steps)))
-        (atomic-box-set! (.@ ss gen-box) (max gen (atomic-box-ref (.@ ss gen-box))))
-        (atomic-box-set! (.@ ss restores-box) (+ (atomic-box-ref (.@ ss restores-box)) 1))
+        (atomic-box-update! (.@ ss gen-box) (lambda (cur) (max gen cur)))
+        (atomic-box-update! (.@ ss restores-box) (lambda (cur) (+ cur 1)))
         (atomic-box-set! (.@ ss last-seal-box) seal-hex)
         (atomic-box-set! (.@ ss last-restored-from-box) restored-from)
         (atomic-box-set! (.@ ss last-restored-b-box) (length backends))
@@ -518,7 +519,7 @@
                 (router-aref prim 'seal-hex "") "primary" prim-val)
               (begin
                 (when prim-tmp
-                  (atomic-box-set! (.@ ss tamper-rejects-box) (+ (atomic-box-ref (.@ ss tamper-rejects-box)) 1)))
+                  (atomic-box-update! (.@ ss tamper-rejects-box) (lambda (cur) (+ cur 1))))
                 (if (and p-fallback (.ref proto 'auto-fallback-to-prev-on-corrupt) (host-storage-file-exists? bak-path))
                   (let* ((bak     (cluster-state-snapshot-verify-file bak-path))
                          (bak-val (and (router-aref bak 'intact #f)
@@ -526,14 +527,14 @@
                          (bak-ok? (and bak-val (router-aref bak-val 'ok #f))))
                     (if bak-ok?
                       (begin
-                        (atomic-box-set! (.@ ss backup-fallbacks-box) (+ (atomic-box-ref (.@ ss backup-fallbacks-box)) 1))
+                        (atomic-box-update! (.@ ss backup-fallbacks-box) (lambda (cur) (+ cur 1)))
                         (append
                           (%ss-apply-payload-unlocked!
                             r (router-aref bak 'payload #f) (router-aref bak 'generation 0)
                             (router-aref bak 'seal-hex "") "backup_fallback" bak-val)
                           `((tamper-detected-on-primary . ,prim-tmp))))
                       (begin
-                        (atomic-box-set! (.@ ss tamper-rejects-box) (+ (atomic-box-ref (.@ ss tamper-rejects-box)) 1))
+                        (atomic-box-update! (.@ ss tamper-rejects-box) (lambda (cur) (+ cur 1)))
                         `((ok . #f) (status . 409) (tamper-detected . #t) (backup-tamper-detected . #t)
                           (error . ,(if (and (router-aref bak 'intact #f) (not bak-ok?))
                                       (router-aref bak-val 'error "backup_topology_invalid")
@@ -613,7 +614,7 @@
                (tmp? (router-aref prim 'tamper-detected #f)))
           (when tmp?
             (.call ClusterStateSnapshot. with-lock r
-              (lambda () (atomic-box-set! (.@ ss tamper-rejects-box) (+ (atomic-box-ref (.@ ss tamper-rejects-box)) 1)))))
+              (lambda () (atomic-box-update! (.@ ss tamper-rejects-box) (lambda (cur) (+ cur 1))))))
           (resp! (if int? 200 (if tmp? 409 404))
             `(("ok" . ,int?) ("cache_engine" . "emmu-cache") ("path" . ,sf)
               ("intact" . ,int?) ("tamper_detected" . ,tmp?)

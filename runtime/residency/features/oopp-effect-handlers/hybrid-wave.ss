@@ -40,7 +40,8 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         "./handlers.ss"
         "./types.ss"
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export compute-candidate-epistemic-stats
         compute-sparse-reverse-kl
@@ -181,7 +182,7 @@
                                            counter-box: (cnt-b #f))
   (cons 'epistemic/ttt-escalate
         (lambda (payload ek)
-          (when (atomic-box? cnt-b) (atomic-box-set! cnt-b (+ (atomic-box-ref cnt-b) 1)))
+          (when (atomic-box? cnt-b) (atomic-box-update! cnt-b (lambda (cur) (+ cur 1))))
           (let ((dtag (car payload)))
             (resume-effect-k! ek (list dtag ttt-delta-ids))))))
 
@@ -211,7 +212,7 @@
          (w (vocab-wave-plan-workers plan)))
     (execute-rmsnorm-to-q8-fanout! x-f32 w-norm-f32 B K eps prepack-u8 slab-pool w)
     (execute-vocab-sparse-rows-fanout! plan prepack-u8 w-q6k-u8 cand-ids out-cand-f32 slab-pool override-mode)
-    (when (atomic-box? bcalls-b) (atomic-box-set! bcalls-b (+ (atomic-box-ref bcalls-b) 1)))
+    (when (atomic-box? bcalls-b) (atomic-box-update! bcalls-b (lambda (cur) (+ cur 1))))
     (let ((any-delta? (let lp ((rs row-specs))
                         (and (pair? rs) (or (pair? (cdar rs)) (lp (cdr rs)))))))
       (when any-delta?
@@ -255,7 +256,7 @@
          (hdl     (list (make-delta-strata-resolver-handler reg))))
     (execute-rmsnorm-to-q8-fanout! x-f32 w-norm-f32 B K eps prepack-u8 slab-pool (vocab-wave-plan-workers plan))
     (execute-vocab-sparse-rows-fanout! plan prepack-u8 w-q6k-u8 cand-ids ref-out slab-pool override-mode)
-    (when (atomic-box? bcalls-b) (atomic-box-set! bcalls-b (+ (atomic-box-ref bcalls-b) 1)))
+    (when (atomic-box? bcalls-b) (atomic-box-update! bcalls-b (lambda (cur) (+ cur 1))))
     (subf32vector-move! ref-out 0 n act-out 0)
     (when (or (pair? ref-ids) (pair? actor-ids))
       (let ((x-norm (%compute-rmsnorm-f32 x-f32 w-norm-f32 B K eps)))

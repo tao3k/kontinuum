@@ -49,7 +49,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router)
+        :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
 
 (def PM-CLUSTER-RANK 24)
 (def PM-GHOST-RESONANCE-MAX-HAMMING 16)
@@ -235,8 +236,8 @@
       (atomic-box-set! (.@ vic mat-box) #f)
       (atomic-box-set! (.@ vic phase-box) 'symbolic)
       (atomic-box-set! (.@ sbk hot-box) (%remove-cluster hot vic))
-      (atomic-box-set! (.@ sbk cold-box) (cons vic (atomic-box-ref (.@ sbk cold-box))))
-      (atomic-box-set! (.@ sbk evictions-box) (+ (atomic-box-ref (.@ sbk evictions-box)) 1))
+      (atomic-box-update! (.@ sbk cold-box) (lambda (cur) (cons vic cur)))
+      (atomic-box-update! (.@ sbk evictions-box) (lambda (cur) (+ cur 1)))
       vic)))
 
 ;; Recall one parked `symbolic` cluster from Tier-3 Single-mmap PackStore (`restore_syscalls == 0`!).
@@ -252,10 +253,10 @@
       (atomic-box-set! (.@ cl phase-box) 'liquid)
       (atomic-box-set! (.@ cl last-turn-box) turn)
       (atomic-box-set! (.@ cl h-spine-box) (%alist-ref rres 'h-spine-hex))
-      (atomic-box-set! (.@ sbk cold-box) (%remove-cluster (atomic-box-ref (.@ sbk cold-box)) cl))
-      (atomic-box-set! (.@ sbk hot-box) (cons cl (atomic-box-ref (.@ sbk hot-box))))
-      (atomic-box-set! (.@ sbk recalls-box) (+ (atomic-box-ref (.@ sbk recalls-box)) 1))
-      (atomic-box-set! (.@ sbk recall-syscalls-box) (+ (atomic-box-ref (.@ sbk recall-syscalls-box)) rsys))
+      (atomic-box-update! (.@ sbk cold-box) (lambda (cur) (%remove-cluster cur cl)))
+      (atomic-box-update! (.@ sbk hot-box) (lambda (cur) (cons cl cur)))
+      (atomic-box-update! (.@ sbk recalls-box) (lambda (cur) (+ cur 1)))
+      (atomic-box-update! (.@ sbk recall-syscalls-box) (lambda (cur) (+ cur rsys)))
       rsys)))
 
 (.def (MeshPagedMultiturnBank. self)
@@ -582,7 +583,7 @@
                    (pr  (%publish-cluster-emmu! ec (.@ fit-cl csid) dom model-id mat hdim prompt-text)))
               (atomic-box-set! (.@ fit-cl filled-box) nf)
               (atomic-box-set! (.@ fit-cl last-turn-box) turn)
-              (atomic-box-set! (.@ fit-cl ghost-sigs-box) (cons in-gh (atomic-box-ref (.@ fit-cl ghost-sigs-box))))
+              (atomic-box-update! (.@ fit-cl ghost-sigs-box) (lambda (cur) (cons in-gh cur)))
               (atomic-box-set! (.@ fit-cl h-spine-box) (%alist-ref pr 'h-spine-hex))
               (set! pub-res pr)
               (set! active-cl fit-cl))
@@ -596,8 +597,7 @@
                     (set! evicted? 1)
                     (ev-lp)))
                 (let-values (((mat take) (%pack-cluster-mat urows n-new off hdim)))
-                  (let* ((p-cid  (atomic-box-ref (.@ sbk next-cid-box)))
-                         (_      (atomic-box-set! (.@ sbk next-cid-box) (+ p-cid 1)))
+                  (let* ((p-cid  (atomic-box-update/old! (.@ sbk next-cid-box) (lambda (cur) (+ cur 1))))
                          (p-csid (string-append session-id "#pm" (number->string p-cid)))
                          (p-dom  dom)
                          (p-mdl  model-id)
@@ -612,12 +612,12 @@
                                      last-turn-box:  (make-atomic-box turn)
                                      phase-box:      (make-atomic-box 'liquid)
                                      h-spine-box:    (make-atomic-box (%alist-ref pr 'h-spine-hex)))))
-                    (atomic-box-set! (.@ sbk hot-box) (cons ncl (atomic-box-ref (.@ sbk hot-box))))
+                    (atomic-box-update! (.@ sbk hot-box) (lambda (cur) (cons ncl cur)))
                     (%pm-stat-add! st 2 1)
                     (set! pub-res pr)
                     (set! active-cl ncl)))
                 (lp-chunk (+ off PM-CLUSTER-RANK)))))
-          (atomic-box-set! (.@ sbk uniq-rows-box) (+ (atomic-box-ref (.@ sbk uniq-rows-box)) n-new))
+          (atomic-box-update! (.@ sbk uniq-rows-box) (lambda (cur) (+ cur n-new)))
           (let* ((hot1  (atomic-box-ref (.@ sbk hot-box)))
                  (ev1   (spectral-cluster-bank-eval! ec (map (lambda (c) (.@ c csid)) hot1) wemb wts wave k-max-router))
                  (nhot  (length hot1))

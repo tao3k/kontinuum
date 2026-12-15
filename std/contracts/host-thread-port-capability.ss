@@ -201,8 +201,7 @@
 (def (%vth-run-inline! vt cur-box)
   (let ((sbox (%hermetic-virtual-thread-state-box vt)))
     (when (eq? (atomic-box-compare-and-swap! sbox 'created 'running (memory-order acquire-release)) 'created)
-      (let ((prev (atomic-box-ref cur-box (memory-order acquire))))
-        (atomic-box-set! cur-box vt (memory-order release))
+      (let ((prev (atomic-box-swap! cur-box vt (memory-order acquire-release))))
         (unwind-protect
           (with-catch
             (lambda (e)

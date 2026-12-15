@@ -32,7 +32,8 @@
         :std/vector/u8vector
         (only-in :clan/poo/object .o .mix .call)
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
-        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage)
+        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export ColdKvSubbitCompactorProto.
         make-cold-kv-subbit-compactor)
@@ -173,18 +174,16 @@
                                         (else
                                          (let ((prev (hash-get entries-ht slab-id)))
                                            (when (cold-kv-compressed-entry? prev)
-                                             (atomic-box-set! orig-bytes-total-b
-                                               (max 0 (- (atomic-box-ref orig-bytes-total-b)
-                                                         (cold-kv-compressed-entry-orig-bytes prev))))
-                                             (atomic-box-set! comp-bytes-total-b
-                                               (max 0 (- (atomic-box-ref comp-bytes-total-b)
-                                                         (cold-kv-compressed-entry-comp-bytes prev))))))
+                                             (atomic-box-update! orig-bytes-total-b (lambda (cur) (max 0 (- cur
+                                                         (cold-kv-compressed-entry-orig-bytes prev)))))
+                                             (atomic-box-update! comp-bytes-total-b (lambda (cur) (max 0 (- cur
+                                                         (cold-kv-compressed-entry-comp-bytes prev)))))))
                                          (hash-put! entries-ht slab-id
                                            (make-cold-kv-compressed-entry
                                              slab-id token-pos epoch seed v-mode dim orig-b comp-b packed))
-                                         (atomic-box-set! orig-bytes-total-b (+ (atomic-box-ref orig-bytes-total-b) orig-b))
-                                         (atomic-box-set! comp-bytes-total-b (+ (atomic-box-ref comp-bytes-total-b) comp-b))
-                                         (atomic-box-set! freed-bytes-cum-b (+ (atomic-box-ref freed-bytes-cum-b) freed))
+                                         (atomic-box-update! orig-bytes-total-b (lambda (cur) (+ cur orig-b)))
+                                         (atomic-box-update! comp-bytes-total-b (lambda (cur) (+ cur comp-b)))
+                                         (atomic-box-update! freed-bytes-cum-b (lambda (cur) (+ cur freed)))
                                          #t)))))
                                (if (not admitted?)
                                  (.o compressed?: #f reason: 'slab-cap-full mode: v-mode
@@ -251,12 +250,10 @@
                     (if (cold-kv-compressed-entry? prev)
                       (begin
                         (hash-remove! entries-ht slab-id)
-                        (atomic-box-set! orig-bytes-total-b
-                          (max 0 (- (atomic-box-ref orig-bytes-total-b)
-                                    (cold-kv-compressed-entry-orig-bytes prev))))
-                        (atomic-box-set! comp-bytes-total-b
-                          (max 0 (- (atomic-box-ref comp-bytes-total-b)
-                                    (cold-kv-compressed-entry-comp-bytes prev))))
+                        (atomic-box-update! orig-bytes-total-b (lambda (cur) (max 0 (- cur
+                                    (cold-kv-compressed-entry-orig-bytes prev)))))
+                        (atomic-box-update! comp-bytes-total-b (lambda (cur) (max 0 (- cur
+                                    (cold-kv-compressed-entry-comp-bytes prev)))))
                         #t)
                       #f))))
             ;; Live cross-plane pressure arbitrage:
@@ -279,7 +276,7 @@
                       (atomic-fxbox-fetch-add! arb-runs-b 1 (memory-order relaxed))
                       (when (and (integer? freed) (> freed 0))
                         (with-completion-fifo-gate mu
-                          (atomic-box-set! arb-freed-cum-b (+ (atomic-box-ref arb-freed-cum-b) freed))))
+                          (atomic-box-update! arb-freed-cum-b (lambda (cur) (+ cur freed)))))
                       (values st (if (integer? freed) freed 0))))))
             .snapshot:
               (lambda ()

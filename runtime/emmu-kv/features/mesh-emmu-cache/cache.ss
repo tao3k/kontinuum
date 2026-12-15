@@ -170,11 +170,15 @@
     (when a (emmu-arena-free-direct! a) (atomic-box-set! (.@ ec arena-box) #f))))
 
 (def (%alloc-slot! ec)
-  (let ((s (atomic-box-ref (.@ ec next-slot-box))))
-    (when (>= s (.@ ec arena-cap))
-      (error "EMMU Cache: arena capacity exhausted" s))
-    (atomic-box-set! (.@ ec next-slot-box) (+ s 1))
-    s))
+  (let ((cell (.@ ec next-slot-box))
+        (cap  (.@ ec arena-cap)))
+    (let lp ()
+      (let ((s (atomic-box-ref cell (memory-order acquire))))
+        (when (>= s cap)
+          (error "EMMU Cache: arena capacity exhausted" s))
+        (if (eq? (atomic-box-compare-and-swap! cell s (+ s 1) (memory-order acquire-release)) s)
+          s
+          (lp))))))
 
 (def (%recount-phases! ec)
   (let ((liq 0) (sym 0))

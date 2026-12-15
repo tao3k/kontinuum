@@ -51,7 +51,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
         :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def +router-lifecycle-stopped+  0)
 (def +router-lifecycle-starting+ 1)
@@ -153,9 +154,8 @@
 ;; by `forget-owner!` from prematurely evicting a later re-insertion of the same
 ;; key, and compaction at `> 2 * cap` prevents unbounded tombstone growth.
 (def (%fifo-push! qbox lenbox item)
-  (let ((q (atomic-box-ref qbox)))
-    (atomic-box-set! qbox (cons (car q) (cons item (cdr q))))
-    (atomic-box-set! lenbox (fx+ (atomic-box-ref lenbox) 1))))
+  (atomic-box-update! qbox (lambda (q) (cons (car q) (cons item (cdr q)))))
+  (atomic-box-update! lenbox (lambda (cur) (fx+ cur 1))))
 
 (def (%fifo-pop! qbox lenbox)
   (let* ((q    (atomic-box-ref qbox))
@@ -164,12 +164,12 @@
     (cond
      ((pair? head)
       (atomic-box-set! qbox (cons (cdr head) tail))
-      (atomic-box-set! lenbox (fxmax 0 (fx- (atomic-box-ref lenbox) 1)))
+      (atomic-box-update! lenbox (lambda (cur) (fxmax 0 (fx- cur 1))))
       (car head))
      ((pair? tail)
       (let ((rev (reverse tail)))
         (atomic-box-set! qbox (cons (cdr rev) '()))
-        (atomic-box-set! lenbox (fxmax 0 (fx- (atomic-box-ref lenbox) 1)))
+        (atomic-box-update! lenbox (lambda (cur) (fxmax 0 (fx- cur 1))))
         (car rev)))
      (else #f))))
 

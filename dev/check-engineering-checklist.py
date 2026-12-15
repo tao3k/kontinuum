@@ -2334,6 +2334,57 @@ def main() -> int:
             if found_box:
                 global_prod_raw_box_violations.append((fp, "raw-box-ctor"))
 
+    # Global zero non-atomic atomic-box RMW gate across all non-sibling production planes
+    global_prod_atomic_box_nonatomic_rmw_violations = []
+    for fp, full_code in _c10_code_cache:
+        if "atomic-box-set!" not in full_code or "atomic-box-ref" not in full_code:
+            continue
+        toks = _rx_raw_box_tok.findall(full_code)
+        ti, tn = 0, len(toks)
+        def _parse_rmw():
+            nonlocal ti
+            t = toks[ti]
+            if t in ("(", "["):
+                cl = ")" if t == "(" else "]"
+                ti += 1
+                xs = []
+                while ti < tn and toks[ti] != cl:
+                    xs.append(_parse_rmw())
+                if ti < tn:
+                    ti += 1
+                return xs
+            ti += 1
+            return t
+        def _rmw_key(nd):
+            if isinstance(nd, str):
+                return nd
+            if isinstance(nd, list):
+                return "(" + " ".join(_rmw_key(x) for x in nd) + ")"
+            return ""
+        def _has_ref_to(nd, tkey):
+            if not isinstance(nd, list) or not nd:
+                return False
+            if nd[0] == "atomic-box-ref" and len(nd) >= 2 and _rmw_key(nd[1]) == tkey:
+                return True
+            return any(_has_ref_to(sub, tkey) for sub in nd)
+        def _has_direct_rmw(nd):
+            if not isinstance(nd, list) or not nd:
+                return False
+            if nd[0] == "atomic-box-set!" and len(nd) >= 3:
+                if _has_ref_to(nd[2], _rmw_key(nd[1])):
+                    return True
+            return any(_has_direct_rmw(sub) for sub in nd)
+        found_rmw = False
+        while ti < tn:
+            if toks[ti] in (")", "]"):
+                ti += 1
+                continue
+            if _has_direct_rmw(_parse_rmw()):
+                found_rmw = True
+                break
+        if found_rmw:
+            global_prod_atomic_box_nonatomic_rmw_violations.append((fp, "nonatomic-atomic-box-rmw"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2428,6 +2479,7 @@ def main() -> int:
         f"GLOBAL_PROD_DEFSTRUCT_ATOMIC_CELL_AND_SERVING_FIFO_VIOLATIONS={len(global_prod_defstruct_atomic_and_fifo_violations)} "
         f"GLOBAL_PROD_POO_SLOT_ATOMIC_CELL_VIOLATIONS={len(global_prod_poo_slot_atomic_cell_violations)} "
         f"GLOBAL_PROD_RAW_BOX_VIOLATIONS={len(global_prod_raw_box_violations)} "
+        f"GLOBAL_PROD_ATOMIC_BOX_NONATOMIC_RMW_VIOLATIONS={len(global_prod_atomic_box_nonatomic_rmw_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2833,6 +2885,10 @@ def main() -> int:
     if global_prod_raw_box_violations:
         hard_failures.append(
             f"GLOBAL_PROD_RAW_BOX_VIOLATIONS={global_prod_raw_box_violations[:10]}"
+        )
+    if global_prod_atomic_box_nonatomic_rmw_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_ATOMIC_BOX_NONATOMIC_RMW_VIOLATIONS={global_prod_atomic_box_nonatomic_rmw_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

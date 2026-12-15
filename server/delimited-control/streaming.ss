@@ -18,7 +18,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
-        :tao3k/kontinuum/server/delimited-control/control-plane)
+        :tao3k/kontinuum/server/delimited-control/control-plane
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   idwr-streaming-emit-admitted?
@@ -74,10 +75,10 @@
         (pieces-box (make-atomic-box '())))
     (let ((emit-cb
             (lambda (step tid piece)
-              (atomic-box-set! emitted-box (+ (atomic-box-ref emitted-box) 1))
+              (atomic-box-update! emitted-box (lambda (cur) (+ cur 1)))
               (when (> (string-length piece) 0)
-                (atomic-box-set! nonempty-box (+ (atomic-box-ref nonempty-box) 1)))
-              (atomic-box-set! pieces-box (cons piece (atomic-box-ref pieces-box)))
+                (atomic-box-update! nonempty-box (lambda (cur) (+ cur 1))))
+              (atomic-box-update! pieces-box (lambda (cur) (cons piece cur)))
               (on-piece-fn step tid piece)
               (when (stop-pred step tid piece)
                 (atomic-box-set! stopped-box #t)
@@ -144,8 +145,7 @@
          (client (atomic-box-ref (.@ sess client-box)))
          (h      (open-remote-moe-full-stream!
                    client slot turns-wire max-tokens temperature seed decode-strategy enable-thinking?)))
-    (atomic-box-set! (.@ plane max-active-big-box)
-              (max (atomic-box-ref (.@ plane max-active-big-box)) 1))
+    (atomic-box-update! (.@ plane max-active-big-box) (lambda (cur) (max cur 1)))
     (try
       (let lp ()
         (let ((ev (remote-moe-full-stream-next! h)))

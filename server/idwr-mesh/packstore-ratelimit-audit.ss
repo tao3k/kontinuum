@@ -34,7 +34,8 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-output-file host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *packstore-ratelimit-audit-fault-count* (make-atomic-fxbox 0))
 (def (packstore-ratelimit-audit-fault-count) (atomic-fxbox-ref *packstore-ratelimit-audit-fault-count* (memory-order acquire)))
@@ -139,8 +140,7 @@
           (let ((rot (%audit-rotated-path path)))
             (when (host-storage-file-exists? rot) (host-storage-delete-file rot))
             (host-storage-rename-file path rot)
-            (atomic-box-set! (.@ lc audit-rotations-box)
-                      (+ (atomic-box-ref (.@ lc audit-rotations-box)) 1))))))))
+            (atomic-box-update! (.@ lc audit-rotations-box) (lambda (cur) (+ cur 1)))))))))
 
 ;; Thread-safe append-only SHA-256 hash-chained JSONL writer (100% `:std/encoding/json`).
 (def (audit-trail-record-event! gw event status rl bearer-tok dom detail)
@@ -160,8 +160,7 @@
                   (ver (atomic-box-ref (.@ lc auth-policy-version-box))))
               (with-exception-catcher
                 (lambda (_e)
-                  (atomic-box-set! (.@ lc audit-errors-box)
-                            (+ (atomic-box-ref (.@ lc audit-errors-box)) 1))
+                  (atomic-box-update! (.@ lc audit-errors-box) (lambda (cur) (+ cur 1)))
                   #f)
                 (lambda ()
                   (%maybe-rotate-locked! lc path)
@@ -193,8 +192,7 @@
                         (host-port-close! p)))
                     (atomic-box-set! (.@ lc audit-seq-box) seq)
                     (atomic-box-set! (.@ lc audit-last-hash-box) ehash)
-                    (atomic-box-set! (.@ lc audit-events-box)
-                              (+ (atomic-box-ref (.@ lc audit-events-box)) 1))
+                    (atomic-box-update! (.@ lc audit-events-box) (lambda (cur) (+ cur 1)))
                     #t))))))))))
 
 (def (%take-tail xs n)
@@ -308,7 +306,7 @@
         (unless (cdr (assoc 'verified res))
           (mesh-with-owned-lock mtx
             (lambda ()
-              (atomic-box-set! (.@ lc audit-tamper-box) (+ (atomic-box-ref (.@ lc audit-tamper-box)) 1)))))
+              (atomic-box-update! (.@ lc audit-tamper-box) (lambda (cur) (+ cur 1))))))
         (append res `((files-checked . ,fchk) (rotations . ,rots)))))))
 
 ;; Owned-mutex per-token token-bucket rate limiter with hot-reload burst credit.
@@ -344,7 +342,7 @@
                   (rate-limit-burst . ,(inexact->exact (round cap)))))
               (let ((retry-sec (max 1 (inexact->exact (ceiling (/ (- 1.0 cur-toks) rate-s))))))
                 (hash-put! buckets tok (vector cur-toks eff-now cap))
-                (atomic-box-set! (.@ lc rate-429-box) (+ (atomic-box-ref (.@ lc rate-429-box)) 1))
+                (atomic-box-update! (.@ lc rate-429-box) (lambda (cur) (+ cur 1)))
                 `((ok               . #f)
                   (status           . 429)
                   (error            . "tenant_rate_limit_exceeded")

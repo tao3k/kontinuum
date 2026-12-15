@@ -36,6 +36,7 @@
 
 (import (only-in :clan/poo/object .@)
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
@@ -77,11 +78,10 @@
 (def %lc-state-fifo-ab (make-atomic-box (make-lc-fifo-queue '() '())))
 
 (def (%lc-fifo-push! fifo-ab item)
-  (let ((q (atomic-box-ref fifo-ab (memory-order acquire))))
-    (atomic-box-set! fifo-ab
-                     (make-lc-fifo-queue (lc-fifo-queue-front q)
-                                         (cons item (lc-fifo-queue-back q)))
-                     (memory-order release))))
+  (atomic-box-update! fifo-ab
+                      (lambda (q)
+                        (make-lc-fifo-queue (lc-fifo-queue-front q)
+                                            (cons item (lc-fifo-queue-back q))))))
 
 (def (%lc-fifo-pop! fifo-ab)
   (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))

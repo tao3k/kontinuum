@@ -1,0 +1,26 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "initial": {
+    "boxVal": 0,
+    "committedUpdates": 0,
+    "lostUpdates": 0
+  },
+  "steps": [
+    {
+      "action": "thread-a-rmw-commit",
+      "state": {
+        "boxVal": 1,
+        "committedUpdates": 1,
+        "lostUpdates": 0
+      }
+    },
+    {
+      "action": "nonatomic-rmw-lost-update-race",
+      "state": {
+        "boxVal": 1,
+        "committedUpdates": 2,
+        "lostUpdates": 1
+      }
+    }
+  ]
+}

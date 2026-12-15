@@ -63,7 +63,8 @@
         "thought-graph-byzantine-capsule-mesh.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file host-storage-open-output-file)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath host-port-close-input! host-port-close-output! host-port-read-subu8vector! host-port-write-subu8vector!)
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   (struct-out unified-epistemic-turn-receipt)
@@ -228,10 +229,10 @@
                (atomic-box-set! pos-b p1)
                (if (fx= run-lmhead 0)
                  (begin
-                   (atomic-box-set! lm0-b (fx+ (atomic-box-ref lm0-b) 1))
+                   (atomic-box-update! lm0-b (lambda (cur) (fx+ cur 1)))
                    -1)
                  (begin
-                   (atomic-box-set! lm1-b (fx+ (atomic-box-ref lm1-b) 1))
+                   (atomic-box-update! lm1-b (lambda (cur) (fx+ cur 1)))
                    (oracle-at (fx- p1 (fx+ prompt-len 1)))))))))
     (values bk sync-fn lm0-b lm1-b tlen)))
 
@@ -393,8 +394,8 @@
              ;; Causal Token Commit Callback: sole mutator of `SpanOracleIface`, `TwoTierSlab` & `Transducer`!
              (on-tok!
                (lambda ((tk : :fixnum))
-                 (atomic-box-set! emitted-b (fx+ (atomic-box-ref emitted-b) 1))
-                 (atomic-box-set! min-hr-b (fxmin (atomic-box-ref min-hr-b) (frame-bank-ui-headroom-us bank)))
+                 (atomic-box-update! emitted-b (lambda (cur) (fx+ cur 1)))
+                 (atomic-box-update! min-hr-b (lambda (cur) (fxmin cur (frame-bank-ui-headroom-us bank))))
                  (when (fx> (atomic-box-ref ans-rem-b) 0)
                    (let ((rem1 (fx- (atomic-box-ref ans-rem-b) 1)))
                      (atomic-box-set! ans-rem-b rem1)
@@ -412,9 +413,8 @@
                                       (char=? (string-ref ch-str 0) #\})))))
                        (two-tier-slab-step-explore!
                          slab-gov (if is-clause-end? clause-dirty-tokens 1))
-                       (atomic-box-set! peak-slc
-                                 (fxmax (atomic-box-ref peak-slc)
-                                        (thought-two-tier-slab-governor-slc-resident-kib slab-gov)))
+                       (atomic-box-update! peak-slc (lambda (cur) (fxmax cur
+                                        (thought-two-tier-slab-governor-slc-resident-kib slab-gov))))
                        (let* ((dir  (epistemic-decode-transducer-step!
                                       tr ch-str
                                       answer-vote: 'goal-entailed
@@ -462,10 +462,9 @@
                                                  local-logit-milli: 18400
                                                  local-lineage-epoch: lineage-epoch)))
                                      (atomic-box-set! madm-b adm)
-                                     (atomic-box-set! min-hr-b
-                                               (fxmin (atomic-box-ref min-hr-b)
+                                     (atomic-box-update! min-hr-b (lambda (cur) (fxmin cur
                                                       (byzantine-capsule-admit-outcome-vsync-headroom-us
-                                                        adm)))))))))))))))
+                                                        adm))))))))))))))))
              (tel (epistemic-decode-run!
                     bk hooks +e2e-think-open-tok+ '(10 11 12 13 14 15 16 17)
                     2048 0.0 42 on-tok!))

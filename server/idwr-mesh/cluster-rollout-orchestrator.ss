@@ -50,7 +50,8 @@
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (def *cluster-rollout-orchestrator-fault-count* (make-atomic-fxbox 0))
 (def (cluster-rollout-orchestrator-fault-count) (atomic-fxbox-ref *cluster-rollout-orchestrator-fault-count* (memory-order acquire)))
@@ -376,7 +377,7 @@
                                            (atomic-box-set! (.@ st evacuated-states-box) 0)
                                            (atomic-box-set! (.@ st baseline-deregistered-box) #f)
                                            (atomic-box-set! (.@ st last-reason-box) "started")
-                                           (atomic-box-set! (.@ st rollouts-started-box) (+ (atomic-box-ref (.@ st rollouts-started-box)) 1))
+                                           (atomic-box-update! (.@ st rollouts-started-box) (lambda (cur) (+ cur 1)))
                                             id)))))
                               `((ok . #t) (status . 200) (action . "started")
                                 (rollout-id . ,rid) (auto-registered . ,need-reg?)
@@ -390,7 +391,7 @@
       (atomic-box-set! (.@ st phase-box) "rolled_back")
       (atomic-box-set! (.@ st current-weight-box) 0)
       (atomic-box-set! (.@ st last-reason-box) reason)
-      (atomic-box-set! (.@ st rollouts-rolled-back-box) (+ (atomic-box-ref (.@ st rollouts-rolled-back-box)) 1))))
+      (atomic-box-update! (.@ st rollouts-rolled-back-box) (lambda (cur) (+ cur 1)))))
   `((ok . #t) (status . 200) (action . "auto_rolled_back")
     (phase . "rolled_back") (reason . ,reason) (weight-percent . 0)
     (status-json . ,(cluster-rollout-orchestrator-status-json r))))
@@ -461,7 +462,7 @@
                           (atomic-box-set! (.@ st evacuated-states-box) ev-cnt)
                           (atomic-box-set! (.@ st baseline-deregistered-box) dereg-ok?)
                           (atomic-box-set! (.@ st last-reason-box) "promoted")
-                          (atomic-box-set! (.@ st rollouts-promoted-box) (+ (atomic-box-ref (.@ st rollouts-promoted-box)) 1))))
+                          (atomic-box-update! (.@ st rollouts-promoted-box) (lambda (cur) (+ cur 1)))))
                       `((ok . #t) (status . 200) (action . "promoted")
                         (phase . "promoted") (evacuated-states . ,ev-cnt)
                         (baseline-deregistered . ,dereg-ok?) (weight-percent . 0)

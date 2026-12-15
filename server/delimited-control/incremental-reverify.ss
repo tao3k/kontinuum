@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
-        :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
+        :tao3k/kontinuum/server/delimited-control/dag-auto-merge
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   idwr-incremental-reverify-admitted?
@@ -155,11 +156,11 @@
                                 (if (not mres)
                                   (set! exec-ok? #f)
                                   (begin
-                                    (atomic-box-set! rev-steps (+ (atomic-box-ref rev-steps) 1))
-                                    (atomic-box-set! sy-tot (+ (atomic-box-ref sy-tot) (cdr (assq 'sysml-subprocs-run mres))))
-                                    (atomic-box-set! cb-tot (+ (atomic-box-ref cb-tot) (cdr (assq 'cbmc-subprocs-run mres))))
-                                    (atomic-box-set! ch-tot (+ (atomic-box-ref ch-tot) (cdr (assq 'proof-cache-hits mres))))
-                                    (atomic-box-set! recl-max (max (atomic-box-ref recl-max) (cdr (assq 'parked-reclaimed-mb mres))))
+                                    (atomic-box-update! rev-steps (lambda (cur) (+ cur 1)))
+                                    (atomic-box-update! sy-tot (lambda (cur) (+ cur (cdr (assq 'sysml-subprocs-run mres)))))
+                                    (atomic-box-update! cb-tot (lambda (cur) (+ cur (cdr (assq 'cbmc-subprocs-run mres)))))
+                                    (atomic-box-update! ch-tot (lambda (cur) (+ cur (cdr (assq 'proof-cache-hits mres)))))
+                                    (atomic-box-update! recl-max (lambda (cur) (max cur (cdr (assq 'parked-reclaimed-mb mres)))))
                                     (when on-event!
                                       (on-event! 'step-reverified
                                                  `((node-key . ,(%irev-node-key act tidx))

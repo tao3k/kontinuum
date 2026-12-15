@@ -20,7 +20,8 @@
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
-        :tao3k/kontinuum/runtime/residency/lane-actuators)
+        :tao3k/kontinuum/runtime/residency/lane-actuators
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export (import: :tao3k/kontinuum/runtime/decode/expert-trigger)
         (import: :tao3k/kontinuum/reasoning/evolution/overclock-pareto)
@@ -133,7 +134,7 @@
     (lambda (actuator)
       (let ((ab (.@ self lane-actuators-box)))
         (when (atomic-box? ab)
-          (atomic-box-set! ab (append (atomic-box-ref ab) (list actuator))))
+          (atomic-box-update! ab (lambda (cur) (append cur (list actuator)))))
         actuator))
   .current-host-reserve:
     (lambda ()

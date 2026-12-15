@@ -25,7 +25,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
-        :tao3k/kontinuum/server/idwr-mesh/worker-session)
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   idwr-delimited-control-admitted?
@@ -99,9 +100,8 @@
 (def (%record-active-big! plane)
   (let* ((client (atomic-box-ref (.@ (.@ plane session) client-box)))
          (st (remote-moe-stats client)))
-    (atomic-box-set! (.@ plane max-active-big-box)
-              (max (atomic-box-ref (.@ plane max-active-big-box))
-                   (cdr (assq 'active-big st))))))
+    (atomic-box-update! (.@ plane max-active-big-box) (lambda (cur) (max cur
+                   (cdr (assq 'active-big st)))))))
 
 (def (with-idwr-control-plane plane thunk)
   (let ((ctag (.@ plane ctrl-tag))
@@ -127,14 +127,11 @@
                                 (st (remote-moe-stats client))
                                 (park-ab (cdr (assq 'active-big st)))
                                 (park-rss (cdr (assq 'rss-mb st))))
-                           (atomic-box-set! (.@ plane oneshot-suspends-box)
-                                     (+ (atomic-box-ref (.@ plane oneshot-suspends-box)) 1))
+                           (atomic-box-update! (.@ plane oneshot-suspends-box) (lambda (cur) (+ cur 1)))
                            (atomic-box-set! (.@ plane tool-park-active-box) park-ab)
-                           (atomic-box-set! (.@ plane tool-park-reclaim-box)
-                                     (max (atomic-box-ref (.@ plane tool-park-reclaim-box)) recl))
+                           (atomic-box-update! (.@ plane tool-park-reclaim-box) (lambda (cur) (max cur recl)))
                            (atomic-box-set! (.@ plane tool-park-rss-box) park-rss)
-                           (atomic-box-set! (.@ sess reclaimed-mb-box)
-                                     (+ (atomic-box-ref (.@ sess reclaimed-mb-box)) recl))
+                           (atomic-box-update! (.@ sess reclaimed-mb-box) (lambda (cur) (+ cur recl)))
                            (let ((tool-res (tool-thunk)))
                              (run-in-prompt (lambda () (raw-k tool-res))))))
 
@@ -150,8 +147,7 @@
                                 (client (atomic-box-ref (.@ sess client-box)))
                                 (cursor (cdr (assq 'last-token-id e1)))
                                 (e2 (remote-moe-decode-burst! client cursor slot rem 'auto-kernel resume-hr)))
-                           (atomic-box-set! (.@ plane oneshot-suspends-box)
-                                     (+ (atomic-box-ref (.@ plane oneshot-suspends-box)) 1))
+                           (atomic-box-update! (.@ plane oneshot-suspends-box) (lambda (cur) (+ cur 1)))
                            (%record-active-big! plane)
                            (let* ((tot-toks (+ (cdr (assq 'tokens-generated e1))
                                                (cdr (assq 'tokens-generated e2))))
@@ -180,9 +176,9 @@
                                       (end-rss-mb         . ,(cdr (assq 'peak-rss-mb e2)))
                                       (last-token-id      . ,(cdr (assq 'last-token-id e2)))
                                       (total-nan-inf      . ,tot-nan))))
-                             (atomic-box-set! (.@ plane total-nan-box) (+ (atomic-box-ref (.@ plane total-nan-box)) tot-nan))
-                             (atomic-box-set! (.@ sess handoffs-box) (+ (atomic-box-ref (.@ sess handoffs-box)) 1))
-                             (atomic-box-set! (.@ sess reclaimed-mb-box) (+ (atomic-box-ref (.@ sess reclaimed-mb-box)) r1-mb r2-mb))
+                             (atomic-box-update! (.@ plane total-nan-box) (lambda (cur) (+ cur tot-nan)))
+                             (atomic-box-update! (.@ sess handoffs-box) (lambda (cur) (+ cur 1)))
+                             (atomic-box-update! (.@ sess reclaimed-mb-box) (lambda (cur) (+ cur r1-mb r2-mb)))
                              (run-in-prompt (lambda () (raw-k combined))))))
 
                         (else (error "Unknown IDWR control plane effect" kind)))))))))
@@ -206,8 +202,7 @@
                               ftag
                               (lambda _ (error "Nested fork inside branch not permitted")))))
                    (%record-active-big! plane)
-                   (atomic-box-set! (.@ plane fork-branches-box)
-                             (+ (atomic-box-ref (.@ plane fork-branches-box)) 1))
+                   (atomic-box-update! (.@ plane fork-branches-box) (lambda (cur) (+ cur 1)))
                    (cons slot val)))
                candidate-slots))))))
 
@@ -243,8 +238,8 @@
                 (if (>= mid-headroom-mb 4096) mid-headroom-mb headroom-mb))))
       (let ((nan-i (cdr (assq 'nan-inf e1)))
             (r1-mb (cdr (assq 'reclaimed-mb e1))))
-        (atomic-box-set! (.@ plane total-nan-box) (+ (atomic-box-ref (.@ plane total-nan-box)) nan-i))
-        (atomic-box-set! (.@ sess reclaimed-mb-box) (+ (atomic-box-ref (.@ sess reclaimed-mb-box)) r1-mb))
+        (atomic-box-update! (.@ plane total-nan-box) (lambda (cur) (+ cur nan-i)))
+        (atomic-box-update! (.@ sess reclaimed-mb-box) (lambda (cur) (+ cur r1-mb)))
         `((chosen-slot        . ,(cdr (assq 'chosen-slot e1)))
           (target-tokens      . ,target-tokens)
           (epoch1-tokens      . ,e1-toks)

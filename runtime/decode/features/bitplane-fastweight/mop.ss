@@ -19,7 +19,8 @@
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   (import: "types.ss")
@@ -335,7 +336,7 @@
   (using (r rec :- bitplane-trace-recorder)
     (with-completion-fifo-gate r.mu
       (when (fx< r.event-count +bitplane-trace-max-events+)
-        (atomic-box-set! r.events-b (cons ev (atomic-box-ref r.events-b)))
+        (atomic-box-update! r.events-b (lambda (cur) (cons ev cur)))
         (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 

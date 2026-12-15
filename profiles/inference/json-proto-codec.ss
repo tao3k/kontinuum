@@ -38,7 +38,8 @@
                  <-json json<- sexp<- :sexp)
         (only-in :clan/poo/number Integer Real)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-mtime-s host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-path-expand)
-        (for-syntax (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-path-expand)))
+        (for-syntax (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-path-expand))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export Record
         String
@@ -477,7 +478,7 @@
              (pair? (cdr expr))
              (pair? (cddr expr))
              (string? (caddr expr)))
-      (atomic-box-set! acc-box (cons (host-storage-path-expand (caddr expr) src-dir) (atomic-box-ref acc-box)))
+      (atomic-box-update! acc-box (lambda (cur) (cons (host-storage-path-expand (caddr expr) src-dir) cur)))
       (begin
         (scan-json-proto! (car expr) src-dir acc-box)
         (scan-json-proto! (cdr expr) src-dir acc-box)))))

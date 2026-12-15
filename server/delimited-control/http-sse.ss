@@ -41,7 +41,8 @@
         :tao3k/kontinuum/server/delimited-control/http-proof-routes
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
 
 (export
   idwr-openai-sse-admitted?
@@ -297,16 +298,14 @@
                         (lambda () (pair? (remote-moe-stats client)))))))
     (unless alive?
       (let ((old-proc (atomic-box-ref (.@ sess proc-box)))
-            (new-port (atomic-box-ref (.@ eng next-port-box))))
-        (atomic-box-set! (.@ eng next-port-box) (+ new-port 1))
+            (new-port (atomic-box-update/old! (.@ eng next-port-box) (lambda (cur) (+ cur 1)))))
         (when old-proc
           (with-catch %http-sse-record-fault! (lambda () (host-process-handle-status old-proc)))
           (with-catch %http-sse-record-fault! (lambda () (host-port-close! old-proc))))
         (atomic-box-set! (.@ sess proc-box) #f)
         (atomic-box-set! (.@ sess client-box) #f)
         (session-open-worker! sess (car (host-process-command-line)) new-port)
-        (atomic-box-set! (.@ eng crashes-recovered-box)
-                  (+ (atomic-box-ref (.@ eng crashes-recovered-box)) 1))
+        (atomic-box-update! (.@ eng crashes-recovered-box) (lambda (cur) (+ cur 1)))
         (atomic-box-set! (.@ eng resumed-ok-box) 1)))))
 
 (def (%extract-chat-turns-wire req fallback-body)
@@ -337,7 +336,7 @@
            (with-token-stream-handler
              strm
              (lambda (_step _tid piece)
-               (atomic-box-set! pieces (cons piece (atomic-box-ref pieces))))
+               (atomic-box-update! pieces (lambda (cur) (cons piece cur))))
              (lambda (_step _tid _piece) #f)
              (lambda ()
                (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy enable-thinking?))))
@@ -468,7 +467,7 @@
                                           (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'token) 'send-200-and-chunk)
                                             (send-sse-headers!))
                                           (unless (atomic-box-ref disconn?)
-                                            (atomic-box-set! sent-cnt (+ (atomic-box-ref sent-cnt) 1))
+                                            (atomic-box-update! sent-cnt (lambda (cur) (+ cur 1)))
                                             (with-catch
                                               (lambda (_e)
                                                 (atomic-box-set! disconn? #t)

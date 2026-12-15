@@ -37,7 +37,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .mix .call)
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
-        :tao3k/kontinuum/std/lease/moe-exfold-tripath)
+        :tao3k/kontinuum/std/lease/moe-exfold-tripath
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export +expert-tier-cold+
         +expert-tier-q2-warm+
@@ -241,16 +242,16 @@
                    (nb (expert-tier-bytes new-tier q4b q2b eorab)))
                (when (> ob 0)
                  (cond
-                  ((= rank 0) (atomic-box-set! floor-bytes-b (max 0 (- (atomic-box-ref floor-bytes-b) ob))))
-                  ((eq? old-tier +expert-tier-q4-hot+)  (atomic-box-set! q4-dyn-bytes-b (max 0 (- (atomic-box-ref q4-dyn-bytes-b) ob))))
-                  ((eq? old-tier +expert-tier-q2-eora+) (atomic-box-set! q2-eora-bytes-b (max 0 (- (atomic-box-ref q2-eora-bytes-b) ob))))
-                  ((eq? old-tier +expert-tier-q2-warm+) (atomic-box-set! q2-warm-bytes-b (max 0 (- (atomic-box-ref q2-warm-bytes-b) ob))))))
+                  ((= rank 0) (atomic-box-update! floor-bytes-b (lambda (cur) (max 0 (- cur ob)))))
+                  ((eq? old-tier +expert-tier-q4-hot+)  (atomic-box-update! q4-dyn-bytes-b (lambda (cur) (max 0 (- cur ob)))))
+                  ((eq? old-tier +expert-tier-q2-eora+) (atomic-box-update! q2-eora-bytes-b (lambda (cur) (max 0 (- cur ob)))))
+                  ((eq? old-tier +expert-tier-q2-warm+) (atomic-box-update! q2-warm-bytes-b (lambda (cur) (max 0 (- cur ob)))))))
                (when (> nb 0)
                  (cond
-                  ((= rank 0) (atomic-box-set! floor-bytes-b (+ (atomic-box-ref floor-bytes-b) nb)))
-                  ((eq? new-tier +expert-tier-q4-hot+)  (atomic-box-set! q4-dyn-bytes-b (+ (atomic-box-ref q4-dyn-bytes-b) nb)))
-                  ((eq? new-tier +expert-tier-q2-eora+) (atomic-box-set! q2-eora-bytes-b (+ (atomic-box-ref q2-eora-bytes-b) nb)))
-                  ((eq? new-tier +expert-tier-q2-warm+) (atomic-box-set! q2-warm-bytes-b (+ (atomic-box-ref q2-warm-bytes-b) nb))))))))
+                  ((= rank 0) (atomic-box-update! floor-bytes-b (lambda (cur) (+ cur nb))))
+                  ((eq? new-tier +expert-tier-q4-hot+)  (atomic-box-update! q4-dyn-bytes-b (lambda (cur) (+ cur nb))))
+                  ((eq? new-tier +expert-tier-q2-eora+) (atomic-box-update! q2-eora-bytes-b (lambda (cur) (+ cur nb))))
+                  ((eq? new-tier +expert-tier-q2-warm+) (atomic-box-update! q2-warm-bytes-b (lambda (cur) (+ cur nb)))))))))
          ;; Pick C4-weakest unpinned dynamic (`rank > 0`, `pins == 0`) slot matching `pred`.
          (pick-weakest-unpinned
            (lambda (pred skip-key)
@@ -292,7 +293,7 @@
                          (when (> saved 0)
                            (adjust-tier-bytes! (%slot-rank vs) old-t +expert-tier-q2-warm+)
                            (%slot-tier-set! vs +expert-tier-q2-warm+)
-                           (atomic-box-set! demotions-b (+ (atomic-box-ref demotions-b) 1))
+                           (atomic-box-update! demotions-b (lambda (cur) (+ cur 1)))
                            (set! freed (+ freed saved))
                            (lp-a)))))))
                ;; Stage B: Evict C4-weakest unpinned resident leaves to `cold-nvme`
@@ -307,11 +308,11 @@
                               (saved (expert-tier-bytes old-t q4b q2b eorab)))
                          (adjust-tier-bytes! (%slot-rank vs) old-t +expert-tier-cold+)
                          (when (%slot-pref? vs)
-                           (atomic-box-set! prefetch-b (max 0 (- (atomic-box-ref prefetch-b) saved)))
-                           (atomic-box-set! pref-wasted-b (+ (atomic-box-ref pref-wasted-b) 1))
+                           (atomic-box-update! prefetch-b (lambda (cur) (max 0 (- cur saved))))
+                           (atomic-box-update! pref-wasted-b (lambda (cur) (+ cur 1)))
                            (update-ema! 0))
                          (hash-remove! slots-ht vk)
-                         (atomic-box-set! evictions-b (+ (atomic-box-ref evictions-b) 1))
+                         (atomic-box-update! evictions-b (lambda (cur) (+ cur 1)))
                          (set! freed (+ freed saved))
                          (lp-b))))))
                freed)))
@@ -325,9 +326,9 @@
                  (cond
                   ((>= pr 1) (atomic-box-set! horizon-b 0))
                   ((< next eff-thrash-min)
-                   (atomic-box-set! horizon-b (max 0 (- (atomic-box-ref horizon-b) 1))))
+                   (atomic-box-update! horizon-b (lambda (cur) (max 0 (- cur 1)))))
                   ((and (>= next (+ eff-thrash-min 2500)) (< (atomic-box-ref horizon-b) eff-max-h))
-                   (atomic-box-set! horizon-b (+ (atomic-box-ref horizon-b) 1))))))))
+                   (atomic-box-update! horizon-b (lambda (cur) (+ cur 1)))))))))
          ;; Release oldest prefill layer when sliding prefill window exceeds `eff-pf-cap`.
          (enforce-prefill-window!
            (lambda (incoming-layer)
@@ -355,9 +356,9 @@
                               (saved (expert-tier-bytes old-t q4b q2b eorab)))
                          (adjust-tier-bytes! (%slot-rank s) old-t +expert-tier-cold+)
                          (when (%slot-pref? s)
-                           (atomic-box-set! prefetch-b (max 0 (- (atomic-box-ref prefetch-b) saved))))
+                           (atomic-box-update! prefetch-b (lambda (cur) (max 0 (- cur saved)))))
                          (hash-remove! slots-ht k)
-                         (atomic-box-set! evictions-b (+ (atomic-box-ref evictions-b) 1))
+                         (atomic-box-update! evictions-b (lambda (cur) (+ cur 1)))
                          (set! freed (+ freed saved))))))
                  (hash-keys slots-ht))
                freed))))
@@ -432,7 +433,7 @@
                           (not (integer? c4-rank)) (< c4-rank 1) (> c4-rank 255))
                       (values 'bad-args +expert-tier-cold+ 0))
                      (else
-                      (atomic-box-set! epoch-b (+ (atomic-box-ref epoch-b) 1))
+                      (atomic-box-update! epoch-b (lambda (cur) (+ cur 1)))
                       (when (eq? (atomic-box-ref phase-b) 'prefill)
                         (enforce-prefill-window! layer))
                       (let* ((k    (cons layer expert))
@@ -454,8 +455,8 @@
                             (when (%slot-pref? cur)
                               (let ((pb (expert-tier-bytes (%slot-tier cur) q4b q2b eorab)))
                                 (%slot-pref-set! cur #f)
-                                (atomic-box-set! prefetch-b (max 0 (- (atomic-box-ref prefetch-b) pb)))
-                                (atomic-box-set! pref-hits-b (+ (atomic-box-ref pref-hits-b) 1))
+                                (atomic-box-update! prefetch-b (lambda (cur) (max 0 (- cur pb))))
+                                (atomic-box-update! pref-hits-b (lambda (cur) (+ cur 1)))
                                 (update-ema! 10000)))
                             (values 'hit (%slot-tier cur) 0))
                           ;; 2. Cold miss: try zero-I/O ExFold if non-protected & table given!
@@ -472,7 +473,7 @@
                                                   (lp (cdr cs)))))))))
                             (if folded?
                               (begin
-                                (atomic-box-set! exfold-hits-b (+ (atomic-box-ref exfold-hits-b) 1))
+                                (atomic-box-update! exfold-hits-b (lambda (cur) (+ cur 1)))
                                 (values 'exfold-zero 'exfold-zero 0))
                               ;; 3. Load at `want` precision (degrading gracefully to `q2-warm` if tight).
                               (let* ((want-b (expert-tier-bytes want q4b q2b eorab))
@@ -488,9 +489,9 @@
                                     (adjust-tier-bytes! c4-rank +expert-tier-cold+ final-t)
                                     (hash-put! slots-ht k (%mk-slot layer expert final-t c4-rank (atomic-box-ref epoch-b) #f))
                                     (cond
-                                     ((eq? final-t +expert-tier-q4-hot+)  (atomic-box-set! q4-loads-b (+ (atomic-box-ref q4-loads-b) 1)))
-                                     ((eq? final-t +expert-tier-q2-eora+) (atomic-box-set! q2-eora-loads-b (+ (atomic-box-ref q2-eora-loads-b) 1)))
-                                     (else (atomic-box-set! q2-loads-b (+ (atomic-box-ref q2-loads-b) 1))))
+                                     ((eq? final-t +expert-tier-q4-hot+)  (atomic-box-update! q4-loads-b (lambda (cur) (+ cur 1))))
+                                     ((eq? final-t +expert-tier-q2-eora+) (atomic-box-update! q2-eora-loads-b (lambda (cur) (+ cur 1))))
+                                     (else (atomic-box-update! q2-loads-b (lambda (cur) (+ cur 1)))))
                                     (values 'loaded final-t io-b))))))))))))
               ;; Pin/unpin active GPU wave expert (pinned experts are NEVER demoted or evicted!).
               .pin!:
@@ -530,7 +531,7 @@
                             (begin
                               (adjust-tier-bytes! (%slot-rank s) old-t target-tier)
                               (%slot-tier-set! s target-tier)
-                              (atomic-box-set! demotions-b (+ (atomic-box-ref demotions-b) 1))
+                              (atomic-box-update! demotions-b (lambda (cur) (+ cur 1)))
                               (values 'demoted (- ob nb))))))))))
               ;; Record cross-layer co-activation edge `(L, src-e) -> (L+1, dst-e)`.
               .record-coactivation!:
@@ -578,13 +579,13 @@
                                   (begin
                                     (adjust-tier-bytes! rank +expert-tier-cold+ +expert-tier-q2-warm+)
                                     (hash-put! slots-ht k (%mk-slot tgt-l dst-e +expert-tier-q2-warm+ rank (atomic-box-ref epoch-b) #t))
-                                    (atomic-box-set! prefetch-b (+ (atomic-box-ref prefetch-b) q2b))
-                                    (atomic-box-set! pref-issued-b (+ (atomic-box-ref pref-issued-b) 1))
+                                    (atomic-box-update! prefetch-b (lambda (cur) (+ cur q2b)))
+                                    (atomic-box-update! pref-issued-b (lambda (cur) (+ cur 1)))
                                     (lp (cdr xs) (+ taken 1) (cons (list tgt-l dst-e +expert-tier-q2-warm+) out)))))))))))))
               .record-prefetch-miss!:
                 (lambda ()
                   (with-completion-fifo-gate mu
-                    (atomic-box-set! pref-wasted-b (+ (atomic-box-ref pref-wasted-b) 1))
+                    (atomic-box-update! pref-wasted-b (lambda (cur) (+ cur 1)))
                     (update-ema! 0)
                     (atomic-box-ref horizon-b)))
               .release-prefill-layer!:
@@ -607,7 +608,7 @@
                              (fb1  (free-bytes))
                              (give (min req-bytes fb1)))
                         (when (> give 0)
-                          (atomic-box-set! budget-b (- (atomic-box-ref budget-b) give)))
+                          (atomic-box-update! budget-b (lambda (cur) (- cur give))))
                         give))))
               .grow-budget-from-arbitrage!:
                 (lambda (grant-bytes)
@@ -615,7 +616,7 @@
                     (if (or (closed?) (<= grant-bytes 0))
                       (atomic-box-ref budget-b)
                       (begin
-                        (atomic-box-set! budget-b (+ (atomic-box-ref budget-b) grant-bytes))
+                        (atomic-box-update! budget-b (lambda (cur) (+ cur grant-bytes)))
                         (atomic-box-ref budget-b)))))
               .snapshot:
                 (lambda ()

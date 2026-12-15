@@ -36,7 +36,8 @@
         (only-in :clan/poo/object .o .mix .call)
         :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
-        :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool)
+        :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export (struct-out kv-layer-pair-fold-result)
         (struct-out kv-span-descriptor)
@@ -323,7 +324,7 @@
                     'kv-over-quota)
                    (else
                     (hash-put! kv-spans-ht (kv-span-descriptor-span-id sp) sp)
-                    (atomic-box-set! kv-used-b (+ (atomic-box-ref kv-used-b) (kv-span-descriptor-bytes sp)))
+                    (atomic-box-update! kv-used-b (lambda (cur) (+ cur (kv-span-descriptor-bytes sp))))
                     'registered))))
             ;; Stage 1 -> Stage 2 strictly ordered KV -> Expert arbitrage:
             ;;   Phase 1a: If `fold-pair` provided & admissible, fold adjacent middle-deep KV layers.
@@ -341,7 +342,7 @@
                       ;; 1. First tap any unallocated free reserve within floor cap.
                       (let ((take-res (min req-bytes (atomic-box-ref free-res-b))))
                         (when (> take-res 0)
-                          (atomic-box-set! free-res-b (- (atomic-box-ref free-res-b) take-res))
+                          (atomic-box-update! free-res-b (lambda (cur) (- cur take-res)))
                           (set! freed (+ freed take-res))))
                       ;; 2. Apply verified MiniCache cross-layer KV fold savings if admitted.
                       (when (and (< freed req-bytes)
@@ -350,8 +351,8 @@
                         (let* ((sb   (kv-layer-pair-fold-result-saved-bytes fold-res))
                                (give (min (- req-bytes freed) (min sb (atomic-box-ref kv-quota-b)))))
                           (when (and (> give 0) (<= (atomic-box-ref kv-used-b) (- (atomic-box-ref kv-quota-b) give)))
-                            (atomic-box-set! kv-quota-b (- (atomic-box-ref kv-quota-b) give))
-                            (atomic-box-set! kv-folded-bytes (+ (atomic-box-ref kv-folded-bytes) give))
+                            (atomic-box-update! kv-quota-b (lambda (cur) (- cur give)))
+                            (atomic-box-update! kv-folded-bytes (lambda (cur) (+ cur give)))
                             (set! freed (+ freed give)))))
                       ;; 3. Ascent VoI recompute eviction of eligible non-anchor unpinned KV spans.
                       (when (< freed req-bytes)
@@ -359,7 +360,7 @@
                                (avail  (kv-free))
                                (from-f (min need avail)))
                           (when (> from-f 0)
-                            (atomic-box-set! kv-quota-b (- (atomic-box-ref kv-quota-b) from-f))
+                            (atomic-box-update! kv-quota-b (lambda (cur) (- cur from-f)))
                             (set! freed (+ freed from-f)))
                           (when (< freed req-bytes)
                             (let ((picked (ascent-select-recompute-kv-spans
@@ -373,21 +374,21 @@
                                         (sb  (kv-span-descriptor-bytes sp)))
                                     (when (hash-key? kv-spans-ht sid)
                                       (hash-remove! kv-spans-ht sid)
-                                      (atomic-box-set! kv-used-b (max 0 (- (atomic-box-ref kv-used-b) sb)))
-                                      (atomic-box-set! kv-recomp-evicts (+ (atomic-box-ref kv-recomp-evicts) 1))
+                                      (atomic-box-update! kv-used-b (lambda (cur) (max 0 (- cur sb))))
+                                      (atomic-box-update! kv-recomp-evicts (lambda (cur) (+ cur 1)))
                                       ;; Shrink kv_quota FIRST before crediting experts!
                                       (let ((give (min sb (atomic-box-ref kv-quota-b))))
-                                        (atomic-box-set! kv-quota-b (- (atomic-box-ref kv-quota-b) give))
+                                        (atomic-box-update! kv-quota-b (lambda (cur) (- cur give)))
                                         (set! freed (+ freed give))))))
                                 picked)))))
                       ;; Stage 2: ONLY after physical release & KV shrink, credit Expert Pool!
                       (if (<= freed 0)
                         (values 'no-eligible-kv 0)
                         (begin
-                          (atomic-box-set! exp-quota-b (+ (atomic-box-ref exp-quota-b) freed))
+                          (atomic-box-update! exp-quota-b (lambda (cur) (+ cur freed)))
                           (when exp-pool
                             (.call exp-pool .grow-budget-from-arbitrage! freed))
-                          (atomic-box-set! kv->exp-xfers (+ (atomic-box-ref kv->exp-xfers) 1))
+                          (atomic-box-update! kv->exp-xfers (lambda (cur) (+ cur 1)))
                           (record-peak!)
                           (values 'transferred freed)))))))
             ;; Stage 1 -> Stage 2 strictly ordered Expert -> KV arbitrage:
@@ -401,20 +402,20 @@
                     (values 'rejected 0)
                     (let* ((from-res (min req-bytes (atomic-box-ref free-res-b)))
                            (_        (when (> from-res 0)
-                                       (atomic-box-set! free-res-b (- (atomic-box-ref free-res-b) from-res))))
+                                       (atomic-box-update! free-res-b (lambda (cur) (- cur from-res)))))
                            (rem      (- req-bytes from-res))
                            (from-exp (if (and (> rem 0) exp-pool)
                                        (let ((g (.call exp-pool .shrink-budget-for-arbitrage! rem)))
                                          (min g (atomic-box-ref exp-quota-b)))
                                        0)))
                       (when (> from-exp 0)
-                        (atomic-box-set! exp-quota-b (- (atomic-box-ref exp-quota-b) from-exp)))
+                        (atomic-box-update! exp-quota-b (lambda (cur) (- cur from-exp))))
                       (let ((total (+ from-res from-exp)))
                         (if (<= total 0)
                           (values 'no-reclaimable-experts 0)
                           (begin
-                            (atomic-box-set! kv-quota-b (+ (atomic-box-ref kv-quota-b) total))
-                            (atomic-box-set! exp->kv-xfers (+ (atomic-box-ref exp->kv-xfers) 1))
+                            (atomic-box-update! kv-quota-b (lambda (cur) (+ cur total)))
+                            (atomic-box-update! exp->kv-xfers (lambda (cur) (+ cur 1)))
                             (record-peak!)
                             (values 'transferred total))))))))
             .snapshot:

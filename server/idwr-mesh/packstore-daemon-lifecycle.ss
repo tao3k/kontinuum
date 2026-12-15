@@ -36,7 +36,8 @@
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (.def (MeshPackstoreDaemonLifecycle. self)
   cache-engine: 'emmu-cache
@@ -218,19 +219,16 @@
                            (not (atomic-box-ref (.@ lc draining-box))))
                   (with-exception-catcher
                     (lambda (_e)
-                      (atomic-box-set! (.@ lc periodic-errors-box)
-                                (+ (atomic-box-ref (.@ lc periodic-errors-box)) 1)))
+                      (atomic-box-update! (.@ lc periodic-errors-box) (lambda (cur) (+ cur 1))))
                     (lambda ()
                       (let ((ck (mesh-with-owned-lock (.@ gw gpu-mutex)
                                   (lambda ()
                                     (when p-on-tick (p-on-tick gw))
                                     (packstore-checkpoint-paged-bank! gw manifest-path: p-mpath)))))
                         (when (cdr (assoc 'ok ck))
-                          (atomic-box-set! (.@ lc periodic-ckpts-box)
-                                    (+ (atomic-box-ref (.@ lc periodic-ckpts-box)) 1))
+                          (atomic-box-update! (.@ lc periodic-ckpts-box) (lambda (cur) (+ cur 1)))
                           (when (cdr (assoc 'rotated-prev ck))
-                            (atomic-box-set! (.@ lc periodic-rots-box)
-                                      (+ (atomic-box-ref (.@ lc periodic-rots-box)) 1)))))))
+                            (atomic-box-update! (.@ lc periodic-rots-box) (lambda (cur) (+ cur 1))))))))
                   (lp))))
             'idwr-periodic-checkpoint))))
     lc))

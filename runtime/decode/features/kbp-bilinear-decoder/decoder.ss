@@ -16,7 +16,8 @@
         :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   default-substrate-telemetry-sink
@@ -214,7 +215,7 @@
              (hit (hash-get mp key)))
         (when hit
           (hash-remove! mp key)
-          (atomic-box-set! ob (%y0-cache-remove-key (:- (atomic-box-ref ob (memory-order acquire)) :list) key) (memory-order release)))
+          (atomic-box-update! ob (lambda (cur) (%y0-cache-remove-key (:- cur :list) key))))
         hit))))
 
 (def (kbp-decoder-record-plane1-skip! (d : kbp-progressive-bitplane-decoder)

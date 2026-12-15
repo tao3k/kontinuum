@@ -54,7 +54,8 @@
                  host-storage-open-input-file host-storage-path-expand host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-port-close! host-port-read-subu8vector! host-port-input-byte-position! host-port-write-subu8vector!))
+                 host-port-close! host-port-read-subu8vector! host-port-input-byte-position! host-port-write-subu8vector!)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   +op-idwr-full-prefill+
@@ -200,7 +201,7 @@
         (set! (full-rt-worker-ctx-active-slot st) slot)
         (set! (full-rt-worker-ctx-backend st) #f)
         (atomic-box-set! (.@ host active-slot-box) slot)
-        (atomic-box-set! (.@ host swap-cnt-box) (+ (atomic-box-ref (.@ host swap-cnt-box)) 1))))))
+        (atomic-box-update! (.@ host swap-cnt-box) (lambda (cur) (+ cur 1)))))))
 
 (def (%prog-unique-weight-dtypes prog)
   (let ((nw (:- (gpu-program-n-weights prog) :fixnum))
@@ -410,7 +411,7 @@
                         (cons in-tok (full-rt-worker-ctx-live-kv-rev st)))
                   (set! (full-rt-worker-ctx-live-kv-len st)
                         (fx+ (full-rt-worker-ctx-live-kv-len st) 1))
-                  (atomic-box-set! (.@ host step-cnt-box) (+ (atomic-box-ref (.@ host step-cnt-box)) 1))
+                  (atomic-box-update! (.@ host step-cnt-box) (lambda (cur) (+ cur 1)))
                   (%write-frame+payload! conn hdr out-u8 plen)
                   (force-output conn))))))))))
 
@@ -502,7 +503,7 @@
                       ;; 2. Stream tokens via Span-First, Epistemic, or modular decode engine
                       (let* ((emit-token!
                               (lambda (tok-id)
-                                (atomic-box-set! emitted-rev (cons tok-id (atomic-box-ref emitted-rev)))
+                                (atomic-box-update! emitted-rev (lambda (cur) (cons tok-id cur)))
                                 (unless (atomic-box-ref broken?)
                                   (let* ((st-i (atomic-box-ref step-box))
                                          (plen (model-session-decode-token->utf8! rt tok-id #f out-u8))
@@ -510,7 +511,7 @@
                                          (hdr  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
                                                  (list tok-id st-i plen (atomic-box-ref wave-rss)))))
                                     (atomic-box-set! step-box (+ st-i 1))
-                                    (atomic-box-set! (.@ host step-cnt-box) (+ (atomic-box-ref (.@ host step-cnt-box)) 1))
+                                    (atomic-box-update! (.@ host step-cnt-box) (lambda (cur) (+ cur 1)))
                                     (when (> (+ (atomic-box-ref wave-pos) need) 24576)
                                       (flush-wave!))
                                     (unless (atomic-box-ref broken?)

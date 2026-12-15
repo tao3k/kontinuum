@@ -41,7 +41,8 @@
         "thought-graph-fold.ss"
         "thought-graph-ascent-bridge.ss"
         "thought-graph-wy-fold.ss"
-        "thought-graph-mcone-actor.ss" :std/sync/atomic)
+        "thought-graph-mcone-actor.ss" :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
   +lemma-capsule-magic+
@@ -572,7 +573,7 @@
                                           (else (string-append (symbol->string hid) ":lemma:ok"))))
                                    (rp  (make-thought-hole-risk-profile hid 0.993 0.003 68))
                                    (vec (let ((v (make-f32vector 8 0.05))) v)))
-                              (atomic-box-set! profs-box (cons rp (atomic-box-ref profs-box)))
+                              (atomic-box-update! profs-box (lambda (cur) (cons rp cur)))
                               (make-thought-mcone-hole-solution
                                 hid pl dirty-per-hole (list vec vec vec vec) rp)))
                           meta-holes: spanned)))

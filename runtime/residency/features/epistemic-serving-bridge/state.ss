@@ -14,6 +14,7 @@
 ;;; Strictly ZERO direct C/FFI imports.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
@@ -209,18 +210,17 @@
 
 (def (epistemic-register-fact-observer! (id : :symbol) (fn : :procedure)) => :void
   (with-bridge-lock %epistemic-fact-observers-mu
-    (let ((cur (atomic-box-ref %epistemic-fact-observers-box (memory-order acquire))))
-      (atomic-box-set! %epistemic-fact-observers-box
-                       (cons (cons id fn) (filter (lambda (p) (not (eq? (car p) id))) cur))
-                       (memory-order release))))
+    (atomic-box-update! %epistemic-fact-observers-box
+                        (lambda (cur)
+                          (cons (cons id fn)
+                                (filter (lambda (p) (not (eq? (car p) id))) cur)))))
   (void))
 
 (def (epistemic-unregister-fact-observer! (id : :symbol)) => :void
   (with-bridge-lock %epistemic-fact-observers-mu
-    (let ((cur (atomic-box-ref %epistemic-fact-observers-box (memory-order acquire))))
-      (atomic-box-set! %epistemic-fact-observers-box
-                       (filter (lambda (p) (not (eq? (car p) id))) cur)
-                       (memory-order release))))
+    (atomic-box-update! %epistemic-fact-observers-box
+                        (lambda (cur)
+                          (filter (lambda (p) (not (eq? (car p) id))) cur))))
   (void))
 
 (def (epistemic-register-bridge-observer! (br : epistemic-bridge)
