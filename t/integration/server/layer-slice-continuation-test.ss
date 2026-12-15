@@ -17,7 +17,8 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation)
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
+        :std/sync/atomic)
 
 (export layer-slice-continuation-test)
 
@@ -68,7 +69,7 @@
                 ;;    - Interleaved hot priority=1 Metal waves overwriting GPU `buf_X`!
                 (c-kont-batch-reset bc-slc)
                 (c-kont-batch-push bc-slc seq-slc pos tok #f)
-                (let* ((pbox (box 2))
+                (let* ((pbox (make-atomic-box 2))
                        (hot-run
                         (lambda (hot-tok)
                           (lambda ()

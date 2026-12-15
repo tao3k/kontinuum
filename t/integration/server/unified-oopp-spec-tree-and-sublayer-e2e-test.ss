@@ -43,7 +43,8 @@
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects)
+        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects
+        :std/sync/atomic)
 
 (export unified-oopp-spec-tree-and-sublayer-e2e-test)
 
@@ -152,16 +153,16 @@
                  => #t)
           (lp (fx+ p 1))))
       ;; Live SRFI-226 algebraic effect dispatch via dynamic OS VM sample thunk
-      (let* ((avail-b (box 40))
+      (let* ((avail-b (make-atomic-box 40))
              (all-tiers '(fp32-batched-super32 fp16-kv-2d-super32
                           int8-i8mm-kv-2d-super32 mixed-q8-q4-kv-2d-super32))
              (hdl (make-os-vm-pressure-kv-tier-handler
-                    (lambda () (unbox avail-b))
+                    (lambda () (atomic-box-ref avail-b))
                     recovery-delta-ids-fp16: '(rec-fp16)
                     recovery-delta-ids-int8: '(rec-int8)
                     recovery-delta-ids-mixed-q4: '(rec-mq4)))
              (probe (lambda (pct)
-                      (set-box! avail-b pct)
+                      (atomic-box-set! avail-b pct)
                       (with-oopp-effect-policy
                         (list hdl)
                         (lambda () (perform! 'emmu/select-kv-tier (list 0 all-tiers)))))))

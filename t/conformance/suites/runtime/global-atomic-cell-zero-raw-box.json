@@ -1,0 +1,37 @@
+{
+  "name": "global-atomic-cell-zero-raw-box",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/global_atomic_cell_zero_raw_box_safety_spec.qnt",
+  "main": "global_atomic_cell_zero_raw_box_safety_spec",
+  "sources": [
+    "runtime/continuation/features/dag-effects/effects.ss",
+    "runtime/inference-engine/dtype-bridge.ss"
+  ],
+  "fault": {
+    "anchor": "auxExecutions' = if (auxArmed) auxExecutions + 1 else auxExecutions,",
+    "mutant": "auxExecutions' = auxExecutions + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "prune-abort-aux-take-once-and-branch-corner",
+      "predicate": "verifiedCount >= 1 and prunedCount >= 1 and abortCount >= 1 and not(auxArmed) and auxExecutions == 1 and rngCalls >= 1 and childrenBranches >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "zero-double-aux-claim-or-counter-regression",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "raw-box-aux-thunk-double-invoke-race",
+      "traceFile": "dev/proofs/attacks/global-atomic-cell-aux-double-invoke-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

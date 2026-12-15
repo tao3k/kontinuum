@@ -193,13 +193,13 @@
         ;; Capture continuation `return-k` at this choice point!
         (call/cc
           (lambda (return-k)
-            (let ((rem-box     (box ranked))
-                  (sealed-box  (box #f))
-                  (parked-box  (box #f))
-                  (active-ch   (box #f)))
+            (let ((rem-box     (make-atomic-box ranked))
+                  (sealed-box  (make-atomic-box #f))
+                  (parked-box  (make-atomic-box #f))
+                  (active-ch   (make-atomic-box #f)))
               (def (try-next!)
                 ;; Re-filter remaining candidates through `:gerbil-ascent` CDCL pruner!
-                (let* ((cur-rem (unbox rem-box))
+                (let* ((cur-rem (atomic-box-ref rem-box))
                        (filtered
                         (if (and pruner (pair? cur-rem))
                           (let-values (((sv _lg) (.call pruner prune-candidates cur-rem dummy-prov '())))
@@ -208,18 +208,18 @@
                                 (vector-set! ctx 6 (fx+ (vector-ref ctx 6) sk))))
                             sv)
                           cur-rem)))
-                  (set-box! rem-box filtered)
+                  (atomic-box-set! rem-box filtered)
                   (if (null? filtered)
                     (begin
                       (vector-set! ctx 4 (fx- cur-dep 1))
                       (epistemic-fail! ctx #f))
                     (let ((ci (car filtered)))
-                      (set-box! rem-box (cdr filtered))
+                      (atomic-box-set! rem-box (cdr filtered))
                       ;; If outer commit-scope was previously parked on failure, recall parent in ~55 ms!
-                      (when (and commit? (unbox parked-box))
+                      (when (and commit? (atomic-box-ref parked-box))
                         (unless (idwr-emmu-scope-recall-cartridge! parent-scope dom cpath)
                           (error "epistemic-choose!: Tier-3 Cartridge recall failed" cpath))
-                        (set-box! parked-box #f))
+                        (atomic-box-set! parked-box #f))
                       (let ((chosen-scope
                              (if commit?
                                (let* ((ch    (idwr-emmu-scope-fork parent-scope cslot))
@@ -229,7 +229,7 @@
                                  (unless (idwr-emmu-scope-publish! ch sig delta ghost segment-role: 2)
                                    (idwr-emmu-scope-close! ch)
                                    (error "epistemic-choose!: child CoW publish failed" ci))
-                                 (set-box! active-ch ch)
+                                 (atomic-box-set! active-ch ch)
                                  (vector-set! ctx 7 ch)
                                  ch)
                                parent-scope)))
@@ -240,21 +240,21 @@
                             (lambda (_conflict)
                               (vector-set! ctx 5 (fx+ (vector-ref ctx 5) 1))
                               (when commit?
-                                (let ((ch (unbox active-ch)))
+                                (let ((ch (atomic-box-ref active-ch)))
                                   (when ch
                                     (idwr-emmu-scope-close! ch)
-                                    (set-box! active-ch #f)
+                                    (atomic-box-set! active-ch #f)
                                     (vector-set! ctx 7 #f)))
                                 ;; Lazy on-failure write-once Tier-3 park / < 1 us symbolic repark!
-                                (when (pair? (unbox rem-box))
-                                  (if (unbox sealed-box)
+                                (when (pair? (atomic-box-ref rem-box))
+                                  (if (atomic-box-ref sealed-box)
                                     (unless (idwr-emmu-scope-repark-symbolic! parent-scope)
                                       (error "epistemic-choose!: symbolic repark failed"))
                                     (begin
                                       (unless (idwr-emmu-scope-park-cartridge! parent-scope cpath verify-and-escape?: #t)
                                         (error "epistemic-choose!: Tier-3 park failed" cpath))
-                                      (set-box! sealed-box #t)))
-                                  (set-box! parked-box #t)))
+                                      (atomic-box-set! sealed-box #t)))
+                                  (atomic-box-set! parked-box #t)))
                               (try-next!))
                             (vector-ref ctx 0)))
                         (return-k `((idx       . ,ci)

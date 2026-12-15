@@ -42,7 +42,8 @@
         :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/superstage-fusion-rewriter
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/mimo-sparse-topm-driver)
+        :tao3k/kontinuum/runtime/decode/mimo-sparse-topm-driver
+        :std/sync/atomic)
 
 (export cross-op-superstage-and-sparse-splitk-pbt-test)
 
@@ -138,7 +139,7 @@
                  (dk     128)
                  (stride 1024)
                  (max-b  8)
-                 (sbox   (box 202607))
+                 (sbox   (make-atomic-box 202607))
                  (w-vec  (crucible-seed-f32-vec (* n-ch 4) 0.35 sbox))
                  (st-init (crucible-seed-f32-vec (* n-ch 4) 0.25 sbox))
                  (qkv-in (crucible-seed-f32-vec (* max-b stride) 0.85 sbox))
@@ -214,7 +215,7 @@
                 (let* ((H      (car cfg))
                        (B      (cadr cfg))
                        (has-ls (caddr cfg))
-                       (sbox   (box (+ 3030 H (* B 17) has-ls)))
+                       (sbox   (make-atomic-box (+ 3030 H (* B 17) has-ls)))
                        (yd     (crucible-seed-f32-vec (* B H) 0.75 sbox))
                        (src-m  (crucible-seed-f32-vec (* B H) 0.90 sbox))
                        (x-init (crucible-seed-f32-vec (* B H) 0.50 sbox))
@@ -283,7 +284,7 @@
                  (p-q8   (gpu-prog-resolve-pso! prog 7 "kont_direct_rmsnorm_qkv_vm_q4gpu_m8" -1 0 0 0 0))
                  (p-q16  (gpu-prog-resolve-pso! prog 7 "kont_direct_rmsnorm_qkv_vm_q4gpu_m16" -1 0 0 0 0))
                  (H      256) (Nq 128) (Nk 128) (max-b 12)
-                 (sbox   (box 7711))
+                 (sbox   (make-atomic-box 7711))
                  (bg-q   (%pack-q4-on-gpu! prog p-pack Nq H sbox))
                  (bg-k   (%pack-q4-on-gpu! prog p-pack Nk H sbox))
                  (x-vec  (crucible-seed-f32-vec (* max-b H) 0.90 sbox))
@@ -491,7 +492,7 @@
             (let* ((p-rn   (gpu-prog-resolve-pso! prog 1 "mg_router_norm_b" -1 0 0 0 0))
                  (p-rms  (gpu-prog-resolve-pso! prog 1 "mg_rmsnorm_b" -1 0 0 0 0))
                  (p-dual (gpu-prog-resolve-pso! prog 1 "mg_router_dual_norm_b" -1 0 0 0 0))
-                 (sbox   (box 9931)))
+                 (sbox   (make-atomic-box 9931)))
             (check (and (>= p-rn 0) (>= p-rms 0) (>= p-dual 0)) => #t)
             (for-each
               (lambda (cfg)

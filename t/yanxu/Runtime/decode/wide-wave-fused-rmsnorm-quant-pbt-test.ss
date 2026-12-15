@@ -39,7 +39,8 @@
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher
         :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter)
+        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        :std/sync/atomic)
 
 (export wide-wave-fused-rmsnorm-quant-pbt-test)
 
@@ -100,7 +101,7 @@
                  (p-rg8  (gpu-prog-resolve-pso! prog 1 "mg_rmsnorm_glu_q4gpu_m8" -1 0 0 0 0))
                  (p-rg16 (gpu-prog-resolve-pso! prog 1 "mg_rmsnorm_glu_q4gpu_m16" -1 0 0 0 0))
                  (K 256) (N 128) (max-B 20)
-                 (rng (box #x2468ACE1))
+                 (rng (make-atomic-box #x2468ACE1))
                  (bg  (%pack-q4-on-gpu! prog p-pack N K rng))
                  (bu  (%pack-q4-on-gpu! prog p-pack N K rng))
                  (xv  (crucible-seed-f32-vec (* max-B K) 0.7 rng))
@@ -171,7 +172,7 @@
                  (p-rq16  (gpu-prog-resolve-pso! prog +persistent-vm-lib-slot+ "kont_direct_rmsnorm_qkv_vm_q4gpu_m16" -1 0 0 0 0))
                  (K 256) (Nq 256) (Nk 128) (Nv 128) (max-B 20)
                  (gx (+ (%cdiv Nq 64) (%cdiv Nk 64) (%cdiv Nv 64)))
-                 (rng (box #x13579BDF))
+                 (rng (make-atomic-box #x13579BDF))
                  (bq  (%pack-q4-on-gpu! prog p-pack Nq K rng))
                  (bk  (%pack-q4-on-gpu! prog p-pack Nk K rng))
                  (bv  (%pack-q4-on-gpu! prog p-pack Nv K rng))

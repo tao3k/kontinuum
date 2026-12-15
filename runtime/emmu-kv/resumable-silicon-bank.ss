@@ -779,7 +779,7 @@
                (begin (%rsb-rollback-resume! reg checkpoint-id)
                       `((ok? . #f) (http-code . ,acode) (error . ,lease-or-err)
                         (resume-decision . ,dec) (evicted-idle-slots . ,ev-now)))
-               (let ((done? (box #f)))
+               (let ((done? (make-atomic-box #f)))
                  (dynamic-wind
                    void
                    (lambda ()
@@ -791,10 +791,10 @@
                                   (pf 'total-task-tokens) (pf 'cand-think-elide) (pf 'cand-jump-fwd)
                                   (pf 'allow-plane-b?) (pf 'allow-plane-a?) (pf 'verified-milestone?)
                                   (pf 'dred-clean?) (pf 'draft-window) (pf 'k-top))))
-                       (set-box! done? #t)
+                       (atomic-box-set! done? #t)
                        (append `((http-code . ,(if (cdr (assq 'ok? res)) 200 500))
                                  (resume-decision . ,dec) (checkpoint-id . ,checkpoint-id)
                                  (evicted-idle-slots . ,ev-now)) res)))
                    (lambda ()
-                     (unless (unbox done?) (%rsb-rollback-resume! reg checkpoint-id))
+                     (unless (atomic-box-ref done?) (%rsb-rollback-resume! reg checkpoint-id))
                      (dual-silicon-bank-release! bk lease-or-err)))))))))))

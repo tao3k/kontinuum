@@ -560,7 +560,7 @@
                     (goal-id : :symbol) (goal-deps : :list) (dirty-per-hole : :fixnum))
              (let-values (((doc0 spanned)
                            (render-thought-graph-ast-document holes goal-id goal-deps)))
-               (let* ((profs-box (box '()))
+               (let* ((profs-box (make-atomic-box '()))
                       (scout-rep
                         (run-thought-graph-mcone-coarse-to-fine!
                           doc0 spec
@@ -572,7 +572,7 @@
                                           (else (string-append (symbol->string hid) ":lemma:ok"))))
                                    (rp  (make-thought-hole-risk-profile hid 0.993 0.003 68))
                                    (vec (let ((v (make-f32vector 8 0.05))) v)))
-                              (set-box! profs-box (cons rp (unbox profs-box)))
+                              (atomic-box-set! profs-box (cons rp (atomic-box-ref profs-box)))
                               (make-thought-mcone-hole-solution
                                 hid pl dirty-per-hole (list vec vec vec vec) rp)))
                           meta-holes: spanned)))
@@ -581,7 +581,7 @@
                                  (export-certified-thought-lemma-capsule
                                    sr.final-source spec
                                    meta-holes: spanned
-                                   risk-profiles: (unbox profs-box)
+                                   risk-profiles: (atomic-box-ref profs-box)
                                    source-model-id: "Qwen3-4B-Scout-Ascend"
                                    source-silicon-tier: 'tier-c-heterogeneous
                                    min-logit-margin-milli: 52

@@ -46,11 +46,11 @@
     (test-case "1. XNU unpressured host prevents false 503 & pressured host never double-subtracts"
       (reset-memory-governor!)
       (apply-memory-envelope-policy! (make-mock-27b-envelope 16))
-      (let* ((probe-phys (box 220))
-             (probe-mmap (box 5070))
+      (let* ((probe-phys (make-atomic-box 220))
+             (probe-mmap (make-atomic-box 5070))
              (st (make-server-state-for-test 128 4096)))
         (memory-governor-set-test-probe!
-          (lambda () (values (unbox probe-phys) (unbox probe-mmap))))
+          (lambda () (values (atomic-box-ref probe-phys) (atomic-box-ref probe-mmap))))
         ;; Before any cold-layer eviction: fail-closed sees full 5290 MiB -> critical (3)
         (let ((lvl0 (memory-governor-tick! st '() 1000 (lambda (_s _h) (void)) #t)))
           (check lvl0 => 3)
@@ -70,7 +70,7 @@
           (check (hash-ref m1 "reclaimable_cold_mb") => 1300))
         ;; Case B: Pressured 8--16 GB Mac — XNU actually dropped 1300 MiB so mincore()=3770!
         ;; Exact cap `min(3770, max(0, 5070 - 1300)) = 3770` => ZERO double-subtraction!
-        (set-box! probe-mmap 3770)
+        (atomic-box-set! probe-mmap 3770)
         (let* ((lvl2 (memory-governor-tick! st '() 3000 (lambda (_s _h) (void)) #t))
                (m2   (memory-governor-metrics st)))
           (check lvl2 => 1)
@@ -78,7 +78,7 @@
           (check (hash-ref m2 "raw_unified_mb") => 3990)
           (check (hash-ref m2 "reclaimable_cold_mb") => 1300))
         ;; Case C: Fail-closed recovery when rolling-cold-layers drops back to 0!
-        (set-box! probe-mmap 5070)
+        (atomic-box-set! probe-mmap 5070)
         (apply-memory-envelope-policy! (make-mock-27b-envelope 0))
         (check (memory-governor-reclaimable-cold-mb) => 0)
         (let* ((lvl3 (memory-governor-tick! st '() 4000 (lambda (_s _h) (void)) #t))

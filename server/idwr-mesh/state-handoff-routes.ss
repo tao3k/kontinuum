@@ -29,7 +29,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-state)
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-state
+        :std/sync/atomic)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -198,7 +199,7 @@
                         (cached-tokens        . ,(max 0 (http-json-extract-int env "cached_tokens" 0)))
                         (created-at           . ,(http-json-extract-int env "created_at" 0))
                         (migrated-from        . ,src)
-                        (children-box         . ,(box 0))))
+                        (children-box         . ,(make-atomic-box 0))))
                  (status (state-handoff-store-import! gw rid dom rec)))
             (cond
              ((eq? status 'invalid-tenant-domain)

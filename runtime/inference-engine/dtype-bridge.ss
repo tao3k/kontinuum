@@ -28,7 +28,8 @@
                  q8-0-kv-quantize-dequant-f32! ptq1-quantize-dequant-f32!
                  quant-mxfp4-rows-f32! dequant-rows-f32!)
         (only-in :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
-                 kv-slot-bytes mla-slot-bytes))
+                 kv-slot-bytes mla-slot-bytes)
+        :std/sync/atomic)
 
 (export +dtype-f32+ +dtype-f16+ +dtype-q4-0+ +dtype-bf16+ +dtype-fp8-e4m3+
         +dtype-fp8-e5m2+ +dtype-q8-0+ +dtype-q4-k-m+ +dtype-q6-k+ +dtype-mxfp4+ +dtype-ptq1-0+
@@ -118,14 +119,14 @@
 ;; Deterministic SplitMix64 seeded f32vector delegating to `std/ops/hash-ops::splitmix64-step`.
 ;; When `rng-box` holds `< 0` (disk checkpoint load path), skip wasted PRNG work via C `calloc`.
 (def (alloc-seeded-f32 count scale rng-box)
-  (let ((st0 (unbox rng-box)))
+  (let ((st0 (atomic-box-ref rng-box)))
     (if (and (fixnum? st0) (fx< st0 0))
       (make-f32vector count 0.0)
       (let ((out (make-f32vector count 0.0))
             (sc  (exact->inexact scale)))
         (let lp ((i 0) (st st0))
           (if (fx>= i count)
-            (begin (set-box! rng-box st) out)
+            (begin (atomic-box-set! rng-box st) out)
             (let-values (((val nxt) (splitmix64-step st)))
               (let* ((r (arithmetic-shift val -40))
                      (u (fl- (fl* (fl/ (exact->inexact r) 16777216.0) 2.0) 1.0)))

@@ -47,7 +47,8 @@
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/server/delta-strata/timeline-binding)
+        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :std/sync/atomic)
 
 (export quad-tier-demotion-and-dag-merge-e2e-test)
 
@@ -346,7 +347,7 @@
                                         recovery-delta-ids-mixed-q4: '(qrec-q4))
                                       (make-delta-strata-resolver-handler reg)
                                       (make-exfold-cold-expert-handler spine '(2) extbl)
-                                      (make-epistemic-attention-telemetry-handler (box #f))
+                                      (make-epistemic-attention-telemetry-handler (make-atomic-box #f))
                                       (make-epistemic-vocab-entropy-handler 'allow)
                                       (make-gdn-commit-policy-handler #f))
                                 (lambda () (execute-unified-hybrid-oopp-wave/sse-guarded! cfg)))))

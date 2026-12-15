@@ -51,7 +51,8 @@
         :tao3k/kontinuum/runtime/decode/mimo-dark-slot-scheduler
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :std/sync/atomic)
 
 (export four-dim-unified-live-serving-bench-test)
 
@@ -61,12 +62,12 @@
 (def +op-gqa-attn+     7)
 (def +op-residual-add+ 21)
 
-(def (%lcg-next! (st : :box)) => :fixnum
-  (let* ((s  (fxand (:- (unbox st) :fixnum) #x7FFFFFFF))
+(def (%lcg-next! (st :~ atomic-box?)) => :fixnum
+  (let* ((s  (fxand (:- (atomic-box-ref st) :fixnum) #x7FFFFFFF))
          (nx (fxand (fx+ (fx* (fxand s #xFFFFF) 48271)
                          (fxarithmetic-shift-right s 11) 12345)
                     #x7FFFFFFF)))
-    (set-box! st nx)
+    (atomic-box-set! st nx)
     nx))
 
 (def (%u8-put-u16-le! (u8v : :u8vector) (off : :fixnum) (v : :fixnum))
@@ -107,7 +108,7 @@
                                 1 0)))
               (fxior sign (fxarithmetic-shift-left new-exp 10) (fx+ half-m inc))))))))))
 
-(def (%make-f32-weight-bytes (n : :fixnum) (rng : :box))
+(def (%make-f32-weight-bytes (n : :fixnum) (rng :~ atomic-box?))
   (let ((u8 (make-u8vector (fx* n 4) 0)))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
       (let* ((r (%lcg-next! rng))
@@ -115,7 +116,7 @@
         (%u8-put-u32-le! u8 (fx* i 4) (f32->u32-bits v))))
     u8))
 
-(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng : :box))
+(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng :~ atomic-box?))
   (let* ((nblk-row  (fxarithmetic-shift-right K 5))
          (row-bytes (fx* nblk-row 18))
          (u8        (make-u8vector (fx* N row-bytes) 0))
@@ -223,7 +224,7 @@
 (def (%build-4dim-transformer-graph (L : :fixnum) (H : :fixnum) (F : :fixnum)
                                     (h-q : :fixnum) (h-kv : :fixnum) (D : :fixnum)
                                     (kv-cap : :fixnum) (max-B : :fixnum))
-  (let* ((rng      (box #x4D1A2026))
+  (let* ((rng      (make-atomic-box #x4D1A2026))
          (kv-dim   (fx* h-kv D))
          (q-dim    (fx* h-q D))
          (sc-q     0.008)
@@ -397,7 +398,7 @@
     (test-case "2. Live Metal 3 Single-Tape Composed Dim 1A (Super32) + Dim 2 (Q4_0_GPU 256t PVM + AutoLock) + Dim 3 (MIMO B=4) + Dim 1B/4 (Quotient + Trace-JIT)"
       (let* ((L 4) (H 1024) (F 2048) (h-q 8) (h-kv 2) (D 128) (kv-cap 512) (max-B 8)
              (pos0 255) ;; `seq_len = 256` -> 8 Super32 blocks (`sink=2, local=2, mid=4` skippable!)
-             (rng  (box #xC01A4D1A))
+             (rng  (make-atomic-box #xC01A4D1A))
              (x1   (crucible-seed-f32-vec H 0.25 rng))
              (x4   (let ((v (make-f32vector (fx* 4 H) 0.0)))
                      (do ((b 0 (fx+ b 1))) ((fx>= b 4))

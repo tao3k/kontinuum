@@ -39,7 +39,8 @@
         "thought-graph-wy-fold.ss"
         "thought-graph-lemma-capsule.ss"
         "thought-graph-capsule-packstore.ss"
-        "thought-graph-frame-batch-driver.ss")
+        "thought-graph-frame-batch-driver.ss"
+        :std/sync/atomic)
 
 (export
   (struct-out byzantine-capsule-gossip-envelope)
@@ -226,7 +227,7 @@
            (p-votes (.@ pkt peer-votes))
            (p-cost  (.@ pkt verify-cost-us))
            (c       ev.capsule)
-           (route-b (box 'unverified)))
+           (route-b (make-atomic-box 'unverified)))
       (let-values (((ok? status mslot)
                     (byzantine-mesh-admit-pcm!
                       nd.mesh p-dig p-cap p-ep p-votes p-cost
@@ -236,7 +237,7 @@
                                 (sp-opt     (hash-get nd.spec-registry cp.spec-digest-u60)))
                             (if (or (not (fx= dig actual-dig)) (not sp-opt))
                               (begin
-                                (set-box! route-b 'byzantine-digest-or-spec-mismatch)
+                                (atomic-box-set! route-b 'byzantine-digest-or-spec-mismatch)
                                 #f)
                               (let ((rt (reconcile-cross-silicon-capsule-witness
                                           c (:- sp-opt ascent-think-spec)
@@ -245,10 +246,10 @@
                                           eps-hw-milli: eps-hw-milli
                                           tau-cert-milli: tau-cert-milli
                                           hmac-key-u60: hmac-key-u60)))
-                                (set-box! route-b rt)
+                                (atomic-box-set! route-b rt)
                                 (or (eq? rt 'tier-c-zero-rereason-l0-seeded)
                                     (eq? rt 'tier-c-tie-band-1wave-reanchor))))))))))
-        (let* ((rt   (unbox route-b))
+        (let* ((rt   (atomic-box-ref route-b))
                (avec (byzantine-epistemic-mesh-audit-vec nd.mesh))
                (ab   (byzantine-epistemic-mesh-audit-base nd.mesh))
                (v-ig (byzantine-mesh-audit-cell-byzantine-votes-ignored-ref avec ab))

@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
         :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :std/sync/atomic)
 
 (export actuator-super32-live-decode-lifecycle-test)
 
@@ -88,7 +89,7 @@
              (out-n    (fx* h-q D))
              (scale-fl (/ 1.0 (sqrt (exact->inexact D))))
              (sc-u32   (f32->u32-bits scale-fl))
-             (rng      (box #xAC705321))
+             (rng      (make-atomic-box #xAC705321))
              ;; Layer 0: SWA (kv_cap=512, swa=256), Layer 1: Global (kv_cap=1024, swa=0)
              (l0       (%seed-layer! prog h-q h-kv 512  D rng))
              (l1       (%seed-layer! prog h-q h-kv 1024 D rng))
@@ -100,8 +101,8 @@
                          '() (list h-q h-kv D 1024 0 0) (list scale-fl)))
              (act      (make-metal-wave-actuator prog))
              (tenc     (.@ act tape-encoder))
-             (cur-seq  (box 224))
-             (ref-hits (box 0))
+             (cur-seq  (make-atomic-box 224))
+             (ref-hits (make-atomic-box 0))
              ;; Prior custom op-rewriter emitting exact native reference Metal 3 GQA
              ;; whenever Super32 is disabled, bypassed (B>1), or fails closed (SWA wrap).
              (prior-fn
@@ -109,7 +110,7 @@
                  (if (not (fx= (u32vector-ref op 0) +mg-op-gqa-attn+))
                    0
                    (let* ((kv-cap (u32vector-ref op 28))
-                          (seq    (fxmin (unbox cur-seq) kv-cap))
+                          (seq    (fxmin (atomic-box-ref cur-seq) kv-cap))
                           (n-blks (fxquotient (fx+ seq 31) 32))
                           (c-blks (fxquotient (fx+ kv-cap 31) 32))
                           (pack   (fxior (fxarithmetic-shift-left 2 16) 2))
@@ -120,7 +121,7 @@
                                     (4 ,(%h-dev (u32vector-ref op 2)))
                                     (5 ,(%h-dev (u32vector-ref op 4)))
                                     (6 ,(%h-dev (device-gqa-super32-driver-stats-buf-id ref-drv))))))
-                     (set-box! ref-hits (fx+ (unbox ref-hits) 1))
+                     (atomic-box-set! ref-hits (fx+ (atomic-box-ref ref-hits) 1))
                      (emit-tg!
                        (device-gqa-super32-driver-p-ref-strided ref-drv)
                        h-q 1 1 128 1 1 bufs
@@ -135,7 +136,7 @@
                      1))))
              (dispatch-wave!
                (lambda (bn bp epoch)
-                 (set-box! cur-seq (fx+ bp 1))
+                 (atomic-box-set! cur-seq (fx+ bp 1))
                  (let* ((tk (.call act .submit-op-range! 0 2 bn bp 0 0 epoch))
                         (rc (.call act .wait-ticket! tk epoch)))
                    (.call act .release-tickets!)

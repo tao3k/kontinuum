@@ -21,7 +21,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        :std/sync/atomic)
 
 (export +ssf-cap-all+
         +ssf-default-static-cap-bytes+
@@ -665,7 +666,7 @@
               (esc-in (StreamingSiliconSession-escape-alist sess))
               (slot-bytes (cdr (assq 'slot-bytes geom)))
               (ev-now (%evict-for-plan! bank plan))
-              (committed? (box #f)))
+              (committed? (make-atomic-box #f)))
          (let-values (((aok? acode lease-or-err)
                        (dual-silicon-bank-acquire!
                          bank req-tenant
@@ -716,7 +717,7 @@
                          (when (eq? act 'emit-quarantine)
                            (StreamingSiliconFabricRegistry-quarantine-downgrades-total-set!
                              reg (+ (StreamingSiliconFabricRegistry-quarantine-downgrades-total reg) 1)))
-                         (set-box! committed? #t)))
+                         (atomic-box-set! committed? #t)))
                      (values #t 200 "text/event-stream"
                              (%format-emitted-segment-sse
                                checkpoint-id req-tenant act plan lease-or-err tot slot-bytes ev-now eff-tps exec-meta)
@@ -728,7 +729,7 @@
                                            (cons 'effective-task-tok-s eff-tps))
                                      plan))))
                  (lambda ()
-                   (unless (unbox committed?)
+                   (unless (atomic-box-ref committed?)
                      (%with-ssf-lock reg
                        (lambda ()
                          (when (eq? (StreamingSiliconSession-state sess) 'active)

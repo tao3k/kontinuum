@@ -16,7 +16,8 @@
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
-        :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline)
+        :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
+        :std/sync/atomic)
 
 (export DeltaStrataControlPlaneProto.
         make-delta-strata-control-plane)
@@ -40,9 +41,9 @@
         (bundle-fp-ht   (make-hash-table-eq))   ;; bundle-sym -> cached FNV-64 hex (O(1) post-load!)
         (bundle-lsig-ht (make-hash-table-eq))   ;; bundle-sym -> cached `#(pre layer-ht lm-head)`
         (retired-ht     (make-hash-table-eq))   ;; delta-id-sym -> retire-epoch
-        (epoch-b        (box 1))
-        (fp-comp-b      (box 0))
-        (fp-hits-b      (box 0))
+        (epoch-b        (make-atomic-box 1))
+        (fp-comp-b      (make-atomic-box 0))
+        (fp-hits-b      (make-atomic-box 0))
         (mtx            (make-completion-fifo-gate 'delta-strata-cp)))
     (def (with-lock thunk)
       (with-completion-fifo-gate mtx (thunk)))
@@ -51,20 +52,20 @@
             (lsig (bundle-layer-sigs bdl)))
         (hash-put! bundle-fp-ht bid dig)
         (hash-put! bundle-lsig-ht bid lsig)
-        (set-box! fp-comp-b (+ (unbox fp-comp-b) 1))
+        (atomic-box-set! fp-comp-b (+ (atomic-box-ref fp-comp-b) 1))
         dig))
     (def (lookup-bundle-fp! bid bdl)
       (let ((hit (hash-get bundle-fp-ht bid)))
         (if hit
           (begin
-            (set-box! fp-hits-b (+ (unbox fp-hits-b) 1))
+            (atomic-box-set! fp-hits-b (+ (atomic-box-ref fp-hits-b) 1))
             hit)
           (cache-bundle-fp! bid bdl))))
     (def (lookup-bundle-lsig! bid bdl)
       (let ((hit (hash-get bundle-lsig-ht bid)))
         (if hit
           (begin
-            (set-box! fp-hits-b (+ (unbox fp-hits-b) 1))
+            (atomic-box-set! fp-hits-b (+ (atomic-box-ref fp-hits-b) 1))
             hit)
           (begin
             (cache-bundle-fp! bid bdl)
@@ -82,7 +83,7 @@
         require-compressed?: req-comp?
         .registry: (lambda () reg)
         .norm-cap-bps: (lambda () ncap-bps)
-        .current-epoch: (lambda () (unbox epoch-b))
+        .current-epoch: (lambda () (atomic-box-ref epoch-b))
         .load-package!:
           (lambda ((dir : :string) (bid : :symbol) (dtag : :integer)
                    per-layer-norm-cap-bps: (lcap #f)
@@ -108,12 +109,12 @@
                       (begin
                         (hash-put! bundles-ht bid bdl)
                         (let ((cfp (cache-bundle-fp! bid bdl)))
-                          (set-box! epoch-b (+ (unbox epoch-b) 1))
+                          (atomic-box-set! epoch-b (+ (atomic-box-ref epoch-b) 1))
                           (values #t 200
                                   (hash ("bundle" (.call bdl .summary))
                                         ("content_fnv64" cfp)
                                         ("active_bank" bk-or-rsn)
-                                        ("epoch" (unbox epoch-b)))))))))))))
+                                        ("epoch" (atomic-box-ref epoch-b)))))))))))))
         .swap-package!:
           ;; Tight-cap atomic bundle replacement: checks `(cur - old + new) <= cap`
           ;; BEFORE mutating active registry; retires old deltas into GPU QSBR queue.
@@ -146,7 +147,7 @@
                                (old-norm (.@ old-bdl total-norm-bps))
                                (new-norm (.@ new-bdl-or-rsn total-norm-bps))
                                (eff-norm (+ (max 0 (- cur-norm old-norm)) new-norm))
-                               (rep      (if (integer? ep-ovr) ep-ovr (unbox epoch-b))))
+                               (rep      (if (integer? ep-ovr) ep-ovr (atomic-box-ref epoch-b))))
                           (cond
                            ((not (all-compressed? new-ds))
                             (values #f 409 'not-low-rank-compressed))
@@ -173,7 +174,7 @@
                                                  active-bank: last-bk))
                                        (cfp (cache-bundle-fp! new-bid sealed)))
                                   (hash-put! bundles-ht new-bid sealed)
-                                  (set-box! epoch-b (+ (max (unbox epoch-b) rep) 1))
+                                  (atomic-box-set! epoch-b (+ (max (atomic-box-ref epoch-b) rep) 1))
                                   (values #t 200
                                           (hash ("swapped_from"  (symbol->string old-bid))
                                                 ("bundle"        (.call sealed .summary))
@@ -181,7 +182,7 @@
                                                 ("retired_count" (length old-ds))
                                                 ("retire_epoch"  rep)
                                                 ("active_bank"   last-bk)
-                                                ("epoch"         (unbox epoch-b)))))
+                                                ("epoch"         (atomic-box-ref epoch-b)))))
                                 (let-values (((_ok bk) (.call reg .hot-load! (car xs))))
                                   (lp (cdr xs) bk)))))))))))))))
         .reclaim!:
@@ -215,7 +216,7 @@
                    ((not bdl) (values #f 404 'bundle-not-found))
                    ((not (= (.@ bdl domain-tag) dtag)) (values #f 403 'cross-tenant-denied))
                    (else
-                    (let ((man (save-sealed-peft-manifest! out-path bdl (unbox epoch-b))))
+                    (let ((man (save-sealed-peft-manifest! out-path bdl (atomic-box-ref epoch-b))))
                       (values #t 200
                               (hash ("path"       out-path)
                                     ("bundle_id"  (symbol->string bid))
@@ -281,7 +282,7 @@
                                     (hash ("base_model"   base)
                                           ("model_spec"   model-spec)
                                           ("domain_tag"   req-domain)
-                                          ("epoch"        (unbox epoch-b))
+                                          ("epoch"        (atomic-box-ref epoch-b))
                                           ("active_bank"  (hash-get rs "active_bank"))
                                           ("bundle_seals" ordered)
                                           ("policy_seal"  (fnv64-hex (fnv64-string payload))))))
@@ -424,7 +425,7 @@
           (lambda ()
             (with-lock
               (lambda ()
-                (hash ("epoch"        (unbox epoch-b))
+                (hash ("epoch"        (atomic-box-ref epoch-b))
                       ("norm_cap_bps" ncap-bps)
                       ("bundles"      (map (lambda (k) (.call (hash-get bundles-ht k) .summary))
                                            (hash-keys bundles-ht)))
@@ -435,8 +436,8 @@
               (lambda ()
                 (let ((rs (.call reg .snapshot)))
                   (hash ("delta_strata"              rs)
-                        ("fingerprint_hash_computes" (unbox fp-comp-b))
-                        ("fingerprint_cache_hits"    (unbox fp-hits-b)))))))
+                        ("fingerprint_hash_computes" (atomic-box-ref fp-comp-b))
+                        ("fingerprint_cache_hits"    (atomic-box-ref fp-hits-b)))))))
         .prometheus-text:
           (lambda ()
             (with-lock

@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :std/sync/atomic)
 
 (export q4gpu-persistent-megakernel-live-bench-test)
 
@@ -32,10 +33,10 @@
 (def +op-glu-linear+   5)
 (def +op-residual-add+ 21)
 
-(def (%lcg-next! (st : :box)) => :fixnum
-  (let* ((s  (fxand (:- (unbox st) :fixnum) #x7FFFFFFF))
+(def (%lcg-next! (st :~ atomic-box?)) => :fixnum
+  (let* ((s  (fxand (:- (atomic-box-ref st) :fixnum) #x7FFFFFFF))
          (nx (fxand (fx+ (fx* (fxand s #xFFFFF) 48271) (fxarithmetic-shift-right s 11) 12345) #x7FFFFFFF)))
-    (set-box! st nx)
+    (atomic-box-set! st nx)
     nx))
 
 (def (%u8-put-u16-le! (u8v : :u8vector) (off : :fixnum) (v : :fixnum))
@@ -76,7 +77,7 @@
                                 1 0)))
               (fxior sign (fxarithmetic-shift-left new-exp 10) (fx+ half-m inc))))))))))
 
-(def (%make-f32-weight-bytes (n : :fixnum) (rng : :box))
+(def (%make-f32-weight-bytes (n : :fixnum) (rng :~ atomic-box?))
   (let ((u8 (make-u8vector (fx* n 4) 0)))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
       (let* ((r (%lcg-next! rng))
@@ -84,7 +85,7 @@
         (%u8-put-u32-le! u8 (fx* i 4) (f32->u32-bits v))))
     u8))
 
-(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng : :box))
+(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng :~ atomic-box?))
   (let* ((nblk-row  (fxarithmetic-shift-right K 5))
          (row-bytes (fx* nblk-row 18))
          (u8        (make-u8vector (fx* N row-bytes) 0))
@@ -193,7 +194,7 @@
 
     (test-case "All 4 Q4_0_GPU subgraphs (QKV4, FFN-Chain2, FFN3, FFN4): 0-ULP x 5 waves, k-res=4 clamped safe, B=2 composition"
       (let* ((H 1024) (F 2048) (Nq 1024) (Nk 256) (Nv 256)
-             (rng  (box 991234))
+             (rng  (make-atomic-box 991234))
              (path (string-append "/tmp/kont-q4gpu-pvm-parity-" (number->string (fxand (%lcg-next! rng) #xFFFFF)) ".bin"))
              (specs
                (list
@@ -341,7 +342,7 @@
 
     (test-case "16-layer deep Q4_0_GPU FFN stack (H=1024, F=2048): 64 -> 48 -> 8 dispatches, 0-ULP, live Metal 3 speedup & E-Graph Auto-Lock"
       (let* ((H 1024) (F 2048) (n-layers 16)
-             (rng  (box 554433))
+             (rng  (make-atomic-box 554433))
              (path (string-append "/tmp/kont-q4gpu-pvm-16l-" (number->string (fxand (%lcg-next! rng) #xFFFFF)) ".bin"))
              (specs
                (let lp ((l 0) (acc '()))

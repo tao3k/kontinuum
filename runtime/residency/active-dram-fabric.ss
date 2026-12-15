@@ -103,8 +103,8 @@
          (sinks-eff   (fxmax 1 default-sinks))
          (xover-eff   (fxmax 1 crossover-batch))
          (gen-seq-b   (make-atomic-fxbox 0))
-         (slab-bytes-b (box 0))
-         (idx-bytes-b  (box 0))
+         (slab-bytes-b (make-atomic-box 0))
+         (idx-bytes-b  (make-atomic-box 0))
          (direct-hits-b   (make-atomic-fxbox 0))
          (sparse-hits-b   (make-atomic-fxbox 0))
          (saved-copies-b  (make-atomic-fxbox 0))
@@ -116,8 +116,8 @@
     (def (%closed?) (not (fx= (atomic-fxbox-ref closed-b (memory-order acquire)) 0)))
 
     (def (%total-used-locked)
-      (+ (unbox slab-bytes-b)
-         (unbox idx-bytes-b)
+      (+ (atomic-box-ref slab-bytes-b)
+         (atomic-box-ref idx-bytes-b)
          (* 2 eff-db-bank)))
 
     (def (%reclaim-slab-locked! slab)
@@ -126,8 +126,8 @@
         (let ((sid (dram-active-slab-slab-id slab)))
           (when (eq? (hash-get slabs-ht sid) slab)
             (hash-remove! slabs-ht sid)
-            (set-box! slab-bytes-b (max 0 (- (unbox slab-bytes-b) (dram-active-slab-resident-bytes slab))))
-            (set-box! idx-bytes-b  (max 0 (- (unbox idx-bytes-b) +dram-landmark-bytes-per-slab+)))))))
+            (atomic-box-set! slab-bytes-b (max 0 (- (atomic-box-ref slab-bytes-b) (dram-active-slab-resident-bytes slab))))
+            (atomic-box-set! idx-bytes-b  (max 0 (- (atomic-box-ref idx-bytes-b) +dram-landmark-bytes-per-slab+)))))))
 
     (def (%score-slab-payload (q : :f32vector) mode seed dim key-raw key-packed)
       (cond
@@ -177,7 +177,7 @@
                      (set! (dram-active-slab-codec-epoch slab)
                            (fx+ (dram-active-slab-codec-epoch slab) 1))
                      (set! (dram-active-slab-resident-bytes slab) new-bytes)
-                     (set-box! slab-bytes-b (max 0 (- (unbox slab-bytes-b) freed)))
+                     (atomic-box-set! slab-bytes-b (max 0 (- (atomic-box-ref slab-bytes-b) freed)))
                      (atomic-fxbox-fetch-add! compactions-b 1 (memory-order relaxed))
                      (values 'compacted freed))))))))))
 
@@ -234,8 +234,8 @@
                                               eff-orig eff-orig key-vec #f val-vec lo hi sketch
                                               1 0 #f)))
                                     (hash-put! slabs-ht slab-id s)
-                                    (set-box! slab-bytes-b (+ (- (unbox slab-bytes-b) old-b) eff-orig))
-                                    (set-box! idx-bytes-b  (+ (- (unbox idx-bytes-b) old-i) +dram-landmark-bytes-per-slab+))
+                                    (atomic-box-set! slab-bytes-b (+ (- (atomic-box-ref slab-bytes-b) old-b) eff-orig))
+                                    (atomic-box-set! idx-bytes-b  (+ (- (atomic-box-ref idx-bytes-b) old-i) +dram-landmark-bytes-per-slab+))
                                     (values #t 'registered ngen)))))))))))))
 
             .fork-cow!:
@@ -502,8 +502,8 @@
                 (.call streamer .close!)
                 (with-completion-fifo-gate mu
                   (hash-clear! slabs-ht)
-                  (set-box! slab-bytes-b 0)
-                  (set-box! idx-bytes-b 0))
+                  (atomic-box-set! slab-bytes-b 0)
+                  (atomic-box-set! idx-bytes-b 0))
                 'closed)
 
             .snapshot:
@@ -512,8 +512,8 @@
                   (with-completion-fifo-gate mu
                     (hash ("closed" (%closed?))
                           ("floor_budget_bytes" eff-floor)
-                          ("slab_bytes" (unbox slab-bytes-b))
-                          ("index_bytes" (unbox idx-bytes-b))
+                          ("slab_bytes" (atomic-box-ref slab-bytes-b))
+                          ("index_bytes" (atomic-box-ref idx-bytes-b))
                           ("double_buffer_bytes" (* 2 eff-db-bank))
                           ("total_used_bytes" (%total-used-locked))
                           ("within_floor" (<= (%total-used-locked) eff-floor))

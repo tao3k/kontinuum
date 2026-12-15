@@ -320,15 +320,15 @@
             (check (residency-wave-budget-allow-lane-b? b) => #f)
             (check (residency-wave-budget-yield-on-exceed? b) => #t))
           ;; Guarded wave actuator MUST clamp caller's draft-n=8 down to 2 under 'warn!
-          (let* ((seen-dn (box -1))
+          (let* ((seen-dn (make-atomic-box -1))
                  (raw-act (make-closure-wave-actuator-iface
                             (lambda (_s _sn _d dn _m)
-                              (set-box! seen-dn dn)
+                              (atomic-box-set! seen-dn dn)
                               (vector 0 -1 0 #f 0))))
                  (g-act   (wrap-residency-guarded-wave-actuator raw-act fg 'primary-gen)))
             (using (a g-act :- WaveActuatorIface)
               (a.exec-coalesced-wave! (make-s32vector 1 0) 0 (make-s32vector 8 0) 8 #f))
-            (check (unbox seen-dn) => 2))
+            (check (atomic-box-ref seen-dn) => 2))
           ;; VSync overrun (`base-vsync-us = 0`) triggers cooperative `(thread-yield!)`!
           (residency-wave-guard-execute! (lambda () 'ok) (lambda (_r) 'denied) fg 'primary-gen 0)
           (let ((m (residency-wave-guard-metrics)))

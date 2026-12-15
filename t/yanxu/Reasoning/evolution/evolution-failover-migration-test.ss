@@ -41,7 +41,8 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
         :tao3k/kontinuum/reasoning/evolution/disagg-cluster
-        :tao3k/kontinuum/reasoning/evolution/failover-migration)
+        :tao3k/kontinuum/reasoning/evolution/failover-migration
+        :std/sync/atomic)
 
 (def (must ok msg . extra)
   (unless ok (error (string-append "FAILOVER-MIGRATION ASSERT FAILED: " msg) extra)))
@@ -80,10 +81,10 @@
     (values ks cap did (open-ensemble-actor-host did cap))))
 
 (def (make-failover-oracle)
-  (let ((calls (box 0)))
+  (let ((calls (make-atomic-box 0)))
     (values
       (lambda (_tid cand)
-        (set-box! calls (+ (unbox calls) 1))
+        (atomic-box-set! calls (+ (atomic-box-ref calls) 1))
         (let* ((mtls?   (.@ cand require_mtls_migration))
                (dig?    (.@ cand require_slab_digest))
                (ucan?   (.@ cand require_ucan_admission))

@@ -271,23 +271,23 @@
       (hash-put! reg 'seeds seed-targets)
       (hash-put! reg 'order order)
       (hash-put! reg 'mtx (make-completion-fifo-gate (string->symbol (string-append "lineage-" registry-id))))
-      (hash-put! reg 'manifest-path (box mpath))
-      (hash-put! reg 'guard (box EvolvableTelemetryGuard.))
-      (hash-put! reg 'targets (box tbl))
-      (hash-put! reg 'promotions-total (box 0))
+      (hash-put! reg 'manifest-path (make-atomic-box mpath))
+      (hash-put! reg 'guard (make-atomic-box EvolvableTelemetryGuard.))
+      (hash-put! reg 'targets (make-atomic-box tbl))
+      (hash-put! reg 'promotions-total (make-atomic-box 0))
       (hash-put! reg 'on-activate on-act)
       reg)))
 
 (def (lineage-registry-manifest-path reg)
   (with-completion-fifo-gate (hash-get reg 'mtx)
-    (unbox (hash-get reg 'manifest-path))))
+    (atomic-box-ref (hash-get reg 'manifest-path))))
 
 (def (lineage-registry-promotions-total reg)
   (with-completion-fifo-gate (hash-get reg 'mtx)
-    (unbox (hash-get reg 'promotions-total))))
+    (atomic-box-ref (hash-get reg 'promotions-total))))
 
 (def (%target-box-locked reg tid)
-  (let* ((tbl (unbox (hash-get reg 'targets)))
+  (let* ((tbl (atomic-box-ref (hash-get reg 'targets)))
          (st  (hash-get tbl tid)))
     (unless st (error "lineage-registry: unknown target_id" tid))
     st))
@@ -304,11 +304,11 @@
                   entries:           ents))))
 
 (def (%build-manifest-locked reg)
-  (let ((tbl (unbox (hash-get reg 'targets))))
+  (let ((tbl (atomic-box-ref (hash-get reg 'targets))))
     (validate LineageRegistryManifest
               (.o schema_version: 1
                   registry_id:    (hash-get reg 'id)
-                  manifest_path:  (unbox (hash-get reg 'manifest-path))
+                  manifest_path:  (atomic-box-ref (hash-get reg 'manifest-path))
                   targets:        (map (lambda (tid)
                                          (%build-target-state-locked (hash-get tbl tid)))
                                        (hash-get reg 'order))))))
@@ -348,9 +348,9 @@
            (with-completion-fifo-gate mtx
              
                (when (and (string? mpath) (> (string-length mpath) 0))
-                 (set-box! (hash-get reg 'manifest-path) mpath))
-               (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
-               (set-box! (hash-get reg 'promotions-total) 0)
+                 (atomic-box-set! (hash-get reg 'manifest-path) mpath))
+               (atomic-box-set! (hash-get reg 'guard) EvolvableTelemetryGuard.)
+               (atomic-box-set! (hash-get reg 'promotions-total) 0)
                (let ((tbl (make-hash-table))
                      (acts '()))
                  (for-each
@@ -359,7 +359,7 @@
                        (hash-put! tbl (car pair) st)
                        (set! acts (cons (cons (car pair) (hash-get st 'active-proto)) acts))))
                    seeds)
-                 (set-box! (hash-get reg 'targets) tbl)
+                 (atomic-box-set! (hash-get reg 'targets) tbl)
                  (reverse acts)))))
       ;; Invoke `on-activate` callbacks strictly OUTSIDE `mtx` (zero reentrant deadlock).
       (for-each (lambda (p) (%notify-activate reg (car p) (cdr p))) pending-acts)
@@ -375,13 +375,13 @@
 
 (def (lineage-registry-active-guard reg)
   (with-completion-fifo-gate (hash-get reg 'mtx)
-    (unbox (hash-get reg 'guard))))
+    (atomic-box-ref (hash-get reg 'guard))))
 
 (def (lineage-registry-set-guard! reg guard)
   (let ((vguard (validate TelemetryGuardSpec guard)))
     (with-completion-fifo-gate (hash-get reg 'mtx)
       
-        (set-box! (hash-get reg 'guard) vguard)
+        (atomic-box-set! (hash-get reg 'guard) vguard)
         vguard)))
 
 (def (lineage-registry-manifest-snapshot reg)
@@ -393,13 +393,13 @@
     
       (let* ((target-p (if (and (string? mpath) (> (string-length mpath) 0))
                          mpath
-                         (unbox (hash-get reg 'manifest-path))))
-             (prev-p (unbox (hash-get reg 'manifest-path))))
-        (set-box! (hash-get reg 'manifest-path) target-p)
+                         (atomic-box-ref (hash-get reg 'manifest-path))))
+             (prev-p (atomic-box-ref (hash-get reg 'manifest-path))))
+        (atomic-box-set! (hash-get reg 'manifest-path) target-p)
         (let ((m (%build-manifest-locked reg)))
           (with-catch
             (lambda (e)
-              (set-box! (hash-get reg 'manifest-path) prev-p)
+              (atomic-box-set! (hash-get reg 'manifest-path) prev-p)
               (raise e))
             (lambda ()
               (%write-manifest-file! m target-p)
@@ -447,7 +447,7 @@
     (let-values (((entry epol)
                   (with-completion-fifo-gate mtx
                     
-                      (let* ((prev-mpath (unbox (hash-get reg 'manifest-path)))
+                      (let* ((prev-mpath (atomic-box-ref (hash-get reg 'manifest-path)))
                              (eff-mpath  (if (and (string? mpath) (> (string-length mpath) 0))
                                            mpath prev-mpath))
                              (st         (%target-box-locked reg tid))
@@ -457,7 +457,7 @@
                              (prev-id    (hash-get st 'active-gen))
                              (prev-proto (hash-get st 'active-proto))
                              (prev-prom  (hash-get st 'promotions))
-                             (prev-tot   (unbox (hash-get reg 'promotions-total)))
+                             (prev-tot   (atomic-box-ref (hash-get reg 'promotions-total)))
                              (prev-auto  (hash-get st 'auto-triggers))
                              (prev-tel   (hash-get st 'telemetry))
                              (prev-e     (let lp ((xs ents))
@@ -474,23 +474,23 @@
                                                        snapshot_path: snap
                                                        policy_json: (%proto->json-str contract epol)))))
                         ;; Stage update, persist manifest atomically, and roll back live state on I/O error!
-                        (set-box! (hash-get reg 'manifest-path) eff-mpath)
+                        (atomic-box-set! (hash-get reg 'manifest-path) eff-mpath)
                         (hash-put! st 'entries (append ents (list entry)))
                         (hash-put! st 'active-gen next-g)
                         (hash-put! st 'active-proto epol)
                         (hash-put! st 'promotions (+ prev-prom 1))
-                        (set-box! (hash-get reg 'promotions-total) (+ prev-tot 1))
+                        (atomic-box-set! (hash-get reg 'promotions-total) (+ prev-tot 1))
                         (when (string=? orig-tag "auto-evolve")
                           (hash-put! st 'auto-triggers (+ prev-auto 1))
                           (hash-put! st 'telemetry '()))
                         (with-catch
                           (lambda (e)
-                            (set-box! (hash-get reg 'manifest-path) prev-mpath)
+                            (atomic-box-set! (hash-get reg 'manifest-path) prev-mpath)
                             (hash-put! st 'entries ents)
                             (hash-put! st 'active-gen prev-id)
                             (hash-put! st 'active-proto prev-proto)
                             (hash-put! st 'promotions prev-prom)
-                            (set-box! (hash-get reg 'promotions-total) prev-tot)
+                            (atomic-box-set! (hash-get reg 'promotions-total) prev-tot)
                             (hash-put! st 'auto-triggers prev-auto)
                             (hash-put! st 'telemetry prev-tel)
                             (raise e))
@@ -567,10 +567,10 @@
       (let ((rep
              (with-completion-fifo-gate mtx
                
-                 (set-box! (hash-get reg 'manifest-path) path)
-                 (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
-                 (set-box! (hash-get reg 'targets) tbl)
-                 (set-box! (hash-get reg 'promotions-total) tot-prom)
+                 (atomic-box-set! (hash-get reg 'manifest-path) path)
+                 (atomic-box-set! (hash-get reg 'guard) EvolvableTelemetryGuard.)
+                 (atomic-box-set! (hash-get reg 'targets) tbl)
+                 (atomic-box-set! (hash-get reg 'promotions-total) tot-prom)
                  (validate LineageHydrationReport
                            (.o registry_id:          (.@ manifest registry_id)
                                manifest_path:        path
@@ -591,7 +591,7 @@
     (let-values (((res act-proto)
                   (with-completion-fifo-gate mtx
                     
-                      (let* ((prev-mpath (unbox (hash-get reg 'manifest-path)))
+                      (let* ((prev-mpath (atomic-box-ref (hash-get reg 'manifest-path)))
                              (eff-mpath  (if (and (string? mpath) (> (string-length mpath) 0))
                                            mpath prev-mpath))
                              (st         (%target-box-locked reg tid))
@@ -619,14 +619,14 @@
                                 (unless (cdr (assq 'valid? aver))
                                   (abort-to-control-prompt +rollback-prompt-tag+ (cdr (assq 'reason aver)))))
                               (let ((epol (%hydrate-proto contract base (.@ found policy_json))))
-                                (set-box! (hash-get reg 'manifest-path) eff-mpath)
+                                (atomic-box-set! (hash-get reg 'manifest-path) eff-mpath)
                                 (hash-put! st 'active-gen target-gen)
                                 (hash-put! st 'active-proto epol)
                                 (hash-put! st 'rollbacks (+ prev-rbs 1))
                                 (hash-put! st 'telemetry '())
                                 (with-catch
                                   (lambda (e)
-                                    (set-box! (hash-get reg 'manifest-path) prev-mpath)
+                                    (atomic-box-set! (hash-get reg 'manifest-path) prev-mpath)
                                     (hash-put! st 'active-gen prev-g)
                                     (hash-put! st 'active-proto cur-p)
                                     (hash-put! st 'rollbacks prev-rbs)
@@ -663,7 +663,7 @@
 ;; ============================================================================
 (def (%evaluate-telemetry-status-locked reg tid)
   (let* ((st    (%target-box-locked reg tid))
-         (guard (unbox (hash-get reg 'guard)))
+         (guard (atomic-box-ref (hash-get reg 'guard)))
          (obs   (hash-get st 'telemetry))
          (cnt   (length obs)))
     (if (= cnt 0)
@@ -705,7 +705,7 @@
     (with-completion-fifo-gate (hash-get reg 'mtx)
       
         (let* ((st    (%target-box-locked reg tid))
-               (guard (unbox (hash-get reg 'guard)))
+               (guard (atomic-box-ref (hash-get reg 'guard)))
                (wcap  (max 1 (.@ guard window_size)))
                (nxt   (%take-first-n (cons obs (hash-get st 'telemetry)) wcap)))
           (hash-put! st 'telemetry nxt)

@@ -24,7 +24,8 @@
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :std/sync/atomic)
 
 (export dual-occupancy-persistent-megakernel-live-bench-test)
 
@@ -34,10 +35,10 @@
 (def +op-residual-add+ 21)
 (def +op-pair-concat+  22)
 
-(def (%lcg-next! (st : :box)) => :fixnum
-  (let* ((s  (fxand (:- (unbox st) :fixnum) #x7FFFFFFF))
+(def (%lcg-next! (st :~ atomic-box?)) => :fixnum
+  (let* ((s  (fxand (:- (atomic-box-ref st) :fixnum) #x7FFFFFFF))
          (nx (fxand (fx+ (fx* (fxand s #xFFFFF) 48271) (fxarithmetic-shift-right s 11) 12345) #x7FFFFFFF)))
-    (set-box! st nx)
+    (atomic-box-set! st nx)
     nx))
 
 (def (%u8-put-u16-le! (u8v : :u8vector) (off : :fixnum) (v : :fixnum))
@@ -78,7 +79,7 @@
                                 1 0)))
               (fxior sign (fxarithmetic-shift-left new-exp 10) (fx+ half-m inc))))))))))
 
-(def (%make-f32-weight-bytes (n : :fixnum) (rng : :box))
+(def (%make-f32-weight-bytes (n : :fixnum) (rng :~ atomic-box?))
   (let ((u8 (make-u8vector (fx* n 4) 0)))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
       (let* ((r (%lcg-next! rng))
@@ -86,7 +87,7 @@
         (%u8-put-u32-le! u8 (fx* i 4) (f32->u32-bits v))))
     u8))
 
-(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng : :box))
+(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng :~ atomic-box?))
   (let* ((nblk-row  (fxarithmetic-shift-right K 5))
          (row-bytes (fx* nblk-row 18))
          (u8        (make-u8vector (fx* N row-bytes) 0))
@@ -167,7 +168,7 @@
 
 (def (%build-h2560-cat2-qkv-ffn-fixture gguf-path live-tmp? (max-b 1))
   (let* ((H 2560) (F 2560) (N0 1024) (N1 512) (Nq 1024) (Nk 512) (Nv 512)
-         (rng (box 424242))
+         (rng (make-atomic-box 424242))
          (tensors
            (list
              (list "wn.cat" (list H) 0 (%make-f32-weight-bytes H rng))
@@ -221,7 +222,7 @@
         (values store prog x-in x-norm out-cat out-alp out-q out-k out-v H (fx+ N0 N1) Nq Nk Nv)))))
 
 (def (%build-deep-ffn-chain-fixture gguf-path nlayers H F)
-  (let* ((rng (box 135791))
+  (let* ((rng (make-atomic-box 135791))
          (tensors
            (let lp ((l 0) (acc '()))
              (if (fx>= l nlayers)

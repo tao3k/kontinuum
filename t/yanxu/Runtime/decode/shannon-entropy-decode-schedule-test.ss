@@ -17,12 +17,13 @@
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
-        :tao3k/kontinuum/server/speculative-plane/mode-selector)
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :std/sync/atomic)
 
 (export shannon-entropy-decode-schedule-test)
 
 (def (%make-cyclic-backend prompt-len)
-  (let* ((pos-b  (box prompt-len))
+  (let* ((pos-b  (make-atomic-box prompt-len))
          (oracle (lambda (p)
                    (if (= (modulo p 11) 0)
                      (+ 100 (modulo (* p 7) 17))
@@ -30,27 +31,27 @@
     (values
       (make-decode-backend
         (lambda (_tok _temp _seed)
-          (let* ((p (unbox pos-b))
+          (let* ((p (atomic-box-ref pos-b))
                  (nxt (oracle p)))
-            (set-box! pos-b (+ p 1))
+            (atomic-box-set! pos-b (+ p 1))
             (values nxt 0)))
         (lambda (toks-s32 n _temp _seed out-s32)
-          (let ((saved-pos (unbox pos-b)))
+          (let ((saved-pos (atomic-box-ref pos-b)))
             (let lp ((i 0))
               (if (>= i n)
-                (begin (set-box! pos-b (+ saved-pos n)) (values n 0))
+                (begin (atomic-box-set! pos-b (+ saved-pos n)) (values n 0))
                 (let ((pred (oracle (+ saved-pos i))))
                   (s32vector-set! out-s32 i pred)
                   (if (and (< (+ i 1) n) (= pred (s32vector-ref toks-s32 (+ i 1))))
                     (lp (+ i 1))
                     (let ((n-acc (+ i 1)))
-                      (set-box! pos-b (+ saved-pos n-acc))
+                      (atomic-box-set! pos-b (+ saved-pos n-acc))
                       (values n-acc 0))))))))
         #f #f #f
-        (lambda () (unbox pos-b))
+        (lambda () (atomic-box-ref pos-b))
         (lambda () 256)
         '(2))
-      (lambda () (unbox pos-b)))))
+      (lambda () (atomic-box-ref pos-b)))))
 
 (def shannon-entropy-decode-schedule-test
   (test-suite "Shannon Entropy-Governed Decode & Schedule Closure"

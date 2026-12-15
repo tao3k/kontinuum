@@ -82,16 +82,16 @@
         (entries-ht         (make-hash-table))
         (sinks-eff          (fxmax 1 default-sinks))
         (cap-eff            (fxmax 16 max-cap))
-        (orig-bytes-total-b (box 0))
-        (comp-bytes-total-b (box 0))
-        (freed-bytes-cum-b  (box 0))
+        (orig-bytes-total-b (make-atomic-box 0))
+        (comp-bytes-total-b (make-atomic-box 0))
+        (freed-bytes-cum-b  (make-atomic-box 0))
         (sinks-protected-b  (make-atomic-fxbox 0))
         (tq-compressed-b    (make-atomic-fxbox 0))
         (tern-compressed-b  (make-atomic-fxbox 0))
         (rehydrate-ok-b     (make-atomic-fxbox 0))
         (stale-rejects-b    (make-atomic-fxbox 0))
         (arb-runs-b         (make-atomic-fxbox 0))
-        (arb-freed-cum-b    (box 0)))
+        (arb-freed-cum-b    (make-atomic-box 0)))
     (letrec
       ((closed?
          (lambda ()
@@ -113,8 +113,8 @@
                 (when (fx= (atomic-fxbox-swap! closed-b 1 (memory-order acquire-release)) 0)
                   (with-completion-fifo-gate mu
                     (for-each (lambda (k) (hash-remove! entries-ht k)) (hash-keys entries-ht))
-                    (set-box! orig-bytes-total-b 0)
-                    (set-box! comp-bytes-total-b 0)))
+                    (atomic-box-set! orig-bytes-total-b 0)
+                    (atomic-box-set! comp-bytes-total-b 0)))
                 (atomic-box-set! arb-box #f (memory-order release))
                 (void))
             ;; Compress one cold KV slab under attention-sink & power-of-two guards.
@@ -173,18 +173,18 @@
                                         (else
                                          (let ((prev (hash-get entries-ht slab-id)))
                                            (when (cold-kv-compressed-entry? prev)
-                                             (set-box! orig-bytes-total-b
-                                               (max 0 (- (unbox orig-bytes-total-b)
+                                             (atomic-box-set! orig-bytes-total-b
+                                               (max 0 (- (atomic-box-ref orig-bytes-total-b)
                                                          (cold-kv-compressed-entry-orig-bytes prev))))
-                                             (set-box! comp-bytes-total-b
-                                               (max 0 (- (unbox comp-bytes-total-b)
+                                             (atomic-box-set! comp-bytes-total-b
+                                               (max 0 (- (atomic-box-ref comp-bytes-total-b)
                                                          (cold-kv-compressed-entry-comp-bytes prev))))))
                                          (hash-put! entries-ht slab-id
                                            (make-cold-kv-compressed-entry
                                              slab-id token-pos epoch seed v-mode dim orig-b comp-b packed))
-                                         (set-box! orig-bytes-total-b (+ (unbox orig-bytes-total-b) orig-b))
-                                         (set-box! comp-bytes-total-b (+ (unbox comp-bytes-total-b) comp-b))
-                                         (set-box! freed-bytes-cum-b (+ (unbox freed-bytes-cum-b) freed))
+                                         (atomic-box-set! orig-bytes-total-b (+ (atomic-box-ref orig-bytes-total-b) orig-b))
+                                         (atomic-box-set! comp-bytes-total-b (+ (atomic-box-ref comp-bytes-total-b) comp-b))
+                                         (atomic-box-set! freed-bytes-cum-b (+ (atomic-box-ref freed-bytes-cum-b) freed))
                                          #t)))))
                                (if (not admitted?)
                                  (.o compressed?: #f reason: 'slab-cap-full mode: v-mode
@@ -251,11 +251,11 @@
                     (if (cold-kv-compressed-entry? prev)
                       (begin
                         (hash-remove! entries-ht slab-id)
-                        (set-box! orig-bytes-total-b
-                          (max 0 (- (unbox orig-bytes-total-b)
+                        (atomic-box-set! orig-bytes-total-b
+                          (max 0 (- (atomic-box-ref orig-bytes-total-b)
                                     (cold-kv-compressed-entry-orig-bytes prev))))
-                        (set-box! comp-bytes-total-b
-                          (max 0 (- (unbox comp-bytes-total-b)
+                        (atomic-box-set! comp-bytes-total-b
+                          (max 0 (- (atomic-box-ref comp-bytes-total-b)
                                     (cold-kv-compressed-entry-comp-bytes prev))))
                         #t)
                       #f))))
@@ -279,17 +279,17 @@
                       (atomic-fxbox-fetch-add! arb-runs-b 1 (memory-order relaxed))
                       (when (and (integer? freed) (> freed 0))
                         (with-completion-fifo-gate mu
-                          (set-box! arb-freed-cum-b (+ (unbox arb-freed-cum-b) freed))))
+                          (atomic-box-set! arb-freed-cum-b (+ (atomic-box-ref arb-freed-cum-b) freed))))
                       (values st (if (integer? freed) freed 0))))))
             .snapshot:
               (lambda ()
                 (let-values (((cnt ob cb fc af)
                               (with-completion-fifo-gate mu
                                 (values (hash-length entries-ht)
-                                        (unbox orig-bytes-total-b)
-                                        (unbox comp-bytes-total-b)
-                                        (unbox freed-bytes-cum-b)
-                                        (unbox arb-freed-cum-b)))))
+                                        (atomic-box-ref orig-bytes-total-b)
+                                        (atomic-box-ref comp-bytes-total-b)
+                                        (atomic-box-ref freed-bytes-cum-b)
+                                        (atomic-box-ref arb-freed-cum-b)))))
                   (hash ("closed"                (closed?))
                         ("sink_count"            sinks-eff)
                         ("slab_count"            cnt)

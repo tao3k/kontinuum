@@ -35,7 +35,8 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/types
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/objects
-        :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator)
+        :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
+        :std/sync/atomic)
 
 (export runtime-io-orchestrator-moe-spectree-think-oopp-bridge-features-pbt-test)
 
@@ -157,7 +158,7 @@
           (check (f32vector? out) => #t)
           (check (f32vector-length out) => 4)
           (check (< (abs (- (f32vector-ref out 0) 2.0)) 1e-3) => #t))
-        (let* ((ab-box (box 0))
+        (let* ((ab-box (make-atomic-box 0))
                (h      (OoppWaveBridgeIface-make-disconnect-abort-handler iface (lambda (_k) #f) ab-box))
                (ht     (list->hash-table-eq (list h)))
                (res    (with-effect-handlers
@@ -168,7 +169,7 @@
           (check (hash-table? res) => #t)
           (check (hash-ref res "status") => 'aborted-sse-disconnect)
           (check (hash-ref res "stages_skipped") => 3)
-          (check (fx= (unbox ab-box) 1) => #t))
+          (check (fx= (atomic-box-ref ab-box) 1) => #t))
         (let ((mh (OoppWaveBridgeIface-make-hysteresis-migration-handler
                     iface (compile-emmu-tier-hysteresis-policy 7000 3000 2 8))))
           (check (pair? mh) => #t)

@@ -22,7 +22,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
                  vocab-bitset?
                  vocab-bitset-words
-                 vocab-bitset-vocab-size))
+                 vocab-bitset-vocab-size)
+        :std/sync/atomic)
 
 (export +sampler-max-top-logprobs+
         +sampler-max-logit-bias+
@@ -123,17 +124,17 @@
 
 (def (%topk-insert! top-vals top-ids cnt-box (cap : :fixnum) (val : :flonum) (id : :fixnum))
   (when (fx> cap 0)
-    (let ((n (unbox cnt-box)))
+    (let ((n (atomic-box-ref cnt-box)))
       (let ((admit?
              (if (fx< n cap)
-               (begin (set-box! cnt-box (fx+ n 1)) #t)
+               (begin (atomic-box-set! cnt-box (fx+ n 1)) #t)
                (let* ((last-i (fx- n 1))
                       (lv     (f64vector-ref top-vals last-i))
                       (lid    (s32vector-ref top-ids last-i)))
                  (or (fl> val lv)
                      (and (fl= val lv) (fx< id lid)))))))
         (when admit?
-          (let ((cur-n (unbox cnt-box)))
+          (let ((cur-n (atomic-box-ref cnt-box)))
             (let lp ((pos (fx- cur-n 1)))
               (if (fx<= pos 0)
                 (begin
@@ -221,7 +222,7 @@
            (has-delta?  (or bias-ht hist-ht))
            (top-vals    (if (fx> eff-tn 0) (make-f64vector eff-tn 0.0) #f))
            (top-ids     (if (fx> eff-tn 0) (make-s32vector eff-tn 0) #f))
-           (top-cnt-box (box 0))
+           (top-cnt-box (make-atomic-box 0))
            (max-adj     -1.7976931348623157e308)
            (best-tok    -1)
            (allowed-cnt 0))
@@ -377,7 +378,7 @@
                               (f32vector-ref lg chosen-tok))))))))))
 
             ;; Write calibrated outputs
-            (let ((tc (unbox top-cnt-box)))
+            (let ((tc (atomic-box-ref top-cnt-box)))
               (when (and need-lp? (f64vector? mf) (fx>= (f64vector-length mf) 2))
                 (let ((lp (fl- chosen-adj lse-raw)))
                   (f64vector-set! mf 0 (if (fl> lp 0.0) 0.0 lp))

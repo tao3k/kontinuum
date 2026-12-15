@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
-        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter)
+        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
+        :std/sync/atomic)
 
 (export super32-multilayer-swa-rewriter-test)
 
@@ -82,7 +83,7 @@
              (drv    (device-gqa-super32-create! prog))
              (D      64)
              (sc-u32 (f32->u32-bits (/ 1.0 (sqrt (exact->inexact D)))))
-             (rng    (box #xA11CE532))
+             (rng    (make-atomic-box #xA11CE532))
              ;; Layer 0: SWA (kv_cap=512, swa_window=512)
              (l0     (%seed-layer-buffers! prog 8  2 512  D rng))
              ;; Layer 1: Global (kv_cap=2048, swa_window=0)

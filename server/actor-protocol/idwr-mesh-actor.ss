@@ -229,16 +229,16 @@
                                      max-ssm-slots: mssm max-batch: mb
                                      max-seq-len: msl emmu-capacity: ecap))
          (scopes  (make-hash-table))  ;; scope-id -> #(scope weaver-domain emmu-slot)
-         (closed? (box #f))
-         (next-sl (box 0))
-         (tot-req (box 0))
-         (c-waves (box 0))
-         (c-reqs  (box 0))
-         (t-rejs  (box 0)))
+         (closed? (make-atomic-box #f))
+         (next-sl (make-atomic-box 0))
+         (tot-req (make-atomic-box 0))
+         (c-waves (make-atomic-box 0))
+         (c-reqs  (make-atomic-box 0))
+         (t-rejs  (make-atomic-box 0)))
 
     (def (cleanup-runtime!)
-      (unless (unbox closed?)
-        (set-box! closed? #t)
+      (unless (atomic-box-ref closed?)
+        (atomic-box-set! closed? #t)
         (hash-for-each (lambda (_k v) (idwr-emmu-scope-close! (vector-ref v 0))) scopes)
         (hash-clear! scopes)
         (idwr-emmu-rt-close! rt)))
@@ -249,7 +249,7 @@
              (sid   (car args0))
              (dom   (cadr args0))
              (ent   (hash-get scopes sid)))
-        (set-box! tot-req (fx+ (unbox tot-req) m-cnt))
+        (atomic-box-set! tot-req (fx+ (atomic-box-ref tot-req) m-cnt))
         (cond
           ((not ent)
            (for-each
@@ -259,7 +259,7 @@
                  `((admitted? . #f) (reason . unknown-scope) (scope-id . ,sid))))
              batch))
           ((not (fx= (vector-ref ent 1) dom))
-           (set-box! t-rejs (fx+ (unbox t-rejs) m-cnt))
+           (atomic-box-set! t-rejs (fx+ (atomic-box-ref t-rejs) m-cnt))
            (for-each
              (lambda (it)
                (%deliver-envelope-reply!
@@ -298,8 +298,8 @@
            ;; M >= 2 compatible same-scope, same-tenant requests -> ONE batched EMMU Multi-Fork wave!
            (unless (idwr-actor-coalesce-admitted? m-cnt 1 1 max-m m-cnt)
              (error "REQ-IDWR-15 violated in actor coalescer" m-cnt max-m))
-           (set-box! c-waves (fx+ (unbox c-waves) 1))
-           (set-box! c-reqs  (fx+ (unbox c-reqs) m-cnt))
+           (atomic-box-set! c-waves (fx+ (atomic-box-ref c-waves) 1))
+           (atomic-box-set! c-reqs  (fx+ (atomic-box-ref c-reqs) m-cnt))
            (let* ((sc       (vector-ref ent 0))
                   (q-vecs   (map (lambda (it) (list-ref (vector-ref it 0) 2)) batch))
                   (q-flat   (%concat-s32-list q-vecs))
@@ -338,7 +338,7 @@
                        (lp (cdr rem) (fx+ t 1))))))))))))
 
     (def (handle-single! op args env)
-      (set-box! tot-req (fx+ (unbox tot-req) 1))
+      (atomic-box-set! tot-req (fx+ (atomic-box-ref tot-req) 1))
       (if (eq? op 'stop)
         (begin
           (cleanup-runtime!)
@@ -355,8 +355,8 @@
                         (sig   (list-ref args 2))
                         (toks  (list-ref args 3))
                         (ghost (list-ref args 4))
-                        (sl    (unbox next-sl)))
-                   (set-box! next-sl (fx+ sl 1))
+                        (sl    (atomic-box-ref next-sl)))
+                   (atomic-box-set! next-sl (fx+ sl 1))
                    (let ((sc (idwr-emmu-scope-open rt emmu-slot: sl weaver-domain: dom max-blocks: 64)))
                      (if (idwr-emmu-scope-publish! sc sig toks ghost)
                        (begin
@@ -375,7 +375,7 @@
                    (cond
                      ((not ent) (%deliver-envelope-reply! env #t `((admitted? . #f) (reason . unknown-scope))))
                      ((not (fx= (vector-ref ent 1) dom))
-                      (set-box! t-rejs (fx+ (unbox t-rejs) 1))
+                      (atomic-box-set! t-rejs (fx+ (atomic-box-ref t-rejs) 1))
                       (%deliver-envelope-reply! env #t `((admitted? . #f) (reason . cross-tenant-rejected))))
                      (else
                       (%deliver-envelope-reply! env #t
@@ -392,23 +392,23 @@
                    (cond
                      ((not ent) (%deliver-envelope-reply! env #t `((verified? . #f) (reason . unknown-scope))))
                      ((not (fx= (vector-ref ent 1) dom))
-                      (set-box! t-rejs (fx+ (unbox t-rejs) 1))
+                      (atomic-box-set! t-rejs (fx+ (atomic-box-ref t-rejs) 1))
                       (%deliver-envelope-reply! env #t `((verified? . #f) (reason . cross-tenant-rejected))))
                      (else
                       (let* ((sc    (vector-ref ent 0))
                              (res   (.call mesh collaborate-step sc qt ghost))
                              (wsc   (cdr (assq 'winner-scope res)))
                              (frame (if (cdr (assq 'verified? res))
-                                      (idwr-mesh-result->fast-rpc-frame aname sc res nopts seqno: (unbox tot-req))
+                                      (idwr-mesh-result->fast-rpc-frame aname sc res nopts seqno: (atomic-box-ref tot-req))
                                       #f)))
                         (when wsc (idwr-emmu-scope-close! wsc))
                         (%deliver-envelope-reply! env #t (cons (cons 'fast-rpc-frame frame) res)))))))
                 ((stats)
                  (%deliver-envelope-reply! env #t
-                   `((total-requests     . ,(unbox tot-req))
-                     (coalesced-waves    . ,(unbox c-waves))
-                     (coalesced-requests . ,(unbox c-reqs))
-                     (tenant-rejections  . ,(unbox t-rejs))
+                   `((total-requests     . ,(atomic-box-ref tot-req))
+                     (coalesced-waves    . ,(atomic-box-ref c-waves))
+                     (coalesced-requests . ,(atomic-box-ref c-reqs))
+                     (tenant-rejections  . ,(atomic-box-ref t-rejs))
                      (active-scopes      . ,(hash-length scopes)))))
                 (else
                  (%deliver-envelope-reply! env #t `((error . unknown-op) (op . ,op)))))))

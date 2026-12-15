@@ -477,7 +477,7 @@
              (pair? (cdr expr))
              (pair? (cddr expr))
              (string? (caddr expr)))
-      (set-box! acc-box (cons (host-storage-path-expand (caddr expr) src-dir) (unbox acc-box)))
+      (atomic-box-set! acc-box (cons (host-storage-path-expand (caddr expr) src-dir) (atomic-box-ref acc-box)))
       (begin
         (scan-json-proto! (car expr) src-dir acc-box)
         (scan-json-proto! (cdr expr) src-dir acc-box)))))
@@ -497,7 +497,7 @@
 (def (%module-json-proto-files (src : :string))
   (if (not (host-storage-file-exists? src))
     '()
-    (let ((incs (box '()))
+    (let ((incs (make-atomic-box '()))
           (sdir (path-directory src)))
       (with-catch %json-proto-codec-record-fault!
         (lambda ()
@@ -508,7 +508,7 @@
                   (unless (eof-object? form)
                     (scan-json-proto! form sdir incs)
                     (lp))))))))
-      (let lp ((xs (reverse (unbox incs))) (seen '()) (out '()))
+      (let lp ((xs (reverse (atomic-box-ref incs))) (seen '()) (out '()))
         (cond ((null? xs) (reverse out))
               ((member (car xs) seen) (lp (cdr xs) seen out))
               (else (lp (cdr xs) (cons (car xs) seen) (cons (car xs) out))))))))

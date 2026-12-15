@@ -73,12 +73,12 @@
 (def (run-idwr-moe-worker! (tcp-port : :fixnum))
   (let* ((registry   (%build-worker-profile-registry))
          (router-mu  (make-completion-fifo-gate 'idwr-lazy-inline-router))
-         (rt-box     (box #f))
-         (sc-box     (box #f))
+         (rt-box     (make-atomic-box #f))
+         (sc-box     (make-atomic-box #f))
          (ensure-router!
            (lambda ()
              (with-completion-fifo-gate router-mu
-               (or (unbox sc-box)
+               (or (atomic-box-ref sc-box)
                    (let* ((oj-gguf (%resolve-worker-model-optional "openjev-4b/backbone-mxfp4.gguf"))
                           (oj-head (%resolve-worker-model-optional "openjev-4b/decision_head.safetensors")))
                      (unless (and oj-gguf oj-head)
@@ -95,8 +95,8 @@
                          (idwr-emmu-scope-close! sc)
                          (idwr-emmu-rt-close! rt)
                          (error "Worker lazy OpenJev publish failed"))
-                       (set-box! rt-box rt)
-                       (set-box! sc-box sc)
+                       (atomic-box-set! rt-box rt)
+                       (atomic-box-set! sc-box sc)
                        sc))))))
          (oj-decide-fn
            (lambda (task-tok)
@@ -150,10 +150,10 @@
         (stop-moe-fast-rpc-server! srv)
         (moe-host-close! host)
         (with-completion-fifo-gate router-mu
-          (let ((sc (unbox sc-box))
-                (rt (unbox rt-box)))
-            (when sc (with-catch %moe-worker-main-record-fault! (lambda () (idwr-emmu-scope-close! sc))) (set-box! sc-box #f))
-            (when rt (with-catch %moe-worker-main-record-fault! (lambda () (idwr-emmu-rt-close! rt))) (set-box! rt-box #f))))
+          (let ((sc (atomic-box-ref sc-box))
+                (rt (atomic-box-ref rt-box)))
+            (when sc (with-catch %moe-worker-main-record-fault! (lambda () (idwr-emmu-scope-close! sc))) (atomic-box-set! sc-box #f))
+            (when rt (with-catch %moe-worker-main-record-fault! (lambda () (idwr-emmu-rt-close! rt))) (atomic-box-set! rt-box #f))))
         (host-console-displayln "MOE_WORKER_STOPPED")
         (host-console-flush-stdout!)))))
 

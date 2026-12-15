@@ -13,7 +13,8 @@
         :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        :tao3k/kontinuum/runtime/decode/continuation-batch)
+        :tao3k/kontinuum/runtime/decode/continuation-batch
+        :std/sync/atomic)
 
 (export plas-cjk-test)
 
@@ -24,47 +25,47 @@
 ;; Helper: deterministic non-Metal mock WaveActuator with optional async DMA ticks.
 (def (make-mock-actuator profile (dma-polls-before-done 0) (policy-bits-override 0))
   (let* ((bid       (.@ profile backend-id))
-         (dma-cnt   (box 0))
-         (dma-done? (box (= (.@ profile dma-h2d-us) 0)))
-         (op-sub    (box 0))
-         (pos-box   (box 0))
+         (dma-cnt   (make-atomic-box 0))
+         (dma-done? (make-atomic-box (= (.@ profile dma-h2d-us) 0)))
+         (op-sub    (make-atomic-box 0))
+         (pos-box   (make-atomic-box 0))
          (act       (make-custom-wave-actuator
                       profile
                       (.o
                         policy-bits: policy-bits-override
                         .op-count: (lambda () 4)
                         .op-kind:  (lambda (i) (if (= i 3) 7 1))
-                        .pos:      (lambda () (unbox pos-box))
-                        .set-pos!: (lambda (np) (set-box! pos-box np) 0)
+                        .pos:      (lambda () (atomic-box-ref pos-box))
+                        .set-pos!: (lambda (np) (atomic-box-set! pos-box np) 0)
                         .max-seq:  (lambda () 4096)
                         .has-recurrent?: (lambda () #f)
                         .begin-wave!:
                         (lambda (_toks _n _sr _plan _ep)
-                          (if (unbox dma-done?) 0 -20)) ; fail if DMA fence not finished!
+                          (if (atomic-box-ref dma-done?) 0 -20)) ; fail if DMA fence not finished!
                         .stage-h2d!:
                         (lambda (_toks _n _plan ep)
-                          (set-box! dma-cnt 0)
-                          (set-box! dma-done? (= dma-polls-before-done 0))
+                          (atomic-box-set! dma-cnt 0)
+                          (atomic-box-set! dma-done? (= dma-polls-before-done 0))
                           (make-wave-ticket bid 7 ep))
                         .poll-dma:
                         (lambda (tk ep)
                           (let ((v (ticket-matches-actuator? tk bid ep)))
                             (if (not (= v +ticket-completed+))
                               v
-                              (let ((c (unbox dma-cnt)))
+                              (let ((c (atomic-box-ref dma-cnt)))
                                 (if (>= c dma-polls-before-done)
-                                  (begin (set-box! dma-done? #t) +ticket-completed+)
-                                  (begin (set-box! dma-cnt (+ c 1)) +ticket-pending+))))))
+                                  (begin (atomic-box-set! dma-done? #t) +ticket-completed+)
+                                  (begin (atomic-box-set! dma-cnt (+ c 1)) +ticket-pending+))))))
                         .wait-dma!:
                         (lambda (tk ep)
                           (let ((v (ticket-matches-actuator? tk bid ep)))
                             (if (= v +ticket-completed+)
-                              (begin (set-box! dma-done? #t) 0)
+                              (begin (atomic-box-set! dma-done? #t) 0)
                               v)))
                         .submit-op-range!:
                         (lambda (_lo _hi _bn _bp _lm _akb ep)
-                          (set-box! op-sub (+ (unbox op-sub) 1))
-                          (make-wave-ticket bid (unbox op-sub) ep))
+                          (atomic-box-set! op-sub (+ (atomic-box-ref op-sub) 1))
+                          (make-wave-ticket bid (atomic-box-ref op-sub) ep))
                         .poll-ticket:
                         (lambda (tk ep) (ticket-matches-actuator? tk bid ep))
                         .wait-ticket!:
@@ -78,7 +79,7 @@
                             (do ((i 0 (+ i 1))) ((= i bn))
                               (s32vector-set! out-preds i (+ 100 i))))
                           (when (not (= adv 0))
-                            (set-box! pos-box (+ (unbox pos-box) bn)))
+                            (atomic-box-set! pos-box (+ (atomic-box-ref pos-box) bn)))
                           0)
                         .step!: (lambda (_tok _temp _seed _meta4) 0)))))
     (values act dma-cnt dma-done? op-sub)))
@@ -166,9 +167,9 @@
                 (out  (make-s32vector 4 0))
                 (meta (make-u32vector 4 0)))
             (check (fwd toks 4 1 0 #f out meta) => 0)
-            (check (unbox dma-done?) => #t)
-            (check (unbox dma-cnt) => 3)
-            (check (unbox op-sub) => 1)
+            (check (atomic-box-ref dma-done?) => #t)
+            (check (atomic-box-ref dma-cnt) => 3)
+            (check (atomic-box-ref op-sub) => 1)
             (check (s32vector-ref out 2) => 102)
             (check (wave-scheduler-epoch st) => 2))))
       ;; Discrete Ascend: fail-closed (-12) when require-0ulp?=#t on unqualified profile

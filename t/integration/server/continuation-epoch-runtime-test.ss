@@ -511,7 +511,7 @@
         (let round-lp ((r 1 :- :fixnum))
           (when (fx<= r 30)
             (let* ((rc  (make-fx-counter 1))
-                   (cap-box (box #f))
+                   (cap-box (make-atomic-box #f))
                    ;; Capture on a clean Gambit worker thread (no outer `:std/test` unwind-protect).
                    (cap-th
                     (thread-start!
@@ -523,7 +523,7 @@
                                 (lambda ()
                                   (with-effect-handlers
                                     (make-effect-handler-table
-                                      (cons 'go (lambda (_p ek) (set-box! cap-box ek) 'parked)))
+                                      (cons 'go (lambda (_p ek) (atomic-box-set! cap-box ek) 'parked)))
                                     (lambda ()
                                       (with-continuation-resource 'fanout-slab rc
                                         (lambda (b) (fx-counter-add! b 1))
@@ -531,7 +531,7 @@
                                         (lambda () (fx+ 1 (:- (perform! 'go #f) :fixnum)))))))))
                             r))))))
               (thread-join! cap-th)
-              (let* ((ek (:- (unbox cap-box) effect-continuation))
+              (let* ((ek (:- (atomic-box-ref cap-box) effect-continuation))
                      (res-cnt (make-fx-counter 0))
                      (stale-cnt (make-fx-counter 0))
                      (start-flag (make-fx-counter 0))

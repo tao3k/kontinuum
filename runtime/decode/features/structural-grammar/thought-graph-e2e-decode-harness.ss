@@ -62,7 +62,8 @@
         "thought-graph-frame-batch-driver.ss"
         "thought-graph-byzantine-capsule-mesh.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file host-storage-open-output-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath host-port-close-input! host-port-close-output! host-port-read-subu8vector! host-port-write-subu8vector!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath host-port-close-input! host-port-close-output! host-port-read-subu8vector! host-port-write-subu8vector!)
+        :std/sync/atomic)
 
 (export
   (struct-out unified-epistemic-turn-receipt)
@@ -180,9 +181,9 @@
                            (list +e2e-eos-tok+)))
          (tape     (%list->s32v enc-toks))
          (tlen     (s32vector-length tape))
-         (pos-b    (box prompt-len))
-         (lm0-b    (box 0))
-         (lm1-b    (box 0))
+         (pos-b    (make-atomic-box prompt-len))
+         (lm0-b    (make-atomic-box 0))
+         (lm1-b    (make-atomic-box 0))
          (oracle-at
            (lambda ((rel : :fixnum)) => :fixnum
              (if (and (fx>= rel 0) (fx< rel tlen))
@@ -193,18 +194,18 @@
              ;; step-fn: consumes 1 input token at `rel = pos - prompt-len`, advances `pos`,
              ;; and returns `tape[rel]` (`rel = 0` consumes `first-tok` -> predicts `tape[0]`).
              (lambda (_tok _temp _seed)
-               (let* ((p   (unbox pos-b))
+               (let* ((p   (atomic-box-ref pos-b))
                       (rel (fx- p prompt-len))
                       (nxt (oracle-at rel)))
-                 (set-box! pos-b (fx+ p 1))
+                 (atomic-box-set! pos-b (fx+ p 1))
                  (values nxt 0)))
              ;; verify-batch-fn: exact mirror of `EmmuKvLinearChain.` batch verification
              (lambda (toks-s32 n _temp _seed out-s32)
-               (let ((p0 (unbox pos-b)))
+               (let ((p0 (atomic-box-ref pos-b)))
                  (let lp ((i 0))
                    (if (fx>= i n)
                      (begin
-                       (set-box! pos-b (fx+ p0 n))
+                       (atomic-box-set! pos-b (fx+ p0 n))
                        (values n 0))
                      (let ((pred (oracle-at (fx+ (fx- p0 prompt-len) i))))
                        (s32vector-set! out-s32 i pred)
@@ -212,25 +213,25 @@
                                 (fx= pred (s32vector-ref toks-s32 (fx+ i 1))))
                          (lp (fx+ i 1))
                          (let ((na (fx+ i 1)))
-                           (set-box! pos-b (fx+ p0 na))
+                           (atomic-box-set! pos-b (fx+ p0 na))
                            (values na 0))))))))
              #f #f #f
-             (lambda () (unbox pos-b))
-             (lambda () (if (and (box? done-box-opt) (unbox done-box-opt)) 0 max-seq))
+             (lambda () (atomic-box-ref pos-b))
+             (lambda () (if (and (atomic-box? done-box-opt) (atomic-box-ref done-box-opt)) 0 max-seq))
              (list +e2e-eos-tok+)))
          ;; sync-prefix-fn: lazily advances device KV/GDN by `n` forced tokens in 1 wave;
          ;; skips LM-Head (`0 B` vocab DRAM) when `run-lmhead == 0`!
          (sync-fn
            (lambda (_toks-s32 (n : :fixnum) (run-lmhead : :fixnum))
-             (let* ((p0 (unbox pos-b))
+             (let* ((p0 (atomic-box-ref pos-b))
                     (p1 (fx+ p0 n)))
-               (set-box! pos-b p1)
+               (atomic-box-set! pos-b p1)
                (if (fx= run-lmhead 0)
                  (begin
-                   (set-box! lm0-b (fx+ (unbox lm0-b) 1))
+                   (atomic-box-set! lm0-b (fx+ (atomic-box-ref lm0-b) 1))
                    -1)
                  (begin
-                   (set-box! lm1-b (fx+ (unbox lm1-b) 1))
+                   (atomic-box-set! lm1-b (fx+ (atomic-box-ref lm1-b) 1))
                    (oracle-at (fx- p1 (fx+ prompt-len 1)))))))))
     (values bk sync-fn lm0-b lm1-b tlen)))
 
@@ -320,18 +321,18 @@
          (lvecs     (list (make-f32vector 16 0.05) (make-f32vector 16 0.04)))
          (ans-short (enc-fn (string-append "</think>\n\n" final-answer-text)))
          (ans-len   (length ans-short))
-         (done-b    (box #f))
-         (ans-rem-b (box -1))
-         (emitted-b (box 0))
+         (done-b    (make-atomic-box #f))
+         (ans-rem-b (make-atomic-box -1))
+         (emitted-b (make-atomic-box 0))
          (out-chars '())
-         (inject-b  (box '()))
-         (r1-sc-b   (box #f))
-         (l0-sc-b   (box #f))
-         (cap-b     (box #f))
-         (ps-gen-b  (box 0))
-         (madm-b    (box #f))
-         (peak-slc  (box (thought-two-tier-slab-governor-slc-resident-kib slab-gov)))
-         (min-hr-b  (box 8333))
+         (inject-b  (make-atomic-box '()))
+         (r1-sc-b   (make-atomic-box #f))
+         (l0-sc-b   (make-atomic-box #f))
+         (cap-b     (make-atomic-box #f))
+         (ps-gen-b  (make-atomic-box 0))
+         (madm-b    (make-atomic-box #f))
+         (peak-slc  (make-atomic-box (thought-two-tier-slab-governor-slc-resident-kib slab-gov)))
+         (min-hr-b  (make-atomic-box 8333))
          (fbuf      (make-s32vector 32 0)))
     (let-values (((bk sync-fn lm0-b lm1-b _tlen)
                   (make-deterministic-thought-decode-backend
@@ -361,23 +362,23 @@
                                         lineage-epoch: lineage-epoch)))
                               (if (eq? (thought-fwht-pool-probe-verdict-status pv) 'hit-zero-rereason)
                                 (begin
-                                  (set-box! l0-sc-b #t)
-                                  (set-box! ans-rem-b ans-len)
-                                  (set-box! cap-b (thought-fwht-pool-probe-verdict-capsule-opt pv))
+                                  (atomic-box-set! l0-sc-b #t)
+                                  (atomic-box-set! ans-rem-b ans-len)
+                                  (atomic-box-set! cap-b (thought-fwht-pool-probe-verdict-capsule-opt pv))
                                   (values bhash #b1111 dom f0 f1 f2 f3 f4 'spec-complete ans-short))
                                 (values 0 0 dom f0 f1 f2 f3 f4 'spec-complete '())))))))))
              ;; Tier-0 Forced Deterministic Span Hook (`SpanOracleIface` + `R1-Hard` `</think>\n\n` cut)
              ;; Guard `(fx= em (unbox emitted-b))` guarantees pure non-mutating lookahead during draft trim!
              (fspan-fn
                (lambda (cur (em : :fixnum))
-                 (if (not (fx= em (unbox emitted-b)))
+                 (if (not (fx= em (atomic-box-ref emitted-b)))
                    (values '() #f 0 'spec-complete)
-                   (let ((inj (unbox inject-b)))
+                   (let ((inj (atomic-box-ref inject-b)))
                      (if (pair? inj)
                        (begin
-                         (set-box! inject-b '())
+                         (atomic-box-set! inject-b '())
                          (values inj #f 0 'spec-complete))
-                       (if (or (unbox r1-sc-b) (not (SpanOracleIface? span-oif)))
+                       (if (or (atomic-box-ref r1-sc-b) (not (SpanOracleIface? span-oif)))
                          (values '() #f 0 'spec-complete)
                          (let ((n (SpanOracleIface-probe-forced-span! span-oif cur fbuf 32)))
                            (if (fx<= n 0)
@@ -392,16 +393,16 @@
              ;; Causal Token Commit Callback: sole mutator of `SpanOracleIface`, `TwoTierSlab` & `Transducer`!
              (on-tok!
                (lambda ((tk : :fixnum))
-                 (set-box! emitted-b (fx+ (unbox emitted-b) 1))
-                 (set-box! min-hr-b (fxmin (unbox min-hr-b) (frame-bank-ui-headroom-us bank)))
-                 (when (fx> (unbox ans-rem-b) 0)
-                   (let ((rem1 (fx- (unbox ans-rem-b) 1)))
-                     (set-box! ans-rem-b rem1)
+                 (atomic-box-set! emitted-b (fx+ (atomic-box-ref emitted-b) 1))
+                 (atomic-box-set! min-hr-b (fxmin (atomic-box-ref min-hr-b) (frame-bank-ui-headroom-us bank)))
+                 (when (fx> (atomic-box-ref ans-rem-b) 0)
+                   (let ((rem1 (fx- (atomic-box-ref ans-rem-b) 1)))
+                     (atomic-box-set! ans-rem-b rem1)
                      (when (fx= rem1 0)
-                       (set-box! done-b #t))))
+                       (atomic-box-set! done-b #t))))
                  (let ((ch-str (dec-fn (list tk))))
                    (set! out-chars (cons ch-str out-chars))
-                   (when (and (not (unbox l0-sc-b)) (not (unbox r1-sc-b)))
+                   (when (and (not (atomic-box-ref l0-sc-b)) (not (atomic-box-ref r1-sc-b)))
                      (when (SpanOracleIface? span-oif)
                        (SpanOracleIface-advance-token! span-oif tk))
                      ;; Step Two-Tier `WY-Delta -> CoW` scratch virtualizer (`<= 24 MiB` SLC cap!)
@@ -411,8 +412,8 @@
                                       (char=? (string-ref ch-str 0) #\})))))
                        (two-tier-slab-step-explore!
                          slab-gov (if is-clause-end? clause-dirty-tokens 1))
-                       (set-box! peak-slc
-                                 (fxmax (unbox peak-slc)
+                       (atomic-box-set! peak-slc
+                                 (fxmax (atomic-box-ref peak-slc)
                                         (thought-two-tier-slab-governor-slc-resident-kib slab-gov)))
                        (let* ((dir  (epistemic-decode-transducer-step!
                                       tr ch-str
@@ -431,20 +432,20 @@
                              (if (eq? dact 'rewind-culprit-cone-r0) 'culprit-rewind 'wy-fold-commit)
                              lemma-token-vecs: lvecs))
                          (when (eq? dact 'force-close-think-r1-hard)
-                           (set-box! r1-sc-b #t)
-                           (set-box! ans-rem-b ans-len)
-                           (set-box! inject-b ans-short)
+                           (atomic-box-set! r1-sc-b #t)
+                           (atomic-box-set! ans-rem-b ans-len)
+                           (atomic-box-set! inject-b ans-short)
                            (let ((cap-opt (epistemic-decode-step-directive-exported-capsule-opt dir)))
                              (when (thought-certified-lemma-capsule? cap-opt)
                                (let ((cp (:- cap-opt thought-certified-lemma-capsule)))
-                                 (set-box! cap-b cp)
+                                 (atomic-box-set! cap-b cp)
                                  (when (and (string? packstore-dir-opt)
                                             (thought-capsule-cache? cache-opt))
                                    (let ((cr (commit-thought-capsule-packstore!
                                                (:- packstore-dir-opt :string)
                                                (:- cache-opt thought-capsule-cache))))
                                      (when (capsule-packstore-commit-receipt-ok? cr)
-                                       (set-box! ps-gen-b
+                                       (atomic-box-set! ps-gen-b
                                                  (capsule-packstore-commit-receipt-generation cr)))))
                                  (when (byzantine-capsule-mesh-node? mesh-node-opt)
                                    (let* ((nd  (:- mesh-node-opt byzantine-capsule-mesh-node))
@@ -460,33 +461,33 @@
                                                  nd env
                                                  local-logit-milli: 18400
                                                  local-lineage-epoch: lineage-epoch)))
-                                     (set-box! madm-b adm)
-                                     (set-box! min-hr-b
-                                               (fxmin (unbox min-hr-b)
+                                     (atomic-box-set! madm-b adm)
+                                     (atomic-box-set! min-hr-b
+                                               (fxmin (atomic-box-ref min-hr-b)
                                                       (byzantine-capsule-admit-outcome-vsync-headroom-us
                                                         adm)))))))))))))))
              (tel (epistemic-decode-run!
                     bk hooks +e2e-think-open-tok+ '(10 11 12 13 14 15 16 17)
                     2048 0.0 42 on-tok!))
              (txt (apply string-append (reverse out-chars)))
-             (excised (if (or (unbox l0-sc-b) (unbox r1-sc-b))
+             (excised (if (or (atomic-box-ref l0-sc-b) (atomic-box-ref r1-sc-b))
                         (fxmax 0 spin-tail-tokens)
                         0)))
         (make-unified-epistemic-turn-receipt
           txt
           tel
-          (unbox r1-sc-b)
-          (unbox l0-sc-b)
+          (atomic-box-ref r1-sc-b)
+          (atomic-box-ref l0-sc-b)
           excised
-          (unbox peak-slc)
+          (atomic-box-ref peak-slc)
           (thought-two-tier-slab-governor-cow-promotions slab-gov)
           (thought-two-tier-slab-governor-cow-reclamations slab-gov)
-          (unbox lm0-b)
-          (unbox lm1-b)
-          (unbox min-hr-b)
-          (unbox cap-b)
-          (unbox ps-gen-b)
-          (unbox madm-b))))))
+          (atomic-box-ref lm0-b)
+          (atomic-box-ref lm1-b)
+          (atomic-box-ref min-hr-b)
+          (atomic-box-ref cap-b)
+          (atomic-box-ref ps-gen-b)
+          (atomic-box-ref madm-b))))))
 
 ;; ============================================================================
 ;; 4. 5-Phase Heterogeneous Cluster End-to-End Lifecycle (`bts10b`)

@@ -30,7 +30,8 @@
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+        :std/sync/atomic)
 
 (export decode-test)
 
@@ -205,37 +206,37 @@
           (check (pair? (causal-spec-tree-cert-cycle-nodes c-bad)) => #t))))
 
     (test-case "Regression Gate: Wave-coalesced on-wave-end-fn fires strictly once per wave (flushes == waves)"
-      (let* ((flushes (box 0))
-             (emitted (box 0))
-             (pos     (box 10))
+      (let* ((flushes (make-atomic-box 0))
+             (emitted (make-atomic-box 0))
+             (pos     (make-atomic-box 10))
              (oracle  (lambda (p) (list-ref '(10 20 30 40 50) (modulo p 5))))
              (bk (make-decode-backend
                    (lambda (_tk _t _s)
-                     (let ((nx (oracle (unbox pos))))
-                       (set-box! pos (+ (unbox pos) 1))
+                     (let ((nx (oracle (atomic-box-ref pos))))
+                       (atomic-box-set! pos (+ (atomic-box-ref pos) 1))
                        (values nx 0)))
                    (lambda (toks n _t _s out)
-                     (let ((sp (unbox pos)))
+                     (let ((sp (atomic-box-ref pos)))
                        (let lp ((i 0))
                          (if (>= i n)
-                           (begin (set-box! pos (+ sp n)) (values n 0))
+                           (begin (atomic-box-set! pos (+ sp n)) (values n 0))
                            (let ((pr (oracle (+ sp i))))
                              (s32vector-set! out i pr)
                              (if (and (< (+ i 1) n) (= pr (s32vector-ref toks (+ i 1))))
                                (lp (+ i 1))
-                               (let ((na (+ i 1))) (set-box! pos (+ sp na)) (values na 0))))))))
+                               (let ((na (+ i 1))) (atomic-box-set! pos (+ sp na)) (values na 0))))))))
                    #f #f #f
-                   (lambda () (unbox pos))
+                   (lambda () (atomic-box-ref pos))
                    (lambda () 256)
                    '(2)))
              (eng (make-decode-engine "lossless-spec" bk))
              (tel (decode-engine-run! eng 50 '(10 20 30 40 50 10 20 30 40 50) 32 0.0 42
-                                      (lambda (_tk) (set-box! emitted (+ (unbox emitted) 1)))
-                                      (lambda () (set-box! flushes (+ (unbox flushes) 1))))))
-        (check (unbox emitted) => 32)
+                                      (lambda (_tk) (atomic-box-set! emitted (+ (atomic-box-ref emitted) 1)))
+                                      (lambda () (atomic-box-set! flushes (+ (atomic-box-ref flushes) 1))))))
+        (check (atomic-box-ref emitted) => 32)
         ;; Strictly 1 coalesced flush per wave, and waves << emitted (eliminates per-token Nagle!)
-        (check (unbox flushes) => (decode-telemetry-waves tel))
-        (check (< (unbox flushes) 16) => #t)))
+        (check (atomic-box-ref flushes) => (decode-telemetry-waves tel))
+        (check (< (atomic-box-ref flushes) 16) => #t)))
 
     (test-case "Regression Gate: Tail-resumptive streaming handler (<50ms for 96 emits + 0-waste early abort + finally)"
       (let ((strm (make-delimited-token-streamer)))
@@ -253,21 +254,21 @@
               (check (cdr (assq 'pieces-emitted r)) => 96)
               (check (< dt-ms 50.0) => #t))))
         ;; Early stop-pred MUST unwind producer via abort-current-continuation with 0 wasted steps & run finally!
-        (let* ((wasted (box 0))
-               (cleaned? (box #f))
+        (let* ((wasted (make-atomic-box 0))
+               (cleaned? (make-atomic-box #f))
                (r2 (with-token-stream-handler strm (lambda (_s _t _p) (void)) (lambda (s _t _p) (= s 4))
                      (lambda ()
                        (try
                          (let lp ((i 0))
                            (when (< i 96)
-                             (when (> i 4) (set-box! wasted (+ (unbox wasted) 1)))
+                             (when (> i 4) (atomic-box-set! wasted (+ (atomic-box-ref wasted) 1)))
                              (idwr-eff-emit-piece! strm i i "x")
                              (lp (+ i 1))))
-                         (finally (set-box! cleaned? #t)))))))
+                         (finally (atomic-box-set! cleaned? #t)))))))
           (check (cdr (assq 'stopped-early r2)) => #t)
           (check (cdr (assq 'pieces-emitted r2)) => 5)
-          (check (unbox wasted) => 0)
-          (check (unbox cleaned?) => #t))))
+          (check (atomic-box-ref wasted) => 0)
+          (check (atomic-box-ref cleaned?) => #t))))
 
     (test-case "Pure-Scheme EMMU-KV Graph Tree: staging, greedy commit, monotonic compaction & 1120B POD (Lean Thm 6 & 16)"
       (let* ((st    (make-emmu-kv-tree 512))

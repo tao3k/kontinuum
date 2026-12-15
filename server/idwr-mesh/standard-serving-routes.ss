@@ -153,7 +153,7 @@
                                          (output-tokens        . ,out-toks)
                                          (cached-tokens        . ,c-toks)
                                          (created-at           . ,created-at)
-                                         (children-box         . ,(box 0))))
+                                         (children-box         . ,(make-atomic-box 0))))
                                   (hdrs (append
                                           `(("X-Request-ID"   . ,rid)
                                             ("X-Cache-Status" . ,cache-st))

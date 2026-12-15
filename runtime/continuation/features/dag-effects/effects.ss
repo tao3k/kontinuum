@@ -22,7 +22,8 @@
         :clan/poo/object
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         "./types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        :std/sync/atomic)
 
 (export make-branch-verifier-handler
         make-conjunctive-oracle-verifier-handler
@@ -49,8 +50,8 @@
                                 #f)
                               (lambda () (if (verify-fn bid tip meta) #t #f))))))
             (if ok?
-              (when (box? ver-b) (set-box! ver-b (+ (unbox ver-b) 1)))
-              (when (box? prn-b) (set-box! prn-b (+ (unbox prn-b) 1))))
+              (when (atomic-box? ver-b) (atomic-box-set! ver-b (+ (atomic-box-ref ver-b) 1)))
+              (when (atomic-box? prn-b) (atomic-box-set! prn-b (+ (atomic-box-ref prn-b) 1))))
             (resume-effect-k! ek ok?)))))
 
 ;; Conjunctive multi-oracle formal verifier handler (`formal contract` adaptation,
@@ -70,18 +71,18 @@
                 (meta (list-ref payload 2)))
             (if (null? named-oracles)
               (begin
-                (when (box? log-b)
-                  (set-box! log-b
-                    (append (unbox log-b)
+                (when (atomic-box? log-b)
+                  (atomic-box-set! log-b
+                    (append (atomic-box-ref log-b)
                             (list (hash ("branch_id" bid) ("admitted" #f)
                                         ("reason" "empty-oracle-list") ("results" '()))))))
                 (resume-effect-k! ek #f))
               (let lp ((xs named-oracles) (all-ok? #t) (recs '()))
                 (if (or (null? xs) (and sc? (not all-ok?)))
                   (begin
-                    (when (box? log-b)
-                      (set-box! log-b
-                        (append (unbox log-b)
+                    (when (atomic-box? log-b)
+                      (atomic-box-set! log-b
+                        (append (atomic-box-ref log-b)
                                 (list (hash ("branch_id" bid)
                                             ("admitted"  all-ok?)
                                             ("results"   (reverse recs)))))))
@@ -119,7 +120,7 @@
                  (wconf (if (eq? win 'left) lsc rsc)))
             (if (< wconf prune-threshold-milli)
               (begin
-                (when (box? ab-b) (set-box! ab-b (+ (unbox ab-b) 1)))
+                (when (atomic-box? ab-b) (atomic-box-set! ab-b (+ (atomic-box-ref ab-b) 1)))
                 (abort-effect-k! ek)
                 (hash ("ok"                    #f)
                       ("status"                'pruned-low-confidence)

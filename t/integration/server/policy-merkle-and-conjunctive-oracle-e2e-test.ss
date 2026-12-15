@@ -53,7 +53,8 @@
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects)
+        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects
+        :std/sync/atomic)
 
 (export policy-merkle-and-conjunctive-oracle-e2e-test)
 
@@ -256,7 +257,7 @@
               (check (hash-get r0 "ok") => #f)
               (check (hash-get r0 "code") => 422))
             ;; (b) Raising oracle fails closed and records error in audit log
-            (let* ((alog (box '()))
+            (let* ((alog (make-atomic-box '()))
                    (re   (with-oopp-effect-policy
                            (list (make-conjunctive-oracle-verifier-handler
                                    (list (cons "sysml-v2" (lambda (_b _c _m) #t))
@@ -266,11 +267,11 @@
                            (lambda () (execute-judged-dag-merge! tl cp "me" "b-good" "b-bad" 10)))))
               (check (hash-get re "ok") => #f)
               (check (hash-get re "code") => 422)
-              (check (length (unbox alog)) => 2))
+              (check (length (atomic-box-ref alog)) => 2))
             ;; (c) Dual oracle (`SysML v2 AND CBMC Z3`): `b-good` passes both, `b-bad` fails CBMC!
             ;; With `prune-failed-policy?: #t`, materialized `m-clean` keeps ONLY `"qwen4:good"`
             ;; — ZERO contamination from failed `"qwen4:bad"`!
-            (let* ((alog (box '()))
+            (let* ((alog (make-atomic-box '()))
                    (rc   (with-oopp-effect-policy
                            (list (make-conjunctive-oracle-verifier-handler
                                    (list (cons "sysml-v2" (lambda (_b _c _m) #t))
@@ -320,7 +321,7 @@
              (gov   (make-emmu-slab-demotion-governor nkv nb bt hd a-k32 a-v32
                       n-sink: 2 n-local: 2 k-min-u16: kmin k-max-u16: kmax
                       blk-dom-u32: bdom blk-seq-u32: bseq))
-             (epi-b (box #f)))
+             (epi-b (make-atomic-box #f)))
         (let lp ((i 0)) (when (fx< i C) (u32vector-set! v-cnd i (fx* i 23)) (lp (fx+ i 1))))
         (let ((run-w
                 (lambda (ep probes)
@@ -367,10 +368,10 @@
                       (lambda () (execute-unified-hybrid-oopp-wave/sse-guarded! cfg)))))))
           ;; Wave 1 starts with 8 hot / 24 warm, promotes 2 interior blocks (6, 7) -> 10 hot / 22 warm
           (run-w 1 '((0 6 2000 5) (0 7 2100 5)))
-          (let ((kb1 (hash-get (unbox epi-b) "kv_bytes")))
+          (let ((kb1 (hash-get (atomic-box-ref epi-b) "kv_bytes")))
             ;; Wave 2 reuses the SAME `pmq` (static hot=8!) -> live `epi-attn` MUST report 10 hot / 22 warm!
             (run-w 2 '())
-            (let ((e2 (unbox epi-b)))
+            (let ((e2 (atomic-box-ref epi-b)))
               (check (emmu-mixed-kv-2d-plan-hot-blocks pmq) => 8)
               (check (hash-get e2 "hot_blocks") => 10)
               (check (hash-get e2 "warm_blocks") => 22)

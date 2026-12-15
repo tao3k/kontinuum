@@ -43,7 +43,8 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
-        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave)
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
+        :std/sync/atomic)
 
 (export unified-hybrid-oopp-peft-wave-e2e-test)
 
@@ -314,7 +315,7 @@
         ;; Row 0: active LoRA; Row 1: scale=0.0 (0-ULP!); Row 2: unadapted (0-ULP!); Row 3: active LoRA
         (let ((rspecs '((10 lm-lora) (10 lm-zero) (20) (10 lm-lora)))
               (hdl    (list (make-delta-strata-resolver-handler reg)))
-              (bcalls (box 0)))
+              (bcalls (make-atomic-box 0)))
           (with-oopp-effect-policy hdl
             (lambda ()
               (execute-sparse-q6k-vocab-with-delta-effects!
@@ -323,7 +324,7 @@
             (lambda ()
               (execute-sparse-q6k-vocab-with-delta-effects!
                 p8 x wn 1.0e-6 pre8 wq6k cands out8 pool rspecs mode base-calls-box: bcalls)))
-          (check (unbox bcalls) => 1)
+          (check (atomic-box-ref bcalls) => 1)
           ;; Actor-Fanout 1W == 8W literal 0-ULP bit-identity!
           (check (%f32-bit-eq? out1 out8) => #t)
           ;; Base Q6_K weights untouched (FNV-64 exact)!
@@ -369,8 +370,8 @@
              (d-zero (make-delta-stratum 'rlvr-z 'rlvr-policy-diff R K V
                        scale-bps: 0 scale-f32: 0.0 alpha: 0.0 norm-bps: 0
                        domain-tag: 77 layer: -1 target-module: 'lm_head a-f32: af b-f32: bf))
-             (calls1 (box 0))
-             (calls2 (box 0)))
+             (calls1 (make-atomic-box 0))
+             (calls2 (make-atomic-box 0)))
         (let lp ((i 0)) (when (fx< i C) (u32vector-set! cands i (fx* i 25)) (lp (fx+ i 1))))
         (.call reg .hot-load! d-pol)
         (.call reg .hot-load! d-zero)
@@ -378,7 +379,7 @@
         (let-values (((r0 a0 kl0 md0) (execute-sparse-q6k-rlvr-kl-wave!
                                         plan x wn 1.0e-6 pre wq6k cands pool reg 77
                                         '() '(rlvr-z) mode base-calls-box: calls1)))
-          (check (unbox calls1) => 1)
+          (check (atomic-box-ref calls1) => 1)
           (check (%f32-bit-eq? r0 a0) => #t)
           (check (fl= md0 0.0) => #t)
           (check (fl= (f32vector-ref kl0 0) 0.0) => #t))
@@ -386,7 +387,7 @@
         (let-values (((r1 a1 kl1 md1) (execute-sparse-q6k-rlvr-kl-wave!
                                         plan x wn 1.0e-6 pre wq6k cands pool reg 77
                                         '() '(rlvr-pi) mode base-calls-box: calls2)))
-          (check (unbox calls2) => 1)
+          (check (atomic-box-ref calls2) => 1)
           (check (fl> md1 1.0e-4) => #t)
           (check (fl> (f32vector-ref kl1 0) 0.0) => #t)
           (check (fl< (flabs (fl- (f32vector-ref kl1 0)
@@ -508,9 +509,9 @@
                   (let* ((s1   (%f32-copy g-s0))
                          (s8   (%f32-copy g-s0))
                          (sref (%f32-copy g-s0))
-                         (c1   (mk-cfg 1 s1 (box 0)))
-                         (c8   (mk-cfg 8 s8 (box 0)))
-                         (attn-box (box #f))
+                         (c1   (mk-cfg 1 s1 (make-atomic-box 0)))
+                         (c8   (mk-cfg 8 s8 (make-atomic-box 0)))
+                         (attn-box (make-atomic-box #f))
                          (mk-hdls (lambda ()
                                     (list (make-delta-strata-resolver-handler reg)
                                           (make-exfold-cold-expert-handler spine '(2) extbl)
@@ -536,14 +537,14 @@
                       (make-f32vector (* nh T dv) 0.0) (make-f32vector (* nh T dv) 0.0) pool 3)
                     (check (%f32-bit-eq? s8 sref) => #t)
                     (check (fl> (%f32-max-diff s8 g-s0) 1.0e-5) => #t)
-                    (check (> (hash-get (unbox attn-box) "compound_saving_milli") 0) => #t))
+                    (check (> (hash-get (atomic-box-ref attn-box) "compound_saving_milli") 0) => #t))
 
                   ;; --- Test 5: Effect Swap #1 — Epistemic Entropy-Prune Abort (0-ULP GDN S_0!) ---
                   (let* ((sab  (%f32-copy g-s0))
-                         (cab  (mk-cfg 8 sab (box 0)))
+                         (cab  (mk-cfg 8 sab (make-atomic-box 0)))
                          (hdls (list (make-delta-strata-resolver-handler reg)
                                      (make-exfold-cold-expert-handler spine '(2) extbl)
-                                     (make-epistemic-attention-telemetry-handler (box #f))
+                                     (make-epistemic-attention-telemetry-handler (make-atomic-box #f))
                                      ;; Strict threshold trips entropy abort BEFORE Stage 5 commit!
                                      (make-epistemic-vocab-entropy-handler 'abort-on-high-entropy
                                        max-entropy-milli: 100)
@@ -556,12 +557,12 @@
 
                   ;; --- Test 6: Effect Swap #2 — Episodic-TTT O(|C|*r) Re-Score (1 base Q6_K call!) ---
                   (let* ((sttt (%f32-copy g-s0))
-                         (bcnt (box 0))
-                         (tcnt (box 0))
+                         (bcnt (make-atomic-box 0))
+                         (tcnt (make-atomic-box 0))
                          (cttt (mk-cfg 8 sttt bcnt))
                          (hdls (list (make-delta-strata-resolver-handler reg)
                                      (make-exfold-cold-expert-handler spine '(2) extbl)
-                                     (make-epistemic-attention-telemetry-handler (box #f))
+                                     (make-epistemic-attention-telemetry-handler (make-atomic-box #f))
                                      (make-epistemic-vocab-entropy-handler 'escalate-ttt
                                        max-entropy-milli: 100)
                                      (make-episodic-ttt-escalation-handler '(ttt-sharpen) counter-box: tcnt)
@@ -569,9 +570,9 @@
                          (rttt (with-oopp-effect-policy hdls (lambda () (execute-unified-hybrid-oopp-wave! cttt)))))
                     (check (hash-get rttt "status") => 'committed)
                     (check (hash-get rttt "ttt_escalated") => #t)
-                    (check (unbox tcnt) => 1)
+                    (check (atomic-box-ref tcnt) => 1)
                     ;; Base Q6_K GEMM ran strictly ONCE (reused cached sparse logits, Lean Thm 10)!
-                    (check (unbox bcnt) => 1)
+                    (check (atomic-box-ref bcnt) => 1)
                     ;; TTT sharpening strictly lowers entropy and widens top-1/top-2 margin!
                     (let ((e0 (hash-get (hash-get rttt "initial_epilogue") "max_entropy_milli"))
                           (e1 (hash-get (hash-get rttt "final_epilogue")   "max_entropy_milli"))

@@ -177,7 +177,7 @@
         (check (andmap values results) => #t)
         ;; Explicit POO slot probing skips absent optional capabilities without
         ;; swallowing real faults, and `require-0ulp?` activates pruner universally.
-        (let* ((pruner-calls (box 0))
+        (let* ((pruner-calls (make-atomic-box 0))
                (act-ok (.o
                          (profile                   UnifiedAmxProfile.)
                          (policy-bits               0)
@@ -196,7 +196,7 @@
                          (.pos                      (lambda () 0))
                          (.max-seq                  (lambda () 1024))
                          (.enable-exact-lmhead-pruner!
-                           (lambda () (set-box! pruner-calls (fx+ (unbox pruner-calls) 1)) #t))))
+                           (lambda () (atomic-box-set! pruner-calls (fx+ (atomic-box-ref pruner-calls) 1)) #t))))
                (bk-ok (make-actuator-decode-backend act-ok '(2) #f #f #f #f #f #t))
                (act-fault (.o
                             (profile                   UnifiedAmxProfile.)
@@ -219,7 +219,7 @@
                             (.enable-exact-lmhead-pruner!
                               (lambda () (error "injected-zero-ulp-init-fault")))))
                (bk-fault (make-actuator-decode-backend act-fault '(2))))
-          (check (unbox pruner-calls) => 1)
+          (check (atomic-box-ref pruner-calls) => 1)
           (check (decode-backend-pruner-stats bk-ok) => #f)
           (check (decode-backend-moe-sparse-stats bk-ok) => #f)
           (check (with-catch (lambda (e) (error-message e))

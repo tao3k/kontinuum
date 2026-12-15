@@ -290,9 +290,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "serving-acceleration-convergence:attack:deferred-dense-arena-stuck-unupgraded",
                      backwardRefuteProbe "serving-acceleration-convergence:attack:stochastic-or-overflow-jit-graft",
                      backwardReachProbe "serving-acceleration-convergence:attack:converged-serving-session"]
+  bind: globalAtomicCellZeroRawBoxProtocol entry: globalAtomicCellZeroRawBoxEntry
+    require_probes: [boundaryKillProbe "global-atomic-cell-zero-raw-box:dag-effects-dtype-bridge-and-hybrid-wave-bounds",
+                     concurrencyKillProbe "global-atomic-cell-zero-raw-box:concurrent-aux-swap-and-children-branch-storm",
+                     goalAttackProbe "global-atomic-cell-zero-raw-box:goal:prune-abort-aux-take-once-and-branch-corner",
+                     goalAttackProbe "global-atomic-cell-zero-raw-box:goal:zero-double-aux-claim-or-counter-regression",
+                     backwardRefuteProbe "global-atomic-cell-zero-raw-box:attack:raw-box-aux-thunk-double-invoke-race"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Eight Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

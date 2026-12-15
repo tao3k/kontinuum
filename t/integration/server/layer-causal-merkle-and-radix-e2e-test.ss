@@ -50,7 +50,8 @@
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects)
+        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects
+        :std/sync/atomic)
 
 (export layer-causal-merkle-and-radix-e2e-test)
 
@@ -376,7 +377,7 @@
              (cp    (make-delta-strata-control-plane 40000 #t))
              (tl    (make-policy-bound-timeline))
              (tl2   (make-policy-bound-timeline))
-             (alog  (box '())))
+             (alog  (make-atomic-box '())))
         (unwind-protect
           (begin
             (create-directory tmp)

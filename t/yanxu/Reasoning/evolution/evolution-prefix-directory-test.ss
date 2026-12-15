@@ -43,7 +43,8 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
         :tao3k/kontinuum/reasoning/evolution/disagg-cluster
-        :tao3k/kontinuum/reasoning/evolution/prefix-directory)
+        :tao3k/kontinuum/reasoning/evolution/prefix-directory
+        :std/sync/atomic)
 
 (def (must ok msg . extra)
   (unless ok (error (string-append "PREFIX-DIRECTORY ASSERT FAILED: " msg) extra)))
@@ -82,10 +83,10 @@
     (values ks cap did (open-ensemble-actor-host did cap))))
 
 (def (make-directory-wire-oracle)
-  (let ((calls (box 0)))
+  (let ((calls (make-atomic-box 0)))
     (values
       (lambda (_tid cand)
-        (set-box! calls (+ (unbox calls) 1))
+        (atomic-box-set! calls (+ (atomic-box-ref calls) 1))
         (let* ((mtls?   (.@ cand require_mtls_directory))
                (ucan?   (.@ cand require_ucan_directory_write))
                (dig?    (.@ cand require_prefix_digest))

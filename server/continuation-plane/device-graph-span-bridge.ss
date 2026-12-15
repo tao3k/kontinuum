@@ -369,7 +369,7 @@
 (def (%dg-continue! (dh : device-graph-span-handle) (pids : :list) (pfx-len : :fixnum)
                     (anc-pos : :fixnum) snap-fn waves-box)
   (let ((dpf (fxmax 0 (fx- (length pids) pfx-len 1))))
-    (set-box! waves-box (if (fx<= dpf 0) 0 (length (plan-optimal-prefill-chunks dpf))))
+    (atomic-box-set! waves-box (if (fx<= dpf 0) 0 (length (plan-optimal-prefill-chunks dpf))))
     (let-values (((tot sv) (model-session-continue-encoded-with-anchor!
                              (device-graph-span-handle-sess dh) pids pfx-len anc-pos snap-fn)))
       (cons (:- tot :fixnum) (:- sv :fixnum)))))
@@ -436,7 +436,7 @@
                                                          (not live-exact?) (not gqa-rewind?)
                                                          (fx>= dh.prefix-slot-id 0) (fx> clen 0) (fx< clen n-pids)
                                                          (%dg-list-prefix? dh.prefix-pf-toks pids)))
-                                       (waves-box   (box 0))
+                                       (waves-box   (make-atomic-box 0))
                                        (snap-mt!
                                          (lambda ()
                                            (when (and nominal? (fx> new-anc 0) (fx> n-pids 1))
@@ -577,7 +577,7 @@
                                       (dlen     (length delta)) (pf-cnt (fxmax 0 (fx- dlen 1)))
                                       (pf-delta (%dg-list-take delta pf-cnt))
                                       (last-tok (:- (list-ref delta pf-cnt) :fixnum))
-                                      (wbox     (box (if (fx<= pf-cnt 0) 0 (length (plan-optimal-prefill-chunks pf-cnt)))))
+                                      (wbox     (make-atomic-box (if (fx<= pf-cnt 0) 0 (length (plan-optimal-prefill-chunks pf-cnt)))))
                                       (rok?     (residency-wave-guard-execute!
                                                   (lambda ()
                                                     (when (cegar-exit-session? dh.cegar-ctx)

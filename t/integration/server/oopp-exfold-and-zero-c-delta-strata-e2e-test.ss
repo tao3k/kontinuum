@@ -33,7 +33,8 @@
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers)
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
+        :std/sync/atomic)
 
 (export oopp-exfold-and-zero-c-delta-strata-e2e-test)
 
@@ -324,7 +325,7 @@
         (check (proj 99 '(pi-42)) => '(delta-denied cross-tenant-denied)))
       ;; Weaver speculative streaming prefill cancellation & Sink-Collapse hallucination trap
       (let ((cancel? #f)
-            (settled (box 0)))
+            (settled (make-atomic-box 0)))
         (let ((res (with-oopp-effect-policy
                      (list (make-weaver-lease-slice-handler 16 (lambda () cancel?) settled))
                      (lambda ()
@@ -334,7 +335,7 @@
                        (perform! 'stream-prefill-slice 4)
                        'unreachable))))
           (check res => '(lease-cancelled 8))
-          (check (unbox settled) => 8)))
+          (check (atomic-box-ref settled) => 8)))
       (let ((ok-r   (with-oopp-effect-policy
                       (list (make-epistemic-sink-alarm-handler))
                       (lambda () (perform! 'epistemic-alarm '(1200 7500)))))

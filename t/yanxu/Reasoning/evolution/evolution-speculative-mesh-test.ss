@@ -47,7 +47,8 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
         :tao3k/kontinuum/reasoning/evolution/transport-interface
-        :tao3k/kontinuum/reasoning/evolution/speculative-mesh)
+        :tao3k/kontinuum/reasoning/evolution/speculative-mesh
+        :std/sync/atomic)
 
 (defstruct faulted-disconnect-transport ((node-did : :string)) final: #t)
 (def (%fdt-did (t : faulted-disconnect-transport)) => :string (faulted-disconnect-transport-node-did t))
@@ -87,10 +88,10 @@
     (values ks cap did (open-ensemble-actor-host did cap))))
 
 (def (make-speculative-wire-oracle)
-  (let ((calls (box 0)))
+  (let ((calls (make-atomic-box 0)))
     (values
       (lambda (_tid cand)
-        (set-box! calls (+ (unbox calls) 1))
+        (atomic-box-set! calls (+ (atomic-box-ref calls) 1))
         (let* ((mtls?  (.@ cand require_mtls_speculation))
                (ucan?  (.@ cand require_ucan_draft_lease))
                (dig?   (.@ cand require_draft_digest))
@@ -396,7 +397,7 @@
                     (must (= (.@ esum rollback_bytes) 0) "0-byte SRFI-226 closed-loop rollback")
                     (must (>= (.@ esum wire_sync_promoted) 1)
                           "Standby Host B promoted evolved Domain 12 champion over live mTLS")
-                    (must (>= (unbox calls-b) 1) "Host B ran local wire oracle before promotion")
+                    (must (>= (atomic-box-ref calls-b) 1) "Host B ran local wire oracle before promotion")
                     ;; 8. Red-Team Fail-Closed Transport Disconnect Fault Propagation:
                     ;;    When `EnsembleWireTransport-disconnect-peer!` raises a transport fault,
                     ;;    `speculative-mesh-verify-batch!` MUST propagate the fault instead of

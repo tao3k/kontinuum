@@ -364,7 +364,7 @@
             ;; slots 14..16: cached tape-encoder, lazy ranked-core box, reusable step scratch
             (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
                     0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp
-                    tenc (box #f)
+                    tenc (make-atomic-box #f)
                     (vector (make-u32vector 4 0) (make-s32vector 1 0)
                             (make-s32vector 1 -1) (make-u32vector 4 0)
                             (make-u8vector 256 0))))))))))
@@ -408,13 +408,13 @@
 
 (def (model-session-ranked-shortlist-core sess (cap 8192))
   (let ((b (and (> (vector-length sess) 15) (vector-ref sess 15))))
-    (or (and b (unbox b))
+    (or (and b (atomic-box-ref b))
         (let* ((vocab (model-session-vocab-size sess))
                (core  (emmu-shortlist-build-ranked-core
                         vocab (min vocab cap)
                         (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
                         0.58 0.28 (model-session-eos-ids sess))))
-          (when b (set-box! b core))
+          (when b (atomic-box-set! b core))
           core))))
 (def (model-session-next-input-tok sess)  (vector-ref sess 7))
 (def (model-session-last-prompt-ids sess) (vector-ref sess 12))

@@ -22,7 +22,8 @@
                  gpu-cap-buf-free!
                  gpu-cap-buf-xfer!
                  with-gpu-cap-buf-scope)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        :std/sync/atomic)
 
 (export
   crucible-active-gpu-cores
@@ -52,11 +53,11 @@
   (inexact->exact (floor (* (host-clock-now-s) 1000000.0))))
 
 (def (crucible-xorshift32! state-b)
-  (let* ((x  (unbox state-b))
+  (let* ((x  (atomic-box-ref state-b))
          (x1 (bitwise-and (bitwise-xor x (arithmetic-shift x 13)) #xFFFFFFFF))
          (x2 (bitwise-and (bitwise-xor x1 (arithmetic-shift x1 -17)) #xFFFFFFFF))
          (x3 (bitwise-and (bitwise-xor x2 (arithmetic-shift x2 5)) #xFFFFFFFF)))
-    (set-box! state-b (if (= x3 0) #x9E3779B9 x3))
+    (atomic-box-set! state-b (if (= x3 0) #x9E3779B9 x3))
     x3))
 
 (def (crucible-seed-f32-vec n scale rng-b)

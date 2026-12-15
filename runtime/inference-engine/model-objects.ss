@@ -25,7 +25,8 @@
                  invoke-model-load-hooks-capability!
                  invoke-model-destroy-hooks-capability!)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?)
+        :std/sync/atomic)
 
 (export BaseModelProto.
         DenseGqaModelProto.
@@ -463,7 +464,7 @@
     #f
     (let* ((hd    (quotient hdim nh))
            (kv-d  (* nkv hd))
-           (rng   (box (if (= seed 0) 1 seed)))
+           (rng   (make-atomic-box (if (= seed 0) 1 seed)))
            (s-e   (/ 0.5 (sqrt (exact->inexact hdim))))
            (emb   (alloc-seeded-f32 (* vsz hdim) s-e rng))
            (rmsf  (alloc-ones-f32 hdim))
@@ -486,7 +487,7 @@
     #f
     (let* ((lat   (+ kv-lora rope-d))
            (hd    (+ nope-d rope-d))
-           (rng   (box (if (= seed 0) 1 seed)))
+           (rng   (make-atomic-box (if (= seed 0) 1 seed)))
            (s-e   (/ 0.5 (sqrt (exact->inexact hdim))))
            (emb   (alloc-seeded-f32 (* vsz hdim) s-e rng))
            (rmsf  (alloc-ones-f32 hdim))
@@ -515,7 +516,7 @@
     (let* ((hd    (quotient hdim nh))
            (kv-d  (* nkv hd))
            (ffn-d (max 1 moe-d))
-           (rng   (box (if (= seed 0) 1 seed)))
+           (rng   (make-atomic-box (if (= seed 0) 1 seed)))
            (s-e   (/ 0.5 (sqrt (exact->inexact hdim))))
            (emb   (alloc-seeded-f32 (* vsz hdim) s-e rng))
            (rmsf  (alloc-ones-f32 hdim))
@@ -572,7 +573,7 @@
         (let* ((hd    (quotient hdim nh))
              (kv-d  (* nkv hd))
              (ffn-d (max 1 (if (> moe-d 0) moe-d (* hdim 2))))
-             (rng   (box (if (= seed 0) 1 seed)))
+             (rng   (make-atomic-box (if (= seed 0) 1 seed)))
              (s-e   (/ 0.5 (sqrt (exact->inexact hdim))))
              (emb   (alloc-seeded-f32 (* vsz hdim) s-e rng))
              (rmsf  (alloc-ones-f32 hdim))
@@ -698,7 +699,7 @@
 (def (model-enable-sandwich-norms! m seed-non-unit)
   (if (not (model-instance? m)) -1
     (let ((lvec (model-prop m 'layers)) (hdim (model-prop m 'hidden-dim))
-          (hd (model-prop m 'head-dim)) (rng (box (if (> seed-non-unit 0) seed-non-unit 1337))))
+          (hd (model-prop m 'head-dim)) (rng (make-atomic-box (if (> seed-non-unit 0) seed-non-unit 1337))))
       (when lvec
         (let lp ((l 0))
           (when (fx< l (vector-length lvec))
@@ -771,7 +772,7 @@
   (if (or (not (model-instance? m)) (< cs 0) (<= ce cs) (> ce (model-prop m 'n-layers 0))
           (< max-p 1) (< act-p 1) (> act-p max-p)) -1
     (let* ((hdim (model-prop m 'hidden-dim 64)) (ncore (- ce cs))
-           (rng (box (if (= seed 0) 777 seed))) (zero? (not (fx= zero-init 0)))
+           (rng (make-atomic-box (if (= seed 0) 777 seed))) (zero? (not (fx= zero-init 0)))
            (gsc (if zero? 0.0 0.15))
            (eproj (if zero? (make-f32vector hdim 0.0) (alloc-seeded-f32 hdim 0.05 rng)))
            (mproj (if zero? (make-f32vector hdim 0.0) (alloc-seeded-f32 hdim 0.05 rng)))

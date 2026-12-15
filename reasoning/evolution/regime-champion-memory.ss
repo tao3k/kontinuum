@@ -149,10 +149,10 @@
          (antiflap-b   (make-atomic-fxbox 0))
          (restored-b   (make-atomic-fxbox 0))
          (load-faults-b (make-atomic-fxbox 0))
-         (prev2-reg-b  (box ""))
-         (last-reg-b   (box "steady"))
-         (pend-pred-b  (box #f))
-         (pend-row-b   (box #f))
+         (prev2-reg-b  (make-atomic-box ""))
+         (last-reg-b   (make-atomic-box "steady"))
+         (pend-pred-b  (make-atomic-box #f))
+         (pend-row-b   (make-atomic-box #f))
          (eff-hl       (if (> aging-half-life 0) aging-half-life 64))
          (eff-cd       (if (> suppress-cooldown 0) suppress-cooldown 0))
          (eff-mch      (if (>= max-champions 2) max-champions 2))
@@ -382,10 +382,10 @@
                          (incn (max 1 (min 64 ev-count)))
                          (nowg (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release)))))
                     (with-completion-fifo-gate mu
-                      (let ((prev (unbox last-reg-b)))
+                      (let ((prev (atomic-box-ref last-reg-b)))
                         (when (not (string=? prev reg))
-                          (set-box! prev2-reg-b prev)
-                          (set-box! last-reg-b reg)))
+                          (atomic-box-set! prev2-reg-b prev)
+                          (atomic-box-set! last-reg-b reg)))
                       (if (not (and ulp? (>= res min-res) (lane-weights-valid? lw)))
                         #f
                         (begin
@@ -411,9 +411,9 @@
                          (evicted
                           (with-completion-fifo-gate mu
                             (when prestage?
-                              (let ((pr (unbox pend-row-b)))
-                                (set-box! pend-pred-b #f)
-                                (set-box! pend-row-b #f)
+                              (let ((pr (atomic-box-ref pend-row-b)))
+                                (atomic-box-set! pend-pred-b #f)
+                                (atomic-box-set! pend-row-b #f)
                                 (when (string? pr)
                                   (markov-mark-row-drift! markov-tbl pr))))
                             (let ((ev 0))
@@ -529,21 +529,21 @@
                          (ilw  (strategy-lane-weights inc)))
                     (let-values (((hit cur-a pred-reg pred-conf next-hit act-row fb-hit)
                                   (with-completion-fifo-gate mu
-                                    (let* ((prev     (unbox last-reg-b))
-                                           (prev2    (unbox prev2-reg-b))
+                                    (let* ((prev     (atomic-box-ref last-reg-b))
+                                           (prev2    (atomic-box-ref prev2-reg-b))
                                            (cur-prev prev2)
                                            (fb       'none))
                                       (when (not (string=? prev reg))
                                         (markov-record-local! markov-tbl prev2 prev reg)
-                                        (set-box! prev2-reg-b prev)
-                                        (set-box! last-reg-b reg)
+                                        (atomic-box-set! prev2-reg-b prev)
+                                        (atomic-box-set! last-reg-b reg)
                                         (set! cur-prev prev)
-                                        (let ((pp (unbox pend-pred-b))
-                                              (pr (unbox pend-row-b)))
+                                        (let ((pp (atomic-box-ref pend-pred-b))
+                                              (pr (atomic-box-ref pend-row-b)))
                                           (when (string? pp)
                                             (let ((hit? (string=? pp reg)))
-                                              (set-box! pend-pred-b #f)
-                                              (set-box! pend-row-b #f)
+                                              (atomic-box-set! pend-pred-b #f)
+                                              (atomic-box-set! pend-row-b #f)
                                               (when (string? pr)
                                                 (if hit?
                                                   (markov-clear-row-drift! markov-tbl pr)
@@ -599,8 +599,8 @@
                                      (not (string=? (canonical-lane-weights-key blw)
                                                     (canonical-lane-weights-key ilw))))
                                 (with-completion-fifo-gate mu
-                                  (set-box! pend-pred-b pred-reg)
-                                  (set-box! pend-row-b act-row))
+                                  (atomic-box-set! pend-pred-b pred-reg)
+                                  (atomic-box-set! pend-row-b act-row))
                                 (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
                                 (add! 'predictive-regime-prestage
                                       blw ncd nres
@@ -611,10 +611,10 @@
                                      (string? pred-reg))
                                 (let ((armed?
                                        (with-completion-fifo-gate mu
-                                         (if (not (equal? (unbox pend-pred-b) pred-reg))
+                                         (if (not (equal? (atomic-box-ref pend-pred-b) pred-reg))
                                            (begin
-                                             (set-box! pend-pred-b pred-reg)
-                                             (set-box! pend-row-b act-row)
+                                             (atomic-box-set! pend-pred-b pred-reg)
+                                             (atomic-box-set! pend-row-b act-row)
                                              #t)
                                            #f))))
                                   (when armed?
@@ -623,10 +623,10 @@
                            ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
                             (let ((armed?
                                    (with-completion-fifo-gate mu
-                                     (if (not (equal? (unbox pend-pred-b) pred-reg))
+                                     (if (not (equal? (atomic-box-ref pend-pred-b) pred-reg))
                                        (begin
-                                         (set-box! pend-pred-b pred-reg)
-                                         (set-box! pend-row-b act-row)
+                                         (atomic-box-set! pend-pred-b pred-reg)
+                                         (atomic-box-set! pend-row-b act-row)
                                          #t)
                                        #f))))
                               (when armed?
@@ -690,7 +690,7 @@
                                               (markov-tx2-row-count markov-tbl)
                                               (markov-tx2-evictions markov-tbl)
                                               act
-                                              (unbox last-reg-b))))))
+                                              (atomic-box-ref last-reg-b))))))
                       (hash ("champions_count"              cnt)
                             ("logical_gen"                  nowg)
                             ("active_suppression_cooldowns" act-cd)

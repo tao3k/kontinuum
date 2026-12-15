@@ -22,7 +22,8 @@
 ;;;       * Atomic shadow VPT bank flip (`W_base` immutable) + GPU QSBR safe reclaim.
 
 (import :clan/poo/object
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+        :std/sync/atomic)
 
 (export +universal-basis-ops+
         +valid-delta-roles+
@@ -214,12 +215,12 @@
   (let ((mu         (make-completion-fifo-gate 'delta-stratum-registry))
         (active-ht  (make-hash-table-eq))  ;; id -> delta
         (retired-ht (make-hash-table-eq))  ;; id -> retire-epoch
-        (bank-b     (box 0))
-        (base-gen-b (box 1))
-        (reclaimed-b (box 0))
-        (rejected-norm-b (box 0))
-        (rejected-tenant-b (box 0))
-        (rejected-qsbr-b (box 0)))
+        (bank-b     (make-atomic-box 0))
+        (base-gen-b (make-atomic-box 1))
+        (reclaimed-b (make-atomic-box 0))
+        (rejected-norm-b (make-atomic-box 0))
+        (rejected-tenant-b (make-atomic-box 0))
+        (rejected-qsbr-b (make-atomic-box 0)))
     (let ((domain-norm
             (lambda (dtag)
               (let lp ((ks (hash-keys active-ht)) (acc 0))
@@ -241,11 +242,11 @@
                                        (.@ delta rank) (.@ delta d-in) (.@ delta d-out)))))
                   (cond
                    ((not (and (integer? dtag) (> dtag 0)))
-                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                     (values #f 'invalid-domain-tag))
                    ((and old-d (not (= (.@ old-d domain-tag) dtag)))
                     ;; Cross-tenant overwrite of an active delta-ID MUST fail closed.
-                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                     (values #f 'cross-tenant-id-collision))
                    ((not comp-ok?)
                     (values #f 'not-low-rank-compressed))
@@ -255,20 +256,20 @@
                            (new-tot  (+ (- cur old-norm) (.@ delta norm-bps))))
                       (if (> new-tot ncap-bps)
                         (begin
-                          (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
+                          (atomic-box-set! rejected-norm-b (+ (atomic-box-ref rejected-norm-b) 1))
                           (values #f 'norm-cap-exceeded))
                         (begin
                           (hash-put! active-ht did delta)
                           ;; Atomic shadow VPT bank flip; `base-gen-b` (`W_base`) NEVER mutates!
-                          (set-box! bank-b (+ (unbox bank-b) 1))
-                          (values #t (unbox bank-b))))))))))
+                          (atomic-box-set! bank-b (+ (atomic-box-ref bank-b) 1))
+                          (values #t (atomic-box-ref bank-b))))))))))
           .hot-load-batch!:
             ;; All-or-nothing transactional batch load under a single lock:
             ;; ZERO partial deltas leak if ANY entry violates tenant, compression, or norm cap.
             (lambda ((deltas : :list) (req-comp? : :boolean := require-compressed?))
               (with-completion-fifo-gate mu
                 (if (null? deltas)
-                  (values #t (unbox bank-b))
+                  (values #t (atomic-box-ref bank-b))
                   (let ((staged-ht (make-hash-table-eq))
                         (dom-deltas (make-hash-table)))
                     (let lp ((xs deltas))
@@ -283,12 +284,12 @@
                                    (else (clp (cdr ds)))))))
                           (if over?
                             (begin
-                              (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
+                              (atomic-box-set! rejected-norm-b (+ (atomic-box-ref rejected-norm-b) 1))
                               (values #f 'norm-cap-exceeded))
                             (begin
                               (for-each (lambda (d) (hash-put! active-ht (.@ d id) d)) deltas)
-                              (set-box! bank-b (+ (unbox bank-b) (length deltas)))
-                              (values #t (unbox bank-b)))))
+                              (atomic-box-set! bank-b (+ (atomic-box-ref bank-b) (length deltas)))
+                              (values #t (atomic-box-ref bank-b)))))
                         (let* ((d     (car xs))
                                (did   (.@ d id))
                                (dtag  (.@ d domain-tag))
@@ -298,10 +299,10 @@
                                             (.@ d rank) (.@ d d-in) (.@ d d-out)))))
                           (cond
                            ((not (and (integer? dtag) (> dtag 0)))
-                            (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                            (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                             (values #f 'invalid-domain-tag))
                            ((and prev (not (= (.@ prev domain-tag) dtag)))
-                            (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                            (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                             (values #f 'cross-tenant-id-collision))
                            ((not comp?)
                             (values #f 'not-low-rank-compressed))
@@ -315,7 +316,7 @@
               (with-completion-fifo-gate mu
                 (if (<= req-domain-tag 0)
                   (begin
-                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                     (values #f 'invalid-domain-tag))
                   (let ((target-ids (if (null? ids) (hash-keys active-ht) ids)))
                     (let lp ((xs target-ids) (acc '()))
@@ -326,7 +327,7 @@
                            ((not d) (lp (cdr xs) acc))
                            ((and (pair? ids) (not (= (.@ d domain-tag) req-domain-tag)))
                             ;; Explicit cross-tenant read MUST fail closed (`ADR-0099` Thm 9)!
-                            (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                            (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                             (values #f 'cross-tenant-denied))
                            ((= (.@ d domain-tag) req-domain-tag)
                             (lp (cdr xs) (cons d acc)))
@@ -355,22 +356,22 @@
                    ((not old-d)
                     (values #f 'old-delta-not-found))
                    ((not (= (.@ old-d domain-tag) dtag))
-                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                     (values #f 'cross-tenant-swap-denied))
                    ((and coll-d (not (= (.@ coll-d domain-tag) dtag)))
-                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (atomic-box-set! rejected-tenant-b (+ (atomic-box-ref rejected-tenant-b) 1))
                     (values #f 'cross-tenant-id-collision))
                    ((not comp-ok?)
                     (values #f 'not-low-rank-compressed))
                    ((> (+ cur add) ncap-bps)
-                    (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
+                    (atomic-box-set! rejected-norm-b (+ (atomic-box-ref rejected-norm-b) 1))
                     (values #f 'norm-cap-exceeded))
                    (else
                     (hash-remove! active-ht old-id)
                     (hash-put! retired-ht old-id current-epoch)
                     (hash-put! active-ht new-id new-delta)
-                    (set-box! bank-b (+ (unbox bank-b) 1))
-                    (values #t (unbox bank-b)))))))
+                    (atomic-box-set! bank-b (+ (atomic-box-ref bank-b) 1))
+                    (values #t (atomic-box-ref bank-b)))))))
           .retire!:
             (lambda (did current-epoch)
               (with-completion-fifo-gate mu
@@ -378,7 +379,7 @@
                   (begin
                     (hash-remove! active-ht did)
                     (hash-put! retired-ht did current-epoch)
-                    (set-box! bank-b (+ (unbox bank-b) 1))
+                    (atomic-box-set! bank-b (+ (atomic-box-ref bank-b) 1))
                     #t)
                   #f)))
           .try-reclaim!:
@@ -389,20 +390,20 @@
                    ((not (integer? rep)) (values #f 'not-retired))
                    ((<= gpu-fence-epoch rep)
                     ;; Strict GPU QSBR guard: `gpu_fence > retire_epoch` (`ADR-0099` Thm 9).
-                    (set-box! rejected-qsbr-b (+ (unbox rejected-qsbr-b) 1))
+                    (atomic-box-set! rejected-qsbr-b (+ (atomic-box-ref rejected-qsbr-b) 1))
                     (values #f 'qsbr-fence-pending))
                    (else
                     (hash-remove! retired-ht did)
-                    (set-box! reclaimed-b (+ (unbox reclaimed-b) 1))
+                    (atomic-box-set! reclaimed-b (+ (atomic-box-ref reclaimed-b) 1))
                     (values #t 'reclaimed))))))
           .snapshot:
             (lambda ()
               (with-completion-fifo-gate mu
-                (hash ("active_bank"            (unbox bank-b))
-                      ("base_weight_generation" (unbox base-gen-b))
+                (hash ("active_bank"            (atomic-box-ref bank-b))
+                      ("base_weight_generation" (atomic-box-ref base-gen-b))
                       ("active_deltas"          (hash-length active-ht))
                       ("retired_pending"        (hash-length retired-ht))
-                      ("reclaimed_total"        (unbox reclaimed-b))
-                      ("rejected_norm_total"    (unbox rejected-norm-b))
-                      ("rejected_tenant_total"  (unbox rejected-tenant-b))
-                      ("rejected_qsbr_total"    (unbox rejected-qsbr-b)))))))))
+                      ("reclaimed_total"        (atomic-box-ref reclaimed-b))
+                      ("rejected_norm_total"    (atomic-box-ref rejected-norm-b))
+                      ("rejected_tenant_total"  (atomic-box-ref rejected-tenant-b))
+                      ("rejected_qsbr_total"    (atomic-box-ref rejected-qsbr-b)))))))))

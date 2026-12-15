@@ -447,8 +447,8 @@
                        (with-cleanup-fast
                          (let* ((dt-clean (fxmax 0 (fx- (%now-us) t0)))
                                 (wc-raw   (cond
-                                            ((box? wave-count-opt)
-                                             (let ((v (unbox wave-count-opt)))
+                                            ((atomic-box? wave-count-opt)
+                                             (let ((v (atomic-box-ref wave-count-opt)))
                                                (if (fixnum? v) (:- v :fixnum) 1)))
                                             ((fixnum? wave-count-opt) (:- wave-count-opt :fixnum))
                                             (else 1)))

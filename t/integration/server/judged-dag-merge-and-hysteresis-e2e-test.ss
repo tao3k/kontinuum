@@ -50,7 +50,8 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/server/delta-strata/timeline-binding
-        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects)
+        :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects
+        :std/sync/atomic)
 
 (export judged-dag-merge-and-hysteresis-e2e-test)
 
@@ -233,7 +234,7 @@
     (test-case "2. SRFI-226 'dag/verify-branch + 'dag/judge-merge-winner (all-fail, abort, tie-break & merge)"
       (let* ((cp (make-delta-strata-control-plane 10000 #t))
              (tl (make-policy-bound-timeline))
-             (ver-b (box 0)) (prn-b (box 0)) (ab-b (box 0)))
+             (ver-b (make-atomic-box 0)) (prn-b (make-atomic-box 0)) (ab-b (make-atomic-box 0)))
         (.call tl .record-turn! "t" 10 "gemma4" 7 cp)
         (.call tl .fork-branch! "t" 1 "bL" 7)
         (.call tl .fork-branch! "t" 1 "bR" 7)
@@ -248,7 +249,7 @@
           (check (hash-get r1 "ok") => #f)
           (check (hash-get r1 "code") => 422)
           (check (hash-get r1 "status") => 'all-branches-failed-verification)
-          (check (unbox prn-b) => 2)
+          (check (atomic-box-ref prn-b) => 2)
           (check (length (hash-get (.call tl .summary) "merge_nodes")) => 0))
         ;; (b) Single verifier failure + require-both-verified?: #t -> 422
         (let ((r2 (with-oopp-effect-policy
@@ -267,7 +268,7 @@
                     (lambda () (execute-judged-dag-merge! tl cp "m-low" "bL" "bR" 7)))))
           (check (hash-get r3 "ok") => #f)
           (check (hash-get r3 "status") => 'pruned-low-confidence)
-          (check (unbox ab-b) => 1)
+          (check (atomic-box-ref ab-b) => 1)
           (check (null? (.call tl .session-history "m-low")) => #t)
           (check (length (hash-get (.call tl .summary) "merge_nodes")) => 0))
         ;; (d) Equal verified scores (780 == 780 >= 650) -> deterministic 'left tie-break!
@@ -400,7 +401,7 @@
                               (make-hysteresis-block-migration-handler hpol)
                               (make-delta-strata-resolver-handler reg)
                               (make-exfold-cold-expert-handler spine '(2) extbl)
-                              (make-epistemic-attention-telemetry-handler (box #f))
+                              (make-epistemic-attention-telemetry-handler (make-atomic-box #f))
                               (make-epistemic-vocab-entropy-handler 'allow)
                               (make-gdn-commit-policy-handler #f))
                         (lambda () (execute-unified-hybrid-oopp-wave/sse-guarded! cfg)))

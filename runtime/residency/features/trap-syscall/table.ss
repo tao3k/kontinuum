@@ -15,7 +15,8 @@
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        :std/sync/atomic)
 
 (export +emmu-effect-trap-suspend+
         +emmu-effect-graft-latent+
@@ -479,9 +480,9 @@
                                              ("reattached_pin"     reatt?)
                                              ("json_bytes_emitted" 0)
                                              ("reprefill_tokens"   0)))
-                           (exn-box    (box #f))
+                           (exn-box    (make-atomic-box #f))
                            (k-res      (with-catch
-                                         (lambda (e) (set-box! exn-box e) '%trap-resume-exn)
+                                         (lambda (e) (atomic-box-set! exn-box e) '%trap-resume-exn)
                                          (lambda () (resume-effect-k! ek val)))))
                       (cond
                        ((or (eq? k-res 'invalidated) (eq? k-res 'already-settled))
@@ -565,11 +566,11 @@
                                  ("committed_len" 0) ("gdn_mutated" #f) ("cow_copy_bytes" 0)))
             (let* ((tid     (hash-get trap-rec "trap_id"))
                    (pin-m   (hash-get trap-rec "pin_mode"))
-                   (tool-ex (box #f))
+                   (tool-ex (make-atomic-box #f))
                    (cap-bv  (with-catch
-                              (lambda (e) (set-box! tool-ex e) #f)
+                              (lambda (e) (atomic-box-set! tool-ex e) #f)
                               (lambda () (coprocessor-fn trap-rec gdn-out)))))
-              (if (unbox tool-ex)
+              (if (atomic-box-ref tool-ex)
                 (begin
                   (trap-abort! tbl tid)
                   (values #f 502 (hash ("error"              "coprocessor-tool-exception")

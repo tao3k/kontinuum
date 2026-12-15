@@ -25,7 +25,8 @@
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
         :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :std/sync/atomic)
 
 (export fp16-gguf-super32-live-parity-bench-test)
 
@@ -58,10 +59,10 @@
   (u8vector-set! u8v byte-off (fxand v #xFF))
   (u8vector-set! u8v (fx+ byte-off 1) (fxand (fxarithmetic-shift-right v 8) #xFF)))
 
-(def (%lcg-next! (st : :box)) => :fixnum
-  (let* ((s  (fxand (:- (unbox st) :fixnum) #x7FFFFFFF))
+(def (%lcg-next! (st :~ atomic-box?)) => :fixnum
+  (let* ((s  (fxand (:- (atomic-box-ref st) :fixnum) #x7FFFFFFF))
          (nx (fxand (fx+ (fx* (fxand s #xFFFFF) 48271) (fxarithmetic-shift-right s 11) 12345) #x7FFFFFFF)))
-    (set-box! st nx)
+    (atomic-box-set! st nx)
     nx))
 
 (def (%seed-f16-tokmajor-layer! prog h-q h-kv kv-cap D gated-q rng)
@@ -143,7 +144,7 @@
     (test-case "1. Real slot-1 mg_gqa_attn_b / d128_b / d256_b 0-ULP Parity (D=64/128/gated-128/256, 5x)"
       (let* ((prog (gpu-prog-create #f 4096))
              (_stg (stage-graph-msl-libraries! prog))
-             (rng  (box #xF1653201))
+             (rng  (make-atomic-box #xF1653201))
              ;; 4 real GGUF FP16 layers covering generic + vectorized + gated_q + SWA + Global
              (l0   (%seed-f16-tokmajor-layer! prog 8  2 2048  64 0 rng)) ;; D=64  SWA=256
              (l1   (%seed-f16-tokmajor-layer! prog 16 4 2048 128 0 rng)) ;; D=128 Global
@@ -263,7 +264,7 @@
     (test-case "2. Live Metal 3 Wall-Clock Benchmark: Real mg_gqa_attn_d256_b vs FP16 Super32 (seq=4096)"
       (let* ((prog  (gpu-prog-create #f 4096))
              (_stg  (stage-graph-msl-libraries! prog))
-             (rng   (box #xBE0C4096))
+             (rng   (make-atomic-box #xBE0C4096))
              (h-q   16)
              (h-kv  4)
              (D     256)

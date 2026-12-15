@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge)
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
+        :std/sync/atomic)
 
 (export delta-strata-rest-and-sse-abort-e2e-test)
 
@@ -430,7 +431,7 @@
                         (with-oopp-effect-policy
                           (list (make-delta-strata-resolver-handler (.call cp .registry))
                                 (make-exfold-cold-expert-handler spine '(2) extbl)
-                                (make-epistemic-attention-telemetry-handler (box #f))
+                                (make-epistemic-attention-telemetry-handler (make-atomic-box #f))
                                 (make-epistemic-vocab-entropy-handler 'allow)
                                 (make-gdn-commit-policy-handler #f)
                                 (make-sse-disconnect-abort-handler alive-fn abort-count-box: ab-box))
@@ -442,8 +443,8 @@
                        (xn    (compute-cached-rmsnorm-f32 v-x v-wn B H 1.0e-6))
                        (c-ok1 (mk-cfg s-ok1 #f))
                        (c-ok2 (mk-cfg s-ok2 xn))
-                       (r1    (run-with-alive c-ok1 (lambda (_) #t) (box 0)))
-                       (r2    (run-with-alive c-ok2 (lambda (_) #t) (box 0))))
+                       (r1    (run-with-alive c-ok1 (lambda (_) #t) (make-atomic-box 0)))
+                       (r2    (run-with-alive c-ok2 (lambda (_) #t) (make-atomic-box 0))))
                   (check (hash-get r1 "status") => 'committed)
                   (check (hash-get r1 "committed_len") => 3)
                   (check (hash-get (hash-get r1 "trace") "xnorm_computed_count") => 1)
@@ -456,20 +457,20 @@
                   (check (%f32-bit-eq? s-ok1 s-ref) => #t))
                 ;; 4b. Disconnect after Stage 1 -> skips 4 stages, FFN/Vocab NEVER run, S_0 0-ULP!
                 (let* ((s1 (%f32-copy g-s0))
-                       (ab (box 0))
+                       (ab (make-atomic-box 0))
                        (r  (run-with-alive (mk-cfg s1 #f) (lambda (k) (< k 1)) ab)))
                   (check (hash-get r "status") => 'aborted-sse-disconnect)
                   (check (hash-get r "abort_after_stage") => 1)
                   (check (hash-get r "stages_skipped") => 4)
                   (check (hash-get r "committed_len") => 0)
-                  (check (unbox ab) => 1)
+                  (check (atomic-box-ref ab) => 1)
                   (check (hash-get (hash-get r "trace") "super32_ran") => #f)
                   (check (hash-get (hash-get r "trace") "ffn_ran") => #f)
                   (check (hash-get (hash-get r "trace") "vocab_ran") => #f)
                   (check (%f32-bit-eq? s1 g-s0) => #t))
                 ;; 4c. Disconnect after Stage 3 -> skips 2 stages, Vocab NEVER runs, S_0 0-ULP!
                 (let* ((s3 (%f32-copy g-s0))
-                       (r  (run-with-alive (mk-cfg s3 #f) (lambda (k) (< k 3)) (box 0))))
+                       (r  (run-with-alive (mk-cfg s3 #f) (lambda (k) (< k 3)) (make-atomic-box 0))))
                   (check (hash-get r "status") => 'aborted-sse-disconnect)
                   (check (hash-get r "stages_skipped") => 2)
                   (check (hash-get (hash-get r "trace") "ffn_ran") => #t)
@@ -477,7 +478,7 @@
                   (check (%f32-bit-eq? s3 g-s0) => #t))
                 ;; 4d. Disconnect right before Stage 5 -> skips commit, S_0 literally 0-ULP!
                 (let* ((s4 (%f32-copy g-s0))
-                       (r  (run-with-alive (mk-cfg s4 #f) (lambda (k) (< k 4)) (box 0))))
+                       (r  (run-with-alive (mk-cfg s4 #f) (lambda (k) (< k 4)) (make-atomic-box 0))))
                   (check (hash-get r "status") => 'aborted-sse-disconnect)
                   (check (hash-get r "stages_skipped") => 1)
                   (check (hash-get (hash-get r "trace") "vocab_ran") => #t)
@@ -487,8 +488,8 @@
               (let ((vp   (compile-vocab-wave-plan B V H 8 C 3.0 8))
                     (pre  (make-u8vector pre-n 0))
                     (outm (make-f32vector (* B C) 0.0))
-                    (cb-ok (box 0))
-                    (cb-no (box 0)))
+                    (cb-ok (make-atomic-box 0))
+                    (cb-no (make-atomic-box 0)))
                 (let-values (((code base dids)
                               (execute-adapted-model-sparse-vocab!
                                 cp "qwen4-35b:pkg-a+pkg-b" 42 vp v-x v-wn 1.0e-6 pre v-w v-cnd outm pool
@@ -496,7 +497,7 @@
                   (check code => 200)
                   (check base => "qwen4-35b")
                   (check (length dids) => 2)
-                  (check (unbox cb-ok) => 1))
+                  (check (atomic-box-ref cb-ok) => 1))
                 (let-values (((code rsn _d)
                               (execute-adapted-model-sparse-vocab!
                                 cp "qwen4-35b:pkg-a+pkg-other" 42 vp v-x v-wn 1.0e-6 pre v-w v-cnd outm pool
@@ -504,7 +505,7 @@
                   (check code => 403)
                   (check rsn => 'cross-tenant-denied)
                   ;; ZERO C11 kernel calls on cross-tenant denial!
-                  (check (unbox cb-no) => 0)))))
+                  (check (atomic-box-ref cb-no) => 0)))))
           (%rm-dir! d-a) (%rm-dir! d-b) (%rm-dir! d-o))))
 
     (test-case "6. REST UTF-8 multi-byte byte-exact framing & HTTP 413 Payload Too Large guard"
@@ -629,7 +630,7 @@
                            (make-pressure-adaptive-kv-backend-handler
                              recovery-delta-ids-fp16: '(qrec-oproj)
                              recovery-delta-ids-int8: '(qrec-oproj))
-                           (make-epistemic-attention-telemetry-handler (box #f))
+                           (make-epistemic-attention-telemetry-handler (make-atomic-box #f))
                            (make-epistemic-vocab-entropy-handler 'allow)
                            (make-gdn-commit-policy-handler #f)
                            (make-sse-disconnect-abort-handler alive-fn))

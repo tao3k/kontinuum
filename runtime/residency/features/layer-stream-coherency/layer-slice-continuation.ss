@@ -724,11 +724,11 @@
                                      (n-layers : :fixnum)
                                      (cuts : :list)
                                      (hot-thunks : :list)
-                                     (pressure-box : :box)
+                                     (pressure-box :~ atomic-box?)
                                      (det-gemm : :fixnum := 1))
   (let* ((cold-thunk (make-sliced-step-fiber-thunk
                        sched eng cold-bctx n-layers cuts 0 det-gemm 1
-                       (lambda () (:- (unbox pressure-box) :fixnum))))
+                       (lambda () (:- (atomic-box-ref pressure-box) :fixnum))))
          (pending-hot hot-thunks)
          (hot-results '())
          (interleaves 0)
@@ -763,7 +763,7 @@
                    ;; Drain high-priority hot fibers while low-priority cold continuation is parked
                    (drain-all-hot!)
                    ;; Drop pressure below hard 92% watermark and resume immediately
-                   (set-box! pressure-box 0)
+                   (atomic-box-set! pressure-box 0)
                    (actor-exec-record-lane-c-resume!)
                    (k 'pressure-cleared)))
                 (cold-thunk))))

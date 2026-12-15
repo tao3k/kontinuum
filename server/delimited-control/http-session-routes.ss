@@ -235,14 +235,14 @@
                      (thresh   (max 100 (min 950 raw-thresh)))
                      (judge    (make-epistemic-branch-judge thresh)))
         (if stream?
-          (let ((disconn? (box #f)))
+          (let ((disconn? (make-atomic-box #f)))
             (def (send-sse! obj)
-              (unless (unbox disconn?)
+              (unless (atomic-box-ref disconn?)
                 (with-catch
-                  (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                   (lambda () (http-send-sse-json! conn obj)))))
             (with-catch
-              (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
+              (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
               (lambda ()
                 (display (string-append "HTTP/1.1 200 OK\r\n"
                                         "Content-Type: text/event-stream\r\n"
@@ -251,7 +251,7 @@
                          conn)
                 (force-output conn)))
             (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
-            (unless (unbox disconn?)
+            (unless (atomic-box-ref disconn?)
               (let ((res (timeline-pruned-multishot-auto-merge!
                            store plane eng sid src-br tgt-turn prefix body probe-n max-toks
                            (lambda (kind ev)
@@ -310,7 +310,7 @@
                           ("merge_seal" (cdr (assq 'merge-seal res)))
                           ("max_active_big" (cdr (assq 'max-active-big res)))
                           ("coord_gpu_mb" 0))))
-                (unless (unbox disconn?)
+                (unless (atomic-box-ref disconn?)
                   (with-catch %http-session-routes-record-fault!
                     (lambda ()
                       (display "data: [DONE]\n\n" conn)
@@ -419,14 +419,14 @@
                     ("max_active_big" (cdr (assq 'max-active-big res)))
                     ("coord_gpu_mb" 0)))
             (if stream?
-              (let ((disconn? (box #f)))
+              (let ((disconn? (make-atomic-box #f)))
                 (def (send-sse! obj)
-                  (unless (unbox disconn?)
+                  (unless (atomic-box-ref disconn?)
                     (with-catch
-                      (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
-                  (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                   (lambda ()
                     (display (string-append "HTTP/1.1 200 OK\r\n"
                                             "Content-Type: text/event-stream\r\n"
@@ -434,7 +434,7 @@
                                             "Connection: close\r\n\r\n")
                              conn)
                     (force-output conn)))
-                (unless (unbox disconn?)
+                (unless (atomic-box-ref disconn?)
                   (let ((res (timeline-verified-multishot-merge!
                                store plane eng sid src-br tgt-turn prefix body max-toks vfn
                                (lambda (kind ev)
@@ -469,7 +469,7 @@
                       (let ((h (result->json-hash res)))
                         (hash-put! h "object" "dag.verified_merge_complete")
                         (send-sse! h)))
-                    (unless (unbox disconn?)
+                    (unless (atomic-box-ref disconn?)
                       (with-catch %http-session-routes-record-fault!
                         (lambda ()
                           (display "data: [DONE]\n\n" conn)

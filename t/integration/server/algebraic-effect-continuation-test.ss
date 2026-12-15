@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec)
+        :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
+        :std/sync/atomic)
 
 (export algebraic-effect-continuation-test)
 
@@ -119,7 +120,7 @@
 
               ;; Cooperative hot-cold interleaving + 92% hard-watermark preemption
               ;; powered purely by algebraic effect handlers (zero `cond` trampoline!)
-              (let ((pbox (box 2))
+              (let ((pbox (make-atomic-box 2))
                     (hot-fn
                      (lambda ()
                        (c-kont-batch-reset bc-h)
@@ -134,7 +135,7 @@
                   (check hot-outs => '(1))
                   (check interleaves => 1)
                   (check preempts => 1)
-                  (check (unbox pbox) => 0)))))
+                  (check (atomic-box-ref pbox) => 0)))))
           (lambda ()
             (reset-memory-governor!)
             (emmu-seq-release-all! sq-u)

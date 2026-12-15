@@ -42,7 +42,8 @@
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/objects
         (rename-in :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/interface
                    (Feature PolicyProofAuditFeature))
-        :tao3k/kontinuum/server/delta-strata/proof-audit)
+        :tao3k/kontinuum/server/delta-strata/proof-audit
+        :std/sync/atomic)
 
 (export policy-metal-async-and-dirty-cone-e2e-test)
 
@@ -160,18 +161,18 @@
                    => #t)
             (klp (+ k 1)))))
       ;; Real Apple Silicon live Mach host_statistics64 + sysctl probe
-      (let* ((seen-b (box #f))
+      (let* ((seen-b (make-atomic-box #f))
              (all-tiers '(fp32-batched-super32 fp16-kv-2d-super32
                           int8-i8mm-kv-2d-super32 mixed-q8-q4-kv-2d-super32))
              (hdl (make-host-vm-pressure-kv-tier-handler
                     recovery-delta-ids-fp16: '(rec-fp16)
                     recovery-delta-ids-int8: '(rec-int8)
                     recovery-delta-ids-mixed-q4: '(rec-mq4)
-                    sample-hook: (lambda (s) (set-box! seen-b s))))
+                    sample-hook: (lambda (s) (atomic-box-set! seen-b s))))
              (choice (with-oopp-effect-policy
                        (list hdl)
                        (lambda () (perform! +emmu-effect-select-kv-tier+ (list 0 all-tiers)))))
-             (s (unbox seen-b))
+             (s (atomic-box-ref seen-b))
              (ep (hash-get s "emmu_pressure"))
              (pp (hash-get s "pct_pressure"))
              (kl (hash-get s "kernel_vm_level")))

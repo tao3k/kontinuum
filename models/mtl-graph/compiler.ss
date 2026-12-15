@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/emmu-kv/shortlist)
+        :tao3k/kontinuum/runtime/emmu-kv/shortlist
+        :std/sync/atomic)
 
 (export
   compile-model-proto->builder
@@ -172,9 +173,9 @@
                     (list (mg-bind-w! mg "output.weight")) (list vocab-size H) (list 0.0))
           (mg-set-output! mg b-logits b-out-tok b-out-val vocab-size)
           (gpu-prog-reset! mg)
-          (let* ((base-pos-box (box 0))
-                 (last-slot-box (box 0))
-                 (last-drafted-box (box 0))
+          (let* ((base-pos-box (make-atomic-box 0))
+                 (last-slot-box (make-atomic-box 0))
+                 (last-drafted-box (make-atomic-box 0))
                  (st4 (make-u32vector 4 0))
                  (tok1-s32 (make-s32vector 1 0))
                  (out1-s32 (make-s32vector 1 -1))
@@ -184,10 +185,10 @@
                  (sl-st  (if (> sl-cap 0) (make-emmu-kv-shortlist vocab-size max-seq-len sl-cap) #f))
                  (mg-nops (gpu-prog-op-count mg))
                  (mg-tenc (make-metal-tape-encoder mg DispatchPolicy.))
-                 (sl-ready-box (box #f))
+                 (sl-ready-box (make-atomic-box #f))
                  (sync-sl!
                    (lambda (extra-toks)
-                     (when (and sl-st (>= sl-buf 0) (unbox sl-ready-box))
+                     (when (and sl-st (>= sl-buf 0) (atomic-box-ref sl-ready-box))
                        (let ((n (emmu-shortlist-compose! sl-st extra-toks '())))
                          (when (> n 0)
                            (gpu-prog-write-u32! mg sl-buf 0
@@ -197,8 +198,8 @@
               main-g
               ;; 0. draft-fn: (cur-tok max-n) -> list of up to max-n draft tokens
               (lambda (cur-tok max-n)
-                (let* ((base-p (unbox base-pos-box))
-                       (lslot  (unbox last-slot-box))
+                (let* ((base-p (atomic-box-ref base-pos-box))
+                       (lslot  (atomic-box-ref last-slot-box))
                        (room   (max 0 (- max-seq-len base-p 2)))
                        (rcap   (*mtp-rollout-cap*))
                        (dakb   (*mtp-draft-topk*))
@@ -212,7 +213,7 @@
                       (let lp ((i 0) (tk cur-tok) (acc '()))
                         (if (>= i cap)
                           (begin
-                            (set-box! last-drafted-box i)
+                            (atomic-box-set! last-drafted-box i)
                             (reverse acc))
                           (begin
                             (s32vector-set! tok1-s32 0 tk)
@@ -225,19 +226,19 @@
                                    (nxt (s32vector-ref out1-s32 0)))
                               (if (not ok?)
                                 (begin
-                                  (set-box! last-drafted-box i)
+                                  (atomic-box-set! last-drafted-box i)
                                   (reverse acc))
                                 (if (and (pair? eos-ids) (memv nxt eos-ids))
                                   (begin
-                                    (set-box! last-drafted-box (+ i 1))
+                                    (atomic-box-set! last-drafted-box (+ i 1))
                                     (reverse (cons nxt acc)))
                                   (begin
                                     (mg-copy-buf! mg b-h4 0 mg b-h4-in 0 CH-bytes)
                                     (lp (+ i 1) nxt (cons nxt acc)))))))))))))
               ;; 1. advance-fn: (n-acc last-slot [accepted-toks]) -> commit accepted KV prefix + lineage sync
               (lambda (n-acc last-slot . rest)
-                (let* ((dr   (unbox last-drafted-box))
-                       (bp0  (unbox base-pos-box))
+                (let* ((dr   (atomic-box-ref last-drafted-box))
+                       (bp0  (atomic-box-ref base-pos-box))
                        (keep (if (> dr 0) (min n-acc dr) 0))
                        (np0  (min (- max-seq-len 2) (+ bp0 keep)))
                        (dakb (*mtp-draft-topk*)))
@@ -258,18 +259,18 @@
                                      (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
                                 (if (= rc2 0) (min (- max-seq-len 2) (+ np0 1)) np0)))
                             np0)))
-                    (set-box! base-pos-box np)
-                    (set-box! last-slot-box (max 0 last-slot))
-                    (set-box! last-drafted-box 0)
+                    (atomic-box-set! base-pos-box np)
+                    (atomic-box-set! last-slot-box (max 0 last-slot))
+                    (atomic-box-set! last-drafted-box 0)
                     (when (and sl-st (pair? rest) (pair? (car rest)))
                       (emmu-mtp-lineage-commit! sl-st keep (car rest))
                       (sync-sl! (car rest))))))
               ;; 2. reset-fn (accepts optional prompt-tokens list for EMMU-KV lineage shortlist seeding!)
               (lambda rest
                 (gpu-prog-reset! mg)
-                (set-box! base-pos-box 0)
-                (set-box! last-slot-box 0)
-                (set-box! last-drafted-box 0)
+                (atomic-box-set! base-pos-box 0)
+                (atomic-box-set! last-slot-box 0)
+                (atomic-box-set! last-drafted-box 0)
                 (when sl-st
                   (emmu-shortlist-reset! sl-st)
                   (when (and (pair? rest) (pair? (car rest)))
@@ -282,7 +283,7 @@
               (lambda (decode-tok-fn)
                 (when (and sl-st decode-tok-fn)
                   (emmu-shortlist-seed-ranked-core! sl-st decode-tok-fn 0.58 0.28 eos-ids)
-                  (set-box! sl-ready-box #t)
+                  (atomic-box-set! sl-ready-box #t)
                   (sync-sl! '())))
               ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot]) -> warm blk.40 Prompt KV (B=1 Q5_K, run_lm=0)!
               (lambda (next-toks-s32 n-toks chunk-pos0 (final-lslot -1))
@@ -300,13 +301,13 @@
                                  (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
                             (when (= rc2 0)
                               (let ((np (+ p0 1)))
-                                (set-box! base-pos-box np)
+                                (atomic-box-set! base-pos-box np)
                                 (when sl-st
                                   (set! (emmu-kv-shortlist-state-spine-len sl-st) np)
                                   (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))
                         (lp (+ off 1))))))
                 (when (>= final-lslot 0)
-                  (set-box! last-slot-box final-lslot))))))))))
+                  (atomic-box-set! last-slot-box final-lslot))))))))))
 
 (def (%compile-hc-hybrid-graph! proto store g max-seq-len)
   (let* ((mp          (.@ proto metadata-prefix))

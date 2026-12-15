@@ -32,7 +32,8 @@
                  gpu-cap-buf-alloc!
                  gpu-cap-buf-xfer!
                  gpu-cap-cb-dispatch-batch!)
-        "./silicon-crucible-helpers.ss")
+        "./silicon-crucible-helpers.ss"
+        :std/sync/atomic)
 
 (export
   emit-mimo-and-fused-rmsnorm-msl
@@ -99,7 +100,7 @@
               (psos (list p-pack p-mimo p-moe p-ticket)))
         (with-crucible-buf-scope
           (lambda ()
-            (let* ((rng      (box #x13572468))
+            (let* ((rng      (make-atomic-box #x13572468))
                    (w-raw    (crucible-seed-q4-0-weights-u8 N K 0.08 rng))
                    (x-all    (crucible-seed-f32-vec (* B-tot K) 0.5 rng))
                    (nt32     (fxquotient (+ N 31) 32))
@@ -236,7 +237,7 @@
               (psos (list p-pack p-rms p-qmm p-fused)))
         (with-crucible-buf-scope
           (lambda ()
-            (let* ((rng      (box #xCAFE4321))
+            (let* ((rng      (make-atomic-box #xCAFE4321))
                    (w-raw    (crucible-seed-q4-0-weights-u8 N K 0.08 rng))
                    (x-in     (crucible-seed-f32-vec (* B K) 0.6 rng))
                    (w-norm   (crucible-seed-f32-vec K 1.1 rng))
@@ -309,7 +310,7 @@
       (if (or (< p-env 0) (< p-ref 0) (< p-ann 0))
         (hash (ok? #f) (reason 'pso-compile-failed)
               (psos (list p-env p-ref p-ann)))
-        (let* ((rng     (box #x55AA3311))
+        (let* ((rng     (make-atomic-box #x55AA3311))
                (q-vec   (make-f32vector (* B D) 0.0))
                (k-vec   (crucible-seed-f32-vec (* N-kv D) 0.12 rng))
                (v-vec   (crucible-seed-f32-vec (* N-kv D) 0.50 rng))
@@ -414,7 +415,7 @@
         (let* ((n-blocks (fxquotient (+ N-kv 31) 32))
                (scale    (/ 1.0 (sqrt (exact->inexact D))))
                (cutoff   (+ 18.0 (log (exact->inexact (max 1 n-blocks))) 6.0))
-               (rng      (box #x99887766))
+               (rng      (make-atomic-box #x99887766))
                (q-vec    (make-f32vector (* H-q D) 0.0))
                (k-vec    (crucible-seed-f32-vec (* H-kv N-kv D) 0.12 rng))
                (v-vec    (crucible-seed-f32-vec (* H-kv N-kv D) 0.50 rng))

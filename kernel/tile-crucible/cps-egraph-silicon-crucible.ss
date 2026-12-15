@@ -36,7 +36,8 @@
                  gpu-cap-buf-alloc!
                  gpu-cap-buf-xfer!
                  gpu-cap-cb-dispatch-batch!)
-        "./silicon-crucible-helpers.ss")
+        "./silicon-crucible-helpers.ss"
+        :std/sync/atomic)
 
 (export
   run-cps-megakernel-metal-eval
@@ -98,7 +99,7 @@
                  (psos (list p-rms p-gu p-down p-cps)))
            (with-crucible-buf-scope
              (lambda ()
-               (let* ((rng     (box #x13572468))
+               (let* ((rng     (make-atomic-box #x13572468))
                       (x-in    (crucible-seed-f32-vec (* B H) 0.5 rng))
                       (w-norm  (make-f32vector (* L H) 1.0))
                       (w-gate  (crucible-seed-q4-0-weights-u8 (* L F) H 0.04 rng))
@@ -209,7 +210,7 @@
         (hash (ok? #f) (reason 'pso-compile-failed))
         (with-crucible-buf-scope
           (lambda ()
-            (let* ((rng     (box #x778899AA))
+            (let* ((rng     (make-atomic-box #x778899AA))
                    (x0      (crucible-seed-f32-vec (* B H) 0.25 rng))
                    (wn      (crucible-seed-f32-vec (* L H) 1.0 rng))
                    (wg      (crucible-seed-q4-0-weights-u8 (* L F) H 0.04 rng))

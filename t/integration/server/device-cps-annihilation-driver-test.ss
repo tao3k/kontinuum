@@ -15,7 +15,8 @@
 (import :std/test
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
         :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver)
+        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
+        :std/sync/atomic)
 
 (export device-cps-annihilation-live-driver-test)
 
@@ -31,7 +32,7 @@
              (B 4) (H 2048) (F 2048) (L 2) (chunk-f 1024)
              (nblk-h (fxarithmetic-shift-right H 5))
              (nblk-f (fxarithmetic-shift-right F 5))
-             (rng    (box #xC0DEC0DE))
+             (rng    (make-atomic-box #xC0DEC0DE))
              (x-init (crucible-seed-f32-vec (fx* B H) 0.25 rng))
              (w-norm (crucible-seed-f32-vec (fx* L H) 0.50 rng))
              (w-gate (crucible-seed-q4-0-weights-u8 (fx* L F) H 0.08 rng))
@@ -125,7 +126,7 @@
       (let* ((prog  (gpu-prog-create #f 8192))
              (H-q 16) (H-kv 4) (N-kv 4096) (D 64)
              (N-blk (fxquotient N-kv 32))
-             (rng   (box #xBEEF1234))
+             (rng   (make-atomic-box #xBEEF1234))
              (q-v   (make-f32vector (fx* H-q D) 0.0))
              (k-v   (make-f32vector (fx* H-kv N-kv D) 0.0))
              (v-v   (crucible-seed-f32-vec (fx* H-kv N-kv D) 0.35 rng))
@@ -244,7 +245,7 @@
              (kv-cap   4096)
              (cap-blks (fxquotient (fx+ kv-cap 31) 32))
              (D        64)
-             (rng      (box #x13572468))
+             (rng      (make-atomic-box #x13572468))
              (q-v      (make-f32vector (fx* H-q D) 0.0))
              (k-v      (make-f32vector (fx* H-kv kv-cap D) 0.0))
              (v-v      (crucible-seed-f32-vec (fx* H-kv kv-cap D) 0.35 rng))

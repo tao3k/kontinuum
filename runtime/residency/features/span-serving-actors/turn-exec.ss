@@ -237,8 +237,8 @@
                           (try-cast TreeSpanDrafterIface (interface-instance-object (turn-span-plan-span-drafter plan)))))
            (tree-toks (make-s32vector 64 0))
            (tree-pars (make-s32vector 64 -1))
-           (tree-n-b  (box 0))
-           (tree-acc-b (box #f))
+           (tree-n-b  (make-atomic-box 0))
+           (tree-acc-b (make-atomic-box #f))
            (reg-name (turn-span-plan-regime-name plan))
            (cold?    (turn-span-plan-cold-bypass? plan))
            (sync-cap (turn-span-plan-max-sync-chunk plan))
@@ -324,15 +324,15 @@
                                                           (td.draft-tree!
                                                             rr.cur-tok tree-toks tree-pars
                                                             (fxmin 64 (fx+ 1 (fxmin rr.remaining-budget gamma)))))))
-                                                (set-box! tree-n-b nn)
+                                                (atomic-box-set! tree-n-b nn)
                                                 (fxmax 0 (fx- nn 1)))
                                               (begin
-                                                (set-box! tree-n-b 0)
+                                                (atomic-box-set! tree-n-b 0)
                                                 (using (dr drafter :- SpanDrafterIface)
                                                   (dr.draft-span!
                                                     rr.closed-s32 cdeg rr.scratch-s32
                                                     (fxmin rr.remaining-budget gamma))))))
-                                          (begin (set-box! tree-n-b 0) 0))))
+                                          (begin (atomic-box-set! tree-n-b 0) 0))))
                            (if (fx> ndraft 0)
                              (make-span-resolve-result 'r2-draft ndraft #f cdeg 120 0)
                              (make-span-resolve-result 'r3-bifurcation 0 #f cdeg 350 0))))))))))
@@ -362,15 +362,15 @@
                    (when (lease-handle? lh)
                      (using (lg lease-if :- LeaseLedgerIface)
                        (lg.release! lh)))
-                   (let* ((tn   (unbox tree-n-b))
+                   (let* ((tn   (atomic-box-ref tree-n-b))
                           (wvec (if (and tree-act (fx> tn 1) (fx> gw.draft-n 0))
                                   (begin
-                                    (set-box! tree-n-b 0)
+                                    (atomic-box-set! tree-n-b 0)
                                     (using (ta tree-act :- TreeWaveActuatorIface)
                                       (ta.exec-tree-wave!
                                         gw.sync-s32 gw.sync-n tree-toks tree-pars tn gw.mcde-certified?)))
                                   (begin
-                                    (set-box! tree-n-b 0)
+                                    (atomic-box-set! tree-n-b 0)
                                     (using (act actuator :- WaveActuatorIface)
                                       (act.exec-coalesced-wave!
                                         gw.sync-s32 gw.sync-n gw.draft-s32 gw.draft-n gw.mcde-certified?)))))
@@ -379,7 +379,7 @@
                           (ecb  (:- (vector-ref wvec 2) :fixnum))
                           (dex? (and (vector-ref wvec 3) #t))
                           (dby  (:- (vector-ref wvec 4) :integer)))
-                     (set-box! tree-acc-b
+                     (atomic-box-set! tree-acc-b
                                (and (fx>= (vector-length wvec) 6) (s32vector? (vector-ref wvec 5))
                                     (vector-ref wvec 5)))
                      (set! gpu-waves (fx+ gpu-waves 1))
@@ -550,7 +550,7 @@
                                            ;; Emit accepted R2 draft span (0 extra GPU waves!)
                                            (let ((stopped-r2? #f))
                                              (when (fx> acc 0)
-                                               (let* ((acc-src (or (unbox tree-acc-b) draft-s32))
+                                               (let* ((acc-src (or (atomic-box-ref tree-acc-b) draft-s32))
                                                       (take-a  (fxmin acc (fx- rq.max-tokens tot-toks)))
                                                       (txt-a   (%decode-s32-span rq.decode-piece-fn acc-src 0 take-a))
                                                       (sidx    (%find-stop-in-str txt-a rq.stop-seqs))

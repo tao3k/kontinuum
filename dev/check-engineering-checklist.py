@@ -2265,6 +2265,75 @@ def main() -> int:
         ) and _rx_raw_box_any.search(full_code):
             global_prod_poo_slot_atomic_cell_violations.append((fp, "governor-or-meter-raw-box"))
 
+    # Global zero-raw-box atomic cell gate across all non-sibling production planes
+    global_prod_raw_box_violations = []
+    _rx_raw_box_op_or_type = re.compile(r"(?:\(\s*(?:unbox|set-box!|box\?)(?=[\s)])|:\s*:box\b)")
+    _rx_raw_box_tok = re.compile(r'[\(\)\[\]]|[^\s\(\)\[\]]+')
+    for fp, full_code in _c10_code_cache:
+        if _rx_raw_box_op_or_type.search(full_code):
+            global_prod_raw_box_violations.append((fp, "raw-box-op-or-type"))
+            continue
+        if re.search(r"\(\s*box(?=[\s)])", full_code):
+            # Lightweight S-expr check to distinguish real `(box expr)` calls from let/def bindings named `box`
+            toks = _rx_raw_box_tok.findall(full_code)
+            ti, tn = 0, len(toks)
+            def _parse_n():
+                nonlocal ti
+                t = toks[ti]
+                if t in ("(", "["):
+                    cl = ")" if t == "(" else "]"
+                    ti += 1
+                    xs = []
+                    while ti < tn and toks[ti] != cl:
+                        xs.append(_parse_n())
+                    if ti < tn:
+                        ti += 1
+                    return xs
+                ti += 1
+                return t
+            def _has_real_box(nd, in_bind=False, in_sig=False):
+                if not isinstance(nd, list) or not nd:
+                    return False
+                hd = nd[0] if isinstance(nd[0], str) else None
+                if in_bind:
+                    return any(
+                        _has_real_box(sub)
+                        for b in nd
+                        for sub in (b[1:] if isinstance(b, list) and len(b) >= 2 else [b])
+                    )
+                if in_sig:
+                    for arg in nd[1:]:
+                        if isinstance(arg, list) and len(arg) >= 2:
+                            if isinstance(arg[1], str) and arg[1] in (":", ":~"):
+                                continue
+                            if any(_has_real_box(sub) for sub in arg[1:]):
+                                return True
+                    return False
+                if hd in ("let", "let*", "letrec", "letrec*", "let-values", "let*-values", "parameterize", "do"):
+                    idx = 2 if (hd == "let" and len(nd) > 1 and isinstance(nd[1], str)) else 1
+                    if idx < len(nd) and isinstance(nd[idx], list):
+                        if _has_real_box(nd[idx], in_bind=True):
+                            return True
+                        idx += 1
+                    return any(_has_real_box(sub) for sub in nd[idx:])
+                if hd in ("def", "define", "def*") and len(nd) >= 2 and isinstance(nd[1], list):
+                    return _has_real_box(nd[1], in_sig=True) or any(_has_real_box(sub) for sub in nd[2:])
+                if hd in ("lambda", "λ") and len(nd) >= 2 and isinstance(nd[1], list):
+                    return any(_has_real_box(sub) for sub in nd[2:])
+                if hd == "box":
+                    return True
+                return any(_has_real_box(sub) for sub in nd)
+            found_box = False
+            while ti < tn:
+                if toks[ti] in (")", "]"):
+                    ti += 1
+                    continue
+                if _has_real_box(_parse_n()):
+                    found_box = True
+                    break
+            if found_box:
+                global_prod_raw_box_violations.append((fp, "raw-box-ctor"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2358,6 +2427,7 @@ def main() -> int:
         f"GLOBAL_PROD_UNIVERSAL_EXCEPTION_ACCOUNTING_AND_ZERO_CAPABILITY_PROBE_VIOLATIONS={len(global_prod_universal_exc_and_direct_cap_violations)} "
         f"GLOBAL_PROD_DEFSTRUCT_ATOMIC_CELL_AND_SERVING_FIFO_VIOLATIONS={len(global_prod_defstruct_atomic_and_fifo_violations)} "
         f"GLOBAL_PROD_POO_SLOT_ATOMIC_CELL_VIOLATIONS={len(global_prod_poo_slot_atomic_cell_violations)} "
+        f"GLOBAL_PROD_RAW_BOX_VIOLATIONS={len(global_prod_raw_box_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2759,6 +2829,10 @@ def main() -> int:
     if global_prod_poo_slot_atomic_cell_violations:
         hard_failures.append(
             f"GLOBAL_PROD_POO_SLOT_ATOMIC_CELL_VIOLATIONS={global_prod_poo_slot_atomic_cell_violations[:10]}"
+        )
+    if global_prod_raw_box_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_RAW_BOX_VIOLATIONS={global_prod_raw_box_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

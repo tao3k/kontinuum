@@ -51,7 +51,8 @@
         :tao3k/kontinuum/reasoning/evolution/disagg-cluster
         :tao3k/kontinuum/reasoning/evolution/prefix-directory
         :tao3k/kontinuum/reasoning/evolution/speculative-mesh
-        :tao3k/kontinuum/reasoning/evolution/federation-meta-governance)
+        :tao3k/kontinuum/reasoning/evolution/federation-meta-governance
+        :std/sync/atomic)
 
 (def (must ok msg . extra)
   (unless ok (error (string-append "META-GOVERNANCE ASSERT FAILED: " msg) extra)))
@@ -90,10 +91,10 @@
     (values ks cap did (open-ensemble-actor-host did cap))))
 
 (def (make-meta-wire-oracle)
-  (let ((calls (box 0)))
+  (let ((calls (make-atomic-box 0)))
     (values
       (lambda (_tid cand)
-        (set-box! calls (+ (unbox calls) 1))
+        (atomic-box-set! calls (+ (atomic-box-ref calls) 1))
         (let* ((mtls?   (.@ cand require_mtls_meta_control))
                (ucan?   (.@ cand require_ucan_meta_authority))
                (no-ovr? (.@ cand forbid_unilateral_seal_override))

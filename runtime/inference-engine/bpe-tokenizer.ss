@@ -506,8 +506,8 @@
                 (hit  (with-completion-fifo-gate *tok-cache-mu*
                         (let ((cell (hash-get *tok-cache* norm)))
                           (if cell
-                            (let ((p (unbox cell)))
-                              (set-box! cell (cons (fx+ (car p) 1) (cdr p)))
+                            (let ((p (atomic-box-ref cell)))
+                              (atomic-box-set! cell (cons (fx+ (car p) 1) (cdr p)))
                               (cons cell (cdr p)))
                             #f)))))
            (if hit
@@ -526,12 +526,12 @@
                     (with-completion-fifo-gate *tok-cache-mu*
                       (let ((ex (hash-get *tok-cache* norm)))
                         (if ex
-                          (let ((p (unbox ex)))
-                            (set-box! ex (cons (fx+ (car p) 1) (cdr p)))
+                          (let ((p (atomic-box-ref ex)))
+                            (atomic-box-set! ex (cons (fx+ (car p) 1) (cdr p)))
                             (make-bpe-tokenizer (cadr p) norm
                                                 (make-atomic-box (cddr p))
                                                 ex))
-                          (let ((cell (box (cons 1 (cons proto tbl)))))
+                          (let ((cell (make-atomic-box (cons 1 (cons proto tbl)))))
                             (hash-put! *tok-cache* norm cell)
                             (make-bpe-tokenizer proto norm
                                                 (make-atomic-box tbl)
@@ -554,10 +554,10 @@
             (with-completion-fifo-gate *tok-cache-mu*
               (let ((cell (hash-get *tok-cache* sp)))
                 (when (eq? cell owned-cell)
-                  (let* ((p (unbox cell)) (rc (fx- (car p) 1)))
+                  (let* ((p (atomic-box-ref cell)) (rc (fx- (car p) 1)))
                     (if (fx<= rc 0)
-                      (begin (set-box! cell (cons 0 #f)) (hash-remove! *tok-cache* sp))
-                      (set-box! cell (cons rc (cdr p))))))))))))))
+                      (begin (atomic-box-set! cell (cons 0 #f)) (hash-remove! *tok-cache* sp))
+                      (atomic-box-set! cell (cons rc (cdr p))))))))))))))
 
 (def (tok-cache-refcount path)
   (let ((rp (%resolve-tok-path path)))
@@ -566,7 +566,7 @@
       (let ((norm (host-storage-path-normalize rp)))
         (with-completion-fifo-gate *tok-cache-mu*
           (let ((cell (hash-get *tok-cache* norm)))
-            (if cell (car (unbox cell)) 0)))))))
+            (if cell (car (atomic-box-ref cell)) 0)))))))
 
 (def (%tok-table tok)
   (and (bpe-tokenizer? tok)

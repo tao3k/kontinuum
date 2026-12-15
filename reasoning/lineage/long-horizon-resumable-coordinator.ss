@@ -27,7 +27,8 @@
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
-        "long-horizon-coordinator.ss")
+        "long-horizon-coordinator.ss"
+        :std/sync/atomic)
 
 (export
   make-lh-resumable-runtime
@@ -97,7 +98,7 @@
         (ledger  (tool-effect-ledger-create))
         (handoff (causal-handoff-create max-handoff-slots init-world-mask))
         (cfence  (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)))
-    (vector base ring bgov wdr telem (box '()) ledger handoff cfence)))
+    (vector base ring bgov wdr telem (make-atomic-box '()) ledger handoff cfence)))
 
 (def (lh-rt-base rt) (vector-ref rt 0))
 (def (lh-rt-resume-ring rt) (vector-ref rt 1))
@@ -222,9 +223,9 @@
                 (s64vector-set! t 7 (fx+ (s64vector-ref t 7) 1))
                 (when (string? summary-text)
                   (let* ((hb   (%lh-rt-hist-box rt))
-                         (cur  (cons summary-text (unbox hb)))
+                         (cur  (cons summary-text (atomic-box-ref hb)))
                          (keep (min 4 (length cur))))
-                    (set-box! hb
+                    (atomic-box-set! hb
                       (let take-k ((xs cur) (k keep) (acc '()))
                         (if (or (fx<= k 0) (null? xs))
                           (reverse acc)
@@ -317,11 +318,11 @@
             (lh-rt-fork-speculative-branches! rt fork-k)
             ;; Build compact O(1) governed prompt from sealed A/B milestone summaries
             (let* ((sealed-prefix
-                     (if (null? (unbox hb))
+                     (if (null? (atomic-box-ref hb))
                        "Sealed state: [init]."
                        (apply string-append
                               "Sealed milestones (O(1)): "
-                              (map (lambda (s) (string-append "[" s "] ")) (unbox hb)))))
+                              (map (lambda (s) (string-append "[" s "] ")) (atomic-box-ref hb)))))
                    (gov-prompt (string-append sealed-prefix "\nTask " ep-id ": " core-q)))
               (set! flat-context (string-append flat-context "\nTask " ep-id ": " core-q))
               (set! total-gov-chars (fx+ total-gov-chars (string-length gov-prompt)))

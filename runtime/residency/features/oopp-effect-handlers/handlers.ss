@@ -20,7 +20,8 @@
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
-        :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph)
+        :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
+        :std/sync/atomic)
 
 (export make-exfold-cold-expert-handler
         make-audit-0ulp-cold-expert-handler
@@ -86,25 +87,25 @@
 ;; Payload: micro-slice count `n`. Aborts immediately via one-shot `abort-effect-k!`
 ;; if `cancelled?-fn` fires or `executed > lease-quota`, settling `billed <= quota`.
 (def (make-weaver-lease-slice-handler lease-quota cancelled?-fn settled-box)
-  (let ((exec-b (box 0)))
+  (let ((exec-b (make-atomic-box 0)))
     (cons 'stream-prefill-slice
           (lambda (n ek)
-            (let ((cur (unbox exec-b)))
+            (let ((cur (atomic-box-ref exec-b)))
               (cond
                ((and (procedure? cancelled?-fn) (cancelled?-fn))
                 (let ((billed (min cur lease-quota)))
-                  (set-box! settled-box billed)
+                  (atomic-box-set! settled-box billed)
                   (abort-effect-k! ek)
                   (list 'lease-cancelled billed)))
                ((> (+ cur n) lease-quota)
                 (let ((billed (min cur lease-quota)))
-                  (set-box! settled-box billed)
+                  (atomic-box-set! settled-box billed)
                   (abort-effect-k! ek)
                   (list 'lease-quota-exceeded billed)))
                (else
                 (let ((nxt (+ cur n)))
-                  (set-box! exec-b nxt)
-                  (set-box! settled-box nxt)
+                  (atomic-box-set! exec-b nxt)
+                  (atomic-box-set! settled-box nxt)
                   (resume-effect-k! ek nxt)))))))))
 
 ;; 4. Epistemic Attention Sink-Collapse alarm handler (`architectural contract` ATTN-4).

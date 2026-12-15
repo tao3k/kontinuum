@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :std/sync/atomic)
 
 (export persistent-megakernel-lowering-live-bench-test)
 
@@ -32,10 +33,10 @@
 (def +op-glu-linear+   5)
 (def +op-residual-add+ 21)
 
-(def (%lcg-next! (st : :box)) => :fixnum
-  (let* ((s  (fxand (:- (unbox st) :fixnum) #x7FFFFFFF))
+(def (%lcg-next! (st :~ atomic-box?)) => :fixnum
+  (let* ((s  (fxand (:- (atomic-box-ref st) :fixnum) #x7FFFFFFF))
          (nx (fxand (fx+ (fx* (fxand s #xFFFFF) 48271) (fxarithmetic-shift-right s 11) 12345) #x7FFFFFFF)))
-    (set-box! st nx)
+    (atomic-box-set! st nx)
     nx))
 
 (def (%u8-put-u16-le! (u8v : :u8vector) (off : :fixnum) (v : :fixnum))
@@ -74,7 +75,7 @@
                      (fx+ half-m inc))))))))))
 
 ;; Build a synthetic FP32 vector of `n` elements as a raw byte vector.
-(def (%make-f32-weight-bytes (n : :fixnum) (rng : :box))
+(def (%make-f32-weight-bytes (n : :fixnum) (rng :~ atomic-box?))
   (let ((u8 (make-u8vector (fx* n 4) 0)))
     (do ((i 0 (fx+ i 1))) ((fx>= i n))
       (let* ((r (%lcg-next! rng))
@@ -84,7 +85,7 @@
 
 ;; Build a synthetic `Q4_0` `[N, K]` matrix (`18` bytes per 32-element block, small
 ;; scale so deep multi-layer chains stay well-conditioned without overflow).
-(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng : :box))
+(def (%make-q4-0-weight-bytes (N : :fixnum) (K : :fixnum) (scale : :flonum) (rng :~ atomic-box?))
   (let* ((nblk-row  (fxarithmetic-shift-right K 5))
          (row-bytes (fx* nblk-row 18))
          (tot-bytes (fx* N row-bytes))
@@ -189,7 +190,7 @@
 
     (test-case "All 4 subgraph patterns (QKV4, FFN-Chain2, FFN3, FFN4): 19 -> 4 dispatches, 0-ULP x 5 waves, B=2 fail-closed"
       (let* ((H 1024) (F 2048) (Nq 1024) (Nk 256) (Nv 256)
-             (rng  (box 771234))
+             (rng  (make-atomic-box 771234))
              (path (string-append "/tmp/kont-pvm-parity-" (number->string (fxand (%lcg-next! rng) #xFFFFF)) ".bin"))
              (specs
                (list
@@ -348,7 +349,7 @@
 
     (test-case "Live Metal 3 16-layer deep FFN stack benchmark (H=1024, F=2048: 64 -> 8 dispatches, 0-ULP)"
       (let* ((L 16) (H 1024) (F 2048)
-             (rng  (box 992026))
+             (rng  (make-atomic-box 992026))
              (path (string-append "/tmp/kont-pvm-bench-" (number->string (fxand (%lcg-next! rng) #xFFFFF)) ".bin"))
              ;; Share 4 distinct layer weight sets across 16 layers (keeps synthetic file compact ~18MB)
              (specs

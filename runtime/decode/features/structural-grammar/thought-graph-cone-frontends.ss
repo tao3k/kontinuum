@@ -630,8 +630,8 @@
                            (pfx        (if can-reuse?
                                          '()
                                          (encode-fn (string-append raw-prompt "\n\n" pfx-txt "\n"))))
-                           (reused-b   (box #f))
-                           (repref-b   (box (length pfx)))
+                           (reused-b   (make-atomic-box #f))
+                           (repref-b   (make-atomic-box (length pfx)))
                            (rep        (execute-mcone-single-request!
                                          prog tenc pfx stems decode-fn
                                          encode-text-fn: encode-fn
@@ -642,8 +642,8 @@
                                          reuse-live-prefix-pos: (and can-reuse? live-pos)
                                          pending-dirty?: dirty?
                                          on-prefix-plan: (lambda (u? rp _ep)
-                                                           (set-box! reused-b u?)
-                                                           (set-box! repref-b rp))
+                                                           (atomic-box-set! reused-b u?)
+                                                           (atomic-box-set! repref-b rp))
                                          gdn-pool-opt: gdn-pool-opt
                                          engine: compiler)))
                       (let-values (((md vals ok? next-st)
@@ -661,8 +661,8 @@
                           (.o (:: self [ConeExecReportBase.])
                               fallback-b1?: #f trigger-kind: 'mid-stream-natural-fork
                               prompt-digest-preserved?: (= d-before (%prompt-fnv-digest raw-prompt))
-                              reused-live-root?: (unbox reused-b)
-                              re-prefill-tokens: (unbox repref-b)
+                              reused-live-root?: (atomic-box-ref reused-b)
+                              re-prefill-tokens: (atomic-box-ref repref-b)
                               compile-cpu-ms: (.@ dag compile-cpu-ms)
                               schema-field-count: (length fields) eff-lanes: eff-w
                               wave-count: (thought-mcone-report-waves-executed rep)

@@ -32,7 +32,8 @@
         "concurrent-batch-server.ss"
         "mimo-dark-slot-scheduler.ss"
         "banked-gdn-pool.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        :std/sync/atomic)
 
 (export
   +mimo-coalescer-max-streams+
@@ -308,7 +309,7 @@
                         (w0   (u32vector-ref op 9))
                         (n-ch (u32vector-ref op 25))
                         (qstr (fxquotient (u32vector-ref op 37) 4))
-                        (am   (fxand (unbox mask-box) #xFF))
+                        (am   (fxand (atomic-box-ref mask-box) #xFF))
                         (wflg (fxarithmetic-shift-left am 1))
                         (bc   (emit-tg! p-conv (%cdiv n-ch 256) B 1 256 1 1
                                         `((0 ,(%h-dev b0)) (1 ,(%h-dev bh)) (2 ,(%h-w w0)))
@@ -331,7 +332,7 @@
                         (nv  (u32vector-ref op 26))
                         (dk  (u32vector-ref op 27))
                         (ga  (u32vector-ref op 28))
-                        (am  (fxand (unbox mask-box) #xFF))
+                        (am  (fxand (atomic-box-ref mask-box) #xFF))
                         (gam (fxior (fxand ga 3) 4 (fxarithmetic-shift-left am 8)))
                         (eps (u32vector-ref op 33))
                         (br  (emit-tg! p-rec nv B 1 512 1 1
@@ -481,7 +482,7 @@
                    (done?  (make-vector K #f))
                    (hist   (make-vector K '()))
                    (outv   (make-vector N '()))
-                   (mask-box (box #xFF))
+                   (mask-box (make-atomic-box #xFF))
                    (w-lim  (fx+ tot-work (fx* 2 N) 4))
                    (t0     (%now-ms)))
               ;; 1. Either reuse ALREADY-PREFILLED live GPU KV/GDN root `[0 .. P)` (`0` re-prefill,
@@ -586,8 +587,8 @@
                                                   m
                                                   (bitwise-ior m (arithmetic-shift 1 b)))))))
                                (gdn-m   (mimo-normalize-gdn-mask amask eff-K))
-                               (_mask   (when (and installed? (not (fx= (unbox mask-box) gdn-m)))
-                                          (set-box! mask-box gdn-m)
+                               (_mask   (when (and installed? (not (fx= (atomic-box-ref mask-box) gdn-m)))
+                                          (atomic-box-set! mask-box gdn-m)
                                           (graph-tape-invalidate-tapes! tenc)))
                                (n-cmp   (if (fx< eff-K K) (fx+ compacts 1) compacts))
                                (wt0     (%now-ms))

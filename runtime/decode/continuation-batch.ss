@@ -612,9 +612,7 @@
              dma-rc
              (let* ((poll (lambda (tk) (.call actuator .poll-ticket tk ep)))
                     (wait (lambda (tk) (.call actuator .wait-ticket! tk ep)))
-                    (aux  (and aux-thunk-box (let ((f (unbox aux-thunk-box)))
-                                               (when f (set-box! aux-thunk-box #f))
-                                               f)))
+                    (aux  (and aux-thunk-box (atomic-box-swap! aux-thunk-box #f (memory-order acquire-release))))
                     (res  (call-with-values
                             (lambda ()
                               (.call sched .run-wave!

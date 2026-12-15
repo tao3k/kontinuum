@@ -593,14 +593,14 @@
                                          (in-dig   (byzantine-mesh-digest-bytes
                                                      (subu8vector buf (fx+ base +off-cap-bytes+)
                                                                   (fx+ base (fx+ +off-cap-bytes+ wlen)))))
-                                         (route-b  (box 'unverified)))
+                                         (route-b  (make-atomic-box 'unverified)))
                                     (let-values (((ok? mstatus _mslot)
                                                   (byzantine-mesh-admit-pcm!
                                                     mesh in-dig req-cap rev-ep p-votes vcost
                                                     (lambda (_d _rc _re)
                                                       (if (not sp-opt)
                                                         (begin
-                                                          (set-box! route-b 'unknown-spec-digest)
+                                                          (atomic-box-set! route-b 'unknown-spec-digest)
                                                           #f)
                                                         (let ((rt (reconcile-cross-silicon-capsule-witness
                                                                     cap-obj (:- sp-opt ascent-think-spec)
@@ -608,11 +608,11 @@
                                                                     local-lineage-epoch: local-lineage-epoch
                                                                     eps-hw-milli: eps-hw-milli
                                                                     tau-cert-milli: tau-cert-milli)))
-                                                          (set-box! route-b rt)
+                                                          (atomic-box-set! route-b rt)
                                                           (or (eq? rt 'tier-c-zero-rereason-l0-seeded)
                                                               (eq? rt 'tier-c-tie-band-1wave-reanchor))))))))
                                       (when consume-slot? (%retire-rx-slot! rx-ep ring head))
-                                      (let* ((rt   (unbox route-b))
+                                      (let* ((rt   (atomic-box-ref route-b))
                                              (hr   (byzantine-mesh-vsync-headroom-us mesh))
                                              (snap (efg-lease-snapshot-fast ep.fabric-gov f-dom))
                                              (brem (fxmax 0 (fx- (efg-lease-snapshot-burn-limit snap)

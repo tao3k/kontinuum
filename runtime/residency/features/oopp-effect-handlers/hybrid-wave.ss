@@ -39,7 +39,8 @@
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         "./handlers.ss"
-        "./types.ss")
+        "./types.ss"
+        :std/sync/atomic)
 
 (export compute-candidate-epistemic-stats
         compute-sparse-reverse-kl
@@ -141,7 +142,7 @@
 (def (make-epistemic-attention-telemetry-handler sink-box)
   (cons 'epistemic/attention-epilogue
         (lambda (payload ek)
-          (when (box? sink-box) (set-box! sink-box payload))
+          (when (atomic-box? sink-box) (atomic-box-set! sink-box payload))
           (resume-effect-k! ek 'ok))))
 
 ;; 3. Vocab epistemic entropy gate (`'epistemic/vocab-epilogue`).
@@ -158,7 +159,7 @@
                                            record-box: (rec-b #f))
   (cons 'epistemic/vocab-epilogue
         (lambda (payload ek)
-          (when (box? rec-b) (set-box! rec-b payload))
+          (when (atomic-box? rec-b) (atomic-box-set! rec-b payload))
           (let* ((ent-m (hash-get payload "max_entropy_milli"))
                  (marg  (hash-get payload "min_margin"))
                  (trip? (or (> ent-m max-ent-milli) (fl< marg min-marg))))
@@ -180,7 +181,7 @@
                                            counter-box: (cnt-b #f))
   (cons 'epistemic/ttt-escalate
         (lambda (payload ek)
-          (when (box? cnt-b) (set-box! cnt-b (+ (unbox cnt-b) 1)))
+          (when (atomic-box? cnt-b) (atomic-box-set! cnt-b (+ (atomic-box-ref cnt-b) 1)))
           (let ((dtag (car payload)))
             (resume-effect-k! ek (list dtag ttt-delta-ids))))))
 
@@ -210,7 +211,7 @@
          (w (vocab-wave-plan-workers plan)))
     (execute-rmsnorm-to-q8-fanout! x-f32 w-norm-f32 B K eps prepack-u8 slab-pool w)
     (execute-vocab-sparse-rows-fanout! plan prepack-u8 w-q6k-u8 cand-ids out-cand-f32 slab-pool override-mode)
-    (when (box? bcalls-b) (set-box! bcalls-b (+ (unbox bcalls-b) 1)))
+    (when (atomic-box? bcalls-b) (atomic-box-set! bcalls-b (+ (atomic-box-ref bcalls-b) 1)))
     (let ((any-delta? (let lp ((rs row-specs))
                         (and (pair? rs) (or (pair? (cdar rs)) (lp (cdr rs)))))))
       (when any-delta?
@@ -254,7 +255,7 @@
          (hdl     (list (make-delta-strata-resolver-handler reg))))
     (execute-rmsnorm-to-q8-fanout! x-f32 w-norm-f32 B K eps prepack-u8 slab-pool (vocab-wave-plan-workers plan))
     (execute-vocab-sparse-rows-fanout! plan prepack-u8 w-q6k-u8 cand-ids ref-out slab-pool override-mode)
-    (when (box? bcalls-b) (set-box! bcalls-b (+ (unbox bcalls-b) 1)))
+    (when (atomic-box? bcalls-b) (atomic-box-set! bcalls-b (+ (atomic-box-ref bcalls-b) 1)))
     (subf32vector-move! ref-out 0 n act-out 0)
     (when (or (pair? ref-ids) (pair? actor-ids))
       (let ((x-norm (%compute-rmsnorm-f32 x-f32 w-norm-f32 B K eps)))

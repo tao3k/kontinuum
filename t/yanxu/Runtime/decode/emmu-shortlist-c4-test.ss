@@ -30,7 +30,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/sxhalf-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
+        :std/sync/atomic)
 
 (export emmu-shortlist-c4-test)
 
@@ -59,20 +60,20 @@
     (test-case "2. EMMU-KV <-> MTP Prompt KV lineage synchronization across prefill/commit/rollback"
       (let* ((tst (make-emmu-kv-tree 512))
              (sst (make-emmu-kv-shortlist 248320 512 8192))
-             (mtp-hw-pos (box -1))
-             (set-pos! (lambda (p) (set-box! mtp-hw-pos p))))
+             (mtp-hw-pos (make-atomic-box -1))
+             (set-pos! (lambda (p) (atomic-box-set! mtp-hw-pos p))))
         (check (.call EmmuVocabShortlist. .prefill-sync! sst 25 '(10 20 30) tst set-pos!) => #t)
-        (check (unbox mtp-hw-pos) => 25)
+        (check (atomic-box-ref mtp-hw-pos) => 25)
         (check (emmu-mtp-lineage-in-sync? sst tst) => #t)
         (let ((ep1 (emmu-kv-shortlist-state-epoch sst)))
           (check (.call EmmuVocabShortlist. .commit-sync! sst 4 '(40 41 42 43) tst set-pos!) => #t)
-          (check (unbox mtp-hw-pos) => 29)
+          (check (atomic-box-ref mtp-hw-pos) => 29)
           (check (> (emmu-kv-shortlist-state-epoch sst) ep1) => #t)
           (check (emmu-mtp-lineage-in-sync? sst tst) => #t)
           ;; Rollback restores exact pre-commit spine without reusing epoch
           (let ((ep2 (emmu-kv-shortlist-state-epoch sst)))
             (check (.call EmmuVocabShortlist. .rollback-sync! sst -1 tst set-pos!) => #t)
-            (check (unbox mtp-hw-pos) => 25)
+            (check (atomic-box-ref mtp-hw-pos) => 25)
             (check (> (emmu-kv-shortlist-state-epoch sst) ep2) => #t)
             (check (emmu-mtp-lineage-in-sync? sst tst) => #t)))
         ;; Bounds check fail-closed
@@ -393,27 +394,27 @@
              (mtp-calls 0)
              (make-mock-bk
                (lambda (with-mtp?)
-                 (let ((pos-b (box 0)))
+                 (let ((pos-b (make-atomic-box 0)))
                    (make-decode-backend
                      (lambda (tok _t _s)
-                       (let* ((p (unbox pos-b))
+                       (let* ((p (atomic-box-ref pos-b))
                               (nxt (if (< (+ p 1) (vector-length gold)) (vector-ref gold (+ p 1)) 999)))
-                         (set-box! pos-b (+ p 1))
+                         (atomic-box-set! pos-b (+ p 1))
                          (values nxt 0)))
                      (lambda (toks n _t _s out)
-                       (let ((p0 (unbox pos-b)))
+                       (let ((p0 (atomic-box-ref pos-b)))
                          (let lp ((i 0))
                            (let ((gt (if (< (+ p0 i 1) (vector-length gold)) (vector-ref gold (+ p0 i 1)) 999)))
                              (s32vector-set! out i gt)
                              (if (and (< (+ i 1) n) (= (s32vector-ref toks (+ i 1)) gt))
                                (lp (+ i 1))
-                               (begin (set-box! pos-b (+ p0 i 1)) (values (+ i 1) 0)))))))
+                               (begin (atomic-box-set! pos-b (+ p0 i 1)) (values (+ i 1) 0)))))))
                      #f #f
                      (and with-mtp?
                           (lambda (cur _mx)
                             (set! mtp-calls (+ mtp-calls 1))
                             (if (= cur 100) '(200 300 301 302) '())))
-                     (lambda () (unbox pos-b))
+                     (lambda () (atomic-box-ref pos-b))
                      (lambda () 64)
                      '(999)))))
              (run-seq (lambda (st with-mtp?)

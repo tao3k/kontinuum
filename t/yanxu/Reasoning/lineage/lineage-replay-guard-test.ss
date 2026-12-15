@@ -31,7 +31,8 @@
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
-        :tao3k/kontinuum/reasoning/evolution/lineage-replay-guard)
+        :tao3k/kontinuum/reasoning/evolution/lineage-replay-guard
+        :std/sync/atomic)
 
 (def (must ok msg . extra)
   (unless ok (error (string-append "REPLAY-GUARD ASSERT FAILED: " msg) extra)))
@@ -53,10 +54,10 @@
     (values ks cap did (open-ensemble-actor-host did cap))))
 
 (def (make-guard-wire-oracle)
-  (let ((calls (box 0)))
+  (let ((calls (make-atomic-box 0)))
     (values
       (lambda (_tid cand)
-        (set-box! calls (+ (unbox calls) 1))
+        (atomic-box-set! calls (+ (atomic-box-ref calls) 1))
         (let* ((ok? (and (.@ cand require_mtls_replay_sync)
                          (.@ cand require_ucan_checkpoint_custody)
                          (.@ cand require_hash_chain_continuity)
