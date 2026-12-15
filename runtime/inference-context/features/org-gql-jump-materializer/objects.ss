@@ -31,8 +31,11 @@
         "./uncompressed-kv-precision-search.ss"
         "./org-symbiotic-enrich-persistence.ss"
         "./org-homoiconic-dsl-ssot.ss"
+        "./org-mrr-graphar-sediment.ss"
         :tao3k/kontinuum/reasoning/evolution/epistemic-dsl-self-evolution
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate)
 
@@ -50,6 +53,10 @@
   OrgStandardWorkflowPolicy.
   EpistemicDslConvergenceInterface.
   OrgHomoiconicDslSsot.
+  MicroGraphArCompiler.
+  EpistemicSedimentLifecycle.
+  OrgMrrGraphArSedimentAdapter.
+  MrrDataDuckDbViewDescriptor.
   SymbioticDslCalibrator.
   EpistemicHomoiconicRuleEngine.
   EpistemicMemoryBeliefReviser.
@@ -117,6 +124,10 @@
   org-workflow-base: OrgStandardWorkflowPolicy.
   dsl-convergence-interface: EpistemicDslConvergenceInterface.
   homoiconic-dsl-ssot: OrgHomoiconicDslSsot.
+  micro-graphar-compiler: MicroGraphArCompiler.
+  sediment-lifecycle: EpistemicSedimentLifecycle.
+  mrr-graphar-sediment: OrgMrrGraphArSedimentAdapter.
+  duckdb-view-descriptor: MrrDataDuckDbViewDescriptor.
   dsl-calibrator: SymbioticDslCalibrator.
   homoiconic-rule-engine: EpistemicHomoiconicRuleEngine.
   memory-belief-reviser: EpistemicMemoryBeliefReviser.

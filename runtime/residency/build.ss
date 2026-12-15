@@ -384,5 +384,6 @@
         "epistemic-chat-uncompressed-kv-mcone"
         "epistemic-chat-causal-cut"
         "epistemic-chat-memory-evolution"
+        "epistemic-chat-sedimentation"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

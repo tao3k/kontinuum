@@ -47,6 +47,7 @@
         "sparse-expert-controller-capability"
         "wave-observer-capability"
         "epistemic-lane-b-observer-capability"
+        "epistemic-sediment-port-capability"
         "evolution-controller-capability"
         "serving-telemetry-provider-capability"
         "active-dynamic-config-capability"

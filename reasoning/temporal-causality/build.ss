@@ -19,6 +19,8 @@
         "epistemic-gql-org-translator"
         "epistemic-gql-org-symbiotic"
         "epistemic-memory-belief-revision"
+        "epistemic-micro-graphar"
+        "epistemic-sediment-lifecycle"
         "epistemic-causal-cut"
         "epistemic-causal-admission-gate"
         "epistemic-causal-world-bridge"

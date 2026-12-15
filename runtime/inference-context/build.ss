@@ -47,6 +47,7 @@
         "features/org-gql-jump-materializer/uncompressed-kv-precision-search"
         "features/org-gql-jump-materializer/org-symbiotic-enrich-persistence"
         "features/org-gql-jump-materializer/org-homoiconic-dsl-ssot"
+        "features/org-gql-jump-materializer/org-mrr-graphar-sediment"
         "features/org-gql-jump-materializer/types"
         "features/org-gql-jump-materializer/objects"
         "features/org-gql-jump-materializer/interface"

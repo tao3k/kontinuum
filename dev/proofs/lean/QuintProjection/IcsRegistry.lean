@@ -23,12 +23,13 @@ import QuintProjection.IcsHardwareExcludeMconeOrgEnrichSpec
 import QuintProjection.IcsEpistemicCausalCutAdmissionSpec
 import QuintProjection.IcsTemporalEntropyMemoryEvolutionSpec
 import QuintProjection.IcsHomoiconicDslSelfEvolutionSpec
+import QuintProjection.IcsEpistemicSedimentGraphArSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (24/24 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (25/25 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -131,6 +132,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_homoiconic_dsl_self_evolution_spec.qnt"
       "ics_homoiconic_dsl_self_evolution_spec"
-      (fun _ => IcsHomoiconicDslSelfEvolution.artifact) ]
+      (fun _ => IcsHomoiconicDslSelfEvolution.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_epistemic_sediment_graphar_spec.qnt"
+      "ics_epistemic_sediment_graphar_spec"
+      (fun _ => IcsEpistemicSedimentGraphAr.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
