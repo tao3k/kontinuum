@@ -108,8 +108,9 @@
         (check (not (member "sec-branch-r" (epistemic-causal-cut-plan-mount-order-ids defp))) => #t)
         (check (and (member "sec-branch-l" (epistemic-causal-cut-plan-mount-order-ids defp)) #t) => #t))
       ;; Transitive DRed retirement pulls upstream verified fix across `mitigates` edge
+      ;; Use stratum 1 for `n-fix` and `max-hops: 0` so `n-fix` is ONLY reachable via `pull-challengers!`!
       (let* ((n-fix (make-epistemic-org-node
-                      "sec-fix" #f "sec-fix" 1 0 "Upstream Fix" '("fix") '() '() '() '() #t
+                      "sec-fix" #f "sec-fix" 1 1 "Upstream Fix" '("fix") '() '() '() '() #t
                       +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1 3 "tenant-alpha" 120 120 120 '()))
              (n-bug (make-epistemic-org-node
                       "sec-bug" #f "sec-bug" 1 1 "Old Bug" '("bug") '() '() '() '() #t
@@ -126,7 +127,7 @@
                (ctx   (make-epistemic-mvcc-query-ctx 10 10 0 "tenant-alpha" 4))
                (tplan (epistemic-resolve-causal-cut
                         tidx ctx "MATCH (n:OrgHeadline) WHERE n.id = 'sec-wa' RETURN n.id"
-                        max-hops: 4)))
+                        max-hops: 0)))
           (check (and (member "sec-fix" (epistemic-causal-cut-plan-mount-order-ids tplan)) #t) => #t)
           (check (not (member "sec-wa" (epistemic-causal-cut-plan-mount-order-ids tplan))) => #t))))
 

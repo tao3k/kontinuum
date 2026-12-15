@@ -50,7 +50,10 @@
         :tao3k/kontinuum/std/algorithms/epistemic-sync-governor
         :tao3k/kontinuum/std/lease/residency-headroom
         :tao3k/kontinuum/std/ops/event-latch-ops
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator)
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-scale-free-closure-policy
+        :tao3k/kontinuum/std/algorithms/still-ring-slab
+        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor)
 
 (export main)
 
@@ -435,6 +438,12 @@
        (replay-event-latch-lost-wakeup-and-close wit))
       ((string=? prop "naive-unified-coordinator-admits-unconfined-moe-stale-epoch-and-foreign-bundle")
        (replay-unified-bpat-unconfined-moe-and-crossmodel wit))
+      ((string=? prop "naive-scale-free-policy-relaxes-few-global-layer-floor-and-reads-full-manifest")
+       (replay-scale-free-calm-floor-breach-and-full-manifest wit))
+      ((string=? prop "naive-still-ring-misaligns-stride-and-overwrites-full-ring")
+       (replay-still-ring-unaligned-stride-and-overflow wit))
+      ((string=? prop "naive-coherent-lease-serves-dirty-slot-cone-and-wipes-warm-epoch-on-resource-edit")
+       (replay-coherent-lease-naive-unaligned-and-stale-commit wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

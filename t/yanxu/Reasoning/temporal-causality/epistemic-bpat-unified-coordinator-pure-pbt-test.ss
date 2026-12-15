@@ -32,6 +32,8 @@
           (check (unified-fanout-plan-resync-super32? plan) => #t)
           (check (unified-fanout-plan-clear-holo-moe? plan) => #t)
           (check (unified-fanout-plan-defeated-ids plan) => '("def-1" "def-2"))
+          (check (unified-epoch-coord-stale-zombies c) => 3)
+          (check (unified-epoch-coord-defeated-anchors c) => 3)
           ;; Before fan-out completes, draft and super32 anchor admission MUST fail closed!
           (check (unified-epoch-all-coherent? c) => #f)
           (check (unified-epoch-admit-draft? c) => #f)

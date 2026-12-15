@@ -224,6 +224,27 @@
                (ext-d '(("rogue-low-auth" 2 rule-retired "rule-1")))
                (ref-r (epistemic-memory-compute-dred-revision idx ctx external-defeats: ext-d)))
           (micro-graphar-reset-cold-telemetry! proj)
+          ;; `+GRAPHAR-FLAG-WITNESSED+` MUST be set ONLY on nodes with `WITNESS_DIGEST` / `EVIDENCE_ID`
+          (let* ((vidx  (micro-graphar-projection-vertex-index proj))
+                 (flags (micro-graphar-hot-columns-flags-col (micro-graphar-projection-hot-cols proj)))
+                 (v-fix (micro-graphar-entity->vid vidx "fix-valve-1"))
+                 (v-bug (micro-graphar-entity->vid vidx "bug-valve-1")))
+            (check (not (fx= (fxand (u32vector-ref flags v-fix) +GRAPHAR-FLAG-WITNESSED+) 0)) => #t)
+            (check (fx= (fxand (u32vector-ref flags v-bug) +GRAPHAR-FLAG-WITNESSED+) 0) => #t))
+          ;; Extra edges in `proj` beyond `idx` MUST honor `kt <= q-kt` bitemporal visibility!
+          (let* ((g-base (epistemic-org-graph-index-graph idx))
+                 (extra-e (%mk-edge "fix-valve-1" "dep-multi-ok" 'resolves 202601010000 209912312359 202601200000))
+                 (idx-ext (epistemic-build-org-graph-index
+                            (%mk-graph (epistemic-org-graph-nodes g-base)
+                                       (append (epistemic-org-graph-edges g-base) (list extra-e)))))
+                 (proj-ext (micro-graphar-compile-index idx-ext generation-id: 2 domain-id: "plant-alpha"
+                             payload-by-id: p-ht))
+                 (ctx-before (make-epistemic-mvcc-query-ctx 202601100000 202601100000 0 "plant-alpha" 0))
+                 (ctx-after  (make-epistemic-mvcc-query-ctx 202601250000 202601250000 0 "plant-alpha" 0)))
+            (let-values (((r-bef _t1) (epistemic-worklist-dred-compute proj-ext idx ctx-before))
+                         ((r-aft _t2) (epistemic-worklist-dred-compute proj-ext idx ctx-after)))
+              (check (and (member "dep-multi-ok" (memory-revision-receipt-grounded-visible-ids r-bef)) #t) => #t)
+              (check (member "dep-multi-ok" (memory-revision-receipt-grounded-visible-ids r-aft)) => #f)))
           (let-values (((wl-r tel) (epistemic-worklist-dred-compute proj idx ctx external-defeats: ext-d)))
             (check (%sorted-strs (memory-revision-receipt-grounded-visible-ids wl-r))
                    => (%sorted-strs (memory-revision-receipt-grounded-visible-ids ref-r)))

@@ -14,7 +14,10 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge)
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
+        :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution)
 
 (export lineage-causal-quality-pareto-pbt-test)
 
@@ -49,7 +52,29 @@
         (check (pcc-verdict-complete-quotient? vacuous-ver) => #f)
         (check (and (memq 'keep-write (pcc-verdict-false-pruned-ids vacuous-ver)) #t) => #t)
         (check (pcc-verdict-valid? unsafe-ver) => #f)
-        (check (pcc-verdict-sound-waves? unsafe-ver) => #f)))
+        (check (pcc-verdict-sound-waves? unsafe-ver) => #f))
+      ;; PCC `resource=` precondition & `assert` effect replay across a 2-wave certified DAG
+      (let* ((w2 (create-causal-world '((rpo-zero . #t))))
+             (_r (causal-world-set-resource! w2 'hsm-active 3 'system-telemetry))
+             (a-w1 (make-causal-action 'assert-gate "Assert Gate" '() '()
+                                       '((resource= hsm-active 3))
+                                       '() '((hsm-active . 2)) 1.0
+                                       '((assert us-east pcc-flag ok)) 1.0))
+             (a-w2 (make-causal-action 'use-gate "Use Gate" '(assert-gate) '()
+                                       '((fact= us-east pcc-flag ok))
+                                       '() '((hsm-active . 2)) 1.0 '() 1.0))
+             (a-eq-bad (make-causal-action 'bad-eq "Bad Eq" '() '()
+                                           '((resource= hsm-active 99))
+                                           '() '() 1.0 '() 1.0))
+             (acts2 (list a-w1 a-w2 a-eq-bad))
+             (cert2 (make-proof-certificate "eq-assert-cert" 1 10 10.0
+                                            '((assert-gate) (use-gate))
+                                            '((bad-eq . ("resource=-unsat")))
+                                            '(assert-gate use-gate) 'certified-dag))
+             (ver2 (causal-verify-proof-certificate w2 acts2 cert2)))
+        (check (pcc-verdict-valid? ver2) => #t)
+        (check (pcc-verdict-sound-waves? ver2) => #t)
+        (check (pcc-verdict-complete-quotient? ver2) => #t)))
 
     (test-case "Confidence gradient rank-3/defeater demotion, conservative lift, round-trip & CLI LCB gates"
       (let* ((g-auth (evidence-make-confidence-gradient
@@ -97,7 +122,12 @@
         (check (cli-reverify-discharge-report-discharged? dis-ok) => #t)
         (check (cli-reverify-discharge-report-gpu-invoked? dis-ok) => #f)
         (check (evidence-confidence-gradient-authority-rank (cli-reverify-discharge-report-updated-gradient dis-ok)) => 3)
-        (check (cli-reverify-discharge-report-discharged? dis-fail) => #f)))
+        (check (cli-reverify-discharge-report-discharged? dis-fail) => #f)
+        ;; Rank < 3 promote cap (`fxmin clamped 9500`) & NeuralHypothesis uncertainty (`fxmax 0 (10000 - margin)`)
+        (check (evidence-gradient-effective-credence-bp 2 8000 '() 'promote) => 8000)
+        (check (evidence-gradient-effective-credence-bp 2 9900 '() 'promote) => 9500)
+        (check (evidence-modality-uncertainty-bp NeuralHypothesisEvidence. '((margin-bp . 3000))) => 7000)
+        (check (evidence-modality-uncertainty-bp NeuralHypothesisEvidence. '((margin-bp . 12000))) => 0)))
 
     (test-case "Sealed POO contracts, Stratified Lex Lyapunov & Anti-Goodhart Lexicographic-LCB Pareto"
       (let* ((v (derive-pcc-verifier (.o verifier-id: 'custom-pcc-verifier)))
@@ -133,6 +163,17 @@
                                         (list a-goodhart a-verified) ev-map)))
           (check (causal-action-id best-lex) => 'cli-verified-36pct)
           (check (causal-action-id best-flat) => 'llm-goodhart-100x))
+        ;; LCB scalar strictly honors credence-bp <= 10000 (not saturated to 10000 by fxmin->fxmax)
+        (let* ((a-c50 (make-causal-action 'cand-cred-50 "Cred 50" '() '() '() '() '() 1.0 '() 10.0))
+               (a-c90 (make-causal-action 'cand-cred-90 "Cred 90" '() '() '() '() '() 1.0 '() 10.0))
+               (c-ev  (list (cons 'cand-cred-50
+                                  '((recallable? . #t) (defeaters . 0) (credence-bp . 5000) (gradient-bp . 0) (uncertainty-bp . 0)))
+                            (cons 'cand-cred-90
+                                  '((recallable? . #t) (defeaters . 0) (credence-bp . 9000) (gradient-bp . 0) (uncertainty-bp . 0))))))
+          (let-values (((best-c s-best) (causal-select-pareto-best
+                                          LexicographicLCBParetoPolicy. (list a-c50 a-c90) c-ev)))
+            (check (causal-action-id best-c) => 'cand-cred-90)
+            (check (< (cdr s-best) 85.0) => #t)))
         ;; Orthogonal VoI Sandbox Probe breaks safe-mediocrity lock-in via positive uncertainty-bp bonus
         (let* ((a-novel (make-causal-action 'novel-uncertain "Novel Uncertain" '() '() '() '() '() 1.0 '() 20.0))
                (voi-ev (list (cons 'cli-verified-15pct
@@ -162,4 +203,13 @@
                     2 10.0 StratifiedLexLyapunovPolicy.)))
         (check (not (fx= fp1 fp2)) => #t)
         (check (lineage-governed-abduction-report-status rep) => 'breakthrough-sealed)
-        (check (lineage-governed-abduction-report-rounds-used rep) => 1)))))
+        (check (lineage-governed-abduction-report-rounds-used rep) => 1)
+        ;; Lineage DAG root parent (`par < 0 -> "root"`) & positive fact-bit bitmask (`fxmax 0 fact-bit`)
+        (let ((sess2 (create-causal-lineage-session 8 3)))
+          (causal-lineage-step-and-seal! sess2 1 3 #f)
+          (let* ((dag-v (causal-lineage-verify-dag sess2 0))
+                 (mask  (ascent-fixpoint-known-mask
+                          (lh-coord-ascent (lh-rt-base (causal-lineage-session-runtime sess2))))))
+            (check (cdr (assq 'valid? dag-v)) => #t)
+            (check (fxand mask 8) => 8)
+            (check (fxand mask 1) => 0)))))))

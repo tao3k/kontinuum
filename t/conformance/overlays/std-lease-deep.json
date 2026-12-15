@@ -12,7 +12,9 @@
       "hybrid-compute-offload-router",
       "std-epistemic-sync-governor",
       "residency-borrow-headroom",
-      "event-latch-and-dispatch"
+      "event-latch-and-dispatch",
+      "still-arena-shm-ring",
+      "coherent-serving-lease-governor"
     ]
   }
 }

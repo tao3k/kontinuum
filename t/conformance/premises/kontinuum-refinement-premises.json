@@ -14,9 +14,18 @@
     },
     {
       "extends": "scheme-prod-forbid",
-      "name": "zero-prod-raw-condvar",
+      "name": "zero-prod-raw-${self.syncTag}",
       "domain": "concurrency-safety",
-      "pattern": "(make-condition-variable"
+      "pattern": "${self.syncPattern}",
+      "$variants": [
+        { "syncTag": "condvar", "syncPattern": "(make-condition-variable" },
+        { "syncTag": "condvar-signal", "syncPattern": "(condition-variable-signal!" },
+        { "syncTag": "condvar-broadcast", "syncPattern": "(condition-variable-broadcast!" },
+        { "syncTag": "make-mutex", "syncPattern": "(make-mutex" },
+        { "syncTag": "mutex-lock", "syncPattern": "(mutex-lock!" },
+        { "syncTag": "mutex-unlock", "syncPattern": "(mutex-unlock!" },
+        { "syncTag": "make-spinlock", "syncPattern": "(make-spinlock" }
+      ]
     },
     {
       "extends": "blocking-premise-base",

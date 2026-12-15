@@ -237,7 +237,18 @@
       (let ((s-rb (self-evolution-step! c-rb win-p2))
             (s-cf (self-evolution-step! c-cf win-hi)))
         (assert-eq! 'post-promo-p2-rolls-back (self-evolution-step-result-rolled-back? s-rb) #t)
-        (assert-eq! 'post-promo-p0-confirms   (self-evolution-step-result-rolled-back? s-cf) #f))))
+        (assert-eq! 'post-promo-p0-confirms   (self-evolution-step-result-rolled-back? s-cf) #f)))
+    ;; Exponential-backoff taboo TTL (`taboo-base-ttl = 1`): active on immediate next gen, then expires!
+    (let* ((c-ttl (new-self-evolution-controller OverclockStrategyCandidate. min-r 0
+                                                 default-evolution-mutators '() 1 4 40 #f))
+           (p1    (self-evolution-step! c-ttl win-p1))
+           (rb1   (self-evolution-step! c-ttl win-p2))
+           (blk1  (self-evolution-step! c-ttl win-p1))
+           (re1   (self-evolution-step! c-ttl win-p1)))
+      (assert-eq! 'taboo-ttl-init-promo (self-evolution-step-result-promoted? p1) #t)
+      (assert-eq! 'taboo-ttl-rollback   (self-evolution-step-result-rolled-back? rb1) #t)
+      (assert-eq! 'taboo-ttl-blocks-gen (self-evolution-step-result-promoted? blk1) #f)
+      (assert-eq! 'taboo-ttl-expires    (self-evolution-step-result-promoted? re1) #t)))
   (displayln "[REFUTE-PROBE] kind=boundary id=reasoning-epistemic-sync:fail-closed-gates-and-peer-reserve"))
 
 ;; Live Red-Team Concurrency Probe:

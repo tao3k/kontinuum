@@ -11,7 +11,8 @@
       "epistemic-mvcc-sexpr-interlock",
       "epistemic-fabric-governor",
       "epistemic-context-drafter",
-      "epistemic-bpat-unified-coordinator"
+      "epistemic-bpat-unified-coordinator",
+      "epistemic-scale-free-closure"
     ]
   }
 }

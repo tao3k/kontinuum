@@ -10,6 +10,10 @@ Standalone zero-import Lean 4 proof verified under `-DwarningAsError=true`
 with zero `sorry`, zero custom axioms, and zero ASCII digits in public names.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace StillArenaShmRingSafety
 
 /-- Base stride of synthetic arena addresses (`2^32`). -/
@@ -316,5 +320,43 @@ theorem validShmHeaderDisjointAndInBounds
   · have hMul : (slotIdx + 1) * slotBytes <= nSlots * slotBytes :=
       Nat.mul_le_mul_right slotBytes hStep
     omega
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def stillRingOverflowWitness : Nat × Nat × Nat :=
+  (4, 4, 24)
+
+def stillRingSafeAdmit (w : Nat × Nat × Nat) : Bool :=
+  let (cap, depth, stride) := w
+  decide (depth < cap) && decide (stride % 128 = 0)
+
+def stillRingNaiveAdmit (w : Nat × Nat × Nat) : Bool :=
+  decide (w.1 > 0)
+
+theorem still_ring_naive_unaligned_stride_and_overflow_refuted :
+    ¬ (∀ w : Nat × Nat × Nat,
+        (fun _ a b => a == b) w (stillRingSafeAdmit w) (stillRingNaiveAdmit w) = true) :=
+  refuteOptimization_disproves [stillRingOverflowWitness]
+    stillRingSafeAdmit stillRingNaiveAdmit
+    (fun _ a b => a == b)
+    stillRingOverflowWitness rfl
+
+bind_code_contract stillArenaShmRingContract
+  entry: stillArenaShmRingEntry
+  require_probes: [conformanceProbe "still-arena-shm-ring:quint-loader-check",
+                   goalAttackProbe "still-arena-shm-ring:goal:still-arena-ring-seal-and-close-corner",
+                   goalAttackProbe "still-arena-shm-ring:goal:still-arena-shm-ring-master-safety",
+                   algebraicLawRefuteProbe "still-arena-shm-ring:attack:still-ring-unaligned-stride-and-overflow-counterexample"]
+  proves: [safeClosePreservesInvAndIdempotent,
+           distinctArenasDisjointAddresses,
+           safeWriteSealPreservesInv,
+           validShmHeaderDisjointAndInBounds,
+           still_ring_naive_unaligned_stride_and_overflow_refuted]
+
+end RealCodeBinding
 
 end StillArenaShmRingSafety

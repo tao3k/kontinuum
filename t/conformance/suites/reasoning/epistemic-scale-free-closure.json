@@ -1,0 +1,33 @@
+{
+  "name": "epistemic-scale-free-closure",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "ics_scale_free_autonomous_closure_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-scale-free-closure-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-scale-free-closure-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "scale-free-cold-boot-entropy-and-mcone-corner",
+      "predicate": "selectiveColdBoots >= 1 and focalCutSwaps >= 1 and dualSensorWaves >= 1 and closureGen >= 1 and orgDagMconeWaves >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "scale-free-autonomous-closure-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "scale-free-calm-floor-breach-and-full-manifest-counterexample"
+    }
+  ]
+}

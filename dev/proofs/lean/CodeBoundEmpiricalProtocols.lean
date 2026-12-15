@@ -391,9 +391,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "epistemic-bpat-unified-coordinator:goal:unified-beyond-bandwidth-fanout-hydration-and-wave-corner",
                      goalAttackProbe "epistemic-bpat-unified-coordinator:goal:unified-beyond-bandwidth-master-safety",
                      optimizationRefuteProbe "epistemic-bpat-unified-coordinator:attack:unified-bpat-unconfined-moe-and-crossmodel-counterexample"]
+  bind: epistemicScaleFreeClosureProtocol entry: epistemicScaleFreeClosureEntry
+    require_probes: [conformanceProbe "epistemic-scale-free-closure:quint-loader-check",
+                     goalAttackProbe "epistemic-scale-free-closure:goal:scale-free-cold-boot-entropy-and-mcone-corner",
+                     goalAttackProbe "epistemic-scale-free-closure:goal:scale-free-autonomous-closure-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-scale-free-closure:attack:scale-free-calm-floor-breach-and-full-manifest-counterexample"]
+  bind: stillArenaShmRingProtocol entry: stillArenaShmRingEntry
+    require_probes: [conformanceProbe "still-arena-shm-ring:quint-loader-check",
+                     goalAttackProbe "still-arena-shm-ring:goal:still-arena-ring-seal-and-close-corner",
+                     goalAttackProbe "still-arena-shm-ring:goal:still-arena-shm-ring-master-safety",
+                     algebraicLawRefuteProbe "still-arena-shm-ring:attack:still-ring-unaligned-stride-and-overflow-counterexample"]
+  bind: coherentServingLeaseGovernorProtocol entry: coherentServingLeaseGovernorEntry
+    require_probes: [conformanceProbe "coherent-serving-lease-governor:quint-loader-check",
+                     goalAttackProbe "coherent-serving-lease-governor:goal:coherent-lease-semantic-bump-and-bundle-corner",
+                     goalAttackProbe "coherent-serving-lease-governor:goal:coherent-lease-governor-master-safety",
+                     optimizationRefuteProbe "coherent-serving-lease-governor:attack:coherent-lease-naive-unaligned-and-stale-commit-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Eight Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-One Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

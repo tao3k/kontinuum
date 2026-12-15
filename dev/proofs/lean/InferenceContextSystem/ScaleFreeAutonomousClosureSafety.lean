@@ -1,4 +1,4 @@
-/-!
+/-
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -26,6 +26,10 @@ Proves (unbounded over `Nat`, `0 sorry`, `0 axiom`, `-DwarningAsError=true`):
   - Red-Team Refutations (`[RED-NEG-SC-1..6]`): Constructive counterexamples refuting
     all 6 boundary failures.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.InferenceContextSystem.ScaleFreeAutonomousClosureSafety
 
@@ -347,5 +351,42 @@ theorem red_neg_sc6_cyclic_org_dag_refuted :
   intro hOrd
   have hNo := sc3b_multiwave_antichain_strict_topological_and_zero_self_loop [s0] [e0] hOrd s0 (by simp) e0 (by simp)
   exact hNo ⟨rfl, rfl⟩
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def scaleFreeCalmFloorWitness : DualSensorWaveObs :=
+  { hEffMbits := 500, hLoMbits := 1500, hHiMbits := 3500, hystMbits := 250,
+    calmDwell := 8, minDwell := 4, curGovRank := 1, callerFloorRank := 0,
+    numGlobalLayers := 5, logitSensorFresh := true, prunerMarginFresh := true }
+
+def scaleFreeNaiveFloorDropsToZero (o : DualSensorWaveObs) : Bool :=
+  decide (computeEffectiveRank o ≥ 1) && decide (o.numGlobalLayers ≤ 5)
+
+theorem scale_free_naive_calm_floor_and_full_manifest_refuted :
+    ¬ (∀ o : DualSensorWaveObs, (fun _ => true) o = true →
+      (if scaleFreeNaiveFloorDropsToZero o then 1 else 0) ≤ 0) :=
+  refuteCostDomination_disproves [scaleFreeCalmFloorWitness]
+    (fun _ => true)
+    (fun o => if scaleFreeNaiveFloorDropsToZero o then 1 else 0)
+    (fun _ => 0)
+    scaleFreeCalmFloorWitness rfl
+
+bind_code_contract epistemicScaleFreeClosureContract
+  entry: epistemicScaleFreeClosureEntry
+  require_probes: [conformanceProbe "epistemic-scale-free-closure:quint-loader-check",
+                   goalAttackProbe "epistemic-scale-free-closure:goal:scale-free-cold-boot-entropy-and-mcone-corner",
+                   goalAttackProbe "epistemic-scale-free-closure:goal:scale-free-autonomous-closure-master-safety",
+                   theoreticalBoundRefuteProbe "epistemic-scale-free-closure:attack:scale-free-calm-floor-breach-and-full-manifest-counterexample"]
+  proves: [sc3b_multiwave_antichain_strict_topological_and_zero_self_loop,
+           sc3c_scale_free_beyond_bandwidth_bpat_amplification,
+           red_neg_sc1_full_manifest_cold_boot_refuted,
+           red_neg_sc3_gemma4_below_argmax_floor_refuted,
+           scale_free_naive_calm_floor_and_full_manifest_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.ScaleFreeAutonomousClosureSafety

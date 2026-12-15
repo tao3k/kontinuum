@@ -85,8 +85,15 @@
         (let ((r-badk (efg-admit-graft-capsule! st fr2 keyB 11 3 2 65536)))
           (check (efg-graft-receipt-admitted? r-badk) => #f)
           (check (efg-graft-receipt-reason r-badk) => 'mac-mismatch))
+        ;; Short tenant key (< 32 bytes) rejected fail-closed before HMAC
+        (let ((r-shortk (efg-admit-graft-capsule! st fr2 (make-u8vector 16 1) 11 3 2 65536)))
+          (check (efg-graft-receipt-admitted? r-shortk) => #f)
+          (check (efg-graft-receipt-reason r-shortk) => 'invalid-arguments))
         ;; Advancing global rewind floor from 1 by +3 -> 4 blocks epoch-2 frame fr2, admits epoch-5 frame fr3
         (check (efg-advance-rewind-epoch! st 3) => 4)
+        ;; Registering a new tenant with lease-epoch below global rewind floor clamps effective epoch up to floor (4)
+        (check (efg-register-tenant-lease! st 33 2 20 10) => #t)
+        (check (efg-lease-snapshot-lease-epoch (efg-lease-snapshot-fast st 33)) => 4)
         (let ((r-stale (efg-admit-graft-capsule! st fr2 keyA 11 5 1 65536)))
           (check (efg-graft-receipt-admitted? r-stale) => #f)
           (check (efg-graft-receipt-reason r-stale) => 'stale-or-rewound-epoch))

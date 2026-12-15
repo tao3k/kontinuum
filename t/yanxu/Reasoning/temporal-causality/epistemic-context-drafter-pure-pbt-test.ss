@@ -97,6 +97,8 @@
           (check (fx<= n 8) => #t)
           (check (fx>= n 4) => #t)
           (check (fx>= br 1) => #t)
+          ;; Equal-length anchor postings tie-break in favor of the higher (more recent) posting offset!
+          (check (s32vector-ref vt 1) => 401)
           (check (tree-topological-valid? vt vp n 8) => #t))
         ;; Trigger 3 consecutive rejections -> Maxwell's Demon cooldown throttles drafts
         (let ((acc (s32vector 55)))

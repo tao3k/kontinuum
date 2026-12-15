@@ -28,6 +28,10 @@
        executions, reactive config mutations, and bundle activations.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.StdAlgorithmsGovernorSlabAndPipelineConvergence
 
 /-- Header-compensated cell byte address `(hdr + (pad + idx * stride) * 8)`. -/
@@ -261,5 +265,44 @@ theorem jointConvergenceInvariantPreserved (st : ConvergenceState) (act : Conver
   | activateBundle =>
       dsimp [stepConvergence, convergenceInvariant]
       exact ⟨hEp, hWipe, hDirty, hCold, hGc, bundleActivationIdempotent st.bundleState hBun hSync hZero⟩
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def coherentLeaseDirtySlotWitness : Bool × Bool × Bool :=
+  (true, false, true)
+
+def coherentLeaseSafeServe (w : Bool × Bool × Bool) : Bool :=
+  let (turnOk, leaseOk, umaOk) := w
+  jointContractAnd turnOk leaseOk umaOk
+
+def coherentLeaseNaiveServe (w : Bool × Bool × Bool) : Bool :=
+  w.1 && w.2.2
+
+theorem coherent_lease_naive_resource_wipe_and_dirty_serve_refuted :
+    ¬ (∀ w : Bool × Bool × Bool,
+        (fun _ a b => a == b) w (coherentLeaseSafeServe w) (coherentLeaseNaiveServe w) = true) :=
+  refuteOptimization_disproves [coherentLeaseDirtySlotWitness]
+    coherentLeaseSafeServe coherentLeaseNaiveServe
+    (fun _ a b => a == b)
+    coherentLeaseDirtySlotWitness rfl
+
+bind_code_contract coherentServingLeaseGovernorContract
+  entry: coherentServingLeaseGovernorEntry
+  require_probes: [conformanceProbe "coherent-serving-lease-governor:quint-loader-check",
+                   goalAttackProbe "coherent-serving-lease-governor:goal:coherent-lease-semantic-bump-and-bundle-corner",
+                   goalAttackProbe "coherent-serving-lease-governor:goal:coherent-lease-governor-master-safety",
+                   optimizationRefuteProbe "coherent-serving-lease-governor:attack:coherent-lease-naive-unaligned-and-stale-commit-counterexample"]
+  proves: [governorCellCachelineAligned,
+           adjacentCellsCachelineIsolated,
+           contractAndFailsOnLeaseReject,
+           resourceSlotsOutsideSemanticCone,
+           jointConvergenceInvariantPreserved,
+           coherent_lease_naive_resource_wipe_and_dirty_serve_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.StdAlgorithmsGovernorSlabAndPipelineConvergence
