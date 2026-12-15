@@ -525,3 +525,127 @@
         (begin
           (displayln "[WITNESS-UNREJECTED] p-drift=" p-drift " f-drift=" f-drift " d-reads=" d-reads)
           (exit 0))))))
+
+;; Witness #46 (PLAS Expert-Affinity Tree Reshaper):
+;; Naive raw-survival selector picks a cold 4-expert branch (surv=800) over a
+;; hot 0-marginal branch (surv=750); real `plas-tree-reshaper.ss` amortizes
+;; marginal expert bandwidth cost (`750.0 > 529.9`) and guarantees permutation-
+;; invariant canonical slot ordering.
+(def (replay-plas-reshaper-naive-unamortized-and-unsorted wit)
+  (let* ((cold-s (jint (jref wit "coldSurvMilli")))
+         (cold-m (jint (jref wit "coldMarginalExperts")))
+         (hot-s  (jint (jref wit "hotSurvMilli")))
+         (hot-m  (jint (jref wit "hotMarginalExperts")))
+         (base-m (exact->inexact (jint (jref wit "baseWeightMb"))))
+         (exp-m  (exact->inexact (jint (jref wit "expertWeightMb"))))
+         (sc-hot  (compute-bw-amortized-score hot-s hot-m base-m exp-m))
+         (sc-cold (compute-bw-amortized-score cold-s cold-m base-m exp-m))
+         (prof    (.o ridge-batch: 16 expert-sketch-words: 4 backend-id: "replay-cpu"))
+         (hot-sk  (make-plas-sketch 4))
+         (r-sk    (make-plas-sketch 4))
+         (c-sk    (make-plas-sketch 4))
+         (h-sk    (make-plas-sketch 4)))
+    (plas-sketch-set! hot-sk 1)
+    (plas-sketch-set! r-sk 1)
+    (plas-sketch-set! h-sk 1)
+    (let lp ((i 0))
+      (when (fx< i cold-m)
+        (plas-sketch-set! c-sk (fx+ 10 i))
+        (lp (fx+ i 1))))
+    (let* ((root (make-draft-candidate 1 0 -1 0 950 (u8vector 65) r-sk 'spec))
+           (cold (make-draft-candidate 2 1 0 1 cold-s (u8vector 66) c-sk 'spec))
+           (hotc (make-draft-candidate 3 2 0 1 hot-s (u8vector 67) h-sk 'spec))
+           (b1   (reshape-speculative-wave prof (list root cold hotc) 2 1 7 hot-sk 0 base-m exp-m))
+           (b2   (reshape-speculative-wave prof (list hotc cold root) 2 1 7 hot-sk 0 base-m exp-m))
+           (ids1 (map draft-candidate-token-id (predraft-bundle-nodes b1)))
+           (ids2 (map draft-candidate-token-id (predraft-bundle-nodes b2))))
+      (if (and (fx> cold-s hot-s)
+               (fl> sc-hot sc-cold)
+               (equal? ids1 '(1 3))
+               (equal? ids1 ids2))
+        (begin
+          (displayln "[WITNESS-REJECTED] plas-tree-reshaper rejected naive cold branch (sc-hot=" sc-hot " > sc-cold=" sc-cold ") with canonical order " ids1)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] sc-hot=" sc-hot " sc-cold=" sc-cold " ids1=" ids1 " ids2=" ids2)
+          (exit 0))))))
+
+;; Witness #47 (Online Pareto KDT Calibration & Sybil-Capped LCB Consensus):
+;; Naive uncapped/non-0-ULP selector promotes a dirty non-0-ULP candidate or
+;; allows one Sybil peer (`n=10000`) to hijack consensus to `u=199`; real
+;; `overclock-pareto.ss` fails closed on non-0-ULP and caps Sybil weight (`lcb < pool < 150`).
+(def (replay-pareto-uncapped-sybil-and-non-ulp-custody wit)
+  (let* ((h-u   (jint (jref wit "honestUtility")))
+         (h-n   (jint (jref wit "honestEvidence")))
+         (s-u   (jint (jref wit "sybilUtility")))
+         (s-n   (jint (jref wit "sybilEvidence")))
+         (cap   (jint (jref wit "maxPeerEvidence")))
+         (beta  (jint (jref wit "betaX100")))
+         (utok  (jint (jref wit "unsafeTokS")))
+         (resv  (* 4 1024 1048576))
+         (avail (* 8 1024 1048576))
+         (base  (.+ OverclockStrategyCandidate.
+                    (.o name: 'incumbent predicted-tok-s: 100
+                        predicted-host-avail-bytes: avail ulp0-clean?: #t)))
+         (dirty (.+ OverclockStrategyCandidate.
+                    (.o name: 'dirty-fast predicted-tok-s: utok
+                        predicted-host-avail-bytes: avail ulp0-clean?: #f)))
+         (dec   (evolve-overclock-strategy base (list dirty) resv))
+         (pairs (list (cons h-u h-n) (cons h-u h-n) (cons s-u s-n)))
+         (naive-mean (quotient (+ (* 2 h-u h-n) (* s-u s-n)) (+ (* 2 h-n) s-n))))
+    (let-values (((u-pool n-pool) (pool-peer-evidence-x100 pairs cap))
+                 ((u-lcb _n mad)  (pool-peer-evidence-lcb-x100 pairs cap beta)))
+      (if (and (not (evolution-pareto-decision-promoted? dec))
+               (eq? (evolution-pareto-decision-reason dec) 'fail-closed-rollback)
+               (fx= n-pool (* 3 cap))
+               (< u-pool naive-mean)
+               (> mad 0)
+               (< u-lcb u-pool))
+        (begin
+          (displayln "[WITNESS-REJECTED] overclock-pareto rejected non-0-ULP candidate and capped Sybil LCB=" u-lcb "<pool=" u-pool "<naive=" naive-mean)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] promoted=" (evolution-pareto-decision-promoted? dec)
+                     " u-lcb=" u-lcb " u-pool=" u-pool " naive=" naive-mean)
+          (exit 0))))))
+
+;; Witness #48 (Bi-Temporal Causal Cone Assessment):
+;; Naive valid-time-only filter misses retroactive knowledge-time corrections
+;; (`ev-vt <= sv`, `sk < ev-kt <= qk`), accepts future-of-query events, or
+;; ignores unobserved modalities; real `bitemporal-cone-eval.ss` enforces exact
+;; 2D dominance and fails closed (`cone_dirty = #t`) on unobserved modalities.
+(def (replay-bitemporal-cone-single-axis-and-unobserved-bypass wit)
+  (let* ((sv   (jint (jref wit "sealedVt")))
+         (sk   (jint (jref wit "sealedKt")))
+         (qv   (jint (jref wit "queryVt")))
+         (qk   (jint (jref wit "queryKt")))
+         (rv   (jint (jref wit "retroVt")))
+         (rk   (jint (jref wit "retroKt")))
+         (fv   (jint (jref wit "futureVt")))
+         (fk   (jint (jref wit "futureKt")))
+         (retro-real?  (event-invalidates-since? sv sk qv qk rv rk))
+         (future-real? (event-invalidates-since? sv sk qv qk fv fk))
+         (naive-retro? (and (fx< sv rv) (fx<= rv qv)))
+         (sealed (make-temporal-axes "seal-wit" sv sk))
+         (query  (make-temporal-axes "query-wit" qv qk))
+         (ev-unobs (vector "dep-a" sv sk 'val "mut-unobs-wit"
+                           default-valid-time-domain default-knowledge-time-domain
+                           'unknown 'observed))
+         (rcpt   (assess-bitemporal-cone-events
+                   "rcpt-wit" '("dep-a") sealed query (list ev-unobs)
+                   (lambda (k) (if (string? k) k ""))
+                   make-temporal-axes temporal-axes->hash
+                   normalize-temporal-modality
+                   default-valid-time-domain default-knowledge-time-domain)))
+    (if (and retro-real?
+             (not naive-retro?)
+             (not future-real?)
+             (hash-get rcpt "cone_dirty")
+             (hash-get rcpt "incomparable_or_unknown"))
+      (begin
+        (displayln "[WITNESS-REJECTED] bitemporal-cone-eval caught retroactive kt-update and failed closed on unobserved modality")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] retro=" retro-real? " future=" future-real?
+                   " dirty=" (hash-get rcpt "cone_dirty"))
+        (exit 0)))))

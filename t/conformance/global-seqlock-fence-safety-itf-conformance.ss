@@ -19,6 +19,7 @@
 
 (import :std/sync/atomic
         :std/iter
+        (only-in :clan/poo/object .@)
         (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
@@ -169,6 +170,8 @@
     (assert-eq! 'slab-slots (StillSlabIface-slot-count slab) 4)
     (assert-eq! 'slab-stride (StillSlabIface-stride-words slab) 16)
     (assert-eq! 'slab-pad (StillSlabIface-pad-words slab) 15)
+    (assert-eq! 'schema-stride (.@ SeqlockFenceConfSchema. stride-words) 16)
+    (assert-eq! 'schema-pad (.@ SeqlockFenceConfSchema. pad-words) 15)
     (assert-true! 'slab-fp (fx> (StillSlabIface-byte-footprint slab) 0))
     ;; Test `with-seqlock-write!` normal path + exception-unwind even-parity restoration
     (with-seqlock-write! (sb)

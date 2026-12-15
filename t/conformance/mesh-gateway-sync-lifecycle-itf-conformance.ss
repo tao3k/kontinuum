@@ -10,6 +10,8 @@
 
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
+        :std/sync/atomic
+        :std/sync/completion
         (only-in :clan/poo/object .o)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
@@ -206,6 +208,21 @@
            (v0  (vector-ref top 0)))
       (assert-eq! 'top-expert-0 (u32vector-ref v0 0) 0)
       (assert-eq! 'top-expert-1 (u32vector-ref v0 1) 2)))
+  ;; Verify drain-completion posts ONLY when last connection leaves in STOPPING/CLOSED phase
+  (let ((gw-drain (new-mesh-gateway-ctrl
+                    max-conns: 4 init-phys-mb: 200 init-mtl-mb: 0
+                    init-headroom-mb: 8192 init-resident-mb: 200)))
+    (assert-eq! 'drain-start-1 (mesh-gateway-try-begin-start! gw-drain) #t)
+    (assert-eq! 'drain-start-2 (mesh-gateway-finish-start! gw-drain) #t)
+    (assert-eq! 'drain-enter (mesh-gateway-try-enter-conn! gw-drain) #t)
+    (assert-eq! 'drain-begin-stop (mesh-gateway-try-begin-stop! gw-drain) #t)
+    (let* ((fields (struct->list gw-drain))
+           (comp   (atomic-box-ref (car (reverse fields)))))
+      (assert-true! 'drain-comp-present (and comp #t))
+      (assert-eq! 'drain-comp-not-ready-while-active (completion-ready? comp) #f)
+      (assert-eq! 'drain-leave-zero (mesh-gateway-leave-conn! gw-drain) 0)
+      (assert-eq! 'drain-comp-ready-after-last-leave (completion-ready? comp) #t)
+      (assert-eq! 'drain-comp-wait-ok (completion-wait! comp) #t)))
   (emit-refute-probe! "concurrency" "mesh-gateway-sync-lifecycle:concurrent-cas-lifecycle-conns-and-stats-storm"))
 
 (def (main . args)

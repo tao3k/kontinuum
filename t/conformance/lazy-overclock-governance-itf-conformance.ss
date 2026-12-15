@@ -225,6 +225,29 @@
     (lazy-advance-epoch! c3)
     (assert-eq! 'c4-drain-picks-higher-rank-slot1 (lazy-begin-drain-c4-packed! c3 0) 1)
     (lazy-overclock-destroy! c3))
+  ;; Defensive `(fx> pins 0)` hot-pool eviction immunity even if state word is non-pinned:
+  ;; slot 0 has higher C4 rank (50) + pins=1, slot 1 has lower C4 rank (10) + pins=0 ->
+  ;; shedding 1 unit MUST evict slot 1 and preserve pinned slot 0!
+  (let ((c4 (lazy-overclock-create 1 2 +unit-bytes+ (* 16 +unit-bytes+) 0 1)))
+    (lazy-load-expert! c4 0 0)
+    (lazy-load-expert! c4 0 1)
+    (lazy-alloc-overclock! c4 0 (* 2 +unit-bytes+))
+    (lazy-overclock-with-lock c4
+      (lambda ()
+        (u64vector-set! (lazy-overclock-ctx-entries c4) 0
+          (lazy-pack-word 2 1 50 0))
+        (u64vector-set! (lazy-overclock-ctx-entries c4) 1
+          (lazy-pack-word 2 0 10 0))
+        (vector-set! (lazy-overclock-ctx-hot-pool-slabs c4) 0 'slab-pin-guard)
+        (vector-set! (lazy-overclock-ctx-hot-pool-slabs c4) 1 'slab-unpinned)
+        (lazy-overclock-ctx-hot-pool-slots-set! c4 2)
+        (lazy-overclock-ctx-hot-pool-bytes-set! c4 (* 2 +unit-bytes+))))
+    (assert-eq! 'pin-guard-shed (lazy-shed-overclock! c4 +unit-bytes+) +unit-bytes+)
+    (assert-eq! 'pin-guard-slab0-intact
+      (and (vector-ref (lazy-overclock-ctx-hot-pool-slabs c4) 0) #t) #t)
+    (assert-eq! 'pin-guard-slab1-evicted
+      (vector-ref (lazy-overclock-ctx-hot-pool-slabs c4) 1) #f)
+    (lazy-overclock-destroy! c4))
   (displayln "[REFUTE-PROBE] kind=boundary id=lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard"))
 
 ;; Live Red-Team Concurrency Probe:

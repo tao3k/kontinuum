@@ -14,6 +14,10 @@
 --   4. `fanout_plas_shard_slices_disjoint`: distinct tenant shards `s1 != s2`
 --      write strictly disjoint ranges into `out_picked_u32`.
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.PlasSchedulerAndFairnessSafety
 
 /-- Theorem 1: Remaining-token conservation across one PLAS scheduling wave. -/
@@ -81,5 +85,54 @@ theorem fanout_plas_shard_slices_disjoint
     have hStrict : s2 * stride + o2 < s1 * stride + o1 :=
       Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hBound hStep) (Nat.le_add_right (s1 * stride) o1)
     exact Nat.ne_of_lt hStrict hEq.symm
+
+/-! ## Constructive Refutation of Naive Unamortized Raw-Survival Selection -/
+
+/-- Exact scaled BW-amortized score (`1000 * surv * base / (base + exp * marginal)`). -/
+def bwAmortizedScoreScaled (surv marginal baseMb expMb : Nat) : Nat :=
+  (surv * baseMb * 1000) / (baseMb + expMb * marginal)
+
+/-- Real PLAS reshaper picks the higher BW-amortized candidate (returns `true` if hot wins). -/
+def plasReshaperPrefersHot (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (coldS, coldM, hotS, hotM, baseMb, expMb) := p
+  bwAmortizedScoreScaled hotS hotM baseMb expMb > bwAmortizedScoreScaled coldS coldM baseMb expMb
+
+/-- Naive raw-survival selector ignores marginal expert bandwidth cost. -/
+def naiveRawSurvivalPrefersHot (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (coldS, _, hotS, _, _, _) := p
+  hotS > coldS
+
+/-- Constructive `AlgorithmicRefutation`: on `(coldS=800, coldM=4, hotS=750, hotM=0, base=667, exp=85)`,
+    the naive raw-survival selector picks the cold 4-expert branch while the BW-amortized PLAS
+    reshaper strictly prefers the hot 0-marginal branch (`750000 > 529890`). -/
+theorem plas_reshaper_naive_unamortized_and_unsorted_refuted :
+    ¬ (∀ x, (plasReshaperPrefersHot x == naiveRawSurvivalPrefersHot x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(800, 4, 750, 0, 667, 85)]
+    plasReshaperPrefersHot
+    naiveRawSurvivalPrefersHot
+    (fun _ s o => s == o)
+    (800, 4, 750, 0, 667, 85)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract plasTreeReshaperContract
+  entry:          plasTreeReshaperEntry
+  require_probes: [conformanceProbe "plas-tree-reshaper:quint-loader-check",
+                   goalAttackProbe "plas-tree-reshaper:goal:plas-scheduler-fairness-schedule-and-conservation-corner",
+                   goalAttackProbe "plas-tree-reshaper:goal:plas-scheduler-fairness-master-safety",
+                   optimizationRefuteProbe "plas-tree-reshaper:attack:plas-reshaper-naive-unamortized-and-unsorted-counterexample"]
+  proves:         [plas_remaining_token_conservation,
+                   plas_attained_saturating_monotone,
+                   plas_lex_key_irrefl_and_trans,
+                   fanout_plas_shard_slices_disjoint,
+                   plas_reshaper_naive_unamortized_and_unsorted_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.PlasSchedulerAndFairnessSafety

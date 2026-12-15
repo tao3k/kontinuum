@@ -500,9 +500,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "resumable-wiring-and-holographic-moe:attack:dense-or-inflight-holographic-moe-attach",
                      backwardRefuteProbe "resumable-wiring-and-holographic-moe:attack:session-close-leaks-holographic-buffers",
                      backwardReachProbe "resumable-wiring-and-holographic-moe:attack:safe-resumable-wiring-and-holographic-moe"]
+  bind: plasTreeReshaperProtocol entry: plasTreeReshaperEntry
+    require_probes: [conformanceProbe "plas-tree-reshaper:quint-loader-check",
+                     goalAttackProbe "plas-tree-reshaper:goal:plas-scheduler-fairness-schedule-and-conservation-corner",
+                     goalAttackProbe "plas-tree-reshaper:goal:plas-scheduler-fairness-master-safety",
+                     optimizationRefuteProbe "plas-tree-reshaper:attack:plas-reshaper-naive-unamortized-and-unsorted-counterexample"]
+  bind: overclockParetoCalibrationProtocol entry: overclockParetoCalibrationEntry
+    require_probes: [conformanceProbe "overclock-pareto-calibration:quint-loader-check",
+                     goalAttackProbe "overclock-pareto-calibration:goal:online-pareto-calibration-accept-reject-corner",
+                     goalAttackProbe "overclock-pareto-calibration:goal:online-pareto-calibration-master-safety",
+                     optimizationRefuteProbe "overclock-pareto-calibration:attack:pareto-uncapped-sybil-and-non-ulp-custody-counterexample"]
+  bind: bitemporalConeEvalProtocol entry: bitemporalConeEvalEntry
+    require_probes: [conformanceProbe "bitemporal-cone-eval:quint-loader-check",
+                     goalAttackProbe "bitemporal-cone-eval:goal:bitemporal-mcone-rewind-and-frontier-corner",
+                     goalAttackProbe "bitemporal-cone-eval:goal:bitemporal-mcone-master-safety",
+                     algebraicLawRefuteProbe "bitemporal-cone-eval:attack:bitemporal-cone-single-axis-and-unobserved-bypass-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Eight Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred One Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

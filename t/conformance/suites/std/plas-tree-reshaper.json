@@ -1,0 +1,35 @@
+{
+  "name": "plas-tree-reshaper",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "plas_scheduler_fairness",
+  "spec": "dev/proofs/quint/plas-scheduler-fairness/plas_scheduler_fairness.qnt",
+  "sources": [
+    "std/algorithms/plas-tree-reshaper.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/plas-tree-reshaper-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "plas-scheduler-fairness-schedule-and-conservation-corner",
+      "predicate": "remAfter > 0 and lastPicked > 0 and invAll",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "plas-scheduler-fairness-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "plas-reshaper-naive-unamortized-and-unsorted-counterexample"
+    }
+  ]
+}

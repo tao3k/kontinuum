@@ -1,0 +1,17 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "bitemporal-cone-eval",
+  "kind": "algebraic-law",
+  "property": "naive-single-axis-valid-time-filter-matches-bitemporal-cone-dominance",
+  "leanTheorem": "Kontinuum.CausalIrThinkMconeProofServingSpanSafety.bitemporal_cone_naive_single_axis_invalidation_refuted",
+  "witness": {
+    "sealedVt": 100,
+    "sealedKt": 10,
+    "queryVt": 200,
+    "queryKt": 20,
+    "retroVt": 50,
+    "retroKt": 15,
+    "futureVt": 250,
+    "futureKt": 15
+  }
+}

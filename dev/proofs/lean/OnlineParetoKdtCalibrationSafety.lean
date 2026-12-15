@@ -20,6 +20,10 @@
        atomically while preserving all invariants; invalid candidates fail closed.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.OnlineParetoKdtCalibration
 
 def kMaxSramBytes : Nat := 32768
@@ -119,5 +123,53 @@ theorem atomic_generation_flip_safe (s : KdtSegmentState) (c : KdtCandidate)
     · dsimp only
       omega
   · exact ⟨hSafe, Nat.le_refl _⟩
+
+/-! ## Constructive Refutation of Naive Uncapped Sybil & Non-0-ULP Selector -/
+
+/-- Sybil-capped pooled consensus utility across two honest peers and one adversarial peer. -/
+def cappedPooledUtility (p : Nat × Nat × Nat × Nat × Nat) : Nat :=
+  let (hU, hN, sU, sN, cap) := p
+  let nh := min hN cap
+  let ns := min sN cap
+  (2 * nh * hU + ns * sU) / (2 * nh + ns)
+
+/-- Naive uncapped weighted mean lets one high-volume Sybil peer hijack consensus. -/
+def naiveUncappedUtility (p : Nat × Nat × Nat × Nat × Nat) : Nat :=
+  let (hU, hN, sU, sN, _) := p
+  (2 * hN * hU + sN * sU) / (2 * hN + sN)
+
+/-- Constructive `AlgorithmicRefutation`: one Sybil peer `(u=200, n=10000)` against
+    two honest peers `(u=100, n=16)` pushes naive uncapped consensus to `199`, whereas
+    Sybil-capped pooling (`cap=16`) strictly bounds it to `133` (and non-0-ULP fails closed). -/
+theorem pareto_naive_uncapped_sybil_and_non_ulp_custody_refuted :
+    ¬ (∀ x, (cappedPooledUtility x == naiveUncappedUtility x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(100, 16, 200, 10000, 16)]
+    cappedPooledUtility
+    naiveUncappedUtility
+    (fun _ s o => s == o)
+    (100, 16, 200, 10000, 16)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract overclockParetoCalibrationContract
+  entry:          overclockParetoCalibrationEntry
+  require_probes: [conformanceProbe "overclock-pareto-calibration:quint-loader-check",
+                   goalAttackProbe "overclock-pareto-calibration:goal:online-pareto-calibration-accept-reject-corner",
+                   goalAttackProbe "overclock-pareto-calibration:goal:online-pareto-calibration-master-safety",
+                   optimizationRefuteProbe "overclock-pareto-calibration:attack:pareto-uncapped-sybil-and-non-ulp-custody-counterexample"]
+  proves:         [audit_custody_non_downgrade,
+                   sram_budget_invariant,
+                   pareto_latency_monotonicity,
+                   atomic_kdt_gen_word_bijection,
+                   atomic_generation_flip_safe,
+                   pareto_naive_uncapped_sybil_and_non_ulp_custody_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.OnlineParetoKdtCalibration

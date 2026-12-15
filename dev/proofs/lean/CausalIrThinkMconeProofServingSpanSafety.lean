@@ -8,6 +8,10 @@
   Zero `sorry`, zero `axiom`, verified with `lean -DwarningAsError=true`.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.CausalIrThinkMconeProofServingSpanSafety
 
 -- ============================================================================
@@ -171,5 +175,50 @@ theorem rt57_zero_key_isolated_post_done_blocked_and_non_finite_temp_rejected
     allowSseFrameWrite true = false ∧
     admitSpanFastPath false z n nc = false := by
   simp [shareSuffixCacheKey, allowSseFrameWrite, admitSpanFastPath]
+
+/-! ## Constructive Refutation of Naive Single-Axis Valid-Time Invalidation -/
+
+/-- Exact 2D bi-temporal dominance cone predicate (`bitemporal-cone-eval.ss`). -/
+def bitemporalInvalidatesSince (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (sv, sk, qv, qk, evVt, evKt) := p
+  (evVt ≤ qv) && (evKt ≤ qk) && ((sv < evVt) || (sk < evKt))
+
+/-- Naive single-axis valid-time filter ignores retroactive knowledge-time updates. -/
+def naiveValidTimeOnlyInvalidates (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (sv, _, qv, _, evVt, _) := p
+  (sv < evVt) && (evVt ≤ qv)
+
+/-- Constructive `AlgorithmicRefutation`: on a retroactive correction
+    `(sv=100, sk=10, qv=200, qk=20, evVt=50, evKt=15)`, exact 2D bi-temporal dominance
+    returns `true` while naive valid-time filtering returns `false`. -/
+theorem bitemporal_cone_naive_single_axis_invalidation_refuted :
+    ¬ (∀ p, (bitemporalInvalidatesSince p == naiveValidTimeOnlyInvalidates p) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(100, 10, 200, 20, 50, 15)]
+    bitemporalInvalidatesSince
+    naiveValidTimeOnlyInvalidates
+    (fun _ s o => s == o)
+    (100, 10, 200, 20, 50, 15)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract bitemporalConeEvalContract
+  entry:          bitemporalConeEvalEntry
+  require_probes: [conformanceProbe "bitemporal-cone-eval:quint-loader-check",
+                   goalAttackProbe "bitemporal-cone-eval:goal:bitemporal-mcone-rewind-and-frontier-corner",
+                   goalAttackProbe "bitemporal-cone-eval:goal:bitemporal-mcone-master-safety",
+                   algebraicLawRefuteProbe "bitemporal-cone-eval:attack:bitemporal-cone-single-axis-and-unobserved-bypass-counterexample"]
+  proves:         [rt52_dred_never_overrides_false_tombstone,
+                   rt52_dred_rejects_empty_premise_rule,
+                   rt52_lifter_inverted_interval_rejected,
+                   rt54_duplicate_or_oob_hole_rejected,
+                   bitemporal_cone_naive_single_axis_invalidation_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.CausalIrThinkMconeProofServingSpanSafety

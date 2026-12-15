@@ -23,7 +23,9 @@
       "global-atomic-singleton-replace-and-ordering",
       "lossless-gemv-cegar-planner",
       "emmu-stratified-quant-cow",
-      "emmu-streaming-fabric-codec"
+      "emmu-streaming-fabric-codec",
+      "global-seqlock-fence-safety",
+      "plas-tree-reshaper"
     ]
   }
 }

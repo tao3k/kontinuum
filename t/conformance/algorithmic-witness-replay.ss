@@ -44,7 +44,7 @@
         :tao3k/kontinuum/std/lease/execution-residency-governor
         :tao3k/kontinuum/std/lease/sparse-expert-residency
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
-        (only-in :clan/poo/object .@ .o)
+        (only-in :clan/poo/object .@ .o .+)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-context-drafter
         :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
         :tao3k/kontinuum/std/algorithms/epistemic-sync-governor
@@ -68,7 +68,11 @@
         :tao3k/kontinuum/reasoning/lineage/federated-lineage
         :tao3k/kontinuum/std/algorithms/stratified-quant
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-codec
-        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator)
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
+        :tao3k/kontinuum/reasoning/evolution/overclock-pareto
+        :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
+        :tao3k/kontinuum/reasoning/temporal-causality/store)
 
 (export main)
 
@@ -484,6 +488,12 @@
        (replay-fabric-codec-cyclic-parent-and-tampered-mac wit))
       ((string=? prop "naive-flat-unsealed-chain-matches-bounded-subhorizon-drift-and-zero-dead-reads")
        (replay-long-horizon-flat-unsealed-drift-and-dead-branch wit))
+      ((string=? prop "naive-unamortized-raw-survival-selector-matches-bw-amortized-plas-reshaper")
+       (replay-plas-reshaper-naive-unamortized-and-unsorted wit))
+      ((string=? prop "naive-uncapped-sybil-and-non-ulp-selector-matches-custody-safe-pareto-lcb")
+       (replay-pareto-uncapped-sybil-and-non-ulp-custody wit))
+      ((string=? prop "naive-single-axis-valid-time-filter-matches-bitemporal-cone-dominance")
+       (replay-bitemporal-cone-single-axis-and-unobserved-bypass wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

@@ -18,7 +18,9 @@
       "ascent-federated-lineage-oracle",
       "epistemic-delta-compaction-focal",
       "bitemporal-federated-lineage",
-      "long-horizon-lineage-coordinator"
+      "long-horizon-lineage-coordinator",
+      "overclock-pareto-calibration",
+      "bitemporal-cone-eval"
     ]
   }
 }
