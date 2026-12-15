@@ -29,7 +29,7 @@
         :tao3k/kontinuum/server/delimited-control/control-plane
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old! atomic-box-take!))
 
 (export
   idwr-resilient-pruned-admitted?
@@ -95,13 +95,12 @@
 (def (%respawn-worker! engine)
   (let* ((t0 (%now-ms))
          (sess (.@ (.@ engine plane) session))
-         (old-proc (atomic-box-ref (.@ sess proc-box)))
+         (old-proc (atomic-box-take! (.@ sess proc-box)))
          (new-port (atomic-box-update/old! (.@ engine next-port-box) (lambda (cur) (+ cur 1)))))
     ;; Reap dead OS worker cleanly without blocking
     (when old-proc
       (with-catch %resilient-search-record-fault! (lambda () (host-process-handle-status old-proc)))
       (with-catch %resilient-search-record-fault! (lambda () (host-port-close! old-proc))))
-    (atomic-box-set! (.@ sess proc-box) #f)
     (atomic-box-set! (.@ sess client-box) #f)
     (session-open-worker! sess (car (host-process-command-line)) new-port)
     (let ((dt (- (%now-ms) t0)))

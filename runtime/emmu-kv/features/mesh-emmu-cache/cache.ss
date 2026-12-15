@@ -410,7 +410,7 @@
      ((not (= (.@ ent domain) dom))
       (vector-set! st 14 (+ (vector-ref st 14) 1))
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
-     ((not (eq? (atomic-box-ref (.@ ent phase-box)) 'liquid))
+     ((not (atomic-box-try-transition! (.@ ent phase-box) 'liquid 'parking))
       `((ok . #f) (status . 409) (error . "session_not_liquid")))
      (else
       (let* ((slot   (.@ ent slot-idx))
@@ -444,7 +444,7 @@
               (when sb (close-spectral-bank! sb)))
             (atomic-box-take! (.@ ent heads-box))
             (atomic-box-take! (.@ ent seam-box))
-            (atomic-box-set! (.@ ent phase-box) 'symbolic)
+            (atomic-box-try-transition! (.@ ent phase-box) 'parking 'symbolic)
             (vector-set! st 6 (+ (vector-ref st 6) 1))
             (vector-set! st 8 (u64vector-ref pstat 3))
             (vector-set! st 9 (u64vector-ref pstat 6))
@@ -455,7 +455,9 @@
               (dedup-hits . ,(u64vector-ref pstat 3))
               (dedup-saved-bytes . ,(u64vector-ref pstat 6))
               (unique-blobs . ,(u64vector-ref pstat 4))))
-          `((ok . #f) (status . 500) (error . "symbolic_escape_or_pack_put_failed"))))))))
+          (begin
+            (atomic-box-try-transition! (.@ ent phase-box) 'parking 'liquid)
+            `((ok . #f) (status . 500) (error . "symbolic_escape_or_pack_put_failed")))))))))
 
 ;; Zero-syscall (`restore_syscalls == 0`) deterministic H_spine recall from Tier-3 PackStore!
 (def (emmu-cache-recall-session! ec session-id tenant-domain)
@@ -469,7 +471,7 @@
      ((not (= (.@ ent domain) dom))
       (vector-set! st 14 (+ (vector-ref st 14) 1))
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
-     ((not (eq? (atomic-box-ref (.@ ent phase-box)) 'symbolic))
+     ((not (atomic-box-try-transition! (.@ ent phase-box) 'symbolic 'recalling))
       `((ok . #f) (status . 409) (error . "session_not_symbolic")))
      (else
       (let* ((slot  (.@ ent slot-idx))
@@ -491,8 +493,8 @@
           (let ((sb (build-spectral-basis-only! ohds EMMU-CACHE-N-HEADS hdim EMMU-CACHE-SPEC-RANK)))
             (atomic-box-set! (.@ ent heads-box) ohds)
             (atomic-box-set! (.@ ent seam-box) oseam)
-            (atomic-box-set! (.@ ent sb-box) sb)
-            (atomic-box-set! (.@ ent phase-box) 'liquid)
+            (atomic-box-replace! (.@ ent sb-box) sb close-spectral-bank!)
+            (atomic-box-try-transition! (.@ ent phase-box) 'recalling 'liquid)
             (vector-set! st 7 (+ (vector-ref st 7) 1))
             (vector-set! st 10 (+ (vector-ref st 10) (u64vector-ref pstat 5)))
             (%recount-phases! ec)
@@ -500,6 +502,7 @@
               (restore-syscalls . ,(u64vector-ref pstat 5))
               (h-spine-hex . ,(%u8->hex (atomic-box-ref (.@ ent h-spine-box)) 8))))
           (begin
+            (atomic-box-try-transition! (.@ ent phase-box) 'recalling 'symbolic)
             (vector-set! st 14 (+ (vector-ref st 14) 1))
             `((ok . #f) (status . 403) (error . "pack_restore_denied")))))))))
 

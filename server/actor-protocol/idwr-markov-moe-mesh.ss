@@ -14,6 +14,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call force-object)
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-replace!)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb host-process-current-pid)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -301,8 +302,7 @@
 ;; REQ-IDWR-108: 100% Scheme-foundation Zero-Copy Metal 3 AMX MoE Actuator
 ;; (replaces excised 788L legacy `csrc/core/idwr_metal_moe_executor.c`!).
 (def (metal-moe-actuator-open! act)
-  (when (atomic-box-ref (.@ act exec-box) (memory-order acquire))
-    (metal-moe-actuator-close! act))
+  (metal-moe-actuator-close! act)
   (let-values (((pg open-us kidx-hit?)
                 (%open-sparse-pager-cached (.@ act gguf-path)
                                           (.@ act kidx-path)
@@ -313,7 +313,7 @@
                  pg (.@ act model-label) (.@ act n-layers)
                  (.@ act batch-tokens) (.@ act top-k) max-sp)))
       (atomic-box-set! (.@ act pager-box) pg (memory-order release))
-      (atomic-box-set! (.@ act exec-box) sw (memory-order release))
+      (atomic-box-replace! (.@ act exec-box) sw close-spine-lda-wavefront!)
       (atomic-fxbox-set! (.@ act active-big-box) 1 (memory-order release))
       `((open-us  . ,open-us)
         (kidx-hit . ,kidx-hit?)))))
@@ -495,7 +495,7 @@
     inst))
 
 (def (sliding-moe-open! sc)
-  (when (atomic-box-ref (.@ sc sched-box) (memory-order acquire)) (sliding-moe-close! sc))
+  (sliding-moe-close! sc)
   (let-values (((pg open-us kidx-hit?)
                 (%open-sparse-pager-cached (.@ sc gguf-path)
                                           (.@ sc kidx-path)
@@ -505,7 +505,7 @@
                 pg (.@ sc model-label) (.@ sc total-layers)
                 (.@ sc batch-tokens) (.@ sc top-k) 2)))
       (atomic-box-set! (.@ sc pager-box) pg (memory-order release))
-      (atomic-box-set! (.@ sc sched-box) sw (memory-order release))
+      (atomic-box-replace! (.@ sc sched-box) sw close-spine-lda-wavefront!)
       `((open-us . ,open-us) (kidx-hit . ,kidx-hit?)))))
 
 (def (sliding-moe-close! sc)

@@ -16,6 +16,7 @@
 ;;; Zero per-model C/ObjC code is needed!
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-get-or-init!)
         :std/sync/concurrent
         (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
@@ -407,15 +408,17 @@
     (when mtp (apply (vector-ref mtp 1) n-acc last-slot rest))))
 
 (def (model-session-ranked-shortlist-core sess (cap 8192))
-  (let ((b (and (> (vector-length sess) 15) (vector-ref sess 15))))
-    (or (and b (atomic-box-ref b))
-        (let* ((vocab (model-session-vocab-size sess))
-               (core  (emmu-shortlist-build-ranked-core
-                        vocab (min vocab cap)
-                        (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
-                        0.58 0.28 (model-session-eos-ids sess))))
-          (when b (atomic-box-set! b core))
-          core))))
+  (let ((b (and (> (vector-length sess) 15) (vector-ref sess 15)))
+        (build-core
+          (lambda ()
+            (let ((vocab (model-session-vocab-size sess)))
+              (emmu-shortlist-build-ranked-core
+                vocab (min vocab cap)
+                (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
+                0.58 0.28 (model-session-eos-ids sess))))))
+    (if b
+      (atomic-box-get-or-init! b build-core)
+      (build-core))))
 (def (model-session-next-input-tok sess)  (vector-ref sess 7))
 (def (model-session-last-prompt-ids sess) (vector-ref sess 12))
 

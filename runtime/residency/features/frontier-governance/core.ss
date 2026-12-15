@@ -12,6 +12,7 @@
 ;;; imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-fxbox-try-transition!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/graph-diff-morphism
         :tao3k/kontinuum/std/algorithms/reversible-epistemic-continuation
@@ -259,9 +260,11 @@
                (fx+ +frontier-direct-motif-cap+ idx))
               ((fx= cur 0)
                (if for-insert?
-                 (begin
-                   (atomic-fxbox-set! box motif-key (memory-order release))
-                   (fx+ +frontier-direct-motif-cap+ idx))
+                 (if (atomic-fxbox-try-transition! box 0 motif-key)
+                   (fx+ +frontier-direct-motif-cap+ idx)
+                   (if (fx= (atomic-fxbox-ref box (memory-order acquire)) motif-key)
+                     (fx+ +frontier-direct-motif-cap+ idx)
+                     (lp (fx+ step 1))))
                  -1))
               (else (lp (fx+ step 1))))))))))
 

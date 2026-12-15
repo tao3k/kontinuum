@@ -24,6 +24,9 @@
         atomic-box-update/values!
         atomic-box-take!
         atomic-box-try-set-once!
+        atomic-box-try-transition!
+        atomic-box-get-or-init!
+        atomic-box-replace!
         atomic-box-max!
         atomic-fxbox-update!
         atomic-fxbox-update/old!
@@ -277,6 +280,46 @@
 (def (atomic-box-try-set-once! cell val)
   => :boolean
   (eq? (atomic-box-compare-and-swap! cell #f val (memory-order acquire-release)) #f))
+
+;; Wait-free single-step CAS state transition (`expected -> desired`) on an
+;; `atomic-box` using pointer/symbol identity (`eq?`). Returns `#t` iff this
+;; caller won the transition.
+(def (atomic-box-try-transition! cell expected desired)
+  => :boolean
+  (eq? (atomic-box-compare-and-swap! cell expected desired (memory-order acquire-release))
+       expected))
+
+;; Wait-free acquire / single-winner CAS lazy-singleton initializer (`#f -> val`).
+;; On a miss, invokes `(thunk)` to build a candidate; if `#f`, returns `#f`
+;; without modifying `cell`. Otherwise attempts CAS `#f -> candidate`:
+;;   - Winner returns `candidate`.
+;;   - Loser invokes `(on-discard candidate)` when `on-discard` is a procedure
+;;     (preventing native handle/resource leaks) and returns the winning value.
+(def (atomic-box-get-or-init! cell (thunk : :procedure) (on-discard #f))
+  (let ((existing (atomic-box-ref cell (memory-order acquire))))
+    (if existing
+      existing
+      (let ((candidate (thunk)))
+        (if (not candidate)
+          #f
+          (let ((prev (atomic-box-compare-and-swap!
+                        cell #f candidate (memory-order acquire-release))))
+            (if (eq? prev #f)
+              candidate
+              (begin
+                (when (and (procedure? on-discard) (not (eq? prev candidate)))
+                  (on-discard candidate))
+                prev))))))))
+
+;; Wait-free atomic handle replacement (`cell := new-val`, returning previous).
+;; When `on-old` is a procedure and the swapped-out previous value is truthy
+;; and distinct from `new-val`, invokes `(on-old old)` exactly once to eliminate
+;; read-free-set UAF and double-free races.
+(def (atomic-box-replace! cell new-val (on-old #f))
+  (let ((old (atomic-box-swap! cell new-val (memory-order acquire-release))))
+    (when (and old (not (eq? old new-val)) (procedure? on-old))
+      (on-old old))
+    old))
 
 ;; Lock-free monotonic high-watermark update on an `atomic-box` holding a real
 ;; number. Wait-free fast path when `(<= val cur)`; returns committed maximum.

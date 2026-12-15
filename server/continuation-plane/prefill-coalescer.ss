@@ -520,7 +520,7 @@
           (let-values (((budget clamped-itl? wide-chunk?)
                         (select-adaptive-prefill-chunk s r-dec urgent-dec? mean-ctx free-slabs stream-dec?)))
             (atomic-fxbox-fetch-add! *pf-adp-waves-total* 1 (memory-order relaxed))
-            (atomic-fxbox-set! *pf-adp-chunk-last* budget (memory-order relaxed))
+            (atomic-fxbox-set! *pf-adp-chunk-last* budget (memory-order release))
             (when wide-chunk?
               (atomic-fxbox-fetch-add! *pf-adp-waves-wide* 1 (memory-order relaxed)))
             (when clamped-itl?
@@ -607,7 +607,7 @@
                                      (finish-fn : :procedure) (pin-ttl-fn : :procedure))
   => :list
   (using (s st :- server-state)
-    (let* ((raw-t0 (atomic-box-ref *pf-wave-submit-s* (memory-order acquire)))
+    (let* ((raw-t0 (atomic-box-swap! *pf-wave-submit-s* 0.0 (memory-order acquire-release)))
            (t-pf0 (if (and (flonum? raw-t0) (fl> (:- raw-t0 :flonum) 0.0))
                     (:- raw-t0 :flonum)
                     (now-s)))
@@ -615,7 +615,6 @@
                      pf-ticket
                      (await-engine-ticket-coop! s pf-ticket s.bctx-pf)))
            (pf-ms (* (- (now-s) t-pf0) 1000.0)))
-      (atomic-box-set! *pf-wave-submit-s* 0.0 (memory-order release))
       (if (not (fx= ran-pf total-rows))
         (let ((act active))
           (for-each

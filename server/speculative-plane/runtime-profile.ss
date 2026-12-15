@@ -13,6 +13,7 @@
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
@@ -254,20 +255,22 @@
     (make-atomic-box ht)))
 
 (def (register-backend-hw-template! (bname : :string) (live-id : :symbol) (desc : hardware-profile-desc))
-  (let* ((cur (atomic-box-ref %backend-hw-template-table-b 'acquire))
-         (nxt (make-hash-table)))
-    (hash-for-each (lambda (k v) (hash-put! nxt k v)) cur)
-    (hash-put! nxt bname (cons live-id desc))
-    (atomic-box-set! %backend-hw-template-table-b nxt 'release)
-    (void)))
+  (atomic-box-update! %backend-hw-template-table-b
+    (lambda (cur)
+      (let ((nxt (make-hash-table)))
+        (hash-for-each (lambda (k v) (hash-put! nxt k v)) cur)
+        (hash-put! nxt bname (cons live-id desc))
+        nxt)))
+  (void))
 
 (def (register-platform-kernel-rules! (target-id : :symbol) (rules : :list))
-  (let* ((cur (atomic-box-ref %platform-kernel-rules-table-b 'acquire))
-         (nxt (make-hash-table-eq)))
-    (hash-for-each (lambda (k v) (hash-put! nxt k v)) cur)
-    (hash-put! nxt target-id rules)
-    (atomic-box-set! %platform-kernel-rules-table-b nxt 'release)
-    (void)))
+  (atomic-box-update! %platform-kernel-rules-table-b
+    (lambda (cur)
+      (let ((nxt (make-hash-table-eq)))
+        (hash-for-each (lambda (k v) (hash-put! nxt k v)) cur)
+        (hash-put! nxt target-id rules)
+        nxt)))
+  (void))
 
 (def (resolve-platform-kernel-rules (target-id : :symbol)) => :list
   (or (hash-get (atomic-box-ref %platform-kernel-rules-table-b 'acquire) target-id)

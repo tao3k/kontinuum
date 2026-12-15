@@ -359,7 +359,7 @@
            (tmp   (if (lp-scratch? scratch) (lp-scratch-tmp scratch) (make-s32vector +lp-max-w+ 0)))
            (count-box (if (lp-scratch? scratch)
                         (let ((cb (lp-scratch-count-box scratch)))
-                          (atomic-fxbox-set! cb 0 (memory-order relaxed))
+                          (atomic-fxbox-set! cb 0 (memory-order release))
                           cb)
                         (make-atomic-fxbox 0)))
            (quarantined? #f))

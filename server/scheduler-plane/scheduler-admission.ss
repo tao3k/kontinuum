@@ -100,7 +100,7 @@
                   (vsync-pre-wave-admit! guard est-us last-us #t)))
       (if ok?
         (begin
-          (atomic-fxbox-set! %sched-last-wave-slice-us granted-us (memory-order release))
+          (atomic-fxbox-swap! %sched-last-wave-slice-us granted-us (memory-order acquire-release))
           (atomic-fxbox-fetch-add!
             (if plain-fast-path? %sched-plain-vsync-admits %sched-general-vsync-admits)
             1 (memory-order relaxed)))

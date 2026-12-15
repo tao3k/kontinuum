@@ -662,7 +662,7 @@
                                  (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en rs nr))
                                  (prop (make-federated-strategy-proposal
                                          local-node-id ep nm lw cd res btok ulp? dig eu en rs 1 nr)))
-                            (atomic-fxbox-set! last-pub-gen-b gen (memory-order release))
+                            (atomic-fxbox-max! last-pub-gen-b gen)
                             (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))
                             (when (procedure? broadcast-fn!) (broadcast-fn! prop))
                             prop))))

@@ -271,7 +271,7 @@
       (if (fx< op 0)
         (:- (atomic-box-ref qos-box (memory-order acquire)) :fixnum)
         (let ((qc (cond ((fx= op 0) #x21) ((fx= op 1) #x09) (else #x19))))
-          (atomic-box-set! qos-box qc (memory-order release))
+          (atomic-box-swap! qos-box qc (memory-order acquire-release))
           1)))
     (make-host-os-probe-port-capability
       id

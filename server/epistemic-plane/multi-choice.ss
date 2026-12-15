@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :std/encoding/json
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-fxbox-try-transition!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
@@ -132,7 +133,7 @@
                 (atomic-fxbox-fetch-add! *mc-pressure-denials* 1 (memory-order relaxed))
                 (.call (substrate-dispatch-default-governor) record-fanout-deny!)
                 (set! g.terminal-reason 'oom)
-                (atomic-fxbox-set! g.aborted? 1 (memory-order release))
+                (atomic-fxbox-try-transition! g.aborted? 0 1)
                 (set! g.unforked-count 0)
                 (for-each
                   (lambda ((sib :- gen-req))
@@ -148,7 +149,7 @@
                   (if (not snap)
                     (begin
                       (set! g.terminal-reason 'oom)
-                      (atomic-fxbox-set! g.aborted? 1 (memory-order release))
+                      (atomic-fxbox-try-transition! g.aborted? 0 1)
                       (set! g.unforked-count 0)
                       (for-each
                         (lambda ((sib :- gen-req))

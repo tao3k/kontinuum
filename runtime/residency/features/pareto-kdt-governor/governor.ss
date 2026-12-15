@@ -18,6 +18,7 @@
 (import :std/interface
         :gerbil/runtime/thread
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-take! atomic-box-replace!)
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
@@ -397,7 +398,7 @@
 ;; Stock baseline segments (143..146) are 0-ULP deterministic kernels (`is-0ulp? = #t`),
 ;; while `audit-0ulp?` selects initial custody (`1 = Audit0ULP`, `0 = FastCommodity`).
 (def (install-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
-  (let ((prev (atomic-box-ref *kdt-governor-box* (memory-order acquire))))
+  (let ((prev (atomic-box-take! *kdt-governor-box*)))
     (when (pareto-kdt-table? prev)
       (stop-pareto-kdt-governor! prev)))
   (let* ((segs (vector (create-kdt-segment 143 12288 #t 1570)
@@ -406,7 +407,10 @@
                        (create-kdt-segment 146 16384 #t 3020)))
          (tbl  (start-pareto-kdt-governor!
                  (create-pareto-kdt-table backend segs audit-0ulp?))))
-    (atomic-box-set! *kdt-governor-box* tbl (memory-order release))
+    (atomic-box-replace! *kdt-governor-box* tbl
+      (lambda (prev)
+        (when (pareto-kdt-table? prev)
+          (stop-pareto-kdt-governor! prev))))
     tbl))
 
 ;; Lock-free hot-path wave observation for active Governor-Actor (`scheduler-core.ss`).

@@ -238,10 +238,8 @@
 (def (%publish-cluster-slot! ec csid dom model-id mat hdim label)
   (let* ((pub (emmu-cache-publish-turn! ec csid dom model-id mat MC-CLUSTER-RANK hdim label))
          (ent (emmu-cache-get-session ec csid))
-         (old (atomic-box-ref (.@ ent sb-box)))
          (nsb (build-spectral-basis-only! mat MC-CLUSTER-RANK hdim MC-CLUSTER-RANK)))
-    (when old (close-spectral-bank! old))
-    (atomic-box-set! (.@ ent sb-box) nsb)
+    (atomic-box-replace! (.@ ent sb-box) nsb close-spectral-bank!)
     (atomic-box-set! (.@ ent heads-box) mat)
     (%alist-ref pub 'h-spine-hex)))
 
@@ -268,10 +266,8 @@
   (let* ((qfold (%fold-to-universal qemb qw qh MC-UNIVERSAL-DIM 0))
          (gfold (%fold-to-universal gemb gw gh MC-UNIVERSAL-DIM 1))
          (joint (%blend-universal qfold qw gfold gw MC-UNIVERSAL-DIM))
-         (old-u (atomic-box-ref (.@ router u24-box)))
-         (_     (when old-u (close-spectral-bank! old-u)))
          (u24   (build-spectral-basis-only! joint MC-CLUSTER-RANK MC-UNIVERSAL-DIM MC-CLUSTER-RANK))
-         (_     (atomic-box-set! (.@ router u24-box) u24))
+         (_     (atomic-box-replace! (.@ router u24-box) u24 close-spectral-bank!))
          (uwts  (%make-uniform-wts qw 4))
          (eg-q  (endogenous-self-gate! u24 qfold uwts qw 4
                   escape-thresh-milli: 450 risk-thresh-milli: 650 exit-conf-thresh-milli: 500))

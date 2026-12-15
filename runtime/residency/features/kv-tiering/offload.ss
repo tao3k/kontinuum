@@ -219,7 +219,8 @@
           (ps entry :- pinned-session))
     (let ((ost (atomic-fxbox-ref ps.off-state (memory-order acquire))))
       (cond
-       ((and (fx= ost 2) ps.off-pending ps.seq)
+       ((and (fx= ost 2) ps.off-pending ps.seq
+             (atomic-fxbox-try-transition! ps.off-state 2 0))
         (let ((off ps.off-pending)
               (nblks ps.off-total)
               (is-sess? ps.off-is-session?))
@@ -227,7 +228,6 @@
           (set! ps.off-done #f)
           (set! ps.off-cursor 0)
           (set! ps.off-total 0)
-          (atomic-fxbox-set! ps.off-state 0 (memory-order release))
           (when is-sess?
             (radix-release! s.radix ps.phash))
           (if (fx= (emmu-seq-offload-commit! off ps.seq) 1)

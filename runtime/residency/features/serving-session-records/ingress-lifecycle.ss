@@ -106,23 +106,28 @@
   (void))
 
 (def (%fifo-pop-live!)
-  (let ((q0 (:- (atomic-box-ref %ingress-fifo-box (memory-order acquire)) %ingress-fifo-q)))
-    (let lp ((hd (%ingress-fifo-q-hd q0))
-             (tl (%ingress-fifo-q-tl q0)))
-      (let-values (((f b) (if (and (null? hd) (pair? tl))
-                            (values (reverse tl) '())
-                            (values hd tl))))
-        (if (null? f)
-          (begin
-            (atomic-box-set! %ingress-fifo-box (make-%ingress-fifo-q '() '()) (memory-order release))
-            #f)
-          (let ((k (car f))
-                (rest (cdr f)))
-            (if (table-ref %ingress-reg-tbl k #f)
-              (begin
-                (atomic-box-set! %ingress-fifo-box (make-%ingress-fifo-q rest b) (memory-order release))
-                k)
-              (lp rest b))))))))
+  (let retry ()
+    (let ((q0 (:- (atomic-box-ref %ingress-fifo-box (memory-order acquire)) %ingress-fifo-q)))
+      (let lp ((hd (%ingress-fifo-q-hd q0))
+               (tl (%ingress-fifo-q-tl q0)))
+        (let-values (((f b) (if (and (null? hd) (pair? tl))
+                              (values (reverse tl) '())
+                              (values hd tl))))
+          (if (null? f)
+            (if (eq? (atomic-box-compare-and-swap! %ingress-fifo-box q0
+                       (make-%ingress-fifo-q '() '()) (memory-order acquire-release))
+                     q0)
+              #f
+              (retry))
+            (let ((k (car f))
+                  (rest (cdr f)))
+              (if (table-ref %ingress-reg-tbl k #f)
+                (if (eq? (atomic-box-compare-and-swap! %ingress-fifo-box q0
+                           (make-%ingress-fifo-q rest b) (memory-order acquire-release))
+                         q0)
+                  k
+                  (retry))
+                (lp rest b)))))))))
 
 (def (%evict-to-limit-locked! (cap : :fixnum)) => :void
   (let lp ()

@@ -12,6 +12,7 @@
 ;;; and `std/` algorithms (`std/ops/hash-ops`, `std/ops/tensor-ops`, `std/algorithms/stratified-quant`).
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-get-or-init!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
@@ -535,10 +536,7 @@
 (def *cap-dev-box* (make-atomic-box #f))
 
 (def (%cap-dev!)
-  (or (atomic-box-ref *cap-dev-box* (memory-order acquire))
-      (let ((d (blind-gpu-dev-create)))
-        (atomic-box-set! *cap-dev-box* d (memory-order release))
-        d)))
+  (atomic-box-get-or-init! *cap-dev-box* blind-gpu-dev-create blind-gpu-dev-close!))
 
 (def (%cap-ops-u32-valid? ops-u32 n-ops)
   (let lp ((op 0))

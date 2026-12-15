@@ -51,7 +51,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-update/old! atomic-box-max!))
+                 atomic-box-update! atomic-box-update/old! atomic-box-max! atomic-box-replace!))
 
 (def PM-CLUSTER-RANK 24)
 (def PM-GHOST-RESONANCE-MAX-HAMMING 16)
@@ -198,10 +198,8 @@
 (def (%publish-cluster-emmu! ec csid dom model-id mat hdim label)
   (let* ((pub (emmu-cache-publish-turn! ec csid dom model-id mat PM-CLUSTER-RANK hdim label))
          (ent (emmu-cache-get-session ec csid))
-         (old (atomic-box-ref (.@ ent sb-box)))
          (nsb (build-spectral-basis-only! mat PM-CLUSTER-RANK hdim PM-CLUSTER-RANK)))
-    (when old (close-spectral-bank! old))
-    (atomic-box-set! (.@ ent sb-box) nsb)
+    (atomic-box-replace! (.@ ent sb-box) nsb close-spectral-bank!)
     (atomic-box-set! (.@ ent heads-box) mat)
     pub))
 
@@ -349,7 +347,7 @@
                     (set! last-retracted (%alist-ref cres 'retracted-entries))))
                 (atomic-box-set! (.@ cl mat-box) #f)
                 (atomic-box-set! (.@ cl phase-box) 'retracted))
-              (atomic-box-ref (.@ sbk cold-box)))
+              (atomic-box-swap! (.@ sbk cold-box) '() (memory-order acquire-release)))
             ;; Park-then-compact all currently hot RAM clusters so zero V_24 RAM leaks
             (for-each
               (lambda (cl)
@@ -363,9 +361,7 @@
                         (set! last-retracted (%alist-ref cres 'retracted-entries))))))
                 (atomic-box-set! (.@ cl mat-box) #f)
                 (atomic-box-set! (.@ cl phase-box) 'retracted))
-              (atomic-box-ref (.@ sbk hot-box)))
-            (atomic-box-set! (.@ sbk hot-box) '())
-            (atomic-box-set! (.@ sbk cold-box) '())
+              (atomic-box-swap! (.@ sbk hot-box) '() (memory-order acquire-release)))
             (table-set! (.@ pb sessions) p-key)
             (let ((still-owned? #f))
               (table-for-each

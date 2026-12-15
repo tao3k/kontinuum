@@ -90,14 +90,14 @@
           (ps entry :- pinned-session))
     (let ((pstate (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
       (cond
-       ((and (fx= pstate 2) ps.pf-seq)
+       ((and (fx= pstate 2) ps.pf-seq
+             (atomic-fxbox-try-transition! ps.pf-state 2 0))
         (let ((restored ps.pf-seq)
               (need (emmu-seq-block-count ps.pf-seq)))
           (set! ps.pf-seq #f)
           (set! ps.pf-done #f)
           (set! ps.pf-cursor 0)
           (set! ps.pf-total 0)
-          (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
           ;; Retain clean CoW DRAM shadow when headroom permits (avoiding 2x ping-pong
           ;; write amplification); destroy immediately if shadow retention disabled or over cap.
           (when (and ps.offload
@@ -118,14 +118,14 @@
           (atomic-fxbox-fetch-add! *kv-pf-commits* 1 (memory-order relaxed))
           (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
           #t))
-       ((fx= pstate 3)
+       ((and (fx= pstate 3)
+             (atomic-fxbox-try-transition! ps.pf-state 3 0))
         (when ps.pf-seq
           (emmu-seq-release-all! ps.pf-seq)
           (set! ps.pf-seq #f))
         (set! ps.pf-done #f)
         (set! ps.pf-cursor 0)
         (set! ps.pf-total 0)
-        (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
         #f)
        (else #f)))))
 
@@ -205,12 +205,10 @@
                                (cnt (if (fx> slice-sz 0) (fxmin slice-sz rem) rem))
                                (comp (make-completion)))
                           (if (fx<= cnt 0)
-                            (begin
-                              (atomic-fxbox-set! ps.off-state 2 (memory-order release))
+                            (when (atomic-fxbox-try-transition! ps.off-state 4 2)
                               (commit-ready-offload! s ps))
-                            (begin
+                            (when (atomic-fxbox-try-transition! ps.off-state 4 1)
                               (set! ps.off-done comp)
-                              (atomic-fxbox-set! ps.off-state 1 (memory-order release))
                               (channel-put pf-ch
                                 (vector 'offload-slice ps ps.off-pending ps.seq ps.off-cursor cnt ps.off-total comp))
                               (set! dispatched-slice? #t)
@@ -218,12 +216,12 @@
                         (set! any-active? #t)))))
                   (let ((pst (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
                     (cond
-                     ((fx= pst 3)
+                     ((and (fx= pst 3)
+                           (atomic-fxbox-try-transition! ps.pf-state 3 0))
                       (when ps.pf-seq (emmu-seq-release-all! ps.pf-seq) (set! ps.pf-seq #f))
                       (set! ps.pf-done #f)
                       (set! ps.pf-cursor 0)
-                      (set! ps.pf-total 0)
-                      (atomic-fxbox-set! ps.pf-state 0 (memory-order release)))
+                      (set! ps.pf-total 0))
                      ((or (fx= pst 1) (fx= pst 2)) (set! any-active? #t))
                      ((fx= pst 4)
                       (if (and ps.pf-seq ps.offload (or (not has-victim?) (not dispatched-slice?)))
@@ -231,12 +229,10 @@
                                (cnt (if (fx> slice-sz 0) (fxmin slice-sz rem) rem))
                                (comp (make-completion)))
                           (if (fx<= cnt 0)
-                            (begin
-                              (atomic-fxbox-set! ps.pf-state 2 (memory-order release))
+                            (when (atomic-fxbox-try-transition! ps.pf-state 4 2)
                               (set! any-active? #t))
-                            (begin
+                            (when (atomic-fxbox-try-transition! ps.pf-state 4 1)
                               (set! ps.pf-done comp)
-                              (atomic-fxbox-set! ps.pf-state 1 (memory-order release))
                               (channel-put pf-ch
                                 (vector 'restore-slice ps ps.pf-seq ps.offload ps.pf-cursor cnt ps.pf-total comp))
                               (set! dispatched-slice? #t)

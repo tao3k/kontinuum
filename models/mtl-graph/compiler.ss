@@ -238,7 +238,7 @@
                                     (lp (+ i 1) nxt (cons nxt acc)))))))))))))
               ;; 1. advance-fn: (n-acc last-slot [accepted-toks]) -> commit accepted KV prefix + lineage sync
               (lambda (n-acc last-slot . rest)
-                (let* ((dr   (atomic-box-ref last-drafted-box))
+                (let* ((dr   (atomic-box-swap! last-drafted-box 0 (memory-order acquire-release)))
                        (bp0  (atomic-box-ref base-pos-box))
                        (keep (if (> dr 0) (min n-acc dr) 0))
                        (np0  (min (- max-seq-len 2) (+ bp0 keep)))
@@ -263,7 +263,6 @@
                     (atomic-box-update! base-pos-box
                       (lambda (cur) (min (- max-seq-len 2) (+ cur keep bonus))))
                     (atomic-box-set! last-slot-box (max 0 last-slot))
-                    (atomic-box-set! last-drafted-box 0)
                     (when (and sl-st (pair? rest) (pair? (car rest)))
                       (emmu-mtp-lineage-commit! sl-st keep (car rest))
                       (sync-sl! (car rest))))))

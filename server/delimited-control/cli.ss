@@ -52,7 +52,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout! host-console-read-line)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-models-root)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-update/old! atomic-box-try-set-once! atomic-box-take!))
+                 atomic-box-update! atomic-box-update/old! atomic-box-try-set-once!
+                 atomic-box-take! atomic-box-get-or-init!))
 
 (export
   idwr-control-plane-cli-admitted?
@@ -629,13 +630,13 @@
   (let ((tok-box (make-atomic-box #f)))
     (values
       (lambda ()
-        (or (atomic-box-ref tok-box)
-            (begin
-              (unless (and (string? path) (host-storage-file-exists? path))
-                (error "delimited-cli serve: lazy tokenizer GGUF unavailable" path))
-              (let ((t (open-gguf-bpe-tokenizer path)))
-                (atomic-box-set! tok-box t)
-                t))))
+        (atomic-box-get-or-init!
+          tok-box
+          (lambda ()
+            (unless (and (string? path) (host-storage-file-exists? path))
+              (error "delimited-cli serve: lazy tokenizer GGUF unavailable" path))
+            (open-gguf-bpe-tokenizer path))
+          gguf-tok-close!))
       (lambda ()
         (let ((t (atomic-box-take! tok-box)))
           (when t

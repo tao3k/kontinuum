@@ -346,7 +346,7 @@
              (ans    (make-c4-ascent-analysis cycles invs pics deads peers edb-count)))
         (with-completion-fifo-gate %c4-memo-gate
           (when (fx= obs-epoch (atomic-fxbox-ref %c4-memo-epoch (memory-order acquire)))
-            (let ((cur-st (:- (atomic-box-ref %c4-memo-snap-box (memory-order relaxed))
+            (let ((cur-st (:- (atomic-box-ref %c4-memo-snap-box (memory-order acquire))
                               %c4-memo-state)))
               (let-values (((next-tbl next-order)
                             (%copy-memo-hash-with-fifo

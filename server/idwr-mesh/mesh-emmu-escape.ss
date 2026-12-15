@@ -239,12 +239,12 @@
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
      (else
       (let* ((gguf (.@ esc gemma-gguf))
-             (bp   (or (atomic-box-ref (.@ esc bp-box))
-                       (begin
-                         (bitplane-split-gguf-tensor! gguf E75-BP-TENSOR E75-BP-KBP)
-                         (let ((h (open-bitplane-pager! E75-BP-KBP)))
-                           (atomic-box-set! (.@ esc bp-box) h)
-                           h))))
+             (bp   (atomic-box-get-or-init!
+                     (.@ esc bp-box)
+                     (lambda ()
+                       (bitplane-split-gguf-tensor! gguf E75-BP-TENSOR E75-BP-KBP)
+                       (open-bitplane-pager! E75-BP-KBP))
+                     close-bitplane-pager!))
              (hdim 2816)
              (wave E75-BP-WAVE)
              (rows E75-BP-ROWS)

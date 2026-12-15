@@ -122,10 +122,9 @@
                          (eff-b   (if (fx>= host-pressure 2) 0 lane-bytes))
                          (new-cap (compute-safe-kv-dram-cap-blocks
                                     eff-b bytes-per-block min-blocks max-blocks live-b))
-                         (prev    (atomic-fxbox-ref last-cap-b (memory-order acquire))))
+                         (prev    (atomic-fxbox-swap! last-cap-b (:- new-cap :fixnum) (memory-order acquire-release))))
                     ;; Pass `(max-free-blocks prewarm)` in exact pure-Scheme order (NOT legacy `(1 cap)`).
                     (emmu-arena-dram-set-pool-config! arena (:- new-cap :fixnum) 0)
-                    (atomic-fxbox-set! last-cap-b (:- new-cap :fixnum) (memory-order release))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (or (< new-cap prev) (fx>= host-pressure 1))
                       (emmu-arena-dram-trim-pool! arena)
@@ -227,8 +226,7 @@
                 (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
                   (let* ((win  (compute-safe-spec-window-cap
                                  lane-bytes bytes-per-token min-window max-window host-pressure))
-                         (prev (atomic-fxbox-ref last-win-b (memory-order acquire))))
-                    (atomic-fxbox-set! last-win-b (:- win :fixnum) (memory-order release))
+                         (prev (atomic-fxbox-swap! last-win-b (:- win :fixnum) (memory-order acquire-release))))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (or (fx>= host-pressure 2) (< win prev))
                       (atomic-fxbox-fetch-add! collapses-b 1 (memory-order relaxed)))
@@ -276,8 +274,7 @@
                 (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
                   (let* ((cap  (compute-safe-lookahead-prefetch-cap
                                  lane-bytes bytes-per-slab min-slabs max-slabs host-pressure))
-                         (prev (atomic-fxbox-ref last-slabs-b (memory-order acquire))))
-                    (atomic-fxbox-set! last-slabs-b (:- cap :fixnum) (memory-order release))
+                         (prev (atomic-fxbox-swap! last-slabs-b (:- cap :fixnum) (memory-order acquire-release))))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (or (fx>= host-pressure 2) (< cap prev))
                       (atomic-fxbox-fetch-add! collapses-b 1 (memory-order relaxed)))
@@ -325,8 +322,7 @@
                 (lambda ((lane-bytes : :integer) (host-pressure : :fixnum))
                   (let* ((cap  (compute-safe-amx-prefill-chunk-cap
                                  lane-bytes bytes-per-token min-chunk max-chunk host-pressure))
-                         (prev (atomic-fxbox-ref last-chk-b (memory-order acquire))))
-                    (atomic-fxbox-set! last-chk-b (:- cap :fixnum) (memory-order release))
+                         (prev (atomic-fxbox-swap! last-chk-b (:- cap :fixnum) (memory-order acquire-release))))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (or (fx>= host-pressure 2) (< cap prev))
                       (atomic-fxbox-fetch-add! collapses-b 1 (memory-order relaxed)))

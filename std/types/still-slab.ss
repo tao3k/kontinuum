@@ -179,7 +179,7 @@
   (void))
 
 (def (still-slab-yield!) => :void
-  (let ((fn (atomic-box-ref *%still-slab-yield-hook* (memory-order relaxed))))
+  (let ((fn (atomic-box-ref *%still-slab-yield-hook* (memory-order acquire))))
     (when fn (fn))
     (void)))
 

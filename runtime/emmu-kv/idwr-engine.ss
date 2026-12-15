@@ -11,6 +11,7 @@
 ;;; pure-Scheme IDWR governance contracts from `idwr-scheme-contracts-{core,mesh}.ss`.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-fxbox-take-flag!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-footprint-kb host-os-port-page-size
                  host-os-port-memory-headroom-mb)
@@ -122,9 +123,7 @@
 (def (idwr-signal-install-reload-handler!) => :fixnum 1)
 
 (def (idwr-signal-reload-consume!) => :fixnum
-  (let ((prev (atomic-fxbox-ref *idwr-reload-flag* (memory-order acquire))))
-    (atomic-fxbox-set! *idwr-reload-flag* 0 (memory-order release))
-    prev))
+  (atomic-fxbox-take-flag! *idwr-reload-flag*))
 
 (def (idwr-os-flock-acquire! (path : :string))
   (if (fx= (string-length path) 0)

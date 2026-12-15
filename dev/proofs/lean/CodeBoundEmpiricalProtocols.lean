@@ -450,9 +450,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "epistemic-gain-calibration-governor:goal:epistemic-regime-hot-jit-and-disjoint-edit-corner",
                      goalAttackProbe "epistemic-gain-calibration-governor:goal:epistemic-regime-calibration-master-safety",
                      theoreticalBoundRefuteProbe "epistemic-gain-calibration-governor:attack:epistemic-governor-negative-roi-and-double-tax-counterexample"]
+  bind: globalAtomicSingletonReplaceAndOrderingProtocol entry: globalAtomicSingletonReplaceAndOrderingEntry
+    require_probes: [boundaryKillProbe "global-atomic-singleton-replace-and-ordering:singleton-replace-phase-and-still-slab-bounds",
+                     concurrencyKillProbe "global-atomic-singleton-replace-and-ordering:concurrent-8thread-singleton-replace-and-yield-storm",
+                     goalAttackProbe "global-atomic-singleton-replace-and-ordering:goal:singleton-replace-phase-and-ordering-corner",
+                     goalAttackProbe "global-atomic-singleton-replace-and-ordering:goal:zero-singleton-leak-double-free-or-stale-read",
+                     backwardRefuteProbe "global-atomic-singleton-replace-and-ordering:attack:unlocked-lazy-singleton-split-brain-leak"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Nine Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

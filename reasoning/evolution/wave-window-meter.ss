@@ -75,11 +75,9 @@
     (if (and (integer? v) (> v 0)) (:- v :integer) 0)))
 
 (def (%delta-update! b (cur : :integer)) => :integer
-  (let* ((prev (:- (atomic-box-ref b) :integer))
-         (diff (:- (- cur prev) :integer))
-         (d    (if (> diff 0) diff 0)))
-    (atomic-box-set! b cur)
-    d))
+  (let* ((prev (:- (atomic-box-swap! b cur (memory-order acquire-release)) :integer))
+         (diff (:- (- cur prev) :integer)))
+    (if (> diff 0) diff 0)))
 
 ;; Harvest real measured `tok/s` + exact C11 counter deltas into a Slow-Cadence
 ;; `overclock-telemetry-window`, resetting the active sliding window atomically.

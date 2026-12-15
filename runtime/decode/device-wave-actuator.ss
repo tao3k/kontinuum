@@ -42,7 +42,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-update/old! atomic-box-take!))
+                 atomic-box-update! atomic-box-update/old! atomic-box-take!
+                 atomic-box-get-or-init! atomic-box-replace!))
 
 (export
   make-metal-tape-encoder
@@ -293,16 +294,21 @@
         .enable-q4gpu-arena!:
           (lambda (arena: (arena #f) mode: (mode 'auto)
                    min-b: (min-b 1) max-b: (max-b 64))
-            (let ((a (cond
-                       ((q4gpu-weight-arena? arena)
-                        (atomic-box-set! q4-arena arena)
-                        arena)
-                       ((q4gpu-weight-arena? (atomic-box-ref q4-arena))
-                        (atomic-box-ref q4-arena))
-                       (else
-                        (let ((na (q4gpu-arena-create prog)))
-                          (when (q4gpu-weight-arena? na) (atomic-box-set! q4-arena na))
-                          na)))))
+            (let ((a (if (q4gpu-weight-arena? arena)
+                       (begin
+                         (atomic-box-replace! q4-arena arena
+                           (lambda (old)
+                             (when (q4gpu-weight-arena? old)
+                               (q4gpu-arena-free! (:- old q4gpu-weight-arena)))))
+                         arena)
+                       (atomic-box-get-or-init!
+                         q4-arena
+                         (lambda ()
+                           (let ((na (q4gpu-arena-create prog)))
+                             (and (q4gpu-weight-arena? na) na)))
+                         (lambda (na)
+                           (when (q4gpu-weight-arena? na)
+                             (q4gpu-arena-free! (:- na q4gpu-weight-arena))))))))
               (if (not (q4gpu-weight-arena? a))
                 #f
                 (let ((eff-mode (if (eq? mode 'auto)
@@ -331,10 +337,12 @@
           (lambda ((cutoff +default-super32-cutoff-f32+)
                    (cumulative? #t)
                    (value-margin +default-super32-value-margin-f32+))
-            (let* ((d (or (atomic-box-ref s32-drv)
-                          (let ((nd (device-gqa-super32-create! prog)))
-                            (atomic-box-set! s32-drv nd)
-                            nd)))
+            (let* ((d (atomic-box-get-or-init!
+                        s32-drv
+                        (lambda () (device-gqa-super32-create! prog))
+                        (lambda (nd)
+                          (when (device-gqa-super32-driver? nd)
+                            (device-gqa-super32-free! nd)))))
                    (b (or (atomic-box-ref s32-bank)
                           (super32-layer-bank-discover!
                             prog d
@@ -448,11 +456,14 @@
                              (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
                              (when (eq? (atomic-box-compare-and-swap! pvm-bank cur #f (memory-order acquire-release)) cur)
                                (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank)))))
-                   (b      (or (atomic-box-ref pvm-bank)
-                               (let ((nb (persistent-megakernel-bank-create!
-                                           prog k-res: k-res q4gpu-arena: eff-q4)))
-                                 (atomic-box-set! pvm-bank nb)
-                                 nb))))
+                   (b      (atomic-box-get-or-init!
+                             pvm-bank
+                             (lambda ()
+                               (persistent-megakernel-bank-create!
+                                 prog k-res: k-res q4gpu-arena: eff-q4))
+                             (lambda (nb)
+                               (when (persistent-megakernel-bank? nb)
+                                 (persistent-megakernel-bank-free! (:- nb persistent-megakernel-bank)))))))
               (if (not (persistent-megakernel-bank? b))
                 #f
                 (begin
@@ -499,11 +510,14 @@
                              (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
                              (when (eq? (atomic-box-compare-and-swap! pvm-bank cur #f (memory-order acquire-release)) cur)
                                (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank)))))
-                   (b      (or (atomic-box-ref pvm-bank)
-                               (let ((nb (persistent-megakernel-bank-create!
-                                           prog q4gpu-arena: eff-q4)))
-                                 (atomic-box-set! pvm-bank nb)
-                                 nb))))
+                   (b      (atomic-box-get-or-init!
+                             pvm-bank
+                             (lambda ()
+                               (persistent-megakernel-bank-create!
+                                 prog q4gpu-arena: eff-q4))
+                             (lambda (nb)
+                               (when (persistent-megakernel-bank? nb)
+                                 (persistent-megakernel-bank-free! (:- nb persistent-megakernel-bank)))))))
               (if (not (persistent-megakernel-bank? b))
                 '((locked? . #f) (reason . bank-create-failed))
                 (let* ((raw-res (c4-rewriter-stack-with-pvm-suspended

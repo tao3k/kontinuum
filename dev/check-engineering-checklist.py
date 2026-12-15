@@ -2706,6 +2706,124 @@ def main() -> int:
         if found_fx_toctou_rmw:
             global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations.append((fp, "unlocked-atomic-fxbox-toctou-or-rmw"))
 
+    # Global zero unlocked same-function atomic ref-then-set & zero relaxed atomic-box / atomic-fxbox-write gates
+    global_prod_unlocked_same_fn_atomic_ref_set_violations = []
+    global_prod_relaxed_atomic_box_or_fxbox_write_violations = []
+    def _same_fn_is_lock_node(nd):
+        if not isinstance(nd, list) or not nd:
+            return False
+        hd = nd[0] if isinstance(nd[0], str) else None
+        if not hd:
+            return False
+        hl = hd.lstrip("%")
+        if hl in ("with-lock", "with-mutex", "with-sync-lock", "with-mtx", "with-completion-fifo-gate",
+                  "call-with-completion-fifo-gate", "with-seqlock-write!", "with-seqlock-write-nothrow!",
+                  "mesh-with-owned-lock"):
+            return True
+        if ("with-" in hl) and any(k in hl for k in ("-lock", "-gate", "-mutex", "-mtx")):
+            return True
+        if hd == ".call" and len(nd) >= 3 and isinstance(nd[2], str) and ("lock" in nd[2] or "gate" in nd[2]):
+            return True
+        return False
+    def _node_has_relaxed_order(nd):
+        if isinstance(nd, list) and nd:
+            if nd[0] == "memory-order" and len(nd) == 2 and nd[1] == "relaxed":
+                return True
+            if nd[0] == "quote" and len(nd) == 2 and nd[1] == "relaxed":
+                return True
+            return any(_node_has_relaxed_order(c) for c in nd)
+        return False
+    _rx_quoted_relaxed = re.compile(r"\((?:atomic-box-(?:ref|set!|swap!|compare-and-swap!)|atomic-fxbox-(?:set!|swap!|compare-and-swap!))[^)]*'relaxed")
+    for fp, full_code in _c10_code_cache:
+        if _rx_quoted_relaxed.search(full_code):
+            global_prod_relaxed_atomic_box_or_fxbox_write_violations.append((fp, "quoted-relaxed-atomic-op"))
+        need_ref_set = (fp != "std/ops/atomic-cell-ops.ss" and
+                        (("atomic-box-set!" in full_code and "atomic-box-ref" in full_code) or
+                         ("atomic-fxbox-set!" in full_code and "atomic-fxbox-ref" in full_code)))
+        need_relaxed = ("relaxed" in full_code and ("atomic-box-" in full_code or "atomic-fxbox-" in full_code))
+        if not need_ref_set and not need_relaxed:
+            continue
+        toks_sf = _rx_raw_box_tok.findall(full_code)
+        ti_sf, tn_sf = 0, len(toks_sf)
+        def _parse_sf():
+            nonlocal ti_sf
+            t = toks_sf[ti_sf]
+            if t in ("(", "["):
+                cl = ")" if t == "(" else "]"
+                ti_sf += 1
+                xs = []
+                while ti_sf < tn_sf and toks_sf[ti_sf] != cl:
+                    xs.append(_parse_sf())
+                if ti_sf < tn_sf:
+                    ti_sf += 1
+                return xs
+            ti_sf += 1
+            return t
+        roots_sf = []
+        while ti_sf < tn_sf:
+            roots_sf.append(_parse_sf())
+        found_sf_ref_set = False
+        found_sf_relaxed = False
+        def _collect_sf_ops(nd, refs, sets):
+            if not isinstance(nd, list) or not nd:
+                return
+            if _same_fn_is_lock_node(nd):
+                return
+            hd = nd[0] if isinstance(nd[0], str) else None
+            if hd in ("atomic-box-ref", "atomic-fxbox-ref") and len(nd) >= 2:
+                refs.add((hd, _c15_key(nd[1])))
+            elif hd in ("atomic-box-set!", "atomic-fxbox-set!") and len(nd) >= 3:
+                sets.append((hd, _c15_key(nd[1]), (hd.replace("-set!", "-ref"), _c15_key(nd[1])) in refs))
+            for sub in nd:
+                sh = sub[0] if (isinstance(sub, list) and sub and isinstance(sub[0], str)) else None
+                if sh in ("def", "define", "lambda", "case-lambda") and hd not in ("let", "let*", "letrec", "letrec*"):
+                    continue
+                _collect_sf_ops(sub, refs, sets)
+        def _walk_sf_relaxed(nd):
+            nonlocal found_sf_relaxed
+            if not isinstance(nd, list) or not nd:
+                return
+            hd = nd[0] if isinstance(nd[0], str) else None
+            if hd in ("atomic-box-ref", "atomic-box-set!", "atomic-box-swap!", "atomic-box-compare-and-swap!",
+                      "atomic-fxbox-set!", "atomic-fxbox-swap!", "atomic-fxbox-compare-and-swap!") and _node_has_relaxed_order(nd):
+                found_sf_relaxed = True
+            for sub in nd:
+                _walk_sf_relaxed(sub)
+        def _walk_sf(nd):
+            nonlocal found_sf_ref_set, found_sf_relaxed
+            if not isinstance(nd, list) or not nd:
+                return
+            hd = nd[0] if isinstance(nd[0], str) else None
+            if hd in ("atomic-box-ref", "atomic-box-set!", "atomic-box-swap!", "atomic-box-compare-and-swap!",
+                      "atomic-fxbox-set!", "atomic-fxbox-swap!", "atomic-fxbox-compare-and-swap!") and _node_has_relaxed_order(nd):
+                found_sf_relaxed = True
+            if _same_fn_is_lock_node(nd):
+                if need_relaxed:
+                    for sub in nd:
+                        _walk_sf_relaxed(sub)
+                return
+            if need_ref_set and hd in ("def", "define", "lambda", "case-lambda"):
+                fname = ""
+                if hd in ("def", "define") and len(nd) >= 2:
+                    if isinstance(nd[1], str):
+                        fname = nd[1]
+                    elif isinstance(nd[1], list) and nd[1] and isinstance(nd[1][0], str):
+                        fname = nd[1][0]
+                if not _c15_is_locked_fname(fname):
+                    refs, sets = set(), []
+                    for body in nd[2:]:
+                        _collect_sf_ops(body, refs, sets)
+                    if any(seen_ref for _, _, seen_ref in sets):
+                        found_sf_ref_set = True
+            for sub in nd:
+                _walk_sf(sub)
+        for root_nd in roots_sf:
+            _walk_sf(root_nd)
+        if found_sf_ref_set:
+            global_prod_unlocked_same_fn_atomic_ref_set_violations.append((fp, "unlocked-same-fn-atomic-ref-set"))
+        if found_sf_relaxed:
+            global_prod_relaxed_atomic_box_or_fxbox_write_violations.append((fp, "relaxed-atomic-box-or-fxbox-write"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2805,6 +2923,8 @@ def main() -> int:
         f"GLOBAL_PROD_UNLOCKED_LEXICAL_ATOMIC_BOX_RMW_VIOLATIONS={len(global_prod_unlocked_lexical_atomic_box_rmw_violations)} "
         f"GLOBAL_PROD_UNLOCKED_ATOMIC_BOX_TOCTOU_VIOLATIONS={len(global_prod_unlocked_atomic_box_toctou_violations)} "
         f"GLOBAL_PROD_UNLOCKED_ATOMIC_FXBOX_TOCTOU_AND_RMW_VIOLATIONS={len(global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations)} "
+        f"GLOBAL_PROD_UNLOCKED_SAME_FN_ATOMIC_REF_SET_VIOLATIONS={len(global_prod_unlocked_same_fn_atomic_ref_set_violations)} "
+        f"GLOBAL_PROD_RELAXED_ATOMIC_BOX_OR_FXBOX_WRITE_VIOLATIONS={len(global_prod_relaxed_atomic_box_or_fxbox_write_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -3230,6 +3350,14 @@ def main() -> int:
     if global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations:
         hard_failures.append(
             f"GLOBAL_PROD_UNLOCKED_ATOMIC_FXBOX_TOCTOU_AND_RMW_VIOLATIONS={global_prod_unlocked_atomic_fxbox_toctou_and_rmw_violations[:10]}"
+        )
+    if global_prod_unlocked_same_fn_atomic_ref_set_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_UNLOCKED_SAME_FN_ATOMIC_REF_SET_VIOLATIONS={global_prod_unlocked_same_fn_atomic_ref_set_violations[:10]}"
+        )
+    if global_prod_relaxed_atomic_box_or_fxbox_write_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_RELAXED_ATOMIC_BOX_OR_FXBOX_WRITE_VIOLATIONS={global_prod_relaxed_atomic_box_or_fxbox_write_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

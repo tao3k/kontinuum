@@ -12,6 +12,7 @@
 (import :std/encoding/json
         (only-in :std/source this-source-path)
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-get-or-init!)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         :tao3k/kontinuum/runtime/config/config-guard
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-normalize host-storage-read-file-string))
@@ -45,7 +46,9 @@
   %openapi-manifest-path)
 
 (def (%ensure-openapi-bundle!)
-  (or (atomic-box-ref %openapi-cache-ab (memory-order acquire))
+  (atomic-box-get-or-init!
+    %openapi-cache-ab
+    (lambda ()
       (let* ((raw (host-storage-read-file-string %openapi-manifest-path))
              (ht  (string->json raw %openapi-json-opts)))
         (unless (and (hash-table? ht)
@@ -54,9 +57,7 @@
                      (hash-table? (hash-get ht "components")))
           (error "tile-crucible-openapi: invalid OpenAPI 3.1 manifest"
                  %openapi-manifest-path))
-        (let ((bundle (vector raw ht (%fnv64-hex raw))))
-          (atomic-box-set! %openapi-cache-ab bundle (memory-order release))
-          bundle))))
+        (vector raw ht (%fnv64-hex raw))))))
 
 (def (load-tile-crucible-openapi-json) => :string
   (:- (vector-ref (%ensure-openapi-bundle!) 0) :string))

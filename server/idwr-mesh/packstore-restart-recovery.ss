@@ -90,7 +90,7 @@
     (table-for-each
       (lambda (_k sbk)
         (let ((dom (.@ sbk owner-domain))
-              (hot (atomic-box-ref (.@ sbk hot-box))))
+              (hot (atomic-box-swap! (.@ sbk hot-box) '() (memory-order acquire-release))))
           ;; Park all currently hot RAM clusters into Tier-3 PackStore first
           (for-each
             (lambda (cl)
@@ -103,7 +103,6 @@
                 (atomic-box-update! (.@ sbk evictions-box) (lambda (cur) (+ cur 1)))
                 (set! parked-now (+ parked-now 1))))
             hot)
-          (atomic-box-set! (.@ sbk hot-box) '())
           ;; Serialize lightweight cluster metadata ONLY (exact 32B h_spine + 16B ghosts)
           (let ((cl-json '()))
             (for-each
