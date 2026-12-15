@@ -15,6 +15,10 @@
 --   4. `fanout_quant_row_slices_disjoint`: distinct rows `r1 != r2` write strictly
 --      disjoint byte ranges `[r * rowBytes, (r + 1) * rowBytes)` in `dst_u8`/`dst_f32`.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.DtypeTraitsAndQuantFanoutSafety
 
 /-- Theorem 1: Division-guarded `kont_dtype_matrix_bytes` never exceeds `maxBytes`. -/
@@ -79,5 +83,55 @@ theorem fanout_quant_row_slices_disjoint
     have hStrict : r2 * rowBytes + o2 < r1 * rowBytes + o1 :=
       Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hBound hStep) (Nat.le_add_right (r1 * rowBytes) o1)
     exact Nat.ne_of_lt hStrict hEq.symm
+
+/-! ## Constructive Refutation of Naive FP8 Overflow-to-NaN & Unclamped Shared Exponents -/
+
+/-- Exact finite-preserving OCP FP8/MXFP4 saturation model matching `std/algorithms/quant-codecs.ss`:
+    finite overflow `>= 448` saturates to code `126` (`0x7E`, NEVER NaN `127`) and biased
+    shared exponent clamps strictly to `<= 252` (NEVER OCP NaN sentinel `255`). -/
+def quantCodecsFiniteSaturationAndClamp (p : Nat × Int) : Nat × Int :=
+  let (magInt, rawExp) := p
+  let fp8Code := if magInt >= 448 then 126 else magInt
+  (fp8Code, mxfp4ClampE8M0 rawExp)
+
+/-- Naive unclamped quantization overflows finite inputs into FP8 NaN (`127`) and leaves
+    the biased shared exponent unclamped (`rawExp + 127`), colliding with OCP NaN `255`. -/
+def naiveUnclampedNanOverflowCodecs (p : Nat × Int) : Nat × Int :=
+  let (magInt, rawExp) := p
+  let fp8Code := if magInt >= 448 then 127 else magInt
+  (fp8Code, rawExp + 127)
+
+/-- Constructive `AlgorithmicRefutation`: at `(magInt=500, rawExp=130)`, naive quantization
+    corrupts finite inputs into NaN codes `(127, 257)` while real `fp8-e4m3-pack` and
+    `mxfp4-quantize-dequant-f32!` preserve finite saturation `(126, 252)`. -/
+theorem quant_codecs_naive_nan_overflow_and_unclamped_exponent_refuted :
+    ¬ (∀ x, (quantCodecsFiniteSaturationAndClamp x == naiveUnclampedNanOverflowCodecs x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(500, 130)]
+    quantCodecsFiniteSaturationAndClamp
+    naiveUnclampedNanOverflowCodecs
+    (fun _ s o => s == o)
+    (500, 130)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract quantCodecsContract
+  entry:          quantCodecsEntry
+  require_probes: [conformanceProbe "quant-codecs:quint-loader-check",
+                   goalAttackProbe "quant-codecs:goal:dtype-traits-quant-multistep-corner",
+                   goalAttackProbe "quant-codecs:goal:dtype-traits-quant-master-safety",
+                   optimizationRefuteProbe "quant-codecs:attack:quant-codecs-naive-nan-overflow-and-unclamped-e8m0-counterexample"]
+  proves:         [dtype_matrix_bytes_exact_product,
+                   fwht_step_no_wrap,
+                   mxfp4_e8m0_code_bounded,
+                   fanout_quant_row_slices_disjoint,
+                   quant_codecs_naive_nan_overflow_and_unclamped_exponent_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.DtypeTraitsAndQuantFanoutSafety

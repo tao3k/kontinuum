@@ -175,13 +175,15 @@
       (let ((v413 (unified-validate-canonical-chat-ingress
                     "POST" "/v1/chat/completions" (make-string 300 #\a) (make-hash-table) disp 256 #f)))
         (assert-eq! 'rt-413-status (route-ingress-verdict-http-status v413) 413))
-      ;; Path smuggling (`..` and `?`) must be rejected 404
+      ;; Path smuggling (`..` and `?`) must be rejected 404 with distinct security code
       (let ((v404a (unified-validate-canonical-chat-ingress
                      "POST" "/v1/chat/../completions" "{}" (make-hash-table) disp 4096 #f))
             (v404b (unified-validate-canonical-chat-ingress
                      "POST" "/v1/chat/completions?x=1" "{}" (make-hash-table) disp 4096 #f)))
         (assert-eq! 'rt-smug-dotdot (route-ingress-verdict-http-status v404a) 404)
-        (assert-eq! 'rt-smug-query (route-ingress-verdict-http-status v404b) 404))
+        (assert-eq! 'rt-smug-dotdot-code (route-ingress-verdict-error-code v404a) "route_path_smuggling")
+        (assert-eq! 'rt-smug-query (route-ingress-verdict-http-status v404b) 404)
+        (assert-eq! 'rt-smug-query-code (route-ingress-verdict-error-code v404b) "route_path_smuggling"))
       ;; Replace existing backend & verify invalid max_tokens/temperature rejected 400 vs valid 200
       (register-unified-route-backend! disp 'edge-a (lambda (x) x) 4096 #f)
       (let* ((mk-req (lambda (extra)

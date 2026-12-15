@@ -220,7 +220,11 @@
       (assert-true! 'engram-sm-admit (memory-admission-report-admitted? rep-sm))
       (assert-eq! 'engram-sm-cap (engram-table-capacity tbl-sm) 16)
       (assert-true! 'engram-lg-admit (memory-admission-report-admitted? rep-lg))
-      (assert-eq! 'engram-lg-cap (engram-table-capacity tbl-lg) 32))))
+      (assert-eq! 'engram-lg-cap (engram-table-capacity tbl-lg) 32))
+    ;; Exercise tri-domain QSBR reclamation strict `min-parked-ep > retire-ep` fence
+    (assert-eq! 'qsbr-tri-parked-gt (qsbr-tri-domain-reclaimable? 5 10 10 8) #t)
+    (assert-eq! 'qsbr-tri-parked-eq (qsbr-tri-domain-reclaimable? 5 10 10 5) #f)
+    (assert-eq! 'qsbr-tri-parked-lt (qsbr-tri-domain-reclaimable? 5 10 10 3) #f)))
 
 ;; 8-thread SMP contention storm across:
 ;;   - `atomic-fx-vector-add!` / `atomic-fx-vector-max!` / `atomic-fx-vector-min!`

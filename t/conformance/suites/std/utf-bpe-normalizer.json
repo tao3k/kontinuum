@@ -1,0 +1,35 @@
+{
+  "name": "utf-bpe-normalizer",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "bpe_tokenizer_utf8_and_fanout",
+  "spec": "dev/proofs/quint/bpe-tokenizer-utf8-and-fanout/bpe_tokenizer_utf8_and_fanout.qnt",
+  "sources": [
+    "std/algorithms/utf-bpe-normalizer.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/utf-bpe-normalizer-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "bpe-utf8-consume-and-emit-corner",
+      "predicate": "utf8LastConsumed > 0 and bpeLastEmitted > 0 and invAll",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "bpe-utf8-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "utf-bpe-naive-mid-utf8-split-and-unbounded-coalesce-counterexample"
+    }
+  ]
+}

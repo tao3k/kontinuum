@@ -14,6 +14,10 @@
 --   4. `fanout_tokenize_flat_slices_disjoint`: distinct request slots `r1 != r2`
 --      own strictly disjoint ranges in the shared flat `s32vector` buffer.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.BpeTokenizerUtf8AndFanoutSafety
 
 /-- Pure model of UTF-8 step width selection (`kont_bpe_decode_utf8_cp`). -/
@@ -99,5 +103,53 @@ theorem fanout_tokenize_flat_slices_disjoint
     have hStrict : r2 * S + o2 < r1 * S + o1 :=
       Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hBound hStep) (Nat.le_add_right (r1 * S) o1)
     exact Nat.ne_of_lt hStrict hEq.symm
+
+/-! ## Constructive Refutation of Naive Stateless Byte Masking & Greedy Split -/
+
+/-- Exact byte-phase automaton gate + maximal-munch coalescer matching
+    `std/algorithms/utf-bpe-normalizer.ss`: admits a token at `prevDebt` iff
+    continuation lead-need matches `prevDebt` (rejecting ASCII `leadNeed = 0` when `prevDebt > 0`). -/
+def utfPhaseAndMaximalMunchDecision (p : Nat × Nat × Bool) : Bool :=
+  let (prevDebt, leadNeed, allCont) := p
+  if allCont then leadNeed > 0 && leadNeed <= prevDebt
+  else leadNeed == prevDebt
+
+/-- Naive stateless byte-masking admits non-continuation ASCII tokens even mid-UTF-8 (`prevDebt > 0`). -/
+def naiveStatelessSplitDecision (p : Nat × Nat × Bool) : Bool :=
+  let (_, _, allCont) := p
+  !allCont
+
+/-- Constructive `AlgorithmicRefutation`: at `(prevDebt=2, leadNeed=0, allCont=false)` (an ASCII token
+    during a 3-byte UTF-8 sequence), naive stateless masking admits it while real
+    `utf8-phase-valid-token?` / `mask-draft-probs-utf8` strictly zeroes it out. -/
+theorem utf_bpe_naive_mid_utf_split_and_unbounded_coalesce_refuted :
+    ¬ (∀ x, (utfPhaseAndMaximalMunchDecision x == naiveStatelessSplitDecision x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(2, 0, false)]
+    utfPhaseAndMaximalMunchDecision
+    naiveStatelessSplitDecision
+    (fun _ s o => s == o)
+    (2, 0, false)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract utfBpeNormalizerContract
+  entry:          utfBpeNormalizerEntry
+  require_probes: [conformanceProbe "utf-bpe-normalizer:quint-loader-check",
+                   goalAttackProbe "utf-bpe-normalizer:goal:bpe-utf8-consume-and-emit-corner",
+                   goalAttackProbe "utf-bpe-normalizer:goal:bpe-utf8-master-safety",
+                   algebraicLawRefuteProbe "utf-bpe-normalizer:attack:utf-bpe-naive-mid-utf8-split-and-unbounded-coalesce-counterexample"]
+  proves:         [utf8_decode_progress_and_bounds,
+                   open_addr_probe_terminates_bounded,
+                   bpe_greedy_merge_strictly_decreases_len,
+                   fanout_tokenize_flat_slices_disjoint,
+                   utf_bpe_naive_mid_utf_split_and_unbounded_coalesce_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.BpeTokenizerUtf8AndFanoutSafety

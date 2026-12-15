@@ -223,6 +223,13 @@
     (assert-eq! 'gov-clamp-lo (clamp-bounded-fixnum 5 10 100) 10)
     (assert-eq! 'gov-clamp-mid (clamp-bounded-fixnum 50 10 100) 50)
     (assert-eq! 'gov-clamp-hi (clamp-bounded-fixnum 200 10 100) 100)
+    (assert-eq! 'gov-bucket-16 (canonical-bucket-index 16) 4)
+    (assert-eq! 'gov-bucket-32 (canonical-bucket-index 32) 5)
+    ;; Exercise `draft-conf-bp >= 0` survival fusion vs `< 0` unfused alpha path
+    (let-values (((b-unfused _epu) (epistemic-wave-governor-select-batch! gov 15 31 64 32 -1))
+                 ((b-fused0  _epf) (epistemic-wave-governor-select-batch! gov 15 31 64 32 0)))
+      (assert-eq! 'gov-unfused-gt1 (fx> b-unfused 1) #t)
+      (assert-eq! 'gov-fused0-b1 b-fused0 1))
     (let-values (((b1 ep1) (epistemic-wave-governor-select-batch! gov 11 31 64 32)))
       (assert-eq! 'gov-sel-b1-canon (canonical-batch? b1) #t)
       (assert-eq! 'gov-sel-ep1 ep1 1)

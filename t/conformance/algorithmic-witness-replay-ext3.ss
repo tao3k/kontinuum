@@ -168,3 +168,155 @@
         (displayln "[WITNESS-UNREJECTED] peak=" peak " dead=" dead " lost=" lost
                    " m8=" m8-blk " m9=" m9-blk)
         (exit 0)))))
+
+;; Witness #53 (`interval-pruner`):
+;; Naive inward-rounded FP16 bounds drop sub-ULP key mass and naive 1x perturbation
+;; margin skips attention verification when `logit_top - logit_second <= 2 * max_perturb`;
+;; real `interval-pruner.ss` outward-rounds `[K_min, K_max]` and enforces `> 2 * max_perturb`.
+(def (replay-interval-pruner-naive-inward-and-margin wit)
+  (let* ((sub-milli (jint (jref wit "subUlpKeyValMilli")))
+         (th-milli  (jint (jref wit "thresholdMilli")))
+         (ltop      (fl/ (exact->inexact (jint (jref wit "logitTopMilli"))) 1000.0))
+         (lsec      (fl/ (exact->inexact (jint (jref wit "logitSecondMilli"))) 1000.0))
+         (mpert     (fl/ (exact->inexact (jint (jref wit "maxPerturbMilli"))) 1000.0))
+         (dom       (jint (jref wit "weaverDomain")))
+         (sub-val   (fl/ (exact->inexact sub-milli) 10000.0))
+         (thresh    (fl/ (exact->inexact th-milli) 1000.0))
+         (slab      (interval-pruner-create 3 8))
+         (keys      (make-f32vector 8 sub-val))
+         (q         (make-f32vector 8 1.0))
+         (kept      (make-u32vector 3 99))
+         (st        (make-u32vector 5 0)))
+    (interval-pruner-build-block! slab 0 keys 1 dom 0)
+    (interval-pruner-build-block! slab 1 keys 1 dom 0)
+    (interval-pruner-build-block! slab 2 keys 1 dom 0)
+    (let* ((kmax      (f32vector-ref (interval-pruner-slab-k-max-f32 slab) 8))
+           (rc        (interval-pruner-prune! slab q 3 dom 1 1 thresh kept st))
+           (pruned    (u32vector-ref st 3))
+           (kept-cnt  (u32vector-ref st 2))
+           (cert      (margin-safe-attention-certify ltop lsec mpert)))
+      (if (and (fx= rc 1)
+               (fl>= kmax sub-val)
+               (fx= pruned 0)
+               (fx= kept-cnt 3)
+               (eq? cert 'audit-full-ulp))
+        (begin
+          (displayln "[WITNESS-REJECTED] interval-pruner outward-rounded kmax=" kmax
+                     " >= " sub-val " kept=" kept-cnt " pruned=" pruned " cert=" cert)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] rc=" rc " kmax=" kmax " pruned=" pruned " cert=" cert)
+          (exit 0))))))
+
+;; Witness #54 (`utf-bpe-normalizer`):
+;; Naive stateless byte masking admits ASCII tokens while UTF-8 continuation debt > 0,
+;; and naive 1-byte emission fails maximal-munch coalescing; real `utf-bpe-normalizer.ss`
+;; rejects mid-UTF-8 debt violations and coalesces `"abc"` to a single token id.
+(def (replay-utf-bpe-naive-mid-utf8-and-unbounded-coalesce wit)
+  (let* ((debt      (jint (jref wit "prevDebt")))
+         (ascii-id  (jint (jref wit "asciiTokId")))
+         (cont-id   (jint (jref wit "contTokId")))
+         (coal-id   (jint (jref wit "coalescedTokId")))
+         (raw-cnt   (jint (jref wit "rawTokenCount")))
+         (vocab     (vector
+                      (u8vector 97)             ;; 0: "a"
+                      (u8vector 98)             ;; 1: "b" (ASCII, lead=0)
+                      (u8vector 99)             ;; 2: "c"
+                      (u8vector #xB8)           ;; 3: 1 UTF-8 cont byte
+                      (u8vector 97 98 99)))     ;; 4: "abc"
+         (ptbl      (build-utf8-phase-table vocab))
+         (atlas     (build-flat-vocab-atlas vocab 16))
+         (ascii-ok? (utf8-phase-valid-token? ptbl debt ascii-id))
+         (cont-ok?  (utf8-phase-valid-token? ptbl debt cont-id)))
+    (let-values (((masked n-masked) (mask-draft-probs-utf8 (vector 0.2 0.2 0.2 0.2 0.2) ptbl debt))
+                 ((toks ok?)        (flat-vocab-maximal-munch-coalesce atlas (u8vector 97 98 99))))
+      (if (and (not ascii-ok?)
+               cont-ok?
+               (fx= (vector-ref masked ascii-id) 0)
+               (fx>= n-masked 4)
+               ok?
+               (equal? toks (list coal-id))
+               (fx< (length toks) raw-cnt))
+        (begin
+          (displayln "[WITNESS-REJECTED] utf-bpe-normalizer rejected ASCII at debt=" debt
+                     " masked=" n-masked " coalesced=" toks)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] ascii-ok=" ascii-ok? " cont-ok=" cont-ok?
+                     " toks=" toks)
+          (exit 0))))))
+
+;; Witness #55 (`quant-codecs`):
+;; Naive FP8 packing turns finite overflow `500.0` into NaN `0x7F` and unclamped MXFP4
+;; E8M0 exponent (`raw_exp=130 -> 257/255`) emits the OCP NaN sentinel; real `quant-codecs.ss`
+;; saturates FP8 finite overflows to `0x7E` (`448.0`) and clamps MXFP4 E8M0 to `<= 252`.
+(def (replay-quant-codecs-naive-nan-overflow-and-e8m0 wit)
+  (let* ((ov-in    (exact->inexact (jint (jref wit "fp8OverflowInput"))))
+         (max-code (jint (jref wit "fp8MaxFiniteCode")))
+         (nan-code (jint (jref wit "fp8NanCode")))
+         (mx-e8m0  (jint (jref wit "mxfp4MaxBiasedCode")))
+         (nan-sent (jint (jref wit "mxfp4NanSentinel")))
+         (packed   (fp8-e4m3-pack ov-in))
+         (nan-pack (fp8-e4m3-pack +nan.0))
+         (deq-ov   (fp8-e4m3-dequant packed))
+         (src      (make-f32vector 32 0.0))
+         (pkt      (make-u8vector 17 0))
+         (deq      (make-f32vector 32 0.0)))
+    (f32vector-set! src 0 3.0e38)
+    (let* ((rc (mxfp4-quantize-dequant-f32! src pkt deq 1))
+           (e8 (u8vector-ref pkt 0)))
+      (if (and (fx= packed max-code)
+               (not (fx= packed nan-code))
+               (fx= nan-pack nan-code)
+               (flfinite? deq-ov)
+               (fx= rc 1)
+               (fx<= e8 mx-e8m0)
+               (not (fx= e8 nan-sent))
+               (flfinite? (f32vector-ref deq 0)))
+        (begin
+          (displayln "[WITNESS-REJECTED] quant-codecs saturated fp8=" packed
+                     " (nan=" nan-pack ") and clamped mxfp4-e8m0=" e8 " < " nan-sent)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] packed=" packed " e8=" e8 " rc=" rc)
+          (exit 0))))))
+
+;; Witness #56 (`moe-exfold-tripath`):
+;; Naive ExFold folds Protected Spine N tokens, overflows `max-fold-fanin`, and continues
+;; folding under Audit0ULP (`tau-fold-bps == 0`); real `moe-exfold-tripath.ss` keeps
+;; protected tokens cold, enforces `max_fanin_seen <= max-fold-fanin`, and folds 0 at `tau=0`.
+(def (replay-moe-exfold-naive-spine-fold-and-fanin wit)
+  (let* ((tau      (jint (jref wit "tauFoldBps")))
+         (max-fi   (jint (jref wit "maxFoldFanin")))
+         (prot-tok (jint (jref wit "protectedTok")))
+         (hot-exp  (jint (jref wit "hotExpert")))
+         (loss-bps (jint (jref wit "lossBps")))
+         (spine    (make-protected-spine-mask (list prot-tok)))
+         (tbl      (make-exfold-table
+                     (list (list 0 10 hot-exp 9500 loss-bps)
+                           (list 0 11 hot-exp 9500 loss-bps)
+                           (list 0 12 hot-exp 9500 loss-bps))))
+         (routes   (list (list 0 prot-tok 10 7000)
+                         (list 0 2 10 6000)
+                         (list 0 3 11 6000)
+                         (list 0 4 12 6000)))
+         (r-act    (make-tripath-moe-router tbl tau-fold-bps: tau max-fold-fanin: max-fi))
+         (r-zero   (make-tripath-moe-router tbl tau-fold-bps: 0 max-fold-fanin: max-fi))
+         (res      (.call r-act .route-prefill routes spine (list hot-exp)))
+         (res0     (.call r-zero .route-prefill routes spine (list hot-exp)))
+         (p-cold   (hash-get res "protected_cold_count"))
+         (mx-fi    (hash-get res "max_fanin_seen"))
+         (fi-blk   (hash-get res "fanin_blocks_count"))
+         (z-fold   (hash-get res0 "exfold_count")))
+    (if (and (fx= p-cold 1)
+             (fx<= mx-fi max-fi)
+             (fx> fi-blk 0)
+             (fx= z-fold 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] moe-exfold-tripath kept protected=" p-cold
+                   " capped max-fanin=" mx-fi "<=" max-fi " blocks=" fi-blk " audit0ulp-folds=" z-fold)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] p-cold=" p-cold " mx-fi=" mx-fi
+                   " fi-blk=" fi-blk " z-fold=" z-fold)
+        (exit 0)))))

@@ -5,6 +5,10 @@
 --   Epistemic Shared-Only Bypass (K_eff = 0), Wave-Local Hot-Set ExFold-2
 --   Cold-Tail Consolidation, Monotonic DRAM Reduction & Entropy-Adaptive OOPP-2.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace KontinuumEmmuEpistemicBypassExfold
 
 def bpsScale : Nat := 10000
@@ -175,5 +179,52 @@ theorem adaptive_survival_monotone (s1 s2 minS maxS : Nat) (hle : s1 <= s2) :
     Nat.mul_le_mul_left _ ho
   have hdiv := Nat.div_le_div_right (c := 8) hmul
   omega
+
+/-! ## Constructive Refutation of Naive Unprotected Spine Folding & Fanin Overflow -/
+
+/-- Exact Protected-Spine-immune, fanin-bounded, Audit-0ULP-safe ExFold admission gate
+    matching `std/lease/moe-exfold-tripath.ss` (`classify-single-moe-route`). -/
+def moeExfoldSpineAndFaninGate (p : Bool × Nat × Nat × Nat × Nat) : Bool :=
+  let (isProtected, lossBps, tauBps, fanUsed, maxFan) := p
+  (!isProtected) && (tauBps > 0) && (lossBps < tauBps) && (fanUsed < maxFan)
+
+/-- Naive ExFold ignores Protected Spine `N`, `tauBps == 0` Audit-0ULP, and `maxFan` cap,
+    folding whenever `lossBps < 10000`. -/
+def naiveUnprotectedUncappedExfoldGate (p : Bool × Nat × Nat × Nat × Nat) : Bool :=
+  let (_, lossBps, _, _, _) := p
+  lossBps < 10000
+
+/-- Constructive `AlgorithmicRefutation`: on a Protected Spine token with low loss `50`,
+    naive ExFold illegally folds it (`true`) while real `route-moe-prefill-tripath` keeps
+    it strictly cold (`false`), enforcing spine immunity, fanin caps, and Audit-0ULP. -/
+theorem moe_exfold_naive_spine_fold_and_fanin_overflow_refuted :
+    ¬ (∀ x, (moeExfoldSpineAndFaninGate x == naiveUnprotectedUncappedExfoldGate x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(true, 50, 150, 0, 2)]
+    moeExfoldSpineAndFaninGate
+    naiveUnprotectedUncappedExfoldGate
+    (fun _ s o => s == o)
+    (true, 50, 150, 0, 2)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract moeExfoldTripathContract
+  entry:          moeExfoldTripathEntry
+  require_probes: [conformanceProbe "moe-exfold-tripath:quint-loader-check",
+                   goalAttackProbe "moe-exfold-tripath:goal:exfold-tripath-fanin-and-reduction-corner",
+                   goalAttackProbe "moe-exfold-tripath:goal:exfold-tripath-master-safety",
+                   optimizationRefuteProbe "moe-exfold-tripath:attack:moe-exfold-naive-spine-fold-and-fanin-overflow-counterexample"]
+  proves:         [exfold_audit_zero_ulp_rejects,
+                   dram_fetch_reduction_bounds,
+                   adaptive_survival_bounds,
+                   adaptive_survival_monotone,
+                   moe_exfold_naive_spine_fold_and_fanin_overflow_refuted]
+
+end RealCodeBinding
 
 end KontinuumEmmuEpistemicBypassExfold

@@ -8,6 +8,7 @@
 
 (import :std/test
         :std/sync/atomic
+        (only-in :clan/poo/object .o)
         :tao3k/kontinuum/std/lease/ledger
         :tao3k/kontinuum/std/lease/types
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
@@ -100,7 +101,22 @@
           (check (lease-decision-admitted? p1) => #t)
           (check (lease-decision-admitted? p2) => #f)
           (check (pair? (assq 'single-primary-mutex-exceeded (lease-decision-diagnostics p2))) => #t)
-          (check (lease-ledger-release! plg (lease-decision-handle p1)) => #t))))
+          (check (lease-ledger-release! plg (lease-decision-handle p1)) => #t))
+        ;; Dual policy+context headroom max-floor fusion (`%s64vec-max-floor`)
+        ;; and negative conservation detection (`%ledger-conserved-vectors-ok?`)
+        (let* ((hpol (.o (:: @ HeadroomProtectedLeasePolicy.)
+                       headroom-floor-vec: (s64vector 20 10 0 0)))
+               (hlg  (make-lease-ledger (s64vector 100 100 100 100) hpol))
+               (ctx  (list (cons 'headroom-floor-vec (s64vector 10 30 0 0))))
+               (d-d0 (lease-ledger-acquire! hlg 'breach-d0 (s64vector 85 0 0 0) #f ctx))
+               (d-d1 (lease-ledger-acquire! hlg 'breach-d1 (s64vector 0 75 0 0) #f ctx))
+               (d-ok (lease-ledger-acquire! hlg 'within-max (s64vector 80 70 0 0) #f ctx)))
+          (check (lease-decision-admitted? d-d0) => #f)
+          (check (lease-decision-admitted? d-d1) => #f)
+          (check (lease-decision-admitted? d-ok) => #t)
+          (check (lease-ledger-conserved-fast? hlg) => #t)
+          (s64vector-set! (list-ref (struct->list hlg) 4) 0 999999)
+          (check (lease-ledger-conserved-fast? hlg) => #f))))
 
     (test-case "2. EpistemicDecisionCollapse + SkillCartridgeBank: 8-worker CLH FIFO seals & imports"
       (let* ((dc   (epistemic-decision-collapse-create 256 0.90))

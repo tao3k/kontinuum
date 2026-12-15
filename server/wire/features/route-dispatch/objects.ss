@@ -139,9 +139,13 @@
                                               (require-memory-admit? : :boolean := #t))
   => route-ingress-verdict
   (cond
-    ;; Gate 1: Canonical route allowlist + anti-smuggling
+    ;; Gate 1a: Anti-smuggling path firewall (distinct observable security error code)
+    ((%path-has-smuggling? path)
+     (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-route-box disp) 1 'acquire-release)
+     (make-route-ingress-verdict #f 404 "route_path_smuggling"
+                                 "route contains path smuggling tokens"))
+    ;; Gate 1b: Canonical route allowlist
     ((or (not (string=? method "POST"))
-         (%path-has-smuggling? path)
          (not (canonical-client-route? path)))
      (atomic-fxbox-fetch-add! (unified-route-dispatcher-rejected-route-box disp) 1 'acquire-release)
      (make-route-ingress-verdict #f 404 "route_not_admitted"

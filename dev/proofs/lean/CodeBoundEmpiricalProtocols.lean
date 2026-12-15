@@ -555,9 +555,29 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "certificate-morph-and-swap-guard:attack:heavy-arena-pack-under-swap-pressure",
                      backwardRefuteProbe "certificate-morph-and-swap-guard:attack:split-brain-dual-accelerator-cert-or-dropped-tjit-hit",
                      backwardReachProbe "certificate-morph-and-swap-guard:attack:safe-certificate-morph-and-swap-guard"]
+  bind: intervalPrunerProtocol entry: intervalPrunerEntry
+    require_probes: [conformanceProbe "interval-pruner:quint-loader-check",
+                     goalAttackProbe "interval-pruner:goal:pruner-cegar-fast-and-fallback-corner",
+                     goalAttackProbe "interval-pruner:goal:pruner-cegar-master-safety",
+                     optimizationRefuteProbe "interval-pruner:attack:interval-pruner-naive-inward-rounding-and-margin-collapse-counterexample"]
+  bind: utfBpeNormalizerProtocol entry: utfBpeNormalizerEntry
+    require_probes: [conformanceProbe "utf-bpe-normalizer:quint-loader-check",
+                     goalAttackProbe "utf-bpe-normalizer:goal:bpe-utf8-consume-and-emit-corner",
+                     goalAttackProbe "utf-bpe-normalizer:goal:bpe-utf8-master-safety",
+                     algebraicLawRefuteProbe "utf-bpe-normalizer:attack:utf-bpe-naive-mid-utf8-split-and-unbounded-coalesce-counterexample"]
+  bind: quantCodecsProtocol entry: quantCodecsEntry
+    require_probes: [conformanceProbe "quant-codecs:quint-loader-check",
+                     goalAttackProbe "quant-codecs:goal:dtype-traits-quant-multistep-corner",
+                     goalAttackProbe "quant-codecs:goal:dtype-traits-quant-master-safety",
+                     optimizationRefuteProbe "quant-codecs:attack:quant-codecs-naive-nan-overflow-and-unclamped-e8m0-counterexample"]
+  bind: moeExfoldTripathProtocol entry: moeExfoldTripathEntry
+    require_probes: [conformanceProbe "moe-exfold-tripath:quint-loader-check",
+                     goalAttackProbe "moe-exfold-tripath:goal:exfold-tripath-fanin-and-reduction-corner",
+                     goalAttackProbe "moe-exfold-tripath:goal:exfold-tripath-master-safety",
+                     optimizationRefuteProbe "moe-exfold-tripath:attack:moe-exfold-naive-spine-fold-and-fanin-overflow-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Eight Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Twelve Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

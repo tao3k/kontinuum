@@ -17,7 +17,9 @@
       "micro-stream-broker",
       "lockfree-topic-and-affinity-directory",
       "emmu-kv-branch-steal-table",
-      "emmu-seqlock-directory-atomic-hydrate"
+      "emmu-seqlock-directory-atomic-hydrate",
+      "epistemic-trace-jit-gossip",
+      "geometric-wave-horizon"
     ]
   }
 }

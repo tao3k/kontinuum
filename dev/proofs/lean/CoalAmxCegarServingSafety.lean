@@ -14,8 +14,12 @@
     5. Certified Online `CEGAR` Early-Exit Lipschitz Soundness (exact argmax invariance)
        and Fail-Closed `0L`-Recompute SRFI-226 One-Shot Tail Continuation Safety.
 
-  Standalone zero-import Lean 4 proof (`lean -DwarningAsError=true`, 0 `sorry`, 0 `axiom`).
+  Mechanized Lean 4 proof (`lean -DwarningAsError=true`, 0 `sorry`, 0 `axiom`).
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.CoalAmxCegarServingSafety
 
@@ -268,5 +272,52 @@ theorem cegar_one_shot_idempotent (st : CegarWaveState) :
   by_cases hc : st.contConsumed = true
   · simp [hc]
   · by_cases hd : st.dirtyCount = 0 <;> simp [hc, hd]
+
+/-! ## 6. Constructive Refutation of Naive Inward Rounding & Single-Perturbation Margin Gate -/
+
+/-- Exact outward-rounded interval upper-bound + `2 * maxPerturb` margin certificate
+    matching `std/algorithms/interval-pruner.ss` (`interval-pruner-prune!`,
+    `margin-safe-attention-certify`): returns `true` iff skipping full audit is sound. -/
+def intervalPrunerOutwardMarginGate (p : Nat × Nat × Nat) : Bool :=
+  let (logitTopMilli, logitSecondMilli, maxPerturbMilli) := p
+  logitTopMilli > logitSecondMilli + 2 * maxPerturbMilli
+
+/-- Naive single-perturbation margin gate (`delta > maxPerturb`) under-approximates
+    the worst-case bidirectional logit shift and falsely skips full-ULP verification. -/
+def naiveInwardHalfMarginGate (p : Nat × Nat × Nat) : Bool :=
+  let (logitTopMilli, logitSecondMilli, maxPerturbMilli) := p
+  logitTopMilli > logitSecondMilli + maxPerturbMilli
+
+/-- Constructive `AlgorithmicRefutation`: at half-unit scaled `(logitTop=10, logitSecond=7, maxPerturb=2)`
+    (representing `5.0`, `3.5`, `1.0`), naive single-perturbation gating falsely certifies skip
+    (`3 > 2`) while real `margin-safe-attention-certify` fails closed to `'audit-full-ulp` (`3 <= 4`). -/
+theorem interval_pruner_naive_inward_rounding_and_margin_collapse_refuted :
+    ¬ (∀ x, (intervalPrunerOutwardMarginGate x == naiveInwardHalfMarginGate x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(10, 7, 2)]
+    intervalPrunerOutwardMarginGate
+    naiveInwardHalfMarginGate
+    (fun _ s o => s == o)
+    (10, 7, 2)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract intervalPrunerContract
+  entry:          intervalPrunerEntry
+  require_probes: [conformanceProbe "interval-pruner:quint-loader-check",
+                   goalAttackProbe "interval-pruner:goal:pruner-cegar-fast-and-fallback-corner",
+                   goalAttackProbe "interval-pruner:goal:pruner-cegar-master-safety",
+                   optimizationRefuteProbe "interval-pruner:attack:interval-pruner-naive-inward-rounding-and-margin-collapse-counterexample"]
+  proves:         [cegar_fail_closed_full_depth_zero_recomp,
+                   cegar_clean_early_exit_zero_tail,
+                   cegar_one_shot_idempotent,
+                   interval_pruner_naive_inward_rounding_and_margin_collapse_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.CoalAmxCegarServingSafety

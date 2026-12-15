@@ -76,7 +76,11 @@
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/std/algorithms/moe-spine-shaper
         :tao3k/kontinuum/std/algorithms/suffix-automaton
-        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator)
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
+        :tao3k/kontinuum/std/algorithms/interval-pruner
+        :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
+        :tao3k/kontinuum/std/algorithms/quant-codecs
+        :tao3k/kontinuum/std/lease/moe-exfold-tripath)
 
 (export main)
 
@@ -507,6 +511,14 @@
        (replay-suffix-automaton-naive-short-match-and-dup-trie wit))
       ((string=? prop "naive-stale-branch-and-unverified-drift-match-six-plane-resumable-coordinator")
        (replay-long-horizon-resumable-naive-stale-branch-and-drift wit))
+      ((string=? prop "naive-inward-fp16-rounding-and-1x-margin-gate-preserve-zero-ulp-attention")
+       (replay-interval-pruner-naive-inward-and-margin wit))
+      ((string=? prop "naive-stateless-byte-mask-and-greedy-split-preserve-utf8-phase-and-maximal-munch")
+       (replay-utf-bpe-naive-mid-utf8-and-unbounded-coalesce wit))
+      ((string=? prop "naive-fp8-overflow-nan-and-unclamped-e8m0-preserve-finite-quantization")
+       (replay-quant-codecs-naive-nan-overflow-and-e8m0 wit))
+      ((string=? prop "naive-unprotected-exfold-and-uncapped-fanin-preserve-spine-and-audit-zero-ulp")
+       (replay-moe-exfold-naive-spine-fold-and-fanin wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

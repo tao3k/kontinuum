@@ -33,7 +33,17 @@
       "breaker-birth-and-sse-framing",
       "diamond-suffix-salvage",
       "moe-spine-shaper",
-      "suffix-automaton-drafter"
+      "suffix-automaton-drafter",
+      "dispatch-residency-governor",
+      "slice-residency-governor",
+      "std-lease-ledger",
+      "turn-quiescent-config-governor",
+      "global-atomic-fxbox-and-lexical-cas-rmw",
+      "global-shared-table-and-atomic-stats-safety",
+      "interval-pruner",
+      "utf-bpe-normalizer",
+      "quant-codecs",
+      "moe-exfold-tripath"
     ]
   }
 }
