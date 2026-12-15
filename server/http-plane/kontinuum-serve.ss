@@ -81,7 +81,17 @@
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
-(export main)
+(export main serve-shutdown-fault-count reset-serve-shutdown-fault-count!)
+
+(def %serve-shutdown-faults-box (make-atomic-fxbox 0))
+(def (serve-shutdown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %serve-shutdown-faults-box (memory-order acquire)) :fixnum))
+(def (reset-serve-shutdown-fault-count!) => :void
+  (atomic-fxbox-set! %serve-shutdown-faults-box 0 (memory-order release)) (void))
+(def (%serve-shutdown-step! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e) (atomic-fxbox-fetch-add! %serve-shutdown-faults-box 1 (memory-order relaxed)) (void))
+    (lambda () (thunk) (void))))
 
 (def (gkv-receipt-opt? x)
   => :boolean
@@ -747,7 +757,7 @@
       (scheduler-loop! st)
       ;; Graceful SIGINT/SIGTERM drain: stop HTTP & Ensemble BEFORE arena teardown.
       (for-each (lambda (f) (f))
-                (list (lambda () (with-catch void (lambda () (host-http-server-stop! httpd))))
+                (list (lambda () (%serve-shutdown-step! (lambda () (host-http-server-stop! httpd))))
                       (lambda () (stop-serve-ensemble-listener! ens-hdl))
                       shutdown-server-cadence-evolution!
                       (lambda () (shutdown-default-moe-strata! model))
@@ -765,7 +775,7 @@
         (host-console-displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm " ssm_live_slots=" live-ssm " dram_live_slabs=" live-dram)
         (host-console-flush-stdout!)
         (c-kont-engine-set-wake-fd engine -1)
-        (when (car wake-pair) (with-catch void (lambda () (host-wake-pipe-close! (car wake-pair)))))
+        (when (car wake-pair) (%serve-shutdown-step! (lambda () (host-wake-pipe-close! (car wake-pair)))))
         (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx-pf) (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy engine) (emmu-arena-destroy! arena)
         (c-kont-model-destroy model) (c-kont-tok-destroy tok)

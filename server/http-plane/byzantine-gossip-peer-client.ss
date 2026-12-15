@@ -28,7 +28,8 @@
 ;;;   - Forged remote bitset words received over TCP/HTTP never poison the
 ;;;     receiving node's CRDT slab or L0 cache.
 
-(import :tao3k/kontinuum/server/wire/http-framing
+(import :std/sync/atomic
+        :tao3k/kontinuum/server/wire/http-framing
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
         (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-lemma-capsule
                  +tier-c-cross-silicon-eps-milli+)
@@ -49,6 +50,8 @@
   start-byzantine-gossip-peer-listener!
   stop-byzantine-gossip-peer-listener!
   byzantine-gossip-peer-listener-stats
+  byzantine-gossip-peer-close-fault-count
+  reset-byzantine-gossip-peer-close-fault-count!
   byzantine-gossip-http-exchange
   byzantine-gossip-peer-remote-frame!
   byzantine-gossip-peer-push-envelope!
@@ -261,23 +264,23 @@
                         "Content-Length: " (number->string (u8vector-length body-u8)) "\r\n"
                         "Connection: close\r\n\r\n"))
              (req-u8  (string->bytes req-str))
-             (timed-out? (box #f))
+             (timed-out? (make-atomic-fxbox 0))
              (conn (host-transport-open-tcp-client (list server-address: host
                                           port-number: port))))
         (unwind-protect
           (begin
             (when (and (real? timeout-sec) (> timeout-sec 0))
-              (input-port-timeout-set!  conn timeout-sec (lambda () (set-box! timed-out? #t) #f))
-              (output-port-timeout-set! conn timeout-sec (lambda () (set-box! timed-out? #t) #f)))
+              (input-port-timeout-set!  conn timeout-sec (lambda () (atomic-fxbox-set! timed-out? 1 (memory-order release)) #f))
+              (output-port-timeout-set! conn timeout-sec (lambda () (atomic-fxbox-set! timed-out? 1 (memory-order release)) #f)))
             (host-port-write-subu8vector! req-u8 0 (u8vector-length req-u8) conn)
             (when (> (u8vector-length body-u8) 0)
               (host-port-write-subu8vector! body-u8 0 (u8vector-length body-u8) conn))
             (force-output conn)
-            (if (unbox timed-out?)
+            (if (fx= (atomic-fxbox-ref timed-out? (memory-order acquire)) 1)
               (values 0 #f "write-timeout")
               (let ((hdr-u8 (%peer-read-header-bytes conn +byzantine-gossip-peer-max-header-bytes+)))
                 (cond
-                  ((unbox timed-out?)
+                  ((fx= (atomic-fxbox-ref timed-out? (memory-order acquire)) 1)
                    (values 0 #f "read-timeout"))
                   ((symbol? hdr-u8)
                    (values 0 #f (symbol->string hdr-u8)))
@@ -296,7 +299,7 @@
                                           #u8())
                                         (%peer-read-until-eof conn max-resp))))
                           (cond
-                            ((unbox timed-out?)
+                            ((fx= (atomic-fxbox-ref timed-out? (memory-order acquire)) 1)
                              (values 0 #f "body-read-timeout"))
                             ((eq? raw-u8 'body-too-large)
                              (values 0 #f "response-too-large"))
@@ -317,11 +320,24 @@
                                          (values code parsed raw-str)
                                          (values code #f
                                                  (string-append "non-object-json-response:" raw-str)))))))))))))))))))
-          (with-catch void (lambda () (host-port-close! conn))))))))
+          (with-catch
+            (lambda (_ce)
+              (atomic-fxbox-fetch-add! %byzantine-peer-close-faults-box 1 (memory-order relaxed))
+              (void))
+            (lambda () (host-port-close! conn))))))))
 
 ;; ============================================================================
 ;; 3. High-Level Cross-Node Byzantine Gossip Replication Operations
 ;; ============================================================================
+
+(def %byzantine-peer-close-faults-box (make-atomic-fxbox 0))
+
+(def (byzantine-gossip-peer-close-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %byzantine-peer-close-faults-box (memory-order acquire)) :fixnum))
+
+(def (reset-byzantine-gossip-peer-close-fault-count!) => :void
+  (atomic-fxbox-set! %byzantine-peer-close-faults-box 0 (memory-order release))
+  (void))
 
 ;; Start a fresh 120Hz verification frame on a remote peer over HTTP/1.1.
 (def (byzantine-gossip-peer-remote-frame!

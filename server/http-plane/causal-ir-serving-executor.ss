@@ -13,6 +13,7 @@
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO raw `mutex-lock!` calls.
 
 (import :std/format
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -50,9 +51,20 @@
   cir-lift-nl-prose-via-device!
   cir-run-device-residual-scorer!
   cir-render-proof-via-device!
+  causal-ir-sse-done-fault-count
+  reset-causal-ir-sse-done-fault-count!
   try-serve-causal-ir-request!)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def %cir-sse-done-faults-box (make-atomic-fxbox 0))
+
+(def (causal-ir-sse-done-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %cir-sse-done-faults-box (memory-order acquire)) :fixnum))
+
+(def (reset-causal-ir-sse-done-fault-count!) => :void
+  (atomic-fxbox-set! %cir-sse-done-faults-box 0 (memory-order release))
+  (void))
 
 (def (%now-ms) (* (host-clock-now-s) 1000.0))
 
@@ -506,4 +518,8 @@
                                       ("kontinuum" kont)))))
                           #t))
                       (when (and writer (not sse-finished?))
-                        (with-catch void (lambda () (write-sse-done! writer)))))))))))))))))
+                        (with-catch
+                          (lambda (_e)
+                            (atomic-fxbox-fetch-add! %cir-sse-done-faults-box 1 (memory-order relaxed))
+                            (void))
+                          (lambda () (write-sse-done! writer)))))))))))))))))

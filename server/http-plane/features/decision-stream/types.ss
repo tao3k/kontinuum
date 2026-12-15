@@ -12,7 +12,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO raw `mutex-lock!`, ZERO `thread-sleep!`.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def force-object)
         (only-in :tao3k/kontinuum/std/contracts/objects
                  make-feature-scope-contract))
 
@@ -105,3 +105,10 @@
     'decision-stream
     'decoupled-lockfree-decision-stream
     required-export-slot: 'decision-stream))
+
+(for-each force-object
+          (list ModelArchitectureProfileBase.
+                QwenArchitectureProfile.
+                GemmaArchitectureProfile.
+                LlamaArchitectureProfile.
+                DecisionStreamPolicyBase.))

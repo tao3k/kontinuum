@@ -18,7 +18,7 @@
 (import 
         :std/interface
         :std/sync/atomic
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
@@ -50,6 +50,7 @@
   reset-http-five-tier-telemetry!
   http-five-tier-telemetry-snapshot
   http-five-tier-telemetry-hash
+  http-five-tier-distill-fault-count
   record-http-five-tier-metrics!
 
   ;; 2. Direct OpenAI JSON & Zero-Hop SSE Response Helpers
@@ -91,13 +92,15 @@
       http-total-dram-bytes-saved
       http-sse-flushed-watermark-sum
       http-dred-aborts
-      http-fallback-misses)))
+      http-fallback-misses
+      http-distill-hook-faults)))
 
 (.def (HttpFiveTierRouterCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'http-five-tier-router-telemetry
   implementation-name: 'still-slab-backed-http-five-tier-amplification-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-http-five-tier-telemetry-sink)
+(force-object HttpFiveTierRouterCollector.)
 
 (def (reset-http-five-tier-telemetry!) => :void
   (telemetry-sink-reset! default-http-five-tier-telemetry-sink)
@@ -131,6 +134,18 @@
     (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 10 1))
   (void))
 
+(def (http-five-tier-distill-fault-count) => :fixnum
+  (%read-slot 12))
+
+(def (%invoke-distill-hook-accounted! (fn : :procedure) tag txt) => :void
+  (with-catch
+    (lambda (_e)
+      (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 12 1)
+      (void))
+    (lambda ()
+      (fn tag txt)
+      (void))))
+
 (def (http-five-tier-telemetry-snapshot) => :list
   (let* ((t0   (%read-slot 0))
          (t1   (%read-slot 1))
@@ -144,6 +159,7 @@
          (wm   (%read-slot 9))
          (ab   (%read-slot 10))
          (miss (%read-slot 11))
+         (df   (%read-slot 12))
          (amp-x100 (fxquotient (fx* toks 100) (fxmax 1 wavs))))
     `((tier0-hits            . ,t0)
       (tier1-hits            . ,t1)
@@ -158,7 +174,8 @@
       (dram-bytes-saved      . ,ds)
       (sse-watermark-sum     . ,wm)
       (dred-aborts           . ,ab)
-      (fallback-misses       . ,miss))))
+      (fallback-misses       . ,miss)
+      (distill-hook-faults   . ,df))))
 
 (def (http-five-tier-telemetry-hash)
   (let ((s (http-five-tier-telemetry-snapshot)))
@@ -175,7 +192,8 @@
           ("dram_bytes_saved"    (cdr (assq 'dram-bytes-saved s)))
           ("sse_watermark_sum"   (cdr (assq 'sse-watermark-sum s)))
           ("dred_aborts"         (cdr (assq 'dred-aborts s)))
-          ("fallback_misses"     (cdr (assq 'fallback-misses s))))))
+          ("fallback_misses"     (cdr (assq 'fallback-misses s)))
+          ("distill_hook_faults" (cdr (assq 'distill-hook-faults s))))))
 
 ;; ============================================================================
 ;; 2. Direct OpenAI JSON & Zero-Hop SSE Response Helpers
@@ -312,7 +330,7 @@
                       wm (eq? st 'dred-invalidated))
                     (when (and ok? (fx> (string-length txt) 0))
                       (when (procedure? on-distill-fn)
-                        (with-catch void (lambda () (on-distill-fn 'stop txt))))
+                        (%invoke-distill-hook-accounted! on-distill-fn 'stop txt))
                       (serving-convergence-observe-completion-async!
                         conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
                     #t)))
@@ -338,7 +356,7 @@
                       0 #f)
                     (when (fx> (string-length txt) 0)
                       (when (procedure? on-distill-fn)
-                        (with-catch void (lambda () (on-distill-fn 'stop txt))))
+                        (%invoke-distill-hook-accounted! on-distill-fn 'stop txt))
                       (serving-convergence-observe-completion-async!
                         conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
                     #t))))))))))

@@ -14,7 +14,7 @@
 ;;; Strictly ZERO `Any` / `:t` types and ZERO custom fan-out lock abstractions.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .call)
+        (only-in :clan/poo/object .def .call force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
@@ -559,3 +559,7 @@
   (feature: 'scheduler-core-composed-dispatch)
   (implementation: 'bounds-and-vsync-guarded-scheduler-dispatch-pipeline)
   (stages: SchedulerAdmissionStage. SchedulerWaveGuardStage.))
+
+(for-each force-object
+          (list SchedulerCoreEngine.
+                SchedulerCoreTelemetryCollector.))

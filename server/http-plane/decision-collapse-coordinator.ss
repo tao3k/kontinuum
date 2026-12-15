@@ -20,7 +20,7 @@
 ;;;
 ;;; Strictly ZERO direct C/FFI imports; native `:clan/poo/type` sealed contracts.
 
-(import (only-in :clan/poo/object .cc .def .mix .o)
+(import (only-in :clan/poo/object .cc .def .mix .o force-object)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool Object Exactly element?)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
@@ -315,8 +315,11 @@
   seed-from-cartridge!: decision-collapse-seed-from-cartridge!
   revoke-foreign!: decision-collapse-revoke-foreign-cartridges!)
 
+(force-object DecisionCollapseCoordinator.)
+
 (def (derive-decision-collapse-coordinator (overrides :~ (lambda (x) (element? Object x))))
   (let ((derived (.mix overrides DecisionCollapseCoordinator.)))
     (unless (element? DecisionCollapseCoordinatorContract derived)
       (error "derive-decision-collapse-coordinator: derived object violates sealed contract" derived))
+    (force-object derived)
     derived))

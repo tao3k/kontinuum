@@ -13,7 +13,7 @@
 ;;; `CausalIrServingTelemetryCollector.`, and `CausalIrServingPipeline.`.
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO direct MOP import.
 
-(import (only-in :clan/poo/object .cc .def .mix .ref)
+(import (only-in :clan/poo/object .cc .def .mix .ref force-object)
         (only-in :clan/poo/type define-type Record Function. Symbol Object Exactly element?)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -177,3 +177,8 @@
   (feature: 'causal-ir-serving-composed-pipeline)
   (implementation: 'validate-and-plan-guarded-causal-ir-pipeline)
   (stages: CausalIrValidateStage. CausalIrPlanStage.))
+
+(for-each force-object
+          (list CausalIRServingBridge.
+                CausalIrServingBridgeEngine.
+                CausalIrServingTelemetryCollector.))

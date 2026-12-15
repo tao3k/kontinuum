@@ -12,6 +12,7 @@
 ;;; HTTP/1.1 + SSE serving loop with zero raw mutexes and zero mid-turn tears.
 
 (import :std/encoding/json
+        :std/sync/atomic
         (only-in :clan/poo/object .o .@ .cc object?)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/profiles/platforms/objects
@@ -35,6 +36,8 @@
   install-server-quiescent-crucible-coordinator!
   reset-server-quiescent-crucible-coordinator!
   with-http-quiescent-serving-turn!
+  quiescent-turn-unwind-fault-count
+  reset-quiescent-turn-unwind-fault-count!
   server-quiescent-crucible-telemetry-hash
   load-tile-crucible-openapi-json
   load-tile-crucible-openapi-hash
@@ -78,6 +81,15 @@
 ;; 2. Unwind-Safe HTTP/SSE Request Turn Quiescent Pinning Boundary
 ;; ---------------------------------------------------------------------------
 
+(def %quiescent-turn-unwind-faults-box (make-atomic-fxbox 0))
+
+(def (quiescent-turn-unwind-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %quiescent-turn-unwind-faults-box (memory-order acquire)) :fixnum))
+
+(def (reset-quiescent-turn-unwind-fault-count!) => :void
+  (atomic-fxbox-set! %quiescent-turn-unwind-faults-box 0 (memory-order release))
+  (void))
+
 (def (with-http-quiescent-serving-turn!
        (has-tools? : :boolean)
        (body-fn : :procedure)
@@ -101,7 +113,10 @@
         (lambda ()
           (unless closed?
             (set! closed? #t)
-            (with-catch void
+            (with-catch
+              (lambda (_e)
+                (atomic-fxbox-fetch-add! %quiescent-turn-unwind-faults-box 1 (memory-order relaxed))
+                (void))
               (lambda ()
                 (quiescent-coord-close-think! coord)
                 (quiescent-coord-close-turn! coord)))))))))
@@ -147,6 +162,7 @@
           ("cas_conflicts"      (.@ tel cas-conflicts))
           ("weight_reloads"     (.@ tel weight-reloads))
           ("torn_reads"         (.@ tel torn-reads))
+          ("turn_unwind_faults" (quiescent-turn-unwind-fault-count))
           ("openapi_digest"     (tile-crucible-openapi-digest))
           ("solver_calibration" (%calibration->hash cal))
           ("available_presets"  (map car +tile-crucible-http-presets+)))))

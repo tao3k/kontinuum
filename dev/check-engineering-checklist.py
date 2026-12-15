@@ -1666,6 +1666,76 @@ def main() -> int:
                         (non_atomic_rel, "non-atomic-shared-box")
                     )
 
+    # Hard Gate: HTTP-Plane & Scheduler-Plane Fault Accounting, Atomic State Boxes,
+    # and Eager POO Prototype Materialization (living runtime invariants only).
+    http_and_scheduler_plane_violations = []
+    for hardened_tree in ("server/http-plane", "server/scheduler-plane"):
+        if os.path.isdir(hardened_tree):
+            for rdir, _dirs, fnames in os.walk(hardened_tree):
+                for fn in sorted(fnames):
+                    if not fn.endswith(".ss"):
+                        continue
+                    relp = os.path.join(rdir, fn)
+                    with open(relp, "r", encoding="utf-8", errors="replace") as rf:
+                        txt = rf.read()
+                    if re.search(r"\(with-catch\s+void\b", txt):
+                        http_and_scheduler_plane_violations.append((relp, "silent-with-catch-void"))
+                    if re.search(r"\(box\b|set-box!", txt):
+                        http_and_scheduler_plane_violations.append((relp, "non-atomic-box"))
+                    if not fn.endswith("interface.ss") and fn != "build.ss":
+                        for pdef in re.findall(r"^\(\.def\s+\(?([A-Za-z0-9_.*+-]+)", txt, re.M):
+                            if f"force-object {pdef}" not in txt and not re.search(
+                                rf"for-each\s+force-object\s+\(list[^)]*\b{re.escape(pdef)}", txt
+                            ):
+                                http_and_scheduler_plane_violations.append((relp, f"unforced-proto:{pdef}"))
+
+    for req_rel, req_tokens in (
+        (
+            "server/http-plane/single-machine-residency-bootstrap.ss",
+            ("residency-bootstrap-teardown-fault-count", "%residency-teardown-step!"),
+        ),
+        (
+            "server/http-plane/causal-ir-serving-state.ss",
+            ("causal-ir-release-fault-count", "%cir-release-step!", "(release-faults"),
+        ),
+        (
+            "server/http-plane/kontinuum-serve.ss",
+            ("serve-shutdown-fault-count", "%serve-shutdown-step!"),
+        ),
+        (
+            "server/http-plane/http-five-tier-router.ss",
+            ("http-five-tier-distill-fault-count", "%invoke-distill-hook-accounted!", '"distill_hook_faults"'),
+        ),
+        (
+            "server/http-plane/features/causal-operator/objects.ss",
+            ("star-root-slot-release-fault-count", "%star-root-release-slot-safe!", "(force-object inst)"),
+        ),
+        (
+            "server/http-plane/byzantine-gossip-peer-client.ss",
+            ("byzantine-gossip-peer-close-fault-count", "(timed-out? (make-atomic-fxbox 0))"),
+        ),
+        (
+            "server/http-plane/tile-crucible-serving.ss",
+            ("quiescent-turn-unwind-fault-count", '"turn_unwind_faults"'),
+        ),
+        (
+            "server/http-plane/causal-ir-serving-executor.ss",
+            ("causal-ir-sse-done-fault-count", "%cir-sse-done-faults-box"),
+        ),
+        (
+            "server/scheduler-plane/cadence-evolution-bootstrap.ss",
+            ("(active-lw-b  (make-atomic-box init-lw))", "(active-res-b (make-atomic-box min-res))"),
+        ),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    http_and_scheduler_plane_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            http_and_scheduler_plane_violations.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1750,6 +1820,7 @@ def main() -> int:
         f"ACTOR_CONTROL_PLANE_FAULT_ACCOUNTING_AND_MATERIALIZATION_VIOLATIONS={len(actor_ctrl_fault_acct_and_mat_violations)} "
         f"CONCURRENCY_LANE_FAULT_ACCOUNTING_AND_ATOMIC_RPC_VIOLATIONS={len(concurrency_lane_fault_and_atomic_rpc_violations)} "
         f"CONCURRENCY_POOL_ACTOR_TEARDOWN_AND_ATOMIC_STATE_VIOLATIONS={len(concurrency_pool_actor_teardown_and_atomic_state_violations)} "
+        f"HTTP_AND_SCHEDULER_PLANE_FAULT_ACCOUNTING_AND_ATOMIC_STATE_VIOLATIONS={len(http_and_scheduler_plane_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2115,6 +2186,10 @@ def main() -> int:
     if concurrency_pool_actor_teardown_and_atomic_state_violations:
         hard_failures.append(
             f"CONCURRENCY_POOL_ACTOR_TEARDOWN_AND_ATOMIC_STATE_VIOLATIONS={concurrency_pool_actor_teardown_and_atomic_state_violations[:10]}"
+        )
+    if http_and_scheduler_plane_violations:
+        hard_failures.append(
+            f"HTTP_AND_SCHEDULER_PLANE_FAULT_ACCOUNTING_AND_ATOMIC_STATE_VIOLATIONS={http_and_scheduler_plane_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

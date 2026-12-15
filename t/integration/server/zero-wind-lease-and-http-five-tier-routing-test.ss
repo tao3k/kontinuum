@@ -41,8 +41,50 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/wire/http-json
+        (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
-        :tao3k/kontinuum/server/http-plane/turn-span-compiler)
+        :tao3k/kontinuum/server/http-plane/turn-span-compiler
+        (only-in :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
+                 +cir-lifecycle-closed+
+                 causal-ir-device-cache-for-runtime
+                 cir-device-cache-lifecycle
+                 cir-device-cache-release-once!
+                 causal-ir-release-fault-count
+                 reset-causal-ir-release-fault-count!
+                 causal-ir-bridge-telemetry-snapshot
+                 causal-ir-shutdown-runtime!)
+        (only-in :tao3k/kontinuum/server/http-plane/features/causal-operator/objects
+                 CausalOperatorServingEngine.
+                 create-star-root-prefix-pool
+                 star-root-pool-insert!
+                 star-root-pool-release-all!
+                 star-root-slot-release-fault-count
+                 reset-star-root-slot-release-fault-count!)
+        (only-in :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
+                 residency-bootstrap-teardown-fault-count
+                 reset-residency-bootstrap-teardown-fault-count!)
+        (only-in :tao3k/kontinuum/server/http-plane/byzantine-gossip-peer-client
+                 byzantine-gossip-peer-close-fault-count
+                 reset-byzantine-gossip-peer-close-fault-count!)
+        (only-in :tao3k/kontinuum/server/http-plane/tile-crucible-serving
+                 quiescent-turn-unwind-fault-count
+                 reset-quiescent-turn-unwind-fault-count!)
+        (only-in :tao3k/kontinuum/server/http-plane/causal-ir-serving-executor
+                 causal-ir-sse-done-fault-count
+                 reset-causal-ir-sse-done-fault-count!)
+        (only-in :tao3k/kontinuum/server/http-plane/features/decision-stream/types
+                 QwenArchitectureProfile.
+                 DecisionStreamPolicyBase.)
+        (only-in :tao3k/kontinuum/server/http-plane/features/escalation-stream/types
+                 UnifiedEscalationStreamPolicy.)
+        (only-in :tao3k/kontinuum/server/http-plane/serve-boot-config
+                 ServeBootConfigBase.)
+        (only-in :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
+                 DecisionCollapseCoordinator.)
+        (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
+                 OnlineProfileTunerTelemetryCollector.)
+        (only-in :tao3k/kontinuum/server/scheduler-plane/scheduler-core
+                 SchedulerCoreEngine.))
 
 (export zero-wind-lease-and-http-five-tier-routing-test
         zero-wind-lease-and-http-five-tier-routing-spec-test)
@@ -469,4 +511,53 @@
                  (aborted (lsb-coalescer-abort-all! coal)))
             (check aborted => 0)
             (lsb-coalescer-retire-slot! coal)
-            (check (cdr (assq 'lsb-stale-rejects (lsb-coalescer-stats coal))) => 0)))))))
+            (check (cdr (assq 'lsb-stale-rejects (lsb-coalescer-stats coal))) => 0))))
+
+    (test-case "6. HTTP-plane & scheduler-plane atomic fault accounting and eager POO materialization"
+      ;; 1. Resettable fault counters across HTTP-plane teardown & boundary modules
+      (reset-residency-bootstrap-teardown-fault-count!)
+      (reset-byzantine-gossip-peer-close-fault-count!)
+      (reset-quiescent-turn-unwind-fault-count!)
+      (reset-causal-ir-sse-done-fault-count!)
+      (reset-causal-ir-release-fault-count!)
+      (reset-star-root-slot-release-fault-count!)
+      (check (residency-bootstrap-teardown-fault-count) => 0)
+      (check (byzantine-gossip-peer-close-fault-count) => 0)
+      (check (quiescent-turn-unwind-fault-count) => 0)
+      (check (causal-ir-sse-done-fault-count) => 0)
+      (check (http-five-tier-distill-fault-count) => 0)
+      (check (hash-ref (http-five-tier-telemetry-hash) "distill_hook_faults") => 0)
+      ;; 2. `cir-device-cache-release-once!` accounts hook faults AND reaches CLOSED exact-once
+      (let* ((rt-key (list 'cir-fault-acct-rt))
+             (mc     (causal-ir-device-cache-for-runtime rt-key #f)))
+        (check (cir-device-cache-release-once! mc #f (lambda (_m) (error "boom-release-hook"))) => #t)
+        (check (cir-device-cache-release-once! mc #f (lambda (_m) (error "must-not-run-twice"))) => #f)
+        (check (cir-device-cache-lifecycle mc) => +cir-lifecycle-closed+)
+        (check (causal-ir-release-fault-count) => 1)
+        (check (cdr (assq 'release-faults (causal-ir-bridge-telemetry-snapshot))) => 1)
+        (causal-ir-shutdown-runtime! rt-key))
+      ;; 3. `star-root-pool-release-all!` accounts faulty GDN slot release atomically
+      (let ((srp (create-star-root-prefix-pool 4)))
+        (star-root-pool-insert! srp "schema-a" 7 '(1 2 3))
+        (check (star-root-pool-release-all! srp 'malformed-gdn-pool) => 1)
+        (check (star-root-slot-release-fault-count) => 1))
+      ;; 4. Eagerly materialized HTTP & scheduler POO prototypes survive 8-thread concurrent reads
+      (let* ((errs (make-atomic-fxbox 0))
+             (ths  (map (lambda (_i)
+                          (spawn
+                            (lambda ()
+                              (let lp ((k 0))
+                                (when (fx< k 100)
+                                  (unless (and (eq? (.@ HttpFiveTierRouterCollector. feature-name) 'http-five-tier-router-telemetry)
+                                               (eq? (.@ QwenArchitectureProfile. family-id) 'qwen)
+                                               (eq? (.@ DecisionStreamPolicyBase. allow-lock-held-io?) #f)
+                                               (eq? (.@ UnifiedEscalationStreamPolicy. policy-id) 'unified-off-lock-escalation-stream)
+                                               (fx= (.@ ServeBootConfigBase. port) 8080)
+                                               (eq? (.@ CausalOperatorServingEngine. zero-ffi?) #t)
+                                               (string? (.@ OnlineProfileTunerTelemetryCollector. metric-prefix))
+                                               (eq? (.@ SchedulerCoreEngine. feature-name) 'scheduler-core-runtime))
+                                    (atomic-fxbox-fetch-add! errs 1 (memory-order acquire-release)))
+                                  (lp (fx+ k 1)))))))
+                        '(0 1 2 3 4 5 6 7))))
+        (for-each thread-join! ths)
+        (check (atomic-fxbox-ref errs (memory-order acquire)) => 0))))))

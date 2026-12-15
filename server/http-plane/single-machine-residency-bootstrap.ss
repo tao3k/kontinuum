@@ -15,7 +15,8 @@
 ;;;     or the 5 GiB floor cannot safely co-host two models.
 ;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, ZERO `:t`/`Any`.
 
-(import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
@@ -52,7 +53,27 @@
         bootstrap-single-machine-residency!
         attach-primary-moe-lazy-residency!
         admit-and-install-aux-decision-track!
-        shutdown-single-machine-residency!)
+        shutdown-single-machine-residency!
+        residency-bootstrap-teardown-fault-count
+        reset-residency-bootstrap-teardown-fault-count!)
+
+(def %residency-bootstrap-teardown-faults (make-atomic-fxbox 0))
+
+(def (residency-bootstrap-teardown-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %residency-bootstrap-teardown-faults (memory-order acquire)) :fixnum))
+
+(def (reset-residency-bootstrap-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %residency-bootstrap-teardown-faults 0 (memory-order release))
+  (void))
+
+(def (%residency-teardown-step! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %residency-bootstrap-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda ()
+      (thunk)
+      (void))))
 
 (defstruct single-machine-residency-binding
   (floor-gov
@@ -188,7 +209,7 @@
           ;; Destroy any prior lazy-handle cleanly before installing replacement!
           (let ((old-lh (single-machine-residency-binding-lazy-handle binding)))
             (when (and (c4-lazy-handle? old-lh) (not (eq? old-lh lh)))
-              (with-catch void (lambda () (c4-lazy-handle-destroy! old-lh)))))
+              (%residency-teardown-step! (lambda () (c4-lazy-handle-destroy! old-lh)))))
           (set! (single-machine-residency-binding-lazy-handle binding) lh)
           ;; Wire floor-conserved MixedPrecisionExpertPool + CrossPlaneMemoryArbitrator +
           ;; HybridComputeOffloadRouter AND atomically rebind ALL 5 dependent DRAM/KV/Shadow
@@ -244,13 +265,13 @@
               (when (dual-track-headroom-orchestrator? dto)
                 (.call dto .record-atomic-arbitrator-rebind! (fx+ (.call dto .arb-gen) 1))))
             ;; Stage 2: Close superseded handles cleanly AFTER rebind is globally visible!
-            (when old-sc  (with-catch void (lambda () (.call old-sc .close!))))
-            (when old-tc  (with-catch void (lambda () (.call old-tc .close!))))
-            (when old-cf  (with-catch void (lambda () (.call old-cf .close!))))
-            (when old-df  (with-catch void (lambda () (.call old-df .close!))))
-            (when old-cmp (with-catch void (lambda () (.call old-cmp .close!))))
-            (when old-arb (with-catch void (lambda () (.call old-arb .close!))))
-            (when old-mp  (with-catch void (lambda () (.call old-mp .close!))))))
+            (when old-sc  (%residency-teardown-step! (lambda () (.call old-sc .close!))))
+            (when old-tc  (%residency-teardown-step! (lambda () (.call old-tc .close!))))
+            (when old-cf  (%residency-teardown-step! (lambda () (.call old-cf .close!))))
+            (when old-df  (%residency-teardown-step! (lambda () (.call old-df .close!))))
+            (when old-cmp (%residency-teardown-step! (lambda () (.call old-cmp .close!))))
+            (when old-arb (%residency-teardown-step! (lambda () (.call old-arb .close!))))
+            (when old-mp  (%residency-teardown-step! (lambda () (.call old-mp .close!))))))
         lh))))
 
 ;; Gate `install-decision-head-runtime!` strictly through `MemoryFloorGovernor`.
@@ -317,7 +338,7 @@
       (let ((dto (memory-governor-dual-track-orchestrator)))
         (memory-governor-attach-dual-track-orchestrator! #f)
         (when (dual-track-headroom-orchestrator? dto)
-          (with-catch void (lambda () (.call dto .close!)))))
+          (%residency-teardown-step! (lambda () (.call dto .close!)))))
       (memory-governor-attach-shadow-anchor-coord! #f)
       (memory-governor-attach-tier-cascade! #f)
       (memory-governor-attach-compositional-fabric! #f)
@@ -325,25 +346,25 @@
       (memory-governor-attach-kv-compactor! #f)
       (memory-governor-attach-arbitrator! #f)
       (when sc
-        (with-catch void (lambda () (.call sc .close!)))
+        (%residency-teardown-step! (lambda () (.call sc .close!)))
         (set! (single-machine-residency-binding-shadow-anchor-coord binding) #f))
       (when tc
-        (with-catch void (lambda () (.call tc .close!)))
+        (%residency-teardown-step! (lambda () (.call tc .close!)))
         (set! (single-machine-residency-binding-tier-cascade binding) #f))
       (when cf
-        (with-catch void (lambda () (.call cf .close!)))
+        (%residency-teardown-step! (lambda () (.call cf .close!)))
         (set! (single-machine-residency-binding-comp-fabric binding) #f))
       (when df
-        (with-catch void (lambda () (.call df .close!)))
+        (%residency-teardown-step! (lambda () (.call df .close!)))
         (set! (single-machine-residency-binding-dram-fabric binding) #f))
       (when cmp
-        (with-catch void (lambda () (.call cmp .close!)))
+        (%residency-teardown-step! (lambda () (.call cmp .close!)))
         (set! (single-machine-residency-binding-kv-compactor binding) #f))
       (when arb
-        (with-catch void (lambda () (.call arb .close!)))
+        (%residency-teardown-step! (lambda () (.call arb .close!)))
         (set! (single-machine-residency-binding-arbitrator binding) #f))
       (when mp
-        (with-catch void (lambda () (.call mp .close!)))
+        (%residency-teardown-step! (lambda () (.call mp .close!)))
         (set! (single-machine-residency-binding-mp-pool binding) #f))
       (set! (single-machine-residency-binding-hybrid-router binding) #f)
       (when (track-switch-coordinator? sw)

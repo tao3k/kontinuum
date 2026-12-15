@@ -21,7 +21,7 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .mix .o)
+        (only-in :clan/poo/object .def .mix .o force-object)
         (only-in :clan/poo/mop .defgeneric prototype)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -45,6 +45,8 @@
   star-root-pool-lookup
   star-root-pool-insert!
   star-root-pool-release-all!
+  star-root-slot-release-fault-count
+  reset-star-root-slot-release-fault-count!
   star-root-pool-begin-chat-locked!
   ;; Per-Tenant Isolated Lineage Registry
   create-tenant-lineage-registry
@@ -122,13 +124,31 @@
       (atomic-fxbox-fetch-add! (star-root-prefix-pool-evicts-box pool) (length evict) 'relaxed))
     (if old (cons old evict) evict)))
 
+(def %star-root-slot-release-faults-box (make-atomic-fxbox 0))
+
+(def (star-root-slot-release-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %star-root-slot-release-faults-box 'acquire) :fixnum))
+
+(def (reset-star-root-slot-release-fault-count!) => :void
+  (atomic-fxbox-set! %star-root-slot-release-faults-box 0 'release)
+  (void))
+
+(def (%star-root-release-slot-safe! gdn-pool (sid : :fixnum)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %star-root-slot-release-faults-box 1 'relaxed)
+      (void))
+    (lambda ()
+      (gdn-pool-release-slot! gdn-pool sid)
+      (void))))
+
 (def (star-root-pool-release-all! (pool : star-root-prefix-pool) gdn-pool)
   (let ((entries (atomic-box-swap! (star-root-prefix-pool-entries-box pool) '() 'acquire-release)))
     (for-each
       (lambda (e)
         (let ((sid (star-root-slot-entry-slot-id e)))
           (when (and gdn-pool (fx>= sid 0))
-            (with-catch void (lambda () (gdn-pool-release-slot! gdn-pool sid))))))
+            (%star-root-release-slot-safe! gdn-pool sid))))
       entries)
     (length entries)))
 
@@ -193,7 +213,7 @@
                       (lambda (old-e)
                         (let ((osid (star-root-slot-entry-slot-id old-e)))
                           (when (and (fx>= osid 0) (not (fx= osid nsid)))
-                            (with-catch void (lambda () (gdn-pool-release-slot! gdn-pool osid))))))
+                            (%star-root-release-slot-safe! gdn-pool osid))))
                       evicted)))
                 (let-values (((tot _sv) (model-session-begin-chat-with-prefix! sess pfx-toks full-wire #f)))
                   (values tot 0))))
@@ -401,5 +421,9 @@
     minimal-device-lock-scope-per-abduction-round
     proof-ast-zero-gpu-default-render-with-invariant-guard))
 
+(force-object CausalOperatorServingEngine.)
+
 (def (derive-causal-operator-serving-engine overrides)
-  (.mix overrides CausalOperatorServingEngine.))
+  (let ((inst (.mix overrides CausalOperatorServingEngine.)))
+    (force-object inst)
+    inst))

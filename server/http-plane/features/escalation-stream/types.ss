@@ -9,7 +9,7 @@
 ;;; descriptors decoupling L2 autoregressive escalation and HTTP SSE span
 ;;; flushing from runtime/device locks and blocking `write-mu` socket locks.
 
-(import (only-in :clan/poo/object .def .o))
+(import (only-in :clan/poo/object .def .o force-object))
 
 (export
   EscalationStreamPolicyBase.
@@ -26,6 +26,10 @@
 
 (.def (UnifiedEscalationStreamPolicy. @ EscalationStreamPolicyBase.)
   policy-id:             'unified-off-lock-escalation-stream)
+
+(for-each force-object
+          (list EscalationStreamPolicyBase.
+                UnifiedEscalationStreamPolicy.))
 
 ;; Wait-free CAS-serialized single-drainer SSE span queue (ZERO mutexes!).
 ;; Multiple producers enqueue frames via CAS stack + `EventLatch`; an atomic

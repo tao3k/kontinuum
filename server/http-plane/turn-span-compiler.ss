@@ -13,7 +13,7 @@
 (import 
         :std/interface
         :std/sync/atomic
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/types
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
@@ -771,3 +771,5 @@
          (serve-openai-zero-gpu-under-pressure-core!
            obj resp is-chat? model-name try-match-openai-symbolic-fastweight
            make-sse-span-emitter-iface sse-emitter-flushed-watermark))))
+
+(force-object WorkspaceSuffixCacheCollector.)

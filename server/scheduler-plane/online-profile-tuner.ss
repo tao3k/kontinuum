@@ -28,7 +28,7 @@
 (import :std/sync/atomic
         :std/interface
         :std/iter
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def force-object)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/telemetry/objects
@@ -552,3 +552,5 @@
 (.defmethod (telemetry-collect (_c (prototype OnlineProfileTunerTelemetryCollector.)))
   (qualifier policy-append)
   (telemetry-sink-snapshot (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))))
+
+(force-object OnlineProfileTunerTelemetryCollector.)

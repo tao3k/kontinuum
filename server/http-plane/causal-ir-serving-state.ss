@@ -58,6 +58,8 @@
   causal-ir-record-lifter-short-circuit!
   causal-ir-record-resource-spoofs!
   causal-ir-record-payload-reject!
+  causal-ir-release-fault-count
+  reset-causal-ir-release-fault-count!
   causal-ir-bridge-telemetry-snapshot)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -131,6 +133,23 @@
 (def %cir-payload-rejects-box       (make-atomic-fxbox 0))
 (def %cir-registry-evictions-box    (make-atomic-fxbox 0))
 (def %cir-shutdown-cleanups-box     (make-atomic-fxbox 0))
+(def %cir-release-faults-box        (make-atomic-fxbox 0))
+
+(def (causal-ir-release-fault-count) => :fixnum
+  (:- (atomic-fxbox-ref %cir-release-faults-box 'acquire) :fixnum))
+
+(def (reset-causal-ir-release-fault-count!) => :void
+  (atomic-fxbox-set! %cir-release-faults-box 0 'release)
+  (void))
+
+(def (%cir-release-step! (thunk : :procedure)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %cir-release-faults-box 1 'relaxed)
+      (void))
+    (lambda ()
+      (thunk)
+      (void))))
 
 (def (causal-ir-record-request-served!)
   (atomic-fxbox-fetch-add! %cir-requests-served-box 1 'relaxed)
@@ -215,25 +234,25 @@
       (unwind-protect
         (begin
           (when (decision-head-prefix-cache? (cir-device-cache-residual-pcache mc))
-            (with-catch void
+            (%cir-release-step!
               (lambda () (decision-head-prefix-cache-release! (cir-device-cache-residual-pcache mc)))))
           (let ((sid (cir-device-cache-root-slot mc))
                 (eff-sess (or sess (cir-device-cache-owner-sess mc))))
             (set! (cir-device-cache-root-slot mc) -1)
             (set! (cir-device-cache-root-toks mc) '())
             (when (and eff-sess (fx>= sid 0))
-              (with-catch void
+              (%cir-release-step!
                 (lambda ()
                   (let ((pool (model-session-gdn-pool eff-sess)))
                     (gdn-pool-release-slot! pool sid)))))
             (when (star-root-prefix-pool? (cir-device-cache-star-root-pool mc))
-              (with-catch void
+              (%cir-release-step!
                 (lambda ()
                   (star-root-pool-release-all!
                     (cir-device-cache-star-root-pool mc)
                     (and eff-sess (model-session-gdn-pool eff-sess)))))))
           (when (procedure? on-release-hook)
-            (with-catch void (lambda () (on-release-hook mc))))
+            (%cir-release-step! (lambda () (on-release-hook mc))))
           (atomic-fxbox-fetch-add! %cir-shutdown-cleanups-box 1 'relaxed)
           #t)
         (begin
@@ -391,5 +410,6 @@
     (payload-rejects       . ,(atomic-fxbox-ref %cir-payload-rejects-box 'acquire))
     (registry-evictions    . ,(atomic-fxbox-ref %cir-registry-evictions-box 'acquire))
     (shutdown-cleanups     . ,(atomic-fxbox-ref %cir-shutdown-cleanups-box 'acquire))
+    (release-faults        . ,(atomic-fxbox-ref %cir-release-faults-box 'acquire))
     (registry-size         . ,(causal-ir-registry-size))
     (registry-capacity     . ,(causal-ir-registry-capacity))))

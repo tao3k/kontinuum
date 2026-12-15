@@ -238,8 +238,8 @@
                                      (kv-paged       . 15)
                                      (emmu-vm        . 15)))
                           (else default-server-lane-weights)))
-           (active-lw-b  (box init-lw))
-           (active-res-b (box min-res))
+           (active-lw-b  (make-atomic-box init-lw))
+           (active-res-b (make-atomic-box min-res))
            (init-strat   (.mix (.o name: 'live-server-baseline
                                    lane-weights: init-lw
                                    cooldown-epochs: 2
@@ -274,8 +274,8 @@
            (apply-fn!    (lambda (strat)
                            (let ((nr (max min-res (:- (.@ strat host-reserve-bytes) :integer)))
                                  (lw (strategy-lane-weights strat)))
-                             (set-box! active-res-b nr)
-                             (when (pair? lw) (set-box! active-lw-b lw))
+                             (atomic-box-set! active-res-b nr (memory-order release))
+                             (when (pair? lw) (atomic-box-set! active-lw-b lw (memory-order release)))
                              (hash ("applied_name"       (:- (.@ strat name) :symbol))
                                    ("host_reserve_bytes" nr)
                                    ("lane_weights"       lw)))))
@@ -417,8 +417,8 @@
            (act-stage    (make-host-lane-actuator-stage
                            (append base-acts extra-actuators)
                            eff-usable eff-floor
-                           (lambda () (unbox active-lw-b))
-                           (lambda () (unbox active-res-b))
+                           (lambda () (atomic-box-ref active-lw-b (memory-order acquire)))
+                           (lambda () (atomic-box-ref active-res-b (memory-order acquire)))
                            probe-fn actuator-every 'host-lane-actuators))
            (eff-cr-en?   (if enable-crucible-cadence? #t #f))
            (eff-cr-cad   (if (and (fixnum? crucible-cadence-every) (fx> crucible-cadence-every 0))

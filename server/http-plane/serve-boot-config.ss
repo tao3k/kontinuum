@@ -13,7 +13,7 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .ref .slot?)
+        (only-in :clan/poo/object .def .@ .ref .slot? force-object)
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/profiles/config/presets
         :tao3k/kontinuum/runtime/config/dynamic-config
@@ -141,6 +141,7 @@
   spec-verify-rows:     384
   tile-catalog-dir:     ""
   crucible-drift-bps:   11500)
+(force-object ServeBootConfigBase.)
 
 (def (%sbc-nonempty? s)
   (and (string? s) (fx> (string-length s) 0)))

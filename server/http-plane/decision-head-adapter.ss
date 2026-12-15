@@ -18,7 +18,7 @@
                  host-http-server-make-static-mux
                  host-http-server-start!)
         :std/sync/atomic
-        (only-in :clan/poo/object .def .call)
+        (only-in :clan/poo/object .def .call force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
@@ -325,3 +325,7 @@
   (feature: 'decision-head-composed-serving-pipeline)
   (implementation: 'validation-and-vsync-guarded-decision-head-pipeline)
   (stages: DecisionHeadValidationStage. DecisionHeadEvalStage.))
+
+(for-each force-object
+          (list DecisionHeadAdapterEngine.
+                DecisionHeadTelemetryCollector.))
