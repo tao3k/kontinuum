@@ -79,12 +79,21 @@
     (host-storage-path-expand "gxi" (path-directory raw))
     raw))
 
+(def (%gxi-interpreter-bin? bin)
+  (and (string? bin)
+       (let ((bn (path-strip-directory bin)))
+         (or (string=? bn "gxi")
+             (string=? bn "gxtest")
+             (string-prefix? "gxi-" bn)))))
+
 (def (session-open-worker! sess (gxi-bin (car (host-process-command-line))) (port-override #f))
   (let* ((gxi-bin (%resolve-worker-gxi-bin gxi-bin))
          (port (or port-override (.@ sess tcp-port)))
          (p-opt (string-append "-:p" (number->string (fxmax 1 (host-os-port-processor-count)))))
-         (proc (host-process-spawn gxi-bin
-                                   (list p-opt (.@ sess worker-script) (number->string port))
+         (argv (if (%gxi-interpreter-bin? gxi-bin)
+                 (list p-opt (.@ sess worker-script) (number->string port))
+                 (list p-opt "worker" (number->string port))))
+         (proc (host-process-spawn gxi-bin argv
                                    stdin?: #f stdout?: #t stderr?: #f)))
     (let wait-ready ()
       (let ((line (read-line proc)))

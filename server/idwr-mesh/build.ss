@@ -23,6 +23,7 @@
         "packstore-tenant-auth-policy"
         "remote-moe-worker"
         "desktop-session"
+        "moe-worker-main"
         "standard-serving-codec"
         "state-handoff-codec"
         "state-handoff-state"

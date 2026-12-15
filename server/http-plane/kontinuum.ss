@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
+        (rename-in :tao3k/kontinuum/server/idwr-mesh/moe-worker-main (main worker-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
@@ -70,6 +71,8 @@
            (unless (fx= rc 0) (host-process-exit! rc))))
         ((gateway)
          (apply desktop-main (cons "serve" rest)))
+        ((worker)
+         (apply worker-main rest))
         ((mesh)
          (apply mesh-main rest))
         ((router)

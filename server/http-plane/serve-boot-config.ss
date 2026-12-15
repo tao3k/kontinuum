@@ -52,6 +52,7 @@
     "Usage:\n"
     (proto-format-cli-serve-usage) "\n"
     "  kontinuum gateway [http-port]\n"
+    "  kontinuum worker [worker-port]\n"
     (proto-format-cli-mesh-usage) "\n"
     (proto-format-cli-router-usage) "\n"
     "  kontinuum desktop [worker-port]\n"
@@ -98,6 +99,7 @@
    ((string=? (car args) "serve") (values 'serve (cdr args)))
    ((string=? (car args) "config") (values 'config (cdr args)))
    ((string=? (car args) "gateway") (values 'gateway (cdr args)))
+   ((string=? (car args) "worker") (values 'worker (cdr args)))
    ((or (string=? (car args) "mesh") (string=? (car args) "mesh-serve"))
     (values 'mesh (cdr args)))
    ((or (string=? (car args) "router") (string=? (car args) "cluster-router"))

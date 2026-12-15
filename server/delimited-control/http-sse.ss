@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc remote-moe-full-warm!)
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/wire/route-contract
@@ -481,6 +482,25 @@
                ((rc-http-request-line-match? rl "GET" "/v1/models")
                 (http-send-json! conn "200 OK"
                   (delimited-gateway-models-payload gw)))
+               ((rc-http-request-line-match? rl "POST" "/v1/models/warm")
+                (let* ((req   (if (fx> (string-length bd) 0) (http-parse-json-strict bd) (hash)))
+                       (m-str (if req (rc-opt-string req "model" "") "")))
+                  (if (or (not req) (eq? m-str 'invalid))
+                    (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-warm-body")))
+                    (let-values (((_c slot model-id)
+                                  (delimited-gateway-resolve-model-slot gw m-str bd)))
+                      (%with-serialized-big-admission! gw
+                        (lambda ()
+                          (%ensure-worker-alive! gw)
+                          (let* ((client (unbox (.@ (.@ gw session) client-box)))
+                                 (res    (remote-moe-full-warm! client slot)))
+                            (http-send-json! conn "200 OK"
+                              (hash ("status" "warm")
+                                    ("model" model-id)
+                                    ("slot" (cdr (assq 'active-slot res)))
+                                    ("vocab_size" (cdr (assq 'vocab-size res)))
+                                    ("warm_ms" (cdr (assq 'warm-ms res)))
+                                    ("worker_rss_mb" (cdr (assq 'rss-mb res))))))))))))
                ((delimited-gateway-handle-config-route! gw rl bd auth-hdr)
                 => (lambda (res)
                      (http-send-json! conn (car res) (cdr res))))

@@ -71,6 +71,7 @@
 
 (def +poo-staged-lib-cache+ (make-concurrent-table 16 equal? equal?-hash))
 (def +poo-staged-amx-cache+ (make-concurrent-table 32 equal? equal?-hash))
+(def +poo-msl-source-cache+ (make-concurrent-table 16 equal? equal?-hash))
 
 (.def (GraphKernelPipelineBase. self [GraphPipelineDefaultJson])
   .pipeline-key:
@@ -112,10 +113,19 @@
        u))
 
   .emit-base-msl:
-   (lambda () (c-tree->string (.call self .emit-base-unit)))
+   (lambda ()
+     (or (concurrent-table-ref +poo-msl-source-cache+ 'base #f)
+         (let ((s (c-tree->string (.call self .emit-base-unit))))
+           (concurrent-table-set! +poo-msl-source-cache+ 'base s)
+           s)))
 
   .emit-batch-msl:
-   (lambda () (c-tree->string (.call self .emit-batch-unit)))
+   (lambda ()
+     (let ((k (cons 'batch (.call self .pipeline-key))))
+       (or (concurrent-table-ref +poo-msl-source-cache+ k #f)
+           (let ((s (c-tree->string (.call self .emit-batch-unit))))
+             (concurrent-table-set! +poo-msl-source-cache+ k s)
+             s))))
 
   .amx-slot-matrix:
    (lambda ()
@@ -146,7 +156,7 @@
        #t))
 
   .stage-amx!:
-   (lambda (graph)
+   (lambda (graph (only-dtypes #f))
      (let ((tgt-sym   (string->symbol (.@ self target-id)))
            (qsyms     (map string->symbol (.@ self amx-qsyms)))
            (matrix    (.call self .amx-slot-matrix))
@@ -154,29 +164,30 @@
        (for-each
          (lambda (qsym)
            (let ((tt (graph-quant-sym->ggml-type qsym)))
-             (for-each
-               (lambda (entry)
-                 (let* ((slot (car entry))
-                        (fn   (cadr entry))
-                        (bm   (caddr entry))
-                        (key  (list graph slot tt tgt-sym bm)))
-                   (unless (concurrent-table-ref +poo-staged-amx-cache+ key #f)
-                     (let* ((k  (fn qsym bm tgt-sym))
-                            (rc (%invoke-gpu-prog-register-amx-pso!
-                                  graph slot tt
-                                  (staged-msl-kernel-msl-source k)
-                                  (staged-msl-kernel-fn-name k))))
-                       (when (= rc 0)
-                         (concurrent-table-set! +poo-staged-amx-cache+ key (staged-msl-kernel-digest-hex k))
-                         (set! installed (+ installed 1)))))))
-               matrix)))
+             (when (or (not only-dtypes) (memv tt only-dtypes))
+               (for-each
+                 (lambda (entry)
+                   (let* ((slot (car entry))
+                          (fn   (cadr entry))
+                          (bm   (caddr entry))
+                          (key  (list graph slot tt tgt-sym bm)))
+                     (unless (concurrent-table-ref +poo-staged-amx-cache+ key #f)
+                       (let* ((k  (fn qsym bm tgt-sym))
+                              (rc (%invoke-gpu-prog-register-amx-pso!
+                                    graph slot tt
+                                    (staged-msl-kernel-msl-source k)
+                                    (staged-msl-kernel-fn-name k))))
+                         (when (= rc 0)
+                           (concurrent-table-set! +poo-staged-amx-cache+ key (staged-msl-kernel-digest-hex k))
+                           (set! installed (+ installed 1)))))))
+                 matrix))))
          qsyms)
        installed))
 
   .stage-all!:
-   (lambda (graph (force? #f))
+   (lambda (graph (force? #f) (only-dtypes #f))
      (.call self .stage-libraries! graph force?)
-     (.call self .stage-amx! graph)))
+     (.call self .stage-amx! graph only-dtypes)))
 
 ;; -------------------------------------------------------------------------
 ;; Declarative Wait-Free CAS COW JSON Profile Registry

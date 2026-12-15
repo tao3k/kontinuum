@@ -22,6 +22,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/decode/types
+        (only-in :tao3k/kontinuum/runtime/decode/device-program
+                 gpu-prog-pos gpu-prog-op-count gpu-program-weight-dtypes gpu-program-n-weights)
+        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+                 graph-tape-compile-or-patch-range!)
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
@@ -36,6 +40,7 @@
   +op-idwr-full-prefill+
   +op-idwr-full-step+
   +op-idwr-full-stream+
+  +op-idwr-full-warm+
   make-full-rt-worker-state
   full-rt-worker-close!
   full-rt-worker-active?
@@ -44,8 +49,10 @@
   full-rt-worker-handle-prefill!
   full-rt-worker-handle-step!
   full-rt-worker-handle-stream!
+  full-rt-worker-handle-warm!
   remote-moe-full-prefill!
   remote-moe-full-step!
+  remote-moe-full-warm!
   remote-moe-full-stream!
   open-remote-moe-full-stream!
   remote-moe-full-stream-next!
@@ -56,6 +63,7 @@
 (def +op-idwr-full-prefill+ 25)
 (def +op-idwr-full-step+    26)
 (def +op-idwr-full-stream+  27)
+(def +op-idwr-full-warm+    28)
 (def +stream-status-token+  10)
 (def +stream-status-done+   11)
 
@@ -121,6 +129,108 @@
         (set! (full-rt-worker-ctx-backend st) #f)
         (set-box! (.@ host active-slot-box) slot)
         (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))))))
+
+(def (%prog-unique-weight-dtypes prog)
+  (let ((nw (:- (gpu-program-n-weights prog) :fixnum))
+        (wd (gpu-program-weight-dtypes prog)))
+    (if (or (fx<= nw 0) (not (vector? wd)))
+      #f
+      (let ((lim (fxmin nw (vector-length wd))))
+        (let lp ((i 0) (acc '()))
+          (if (fx>= i lim)
+            (if (null? acc) #f acc)
+            (let ((tt (vector-ref wd i)))
+              (lp (fx+ i 1) (if (memv tt acc) acc (cons tt acc))))))))))
+
+(def (%ensure-slot-backend-locked! (st : full-rt-worker-ctx) strat (use-span? : :boolean))
+  (or (full-rt-worker-ctx-backend st)
+      (let* ((rt   (full-rt-worker-ctx-rt st))
+             (prog (model-session-graph rt))
+             (pp   (active-graph-pipeline-profile)))
+        (if (.@ strat use-scheme-amx?)
+          (.call pp .stage-all! prog #f (%prog-unique-weight-dtypes prog))
+          (.call pp .stage-libraries! prog))
+        (let* ((act (make-metal-wave-actuator prog))
+               (b   (make-actuator-decode-backend
+                      act
+                      (model-session-eos-ids rt)
+                      (model-session-mtp-draft-fn rt)
+                      #f
+                      (lambda (na lslot . rest)
+                        (apply model-session-mtp-advance! rt na lslot rest))
+                      #f
+                      #f
+                      use-span?)))
+          (set! (full-rt-worker-ctx-backend st) b)
+          b))))
+
+(def (%sync-stream-live-kv-locked! (st : full-rt-worker-ctx) (pos-before : :fixnum)
+                                   (first-in-tok : :fixnum) emitted-rev)
+  (let* ((rt        (full-rt-worker-ctx-rt st))
+         (pos-after (if rt (:- (gpu-prog-pos (model-session-graph rt)) :fixnum) 0))
+         (delta     (fx- pos-after pos-before))
+         (fed-seq   (cons first-in-tok (reverse emitted-rev))))
+    (if (and (fx>= delta 0) (fx<= delta (length fed-seq)))
+      (let lp ((xs fed-seq) (k delta) (rev (full-rt-worker-ctx-live-kv-rev st)))
+        (if (or (fx<= k 0) (null? xs))
+          (begin
+            (set! (full-rt-worker-ctx-live-kv-rev st) rev)
+            (set! (full-rt-worker-ctx-live-kv-len st) pos-after))
+          (lp (cdr xs) (fx- k 1) (cons (car xs) rev))))
+      (when (not (fx= pos-after (full-rt-worker-ctx-live-kv-len st)))
+        (set! (full-rt-worker-ctx-live-kv-rev st) '())
+        (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
+
+;; Opcode 28 (`+op-idwr-full-warm+`): Serialized non-blocking slot pre-warm
+;; (loads mmap + staged libraries + model-present AMX PSOs under worker FIFO gate).
+(def (full-rt-worker-handle-warm! host st conn req seq close-moe-fn)
+  (with-catch
+    (lambda (e)
+      (display "[full-rt-worker] warm error: " (host-console-error-port))
+      (display-exception e (host-console-error-port))
+      (with-catch void (lambda ()
+        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 2 '(0)) 0 64 conn)
+        (force-output conn))))
+    (lambda ()
+      (let* ((slot  (max 1 (%get-u32 req 4)))
+             (entry (assv slot (.@ host profile-registry))))
+        (if (not entry)
+          (begin
+            (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 2 '(0)) 0 64 conn)
+            (force-output conn))
+          (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
+            (let* ((t0       (%now-us))
+                   (gguf     (list-ref (cdr entry) 1))
+                   (strat    (resolve-decode-strategy "tree-spec"))
+                   (was-warm? (and (full-rt-worker-ctx-rt st)
+                                   (fx= (full-rt-worker-ctx-active-slot st) slot)
+                                   (full-rt-worker-ctx-backend st))))
+              (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+              (%ensure-slot-backend-locked! st strat #f)
+              ;; Pure-CPU PSO pre-resolution (`0 MB` weight page-faults, zero GPU
+              ;; submit, zero residency pressure): resolves all B=1 decode and
+              ;; B=16 prefill Metal PSOs into `gpu-program-pso-cache` + `d->dyn_psos`.
+              (unless was-warm?
+                (let* ((rt   (full-rt-worker-ctx-rt st))
+                       (prog (model-session-graph rt))
+                       (nops (:- (gpu-prog-op-count prog) :fixnum))
+                       (tenc (make-metal-tape-encoder prog)))
+                  (when (fx> nops 0)
+                    (with-catch
+                      (lambda (e)
+                        (display "[full-rt-worker] warm PSO pre-resolve warning: " (host-console-error-port))
+                        (display-exception e (host-console-error-port)))
+                      (lambda ()
+                        (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
+                        (graph-tape-compile-or-patch-range! tenc 0 nops 16 0 #f 0))))))
+              (let* ((rt  (full-rt-worker-ctx-rt st))
+                     (vs  (model-session-vocab-size rt))
+                     (dt  (max 1 (- (%now-us) t0)))
+                     (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                (host-port-write-subu8vector!
+                  (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss))
+                  0 64 conn)
+                (force-output conn)))))))))
 
 (def (full-rt-worker-handle-prefill! host st conn req seq close-moe-fn)
   (with-catch
@@ -251,25 +361,10 @@
                     (let* ((use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
                            (strat (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
                                               (lambda () (resolve-decode-strategy strat-nm))))
-                           (bk    (or (full-rt-worker-ctx-backend st)
-                                      (let* ((prog (model-session-graph rt))
-                                             (pp   (active-graph-pipeline-profile)))
-                                        (if (.@ strat use-scheme-amx?)
-                                          (.call pp .stage-all! prog)
-                                          (.call pp .stage-libraries! prog))
-                                        (let* ((act (make-metal-wave-actuator prog))
-                                               (b   (make-actuator-decode-backend
-                                                      act
-                                                      (model-session-eos-ids rt)
-                                                      (model-session-mtp-draft-fn rt)
-                                                      #f
-                                                      (lambda (na lslot . rest)
-                                                        (apply model-session-mtp-advance! rt na lslot rest))
-                                                      #f
-                                                      #f
-                                                      use-span?)))
-                                          (set! (full-rt-worker-ctx-backend st) b)
-                                          b))))
+                           (bk    (%ensure-slot-backend-locked! st strat use-span?))
+                           (pos-before   (full-rt-worker-ctx-live-kv-len st))
+                           (first-in-tok (:- (model-session-next-input-tok rt) :fixnum))
+                           (emitted-rev  (box '()))
                            (out-u8   (make-u8vector 256 0))
                            (wave-buf (make-u8vector 24576 0))
                            (wave-pos (box 0))
@@ -294,6 +389,7 @@
                       ;; 2. Stream tokens via Span-First, Epistemic, or modular decode engine
                       (let* ((emit-token!
                               (lambda (tok-id)
+                                (set-box! emitted-rev (cons tok-id (unbox emitted-rev)))
                                 (unless (unbox broken?)
                                   (let* ((st-i (unbox step-box))
                                          (plen (model-session-decode-token->utf8! rt tok-id #f out-u8))
@@ -363,7 +459,10 @@
                                      (decode-telemetry-draft-accepted tel)
                                      (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
                                      (inexact->exact (round (decode-telemetry-elapsed-ms tel))))))))
-                             ;; 3. Flush any pending trailing UTF-8 bytes at EOS
+                             ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
+                             (_kv-sync (unless use-span?
+                                         (%sync-stream-live-kv-locked!
+                                           st pos-before first-in-tok (unbox emitted-rev))))
                              (eos-len (if (unbox broken?) 0
                                           (model-session-decode-token->utf8! rt 0 #t out-u8)))
                              (rss-end (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
@@ -527,6 +626,26 @@
          (else
           (remote-moe-full-stream-close! h)
           (error "remote-moe-full-stream-next!: worker stream error status" st)))))))
+
+(def (remote-moe-full-warm! client slot)
+  (let* ((seq  (+ (unbox (.@ client seq-box)) 1))
+         (_    (set-box! (.@ client seq-box) seq))
+         (req  (%enc-frame +op-idwr-full-warm+ seq 0 (list slot)))
+         (conn (host-transport-open-tcp-client
+                 (list server-address: (.@ client host-addr)
+                       port-number:    (.@ client tcp-port)
+                       coalesce:       #f))))
+    (try
+      (host-port-write-subu8vector! req 0 64 conn)
+      (force-output conn)
+      (let ((rep (%read-exact-bytes conn 64)))
+        (unless (and rep (= (%get-u32 rep 0) +full-rpc-magic+) (= (%get-u32 rep 3) 1))
+          (error "remote-moe-full-warm!: worker error" slot))
+        `((active-slot . ,(%get-u32 rep 4))
+          (vocab-size  . ,(%get-u32 rep 5))
+          (warm-ms     . ,(/ (%get-u32 rep 6) 1000.0))
+          (rss-mb      . ,(%get-u32 rep 7))))
+      (finally (with-catch void (lambda () (host-port-close! conn)))))))
 
 ;; Convenience wrapper for non-continuation callers.
 (def (remote-moe-full-stream! client slot turns-str max-tokens

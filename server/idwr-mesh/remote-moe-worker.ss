@@ -446,6 +446,9 @@
                                     ((= op +op-idwr-full-stream+)
                                      (full-rt-worker-handle-stream! host (.@ host full-rt-state) conn req seq
                                        (lambda () (moe-host-close-sliding-only! host))))
+                                    ((= op +op-idwr-full-warm+)
+                                     (full-rt-worker-handle-warm! host (.@ host full-rt-state) conn req seq
+                                       (lambda () (moe-host-close-sliding-only! host))))
                                     (else
                                      (let ((rep
                                              (cond

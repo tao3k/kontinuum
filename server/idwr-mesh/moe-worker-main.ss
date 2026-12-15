@@ -1,0 +1,114 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unified AOT Production Single-Active-Big-MoE `fast-rpc` Worker Entrypoint
+;;; (`server/idwr-mesh/moe-worker-main.ss`, invoked via `kontinuum worker <port>`).
+;;;   - Zero `gxi` `dlopen` overhead when spawned from the unified `kontinuum` binary.
+;;;   - Zero idle GPU memory at `MOE_WORKER_READY`: the sliding-MoE inline router
+;;;     (`OpenJev-4B MXFP4`) is initialized strictly on demand if/when a sliding-MoE
+;;;     routing RPC arrives, never blocking full-model chat startup.
+;;;   - Zero polling sleep: awaits shutdown via native `:std/sync/completion`.
+
+(import :std/sync/completion
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-storage-file-exists? host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
+                 host-models-root)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
+                 host-console-displayln host-console-flush-stdout!))
+
+(export
+  run-idwr-moe-worker!
+  main)
+
+(def (%resolve-worker-model-optional rel)
+  (let* ((root (host-models-root))
+         (c1   (and (string? root) (fx> (string-length root) 0)
+                    (host-storage-path-expand rel root))))
+    (and c1 (host-storage-file-exists? c1) c1)))
+
+(def (%build-worker-profile-registry)
+  (let ((g4-gguf (%resolve-worker-model-optional "Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
+        (q4-gguf (%resolve-worker-model-optional "Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
+        (q4-ple  (%resolve-worker-model-optional "Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"))
+        (oj-q4   (%resolve-worker-model-optional "openjev-4b/backbone-q4_0.gguf")))
+    (append
+      (if g4-gguf
+        (list (cons 1 (list "Gemma-4-26B-A4B" g4-gguf (runtime-scratch-path "idwr_gemma26b.kidx") 30 832 5 128)))
+        '())
+      (if q4-gguf
+        (list (cons 2 (if q4-ple
+                        (list "Qwen4-35B-A3B" q4-gguf (runtime-scratch-path "idwr_qwen35b_s1.kidx") 40 600 8 256
+                              q4-ple (runtime-scratch-path "idwr_qwen35b_s2_ple.kidx"))
+                        (list "Qwen4-35B-A3B" q4-gguf (runtime-scratch-path "idwr_qwen35b_s1.kidx") 40 600 8 256))))
+        '())
+      (if oj-q4
+        (list (cons 3 (list "OpenJEV-4B" oj-q4 (runtime-scratch-path "idwr_openjev4b.kidx") 32 256 8 0)))
+        '()))))
+
+(def (run-idwr-moe-worker! (tcp-port : :fixnum))
+  (let* ((registry   (%build-worker-profile-registry))
+         (router-mu  (make-completion-fifo-gate 'idwr-lazy-inline-router))
+         (rt-box     (box #f))
+         (sc-box     (box #f))
+         (ensure-router!
+           (lambda ()
+             (with-completion-fifo-gate router-mu
+               (or (unbox sc-box)
+                   (let* ((oj-gguf (%resolve-worker-model-optional "openjev-4b/backbone-mxfp4.gguf"))
+                          (oj-head (%resolve-worker-model-optional "openjev-4b/decision_head.safetensors")))
+                     (unless (and oj-gguf oj-head)
+                       (error "Worker lazy inline router assets not found" oj-gguf oj-head))
+                     (let* ((rt (idwr-emmu-rt-open oj-gguf oj-head backend: "metal"
+                                                   max-ssm-slots: 2 max-batch: 128 max-seq-len: 512))
+                            (sc (idwr-emmu-scope-open rt emmu-slot: 0 weaver-domain: 42 max-blocks: 64))
+                            (gh (make-u8vector 16 42)))
+                       (unless (idwr-emmu-scope-publish!
+                                 sc (string->bytes "idwr-moe-worker-root")
+                                 (s32vector 100 200 300 400 500 600 700 800
+                                            900 1000 1100 1200 1300 1400 1500 1600)
+                                 gh)
+                         (idwr-emmu-scope-close! sc)
+                         (idwr-emmu-rt-close! rt)
+                         (error "Worker lazy OpenJev publish failed"))
+                       (set-box! rt-box rt)
+                       (set-box! sc-box sc)
+                       sc))))))
+         (oj-decide-fn
+           (lambda (task-tok)
+             (let ((sc (ensure-router!)))
+               (let-values (((ok? op om _st)
+                             (idwr-emmu-scope-decide!
+                               sc 42 (s32vector (+ 70 task-tok))
+                               (s32vector 11 12 13 14) (u32vector 2 2) 2)))
+                 (unless ok? (error "Worker live OpenJev route decide failed"))
+                 (values (u32vector-ref om 0)
+                         (inexact->exact (round (* 1000.0 (f32vector-ref op 20)))))))))
+         (host     (make-single-active-big-moe-host registry 0 oj-decide-fn))
+         (done-cmp (make-completion 'idwr-moe-worker-shutdown))
+         (srv      (spawn-moe-fast-rpc-server! tcp-port host
+                     (lambda () (completion-try-post! done-cmp #t)))))
+    (try
+      (host-console-displayln "MOE_WORKER_READY port=" tcp-port " openjev_slot=0 lazy=1")
+      (host-console-flush-stdout!)
+      (completion-wait! done-cmp)
+      (finally
+        (stop-moe-fast-rpc-server! srv)
+        (moe-host-close! host)
+        (with-completion-fifo-gate router-mu
+          (let ((sc (unbox sc-box))
+                (rt (unbox rt-box)))
+            (when sc (with-catch void (lambda () (idwr-emmu-scope-close! sc))) (set-box! sc-box #f))
+            (when rt (with-catch void (lambda () (idwr-emmu-rt-close! rt))) (set-box! rt-box #f))))
+        (host-console-displayln "MOE_WORKER_STOPPED")
+        (host-console-flush-stdout!)))))
+
+(def (main . args)
+  (let ((port (if (pair? args) (or (string->number (car args)) 19427) 19427)))
+    (run-idwr-moe-worker! port)))

@@ -671,6 +671,26 @@ def run_chat_session(
     )
     if is_idwr:
         print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
+
+    def _trigger_bg_warm(target_model: str) -> None:
+        if not is_idwr or not target_model:
+            return
+        def _warm() -> None:
+            try:
+                body = json.dumps({"model": target_model}).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{base_url.rstrip('/')}/models/warm",
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=180) as _resp:
+                    _resp.read()
+            except Exception:
+                pass
+        threading.Thread(target=_warm, daemon=True).start()
+
+    _trigger_bg_warm(model)
     print(
         "Commands: /models, /model <id>, /strategy <name>, /reset, /stats, /metrics, "
         "/logs, /max <N>, /temp <F>, /stream, /help, /quit\n"
@@ -708,6 +728,7 @@ def run_chat_session(
             target = user_text.split(None, 1)[1].strip()
             if target:
                 model = target
+                _trigger_bg_warm(model)
                 print(f"[model={model}]\n")
             continue
         if user_text.startswith("/strategy "):

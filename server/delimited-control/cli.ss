@@ -625,6 +625,23 @@
          (else
           (lp tl hport model-root g-gguf q-gguf)))))))
 
+(def (%make-lazy-gguf-tokenizer path)
+  (let ((tok-box (box #f)))
+    (values
+      (lambda ()
+        (or (unbox tok-box)
+            (begin
+              (unless (and (string? path) (host-storage-file-exists? path))
+                (error "delimited-cli serve: lazy tokenizer GGUF unavailable" path))
+              (let ((t (open-gguf-bpe-tokenizer path)))
+                (set-box! tok-box t)
+                t))))
+      (lambda ()
+        (let ((t (unbox tok-box)))
+          (when t
+            (set-box! tok-box #f)
+            (gguf-tok-close! t)))))))
+
 (def (main . args)
   ;; `kontinuum serve [http-port] [--model-root DIR] [--gemma-gguf PATH] [--qwen-gguf PATH]`
   ;; launches the OpenAI SSE gateway; `kontinuum [worker-port]` launches the interactive REPL.
@@ -632,25 +649,22 @@
     (let-values (((hport model-root g-arg q-arg) (%parse-delimited-serve-args (cdr args))))
       (let* ((wport  (+ hport 1))
              (g-path (or g-arg (%discover-gguf-under-root model-root "gemma")))
-             (q-path (or q-arg (%discover-gguf-under-root model-root "qwen")))
-             (_      (unless (and g-path q-path)
-                       (error "delimited-cli serve: unable to resolve tokenizer GGUF paths; pass --gemma-gguf and --qwen-gguf or populate --model-root"
-                              model-root g-path q-path)))
-             (tok-g  (open-gguf-bpe-tokenizer g-path))
-             (tok-q  (open-gguf-bpe-tokenizer q-path))
-             (sess   (make-desktop-session-controller wport))
-             (plane  (make-idwr-delimited-control-plane sess))
-             (gw     (make-openai-sse-gateway hport sess plane tok-g tok-q)))
-        (try
-          (session-open-worker! sess)
-          (start-openai-sse-gateway! gw)
-          (host-console-displayln "KONTINUUM_OPENAI_SSE_READY http://" (host-default-loopback-address) ":" hport " (0 MB GPU Coordinator)")
-          (host-console-flush-stdout!)
-          (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
-          (finally
-            (stop-openai-sse-gateway! gw)
-            (session-close! sess)
-            (gguf-tok-close! tok-g)
-            (gguf-tok-close! tok-q)))))
+             (q-path (or q-arg (%discover-gguf-under-root model-root "qwen"))))
+        (let-values (((tok-g close-tok-g!) (%make-lazy-gguf-tokenizer g-path))
+                     ((tok-q close-tok-q!) (%make-lazy-gguf-tokenizer q-path)))
+          (let* ((sess  (make-desktop-session-controller wport))
+                 (plane (make-idwr-delimited-control-plane sess))
+                 (gw    (make-openai-sse-gateway hport sess plane tok-g tok-q)))
+            (try
+              (session-open-worker! sess)
+              (start-openai-sse-gateway! gw)
+              (host-console-displayln "KONTINUUM_OPENAI_SSE_READY http://" (host-default-loopback-address) ":" hport " (0 MB GPU Coordinator)")
+              (host-console-flush-stdout!)
+              (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
+              (finally
+                (stop-openai-sse-gateway! gw)
+                (session-close! sess)
+                (close-tok-g!)
+                (close-tok-q!)))))))
     (let ((port (if (pair? args) (or (string->number (car args)) 19437) 19437)))
       (run-idwr-desktop-cli! port #f))))
