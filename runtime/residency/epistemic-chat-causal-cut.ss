@@ -61,10 +61,14 @@
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session-mb-pool
                  epistemic-wave-session-suffix-drv
+                 epistemic-wave-session-epistemic-ctx-opt
                  epistemic-wave-session-entropy-gov
                  pb-session-discard-pending-r1!
                  pb-session-flush!
                  pb-session-seed-tokens!)
+        (only-in :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
+                 epistemic-context-wave-bridge?
+                 epistemic-context-bridge-seed-grounded-nodes!)
         (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
                  execute-mcone-single-request!
                  thought-mcone-report-converged?
@@ -352,6 +356,14 @@
                    (ftape    (append ls.active-cut-tokens q-toks)))
               (set! (epistemic-chat-driver-cur-tok drv) last-tok)
               (set! (epistemic-chat-driver-tape-ids drv) ftape)
+              (let ((ecb (epistemic-wave-session-epistemic-ctx-opt (epistemic-chat-driver-wave-sess drv))))
+                (when (epistemic-context-wave-bridge? ecb)
+                  (let* ((dom   (ics-tenant-scope-domain-id tenant))
+                         (g-nd  (vector dom #f #f ls.active-cut-tokens))
+                         (sh-ns (map (lambda (_sid) (vector dom #f #t '()))
+                                     (epistemic-causal-cut-plan-shadowed-ids cplan))))
+                    ;; Theorem `CD-1a`: index ONLY grounded non-shadowed/non-defeated `CausalCut` tokens!
+                    (epistemic-context-bridge-seed-grounded-nodes! ecb dom (cons g-nd sh-ns) clear-prev?: #t))))
               (%seed-drafters! drv ftape)
               (let-values (((rtxt rids dms _nanc) (epistemic-chat-generate-turn! drv max-tokens)))
                 (let* ((arec (and evict-chatter?

@@ -606,7 +606,7 @@
       ;;    and upgraded Dual-N `BN=64` Shared-`sA` `Q4_0_GPU` tiles with ZERO raw vendor GPU tokens!
       (for-each
         (lambda (L)
-          (check (= (length (emit-moe-gdn-decode-tiles-ast L)) 5) => #t))
+          (check (= (length (emit-moe-gdn-decode-tiles-ast L)) 7) => #t))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (check (%sexp-contains-sym? (emit-moe-gdn-decode-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
@@ -662,7 +662,7 @@
     (test-case "26. Lean Theorems 32, 35 & 36: 5-Backend Deterministic Split-K, 256t Dual-K Reg m1 & Dual-Proj"
       (for-each
         (lambda (L)
-          (check (= (length (emit-split-k-quant-tiles-ast L)) 7) => #t))
+          (check (= (length (emit-split-k-quant-tiles-ast L)) 8) => #t))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (check (%sexp-contains-sym? (emit-split-k-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)

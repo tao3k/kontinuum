@@ -415,7 +415,10 @@
          (when (or conf? (and split? (fx= tt 23) (or (fx= B 3) (fx= B 4)))) (tape-patch-collector-mark-non-dyadic! col))
          (cond
            ((and (= B 1) (= expert-budget 0) (not split?) (= tt 2))
-            (%emit-tg! enc (%pso enc 0 "mg_moe_gu_fused_q4_0") (%ceil-div ff-e 16) eff-k 1 128 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))) `((4 ,H) (5 ,ff-e) (6 ,act))))
+            (let ((f1 (%pso enc 1 "mg_moe_gu_b1_q4_0")))
+              (if f1
+                (%emit-tg! enc f1 (%ceil-div ff-e 4) eff-k 1 64 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))) `((4 ,H) (5 ,ff-e) (6 ,act)))
+                (%emit-tg! enc (%pso enc 0 "mg_moe_gu_fused_q4_0") (%ceil-div ff-e 16) eff-k 1 128 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))) `((4 ,H) (5 ,ff-e) (6 ,act))))))
            ((and (not conf?) (<= B 3) (= expert-budget 0) split? (= tt 23) (%pso enc 1 "mg_moe_gu_b1_iq4xs"))
             => (lambda (fi) (%emit-btg! enc col fi (%ceil-div ff-e 4) (* B eff-k) 64 `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1)) (4 ,(%h-scratch b2))) `((5 ,H) (6 ,ff-e) (7 ,act) (8 ,eff-k)) 0 -1 eff-k)))
            ((and (= B 1) (= expert-budget 0) split? (memv tt '(13 23)))
@@ -472,6 +475,8 @@
          (cond
            ((and (not conf?) (<= B 3) (= expert-budget 0) (= tt 12) (%pso enc 1 "mg_moe_dn_b1_q4_k"))
             => (lambda (fq4k) (%emit-btg! enc col fq4k (%ceil-div H 4) B 64 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3))) `((5 ,H) (6 ,ff-e) (7 ,eff-k)) 0 -1)))
+           ((and (= B 1) (= expert-budget 0) (= tt 2) (fx<= eff-k 8) (%pso enc 1 "mg_moe_down_b1_q4_0"))
+            => (lambda (fd) (%emit-tg! enc fd (%ceil-div H 4) 1 1 256 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3))) `((5 ,H) (6 ,ff-e) (7 ,eff-k)))))
            ((and (= B 1) (= expert-budget 0) (memv tt '(2 12 13)))
             (%emit-tg! enc (%pso enc 0 (case tt ((12) "mg_moe_down_q4_k") ((13) "mg_moe_down_q5_k") (else "mg_moe_down_q4_0")))
                        (%ceil-div H 16) 1 1 128 1 1

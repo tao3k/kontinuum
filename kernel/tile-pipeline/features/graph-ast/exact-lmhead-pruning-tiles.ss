@@ -256,13 +256,23 @@
 
 ;; Kernel 3: Coalesced 128B MSB-3 Coarse Upper-Bound + Block Argmax (`M in {1, 4, 8, 16}`).
 ;; Writes `ub_out[m*V+vid]` (L2-resident!) and per-TG max coarse `(blk_val, blk_idx)` for self-seeding.
+;; Law 15 Upgrade (`M = 1`): `NR = 8` (`rpt = 32`, `2x` X reuse + `2x` faster self-seed) and
+;; literal `0-ULP` IEEE-754 `0x64006400` FP16 magic-bias bit-unpacking (ZERO `int->float` stalls!).
 (def (%emit-msb3-prune L M)
   (let* ((wide? (> M 4))
-         (NR    (if wide? 2 4))
+         (m1?   (= M 1))
+         (NR    (cond (m1? 8) (wide? 2) (else 4)))
          (rpt   (* 4 NR))
          (rs    (%iota NR))
          (ms    (%iota M))
-         (nm    (%sym "mg_lmhead_q6k_msb3_prune_m" M)))
+         (nm    (%sym "mg_lmhead_q6k_msb3_prune_m" M))
+         (unpack-pair
+           (lambda (u-expr)
+             `(- ,(.call L .u32-as-f16x2
+                    `(bit-or (bit-or (bit-and ,u-expr (u 7))
+                                     (shl (bit-and ,u-expr (u 56)) (u 13)))
+                             (u 1677747200)))
+                 h1024))))
     (.call L .kernel-1d nm
       (list (.call L .buf-arg (.call L .gptr-ro 'uint)   'W_msb3 0)
             (.call L .buf-arg (.call L .gptr-ro 'ushort) 'D_msb3 1)
@@ -285,6 +295,7 @@
         (decl uint nb (shr H (int 8)))
         (decl ulong row_u32 (* (call ulong nb) (ul 32)))
         (decl uint x_l8 (* lane (u 8)))
+        (decl half2 h1024 (call half2 ,(.call L .f16-lit 1024.0)))
         ,(.call L .local-arr 'float 'scv (* 4 M))
         ,(.call L .local-arr 'uint  'sci (* 4 M))
         (if (== lane (u 0))
@@ -367,16 +378,14 @@
                                  (decl float scd (* ,dr (call float (call char (shr ,wr (u 24))))))
                                  (decl float scd8 (* scd (f 8.0)))
                                  (decl float scd285 (* scd (f 28.5)))
-                                 (decl float4 qlo (call float4
-                                                    (call float (bit-and ,wr (u 7)))
-                                                    (call float (bit-and (shr ,wr (u 3)) (u 7)))
-                                                    (call float (bit-and (shr ,wr (u 6)) (u 7)))
-                                                    (call float (bit-and (shr ,wr (u 9)) (u 7)))))
-                                 (decl float4 qhi (call float4
-                                                    (call float (bit-and (shr ,wr (u 12)) (u 7)))
-                                                    (call float (bit-and (shr ,wr (u 15)) (u 7)))
-                                                    (call float (bit-and (shr ,wr (u 18)) (u 7)))
-                                                    (call float (bit-and (shr ,wr (u 21)) (u 7)))))
+                                 (decl half2 hq0 ,(unpack-pair wr))
+                                 (decl half2 hq1 ,(unpack-pair `(shr ,wr (u 6))))
+                                 (decl half2 hq2 ,(unpack-pair `(shr ,wr (u 12))))
+                                 (decl half2 hq3 ,(unpack-pair `(shr ,wr (u 18))))
+                                 (decl float4 qlo (call float4 (call float (field hq0 x)) (call float (field hq0 y))
+                                                               (call float (field hq1 x)) (call float (field hq1 y))))
+                                 (decl float4 qhi (call float4 (call float (field hq2 x)) (call float (field hq2 y))
+                                                               (call float (field hq3 x)) (call float (field hq3 y))))
                                  ,@(map (lambda (m)
                                           `(+= ,(%sym "a" r "_" m)
                                                (- (* scd8 (+ ,(.call L .dot 'qlo (%sym "xlo" m))

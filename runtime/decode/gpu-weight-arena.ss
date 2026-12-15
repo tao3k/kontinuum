@@ -104,7 +104,7 @@
    (sk-buf            : :fixnum)
    (p-rglu-m1         : :fixnum) (p-rglu-m2         : :fixnum) (p-rglu-m4         : :fixnum)
    (p-glu-m8          : :fixnum) (p-glu-m16         : :fixnum)
-   (p-rms-glu-m8      : :fixnum) (p-rms-glu-m16     : :fixnum)
+   (p-rms-glu-m1      : :fixnum) (p-rms-glu-m8      : :fixnum) (p-rms-glu-m16     : :fixnum)
    (p-rlm-m1          : :fixnum) (p-rlm-dk-m1       : :fixnum) (p-lm-m8           : :fixnum) (p-lm-m16          : :fixnum)
    (p-argmax-red      : :fixnum) (p-f32-dual        : :fixnum)
    (fusion-plan       : :vector)
@@ -308,7 +308,7 @@
             sk-b
             (%pso1 prog "mg_glu_q4reg_m1")    (%pso1 prog "mg_glu_q4reg_m2")    (%pso1 prog "mg_glu_q4reg_m4")
             (%pso1 prog "mg_glu_q4gpu_m8")    (%pso1 prog "mg_glu_q4gpu_m16")
-            (%pso1 prog "mg_rmsnorm_glu_q4gpu_m8") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m16")
+            (%pso1 prog "mg_rmsnorm_glu_q4reg_ds_m1") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m8") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m16")
             (%pso1 prog "mg_lmhead_q4reg_m1") (%pso1 prog "mg_lmhead_q4reg_dk_m1") (%pso1 prog "mg_lmhead_q4gpu_m8") (%pso1 prog "mg_lmhead_q4gpu_m16")
             (%pso1 prog "mg_argmax_reduce_b") (%pso1 prog "mg_qmm_f32_dual_concat_b")
             fplan n-rglu n-add n-q4c n-f32c 1)))))))
@@ -407,11 +407,15 @@
                   (when (or (fx> bc max-b) (fx< lo min-b))
                     (tape-patch-collector-mark-non-dyadic! col))))
               (cond
-                ;; Fused Pattern 0: Wide-wave `RMSNORM + GLU_LINEAR(Q4_0)` (`2` ops -> `1` dispatch,
-                ;; `B in [3..64]` or `[5..64]` under `reg128-m1`, dead `x-norm`, literal `0-ULP`).
+                ;; Fused Pattern 0: `RMSNORM + GLU_LINEAR(Q4_0)` (`2` ops -> `1` dispatch,
+                ;; `B = 1` via Law 15 `mg_rmsnorm_glu_q4reg_ds_m1` (`4 KiB` SRAM, literal `0-ULP`!)
+                ;; AND `B in [3..64]` via `mg_rmsnorm_glu_q4gpu_m8/m16`).
                 ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'rmsnorm-glu)
-                      (fx>= B (if (eq? mode 'reg128-m1) 5 3)) (fx<= B 64))
-                 (let ((rpso (if (fx<= B 8) a.p-rms-glu-m8 a.p-rms-glu-m16)))
+                      (or (and reg? (fx= B 1) (fx>= a.p-rms-glu-m1 0) (fx<= (vector-ref fp 8) 4096))
+                          (and (fx>= B (if (eq? mode 'reg128-m1) 5 3)) (fx<= B 64))))
+                 (let ((rpso (cond ((fx= B 1)  a.p-rms-glu-m1)
+                                   ((fx<= B 8) a.p-rms-glu-m8)
+                                   (else       a.p-rms-glu-m16))))
                    (if (fx< rpso 0)
                      (chain i op B emit-tg! rem)
                      (let* ((wn   (vector-ref fp 1)) (eps  (vector-ref fp 2))
@@ -513,10 +517,11 @@
                                     (tape-patch-record-batch-ceil-div! col (fx+ bg0 12) 1 16)
                                     (tape-patch-record-batch-mul! col (fx+ bg0 184) 1))
                                   1))))))
-                       ;; `B=1`: `Q4GpuReg m1`; `B=2..64`: 2D batch-tiled MMA `Q4GpuTile m8/m16`!
+                       ;; `B=1`: `Q4GpuReg m1` (`128t` sequential beats `256t` `dk_m1` on both `avg` & `min`!);
+                       ;; `B=2..64`: 2D batch-tiled MMA `Q4GpuTile m8/m16`!
                        ((fx= k +mg-op-lm-head-argmax+)
                         (let* ((bid (hash-get wmap (u32vector-ref op 9)))
-                               (use-dk1? (and reg? (not (eq? mode 'reg128-m1)) (fx= B 1) (fx>= a.p-rlm-dk-m1 0)))
+                               (use-dk1? #f)
                                (pso (cond (use-dk1?             a.p-rlm-dk-m1)
                                           ((and reg? (fx= B 1)) a.p-rlm-m1)
                                           ((fx<= B 8)           a.p-lm-m8)

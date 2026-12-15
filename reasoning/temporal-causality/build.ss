@@ -25,6 +25,7 @@
         "epistemic-sediment-lifecycle"
         "epistemic-causal-cut"
         "epistemic-causal-admission-gate"
+        "epistemic-context-drafter"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"

@@ -37,6 +37,7 @@
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/dflash-block-drafter
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/banked-gdn-pool
         :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
@@ -200,7 +201,9 @@
                      min-b: 1 max-b: 64)))
          (pvm-b  (and enable-pvm?
                       (persistent-megakernel-bank-create!
-                        g k-res: pvm-k-res q4gpu-arena: q4ar)))
+                        g k-res: pvm-k-res
+                        profile: (if (eq? enable-pvm? 'direct-proj) 'direct-proj 'full-pvm)
+                        q4gpu-arena: q4ar)))
          (pvm-al (cond
                    ((and (eq? enable-pvm? 'autotune) (persistent-megakernel-bank? pvm-b))
                     (let* ((raw-res (c4-rewriter-stack-with-pvm-suspended
@@ -273,7 +276,8 @@
                     trace-jit-opt)
                    (enable-trace-jit? (create-trace-jit-wave-bridge prog-opt: g quotient-opt: qsess))
                    (else #f)))
-         (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp trace-jit-opt: tjb))
+         (ecb    (create-epistemic-context-wave-bridge g pruner-opt: prn))
+         (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp trace-jit-opt: tjb epistemic-ctx-opt: ecb))
          (_dfgov (when dflash
                    (set! (dflash-block-engine-governor dflash)
                          (epistemic-wave-session-entropy-gov ws))

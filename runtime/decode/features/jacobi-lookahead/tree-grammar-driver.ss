@@ -30,6 +30,7 @@
         "../../eagle-tree-draft-engine.ss"
         "../../dflash-block-drafter.ss"
         "../../trace-jit-wave-bridge.ss"
+        "../../epistemic-context-wave-bridge.ss"
         "../structural-grammar/types.ss"
         "../structural-grammar/engine.ss"
         "types.ss"
@@ -50,7 +51,7 @@
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
   pb-session-seed-tokens! pb-session-seed-delta-tokens!
-  pb-session-attach-grammar! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-attach-grammar! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-flush! pb-session-discard-pending-r1!
   pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
   EpistemicWaveDriver.)
 
@@ -206,7 +207,7 @@
 (defstruct epistemic-wave-session
   ((jdrv : jacobi-device-driver) (mb-pool : multi-branch-draft-pool) (suffix-drv : suffix-window-drafter)
    (grammar-opt : :t) (grammar-raw-opt : :t) (grammar-hard-r1? : :boolean)
-   (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (dflash-opt : :t) (trace-jit-opt : :t) (entropy-gov : entropy-tree-governor)
+   (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (dflash-opt : :t) (trace-jit-opt : :t) (epistemic-ctx-opt : :t) (entropy-gov : entropy-tree-governor)
    (v-toks-buf : :s32vector) (v-pars-buf : :s32vector) (r1-probe-buf : :s32vector) (r1-sync-buf : :s32vector)
    (pending-r1-len : :fixnum) (r1-closed-s32 : :s32vector) (r1-mask-u32 : :u32vector) (r1-mask-buf-id : :fixnum)
    (meta4 : :u32vector) (prev2-tok : :fixnum) (prev1-tok : :fixnum) (step-seed : :fixnum)
@@ -228,6 +229,7 @@
                                     eagle-opt:        (eagle-opt #f)
                                     dflash-opt:       (dflash-opt #f)
                                     trace-jit-opt:    (trace-jit-opt #f)
+                                    epistemic-ctx-opt: (epistemic-ctx-opt #f)
                                     pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
   => epistemic-wave-session
   (let* ((prog (jacobi-device-driver-prog jdrv))
@@ -243,6 +245,7 @@
       (and (eagle-tree-draft-engine? eagle-opt) eagle-opt)
       (and (dflash-block-engine? dflash-opt) dflash-opt)
       (and (trace-jit-wave-bridge? trace-jit-opt) trace-jit-opt)
+      (and (epistemic-context-wave-bridge? epistemic-ctx-opt) epistemic-ctx-opt)
       (create-entropy-tree-governor 2380000000.0
                                     (jacobi-device-driver-has-moe? jdrv)
                                     (jacobi-device-driver-has-rec? jdrv))
@@ -267,6 +270,9 @@
 (def (pb-session-attach-trace-jit! (sess : epistemic-wave-session) tj-opt) => :void
   (using (s sess :- epistemic-wave-session)
     (set! s.trace-jit-opt (and (trace-jit-wave-bridge? tj-opt) tj-opt))) (void))
+(def (pb-session-attach-epistemic-context! (sess : epistemic-wave-session) ec-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.epistemic-ctx-opt (and (epistemic-context-wave-bridge? ec-opt) ec-opt))) (void))
 
 (def (pb-session-discard-pending-r1! (sess : epistemic-wave-session)) => :fixnum
   (using (s sess :- epistemic-wave-session)
@@ -303,6 +309,7 @@
     (when s.cegar-opt (cegar-exit-reset! s.cegar-opt))
     (when s.eagle-opt (eagle-engine-reset-draft-kv! s.eagle-opt))
     (when s.trace-jit-opt (trace-jit-bridge-reset-context! s.trace-jit-opt))
+    (when s.epistemic-ctx-opt (epistemic-context-bridge-clear-corpus! s.epistemic-ctx-opt))
     (entropy-governor-reset! s.entropy-gov)
     (set! s.pending-r1-len 0) (set! s.prev2-tok -1) (set! s.prev1-tok -1) (set! s.step-seed 1)
     (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.total-waves 0) (set! s.total-tokens 0)
@@ -325,6 +332,7 @@
       (jacobi-device-seed-tokens! s.jdrv vec)
       (suffix-drafter-seed-tokens! s.suffix-drv vec)
       (when s.trace-jit-opt (trace-jit-bridge-seed-tokens! s.trace-jit-opt vec #t))
+      (when s.epistemic-ctx-opt (epistemic-context-bridge-seed-prompt! s.epistemic-ctx-opt vec clear-prev?: #f))
       (let ((ins (mb-pool-seed-tokens! s.mb-pool vec)))
         (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
@@ -338,6 +346,7 @@
       (do ((i lo (fx+ i 1))) ((fx>= i n))
         (suffix-drafter-observe-token! s.suffix-drv (s32vector-ref vec i)))
       (when s.trace-jit-opt (trace-jit-bridge-seed-tokens! s.trace-jit-opt vec #t))
+      (when s.epistemic-ctx-opt (epistemic-context-bridge-seed-prompt! s.epistemic-ctx-opt vec clear-prev?: #f))
       (let ((ins (mb-pool-seed-delta-tokens! s.mb-pool vec lo)))
         (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
@@ -390,6 +399,7 @@
     (s32vector-set! out-accepted 0 nt)
     (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
     (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1))
+    (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt 1 out-accepted 1))
     (%pb-record-emitted! s cur-tok out-accepted 1)
     (jacobi-device-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us)
     (entropy-governor-observe-wave!
@@ -616,10 +626,16 @@
                               s.turn-tokens-emitted s.trace-jit-opt
                               s.v-toks-buf s.v-pars-buf room has-r? has-m?
                               sx-ml-eff: (if sx-admit? sx-ml 0))))
+              (let-values (((ec-n ec-br _ec-ml _ec-src)
+                            (if (and (not (eq? fed-win 'suffix)) (not (eq? fed-win 'trace-jit))
+                                     s.epistemic-ctx-opt (fx> wave-cap 1))
+                              (epistemic-context-bridge-propose-wave!
+                                s.epistemic-ctx-opt cur-tok s.v-toks-buf s.v-pars-buf wave-cap)
+                              (values 1 0 0 'none))))
               (let-values (((v-n br-cnt g-nodes)
                             (cond
-                              ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
-                               (values fed-n fed-br 0))
+                              ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (values fed-n fed-br 0))
+                              ((fx> ec-n 1) (values ec-n ec-br 0))
                               ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt)
                                     (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
                                (let-values (((en el _hb)
@@ -712,6 +728,7 @@
                              (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
                                (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
                            (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt n-acc))
+                           (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt v-n out-accepted n-acc))
                            ;; Exact dense/GDN hardware weight sweep: frozen dense weights are streamed
                            ;; ONCE per wave (`1 * b1-bytes`) regardless of compute-bound latency ratio
                            ;; (`TileAlignedTraceJitWarmupSafety.lean` Thm 10 & `[RED-NEG 55]`).
@@ -736,7 +753,7 @@
                            (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
                            (set! s.accept-streak (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2))) (fx+ s.accept-streak 1) 0))
                            (set! s.total-waves (fx+ s.total-waves 1)) (set! s.total-tokens (fx+ s.total-tokens n-acc))
-                           (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave))))))))))))))))))))))
+                           (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> ec-n 1) 'epistemic-ctx-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave)))))))))))))))))))))))
 
 (def (pb-session-stats (sess : epistemic-wave-session)) => :list
   (using (s sess :- epistemic-wave-session)
@@ -762,6 +779,7 @@
       (pool                . ,(mb-pool-stats s.mb-pool))
       (jacobi              . ,(jacobi-device-driver-stats s.jdrv))
       (trace-jit           . ,(and s.trace-jit-opt (trace-jit-bridge-stats s.trace-jit-opt)))
+      (epistemic-ctx       . ,(and s.epistemic-ctx-opt (epistemic-context-bridge-stats s.epistemic-ctx-opt)))
       (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
       (cegar               . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
       (eagle               . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt)))

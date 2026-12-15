@@ -34,6 +34,7 @@
         "engine"
         "epistemic-trace-jit"
         "trace-jit-wave-bridge"
+        "epistemic-context-wave-bridge"
         "epistemic-wave-governor"
         "exact-lmhead-pruner"
         "features/bitplane-fastweight/interface"

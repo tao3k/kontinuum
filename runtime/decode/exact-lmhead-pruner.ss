@@ -294,7 +294,7 @@
         ci
         (let* ((bm     (min 16 (- eff-B b0)))
                (m-tag  (cond ((= bm 1) "m1") ((<= bm 4) "m4") ((<= bm 8) "m8") (else "m16")))
-               (rpt-pr (if (> bm 4) 8 16))
+               (rpt-pr (cond ((= bm 1) 32) ((<= bm 4) 16) (else 8)))
                (n-ptgs (%cdiv V rpt-pr))
                (p-prun (%pso1 prog (string-append "mg_lmhead_q6k_msb3_prune_" m-tag)))
                (p-vrfy (%pso1 prog (string-append "mg_lmhead_q6k_exact_verify_" m-tag))))
@@ -433,7 +433,9 @@
   (let ((st (exact-lmhead-pruner-stats-u32 pruner)))
     (gpu-prog-read-u32! (exact-lmhead-pruner-prog pruner)
                         (exact-lmhead-pruner-indir-buf pruner) 0 st 5)
-    (if (fx= (u32vector-ref st 4) 1)
+    ;; Law 15 Maxwell's Demon ROI gate (Theorem BR-2c) + Lean Theorem 25:
+    ;; trip breaker on overflow OR `survivors > 1024` (where random gather > raw Q6_K).
+    (if (or (fx= (u32vector-ref st 4) 1) (fx> (u32vector-ref st 3) 1024))
       (let ((c (fx+ (:- (exact-lmhead-pruner-consec-overflows pruner) :fixnum) 1)))
         (if (fx>= c +exact-lmhead-breaker-trip+)
           (begin

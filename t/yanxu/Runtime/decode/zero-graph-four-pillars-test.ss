@@ -111,7 +111,7 @@
         (for-each
           (lambda (L)
             (check (length (emit-narrow-quant-decode-tiles-ast L)) => 18)
-            (check (length (emit-moe-gdn-decode-tiles-ast L)) => 5))
+            (check (length (emit-moe-gdn-decode-tiles-ast L)) => 7))
           (all-tile-lowerings))))
 
     (test-case "5. Pillar 2 Mid-Layer Compaction Fail-Closed Survival Validation & Plan Remapping"

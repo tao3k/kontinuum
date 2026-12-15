@@ -111,6 +111,11 @@
     "kernel/tile-pipeline/features/graph-ast/graph-batch-algebra.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-moe-algebra.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra.ss"
+    "kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/superstage-norm-merge-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects.ss"))
 
 (def (%kmsl-source-stamp)
