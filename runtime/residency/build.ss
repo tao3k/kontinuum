@@ -382,5 +382,6 @@
         "epistemic-chat-mvcc-mcone-interlock"
         "epistemic-chat-uncompressed-kv-search"
         "epistemic-chat-uncompressed-kv-mcone"
+        "epistemic-chat-lazy-causal-cut"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

@@ -28,7 +28,9 @@
         "./org-metadata-ssot.ss"
         "./org-elements-sexpr-search.ss"
         "./uncompressed-kv-precision-search.ss"
-        "./org-symbiotic-enrich-persistence.ss")
+        "./org-symbiotic-enrich-persistence.ss"
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-poo-lazy-causal-cut
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate)
 
 (export
   OrgGqlJumpMaterializer.
@@ -41,6 +43,8 @@
   SymbioticMachineCalibrator.
   UncompressedEmmuKvDirectory.
   OrgSymbioticEnrichPersister.
+  PooC4LazyCausalCutResolver.
+  CausalExperienceAdmissionGate.
   MultiTierResidencyAllocator.
   ContextDecodeResonanceBus.
   HolographicCoRouting.
@@ -100,6 +104,10 @@
   plan-hardware-exclude-search: ics-plan-uncompressed-kv-hardware-exclude-search
   enrich-persister: OrgSymbioticEnrichPersister.
   persist-calibrated-enrichments: ics-persist-calibrated-enrichments-to-org
+  poo-c4-lazy-cut-resolver: PooC4LazyCausalCutResolver.
+  resolve-poo-c4-lazy-cut: epistemic-poo-c4-resolve-lazy-cut
+  causal-admission-gate: CausalExperienceAdmissionGate.
+  admit-turn-output-verbatim: epistemic-admit-turn-output-verbatim
   extract-epistemic-graph: ics-extract-org-epistemic-graph
   project-sexpr-mvcc-interlock: ics-project-org-sexpr-mvcc-interlock
   unified-dred-blast-radius: ics-org-sexpr-unified-dred-blast-radius

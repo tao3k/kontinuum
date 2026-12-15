@@ -30,21 +30,41 @@
 ;;; Strictly pure Gerbil Scheme + POO: ZERO C/FFI, ZERO `eval`, ZERO raw I/O.
 
 (import (only-in :clan/poo/object .def .ref)
+        (only-in :clan/poo/mop .defgeneric .defmethod)
+        (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :std/error exception->string)
         (only-in :std/list/list filter)
         (only-in :std/string/misc string-trim string-join)
         (only-in :orgize/languages/org/modules/org-edit/func
+                 make-org-section-spec
                  org-apply-edits
+                 org-edit-append-section
                  org-edit-upsert-properties)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/syntax
+                 org-section
+                 org-document
+                 org-document-from-specs)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-symbiotic)
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-symbiotic
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate)
 
 (export
+  org-section
+  org-document
+  org-document-from-specs
+  make-org-section-spec
+  org-edit-append-section
   (struct-out ics-org-enrichment-persist-receipt)
   OrgSymbioticEnrichPersister.
+  org-emit-section-spec    org-emit-section-spec$clos-generic
+  org-emit-document-edits  org-emit-document-edits$clos-generic
+  org-materialize-document org-materialize-document$clos-generic
   ics-edge-rel->org-property-placement
-  ics-persist-calibrated-enrichments-to-org)
+  ics-persist-calibrated-enrichments-to-org
+  ics-org-admission-receipt->section-spec
+  ics-org-append-admitted-causal-section
+  ics-org-render-admitted-causal-section)
 
 (defstruct ics-org-enrichment-persist-receipt
   ((admitted?            : :boolean)
@@ -214,10 +234,91 @@
                      "Persisted calibrated COMMITTED LLM enrichments into .org :PROPERTIES: via Orgize"
                      applied touched out 0)))))))))))
 
+;; ============================================================================
+;; 2. Open POO + CLOS-MOP Org AST Protocol (`org-emit-section-spec`,
+;;    `org-emit-document-edits`, `org-materialize-document`)
+;; ============================================================================
+;; Any domain prototype can derive from `OrgSymbioticEnrichPersister.` via `.mix`
+;; and specialize these CLOS-MOP generics via `.defmethod`, inheriting Orgize's
+;; parser-verified AST editing & round-trip certification automatically!
+
+(.defgeneric org-emit-section-spec (emitter payload level))
+(.defgeneric org-emit-document-edits (emitter org-text payload level))
+(.defgeneric org-materialize-document (emitter org-text payload level))
+
+(def (ics-org-admission-receipt->section-spec
+       (arec : causal-admission-receipt)
+       level: (level : :fixnum := 2)
+       emitter: (emitter OrgSymbioticEnrichPersister.))
+  (org-emit-section-spec emitter arec level))
+
+(def (ics-org-append-admitted-causal-section
+       (org-text : :string)
+       (arec : causal-admission-receipt)
+       level: (level : :fixnum := 2)
+       emitter: (emitter OrgSymbioticEnrichPersister.)) => :string
+  (org-materialize-document emitter org-text arec level))
+
+(def (ics-org-render-admitted-causal-section
+       (arec : causal-admission-receipt)
+       level: (level : :fixnum := 2)
+       emitter: (emitter OrgSymbioticEnrichPersister.)) => :string
+  (if (null? (causal-admission-receipt-admitted-segments arec))
+    ""
+    (org-materialize-document emitter "" arec level)))
+
 (.def OrgSymbioticEnrichPersister.
   feature-name:          'law9c-org-ssot-calibrated-enrichment-persistence
-  implementation-name:   'orgize-parser-verified-upsert-zero-sidecar-firewall
+  implementation-name:   'poo-mop-orgize-parser-verified-ast-emitter-and-firewall
   zero-sidecars?:        #t
   ephemeral-firewall?:   #t
   edge-placement:        ics-edge-rel->org-property-placement
-  persist-to-org:        ics-persist-calibrated-enrichments-to-org)
+  persist-to-org:        ics-persist-calibrated-enrichments-to-org
+  emit-section-spec:     org-emit-section-spec
+  emit-document-edits:   org-emit-document-edits
+  materialize-document:  org-materialize-document
+  admission->spec:       ics-org-admission-receipt->section-spec
+  append-causal-section: ics-org-append-admitted-causal-section
+  render-causal-section: ics-org-render-admitted-causal-section)
+
+(without-observation
+  (lambda ()
+    (.defmethod (org-emit-section-spec
+                  (emitter (prototype OrgSymbioticEnrichPersister.))
+                  payload level)
+      (cond
+        ((causal-admission-receipt? payload)
+         (using (r payload :- causal-admission-receipt)
+           (make-org-section-spec
+             level r.section-title
+             tags:       r.section-tags
+             properties: r.section-properties
+             body:       r.section-body)))
+        (else
+         (error "org-emit-section-spec: unsupported Org AST payload" payload))))
+
+    (.defmethod (org-emit-document-edits
+                  (emitter (prototype OrgSymbioticEnrichPersister.))
+                  org-text payload level)
+      (cond
+        ((causal-admission-receipt? payload)
+         (if (null? (causal-admission-receipt-admitted-segments payload))
+           '()
+           (list (org-edit-append-section (org-emit-section-spec emitter payload level)))))
+        (else
+         (list (org-edit-append-section (org-emit-section-spec emitter payload level))))))
+
+    (.defmethod (org-materialize-document
+                  (emitter (prototype OrgSymbioticEnrichPersister.))
+                  org-text payload level)
+      (if (symbiotic-enrichment-calibration-receipt? payload)
+        (ics-org-enrichment-persist-receipt-updated-org-text
+          (ics-persist-calibrated-enrichments-to-org org-text payload))
+        (let ((ops (org-emit-document-edits emitter org-text payload level)))
+          (if (null? ops)
+            org-text
+            (let* ((upd (org-apply-edits org-text ops))
+                   (out (if (string? upd) upd (.ref upd 'output))))
+              ;; Parser-verify emitted `.org` round-trips cleanly!
+              (org-scan-projection-document out)
+              out)))))))
