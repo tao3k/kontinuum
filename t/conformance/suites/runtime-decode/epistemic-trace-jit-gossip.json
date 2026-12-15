@@ -1,6 +1,11 @@
 {
   "name": "epistemic-trace-jit-gossip",
   "extends": "quint-itf-gxi",
+  "domains": [
+    "optimization-refinement",
+    "algebraic-law",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt",
   "main": "persistent_cps_mimo_trace_jit",
   "maxSteps": 25,

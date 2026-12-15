@@ -32,11 +32,14 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-worklist-dred
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge)
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
+        :tao3k/kontinuum/std/lease/memory-floor-governor)
 
 (export main)
 
@@ -454,6 +457,71 @@
           (displayln "[WITNESS-UNREJECTED] lex=" (causal-action-id b-lex) " flat=" (causal-action-id b-flat))
           (exit 0))))))
 
+(def (replay-causal-cut-naive-recency wit)
+  (let* ((budget   (jref wit "gpuBudgetTokens"))
+         (nht      (make-hash-table))
+         (mk-n     (lambda (id pid title raw-b)
+                     (let ((nd (make-epistemic-org-node
+                                 id pid "root" 2 1 title '() '() '() '() '() #t
+                                 +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1 2 "t1"
+                                 raw-b raw-b raw-b '())))
+                       (hash-put! nht id nd)
+                       nd)))
+         (n-root   (mk-n "root" #f "Root" 400))
+         (n-draft  (mk-n "obsolete-draft" "root" "Draft" 2560))
+         (n-auth   (mk-n "auth-v2" "root" "Auth" 400))
+         (n-ver    (mk-n "verdict" "root" "Verdict" 400))
+         (edges    (list (make-epistemic-lateral-edge "auth-v2" "obsolete-draft" 'supersedes +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1)
+                         (make-epistemic-lateral-edge "auth-v2" "verdict" 'supports +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1)
+                         (make-epistemic-lateral-edge "obsolete-draft" "verdict" 'supports +EPISTEMIC-MODE-COMMITTED+ 0 1 1000000 1)))
+         (idx      (epistemic-build-org-graph-index
+                     (make-epistemic-org-graph (list n-root n-draft n-auth n-ver) edges nht)))
+         (ctx      (make-epistemic-mvcc-query-ctx 10 10 0 "t1" 4))
+         (plan     (epistemic-resolve-causal-cut
+                     idx ctx "MATCH (n:OrgHeadline) WHERE n.id = 'verdict' RETURN n.id"
+                     max-hops: 4))
+         (mnt      (epistemic-causal-cut-plan-mount-order-ids plan))
+         (cut-toks (epistemic-causal-cut-plan-active-cut-est-tokens plan)))
+    (if (and (fx<= cut-toks budget)
+             (not (member "obsolete-draft" mnt))
+             (pair? (member "obsolete-draft" (epistemic-causal-cut-plan-shadowed-ids plan))))
+      (begin
+        (displayln "[WITNESS-REJECTED] causal-cut stripped obsolete-draft and bounded active tokens=" cut-toks "<=" budget)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] cut-toks=" cut-toks " mnt=" mnt)
+        (exit 0)))))
+
+(def (replay-epistemic-affine-commutativity wit)
+  (let ((sa (jref wit "scaleA")) (da (jref wit "shiftA"))
+        (sb (jref wit "scaleB")) (db (jref wit "shiftB")))
+    (let-values (((m1 d1) (esa-compose-right-affine sa da sb db))
+                 ((m2 d2) (esa-compose-right-affine sb db sa da)))
+      (if (or (not (= m1 m2)) (not (= d1 d2)))
+        (begin
+          (displayln "[WITNESS-REJECTED] right-affine non-commutative: (" m1 "," d1 ") != (" m2 "," d2 ")")
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] unexpected commutativity (" m1 "," d1 ")")
+          (exit 0))))))
+
+(def (replay-memory-floor-oversubscribe wit)
+  (let* ((tot (jref wit "totalRamMib"))
+         (sp  (jref wit "spineMib"))
+         (sl  (jref wit "sliceMib"))
+         (sc  (jref wit "scratchMib"))
+         (gov (make-memory-floor-governor tot SingleMachineFiveGigFloorPolicy. live-avail-mib: 14000))
+         (ver (floor-governor-admit-model! gov (make-floor-model-spec 'pin-attack 'primary sp sl sc 16000))))
+    (floor-governor-close! gov)
+    (if (and (not (floor-admission-verdict-admitted? ver))
+             (eq? (floor-admission-verdict-reason ver) 'pinning-deadlock-reserve-breached))
+      (begin
+        (displayln "[WITNESS-REJECTED] memory-floor-governor rejected spine=" sp "MiB reason=" (floor-admission-verdict-reason ver))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] admitted=" (floor-admission-verdict-admitted? ver) " reason=" (floor-admission-verdict-reason ver))
+        (exit 0)))))
+
 (def (main . args)
   (when (null? args)
     (displayln "Usage: gxi algorithmic-witness-replay.ss <counterexample.json>")
@@ -499,6 +567,12 @@
        (replay-worklist-dred-cycle wit))
       ((string=? prop "pareto-goodhart-rank0")
        (replay-pareto-goodhart wit exp act))
+      ((string=? prop "naive-eager-flat-mount-preserves-gpu-kv-budget")
+       (replay-causal-cut-naive-recency wit))
+      ((string=? prop "right-affine-operator-composition-is-commutative")
+       (replay-epistemic-affine-commutativity wit))
+      ((string=? prop "naive-static-oversubscribe-preserves-memory-floor-and-pinning-reserve")
+       (replay-memory-floor-oversubscribe wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

@@ -129,16 +129,27 @@
     (assert-true! 'het-more-cores (> (adaptive-actor-plan-active-cores ph) (adaptive-actor-plan-active-cores p0)))
     (assert-eq! 'max-inf-exact (adaptive-actor-plan-max-inflight p0)
                 (* (adaptive-actor-plan-shard-count p0) (adaptive-actor-plan-mailbox-capacity p0)))
+    (assert-eq! 'wave-size-exact (adaptive-actor-plan-wave-size p0) 256)
+    (let ((hw (probe-adaptive-actor-hardware)))
+      (assert-true! 'hw-cache-line-bounded
+        (and (>= (adaptive-hardware-sample-cacheline-bytes hw) 64)
+             (< (adaptive-hardware-sample-cacheline-bytes hw) 256))))
     (assert-true! 'plan-alist (pair? (adaptive-actor-plan->alist p0)))
     (assert-true! 'plan-iface (and (make-adaptive-actor-plan-iface) #t)))
-  ;; Coordinator / distiller sizing antitonicity & event burst actor lifecycle
+  ;; Coordinator / distiller sizing antitonicity, memory-bound clamp & serving-mesh resolver
   (let ((c0 (compute-adaptive-coordinator-shards 8 8192 0 64))
         (c5 (compute-adaptive-coordinator-shards 8 8192 50 64))
         (c7 (compute-adaptive-coordinator-shards 8 8192 75 64))
         (c9 (compute-adaptive-coordinator-shards 8 8192 90 64))
         (d0 (compute-adaptive-distiller-shards 8 8192 0 64)))
     (assert-true! 'coord-antitone (and (>= c0 c5) (>= c5 c7) (>= c7 c9) (>= c9 1)))
-    (assert-true! 'dist-bound (and (>= d0 1) (<= d0 c0))))
+    (assert-true! 'dist-bound (and (>= d0 1) (<= d0 c0)))
+    (assert-eq! 'coord-mem-bound (compute-adaptive-coordinator-shards 8 256 0 64) 1)
+    (let-values (((nc nd _hw)
+                  (resolve-adaptive-serving-mesh-shards
+                    ServingSupervisorPolicy.
+                    (make-adaptive-hardware-sample 4 4 8 4096 16384 4096 64 0))))
+      (assert-true! 'resolve-mesh-avail-not-crushed (and (>= nc 2) (>= nd 1)))))
   (let* ((seen  (make-atomic-fxbox 0))
          (gate  (make-completion 'burst-gate))
          (armed (make-completion 'burst-armed))
@@ -216,7 +227,12 @@
                          cur
                          (begin (thread-yield!) (spin (+ k 1))))))))
             (assert-true! 'shard-epoch-bumped (> ep-after ep0))))
-        (assert-true! 'stats-alist (pair? (adaptive-actor-supervisor-stats sup)))
+        (let* ((st (adaptive-actor-supervisor-stats sup))
+               (max-sh (cdr (assq 'max-shards-allocated st)))
+               (big-pl (adaptive-actor-reconfigure-from-metrics! sup 32 0 65536 32768 0)))
+          (assert-true! 'stats-alist (pair? st))
+          (assert-true! 'max-inflight-tracked (>= (adaptive-actor-supervisor-max-inflight sup) 1))
+          (assert-eq! 'rescale-clamps-to-max-shards (adaptive-actor-plan-shard-count big-pl) max-sh))
         (assert-true! 'sup-iface (and (make-adaptive-actor-supervisor-iface) #t)))
       (begin
         (assert-eq! 'stop-first (stop-adaptive-actor-supervisor! sup) #t)

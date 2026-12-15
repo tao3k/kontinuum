@@ -1,6 +1,10 @@
 {
   "name": "turn-quiescent-config-governor",
   "extends": "quint-itf-gxi",
+  "domains": [
+    "algebraic-law",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt",
   "main": "turn_quiescent_config_shadow_evolution_spec",
   "sources": [

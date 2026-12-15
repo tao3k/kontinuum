@@ -296,9 +296,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-atomic-cell-zero-raw-box:goal:prune-abort-aux-take-once-and-branch-corner",
                      goalAttackProbe "global-atomic-cell-zero-raw-box:goal:zero-double-aux-claim-or-counter-regression",
                      backwardRefuteProbe "global-atomic-cell-zero-raw-box:attack:raw-box-aux-thunk-double-invoke-race"]
+  bind: epistemicCausalCutAdmissionProtocol entry: epistemicCausalCutAdmissionEntry
+    require_probes: [conformanceProbe "epistemic-causal-cut-admission:quint-loader-check",
+                     goalAttackProbe "epistemic-causal-cut-admission:goal:epistemic-causal-cut-linearized-corner",
+                     goalAttackProbe "epistemic-causal-cut-admission:goal:epistemic-causal-cut-admission-safety",
+                     optimizationRefuteProbe "epistemic-causal-cut-admission:attack:causal-cut-naive-recency-counterexample"]
+  bind: epistemicStateAlgebraProtocol entry: epistemicStateAlgebraEntry
+    require_probes: [conformanceProbe "epistemic-state-algebra:quint-loader-check",
+                     goalAttackProbe "epistemic-state-algebra:goal:epistemic-state-algebra-repair-and-bridge-corner",
+                     goalAttackProbe "epistemic-state-algebra:goal:epistemic-state-algebra-safety",
+                     algebraicLawRefuteProbe "epistemic-state-algebra:attack:epistemic-affine-commutativity-counterexample"]
+  bind: singleMachineMemoryFloorResidencyProtocol entry: singleMachineMemoryFloorResidencyEntry
+    require_probes: [conformanceProbe "single-machine-memory-floor-residency:quint-loader-check",
+                     goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-aux-hibernate-and-primary-corner",
+                     goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-master-safety",
+                     theoreticalBoundRefuteProbe "single-machine-memory-floor-residency:attack:memory-floor-naive-static-oversubscribe-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Sixty-Three Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

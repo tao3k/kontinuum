@@ -124,11 +124,13 @@
                                     (trace-jit-verify-macro-wave! jit draft '(99 12 14 16 18 20))))
                         (assert-eq! 'strict-mismatch-acc acc 0)
                         (assert-eq! 'strict-mismatch-target (u32vector-ref comm 0) 99)))
-                    ;; Also exercise canonical-quotient verification path
-                    (let-values (((q-acc _qc _qd)
+                    ;; Also exercise canonical-quotient verification path with NON-CANONICAL draft tokens
+                    ;; so draft-side projection onto `V_N` is actively verified (not masked by canonical drafts)
+                    (let-values (((q-acc q-comm _qd)
                                   (trace-jit-verify-macro-wave!
-                                    jit '(10 12 14 16) '(11 13 15 16) quotient-session: q-sess)))
-                      (assert-eq! 'quotient-match-4 q-acc 4))))))
+                                    jit '(11 13 15 16) '(10 12 14 16) quotient-session: q-sess)))
+                      (assert-eq! 'quotient-match-4 q-acc 4)
+                      (assert-eq! 'quotient-draft-normalized (u32v->list q-comm) '(10 12 14 16)))))))
             (let ((st-tbl (trace-jit-stats jit)))
               (assert-eq! 'jit-active-eq-quint (hash-get st-tbl 'active-cartridges) q-cart)
               (assert-eq! 'jit-gossip-admitted (hash-get st-tbl 'gossip-admitted) q-cart)

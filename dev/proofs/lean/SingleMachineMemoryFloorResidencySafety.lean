@@ -1,6 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
---
+
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 -- Machine-Checked Formal Proof for Single-Machine Low-Memory Floor Residency,
 -- Conserved 7D Std.Lease Hardening, and Red-Team Closures (RT-10 .. RT-14,
 -- REQ-DELC-11):
@@ -207,5 +211,48 @@ theorem rt14_coresidency_admission_preserves_floor_and_live_ram
   dsimp
   refine ⟨hFloorOk, by omega, by omega, by omega, ?_⟩
   cases isPrimary <;> simp at hRoleOk ⊢ <;> omega
+
+/-! ## 6. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def floorOversubscribeWitness : Nat × Nat × Nat × Nat :=
+  -- (maxPinnedMib, effFloorMib, spineMib, totalModelMib)
+  (3840, 5120, 4200, 4656)
+
+def governorAdmitsPinSafe (w : Nat × Nat × Nat × Nat) : Bool :=
+  let (maxPin, effFl, sp, tot) := w
+  decide (sp ≤ maxPin ∧ tot ≤ effFl)
+
+def naiveStaticAdmitsFloorOnly (w : Nat × Nat × Nat × Nat) : Bool :=
+  let (_, effFl, _, tot) := w
+  decide (tot ≤ effFl)
+
+theorem memory_floor_naive_static_oversubscribe_refuted_constructively :
+    ¬ (∀ w : Nat × Nat × Nat × Nat,
+      (governorAdmitsPinSafe w == naiveStaticAdmitsFloorOnly w) = true) :=
+  refuteOptimization_disproves [floorOversubscribeWitness]
+    governorAdmitsPinSafe
+    naiveStaticAdmitsFloorOnly
+    (fun _ a b => a == b)
+    floorOversubscribeWitness rfl
+
+bind_code_contract singleMachineMemoryFloorResidencyContract
+  entry: singleMachineMemoryFloorResidencyEntry
+  require_probes: [conformanceProbe "single-machine-memory-floor-residency:quint-loader-check",
+                   goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-aux-hibernate-and-primary-corner",
+                   goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-master-safety",
+                   theoreticalBoundRefuteProbe "single-machine-memory-floor-residency:attack:memory-floor-naive-static-oversubscribe-counterexample"]
+  proves: [rt10a_monotone_floor_never_weakens,
+           rt13b_clamped_watermarks_strictly_ordered,
+           rt14_anti_pinning_deadlock_reserve,
+           rt14_coresidency_admission_preserves_floor_and_live_ram,
+           memory_floor_naive_static_oversubscribe_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.SingleMachineMemoryFloorResidencySafety

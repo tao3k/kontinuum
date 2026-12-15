@@ -1,6 +1,11 @@
 {
   "name": "self-evolving-verifier",
   "extends": "native-gxtest",
+  "domains": [
+    "algorithmic-convergence",
+    "algebraic-law",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt",
   "main": "self_evolving_oracle_godel_boundary_spec",
   "sources": [

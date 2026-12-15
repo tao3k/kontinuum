@@ -1,6 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
---
+
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 -- Standalone zero-dependency Lean 4 safety and algebraic proof for
 -- Epistemic State Algebra, Two-Bit Conditional Superposition, PosBool JTMS
 -- Bounded Epsilon-Drift Demand Repair, Associative Right-Affine GDN Transfer
@@ -368,5 +372,40 @@ theorem epistemicStateAlgebraEndToEndClosure
       exact ⟨hD, hE⟩
     · exact hBridgeHitsEq
     · exact hAvoidedGt
+
+/-! ## Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def affineNonCommWitnessPair : RightAffineOperator × RightAffineOperator :=
+  (⟨2, 3, 1, true⟩, ⟨3, 1, 1, true⟩)
+
+theorem epistemic_affine_commutativity_refuted_constructively :
+    ¬ (∀ p : RightAffineOperator × RightAffineOperator,
+      (composeRightAffine p.1 p.2 1 == composeRightAffine p.2 p.1 1) = true) :=
+  refuteOptimization_disproves [affineNonCommWitnessPair]
+    (fun p => composeRightAffine p.1 p.2 1)
+    (fun p => composeRightAffine p.2 p.1 1)
+    (fun _ a b => a == b)
+    affineNonCommWitnessPair rfl
+
+bind_code_contract epistemicStateAlgebraContract
+  entry: epistemicStateAlgebraEntry
+  require_probes: [conformanceProbe "epistemic-state-algebra:quint-loader-check",
+                   goalAttackProbe "epistemic-state-algebra:goal:epistemic-state-algebra-repair-and-bridge-corner",
+                   goalAttackProbe "epistemic-state-algebra:goal:epistemic-state-algebra-safety",
+                   algebraicLawRefuteProbe "epistemic-state-algebra:attack:epistemic-affine-commutativity-counterexample"]
+  proves: [rightAffineAssociative,
+           driftRepairPreservesSafety,
+           staleEpochAffineCompositionRejected,
+           closedStoreRejectsAllMutations,
+           epistemicStateAlgebraEndToEndClosure,
+           epistemic_affine_commutativity_refuted_constructively]
+
+end RealCodeBinding
 
 end EpistemicStateAlgebraSafety

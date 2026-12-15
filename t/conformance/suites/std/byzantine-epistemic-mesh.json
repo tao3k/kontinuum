@@ -1,6 +1,11 @@
 {
   "name": "byzantine-epistemic-mesh",
   "extends": "quint-itf-gxi",
+  "domains": [
+    "algorithmic-convergence",
+    "theoretical-bound",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt",
   "main": "byzantine_proof_carrying_epistemic_mesh_spec",
   "maxSteps": 25,

@@ -1,6 +1,10 @@
 {
   "name": "pin-safe-deferred-retire-cache",
   "extends": "native-gxtest",
+  "domains": [
+    "optimization-refinement",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/pin_safe_deferred_retire_cache_spec.qnt",
   "main": "pin_safe_deferred_retire_cache_spec",
   "sources": [

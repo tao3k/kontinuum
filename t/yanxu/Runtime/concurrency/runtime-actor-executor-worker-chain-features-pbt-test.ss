@@ -72,12 +72,20 @@
                         iface sched 0
                         (lambda ()
                           (let ((r (actor-exec-maybe-preempt-on-pressure! sched 2 0)))
-                            (list 'resumed r))))))
-          (check st-y => 'suspended)
-          (check (FiberContinuationLaneIface-suspended-count iface sched) => 1)
+                            (list 'first-id r))))))
+          (check st-y => 'suspended))
+        ;; Equal-priority tie-break must preserve FIFO ascending fiber-ID resumption order
+        (let-values (((st-y2 _fb2)
+                      (FiberContinuationLaneIface-run-fiber!
+                        iface sched 0
+                        (lambda ()
+                          (let ((r (actor-exec-maybe-preempt-on-pressure! sched 2 0)))
+                            (list 'second-id r))))))
+          (check st-y2 => 'suspended)
+          (check (FiberContinuationLaneIface-suspended-count iface sched) => 2)
           (let-values (((drained outs) (actor-exec-drain-mem-preempted! sched 0 4)))
-            (check drained => 1)
-            (check (length outs) => 1))
+            (check drained => 2)
+            (check (map (lambda (o) (suspended-fiber-id (car o))) outs) => '(1 2)))
           (check (FiberContinuationLaneIface-suspended-count iface sched) => 0))
         (let ((m (FiberContinuationLaneIface-metrics iface)))
           (check (list? m) => #t)
@@ -103,24 +111,41 @@
               (check (vector-ref hits i) => 1)
               (lp (+ i 1)))))
         ;; Pressure residency hook throttling `req-w` below requested workers must record throttle telemetry
+        ;; AND `actor-exec-submit-overlap!` must honor positive `workers-override`
         (let ((before-thr (actor-exec-pressure-throttles))
-              (cb-hits 0))
+              (cb-hits 0)
+              (last-req-w -1)
+              (ov-w (if (= (actor-exec-pool-workers) 3) 5 3)))
           (unwind-protect
             (begin
               (actor-exec-register-residency-policy!
                 (lambda () (values #t #t 1))
-                (lambda (req-w _a _m _p) (if (> req-w 1) 1 req-w))
+                (lambda (req-w _a _m _p)
+                  (set! last-req-w req-w)
+                  (if (> req-w 1) 1 req-w))
                 (lambda (_tag _a _m _p) #t)
                 (lambda () (set! cb-hits (+ cb-hits 1))))
               (ActorExecutorIface-parallel-range!
                 iface 'pbt-throttle 32 (lambda (_tid _sbuf _lo _hi) (void)))
               (check (> (actor-exec-pressure-throttles) before-thr) => #t)
-              (check (> cb-hits 0) => #t))
+              (check (> cb-hits 0) => #t)
+              (let ((h (actor-exec-submit-overlap! 8 (lambda (_tid _sb _lo _hi) (void)) 0 ov-w)))
+                (check (actor-exec-await-overlap! h) => 1)
+                (check last-req-w => ov-w)))
             (actor-exec-register-residency-policy!
               (lambda () (values #t #t 0))
               (lambda (req-w _a _m _p) req-w)
               (lambda (_tag _a _m _p) #t)
               (lambda () (void)))))
+        ;; Explicit positive `lanes-override` must override policy default in `actor-exec-start-io-lanes!`
+        (unwind-protect
+          (begin
+            (actor-exec-shutdown-io-lanes!)
+            (let* ((m         (ActorExecutorIface-metrics iface))
+                   (pol-lanes (or (and (hash-table? m) (hash-get m "io_prefetch_lanes_configured")) 2))
+                   (ov-lanes  (if (= pol-lanes 2) 3 2)))
+              (check (actor-exec-start-io-lanes! ov-lanes) => ov-lanes)))
+          (actor-exec-shutdown-io-lanes!))
         (let ((m (ActorExecutorIface-metrics iface)))
           (check (or (hash-table? m) (pair? m)) => #t))))
 

@@ -1,6 +1,11 @@
 {
   "name": "geometric-wave-horizon",
   "extends": "quint-itf-conformance",
+  "domains": [
+    "theoretical-bound",
+    "algorithmic-convergence",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/geometric_wave_horizon_spec.qnt",
   "main": "geometric_wave_horizon_spec",
   "sources": [

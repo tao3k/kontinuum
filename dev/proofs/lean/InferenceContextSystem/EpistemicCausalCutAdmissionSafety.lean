@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -386,5 +390,45 @@ theorem red_neg_lc5_raw_chatter_dump_pollutes_gpu_kv :
     st'.chatterInGpuKvToks = 0 ∧
     st'.evictedChatterToks = 1500 := by
   decide
+
+/-! ## 5. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def causalCutWitnessCorpus : List LogicalNode :=
+  [ { id := 1, tokens := 1000, inCausalCone := true,  shadowedByC4 := false, visibleInMvcc := true, cachedInPackStore := false }
+  , { id := 2, tokens := 1000, inCausalCone := true,  shadowedByC4 := false, visibleInMvcc := true, cachedInPackStore := false }
+  , { id := 7, tokens := 640,  inCausalCone := true,  shadowedByC4 := true,  visibleInMvcc := true, cachedInPackStore := false }
+  , { id := 3, tokens := 998000, inCausalCone := false, shadowedByC4 := false, visibleInMvcc := true, cachedInPackStore := false } ]
+
+def naiveEagerFlatMountTokens (corpus : List LogicalNode) : Nat :=
+  corpus.foldl (fun acc nd => acc + nd.tokens) 0
+
+theorem causal_cut_naive_eager_mount_refuted_constructively :
+    ¬ (∀ c : List LogicalNode,
+      (decide (totalLazyGpuKvTokens c ≤ 4096) == decide (naiveEagerFlatMountTokens c ≤ 4096)) = true) :=
+  refuteOptimization_disproves [causalCutWitnessCorpus]
+    (fun c => decide (totalLazyGpuKvTokens c ≤ 4096))
+    (fun c => decide (naiveEagerFlatMountTokens c ≤ 4096))
+    (fun _ a b => a == b)
+    causalCutWitnessCorpus rfl
+
+bind_code_contract epistemicCausalCutAdmissionContract
+  entry: epistemicCausalCutAdmissionEntry
+  require_probes: [conformanceProbe "epistemic-causal-cut-admission:quint-loader-check",
+                   goalAttackProbe "epistemic-causal-cut-admission:goal:epistemic-causal-cut-linearized-corner",
+                   goalAttackProbe "epistemic-causal-cut-admission:goal:epistemic-causal-cut-admission-safety",
+                   optimizationRefuteProbe "epistemic-causal-cut-admission:attack:causal-cut-naive-recency-counterexample"]
+  proves: [lc1a_c4_mount_order_nodup,
+           lc1c_shadowed_node_zero_gpu_kv_and_preserved_in_ssot,
+           lc2a_scale_free_gpu_kv_invariant_to_arbitrary_logical_growth,
+           lc3c_pure_chatter_or_duplicate_evicted_immediately,
+           causal_cut_naive_eager_mount_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.Law10
