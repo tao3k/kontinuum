@@ -1,6 +1,11 @@
 {
   "name": "bitemporal-causal-ir-adversarial",
   "extends": "native-gxtest",
+  "domains": [
+    "algebraic-law",
+    "algorithmic-convergence",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/bitemporal-causal-ir/bitemporal_causal_ir_spec.qnt",
   "main": "bitemporal_causal_ir_spec",
   "sources": [

@@ -252,12 +252,16 @@
           (verify-quotient-step! idx cur qs)
           (lp (fx+ idx 1) cur (cdr rest)))))
     (probe-bpe-structural-quotient!)
-    ;; Verify upper-bound UMA clamp & multi-token Byzantine digest folding.
+    ;; Verify upper-bound UMA clamp, multi-token Byzantine digest folding & StrictIdentityNormalizer "ID:" guard.
     (let* ((clamped (create-banked-gdn-pool max-uma-bytes: (+ +banked-gdn-pool-max-uma-bytes+ 4096)))
            (qs-obs  (make-bpe-quotient-session 4 (lambda (t) (vector-ref '#("a" " a" "b" "c") t))))
+           (qs-id   (make-bpe-quotient-session 2 (lambda (_) "x") normalizer: StrictIdentityNormalizer.))
            (h0      (canonical-quotient-session-byzantine-digest qs-obs)))
       (unless (= (banked-gdn-pool-max-uma-bytes clamped) +banked-gdn-pool-max-uma-bytes+)
         (displayln "CONFORMANCE_UMA_CLAMP_FAILED got=" (banked-gdn-pool-max-uma-bytes clamped))
+        (exit 1))
+      (unless (= (quotient-normalize-token qs-id 1) 1)
+        (displayln "CONFORMANCE_ID_PREFIX_GUARD_FAILED")
         (exit 1))
       (quotient-session-observe-tokens! qs-obs (s32vector 7 11 19) 3)
       (when (= h0 (canonical-quotient-session-byzantine-digest qs-obs))

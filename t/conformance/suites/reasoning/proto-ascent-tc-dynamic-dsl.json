@@ -1,0 +1,38 @@
+{
+  "name": "proto-ascent-tc-dynamic-dsl",
+  "extends": "native-gxtest",
+  "domains": [
+    "algorithmic-convergence",
+    "optimization-refinement",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/proto_ascent_tc_dynamic_prototype_spec.qnt",
+  "main": "proto_ascent_tc_dynamic_prototype_spec",
+  "sources": [
+    "reasoning/evidence/proto-slot-slab.ss",
+    "reasoning/evidence/proto-ascent-dsl.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/proto-ascent-tc-dynamic-dsl-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "proto-ascent-master-invariants",
+      "predicate": "allInvariants",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "proto-ascent-bloom-and-self-endorsement",
+      "traceFile": "dev/proofs/attacks/proto-ascent-bloom-and-self-endorsement-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}

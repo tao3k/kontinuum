@@ -11,6 +11,8 @@
   Machine-checked with zero external imports, zero sorry, zero custom axioms.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+
 namespace KontinuumAsymmetricSiliconEnergyOptimalLowering
 
 inductive ComputeIsland where
@@ -236,5 +238,44 @@ theorem cumulative_joules_per_answer_strict_dominance
     (hLower : vecStageMicroJ < cubeStageMicroJ) :
     nStages * vecStageMicroJ < nStages * cubeStageMicroJ := by
   exact Nat.mul_lt_mul_of_pos_left hLower hStages
+
+/-! ## Constructive `AlgorithmicRefutation` Cost-Domination Counterexample Export -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+def defaultVecModel : IslandCostModel :=
+  { wakeupMicroJ := 120, microJPerKOp := 8, setupUs := 12, usPerKOp := 4, steadyPowerMw := 12000 }
+
+def defaultCubeModel : IslandCostModel :=
+  { wakeupMicroJ := 1400, microJPerKOp := 2, setupUs := 95, usPerKOp := 1, steadyPowerMw := 32000 }
+
+def naiveCubeEnergyRefutation : Option Nat :=
+  refuteCostDomination [10, 50, 300] (fun k => k > 0)
+    (islandEnergyMicroJ defaultCubeModel)
+    (islandEnergyMicroJ defaultVecModel)
+
+theorem naive_always_wake_cube_refuted_constructively :
+    ¬ (∀ k : Nat, decide (k > 0) = true →
+      islandEnergyMicroJ defaultCubeModel k ≤ islandEnergyMicroJ defaultVecModel k) :=
+  refuteCostDomination_disproves [10, 50, 300] (fun k => decide (k > 0))
+    (islandEnergyMicroJ defaultCubeModel)
+    (islandEnergyMicroJ defaultVecModel) 10 rfl
+
+def asymmetricSiliconEnergyWitness : CounterexampleWitness :=
+  exportCostDominationCounterexample
+    "asymmetric-silicon-naive-cube-energy-dominance"
+    10
+    (islandEnergyMicroJ defaultCubeModel)
+    (islandEnergyMicroJ defaultVecModel)
+    (fun k => Lean.Json.mkObj [("kOps", Lean.Json.num k), ("tdpCapMw", Lean.Json.num 35000)])
+    "Lean refuteCostDomination disproves naive always-wake-Cube below the energy knee."
+
+#guard naiveCubeEnergyRefutation == some 10
+#guard detectWitnessProbeKind asymmetricSiliconEnergyWitness.toJson == .theoreticalBound
+#guard (CounterexampleWitness.fromJson? asymmetricSiliconEnergyWitness.toJson).isSome
+
+end AlgorithmicRefutation
 
 end KontinuumAsymmetricSiliconEnergyOptimalLowering

@@ -19,6 +19,9 @@
       every safe transition preserves `closureInv`.
 -/
 
+import LiveRefutationReceipts
+import LeanPoo.Verification.AlgorithmicRefutation
+
 namespace FrontierDepthExitVsyncClosureSafety
 
 def frameBudgetCapUs : Nat := 4000
@@ -503,5 +506,50 @@ theorem closureTrace_preservesInv (s : ClosureState) (trace : List ClosureAction
   | nil => exact h
   | cons a rest ih =>
       exact ih (applyClosureAction s a) (applyClosureAction_preservesInv s a h)
+
+/-! ## Constructive `AlgorithmicRefutation` Tight-Margin Witness & Real-Code Contract -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+def strictExitMarginSafe (q : Nat × Nat × Nat) : Bool :=
+  decide (q.1 > q.2.1 + 2 * q.2.2)
+
+def weakenedExitMarginSafe (q : Nat × Nat × Nat) : Bool :=
+  decide (q.1 ≥ q.2.1 + 2 * q.2.2)
+
+def depthExitMarginRefutation : Option (Nat × Nat × Nat) :=
+  refuteOptimization [(110, 100, 5), (111, 100, 5)]
+    strictExitMarginSafe weakenedExitMarginSafe (fun _ a b => a == b)
+
+theorem weakened_depth_exit_margin_refuted_constructively :
+    ¬ (∀ q : Nat × Nat × Nat, (strictExitMarginSafe q == weakenedExitMarginSafe q) = true) :=
+  refuteOptimization_disproves [(110, 100, 5), (111, 100, 5)]
+    strictExitMarginSafe weakenedExitMarginSafe (fun _ a b => a == b)
+    (110, 100, 5) rfl
+
+def depthExitMarginWitness : CounterexampleWitness :=
+  exportOptimizationCounterexample
+    "depth-adaptive-exit-margin-tightness"
+    (110, 100, 5)
+    strictExitMarginSafe weakenedExitMarginSafe
+    (fun q => Lean.Json.mkObj [("zTop", Lean.Json.num q.1), ("zSecond", Lean.Json.num q.2.1), ("remBound", Lean.Json.num q.2.2)])
+    Lean.Json.bool
+    "Weakened non-strict margin admits tie/argmax flip at zTop=110, zSecond=100, rem=5."
+
+#guard depthExitMarginRefutation == some (110, 100, 5)
+#guard detectWitnessProbeKind depthExitMarginWitness.toJson == .optimizationRefinement
+#guard (CounterexampleWitness.fromJson? depthExitMarginWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.stdEpistemicFrontierEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.conformanceProbe "std-epistemic-frontier:quint-loader-check",
+                   LeanPoo.Object.CodeContractSyntax.goalAttackProbe "std-epistemic-frontier:goal:frontier-depth-exit-vsync-master-invariants",
+                   LeanPoo.Object.CodeContractSyntax.optimizationRefuteProbe "std-epistemic-frontier:attack:depth-exit-margin-tightness"]
+  proves:         [initClosure_satisfiesInv, applyClosureAction_preservesInv, closureTrace_preservesInv, weakened_depth_exit_margin_refuted_constructively]
 
 end FrontierDepthExitVsyncClosureSafety

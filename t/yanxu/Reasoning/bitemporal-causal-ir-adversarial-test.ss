@@ -295,9 +295,20 @@
           (check (null? feas) => #t))
         (let ((sel (causal-project-residual-oracle w acts 1000 (lambda (_w _f) 0))))
           (check (residual-selection-status sel) => 'empty-feasible-unsat))
-        ;; Retracting malicious cycle restores healthy SAT world
+        ;; Retracting malicious cycle restores healthy SAT world (verify SAT lattice & `resource<=` cap)
         (causal-world-clear-diff-constraints! w)
-        (check (causal-world-lattice-status w) => 'sat)))
+        (let-values (((st-sat _steps) (causal-world-propagate-lattice! w 16)))
+          (check st-sat => 'sat))
+        (check (causal-world-lattice-status w) => 'sat)
+        (let* ((cap-act (make-causal-action 'cap-check "cap-check" '() '()
+                          '((resource<= hsm-active 1)) '() '() 0.0 '() 1.0))
+               (w-ok    (%seed-meridian-world!)))
+          (causal-world-set-resource! w-ok 'hsm-active 1)
+          (let-values (((f1 _c1) (causal-feasible-quotient w-ok (list cap-act) 1000 10.0)))
+            (check (length f1) => 1))
+          (causal-world-set-resource! w-ok 'hsm-active 2)
+          (let-values (((f2 _c2) (causal-feasible-quotient w-ok (list cap-act) 1000 10.0)))
+            (check (null? f2) => #t)))))
 
     (test-case "Project Meridian End-to-End Multi-Step Action DAG Microsecond Benchmark vs Old 15s Big-Thinking"
       (let* ((w (%seed-meridian-world!))

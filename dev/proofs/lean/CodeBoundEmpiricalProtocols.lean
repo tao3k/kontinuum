@@ -38,7 +38,9 @@ open Kontinuum.LiveRefutationReceipts
 bind_code_protocol bankedGdnQuotientProtocol (Nat, Bool)
   protocol:       bankedGdnBaseSpec
   entry:          bankedGdnPoolAndSafeQuotientEntry
-  require_probes: [permutationKillProbe "canonical-quotient:sibling-order-invariance"]
+  require_probes: [permutationKillProbe "canonical-quotient:sibling-order-invariance",
+                   goalAttackProbe "banked-gdn-pool-and-safe-quotient:goal:quotient-idempotent-closure-law",
+                   algebraicLawRefuteProbe "banked-gdn-pool-and-safe-quotient:attack:quotient-non-idempotent-optimization"]
 
 def_code_protocol_suite (Nat × Nat, Bool)
   default_protocol: conservationBaseSpec {
@@ -159,7 +161,8 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "margin-certified-depth-exit:goal:zero-argmax-flip-safety"]
   bind: lowmemEnergyStillSlabProtocol     entry: lowmemEnergyStillSlabEntry
     require_probes: [conformanceProbe "lowmem-energy-still-slab:quint-loader-check",
-                     goalAttackProbe "lowmem-energy-still-slab:goal:lowmem-closure-safety"]
+                     goalAttackProbe "lowmem-energy-still-slab:goal:lowmem-closure-safety",
+                     theoreticalBoundRefuteProbe "lowmem-energy-still-slab:attack:asymmetric-silicon-naive-cube-energy-dominance"]
   bind: selfEvolvingVerifierProtocol      entry: selfEvolvingVerifierEntry
     require_probes: [conformanceProbe "self-evolving-verifier:quint-loader-check",
                      goalAttackProbe "self-evolving-verifier:goal:reward-hack-blocked-corner",
@@ -213,9 +216,17 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:corrupt-artifact-cache",
                      backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:turn1-sync-pack-and-bg-contention",
                      backwardReachProbe "cold-boot-and-mmap-prefill:attack:defensive-cold-boot-recovery"]
+  bind: protoAscentTcDynamicDslProtocol   entry: protoAscentTcDynamicDslEntry
+    require_probes: [conformanceProbe "proto-ascent-tc-dynamic-dsl:quint-loader-check",
+                     goalAttackProbe "proto-ascent-tc-dynamic-dsl:goal:proto-ascent-master-invariants",
+                     optimizationRefuteProbe "proto-ascent-tc-dynamic-dsl:attack:proto-ascent-bloom-and-self-endorsement"]
+  bind: stdEpistemicFrontierProtocol      entry: stdEpistemicFrontierEntry
+    require_probes: [conformanceProbe "std-epistemic-frontier:quint-loader-check",
+                     goalAttackProbe "std-epistemic-frontier:goal:frontier-depth-exit-vsync-master-invariants",
+                     optimizationRefuteProbe "std-epistemic-frontier:attack:depth-exit-margin-tightness"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Six Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Eight Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

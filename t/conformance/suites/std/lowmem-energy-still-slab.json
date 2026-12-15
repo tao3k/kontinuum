@@ -1,6 +1,11 @@
 {
   "name": "lowmem-energy-still-slab",
   "extends": "native-gxtest",
+  "domains": [
+    "theoretical-bound",
+    "optimization-refinement",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/hotpath_lowmem_closure_spec.qnt",
   "main": "live_hotpath_lowmem_closure_spec",
   "sources": [
@@ -20,6 +25,17 @@
       "mode": "refute",
       "maxSamples": 500,
       "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "asymmetric-silicon-naive-cube-energy-dominance",
+      "traceFile": "dev/proofs/attacks/asymmetric-silicon-naive-cube-energy-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
     }
   ]
 }

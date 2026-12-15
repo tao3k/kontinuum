@@ -7,6 +7,9 @@
   `REQ-PATC-1..7`.
 -/
 
+import LiveRefutationReceipts
+import LeanPoo.Verification.AlgorithmicRefutation
+
 namespace ProtoAscentTCDynamicPrototypeSafety
 
 /-- 60-bit Slot-Presence Bloom Mask represented via `Nat` bitwise operations. -/
@@ -391,5 +394,54 @@ theorem distilled_terminal_protocol_enables_zero_llm_reprobe
   rcases hStale with h | h <;> simp [h, hFast]
 
 #eval IO.println "LEAN_C40_PATC_16_THEOREMS_OK"
+
+/-! ## Constructive `AlgorithmicRefutation` Witness & Real-Code Contract Binding -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+def naiveUncheckedBloomAccept (_entMask _qryMask : Nat) : Bool := true
+
+def bloomSubsumptionRefutation : Option (Nat × Nat) :=
+  refuteOptimization
+    [(bloomMask [1, 3, 5], bloomMask [1, 7])]
+    (fun p => maskSubsumes p.1 p.2)
+    (fun p => naiveUncheckedBloomAccept p.1 p.2)
+    (fun _ a b => a == b)
+
+theorem naive_bloom_accept_refuted_constructively :
+    ¬ (∀ p : Nat × Nat, (maskSubsumes p.1 p.2 == naiveUncheckedBloomAccept p.1 p.2) = true) :=
+  refuteOptimization_disproves
+    [(bloomMask [1, 3, 5], bloomMask [1, 7])]
+    (fun p => maskSubsumes p.1 p.2)
+    (fun p => naiveUncheckedBloomAccept p.1 p.2)
+    (fun _ a b => a == b)
+    (bloomMask [1, 3, 5], bloomMask [1, 7])
+    rfl
+
+def protoAscentCounterexampleWitness : CounterexampleWitness :=
+  exportOptimizationCounterexample
+    "proto-ascent-bloom-and-self-endorsement"
+    (bloomMask [1, 3, 5], bloomMask [1, 7])
+    (fun p => maskSubsumes p.1 p.2)
+    (fun p => naiveUncheckedBloomAccept p.1 p.2)
+    (fun p => Lean.Json.mkObj [("entityMask", Lean.Json.num p.1), ("queryMask", Lean.Json.num p.2)])
+    Lean.Json.bool
+    "Lean refuteOptimization disproves missing-slot Bloom acceptance."
+
+#guard bloomSubsumptionRefutation == some (bloomMask [1, 3, 5], bloomMask [1, 7])
+#guard detectWitnessProbeKind protoAscentCounterexampleWitness.toJson == .optimizationRefinement
+#guard (CounterexampleWitness.fromJson? protoAscentCounterexampleWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.protoAscentTcDynamicDslEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.conformanceProbe "proto-ascent-tc-dynamic-dsl:quint-loader-check",
+                   LeanPoo.Object.CodeContractSyntax.goalAttackProbe "proto-ascent-tc-dynamic-dsl:goal:proto-ascent-master-invariants",
+                   LeanPoo.Object.CodeContractSyntax.optimizationRefuteProbe "proto-ascent-tc-dynamic-dsl:attack:proto-ascent-bloom-and-self-endorsement"]
+  proves:         [bloom_prefilter_zero_false_negatives, probationary_rule_blocks_self_endorsement, probationary_gc_excises_to_zero_bytes, naive_bloom_accept_refuted_constructively]
 
 end ProtoAscentTCDynamicPrototypeSafety

@@ -22,6 +22,7 @@
 --      between the O(1) Maxwell observer fastpath and CLOS-MOP generic dispatch.
 
 import LiveRefutationReceipts
+import LeanPoo.Verification.AlgorithmicRefutation
 
 namespace ShannonEntropyBpatRedBlue
 
@@ -338,10 +339,53 @@ theorem red_neg_50_short_suffix_cannot_shadow_canonical_trace_jit :
     arbitrateFed 3 0 10 FedTier.hi6 ≠ FedWinner.suffix := by
   decide
 
+/-! ## Constructive `AlgorithmicRefutation` Algebraic Non-Idempotence Witness -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+def buggyNonIdempotentQuotient : Nat → Nat
+  | 0 => 0
+  | 1 => 0
+  | 2 => 1
+  | n => n
+
+def quotientIdempotenceRefutation : Option Nat :=
+  refuteOptimization [0, 1, 2]
+    buggyNonIdempotentQuotient
+    (fun t => buggyNonIdempotentQuotient (buggyNonIdempotentQuotient t))
+    (fun _ a b => a == b)
+
+theorem non_idempotent_quotient_refuted_constructively :
+    ¬ (∀ t : Nat, (buggyNonIdempotentQuotient t ==
+      buggyNonIdempotentQuotient (buggyNonIdempotentQuotient t)) = true) :=
+  refuteOptimization_disproves [0, 1, 2]
+    buggyNonIdempotentQuotient
+    (fun t => buggyNonIdempotentQuotient (buggyNonIdempotentQuotient t))
+    (fun _ a b => a == b) 2 rfl
+
+def quotientIdempotenceWitness : CounterexampleWitness :=
+  exportAlgebraicCounterexample
+    "quotient-idempotence-closure"
+    (buggyNonIdempotentQuotient 2)
+    (buggyNonIdempotentQuotient (buggyNonIdempotentQuotient 2))
+    (Lean.Json.mkObj [("token", Lean.Json.num 2)])
+    (fun n => Lean.Json.num n)
+    "Non-idempotent table [0, 0, 1] violates N(N(2)) = N(2)."
+
+#guard quotientIdempotenceRefutation == some 2
+#guard detectWitnessProbeKind quotientIdempotenceWitness.toJson == .algebraicLaw
+#guard (CounterexampleWitness.fromJson? quotientIdempotenceWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
 open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
   entry:          Kontinuum.LiveRefutationReceipts.bankedGdnPoolAndSafeQuotientEntry
-  require_probes: [LeanPoo.Object.CodeContractSyntax.permutationKillProbe "canonical-quotient:sibling-order-invariance"]
-  proves:         [theorem_50_bank_pool_uma_and_zero_bleed, @theorem_51_zero_hardcoding_min_id_quotient_sound, @theorem_52_federation_quotient_anti_shadowing_and_closure]
+  require_probes: [LeanPoo.Object.CodeContractSyntax.permutationKillProbe "canonical-quotient:sibling-order-invariance",
+                   LeanPoo.Object.CodeContractSyntax.goalAttackProbe "banked-gdn-pool-and-safe-quotient:goal:quotient-idempotent-closure-law",
+                   LeanPoo.Object.CodeContractSyntax.algebraicLawRefuteProbe "banked-gdn-pool-and-safe-quotient:attack:quotient-non-idempotent-optimization"]
+  proves:         [theorem_50_bank_pool_uma_and_zero_bleed, @theorem_51_zero_hardcoding_min_id_quotient_sound, @theorem_52_federation_quotient_anti_shadowing_and_closure, non_idempotent_quotient_refuted_constructively]
 
 end ShannonEntropyBpatRedBlue

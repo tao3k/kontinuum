@@ -1,6 +1,10 @@
 {
   "name": "std-sync-channel-convergence",
   "extends": "native-gxtest",
+  "domains": [
+    "algorithmic-convergence",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/std_sync_channel_convergence_spec.qnt",
   "main": "std_sync_channel_convergence_spec",
   "sources": [

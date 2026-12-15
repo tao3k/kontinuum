@@ -239,10 +239,15 @@
         (check (u64vector-ref out10 1) => 1)
         (packstore-close! ps)
         (check (file-exists? path) => #t))
-      ;; Verify `epistemic-tlb-slab` 60-bit unboxed word check & causal-cone invalidation
+      ;; Verify `epistemic-tlb-slab` 60-bit unboxed word, 2-hit gate, radius clamp & causal-cone invalidation
       (check (unboxed-fixnum-word? 42) => #t)
       (check (unboxed-fixnum-word? -1) => #f)
-      (let ((slab (epistemic-tlb-slab-create 4)))
-        (epistemic-tlb-install! slab 11 #xF 1 1 2 3 4 5 101 202 #x5 #t (lambda (x) x))
+      (check (two-hit-compile-admitted? 2 #t) => #t)
+      (check (two-hit-compile-admitted? 1 #t) => #f)
+      (check (two-hit-compile-admitted? 5 #f) => #f)
+      (let* ((slab (epistemic-tlb-slab-create 4))
+             (slot (epistemic-tlb-slot-index slab 11)))
+        (epistemic-tlb-install! slab 11 #xF 1 1 2 3 4 999999 101 202 #x5 #t (lambda (x) x))
+        (check (<= (u64vector-ref (epistemic-tlb-slab-words slab) (+ (* slot 16) 7)) 64) => #t)
         (check (epistemic-tlb-invalidate-cone! slab #x1) => 1)
         (check (epistemic-tlb-invalidate-cone! slab #x1) => 0)))))

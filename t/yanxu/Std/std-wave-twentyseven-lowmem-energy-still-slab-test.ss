@@ -190,7 +190,17 @@
         ;; Out-of-range thermal cap fails closed
         (let-values (((ok? stat _ep) (lowmem-recalibrate-thermal! st 50000)))
           (check ok? => #f)
-          (check stat => 'rejected-thermal-bounds))))
+          (check stat => 'rejected-thermal-bounds))
+        ;; Direct scalar asymmetric-island-route thermal clamp (< 32000 blocks Cube)
+        (check (asymmetric-island-route 300 20000 20 18 4 12 4000 120 8 12 4 12000 1400 2 95 1 32000) => 1)
+        (check (asymmetric-island-route 300 35000 20 18 4 12 4000 120 8 12 4 12000 1400 2 95 1 32000) => 2)
+        ;; Keyless folding circular anchor eviction preserves pinned slots when `act == cap`
+        (let ((kf (keyless-chat-state-create 65536 100 100 100 10 2)))
+          (check (keyless-chat-fold-turn! kf 10 #t #t 111) => #t)
+          (check (keyless-chat-fold-turn! kf 10 #t #f 222) => #t)
+          (check (keyless-chat-fold-turn! kf 10 #t #f 333) => #t)
+          (check (s64vector-ref (keyless-chat-state-anchors kf) 0) => 111)
+          (check (s64vector-ref (keyless-chat-state-anchors kf) 1) => 333))))
 
     (test-case "3. Live Cross-Engine Bridges (Wave-26 MCDE #41, Wave-24 ESJS #40, Wave-23 SRT #39)"
       (let* ((st   (lowmem-store-create))

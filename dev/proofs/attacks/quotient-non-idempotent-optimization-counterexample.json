@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "algebraic-law",
+  "property": "quotient-idempotence-closure",
+  "witness": {
+    "table": [0, 0, 1],
+    "token": 2
+  },
+  "expected": {
+    "idempotentFixedPoint": 1
+  },
+  "actual": {
+    "doubleNormalized": 0
+  },
+  "note": "Lean refuteOptimization disproves a non-idempotent quotient table where N(2)=1 but N(N(2))=0 != 1, proving idempotence is necessary for canonical closure."
+}

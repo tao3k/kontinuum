@@ -1,0 +1,38 @@
+{
+  "name": "std-epistemic-frontier",
+  "extends": "native-gxtest",
+  "domains": [
+    "optimization-refinement",
+    "algebraic-law",
+    "theoretical-bound",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/frontier_depth_exit_vsync_closure_spec.qnt",
+  "main": "frontier_depth_exit_vsync_closure_spec",
+  "sources": [
+    "std/algorithms/epistemic-frontier-kernels.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-epistemic-frontier-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "frontier-depth-exit-vsync-master-invariants",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "depth-exit-margin-tightness",
+      "traceFile": "dev/proofs/attacks/depth-exit-margin-tightness-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}
