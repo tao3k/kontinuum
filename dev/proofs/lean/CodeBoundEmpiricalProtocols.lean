@@ -282,6 +282,14 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "lineage-evidence-causal-quality:goal:causal-quality-milestone-corner",
                      goalAttackProbe "lineage-evidence-causal-quality:goal:lineage-evidence-causal-quality-safety",
                      theoreticalBoundRefuteProbe "lineage-evidence-causal-quality:attack:pareto-goodhart-rank0"]
+  bind: servingAccelerationConvergenceProtocol entry: servingAccelerationConvergenceEntry
+    require_probes: [goalAttackProbe "serving-acceleration-convergence:goal:serving-acceleration-master-invariants",
+                     goalAttackProbe "serving-acceleration-convergence:goal:reach-deferred-dense-arena-quiescent-upgrade",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:cross-model-jit-contamination",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:active-turn-or-moe-arena-upgrade-stall",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:deferred-dense-arena-stuck-unupgraded",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:stochastic-or-overflow-jit-graft",
+                     backwardReachProbe "serving-acceleration-convergence:attack:converged-serving-session"]
 }
 
 /-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Eight Live Subsystems -/

@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "serving-acceleration-convergence",
+  "name": "cross-model-jit-contamination",
+  "description": "Adversarial replay: hot-swap from slot 1 (gemma-4 vocab=262144) to slot 2 (openjev vocab=248320) while reusing stale slot-1 Trace-JIT bridge. Policy MUST reject scope fail-closed.",
+  "steps": [
+    {
+      "op": "check-jit-scope",
+      "jitSlot": 1,
+      "activeSlot": 2,
+      "jitVocab": 262144,
+      "activeVocab": 248320,
+      "expectValid": false
+    },
+    {
+      "op": "check-jit-scope",
+      "jitSlot": 2,
+      "activeSlot": 2,
+      "jitVocab": 262144,
+      "activeVocab": 248320,
+      "expectValid": false
+    }
+  ]
+}

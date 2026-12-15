@@ -24,6 +24,8 @@
                  full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
                  bg-prefetch-should-yield?)
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 weight-prefetch-stride-offsets)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl current-enable-thinking?)
@@ -51,7 +53,8 @@
                  host-clock-now-s host-storage-file-exists? host-storage-file-size
                  host-storage-open-input-file host-storage-path-expand host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
+                 host-port-close! host-port-read-subu8vector! host-port-input-byte-position! host-port-write-subu8vector!))
 
 (export
   +op-idwr-full-prefill+
@@ -122,28 +125,15 @@
         (let ((k (host-port-read-subu8vector! buf got n port)))
           (if (or (not (number? k)) (<= k 0)) #f (lp (+ got k))))))))
 
-(def (%now-us)
-  (inexact->exact (round (* (host-clock-now-s) 1000000.0))))
-
+(def (%now-us) (inexact->exact (round (* (host-clock-now-s) 1000000.0))))
 (def (%live-avail-ram-mb) => :fixnum
   (let ((b (host-hw-available-ram-bytes)))
-    (if (and (integer? b) (> b 0))
-      (:- (quotient b 1048576) :fixnum)
-      16384)))
-
-;; SSOT dynamic session `max_seq` (`FourDimLiveServingAndTokenBudgetSafety.lean` Thm FDLS-6).
-(def (%resolve-session-max-seq) => :fixnum
-  (if (fx>= (%live-avail-ram-mb) 10240) 8192 4096))
-
+    (if (and (integer? b) (> b 0)) (:- (quotient b 1048576) :fixnum) 16384)))
+(def (%resolve-session-max-seq) => :fixnum (if (fx>= (%live-avail-ram-mb) 10240) 8192 4096))
 (def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
 (def %full-rt-active-turns (make-atomic-fxbox 0))
-
-(def (full-rt-rpc-io-fault-count) => :fixnum
-  (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
-
-(def (reset-full-rt-rpc-io-fault-count!) => :void
-  (atomic-fxbox-set! %full-rt-rpc-io-faults 0 (memory-order release))
-  (void))
+(def (full-rt-rpc-io-fault-count) => :fixnum (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
+(def (reset-full-rt-rpc-io-fault-count!) => :void (atomic-fxbox-set! %full-rt-rpc-io-faults 0 (memory-order release)) (void))
 
 (def (%full-rt-rpc-step! (label : :string) thunk) => :void
   (with-catch
@@ -154,28 +144,28 @@
       (void))
     (lambda () (thunk) (void))))
 
-;; Off-lock background sequential GGUF read-ahead into OS unified page cache while user types.
+;; Off-lock background strided GGUF read-ahead into OS unified page cache while user types.
 (def (%spawn-budgeted-gguf-prefetch! (gguf : :string) (floor-mb : :fixnum := 8192)) => :void
   (let* ((fbytes (if (host-storage-file-exists? gguf) (host-storage-file-size gguf) 0))
          (fmb    (if (and (integer? fbytes) (> fbytes 0)) (:- (quotient fbytes 1048576) :fixnum) 0))
-         (bud-mb (full-rt-compute-async-prefetch-budget-mb (%live-avail-ram-mb) floor-mb fmb)))
-    (when (fx> bud-mb 0)
+         (bud-mb (full-rt-compute-async-prefetch-budget-mb (%live-avail-ram-mb) floor-mb fmb))
+         (offs   (weight-prefetch-stride-offsets fmb bud-mb 4)))
+    (when (pair? offs)
       (host-thread-spawn/name 'warm-gguf-prefetch
         (lambda ()
           (%full-rt-rpc-step! "warm-gguf-prefetch"
             (lambda ()
               (let ((p   (host-storage-open-input-file gguf))
-                    (buf (make-u8vector 4194304 0))
-                    (lim (fxquotient bud-mb 4)))
+                    (buf (make-u8vector 4194304 0)))
                 (try
-                  (let lp ((i 0))
-                    (when (and (fx< i lim)
+                  (let lp ((xs offs))
+                    (when (and (pair? xs)
                                (not (bg-prefetch-should-yield?
                                       (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))
                                       (%live-avail-ram-mb) floor-mb)))
+                      (host-port-input-byte-position! p (* (car xs) 1048576))
                       (let ((k (host-port-read-subu8vector! buf 0 4194304 p)))
-                        (when (and (fixnum? k) (fx> k 0))
-                          (lp (fx+ i 1))))))
+                        (when (and (fixnum? k) (fx> k 0)) (lp (cdr xs))))))
                   (finally
                     (%full-rt-rpc-step! "warm-gguf-prefetch-close"
                       (lambda () (host-port-close! p))))))))))))
@@ -187,6 +177,7 @@
     ;; free owned 4D C4 stack BEFORE closing any previous runtime (`Theorem FDLS-8`).
     (when (or (not cur-rt) (not (fx= cur-slot slot)))
       (full-rt-worker-release-prefix-locked! st #f)
+      (full-rt-worker-invalidate-trace-jit-locked! st)
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
       (let ((cur-c4 (full-rt-worker-ctx-c4-stack st)))
@@ -297,6 +288,8 @@
                 (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
                 (%ensure-slot-backend-locked! st strat #f
                   (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))
+                (full-rt-worker-upgrade-arena-locked!
+                  st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192)
                 ;; Minimal-lock pure-CPU PSO pre-resolution (`B=1` decode + `B=16` prefill):
                 ;; cuts warm FIFO lock hold time so Turn 1 never stalls behind `B=2/4/8`.
                 (unless was-warm?
@@ -565,6 +558,8 @@
                                      (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
                                 (else
                                  (let* ((eng (make-decode-engine strat bk))
+                                        (_tj (decode-engine-attach-trace-jit-bridge!
+                                               eng (full-rt-worker-ensure-trace-jit-locked! st)))
                                         (tel (decode-engine-run!
                                                eng
                                                (model-session-next-input-tok rt)
@@ -613,7 +608,10 @@
                                         (vector-ref tel-summary 5)
                                         rss-end 0 fr-code))
                                 0 64 conn)
-                              (force-output conn)))))))))))))
+                              (force-output conn)))
+                            ;; Post-turn quiescent deferred dense arena upgrade (zero Turn-1 latency)
+                            (when (fx<= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 1)
+                              (full-rt-worker-upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192))))))))))))
               (finally (atomic-fxbox-fetch-sub! %full-rt-active-turns 1 (memory-order acquire-release))))))))))
 
 (def (%client-next-seq! client) => :fixnum

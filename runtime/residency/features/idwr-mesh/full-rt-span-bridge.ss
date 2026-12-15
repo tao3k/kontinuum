@@ -20,13 +20,18 @@
                  full-rt-select-prefix-reuse-strategy)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy
                  breaker-open-should-refresh-host-telemetry?)
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 trace-jit-slot-scope-valid?)
+        (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+                 trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-                 c4-rewriter-stack? c4-rewriter-stack-free-owned!)
+                 c4-rewriter-stack? c4-rewriter-stack-free-owned!
+                 rewriter-stack-upgrade-deferred-arena!)
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
@@ -50,6 +55,9 @@
   full-rt-worker-drain-evict-locked!
   full-rt-select-prefix-reuse-strategy
   full-rt-worker-begin-chat-lcp-locked!
+  full-rt-worker-invalidate-trace-jit-locked!
+  full-rt-worker-ensure-trace-jit-locked!
+  full-rt-worker-upgrade-arena-locked!
   full-rt-worker-run-span-first-stream!
   full-rt-span-cleanup-fault-count
   reset-full-rt-span-cleanup-fault-count!)
@@ -102,7 +110,10 @@
    (evict-hook-id     : :symbol)
    evict-cb-box
    conv-coord
-   c4-stack)
+   c4-stack
+   trace-jit
+   (trace-jit-slot    : :fixnum)
+   (trace-jit-vocab   : :fixnum))
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -113,7 +124,7 @@
     (make-full-rt-worker-ctx
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
-      (make-atomic-box #f) (make-serving-convergence-coordinator) #f)))
+      (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0)))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -685,3 +696,46 @@
                                               (exact->inexact (fxmax 1 gwvs))) 100.0)))))
     (values (vector gtoks gwvs r2acc r2acc tau100 sp-ms)
             (not (fx= (atomic-fxbox-ref brk-b (memory-order acquire)) 0)))))
+
+;; Fail-closed cross-model Trace-JIT invalidation on slot hot-swap or teardown.
+(def (full-rt-worker-invalidate-trace-jit-locked! (st : full-rt-worker-ctx)) => :void
+  (set! (full-rt-worker-ctx-trace-jit st) #f)
+  (set! (full-rt-worker-ctx-trace-jit-slot st) 0)
+  (set! (full-rt-worker-ctx-trace-jit-vocab st) 0)
+  (void))
+
+;; Return the active slot's persistent cross-turn `TraceJitWaveBridge`, rebuilding
+;; fail-closed whenever `(trace-jit-slot-scope-valid? ...)` does not hold.
+(def (full-rt-worker-ensure-trace-jit-locked! (st : full-rt-worker-ctx))
+  (let* ((rt   (full-rt-worker-ctx-rt st))
+         (slot (full-rt-worker-ctx-active-slot st))
+         (voc  (if rt (:- (model-session-vocab-size rt) :fixnum) 0))
+         (cur  (full-rt-worker-ctx-trace-jit st)))
+    (if (not rt)
+      (begin (full-rt-worker-invalidate-trace-jit-locked! st) #f)
+      (if (and (trace-jit-wave-bridge? cur)
+               (trace-jit-slot-scope-valid?
+                 (full-rt-worker-ctx-trace-jit-slot st) slot
+                 (full-rt-worker-ctx-trace-jit-vocab st) voc))
+        cur
+        (let* ((prog (model-session-graph rt))
+               (br   (create-trace-jit-wave-bridge prog-opt: prog promote-hits: 2)))
+          (trace-jit-bridge-set-eos-ids! br (model-session-eos-ids rt))
+          (set! (full-rt-worker-ctx-trace-jit st) br)
+          (set! (full-rt-worker-ctx-trace-jit-slot st) slot)
+          (set! (full-rt-worker-ctx-trace-jit-vocab st) voc)
+          br)))))
+
+;; Quiescent deferred weight-arena + megakernel upgrade on active dense slots.
+(def (full-rt-worker-upgrade-arena-locked! (st : full-rt-worker-ctx)
+                                           (active-turns : :fixnum)
+                                           (avail-ram-mb : :fixnum)
+                                           (floor-ram-mb : :fixnum := 8192)) => :boolean
+  (let ((rt (full-rt-worker-ctx-rt st))
+        (c4 (full-rt-worker-ctx-c4-stack st)))
+    (if (and rt (c4-rewriter-stack? c4))
+      (let* ((prog (model-session-graph rt))
+             (tenc (make-metal-tape-encoder prog)))
+        (rewriter-stack-upgrade-deferred-arena!
+          c4 prog tenc active-turns avail-ram-mb floor-ram-mb allow-sync-pack?: #t))
+      #f)))

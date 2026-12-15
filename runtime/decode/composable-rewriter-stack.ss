@@ -28,6 +28,8 @@
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
                  turn-allow-sync-arena-pack?)
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 deferred-arena-upgrade-admissible?)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
         (only-in "device-program.ss" gpu-prog-has-recurrent? gpu-program-has-moe?)
@@ -52,6 +54,7 @@
   c4-rewriter-stack-set-superstage!
   c4-rewriter-stack-attach-superstage!
   c4-rewriter-stack-attach-live-four-dim!
+  rewriter-stack-upgrade-deferred-arena!
   c4-rewriter-stack-free-owned!
   c4-rewriter-stack-set-q4gpu!
   c4-rewriter-stack-set-pvm!
@@ -269,6 +272,54 @@
       (persistent-megakernel . ,(and (persistent-megakernel-bank? pvm) #t))
       (est-pack-mb           . ,est-mb)
       (active-layers         . ,(c4-rewriter-stack-active-layers stack)))))
+
+;; Quiescent deferred upgrade: attaches packed `Q4_0_GPU` arena + Persistent Megakernel VM
+;; onto an active dense rewriter stack once `active-turns == 0` and RAM headroom is verified.
+(def (rewriter-stack-upgrade-deferred-arena!
+       (stack : c4-rewriter-stack)
+       prog
+       (tenc : graph-tape-encoder)
+       (active-turns : :fixnum)
+       (avail-ram-mb : :fixnum)
+       (floor-ram-mb : :fixnum := 8192)
+       allow-sync-pack?: (allow-pack? : :boolean := #t)) => :boolean
+  (using (st stack :- c4-rewriter-stack)
+    (let* ((has-moe? (and prog (gpu-program-has-moe? prog)))
+           (has-q4?  (and (vector? st.q4gpu-entry) #t))
+           (est-b    (if (and prog (not has-moe?) (not has-q4?))
+                       (q4gpu-arena-estimate-bytes prog)
+                       0))
+           (est-mb   (quotient (+ est-b 1048575) 1048576))
+           (admit?   (and (<= est-b +q4gpu-auto-max-dense-bytes+)
+                          (deferred-arena-upgrade-admissible?
+                            has-moe? has-q4? allow-pack? active-turns
+                            avail-ram-mb est-mb floor-ram-mb))))
+      (if (not admit?)
+        #f
+        (let* ((q4ar (with-catch
+                       (lambda (e)
+                         (display "[c4-stack] deferred q4gpu-arena upgrade skipped: " (host-console-error-port))
+                         (display-exception e (host-console-error-port))
+                         #f)
+                       (lambda ()
+                         (let ((a (q4gpu-arena-create prog)))
+                           (when (q4gpu-weight-arena? a)
+                             (c4-rewriter-stack-set-q4gpu!
+                               stack tenc a mode: 'pareto-f32 min-b: 1 max-b: 64))
+                           a))))
+               (pvm  (and (q4gpu-weight-arena? q4ar)
+                          (with-catch
+                            (lambda (e)
+                              (display "[c4-stack] deferred persistent-megakernel upgrade skipped: " (host-console-error-port))
+                              (display-exception e (host-console-error-port))
+                              #f)
+                            (lambda ()
+                              (let ((b (persistent-megakernel-bank-create!
+                                         prog q4gpu-arena: q4ar)))
+                                (when (persistent-megakernel-bank? b)
+                                  (c4-rewriter-stack-set-pvm! stack tenc b))
+                                b))))))
+          (and (q4gpu-weight-arena? q4ar) #t))))))
 
 ;; Deterministic owned-GPU teardown BEFORE `model-session-close!` (`Theorem FDLS-8`).
 (def (c4-rewriter-stack-free-owned! (stack : c4-rewriter-stack)

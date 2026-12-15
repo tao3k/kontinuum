@@ -20,6 +20,12 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 trace-jit-graft-budget trace-jit-observe-admissible?)
+        (only-in "trace-jit-wave-bridge.ss"
+                 trace-jit-wave-bridge? trace-jit-bridge-reset-context!
+                 trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
+                 trace-jit-bridge-observe-committed! trace-jit-bridge-flush-tail!)
         (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  make-cow-registry cow-registry-get cow-registry-put! cow-registry-keys platform-max-batch-cap)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
@@ -61,6 +67,8 @@
   decode-engine-bpat-stats
   decode-engine-attach-l2-propagator!
   decode-engine-l2-propagator
+  decode-engine-attach-trace-jit-bridge!
+  decode-engine-trace-jit-bridge
   decode-engine-reset!
   decode-engine-run!)
 
@@ -117,45 +125,19 @@
     proto))
 
 (def (register-decode-json-file! json-path (base-proto DecodeBase.) (dir "."))
-  (let* ((layer (json-proto-at DecodeStrategyContract json-path dir))
-         (proto (.+ base-proto layer)))
-    (register-decode-strategy! proto)))
-
-(def (registered-decode-strategies)
-  (cow-registry-keys +decode-strategy-registry+))
-
+  (register-decode-strategy! (.+ base-proto (json-proto-at DecodeStrategyContract json-path dir))))
+(def (registered-decode-strategies) (cow-registry-keys +decode-strategy-registry+))
 (def (resolve-decode-strategy name)
-  (let ((p (cow-registry-get +decode-strategy-registry+ name #f)))
-    (unless p
-      (error "resolve-decode-strategy: unknown strategy" name (registered-decode-strategies)))
-    p))
-
+  (or (cow-registry-get +decode-strategy-registry+ name #f)
+      (error "resolve-decode-strategy: unknown strategy" name (registered-decode-strategies))))
 (for-each register-decode-strategy!
-          (list B1BaselineDecode.
-                EntropyCascadedDecode.
-                LosslessSpecDecode.
-                MtpHybridDecode.
-                TreeSpecDecode.))
+          (list B1BaselineDecode. EntropyCascadedDecode. LosslessSpecDecode. MtpHybridDecode. TreeSpecDecode.))
 
-;; -------------------------------------------------------------------------
-;; 2. Core First Law (54.02) Shannon Predictive Entropy Wave Width Governor
-;;    + Bounded Adaptive Horizon Clamps
-;; -------------------------------------------------------------------------
-
-;; Select optimal lossless speculative wave width `B*` strictly under the
-;; Shannon Predictive Entropy Law (`54.02`):
-;;   - High-surprisal steps (`H_t > 3.5 bits`) or Maxwell's Demon observer-cost
-;;     violations gate cleanly to `B* = 1`.
-;;   - Otherwise delegates directly to `entropy-governor-select-width` over the
-;;     calibrated candidate node tree so every byte pays strictly for irreducible
-;;     information gain (`BPAT`).
-(def (entropy-governed-wave-width (gov : entropy-tree-governor)
-                                  (entropy-bits : :flonum)
-                                  (path-probs : :f32vector)
-                                  (avail-n : :fixnum)
+;; 2. Shannon Predictive Entropy Wave Width Governor & Bounded Horizon Clamps
+(def (entropy-governed-wave-width (gov : entropy-tree-governor) (entropy-bits : :flonum)
+                                  (path-probs : :f32vector) (avail-n : :fixnum)
                                   (max-hw-b : :fixnum := 16)
-                                  (obs-ratio-fn : :procedure := (lambda (_b) 0.0)))
-  => :fixnum
+                                  (obs-ratio-fn : :procedure := (lambda (_b) 0.0))) => :fixnum
   (entropy-width-decision-chosen-width
     (entropy-governor-select-width gov entropy-bits path-probs avail-n max-hw-b obs-ratio-fn)))
 
@@ -375,7 +357,8 @@
    (suffix-hits        : :fixnum)
    hot-suffix
    l2-prop
-   entropy-gov)
+   entropy-gov
+   trace-jit)
   transparent: #t
   id: tao3k/kontinuum#decode-engine)
 
@@ -383,13 +366,11 @@
 (def decode-engine-strategy %decode-engine-strategy)
 (def decode-engine-entropy-governor %decode-engine-entropy-gov)
 (def decode-engine-l2-propagator %decode-engine-l2-prop)
-
-(def (decode-engine-bpat-stats (eng : %decode-engine))
-  (entropy-governor-stats (%decode-engine-entropy-gov eng)))
-
-(def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop)
-  (set! (%decode-engine-l2-prop eng) prop)
-  eng)
+(def decode-engine-trace-jit-bridge %decode-engine-trace-jit)
+(def (decode-engine-bpat-stats (eng : %decode-engine)) (entropy-governor-stats (%decode-engine-entropy-gov eng)))
+(def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop) (set! (%decode-engine-l2-prop eng) prop) eng)
+(def (decode-engine-attach-trace-jit-bridge! (eng : %decode-engine) bridge)
+  (set! (%decode-engine-trace-jit eng) (and (trace-jit-wave-bridge? bridge) bridge)) eng)
 
 (def (make-decode-engine strategy-or-name (backend : decode-backend)
                          entropy-gov: (egov #f))
@@ -416,18 +397,21 @@
                            0
                            (make-empty-hot-suffix 0)
                            #f
-                           gov))))
+                           gov
+                           #f))))
 
 (def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
   (let ((strat (%decode-engine-strategy eng))
         (sd    (%decode-engine-suffix eng))
-        (l2p   (%decode-engine-l2-prop eng)))
+        (l2p   (%decode-engine-l2-prop eng))
+        (tjb   (%decode-engine-trace-jit eng)))
     (suffix-drafter-reset! sd)
     (entropy-governor-reset! (%decode-engine-entropy-gov eng))
-    (when (pair? prompt-toks)
-      (suffix-drafter-ingest-list! sd prompt-toks))
-    (when l2p
-      (latent-propagator-reset! l2p prompt-toks))
+    (when (pair? prompt-toks) (suffix-drafter-ingest-list! sd prompt-toks))
+    (when l2p (latent-propagator-reset! l2p prompt-toks))
+    (when (trace-jit-wave-bridge? tjb)
+      (trace-jit-bridge-reset-context! tjb)
+      (when (pair? prompt-toks) (trace-jit-bridge-seed-tokens! tjb prompt-toks)))
     (set! (%decode-engine-gamma eng)
           (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
     (set! (%decode-engine-suffix-miss-streak eng) 0)
@@ -540,9 +524,13 @@
 
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
 
-;; Execute the complete verified decode loop starting from `first-tok` after prefill.
-;; Calls `(on-token-fn tok)` for each verified target token in exact causal order.
-;; Returns a typed `decode-telemetry` record.
+(def (%decode-finish strat emitted waves d-prop d-acc full-acc rollbacks gamma t0)
+  (let* ((dt (max 0.001 (- (%now-ms) t0)))
+         (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
+         (tps (/ (* (exact->inexact emitted) 1000.0) dt)))
+    (make-decode-telemetry (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
+                           full-acc rollbacks gamma avg-a dt tps)))
+
 (def (decode-engine-run! (eng : %decode-engine)
                          (first-tok : :fixnum)
                          prompt-toks
@@ -573,6 +561,8 @@
          (pars-in   (%decode-engine-toks-in eng))
          (toks-out  (%decode-engine-toks-out eng))
          (egov      (%decode-engine-entropy-gov eng))
+         (tjb       (%decode-engine-trace-jit eng))
+         (tjb-ok?   (and (trace-jit-wave-bridge? tjb) #t))
          (stoch?    (and (> temp 1e-4) (not allow-stoch-spec?))))
     (set! pars-in (%decode-engine-pars-in eng))
     ;; Pillar 3: Wire live Temporal-Causality ASCENT expert budget into pure-Scheme EMMU-KV
@@ -588,7 +578,8 @@
     (let ((last-p (let lp ((xs prompt-toks) (prev #f))
                     (if (null? xs) prev (lp (cdr xs) (car xs))))))
       (unless (and last-p (= last-p first-tok))
-        (suffix-drafter-ingest! sd first-tok)))
+        (suffix-drafter-ingest! sd first-tok)
+        (when tjb-ok? (trace-jit-bridge-seed-tokens! tjb (list first-tok)))))
     (let lp ((cur first-tok)
              (emitted 0)
              (waves 0)
@@ -599,12 +590,9 @@
       (let* ((pos (pos-fn))
              (mseq (mseq-fn)))
         (if (or (>= emitted max-tokens) (>= (+ pos 1) mseq) (not (exec-residency-current-decode-wave-admit?)))
-          (let* ((dt (max 0.001 (- (%now-ms) t0)))
-                 (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
-                 (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
-            (make-decode-telemetry
-             (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
-             full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+          (begin
+            (when (and tjb-ok? (trace-jit-observe-admissible? 4 4 48 stoch?)) (trace-jit-bridge-flush-tail! tjb))
+            (%decode-finish strat emitted waves d-prop d-acc full-acc rollbacks (%decode-engine-gamma eng) t0))
           (let* ((rem-gen (- max-tokens emitted))
                  (eff-mg  (exec-residency-current-decode-gamma max-g))
                  (sal-en? (and (*salvage-graft-enabled*) #t))
@@ -633,27 +621,38 @@
                                 (plan-hot-suffix-graft hs pos mseq (min cap-g 4)
                                                        (.@ strat lossless?) #f))
                               '())))
-                 ;; Native POO C4 Diamond Tree Composition: graft MTP + Zero-Cost Salvaged Suffix
-                 ;; as parallel root branches inside ONE single EMMU-KV verify wave (including
-                 ;; non-PLE GDN via Zero-Blit Tree-WY GDN up to 8 nodes!).
                  (graft-cap (if (and rec? (not lin-only?)) (min (+ 1 cap-g) 8) (+ 1 cap-g)))
+                 (tjit-xs
+                   (if (and tjb-ok? (.@ strat lossless?) (not stoch?) (> cap-g 0))
+                     (let-values (((_wl td _tr _ml)
+                                   (trace-jit-bridge-peek-chain! tjb cur (+ 1 cap-g) rec? #f #f (+ 1 cap-g))))
+                       (if (u32vector? td)
+                         (let ((n (trace-jit-graft-budget #t stoch? cap-g 1 (+ 1 cap-g) (u32vector-length td))))
+                           (let cp ((i (- n 1)) (acc '())) (if (< i 0) acc (cp (- i 1) (cons (u32vector-ref td i) acc)))))
+                         '()))
+                     '()))
                  (tree-n
-                   (let ((tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
-                                           (or (> tree-n0 1) (pair? sal-xs))
-                                           (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
-                                    (let* ((rem-room (- graft-cap tree-n0))
-                                           (mtp-xs   (if (> rem-room 0)
-                                                       ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))
-                                                       '())))
-                                      (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
-                                    tree-n0)))
-                     (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
-                       (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs)
-                       tree-n1)))
+                   (let* ((tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
+                                            (or (> tree-n0 1) (pair? sal-xs) (pair? tjit-xs))
+                                            (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
+                                     (let* ((rem-room (- graft-cap tree-n0))
+                                            (mtp-xs   (if (> rem-room 0) ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room)) '())))
+                                       (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
+                                     tree-n0))
+                          (tree-n2 (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
+                                     (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs) tree-n1))
+                          (tjit-bud (trace-jit-graft-budget (.@ strat lossless?) stoch? cap-g tree-n2 graft-cap (length tjit-xs))))
+                     (if (and use-tree? (> tjit-bud 0))
+                       (begin (when (<= tree-n2 1) (s32vector-set! toks-in 0 cur) (s32vector-set! pars-in 0 -1))
+                              (%graft-tree-branch! toks-in pars-in (max 1 tree-n2) graft-cap
+                                (let take ((xs tjit-xs) (k tjit-bud) (acc '()))
+                                  (if (or (<= k 0) (null? xs)) (reverse acc) (take (cdr xs) (- k 1) (cons (car xs) acc))))))
+                       tree-n2)))
+                 (used-tjit? (and (pair? tjit-xs) (> tree-n tree-n0)))
                  (from-suffix? (> tree-n0 1)))
-            (let-values (((draft lin-suf?) (if (> tree-n 1)
-                                             (values '() from-suffix?)
-                                             (%propose-draft eng cur cap-g pos mseq))))
+            (let-values (((draft lin-suf?) (cond ((> tree-n 1) (values '() from-suffix?))
+                                                 ((and (not use-tree?) (pair? tjit-xs)) (values tjit-xs #f))
+                                                 (else (%propose-draft eng cur cap-g pos mseq)))))
             (let* ((used-suffix?  (or from-suffix? lin-suf?))
                    (used-salvage? (and (not used-suffix?) (pair? sal-xs)))
                    (raw-dlen      (if (> tree-n 1) (- tree-n 1) (min cap-g (length draft))))
@@ -670,12 +669,7 @@
               (let ((wt0 (%now-ms)))
               (let-values (((nxt nanf) (step-fn cur temp (+ seed waves))))
                 (if (or (< nxt 0) (> nanf 0))
-                  (let* ((dt (max 0.001 (- (%now-ms) t0)))
-                         (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
-                         (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
-                    (make-decode-telemetry
-                     (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
-                     full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+                  (%decode-finish strat emitted waves d-prop d-acc full-acc rollbacks (%decode-engine-gamma eng) t0)
                   (let ((stop? (%eos? nxt eos-ids)))
                     (entropy-governor-observe-wave! egov 1 1 (max 0.01 (- (%now-ms) wt0)))
                     (set! (%decode-engine-hot-suffix eng) (make-empty-hot-suffix (+ waves 1)))
@@ -683,16 +677,15 @@
                       (when on-token-fn (on-token-fn nxt))
                       (when on-wave-end-fn (on-wave-end-fn))
                       (suffix-drafter-ingest! sd nxt)
+                      (when (and tjb-ok? (trace-jit-observe-admissible? 4 4 48 stoch?))
+                        (s32vector-set! toks-out 0 nxt)
+                        (trace-jit-bridge-observe-committed! tjb cur toks-out 1 #f #f))
                       (let ((l2p (%decode-engine-l2-prop eng)))
                         (when l2p (latent-propagator-observe-verified! l2p nxt #f 0))))
                     (if stop?
-                      (let* ((dt (max 0.001 (- (%now-ms) t0)))
-                             (w1 (+ waves 1))
-                             (avg-a (/ (exact->inexact emitted) (exact->inexact w1)))
-                             (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
-                        (make-decode-telemetry
-                         (.@ strat name) (.@ strat lossless?) emitted w1 d-prop d-acc
-                         (+ full-acc 1) rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+                      (begin
+                        (when (and tjb-ok? (trace-jit-observe-admissible? 4 4 48 stoch?)) (trace-jit-bridge-flush-tail! tjb))
+                        (%decode-finish strat emitted (+ waves 1) d-prop d-acc (+ full-acc 1) rollbacks (%decode-engine-gamma eng) t0))
                       (lp nxt (+ emitted 1) (+ waves 1) d-prop d-acc (+ full-acc 1) rollbacks))))))
               ;; Speculative Batched / Causal Tree Verification path (`2 <= B <= max-batch`)
               (let ((wt0 (%now-ms)))
@@ -712,14 +705,11 @@
                                   (vtree-fn toks-in pars-in masks B akb-pack temp (+ seed waves) toks-out))
                                 (ver-fn toks-in B temp (+ seed waves) toks-out))))
                   (if (or (<= n-acc 0) (> nanf 0))
-                    (let* ((dt (max 0.001 (- (%now-ms) t0)))
-                           (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
-                           (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
-                      (make-decode-telemetry
-                       (.@ strat name) (.@ strat lossless?) emitted waves (+ d-prop dlen) d-acc
-                       full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
+                    (%decode-finish strat emitted waves (+ d-prop dlen) d-acc full-acc rollbacks (%decode-engine-gamma eng) t0)
                     (begin
                       (entropy-governor-observe-wave! egov B n-acc (max 0.01 (- (%now-ms) wt0)))
+                      (when (and tjb-ok? (trace-jit-observe-admissible? 4 4 48 stoch?))
+                        (trace-jit-bridge-observe-committed! tjb cur toks-out n-acc used-tjit? #f))
                       ;; Update confidence-gated suffix backoff (require >=2 drafted hits `n-acc >= 3`
                       ;; to ramp horizon past initial probe cap, preventing 1-token prose collocations
                       ;; from unlocking wide B=13..32 suffix waves!)
@@ -767,12 +757,9 @@
                                 (rb1 (if (< n-acc B) (+ rollbacks 1) rollbacks)))
                             (when on-wave-end-fn (on-wave-end-fn))
                             (if hit-eos?
-                              (let* ((dt (max 0.001 (- (%now-ms) t0)))
-                                     (avg-a (/ (exact->inexact em) (exact->inexact w1)))
-                                     (tps   (/ (* (exact->inexact em) 1000.0) dt)))
-                                (make-decode-telemetry
-                                 (.@ strat name) (.@ strat lossless?) em w1 dp1 da1
-                                 fa1 rb1 (%decode-engine-gamma eng) avg-a dt tps))
+                              (begin
+                                (when (and tjb-ok? (trace-jit-observe-admissible? 4 4 48 stoch?)) (trace-jit-bridge-flush-tail! tjb))
+                                (%decode-finish strat em w1 dp1 da1 fa1 rb1 (%decode-engine-gamma eng) t0))
                               (lp last-tok em w1 dp1 da1 fa1 rb1)))
                           (let ((tk (s32vector-ref toks-out i)))
                             (if (%eos? tk eos-ids)

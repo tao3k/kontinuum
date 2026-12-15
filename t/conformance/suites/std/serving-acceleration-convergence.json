@@ -1,0 +1,87 @@
+{
+  "name": "serving-acceleration-convergence",
+  "extends": "quint-itf-conformance",
+  "domains": [
+    "safety",
+    "optimization-refinement",
+    "algebraic-law"
+  ],
+  "spec": "dev/proofs/quint/serving_acceleration_convergence_spec.qnt",
+  "main": "serving_acceleration_convergence_spec",
+  "sources": [
+    "std/algorithms/serving-acceleration-policy.ss"
+  ],
+  "fault": {
+    "anchor": "(turns == 0) and\n    (estMb > 0)",
+    "mutant": "(turns >= 0) and\n    (estMb > 0)"
+  },
+  "adversarialGoals": [
+    {
+      "name": "serving-acceleration-master-invariants",
+      "predicate": "invAll",
+      "mode": "refute",
+      "step": "stepSafe",
+      "maxSamples": 300,
+      "maxSteps": 30
+    },
+    {
+      "name": "reach-deferred-dense-arena-quiescent-upgrade",
+      "predicate": "arenaAttached and pvmAttached and not(activeHasMoe) and activeTurns == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 30
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cross-model-jit-contamination",
+      "traceFile": "t/conformance/attacks/serving-acceleration-convergence/attack-cross-model-jit-contamination.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/serving-acceleration-convergence-itf-conformance.ss",
+        "--replay-attack"
+      ],
+      "expectRejected": true
+    },
+    {
+      "name": "active-turn-or-moe-arena-upgrade-stall",
+      "traceFile": "t/conformance/attacks/serving-acceleration-convergence/attack-active-turn-or-moe-arena-upgrade-stall.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/serving-acceleration-convergence-itf-conformance.ss",
+        "--replay-attack"
+      ],
+      "expectRejected": true
+    },
+    {
+      "name": "deferred-dense-arena-stuck-unupgraded",
+      "traceFile": "t/conformance/attacks/serving-acceleration-convergence/attack-deferred-dense-arena-stuck-unupgraded.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/serving-acceleration-convergence-itf-conformance.ss",
+        "--replay-attack"
+      ],
+      "expectRejected": true
+    },
+    {
+      "name": "stochastic-or-overflow-jit-graft",
+      "traceFile": "t/conformance/attacks/serving-acceleration-convergence/attack-stochastic-or-overflow-jit-graft.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/serving-acceleration-convergence-itf-conformance.ss",
+        "--replay-attack"
+      ],
+      "expectRejected": true
+    },
+    {
+      "name": "converged-serving-session",
+      "traceFile": "t/conformance/attacks/serving-acceleration-convergence/defensive-converged-serving-session.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/serving-acceleration-convergence-itf-conformance.ss",
+        "--replay-attack"
+      ],
+      "expectRejected": false
+    }
+  ]
+}

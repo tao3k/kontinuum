@@ -403,10 +403,17 @@ def _active_gerbil_path(env: Dict[str, str]) -> Path:
             return p
     smp_home = REPO_ROOT / ".gerbil" / "smp-home"
     std_home = REPO_ROOT / ".gerbil"
-    if (smp_home / "lib" / "tao3k" / "kontinuum").is_dir():
-        return smp_home
-    if (std_home / "lib" / "tao3k" / "kontinuum").is_dir():
+    smp_has = (smp_home / "lib" / "tao3k" / "kontinuum").is_dir()
+    std_has = (std_home / "lib" / "tao3k" / "kontinuum").is_dir()
+    if smp_has and std_has:
+        probe = Path("lib") / "tao3k" / "kontinuum" / "server" / "delimited-control" / "http-sse.ssi"
+        smp_mt = (smp_home / probe).stat().st_mtime if (smp_home / probe).is_file() else 0.0
+        std_mt = (std_home / probe).stat().st_mtime if (std_home / probe).is_file() else 0.0
+        return std_home if std_mt >= smp_mt else smp_home
+    if std_has:
         return std_home
+    if smp_has:
+        return smp_home
     return smp_home if smp_home.is_dir() else std_home
 
 
@@ -521,31 +528,26 @@ def build_server_env(
 
 
 def _compiled_serve_ssi_paths() -> List[Path]:
-    rels = (
-        Path("tao3k") / "kontinuum" / "server" / "http-plane" / "kontinuum-serve.ssi",
-        Path("tao3k") / "kontinuum" / "server" / "delimited-control" / "cli.ssi",
-        Path("tao3k") / "kontinuum" / "server" / "delimited-control" / "http-sse.ssi",
-        Path("tao3k") / "kontinuum" / "server" / "delimited-control" / "streaming.ssi",
-        Path("tao3k") / "kontinuum" / "runtime" / "residency" / "features" / "idwr-mesh" / "full-rt-rpc.ssi",
-        Path("tao3k") / "kontinuum" / "runtime" / "residency" / "features" / "idwr-mesh" / "full-rt-span-bridge.ssi",
-        Path("tao3k") / "kontinuum" / "runtime" / "residency" / "features" / "residency-guard" / "adaptive-circuit-breaker.ssi",
-        Path("tao3k") / "kontinuum" / "runtime" / "inference-engine" / "bpe-tokenizer.ssi",
-        Path("tao3k") / "kontinuum" / "kernel" / "tile-pipeline" / "features" / "graph-ast" / "graph-pipeline-objects.ssi",
+    src_rels = (
+        Path("server") / "http-plane" / "kontinuum-serve.ss",
+        Path("server") / "delimited-control" / "cli.ss",
+        Path("server") / "delimited-control" / "http-sse.ss",
+        Path("server") / "delimited-control" / "streaming.ss",
+        Path("runtime") / "residency" / "features" / "idwr-mesh" / "full-rt-rpc.ss",
+        Path("runtime") / "residency" / "features" / "idwr-mesh" / "full-rt-span-bridge.ss",
+        Path("runtime") / "residency" / "features" / "residency-guard" / "adaptive-circuit-breaker.ss",
+        Path("runtime") / "decode" / "composable-rewriter-stack.ss",
+        Path("runtime") / "decode" / "engine.ss",
+        Path("runtime") / "inference-engine" / "bpe-tokenizer.ss",
+        Path("kernel") / "tile-pipeline" / "features" / "graph-ast" / "graph-pipeline-objects.ss",
+        Path("std") / "algorithms" / "serving-acceleration-policy.ss",
+        Path("std") / "algorithms" / "breaker-birth-and-sse-framing-policy.ss",
     )
-    roots = [
-        REPO_ROOT / ".gerbil" / "smp-home" / "lib",
-        REPO_ROOT / ".gerbil" / "lib",
-        REPO_ROOT / ".gerbil" / "smp-lib",
-    ]
-    gp = os.environ.get("GERBIL_PATH")
-    if gp:
-        roots.insert(0, Path(gp) / "lib")
     found: List[Path] = []
-    for r in roots:
-        for rel in rels:
-            p = r / rel
-            if p.is_file():
-                found.append(p)
+    for rel in src_rels:
+        p = REPO_ROOT / rel
+        if p.is_file():
+            found.append(p)
     for rt_dir in (
         REPO_ROOT / ".gerbil" / "smp-home" / "runtime",
         REPO_ROOT / ".gerbil" / "runtime",

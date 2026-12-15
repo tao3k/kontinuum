@@ -59,6 +59,7 @@
   host-port-close-input!
   host-port-close-output!
   host-port-read-subu8vector!
+  host-port-input-byte-position!
   host-port-write-subu8vector!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -357,5 +358,14 @@
               n
               (lp))))))
     (:- (write-subu8vector buf start end port) :fixnum)))
+
+(def (host-port-input-byte-position! port (pos : :integer)) => :integer
+  (if (%hermetic-byte-port? port)
+    (let* ((src (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
+           (lim (u8vector-length src))
+           (clamped (fxmax 0 (fxmin lim (:- pos :fixnum)))))
+      (atomic-fxbox-set! (%hermetic-byte-port-pos-box port) clamped (memory-order release))
+      clamped)
+    (:- (input-port-byte-position port pos) :integer)))
 
 (for-each materialize-capability-slice! (list HostEndpointsAndPathsCap. DefaultHostEndpointsAndPathsCap.))
