@@ -9,7 +9,7 @@
 --
 -- Zero imports, zero `sorry`, zero digits in identifiers (`-DwarningAsError=true`).
 
-import LeanPoo.Verification
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 

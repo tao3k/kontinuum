@@ -477,9 +477,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-seqlock-fence-safety:goal:seqlock-fenced-write-retry-and-clean-read-corner",
                      goalAttackProbe "global-seqlock-fence-safety:goal:zero-torn-snapshot-or-arm64-reorder",
                      backwardRefuteProbe "global-seqlock-fence-safety:attack:unfenced-arm64-seqlock-load-sinking-torn-read"]
+  bind: emmuStratifiedQuantCowProtocol entry: emmuStratifiedQuantCowEntry
+    require_probes: [conformanceProbe "emmu-stratified-quant-cow:quint-loader-check",
+                     goalAttackProbe "emmu-stratified-quant-cow:goal:emmu-stratified-cow-and-recall-corner",
+                     goalAttackProbe "emmu-stratified-quant-cow:goal:emmu-stratified-cow-master-safety",
+                     optimizationRefuteProbe "emmu-stratified-quant-cow:attack:stratified-quant-naive-uniform-fp16-and-undirected-round-counterexample"]
+  bind: emmuStreamingFabricCodecProtocol entry: emmuStreamingFabricCodecEntry
+    require_probes: [conformanceProbe "emmu-streaming-fabric-codec:quint-loader-check",
+                     goalAttackProbe "emmu-streaming-fabric-codec:goal:emmu-federated-fabric-park-and-cow-corner",
+                     goalAttackProbe "emmu-streaming-fabric-codec:goal:emmu-federated-fabric-master-safety",
+                     algebraicLawRefuteProbe "emmu-streaming-fabric-codec:attack:fabric-codec-cyclic-parent-and-tampered-mac-counterexample"]
+  bind: longHorizonLineageCoordinatorProtocol entry: longHorizonLineageCoordinatorEntry
+    require_probes: [conformanceProbe "long-horizon-lineage-coordinator:quint-loader-check",
+                     goalAttackProbe "long-horizon-lineage-coordinator:goal:long-horizon-lineage-seal-and-excise-corner",
+                     goalAttackProbe "long-horizon-lineage-coordinator:goal:long-horizon-lineage-master-safety",
+                     theoreticalBoundRefuteProbe "long-horizon-lineage-coordinator:attack:long-horizon-flat-unsealed-drift-and-dead-branch-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Four Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Ninety-Seven Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

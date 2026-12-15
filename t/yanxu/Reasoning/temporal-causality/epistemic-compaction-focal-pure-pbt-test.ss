@@ -125,6 +125,11 @@
         ;; Non-destructive ephemeral isolation: sibling sec-reactor-spec remains intact
         (check (causal-focal-isolation-plan-admitted? plan-rx) => #t)
         (check (causal-focal-isolation-plan-focal-causal-spine-ids plan-rx) => '("sec-reactor-spec"))
+        ;; Higher caller floor strictly above MoE global union-bound floor remains admitted
+        (let ((plan-hi (causal-focal-compute-isolation-plan
+                         CausalFocalIsolationPolicy. idx ctx '(id "sec-delta-injector") '() 4 5 2)))
+          (check (causal-focal-isolation-plan-admitted? plan-hi) => #t)
+          (check (causal-focal-isolation-plan-effective-cert-floor-rank plan-hi) => 2))
         ;; Unmatched query rejects cleanly
         (check (causal-focal-isolation-plan-admitted? plan-bad) => #f)))
 

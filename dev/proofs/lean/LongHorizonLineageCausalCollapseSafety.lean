@@ -20,6 +20,10 @@ Proves:
      footprint at long horizons.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.LongHorizonLineageCausalCollapseSafety
 
 /-- Outcome of a single reasoning/execution step over a long horizon. -/
@@ -327,5 +331,51 @@ theorem lineage_dominates_flat_drift_at_long_horizon
     Nat.mul_lt_mul_of_pos_right hLong (by omega)
   rw [hKeq.1, hKeq.2] at hLinBound
   omega
+
+/-- Valid long-horizon workload witness `(kMax, stepDrift, horizonSteps)`. -/
+def longHorizonWitnessValid (w : Nat × Nat × Nat) : Bool :=
+  let (kMax, stepDrift, horizonSteps) := w
+  decide (kMax ≥ 1 ∧ stepDrift ≥ 1 ∧ horizonSteps > kMax)
+
+/-- Milestone-sealed Lineage DAG peak sub-horizon drift `kMax * stepDrift`. -/
+def sealedSubHorizonPeakDrift (w : Nat × Nat × Nat) : Nat :=
+  let (kMax, stepDrift, _horizonSteps) := w
+  kMax * stepDrift
+
+/-- Naive flat unsealed autoregressive chain accumulated drift `horizonSteps * stepDrift`. -/
+def naiveFlatAccumDrift (w : Nat × Nat × Nat) : Nat :=
+  let (_kMax, stepDrift, horizonSteps) := w
+  horizonSteps * stepDrift
+
+/-- Constructive `AlgorithmicRefutation`: naive flat unsealed chain accumulates `300` drift
+    over `H = 100` steps versus bounded milestone-sealed peak drift `24` (`kMax = 8, e = 3`). -/
+theorem long_horizon_naive_flat_unsealed_drift_refuted :
+    ¬ (∀ w, longHorizonWitnessValid w = true → naiveFlatAccumDrift w ≤ sealedSubHorizonPeakDrift w) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [(8, 3, 100)]
+    longHorizonWitnessValid
+    naiveFlatAccumDrift
+    sealedSubHorizonPeakDrift
+    (8, 3, 100)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract longHorizonLineageCoordinatorContract
+  entry: longHorizonLineageCoordinatorEntry
+  require_probes: [conformanceProbe "long-horizon-lineage-coordinator:quint-loader-check",
+                   goalAttackProbe "long-horizon-lineage-coordinator:goal:long-horizon-lineage-seal-and-excise-corner",
+                   goalAttackProbe "long-horizon-lineage-coordinator:goal:long-horizon-lineage-master-safety",
+                   theoreticalBoundRefuteProbe "long-horizon-lineage-coordinator:attack:long-horizon-flat-unsealed-drift-and-dead-branch-counterexample"]
+  proves: [verified_milestone_resets_drift_to_zero,
+           lineage_excision_dominates_flat_backtracking,
+           lineage_dominates_flat_drift_at_long_horizon,
+           long_horizon_naive_flat_unsealed_drift_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.LongHorizonLineageCausalCollapseSafety

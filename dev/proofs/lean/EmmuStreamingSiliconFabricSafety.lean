@@ -9,6 +9,10 @@
   Mirrors `csrc/include/kont_emmu_streaming_silicon_fabric.h` 1-to-1.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace EmmuStreamingSiliconFabricSafety
 
 def bpsDenom : Nat := 10000
@@ -372,5 +376,43 @@ theorem pressureParkRequiresZeroPinsAndZeroCursorDrift
   rcases hPressure with hP | hB
   · simp [hValid, hFresh, hCur.1, hP]
   · simp [hValid, hFresh, hCur.1, hB]
+
+/-- Spec-faithful fail-closed graft capsule verifier `(rootParent, childParent, childIdx, macEq)`. -/
+def specGraftCapsuleAdmit (w : Nat × Nat × Nat × Bool) : Bool :=
+  let (rootParent, childParent, childIdx, macEq) := w
+  decide (rootParent = 0 ∧ childParent < childIdx) && macEq
+
+/-- Naive unvalidated capsule admission ignoring topological parent DAG and MAC checks. -/
+def naiveGraftCapsuleAdmit (_w : Nat × Nat × Nat × Bool) : Bool := true
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+/-- Constructive `AlgorithmicRefutation`: naive capsule admission accepts a cyclic
+    forward-parent (`parent=2 >= idx=1`) and tampered-MAC (`macEq=false`) frame. -/
+theorem fabric_codec_naive_cyclic_parent_and_tampered_mac_refuted :
+    ¬ (∀ w, (specGraftCapsuleAdmit w == naiveGraftCapsuleAdmit w) = true) :=
+  refuteOptimization_disproves
+    [(0, 2, 1, false)]
+    specGraftCapsuleAdmit
+    naiveGraftCapsuleAdmit
+    (fun _ spec opt => spec == opt)
+    (0, 2, 1, false)
+    rfl
+
+bind_code_contract emmuStreamingFabricCodecContract
+  entry: emmuStreamingFabricCodecEntry
+  require_probes: [conformanceProbe "emmu-streaming-fabric-codec:quint-loader-check",
+                   goalAttackProbe "emmu-streaming-fabric-codec:goal:emmu-federated-fabric-park-and-cow-corner",
+                   goalAttackProbe "emmu-streaming-fabric-codec:goal:emmu-federated-fabric-master-safety",
+                   algebraicLawRefuteProbe "emmu-streaming-fabric-codec:attack:fabric-codec-cyclic-parent-and-tampered-mac-counterexample"]
+  proves: [crossTenantResumeAlwaysRejected,
+           pressureParkRequiresZeroPinsAndZeroCursorDrift,
+           fabric_codec_naive_cyclic_parent_and_tampered_mac_refuted]
+
+end RealCodeBinding
 
 end EmmuStreamingSiliconFabricSafety

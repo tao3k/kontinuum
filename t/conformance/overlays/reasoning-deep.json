@@ -17,7 +17,8 @@
       "think-risk-conformal-semiring",
       "ascent-federated-lineage-oracle",
       "epistemic-delta-compaction-focal",
-      "bitemporal-federated-lineage"
+      "bitemporal-federated-lineage",
+      "long-horizon-lineage-coordinator"
     ]
   }
 }

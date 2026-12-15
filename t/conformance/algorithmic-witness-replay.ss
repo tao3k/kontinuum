@@ -65,7 +65,10 @@
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/lineage/lineage-registry
-        :tao3k/kontinuum/reasoning/lineage/federated-lineage)
+        :tao3k/kontinuum/reasoning/lineage/federated-lineage
+        :tao3k/kontinuum/std/algorithms/stratified-quant
+        :tao3k/kontinuum/std/algorithms/epistemic-fabric-codec
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator)
 
 (export main)
 
@@ -475,6 +478,12 @@
        (replay-lossless-gemv-naive-uncoalesced-and-full-tail wit))
       ((string=? prop "naive-federated-import-accepts-tampered-digest-and-mutated-frozen-slots")
        (replay-federated-lineage-tampered-digest-and-frozen-slot wit))
+      ((string=? prop "naive-uniform-fp16-and-undirected-rounding-dominate-stratified-quant")
+       (replay-stratified-quant-naive-uniform-fp16-and-undirected wit))
+      ((string=? prop "naive-fabric-capsule-accepts-cyclic-parents-and-tampered-mac")
+       (replay-fabric-codec-cyclic-parent-and-tampered-mac wit))
+      ((string=? prop "naive-flat-unsealed-chain-matches-bounded-subhorizon-drift-and-zero-dead-reads")
+       (replay-long-horizon-flat-unsealed-drift-and-dead-branch wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

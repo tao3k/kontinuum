@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -11,10 +15,6 @@ Cross-Entity Bleed & False `zero-ulp-exact` Over-Tightening on Sparse MoE).
 Formally verified BEFORE production implementation (`0 sorry`, `0 axiom`,
 `-DwarningAsError=true`).
 -/
-
-import LeanPoo.Verification
-import LeanPoo.Object.CodeContractSyntax
-import LiveRefutationReceipts
 
 namespace Kontinuum.InferenceContextSystem.Law19CompactionFocal
 

@@ -8,7 +8,7 @@
   Verified with `lean -DwarningAsError=true` (`0 sorry`, `0 axiom`).
 -/
 
-import LeanPoo.Verification
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 

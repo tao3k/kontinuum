@@ -18,6 +18,9 @@
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace EmmuFederatedFabricSafety
 
@@ -544,5 +547,51 @@ theorem cowRetierPreservesSibling (p : CowBranchPool) (validTier : Bool)
       reduceCtorEq, ↓reduceIte] <;>
       first | exact hSib | (split <;> exact hSib)
 
+
+/-- Valid head-stratified quantization mix `(nElems, nCow, nElided, nFastQ, nSlowFp)`. -/
+def stratifiedMixValid (w : Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (nElems, nCow, nElided, nFastQ, nSlowFp) := w
+  decide (nElems > 0 ∧ nCow + nElided + nFastQ + nSlowFp > 0)
+
+/-- Stratified head-mix byte footprint (`COW`/`ELIDED` = 0 B, `Q4` = 18 B/32, `FP16` = 2 B/elem). -/
+def stratifiedMixBytes (w : Nat × Nat × Nat × Nat × Nat) : Nat :=
+  let (nElems, _nCow, _nElided, nFastQ, nSlowFp) := w
+  let blocks := (nElems + 31) / 32
+  nFastQ * (blocks * 18) + nSlowFp * (nElems * 2)
+
+/-- Naive uniform FP16 footprint allocating 2 bytes/elem across every head. -/
+def naiveUniformFpBytes (w : Nat × Nat × Nat × Nat × Nat) : Nat :=
+  let (nElems, nCow, nElided, nFastQ, nSlowFp) := w
+  (nCow + nElided + nFastQ + nSlowFp) * (nElems * 2)
+
+/-- Constructive `AlgorithmicRefutation`: naive uniform FP16 (`1024 B`) is strictly
+    dominated by stratified COW/elided/Q4/FP16 packing (`328 B`) on a 4-head 128-elem mix. -/
+theorem stratified_quant_naive_uniform_fp_and_undirected_refuted :
+    ¬ (∀ w, stratifiedMixValid w = true → naiveUniformFpBytes w ≤ stratifiedMixBytes w) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [(128, 1, 1, 1, 1)]
+    stratifiedMixValid
+    naiveUniformFpBytes
+    stratifiedMixBytes
+    (128, 1, 1, 1, 1)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract emmuStratifiedQuantCowContract
+  entry: emmuStratifiedQuantCowEntry
+  require_probes: [conformanceProbe "emmu-stratified-quant-cow:quint-loader-check",
+                   goalAttackProbe "emmu-stratified-quant-cow:goal:emmu-stratified-cow-and-recall-corner",
+                   goalAttackProbe "emmu-stratified-quant-cow:goal:emmu-stratified-cow-master-safety",
+                   optimizationRefuteProbe "emmu-stratified-quant-cow:attack:stratified-quant-naive-uniform-fp16-and-undirected-round-counterexample"]
+  proves: [cowAtomicReclaimIdempotentAfterFirst,
+           cowRetierPreservesTierConservation,
+           stratified_quant_naive_uniform_fp_and_undirected_refuted]
+
+end RealCodeBinding
 
 end EmmuFederatedFabricSafety

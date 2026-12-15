@@ -20,6 +20,7 @@
 
 (import :std/sync/atomic
         :std/iter
+        (only-in :clan/poo/object .@)
         (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
@@ -268,6 +269,8 @@
   (assert-eq! 'seqlock-even-0 (slab-seqlock-next-even 0) 2)
   (assert-eq! 'seqlock-even-wrap (slab-seqlock-next-even (fx- +still-slab-fixnum-mask+ 1)) 0)
   (assert-eq! 'aligned-addr (slab-cell-aligned-byte-addr 8 15 16 2) 384)
+  (assert-eq! 'schema-stride (.@ TestConformanceSchema. stride-words) 16)
+  (assert-eq! 'schema-pad (.@ TestConformanceSchema. pad-words) 15)
   (let ((slab (make-test-conformance-slab 4)))
     (assert-true! 'slab-pred (test-conformance-slab? slab))
     (assert-eq! 'slab-slots (StillSlabIface-slot-count slab) 4)

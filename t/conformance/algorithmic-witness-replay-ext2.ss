@@ -419,3 +419,109 @@
         (displayln "[WITNESS-UNREJECTED] dig-rej=" (.@ rep-d digest_rejects)
                    " frz-rej=" (.@ rep-f frozen_seal_rejects))
         (exit 0)))))
+
+;; Witness #43 (EMMU Head-Stratified Quantization & Directed Binary16 Rounding):
+;; Naive uniform FP16 over a 4-head mix (COW + elided + fast-Q4 + slow-FP16)
+;; spends 1024 B vs stratified 328 B, and undirected rounding fails directed
+;; bracketing (`f16-down(x) <= x <= f16-up(x)`).
+(def (replay-stratified-quant-naive-uniform-fp16-and-undirected wit)
+  (let* ((ne      (jint (jref wit "nElems")))
+         (n-cow   (jint (jref wit "nCowHeads")))
+         (n-elide (jint (jref wit "nElidedHeads")))
+         (n-q4    (jint (jref wit "nFastQ4Heads")))
+         (n-fp16  (jint (jref wit "nSlowFp16Heads")))
+         (naive-b (jint (jref wit "naiveUniformBytes")))
+         (max-st  (jint (jref wit "maxStratifiedBytes")))
+         (st-b    (fx+ (fx* n-cow (stratified-head-bytes ne +tier-cow-parent+))
+                       (fx* n-elide (stratified-head-bytes ne +tier-fast-elided+))
+                       (fx* n-q4 (stratified-head-bytes ne +tier-fast-q4+))
+                       (fx* n-fp16 (stratified-head-bytes ne +tier-slow-fp16+))))
+         (p1      0.1)
+         (p2      -0.3)
+         (d1      (f16->f32 (f32->f16-down p1)))
+         (u1      (f16->f32 (f32->f16-up p1)))
+         (d2      (f16->f32 (f32->f16-down p2)))
+         (u2      (f16->f32 (f32->f16-up p2)))
+         ;; Fail-closed COW unpack without immutable parent must reject
+         (out-v   (make-f32vector ne 0.0))
+         (cow-bad (stratified-unpack-head! #f 0 0 +tier-cow-parent+ #f 0 out-v 0 ne)))
+    (if (and (fx<= st-b max-st)
+             (fx< st-b naive-b)
+             (fl<= d1 p1) (fl>= u1 p1)
+             (fl<= d2 p2) (fl>= u2 p2)
+             (not cow-bad))
+      (begin
+        (displayln "[WITNESS-REJECTED] stratified-quant dominated naive uniform FP16 (" st-b "B < " naive-b "B), preserved directed f16 brackets, and rejected missing COW parent")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] st-b=" st-b " naive-b=" naive-b " cow-bad=" cow-bad)
+        (exit 0)))))
+
+;; Witness #44 (EMMU Streaming Silicon Fabric Authenticated Graft Capsule Codec):
+;; Naive capsule admission accepts cyclic/forward parents (`p[1]=2 >= 1`) and
+;; tampered MAC frames; real `epistemic-fabric-codec.ss` rejects both fail-closed.
+(def (replay-fabric-codec-cyclic-parent-and-tampered-mac wit)
+  (let* ((dom     (jint (jref wit "domainTag")))
+         (ep      (jint (jref wit "leaseEpoch")))
+         (t-off   (jint (jref wit "tamperByteOffset")))
+         (secret  (make-u8vector 32 77))
+         (tkey    (efg-derive-tenant-key secret dom ep 123456789))
+         (spine   (make-u8vector 32 11))
+         (dirty   (make-u8vector 32 22))
+         (toks    (u32vector 10 20 30))
+         (good-p  (u32vector 0 0 1))
+         (bad-p   (u32vector 0 2 1))
+         (cap-bad (efg-pack-graft-capsule tkey dom ep 100 0 spine 0 toks bad-p dirty))
+         (cap-ok  (efg-pack-graft-capsule tkey dom ep 100 0 spine 0 toks good-p dirty))
+         (tampered (and (u8vector? cap-ok) (u8vector-copy cap-ok))))
+    (when (u8vector? tampered)
+      (u8vector-set! tampered t-off (fxxor (u8vector-ref tampered t-off) #xFF)))
+    (if (and (not cap-bad)
+             (u8vector? cap-ok)
+             (fx= (u8vector-length cap-ok) +efg-compact-graft-bytes+)
+             (efg-verify-parents-16b cap-ok 204 3)
+             (efg-ct-eq32? cap-ok +efg-graft-mac-offset+ cap-ok +efg-graft-mac-offset+)
+             (not (efg-ct-eq32? cap-ok +efg-graft-mac-offset+ tampered +efg-graft-mac-offset+)))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-fabric-codec rejected cyclic parent DAG and tampered MAC byte at offset " t-off)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] cap-bad=" cap-bad)
+        (exit 0)))))
+
+;; Witness #45 (Long-Horizon Lineage Causal-Collapse Coordinator):
+;; Naive flat unsealed chain over H=100 steps accumulates unbounded drift and
+;; dead-branch contamination; real `long-horizon-coordinator.ss` bounds drift
+;; <= kMax * maxStepDrift with 0 dead reads, 0 phantoms, and 0 Goodhart accepts.
+(def (replay-long-horizon-flat-unsealed-drift-and-dead-branch wit)
+  (let* ((k-max  (jint (jref wit "kMax")))
+         (max-d  (jint (jref wit "maxStepDrift")))
+         (h-step (jint (jref wit "horizonSteps")))
+         (max-b  (jint (jref wit "maxActiveBytes")))
+         (coord  (make-long-horizon-coordinator k-max max-d max-b 48 1 1000 4096 16))
+         (flat   (lh-coord-run-flat-baseline h-step)))
+    (lh-coord-run-workload! coord h-step)
+    (let* ((sum     (lh-coord-summary coord))
+           (p-drift (s64vector-ref sum 2))
+           (p-bytes (s64vector-ref sum 3))
+           (d-reads (s64vector-ref sum 4))
+           (phant   (s64vector-ref sum 6))
+           (goodh   (s64vector-ref sum 10))
+           (f-drift (s64vector-ref flat 0))
+           (f-bytes (s64vector-ref flat 1))
+           (f-dread (s64vector-ref flat 2)))
+      (if (and (fx<= p-drift (fx* k-max max-d))
+               (fx< p-drift f-drift)
+               (fx<= p-bytes max-b)
+               (fx< p-bytes f-bytes)
+               (fx= d-reads 0)
+               (fx= phant 0)
+               (fx= goodh 0)
+               (fx> f-dread 0))
+        (begin
+          (displayln "[WITNESS-REJECTED] long-horizon-coordinator bounded drift=" p-drift "<" f-drift
+                     " bytes=" p-bytes "<" f-bytes " dead-reads=0/" f-dread)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] p-drift=" p-drift " f-drift=" f-drift " d-reads=" d-reads)
+          (exit 0))))))

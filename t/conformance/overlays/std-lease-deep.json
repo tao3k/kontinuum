@@ -20,7 +20,10 @@
       "epistemic-gain-calibration-governor",
       "entropy-feedback-telemetry",
       "global-atomic-toctou-and-ownership-take",
-      "lossless-gemv-cegar-planner"
+      "global-atomic-singleton-replace-and-ordering",
+      "lossless-gemv-cegar-planner",
+      "emmu-stratified-quant-cow",
+      "emmu-streaming-fabric-codec"
     ]
   }
 }

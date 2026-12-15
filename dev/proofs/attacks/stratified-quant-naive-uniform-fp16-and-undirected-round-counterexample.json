@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "emmu-stratified-quant-cow",
+  "kind": "optimization-refinement",
+  "property": "naive-uniform-fp16-and-undirected-rounding-dominate-stratified-quant",
+  "leanTheorem": "EmmuFederatedFabricSafety.stratified_quant_naive_uniform_fp_and_undirected_refuted",
+  "witness": {
+    "nElems": 128,
+    "nCowHeads": 1,
+    "nElidedHeads": 1,
+    "nFastQ4Heads": 1,
+    "nSlowFp16Heads": 1,
+    "naiveUniformBytes": 1024,
+    "maxStratifiedBytes": 328
+  }
+}
