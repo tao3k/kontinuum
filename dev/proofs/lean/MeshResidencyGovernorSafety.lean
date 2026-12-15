@@ -374,6 +374,19 @@ theorem thm26_backward_search_fixed_lease_exhausts :
     (LeanPoo.Verification.backwardSearch fixedOpenLeaseSys [(3, 250)] 6 32).isRefuted = false :=
   rfl
 
+private def exportedMeshAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyOpenLeaseSys [(3, 250)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("pressureLvl", Lean.Json.num s.1),
+           ("leaseMs", Lean.Json.num s.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedMeshAttackJson).isOk == true
+#guard (exportedMeshAttackJson.splitOn "breaker-open-unclamped-inversion").length > 1
+
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
 bind_code_contract realCodeContract

@@ -25,5 +25,12 @@
       "maxSamples": 500,
       "maxSteps": 25
     }
+  ],
+  "attackReplays": [
+    {
+      "name": "buggy-open-lease-inversion",
+      "traceFile": "dev/proofs/attacks/mesh-residency-open-lease-attack.json",
+      "expectRejected": true
+    }
   ]
 }

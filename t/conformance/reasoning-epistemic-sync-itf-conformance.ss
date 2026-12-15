@@ -222,6 +222,22 @@
     (assert-eq! 'min-cooldown-5-honored
                 (fx>= (.@ (self-evolution-step-result-active-strategy step5) cooldown-epochs) 5)
                 #t))
+  ;; Post-promotion guard breach rollback (`obs-pr >= 2` rolls back, `obs-pr == 0` stays promoted)
+  (let* ((min-r   (* 4 1024 1048576))
+         (win-ok  (make-overclock-telemetry-window 120 0 0 0 0 0 (* 16 1024 1048576) 0 #t))
+         (win-p1  (make-overclock-telemetry-window 120 0 0 0 0 0 (* 16 1024 1048576) 1 #t))
+         (win-p2  (make-overclock-telemetry-window 140 0 0 0 0 0 (* 16 1024 1048576) 2 #t))
+         (win-hi  (make-overclock-telemetry-window 140 0 0 0 0 0 (* 16 1024 1048576) 0 #t))
+         (c-rb    (new-self-evolution-controller OverclockStrategyCandidate. min-r 0))
+         (c-cf    (new-self-evolution-controller OverclockStrategyCandidate. min-r 0)))
+    (let ((p-rb (self-evolution-step! c-rb win-p1))
+          (p-cf (self-evolution-step! c-cf win-p1)))
+      (assert-eq! 'promo-rb-fired (self-evolution-step-result-promoted? p-rb) #t)
+      (assert-eq! 'promo-cf-fired (self-evolution-step-result-promoted? p-cf) #t)
+      (let ((s-rb (self-evolution-step! c-rb win-p2))
+            (s-cf (self-evolution-step! c-cf win-hi)))
+        (assert-eq! 'post-promo-p2-rolls-back (self-evolution-step-result-rolled-back? s-rb) #t)
+        (assert-eq! 'post-promo-p0-confirms   (self-evolution-step-result-rolled-back? s-cf) #f))))
   (displayln "[REFUTE-PROBE] kind=boundary id=reasoning-epistemic-sync:fail-closed-gates-and-peer-reserve"))
 
 ;; Live Red-Team Concurrency Probe:

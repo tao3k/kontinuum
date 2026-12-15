@@ -12,6 +12,8 @@
   Distillation.
 -/
 import LeanPoo.Proof.Patch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace BiTemporalCausalIR
 
@@ -482,6 +484,18 @@ theorem epistemic_ping_pong_strictly_terminates
     pingPongStep r < r := by
   unfold pingPongStep
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  bitemporalCausalIrAdversarialEntry
+  proves: [lattice_step_strict_fuel_rank,
+           unsat_lattice_empties_feasible_quotient,
+           distilled_rule_deactivates_on_recovery_or_unknown,
+           lean_poo_lifter_patch_preserves_safety_floor,
+           minimax_intersection_safe_across_all_belief_worlds,
+           abduced_action_cannot_bypass_safety_floor,
+           epistemic_ping_pong_strictly_terminates]
 
 end BiTemporalCausalIR
 

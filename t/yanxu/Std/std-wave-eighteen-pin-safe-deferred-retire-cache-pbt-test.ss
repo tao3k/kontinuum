@@ -387,6 +387,24 @@
         (check (cache-store-lookup! st-ep 'ep-lo 31) => #f)
         (check (cache-store-lookup! st-ep 'ep-hi 31) => 'v-hi)
         (check (cache-store-lookup! st-ep 'ep-new 31) => 'v-new)
-        (cache-store-close! st-ep)))
+        (cache-store-close! st-ep))
+      ;; 4. `PinProtectedLruPolicy.` fast-path unexpired TTL guard + `cache-store-evict-one!` boolean result
+      ;;    + `cache-store-insert!` with `update-payload?: #f` epoch bump
+      (let ((st-ttl (make-bounded-cache-store 4 policy: PinProtectedLruPolicy. auto-evict?: #f)))
+        (cache-store-insert! st-ttl 'k-ttl "s" 'v1 100 500 1)
+        ;; Refresh existing entry without replacing payload, advancing epoch 1 -> 5
+        (check (cache-store-insert! st-ttl 'k-ttl "s" 'v2 110 500 5 update-payload?: #f) => #t)
+        (let ((ce (cache-store-lookup-and-pin! st-ttl 'k-ttl 120)))
+          (check (cache-entry-payload ce) => 'v1)
+          (check (cache-entry-epoch ce) => 5)
+          (cache-store-unpin-entry! st-ttl ce))
+        ;; Before TTL expiry (now=200 < 500), PinProtectedLruPolicy. fast-path MUST NOT evict!
+        (check (cache-store-evict-one! st-ttl 200) => #f)
+        (check (cache-store-live-count st-ttl) => 1)
+        ;; After TTL expiry (now=600 >= 500), `cache-store-evict-one!` MUST evict and return #t!
+        (check (cache-store-evict-one! st-ttl 600) => #t)
+        (check (cache-store-live-count st-ttl) => 0)
+        (check (cache-store-evict-one! st-ttl 600) => #f)
+        (cache-store-close! st-ttl)))
 
     (verify-spec-in-test-suite! PinSafeDeferredRetireCacheSpec.)))

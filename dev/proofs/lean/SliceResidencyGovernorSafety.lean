@@ -439,6 +439,19 @@ theorem thm_backward_search_fixed_sram_exhausts :
     (LeanPoo.Verification.backwardSearch fixedSliceSramSys [(3, 16384)] 6 32).isRefuted = false :=
   rfl
 
+private def exportedSliceAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggySliceSramSys [(3, 16384)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("pressureLevel", Lean.Json.num s.1),
+           ("sramBytes", Lean.Json.num s.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedSliceAttackJson).isOk == true
+#guard (exportedSliceAttackJson.splitOn "trip-missing-zero-clamp-bug").length > 1
+
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
 bind_code_contract realCodeContract

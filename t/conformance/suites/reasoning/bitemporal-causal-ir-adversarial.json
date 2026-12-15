@@ -1,0 +1,29 @@
+{
+  "name": "bitemporal-causal-ir-adversarial",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/bitemporal-causal-ir/bitemporal_causal_ir_spec.qnt",
+  "main": "bitemporal_causal_ir_spec",
+  "sources": [
+    "reasoning/temporal-causality/causal-ir-kernel.ss",
+    "reasoning/temporal-causality/causal-dag-planner.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/bitemporal-causal-ir-adversarial-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "hostile-neuro-or-spoof-corner",
+      "predicate": "authoritySpoofsBlocked >= 1 or neuralUnsafeAttemptsBlocked >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "bitemporal-causal-ir-master-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ]
+}

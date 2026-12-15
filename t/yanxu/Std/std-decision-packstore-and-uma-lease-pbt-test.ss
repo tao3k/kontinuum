@@ -195,4 +195,12 @@
       (check (engine-contract-admissible? DecisionHeadUmaLeaseEngine.
                '((slot-id . 3) (soft-limit . 8))) => #t)
       (check (engine-contract-admissible? DecisionHeadUmaLeaseEngine.
-               '((slot-id . 8) (soft-limit . 8))) => #f))))
+               '((slot-id . 8) (soft-limit . 8))) => #f)
+      ;; Still-slab prefix-seed clamping (`slot-epoch >= 0` preserved, negative clamped to 0)
+      (let* ((ul  (uma-lease-create))
+             (vec (uma-lease-slab-words ul))
+             (pad (uma-lease-cell-slab-pad (uma-lease-cell ul))))
+        (uma-lease-record-prefix-seed! ul 2 9 11 13)
+        (check (u64vector-ref vec (fx+ pad 13)) => 9)
+        (uma-lease-record-prefix-seed! ul 2 -5 11 13)
+        (check (u64vector-ref vec (fx+ pad 13)) => 0)))))

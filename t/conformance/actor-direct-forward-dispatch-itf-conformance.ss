@@ -17,6 +17,8 @@
         :std/sync/atomic
         :std/sync/completion
         :gerbil/runtime/thread
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
+                 probe-adaptive-actor-hardware adaptive-hardware-sample-pcores)
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool)
 
 (include "itf-harness.ss")
@@ -155,7 +157,13 @@
     (assert-eq! 'sizing-cap wc 4)
     (assert-eq! 'sizing-floor wf 1)
     (assert-true! 'sizing-antitone (and (>= w0 w1) (>= w1 w2)))
-    (assert-true! 'resolve-pos (>= (resolve-adaptive-dispatch-workers) 1)))
+    (assert-true! 'resolve-pos (>= (resolve-adaptive-dispatch-workers) 1))
+    ;; On multi-core hosts, `resolve-adaptive-dispatch-workers` must honor `max-workers-cap > 1`
+    ;; rather than clamping down to 1 (`fxmax 1 max-workers-cap` vs `fxmin`).
+    (let ((hw (probe-adaptive-actor-hardware)))
+      (assert-true! 'resolve-honors-cap-above-1
+        (or (<= (adaptive-hardware-sample-pcores hw) 1)
+            (> (resolve-adaptive-dispatch-workers) 1)))))
   ;; Direct call + async + direct-forward against live LocalActor
   (let* ((echo-rdy (make-completion 'echo-rdy))
          (echo-th  (spawn-actor

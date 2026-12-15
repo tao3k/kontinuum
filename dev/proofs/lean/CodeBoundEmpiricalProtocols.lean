@@ -125,7 +125,8 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [boundaryKillProbe "mesh-residency-governor:antitone-branch-lease-open-and-clamp-bounds",
                      concurrencyKillProbe "mesh-residency-governor:concurrent-eager-poo-telemetry-and-reset",
                      goalAttackProbe "mesh-residency-governor:goal:open-breaker-max-pressure",
-                     goalAttackProbe "mesh-residency-governor:goal:no-open-steal-or-leak"]
+                     goalAttackProbe "mesh-residency-governor:goal:no-open-steal-or-leak",
+                     backwardRefuteProbe "mesh-residency-governor:attack:buggy-open-lease-inversion"]
   bind: meshGatewaySyncLifecycleProtocol entry: meshGatewaySyncLifecycleEntry
     require_probes: [boundaryKillProbe "mesh-gateway-sync-lifecycle:codec-validation-dynamic-config-sync-and-unwind",
                      concurrencyKillProbe "mesh-gateway-sync-lifecycle:concurrent-cas-lifecycle-conns-and-stats-storm"]
@@ -133,7 +134,8 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [boundaryKillProbe "slice-residency-governor:footprint-guard-mode-lattice-and-caps",
                      concurrencyKillProbe "slice-residency-governor:concurrent-telemetry-and-horizon-probe-swap",
                      goalAttackProbe "slice-residency-governor:goal:open-breaker-reclaim-corner",
-                     goalAttackProbe "slice-residency-governor:goal:zero-post-trip-exec-and-0ulp"]
+                     goalAttackProbe "slice-residency-governor:goal:zero-post-trip-exec-and-0ulp",
+                     backwardRefuteProbe "slice-residency-governor:attack:buggy-open-sram-leak"]
   bind: dispatchResidencyGovernorProtocol entry: dispatchResidencyGovernorEntry
     require_probes: [boundaryKillProbe "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp",
                      concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive",
@@ -192,9 +194,17 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [conformanceProbe "fiber-continuation-actor-executor:quint-loader-check",
                      goalAttackProbe "fiber-continuation-actor-executor:goal:hot-fiber-preemption-corner",
                      goalAttackProbe "fiber-continuation-actor-executor:goal:fiber-actor-isolation-safety"]
+  bind: bitemporalCausalIrAdversarialProtocol entry: bitemporalCausalIrAdversarialEntry
+    require_probes: [conformanceProbe "bitemporal-causal-ir-adversarial:quint-loader-check",
+                     goalAttackProbe "bitemporal-causal-ir-adversarial:goal:hostile-neuro-or-spoof-corner",
+                     goalAttackProbe "bitemporal-causal-ir-adversarial:goal:bitemporal-causal-ir-master-safety"]
+  bind: stdSyncChannelConvergenceProtocol entry: stdSyncChannelConvergenceEntry
+    require_probes: [conformanceProbe "std-sync-channel-convergence:quint-loader-check",
+                     goalAttackProbe "std-sync-channel-convergence:goal:bundle-publish-and-worker-drain-corner",
+                     goalAttackProbe "std-sync-channel-convergence:goal:zero-deadlock-alias-or-torn-read-safety"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Three Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Five Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

@@ -43,6 +43,8 @@ import LeanPoo.Prototype.RecordDescription
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Invalidation
 import LeanPoo.Functional.ComponentPublication
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.Std.SyncChannelConvergence
 
@@ -672,5 +674,17 @@ theorem foundational_stack_zero_raw_mutex_closure
       totalRawMutexCount_eq_zero_of_all_zero profileMods hPro,
       totalRawMutexCount_eq_zero_of_all_zero runtimeMods hRun,
       totalRawMutexCount_eq_zero_of_all_zero stdMods hStd]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  stdSyncChannelConvergenceEntry
+  proves: [stdRecord_overlapSeq_update_preserves_cold,
+           stdRecord_bundleSnapSize_update_preserves_cold,
+           unbounded_hotStdSyncPatches_preserve_cold_slots,
+           overlapAndNoncePatch_preserves_obligation,
+           totalRawMutexCount_append,
+           totalRawMutexCount_eq_zero_of_all_zero,
+           foundational_stack_zero_raw_mutex_closure]
 
 end Kontinuum.Std.SyncChannelConvergence

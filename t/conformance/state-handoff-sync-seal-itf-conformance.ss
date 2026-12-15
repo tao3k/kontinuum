@@ -332,8 +332,10 @@
                        (list->hash-table '(("response_id" . "R1") ("expected_tenant_domain" . 2002)))))))
       (assert-eq! 'export-neg-404 (car exp-neg) "404 Not Found")
       (assert-eq! 'export-cross-tenant-404 (car exp-xt) "404 Not Found"))
-    ;; 3. ABA FIFO eviction test: R1 imported -> evicted -> R2 imported -> R1 re-imported -> R3 imported.
+    ;; 3. Cross-tenant eviction rejection (`exp-dom > 0` mismatch) + ABA FIFO eviction test:
+    ;; R1 imported -> evicted -> R2 imported -> R1 re-imported -> R3 imported.
     ;; True oldest is R2, so R2 MUST be evicted and R1 MUST survive!
+    (assert-eq! 'evict-r1-cross-tenant (state-handoff-store-evict! gw "R1" 2002) 'tenant-mismatch)
     (assert-eq! 'evict-r1 (state-handoff-store-evict! gw "R1" 1001) 'evicted)
     (assert-eq! 'import-r2 (state-handoff-store-import! gw "R2" 1001 '((id . "R2") (tenant-domain . 1001))) 'imported)
     (assert-eq! 'reinsert-r1 (state-handoff-store-import! gw "R1" 1001 '((id . "R1") (tenant-domain . 1001))) 'imported)

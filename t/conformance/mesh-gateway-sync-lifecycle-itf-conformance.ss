@@ -176,8 +176,11 @@
     (mesh-gateway-record-inference-stats! gw-stat "qwen-test" 4 #f #f 100 100 500 500 0 0 #f 10)
     (mesh-gateway-record-inference-stats! gw-stat "qwen-test" 4 #f #f 100 100 300 300 0 0 #f 10)
     (mesh-gateway-record-inference-stats! gw-stat "qwen-test" 4 #f #f 100 100 600 600 0 0 #f 10)
-    (assert-eq! 'min-headroom-tracked
-      (mesh-gateway-stats-snap-min-headroom-mb (mesh-gateway-stats-snapshot gw-stat)) 300)
+    (let ((stat-snap (mesh-gateway-stats-snapshot gw-stat)))
+      (assert-eq! 'min-headroom-tracked
+        (mesh-gateway-stats-snap-min-headroom-mb stat-snap) 300)
+      (assert-eq! 'qwen-model-ci-contains-classified
+        (mesh-gateway-stats-snap-served-qwen stat-snap) 3))
     (let* ((top (mesh-gateway-extract-top-experts (u32vector 0 0 0 2 2 1) 1 6 1 4))
            (v0  (vector-ref top 0)))
       (assert-eq! 'top-expert-0 (u32vector-ref v0 0) 0)

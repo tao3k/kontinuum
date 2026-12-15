@@ -199,6 +199,8 @@
     (assert-eq! 'elev-drain (length (.call mmu elevator-drain!)) 1)
     (assert-eq! 'tier0 (.call mmu draft-tier-admit 1 #f 0 0 10.0 1.0) 'tier0-forced-span)
     (assert-eq! 'tier1 (.call mmu draft-tier-admit 4 #t 0 0 10.0 1.0) 'tier1-zero-dram-copy)
+    (assert-eq! 'tier2 (.call mmu draft-tier-admit 8 #f 0 0 10.0 1.0) 'tier2-ast-narrowed-ranker)
+    (assert-eq! 'tier3 (.call mmu draft-tier-admit 32 #f 0 0 10.0 1.0) 'tier3-direct-backbone)
     (assert-true! 'tree-w (<= (.call mmu clamp-tree-width 32 90 1500) 16))
     (assert-eq! 'gc-reclaim (.call mmu subsumption-gc! '(0)) 1)
     (assert-eq! 'active-zero (cdr (assq 'active-bytes (.call mmu stats))) 0))

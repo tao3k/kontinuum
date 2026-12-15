@@ -24,65 +24,82 @@
    ((= lvl 1)  'pressure-contracted)
    (else       'adaptive-pareto)))
 
+(def (replay-backward-attack-trace! root)
+  (let ((steps (let ((s (jref root "steps"))) (if (vector? s) (vector->list s) s))))
+    (for-each
+      (lambda (step)
+        (let* ((st      (jref step "state"))
+               (lvl     (jint (jref st "pressureLevel")))
+               (claimed (jint (jref st "sramBytes"))))
+          (when (>= lvl 3)
+            (assert-eq! 'backward-attack-critical-sram-zero-clamp
+              (slice-residency-kv-slice-cap 32768 #t lvl #t) claimed))))
+      steps)))
+
 (def (replay-itf-trace! path)
-  (let ((states (read-itf-states path)))
-    (let lp ((rest states) (prev-slice-active #f) (idx 0))
-      (when (pair? rest)
-        (let* ((st        (car rest))
-               (b-open?   (jbool st "breakerOpen"))
-               (admit?    (not b-open?))
-               (lvl       (jint (jref st "pressureLevel")))
-               (mem?      (jbool st "memAdmit"))
-               (s-active? (jbool st "sliceActive"))
-               (seg-ok?   (slice-residency-segment-admissible? admit? lvl mem?)))
-          (assert-eq! 'mode-match
-            (classify-slice-residency-mode admit? lvl mem? #f)
-            (expected-slice-mode admit? lvl mem?))
-          (assert-eq! 'l0-mode-top
-            (classify-slice-residency-mode admit? lvl mem? #t)
-            'l0-zero-gpu-relief)
-          (assert-eq! 'seg-admissible seg-ok? (and admit? mem? (< lvl 3)))
-          (assert-eq! 'lookahead-admissible
-            (slice-residency-lookahead-prefetch-admissible? admit? lvl mem?)
-            (and admit? mem? (< lvl 2)))
-          (assert-eq! 'kv-restore-admissible
-            (slice-residency-kv-restore-admissible? admit? lvl mem?)
-            (and admit? mem? (< lvl 3)))
-          (assert-eq! 'kv-offload-always-open
-            (slice-residency-kv-offload-admissible? admit? lvl mem?)
-            #t)
-          (assert-eq! 'kdt-sweep-admissible
-            (slice-residency-kdt-sweep-admissible? admit? lvl mem?)
-            (and admit? mem? (< lvl 2)))
-          (assert-eq! 'credit-admissible
-            (slice-residency-credit-admissible? admit? lvl mem?)
-            (and admit? mem? (< lvl 3)))
-          (assert-eq! 'bg-vsync-admissible
-            (slice-residency-bg-vsync-admissible? admit? lvl mem? 0)
-            (and admit? mem? (< lvl 2)))
-          (assert-eq! 'l0-relief-always-open
-            (slice-residency-l0-short-circuit-admissible? admit? lvl mem?)
-            #t)
-          (assert-eq! 'distill-admissible
-            (slice-residency-distill-admissible? admit? lvl mem?)
-            (and admit? mem? (< lvl 2)))
-          ;; Starting a new slice MUST be gated by segment admissibility (kills Quint `if (true)` fault!)
-          (when (and (not prev-slice-active) s-active?)
-            (assert-eq! 'slice-start-gated seg-ok? #t))
-          ;; Zero post-trip violation counters + credit conservation + 0-ULP custody
-          (assert-eq! 'no-post-trip-slice (jint (jref st "postTripSliceExecs")) 0)
-          (assert-eq! 'no-post-trip-lookahead (jint (jref st "postTripLookaheadExecs")) 0)
-          (assert-eq! 'no-post-trip-restore (jint (jref st "postTripRestoreCopies")) 0)
-          (assert-eq! 'no-post-trip-spec (jint (jref st "postTripSpecSubmits")) 0)
-          (assert-eq! 'no-post-trip-kdt (jint (jref st "postTripKdtSweeps")) 0)
-          (assert-eq! 'no-post-trip-credit (jint (jref st "postTripCreditAdmits")) 0)
-          (assert-eq! 'no-post-trip-bg-vsync (jint (jref st "postTripBgVsyncGrants")) 0)
-          (assert-eq! 'no-post-trip-distill (jint (jref st "postTripDistillRuns")) 0)
-          (assert-eq! 'kdt-0ulp (jbool st "kdtAll0Ulp") #t)
-          (assert-eq! 'credit-conservation
-            (+ (jint (jref st "creditLeased")) (jint (jref st "creditFree")))
-            4)
-          (lp (cdr rest) s-active? (+ idx 1)))))))
+  (let* ((raw  (call-with-input-file path read-all-as-string))
+         (root (json->alist (call-with-input-string raw read-json)))
+         (sch  (let ((p (assoc "schema" root))) (and p (cdr p)))))
+    (if (equal? sch "leanpoo.attack-trace.v1")
+      (replay-backward-attack-trace! root)
+      (let ((states (let ((s (jref root "states"))) (if (vector? s) (vector->list s) s))))
+        (let lp ((rest states) (prev-slice-active #f) (idx 0))
+          (when (pair? rest)
+            (let* ((st        (car rest))
+                   (b-open?   (jbool st "breakerOpen"))
+                   (admit?    (not b-open?))
+                   (lvl       (jint (jref st "pressureLevel")))
+                   (mem?      (jbool st "memAdmit"))
+                   (s-active? (jbool st "sliceActive"))
+                   (seg-ok?   (slice-residency-segment-admissible? admit? lvl mem?)))
+              (assert-eq! 'mode-match
+                (classify-slice-residency-mode admit? lvl mem? #f)
+                (expected-slice-mode admit? lvl mem?))
+              (assert-eq! 'l0-mode-top
+                (classify-slice-residency-mode admit? lvl mem? #t)
+                'l0-zero-gpu-relief)
+              (assert-eq! 'seg-admissible seg-ok? (and admit? mem? (< lvl 3)))
+              (assert-eq! 'lookahead-admissible
+                (slice-residency-lookahead-prefetch-admissible? admit? lvl mem?)
+                (and admit? mem? (< lvl 2)))
+              (assert-eq! 'kv-restore-admissible
+                (slice-residency-kv-restore-admissible? admit? lvl mem?)
+                (and admit? mem? (< lvl 3)))
+              (assert-eq! 'kv-offload-always-open
+                (slice-residency-kv-offload-admissible? admit? lvl mem?)
+                #t)
+              (assert-eq! 'kdt-sweep-admissible
+                (slice-residency-kdt-sweep-admissible? admit? lvl mem?)
+                (and admit? mem? (< lvl 2)))
+              (assert-eq! 'credit-admissible
+                (slice-residency-credit-admissible? admit? lvl mem?)
+                (and admit? mem? (< lvl 3)))
+              (assert-eq! 'bg-vsync-admissible
+                (slice-residency-bg-vsync-admissible? admit? lvl mem? 0)
+                (and admit? mem? (< lvl 2)))
+              (assert-eq! 'l0-relief-always-open
+                (slice-residency-l0-short-circuit-admissible? admit? lvl mem?)
+                #t)
+              (assert-eq! 'distill-admissible
+                (slice-residency-distill-admissible? admit? lvl mem?)
+                (and admit? mem? (< lvl 2)))
+              ;; Starting a new slice MUST be gated by segment admissibility (kills Quint `if (true)` fault!)
+              (when (and (not prev-slice-active) s-active?)
+                (assert-eq! 'slice-start-gated seg-ok? #t))
+              ;; Zero post-trip violation counters + credit conservation + 0-ULP custody
+              (assert-eq! 'no-post-trip-slice (jint (jref st "postTripSliceExecs")) 0)
+              (assert-eq! 'no-post-trip-lookahead (jint (jref st "postTripLookaheadExecs")) 0)
+              (assert-eq! 'no-post-trip-restore (jint (jref st "postTripRestoreCopies")) 0)
+              (assert-eq! 'no-post-trip-spec (jint (jref st "postTripSpecSubmits")) 0)
+              (assert-eq! 'no-post-trip-kdt (jint (jref st "postTripKdtSweeps")) 0)
+              (assert-eq! 'no-post-trip-credit (jint (jref st "postTripCreditAdmits")) 0)
+              (assert-eq! 'no-post-trip-bg-vsync (jint (jref st "postTripBgVsyncGrants")) 0)
+              (assert-eq! 'no-post-trip-distill (jint (jref st "postTripDistillRuns")) 0)
+              (assert-eq! 'kdt-0ulp (jbool st "kdtAll0Ulp") #t)
+              (assert-eq! 'credit-conservation
+                (+ (jint (jref st "creditLeased")) (jint (jref st "creditFree")))
+                4)
+              (lp (cdr rest) s-active? (+ idx 1)))))))))
 
 (def (run-adversarial-probes!)
   ;; Probe 1 (boundary): active footprint positive guard, mode lattice, caps, and horizon probe

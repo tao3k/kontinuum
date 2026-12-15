@@ -216,6 +216,15 @@
         ;; Recovery MUST instantaneously deactivate rule (ZERO zombie rule!)
         (causal-world-assert-fact! w 'us-east 'wal-ok 'true 958 1012 'system-telemetry 'wal-repaired)
         (causal-world-set-resource! w 'hsm-active 3)
+        (check (null? (causal-world-active-distilled-rules w 1000)) => #t)
+        ;; Also verify `resource>=` distilled-rule premise boundary (`hsm >= 2` active at 3, inactive at 1)
+        (check (causal-world-distill-rule!
+                 w 'r-healthy-quorum
+                 '((resource>= hsm-active 2))
+                 'keep-us-east-write #f #f)
+               => 'admitted)
+        (check (length (causal-world-active-distilled-rules w 1000)) => 1)
+        (causal-world-set-resource! w 'hsm-active 1)
         (check (null? (causal-world-active-distilled-rules w 1000)) => #t)))
 
     (test-case "Attack 4a, 4b & Attack 9: Joint Wave Quorum Collapse, Shared Egress Overflow & Mid-Flight Race Abort"

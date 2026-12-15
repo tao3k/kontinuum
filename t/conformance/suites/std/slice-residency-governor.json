@@ -25,5 +25,12 @@
       "maxSamples": 500,
       "maxSteps": 25
     }
+  ],
+  "attackReplays": [
+    {
+      "name": "buggy-open-sram-leak",
+      "traceFile": "dev/proofs/attacks/slice-residency-open-sram-attack.json",
+      "expectRejected": true
+    }
   ]
 }
