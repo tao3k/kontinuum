@@ -317,10 +317,11 @@
       (set! (gpu-program-n-bufs prog) (+ id 1)))))
 
 ;; Allocate raw device buffer with exact byte size (`storage-kind`: 0=shared, 1=private).
+;; Raw buffers record `kind = 0` so `gpu-prog-reset!` never wipes persistent EMUU-KV slabs/arenas.
 (def (gpu-prog-alloc-raw-buf! prog n-bytes (storage-kind 0))
   (let ((id (blind-gpu-dev-alloc-buf! (gpu-program-dev prog) n-bytes storage-kind)))
     (when (< id 0) (error "gpu-prog-alloc-raw-buf! failed" n-bytes storage-kind))
-    (%record-buf-meta! prog id n-bytes n-bytes (if (= storage-kind 1) 2 0))
+    (%record-buf-meta! prog id n-bytes n-bytes 0)
     id))
 
 ;; Epoch-quiesced physical buffer reclaim via zero-new-FFI `n_bytes == 0` sentinel.

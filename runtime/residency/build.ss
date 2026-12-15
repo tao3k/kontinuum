@@ -390,5 +390,6 @@
         "epistemic-unified-pipeline"
         "epistemic-scale-free-unified-closure"
         "epistemic-compact-focal-closure"
+        "epistemic-zero-reprefill-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

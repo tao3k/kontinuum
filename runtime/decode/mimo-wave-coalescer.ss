@@ -4,19 +4,10 @@
 ;;;
 ;;; Live Multi-Session Masked MIMO `8x8` & Heterogeneous Continuous-Batching
 ;;; Wave Coalescer (`runtime/decode/mimo-wave-coalescer.ss`, RFC-0005 Dim II/III).
-;;;
-;;; Unifies:
-;;;   1. Model-blind `min-kv-cap` discovery across SWA and Global attention ops
-;;;      (prevents silent SWA modulo-ring aliasing under `is_tree = 2` `cb_mode`!);
-;;;   2. RFC-0005 `MimoDarkSlotScheduler.` `B_pri + B_dark <= 8` wave admission
-;;;      and `EntropyTreeGovernor.` exact `BPAT` accounting;
-;;;   3. True Heterogeneous Mixed Prefill+Decode `is_tree = 2` (`cb_mode`) execution
-;;;      packing `K in [1..8]` (banked GDN) or `K in [1..64]` (non-recurrent MoE /
-;;;      pure-attention) distinct user conversations over ONE shared prefix
-;;;      `[0 .. P)` + disjoint private KV lanes `[P + b*S .. P + (b+1)*S)` at
-;;;      `0 B` extra weight DRAM, with zero-stale-state continuous-batching queue
-;;;      slot recycling and trailing idle-lane compaction (Lean Theorems 22-29)!
-;;;
+;;; Unifies model-blind `min-kv-cap` discovery, `MimoDarkSlotScheduler.` wave admission,
+;;; `EntropyTreeGovernor.` exact `BPAT` accounting, bank-sig-keyed `C4RewriterStack`
+;;; compile-only prewarm, and heterogeneous `is_tree = 2` (`cb_mode`) mixed prefill+decode
+;;; (`K in [1..8]` banked GDN / `K in [1..64]` non-recurrent, Lean Theorems 22-29).
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO `Any`, ZERO raw mutexes.
 
 (import (only-in :clan/poo/object .def .@)
@@ -27,6 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "device-program.ss"
         "device-program-waves.ss"
+        "graph-dispatch-spec.ss"
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         "concurrent-batch-server.ss"
@@ -47,6 +39,7 @@
   mimo-live-root-reuse-admissible?
   mimo-normalize-gdn-mask
   mimo-release-gdn-pool!
+  mimo-coalescer-prewarm-tapes!
   mimo-coalescer-run-continuous-queue!
   mimo-coalescer-run-heterogeneous-sessions!
   MimoWaveCoalescer.)
@@ -282,78 +275,171 @@
          (hi-ones (fxand (fxnot low-m) #xFF)))
     (fxand (fxior amask hi-ones) #xFF)))
 
+;; Deterministic GPU-buffer-handle signature for banked GDN rewriter cache keying
+;; (`ZeroReprefillFocalSwitchAndPrewarmSafety.lean` `Theorem PW-3c`): distinct
+;; allocations always yield distinct tags so `tenc` never aliases stale GPU handles
+;; and never needs destructive full-cache `graph-tape-invalidate-tapes!` flushes!
+(def (%mimo-gdn-bank-sig bank) => :list
+  (map (lambda (e) (vector-ref e 1)) (vector-ref bank 5)))
+
+(def (%mimo-gdn-bank-make-rw-tag (cap-k : :fixnum) prev-tag bank-sig (gdn-mask : :fixnum)) => :list
+  (list 'mimo-gdn-bank cap-k prev-tag bank-sig (fxand gdn-mask #xFF)))
+
 ;; Install a chained `graph-tape-encoder` op-rewriter that routes GDN ops (`17` & `19`)
 ;; onto the `K`-banked parallel MIMO kernels across `1 <= B <= K` (supporting
 ;; trailing idle-lane compaction `eff-K <= K`, Lean Theorem 29 & DW-2a/2b) while preserving
 ;; any pre-installed rewriter (e.g., `Q4_0_GPU` Pareto runway) for dense ops.
 ;; Reads `mask-box` so post-EOS interior lanes (`bit b == 0`) freeze `conv_bank[b]` & `S_bank[b]`.
-(def (%mimo-gdn-bank-install-rewriter! tenc bank mask-box)
+;; Returns `(vector prev-rw cap-k prev-tag bank-sig rw-fn)` so mask transitions re-tag
+;; without wiping unrelated pre-warmed tapes (`Theorem PW-3b/3c`).
+(def (%mimo-gdn-bank-install-rewriter! tenc bank mask-box (init-mask : :fixnum := #xFF))
   (let* ((prev    (graph-tape-encoder-op-rewriter tenc))
+         (prev-tg (and prev (car prev)))
          (prev-fn (and prev (cdr prev)))
          (K       (:- (vector-ref bank 0) :fixnum))
+         (bsig    (%mimo-gdn-bank-sig bank))
          (p-conv  (:- (vector-ref bank 1) :fixnum))
          (p-rec   (:- (vector-ref bank 2) :fixnum))
          (cmap    (vector-ref bank 3))
-         (smap    (vector-ref bank 4)))
+         (smap    (vector-ref bank 4))
+         (rw-fn
+          (lambda (i op B emit-tg! rem)
+            (let ((kind (u32vector-ref op 0))
+                  (col  (graph-tape-encoder-patch-col tenc)))
+              (cond
+                ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-conv-silu+))
+                 (let ((ent (hash-get cmap i)))
+                   (if (not ent) 0
+                     (let* ((b0   (u32vector-ref op 1))
+                            (bh   (vector-ref ent 1))
+                            (w0   (u32vector-ref op 9))
+                            (n-ch (u32vector-ref op 25))
+                            (qstr (fxquotient (u32vector-ref op 37) 4))
+                            (am   (fxand (atomic-box-ref mask-box) #xFF))
+                            (wflg (fxarithmetic-shift-left am 1))
+                            (bc   (emit-tg! p-conv (%cdiv n-ch 256) B 1 256 1 1
+                                            `((0 ,(%h-dev b0)) (1 ,(%h-dev bh)) (2 ,(%h-w w0)))
+                                            `((3 ,n-ch) (4 ,qstr) (5 ,B) (6 ,wflg)))))
+                       (when col
+                         (tape-patch-record-batch-mul! col (fx+ bc 12) 1)
+                         (tape-patch-record-batch-mul! col (fx+ bc 184) 1))
+                       1))))
+                ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-recurrence+))
+                 (let ((ent (hash-get smap i)))
+                   (if (not ent) 0
+                     (let* ((b0  (u32vector-ref op 1))
+                            (b1  (u32vector-ref op 2))
+                            (bh  (vector-ref ent 1))
+                            (b3  (u32vector-ref op 4))
+                            (w0  (u32vector-ref op 9))
+                            (w1  (u32vector-ref op 10))
+                            (w2  (u32vector-ref op 11))
+                            (nk  (u32vector-ref op 25))
+                            (nv  (u32vector-ref op 26))
+                            (dk  (u32vector-ref op 27))
+                            (ga  (u32vector-ref op 28))
+                            (am  (fxand (atomic-box-ref mask-box) #xFF))
+                            (gam (fxior (fxand ga 3) 4 (fxarithmetic-shift-left am 8)))
+                            (eps (u32vector-ref op 33))
+                            (br  (emit-tg! p-rec nv B 1 512 1 1
+                                           `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-w w0))
+                                             (3 ,(%h-w w1)) (4 ,(%h-w w2)) (5 ,(%h-dev bh)) (6 ,(%h-dev b3)))
+                                           `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,gam) (12 ,eps)))))
+                       (when col
+                         (tape-patch-record-batch-mul! col (fx+ br 12) 1)
+                         (tape-patch-record-batch-mul! col (fx+ br 188) 1))
+                       1))))
+                (prev-fn (prev-fn i op B emit-tg! rem))
+                (else 0))))))
     (graph-tape-set-op-rewriter!
-      tenc (list 'mimo-gdn-bank K (and prev (car prev)))
-      (lambda (i op B emit-tg! rem)
-        (let ((kind (u32vector-ref op 0))
-              (col  (graph-tape-encoder-patch-col tenc)))
-          (cond
-            ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-conv-silu+))
-             (let ((ent (hash-get cmap i)))
-               (if (not ent) 0
-                 (let* ((b0   (u32vector-ref op 1))
-                        (bh   (vector-ref ent 1))
-                        (w0   (u32vector-ref op 9))
-                        (n-ch (u32vector-ref op 25))
-                        (qstr (fxquotient (u32vector-ref op 37) 4))
-                        (am   (fxand (atomic-box-ref mask-box) #xFF))
-                        (wflg (fxarithmetic-shift-left am 1))
-                        (bc   (emit-tg! p-conv (%cdiv n-ch 256) B 1 256 1 1
-                                        `((0 ,(%h-dev b0)) (1 ,(%h-dev bh)) (2 ,(%h-w w0)))
-                                        `((3 ,n-ch) (4 ,qstr) (5 ,B) (6 ,wflg)))))
-                   (when col
-                     (tape-patch-record-batch-mul! col (fx+ bc 12) 1)
-                     (tape-patch-record-batch-mul! col (fx+ bc 184) 1))
-                   1))))
-            ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-recurrence+))
-             (let ((ent (hash-get smap i)))
-               (if (not ent) 0
-                 (let* ((b0  (u32vector-ref op 1))
-                        (b1  (u32vector-ref op 2))
-                        (bh  (vector-ref ent 1))
-                        (b3  (u32vector-ref op 4))
-                        (w0  (u32vector-ref op 9))
-                        (w1  (u32vector-ref op 10))
-                        (w2  (u32vector-ref op 11))
-                        (nk  (u32vector-ref op 25))
-                        (nv  (u32vector-ref op 26))
-                        (dk  (u32vector-ref op 27))
-                        (ga  (u32vector-ref op 28))
-                        (am  (fxand (atomic-box-ref mask-box) #xFF))
-                        (gam (fxior (fxand ga 3) 4 (fxarithmetic-shift-left am 8)))
-                        (eps (u32vector-ref op 33))
-                        (br  (emit-tg! p-rec nv B 1 512 1 1
-                                       `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-w w0))
-                                         (3 ,(%h-w w1)) (4 ,(%h-w w2)) (5 ,(%h-dev bh)) (6 ,(%h-dev b3)))
-                                       `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,gam) (12 ,eps)))))
-                   (when col
-                     (tape-patch-record-batch-mul! col (fx+ br 12) 1)
-                     (tape-patch-record-batch-mul! col (fx+ br 188) 1))
-                   1))))
-            (prev-fn (prev-fn i op B emit-tg! rem))
-            (else 0)))))
-    (graph-tape-invalidate-tapes! tenc)
-    prev))
+      tenc (%mimo-gdn-bank-make-rw-tag K prev-tg bsig init-mask) rw-fn)
+    (vector prev K prev-tg bsig rw-fn)))
 
-(def (%mimo-gdn-bank-restore-rewriter! tenc prev) => :void
-  (if prev
-    (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
-    (graph-tape-clear-op-rewriter! tenc))
-  (graph-tape-invalidate-tapes! tenc)
+(def (%mimo-gdn-bank-restore-rewriter! tenc rw-handle) => :void
+  (let ((prev (if (vector? rw-handle) (vector-ref rw-handle 0) rw-handle)))
+    (if prev
+      (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
+      (graph-tape-clear-op-rewriter! tenc)))
   (void))
+
+;; Law 20 Compile-Only `M-Cone` Antichain Wave-Width Pre-Warming (`Theorems PW-3a..3c`):
+;; Pre-compiles exact `(save-r=0, gdn-ro=0, run-lm? ∈ {#t, #f})` dispatch tapes for all
+;; planned dyadic widths `dyadic-widths` under the live `C4RewriterStack` (and pooled
+;; `BankedGdnPool.` `bank-sig` tag on recurrent-GDN models). Executes ZERO GPU compute
+;; waves, ZERO dummy decode tokens, and preserves `gpu-prog-pos` identically (`0` KV mutation!).
+(def (mimo-coalescer-prewarm-tapes!
+       prog tenc (dyadic-widths : :list)
+       gdn-pool-opt: (gdn-pool-opt #f)) => :fixnum
+  (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+    (if (or (fx<= nops 0) (null? dyadic-widths))
+      0
+      (let* ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+             (max-w    (apply fxmax (map (lambda (w) (fxmax 1 (:- w :fixnum))) dyadic-widths)))
+             (old-save (gpu-program-wave-save-recur-in? prog))
+             (old-ro   (gpu-program-wave-gdn-readonly? prog))
+             (compiled 0))
+        (let* ((pre-cap (fxmax 512 (fxmax (gpu-prog-batch-cap prog) max-w)))
+               (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
+               (need-mt (if (gpu-program-has-moe? prog) (fx* pre-cap 8 mh 4) 0)))
+          (gpu-prog-ensure-batch-capacity! prog pre-cap)
+          (when (fx> need-mt (gpu-program-moe-tmp-bytes prog))
+            (let ((old (gpu-program-moe-tmp-buf prog))
+                  (nb  (gpu-prog-alloc-raw-buf! prog need-mt 1)))
+              (set! (gpu-program-moe-tmp-buf prog) nb)
+              (set! (gpu-program-moe-tmp-bytes prog) need-mt)
+              (when (fx>= old 0) (gpu-prog-free-buf! prog old)))))
+        (let ((rw-hdl #f)
+              (pf-bs  '(1 2 4 8 16 32 64)))
+          (dynamic-wind
+            void
+            (lambda ()
+              (set! (gpu-program-wave-save-recur-in? prog) #f)
+              (set! (gpu-program-wave-gdn-readonly? prog) 0)
+              ;; Compile non-banked dyadic prefill classes (`run-lm? = #f`) under BOTH
+              ;; standard (`#f`) and exact (`#t`) prefill-audit tracks so `with-six-law-oopp-context`
+              ;; Org mounting & Wave-1 `:AFTER:` handoff prefill hit 100% cached dispatch tapes!
+              (let ((old-pa (prefill-audit-exact?)))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    (for-each
+                      (lambda (pb)
+                        (set-prefill-audit-exact! #f)
+                        (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                        (set-prefill-audit-exact! #t)
+                        (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                        (set! compiled (fx+ compiled 2)))
+                      pf-bs))
+                  (lambda () (set-prefill-audit-exact! old-pa))))
+              ;; Compile active `C4RewriterStack` / non-banked decode widths (`run-lm? = #t`).
+              (for-each
+                (lambda (b)
+                  (let ((bw (fxmax 1 (:- b :fixnum))))
+                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
+                    (set! compiled (fx+ compiled 1))))
+                dyadic-widths)
+              ;; On recurrent-GDN models, also compile pooled `BankedGdnPool.` `bank-sig`-keyed
+              ;; `mimo-gdn-bank` decode templates (`run-lm? = #t`) with ZERO cache flush!
+              (when (and has-rec? (banked-gdn-pool? gdn-pool-opt) (fx> max-w 1))
+                (let-values (((bk _hit?)
+                              (banked-gdn-pool-acquire!
+                                (:- gdn-pool-opt banked-gdn-pool)
+                                prog (fxmin max-w +mimo-coalescer-max-streams+)
+                                %mimo-gdn-bank-alloc %mimo-gdn-bank-free!)))
+                  (when bk
+                    (set! rw-hdl (%mimo-gdn-bank-install-rewriter!
+                                   tenc bk (make-atomic-box #xFF) #xFF))
+                    (for-each
+                      (lambda (b)
+                        (let ((bw (fxmax 1 (:- b :fixnum))))
+                          (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
+                          (set! compiled (fx+ compiled 1))))
+                      dyadic-widths)))))
+            (lambda ()
+              (when rw-hdl (%mimo-gdn-bank-restore-rewriter! tenc rw-hdl))
+              (set! (gpu-program-wave-save-recur-in? prog) old-save)
+              (set! (gpu-program-wave-gdn-readonly? prog) old-ro))))
+        compiled))))
 
 (def (%as-s32 toks) => :s32vector
   (cond
@@ -589,8 +675,15 @@
                                (gdn-m   (mimo-normalize-gdn-mask amask eff-K))
                                (_mask   (when installed?
                                           (let ((prev-m (atomic-box-swap! mask-box gdn-m (memory-order acquire-release))))
-                                            (unless (fx= prev-m gdn-m)
-                                              (graph-tape-invalidate-tapes! tenc)))))
+                                            (when (and (not (fx= prev-m gdn-m)) (vector? prev-rw))
+                                              (graph-tape-set-op-rewriter!
+                                                tenc
+                                                (%mimo-gdn-bank-make-rw-tag
+                                                  (vector-ref prev-rw 1)
+                                                  (vector-ref prev-rw 2)
+                                                  (vector-ref prev-rw 3)
+                                                  gdn-m)
+                                                (vector-ref prev-rw 4))))))
                                (n-cmp   (if (fx< eff-K K) (fx+ compacts 1) compacts))
                                (wt0     (%now-ms))
                                (plan-u8 (stage-continuous-batch-plan! emmu eff-K P S min-cap depths active-mask: amask))
@@ -692,5 +785,6 @@
   admissible?:               mimo-coalesce-plan-admissible?
   live-root-reuse-admissible?: mimo-live-root-reuse-admissible?
   release-gdn-pool!:           mimo-release-gdn-pool!
+  prewarm-tapes!:              mimo-coalescer-prewarm-tapes!
   run-queue!:                  mimo-coalescer-run-continuous-queue!
   run-sessions!:          mimo-coalescer-run-heterogeneous-sessions!)
