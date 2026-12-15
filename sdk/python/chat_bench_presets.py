@@ -521,7 +521,17 @@ def build_server_env(
 
 
 def _compiled_serve_ssi_paths() -> List[Path]:
-    rel = Path("tao3k") / "kontinuum" / "server" / "http-plane" / "kontinuum-serve.ssi"
+    rels = (
+        Path("tao3k") / "kontinuum" / "server" / "http-plane" / "kontinuum-serve.ssi",
+        Path("tao3k") / "kontinuum" / "server" / "delimited-control" / "cli.ssi",
+        Path("tao3k") / "kontinuum" / "server" / "delimited-control" / "http-sse.ssi",
+        Path("tao3k") / "kontinuum" / "server" / "delimited-control" / "streaming.ssi",
+        Path("tao3k") / "kontinuum" / "runtime" / "residency" / "features" / "idwr-mesh" / "full-rt-rpc.ssi",
+        Path("tao3k") / "kontinuum" / "runtime" / "residency" / "features" / "idwr-mesh" / "full-rt-span-bridge.ssi",
+        Path("tao3k") / "kontinuum" / "runtime" / "residency" / "features" / "residency-guard" / "adaptive-circuit-breaker.ssi",
+        Path("tao3k") / "kontinuum" / "runtime" / "inference-engine" / "bpe-tokenizer.ssi",
+        Path("tao3k") / "kontinuum" / "kernel" / "tile-pipeline" / "features" / "graph-ast" / "graph-pipeline-objects.ssi",
+    )
     roots = [
         REPO_ROOT / ".gerbil" / "smp-home" / "lib",
         REPO_ROOT / ".gerbil" / "lib",
@@ -530,7 +540,21 @@ def _compiled_serve_ssi_paths() -> List[Path]:
     gp = os.environ.get("GERBIL_PATH")
     if gp:
         roots.insert(0, Path(gp) / "lib")
-    return [r / rel for r in roots if (r / rel).is_file()]
+    found: List[Path] = []
+    for r in roots:
+        for rel in rels:
+            p = r / rel
+            if p.is_file():
+                found.append(p)
+    for rt_dir in (
+        REPO_ROOT / ".gerbil" / "smp-home" / "runtime",
+        REPO_ROOT / ".gerbil" / "runtime",
+    ):
+        for lib_name in ("libkontinuum_substrate.dylib", "libkontinuum_substrate.so"):
+            p = rt_dir / lib_name
+            if p.is_file():
+                found.append(p)
+    return found
 
 
 def should_use_serve_dev(serve_bin: Path, explicit_bin: bool, force_serve_dev: bool) -> bool:

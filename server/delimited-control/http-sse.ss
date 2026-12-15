@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc remote-moe-full-warm!)
+        (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/wire/route-contract
@@ -417,66 +418,96 @@
                 (%ensure-worker-alive! gw)
                 (if stream-false?
                   (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy think?)
-                  (let* ((plane    (.@ gw plane))
-                         (strm     (.@ gw streamer))
-                         (disconn? (box #f))
-                         (sent-cnt (box 0))
-                         (fin-rsn  (box "stop")))
-                    (with-catch
-                      (lambda (_e) (%http-sse-record-fault! _e) (set-box! disconn? #t))
-                      (lambda ()
-                        (let ((hdr (string->utf8
-                                     (string-append "HTTP/1.1 200 OK\r\n"
-                                                    "Content-Type: text/event-stream; charset=utf-8\r\n"
-                                                    "Cache-Control: no-cache\r\n"
-                                                    "Connection: close\r\n\r\n"))))
-                          (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
-                          (force-output conn))))
+                  (let* ((plane         (.@ gw plane))
+                         (strm          (.@ gw streamer))
+                         (disconn?      (box #f))
+                         (headers-sent? (box #f))
+                         (sent-cnt      (box 0))
+                         (fin-rsn       (box "stop"))
+                         (send-sse-headers!
+                           (lambda ()
+                             (unless (or (unbox headers-sent?) (unbox disconn?))
+                               (with-catch
+                                 (lambda (_e) (%http-sse-record-fault! _e) (set-box! disconn? #t))
+                                 (lambda ()
+                                   (let ((hdr (string->utf8
+                                                (string-append "HTTP/1.1 200 OK\r\n"
+                                                               "Content-Type: text/event-stream; charset=utf-8\r\n"
+                                                               "Cache-Control: no-cache\r\n"
+                                                               "Connection: close\r\n\r\n"))))
+                                     (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
+                                     (force-output conn)
+                                     (set-box! headers-sent? #t))))))))
+                    (unless (eq? (sse-stream-header-action (unbox headers-sent?) 'pre-open) 'defer-headers)
+                      (send-sse-headers!))
                     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
                     (unless (unbox disconn?)
                       (let ((sres
-                              (with-idwr-commit-barrier
+                              (with-catch
+                                (lambda (e)
+                                  (if (eq? (sse-stream-header-action (unbox headers-sent?) 'error) 'send-http-500-json)
+                                    (raise e)
+                                    (begin
+                                      (%http-sse-record-fault! e)
+                                      (unless (unbox disconn?)
+                                        (with-catch %http-sse-record-fault!
+                                          (lambda ()
+                                            (http-send-sse-json! conn
+                                              (hash ("error" (with-output-to-string (lambda () (display-exception e))))))
+                                            (let ((done (string->utf8 "data: [DONE]\n\n")))
+                                              (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
+                                              (force-output conn)))))
+                                      (set-box! disconn? #t)
+                                      #f)))
                                 (lambda ()
-                                  (with-token-stream-handler
-                                    strm
-                                    (lambda (step _tid piece)
-                                      (set-box! sent-cnt (+ (unbox sent-cnt) 1))
-                                      (with-catch
-                                        (lambda (_e)
-                                          (set-box! disconn? #t)
-                                          (let ((sent-n (max 1 step))
-                                                (delta  (max 0 (- max-toks (+ step 1)))))
-                                            (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
-                                            (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
-                                            (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
-                                        (lambda ()
-                                          (http-send-sse-json! conn
-                                            (hash ("id" "chatcmpl-kont")
-                                                  ("object" "chat.completion.chunk")
-                                                  ("model" model-id)
-                                                  ("choices" (list (hash ("index" 0)
-                                                                         ("delta" (hash ("content" piece)))
-                                                                         ("finish_reason" #!void)))))))))
-                                    (lambda (_step _tid _piece) (unbox disconn?))
+                                  (with-idwr-commit-barrier
                                     (lambda ()
-                                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy think?)))))))
+                                      (with-token-stream-handler
+                                        strm
+                                        (lambda (step _tid piece)
+                                          (when (eq? (sse-stream-header-action (unbox headers-sent?) 'token) 'send-200-and-chunk)
+                                            (send-sse-headers!))
+                                          (unless (unbox disconn?)
+                                            (set-box! sent-cnt (+ (unbox sent-cnt) 1))
+                                            (with-catch
+                                              (lambda (_e)
+                                                (set-box! disconn? #t)
+                                                (let ((sent-n (max 1 step))
+                                                      (delta  (max 0 (- max-toks (+ step 1)))))
+                                                  (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
+                                                  (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
+                                                  (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
+                                              (lambda ()
+                                                (http-send-sse-json! conn
+                                                  (hash ("id" "chatcmpl-kont")
+                                                        ("object" "chat.completion.chunk")
+                                                        ("model" model-id)
+                                                        ("choices" (list (hash ("index" 0)
+                                                                               ("delta" (hash ("content" piece)))
+                                                                               ("finish_reason" #!void))))))))))
+                                        (lambda (_step _tid _piece) (unbox disconn?))
+                                        (lambda ()
+                                          (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy think?)))))))))
                         (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
                                (wfr (and (list? val) (let ((p (assq 'finish-reason val))) (and p (cdr p))))))
                           (when (or (eq? wfr 'length) (>= (unbox sent-cnt) max-toks))
                             (set-box! fin-rsn "length")))))
                   (unless (unbox disconn?)
-                    (with-catch %http-sse-record-fault!
-                      (lambda ()
-                        (http-send-sse-json! conn
-                          (hash ("id" "chatcmpl-kont")
-                                ("object" "chat.completion.chunk")
-                                ("model" model-id)
-                                ("choices" (list (hash ("index" 0)
-                                                       ("delta" (hash))
-                                                       ("finish_reason" (unbox fin-rsn)))))))
-                        (let ((done (string->utf8 "data: [DONE]\n\n")))
-                          (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
-                          (force-output conn)))))))))))))))))
+                    (when (eq? (sse-stream-header-action (unbox headers-sent?) 'done) 'send-200-empty-done)
+                      (send-sse-headers!))
+                    (unless (unbox disconn?)
+                      (with-catch %http-sse-record-fault!
+                        (lambda ()
+                          (http-send-sse-json! conn
+                            (hash ("id" "chatcmpl-kont")
+                                  ("object" "chat.completion.chunk")
+                                  ("model" model-id)
+                                  ("choices" (list (hash ("index" 0)
+                                                         ("delta" (hash))
+                                                         ("finish_reason" (unbox fin-rsn)))))))
+                          (let ((done (string->utf8 "data: [DONE]\n\n")))
+                            (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
+                            (force-output conn))))))))))))))))))
 
 (def (%dispatch-http-conn! gw conn)
   (try

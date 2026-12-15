@@ -417,8 +417,9 @@ def _extract_usage(obj: object) -> Tuple[int, int, bool]:
 class _TtftWaitIndicator:
     """Shows a non-intrusive live `[warming/prefill 0.8s...]` timer on TTY until first token."""
 
-    def __init__(self, label: str = "warming/prefill") -> None:
+    def __init__(self, label: str = "warming/prefill", prefix: str = "Assistant> ") -> None:
         self._label = label
+        self._prefix = prefix
         self._stop = threading.Event()
         self._cleared = False
         self._shown_len = 0
@@ -440,7 +441,7 @@ class _TtftWaitIndicator:
                     return
                 dt = time.perf_counter() - self._t0
                 msg = f"[{self._label} {dt:.1f}s...]"
-                sys.stdout.write(f"\rAssistant> {msg}\033[K")
+                sys.stdout.write(f"\r{self._prefix}{msg}\033[K")
                 sys.stdout.flush()
                 self._shown_len = len(msg)
 
@@ -448,7 +449,7 @@ class _TtftWaitIndicator:
         self._stop.set()
         with self._lock:
             if not self._cleared and self._shown_len > 0:
-                sys.stdout.write("\rAssistant> \033[K")
+                sys.stdout.write(f"\r{self._prefix}\033[K")
                 sys.stdout.flush()
                 self._shown_len = 0
             self._cleared = True
@@ -519,6 +520,7 @@ def run_turn(
     include_usage_opt: bool = True,
     decode_strategy: Optional[str] = None,
     enable_thinking: bool = False,
+    wait_prefix: str = "Assistant> ",
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
@@ -534,7 +536,7 @@ def run_turn(
     if decode_strategy:
         eb["decode_strategy"] = decode_strategy
     extra_body: Dict[str, Any] = {"extra_body": eb}
-    wait_ind = _TtftWaitIndicator("thinking/prefill" if enable_thinking else "warming/prefill")
+    wait_ind = _TtftWaitIndicator("thinking/prefill" if enable_thinking else "warming/prefill", prefix=wait_prefix)
     renderer = _ThinkingStreamRenderer(enable_thinking and not raw_completions)
     wait_ind.start()
     try:
@@ -776,6 +778,7 @@ def run_chat_session(
             include_usage_opt=not is_idwr,
             decode_strategy=args.strategy,
             enable_thinking=enable_thinking,
+            wait_prefix="",
         )
         if not reply.endswith("\n"):
             print()

@@ -12,12 +12,7 @@
 ;;; and `dev/proofs/quint/adaptive-residency-circuit-breaker/` (concurrent races):
 ;;;
 ;;;   1. Concave Sublinear OS Reserve (`R_os(H) = clamp(base + k*isqrt(H), H/16, 40%*H)`):
-;;;      - 8 GiB -> 3.20 GiB reserve (4.80 GiB usable; never crashes!)
-;;;      - 16 GiB -> 4.50 GiB reserve (10.67 GiB GPU working set)
-;;;      - 32 GiB -> 5.95 GiB reserve (21.33 GiB GPU working set)
-;;;      - 64 GiB -> 8.00 GiB reserve (48.00 GiB GPU working set)
-;;;      - 128 GiB -> 10.9 GiB reserve (96.00 GiB GPU working set)
-;;;      - 192 GiB -> 13.1 GiB reserve (144.0 GiB GPU working set)
+;;;      8G->3.2G, 16G->4.5G, 32G->5.95G, 64G->8.0G, 128G->10.9G, 192G->13.1G reserve.
 ;;;   2. Strictly Ordered Non-Oscillating Hysteresis Watermarks:
 ;;;      `0 < R_trip + 256 <= R_recover <= R_warn < H`
 ;;;   3. 4-State Multi-Signal Circuit Breaker (`'closed | 'degraded | 'half-open | 'open`):
@@ -41,6 +36,7 @@
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         "objects.ss"
         :tao3k/kontinuum/std/lease/memory-floor-governor
+        (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-birth-effective-burn-rate)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count) (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
@@ -395,7 +391,9 @@
                   display-hz: (if ht.unified-memory? display-hz 0)
                   gpu-hint-mib: ht.gpu-working-set-cap-mib
                   init-avail-mib: ht.effective-avail-mib)))
-        (circuit-breaker-ingest-telemetry! cb ht)
+        (circuit-breaker-ingest-telemetry!
+          cb ht.effective-avail-mib ht.swapout-pages-per-s ht.pageout-pages-per-s
+          (breaker-birth-effective-burn-rate ht.avail-burn-mib-per-s #t) (fx>= ht.kernel-pressure-level 2))
         cb))))
 
 (def (%cb-run-evict-hooks! hooks) => :void

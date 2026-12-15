@@ -18,6 +18,8 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
                  full-rt-select-prefix-reuse-strategy)
+        (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy
+                 breaker-open-should-refresh-host-telemetry?)
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
@@ -264,6 +266,11 @@
 (def (full-rt-worker-begin-chat-lcp-locked! (w : full-rt-worker-ctx) (turns-str : :string))
   (full-rt-worker-drain-evict-locked! w)
   (%frt-sync-breaker-hook-locked! w)
+  (let ((cb (residency-wave-guard-circuit-breaker)))
+    (when (and (residency-circuit-breaker? cb)
+               (breaker-open-should-refresh-host-telemetry?
+                 (circuit-breaker-state (:- cb residency-breaker))))
+      (circuit-breaker-refresh-host-telemetry! (:- cb residency-breaker))))
   (let ((budget (residency-wave-guard-snapshot-budget)))
     (if (not (residency-wave-budget-admit-gpu-wave? budget))
       (values -99 0)

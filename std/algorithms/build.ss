@@ -196,6 +196,7 @@
         "turn-quiescent-config-governor"
         "chat-turn-lifecycle-policy"
         "cold-boot-and-mmap-prefill-policy"
+        "breaker-birth-and-sse-framing-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

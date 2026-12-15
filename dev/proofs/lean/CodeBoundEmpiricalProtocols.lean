@@ -237,9 +237,20 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [conformanceProbe "cross-repo-proof-carrying-cartridge:quint-loader-check",
                      goalAttackProbe "cross-repo-proof-carrying-cartridge:goal:cross-repo-cartridge-master-invariants",
                      algebraicLawRefuteProbe "cross-repo-proof-carrying-cartridge:attack:cartridge-skip-probation-fastpath"]
+  bind: breakerBirthAndSseFramingProtocol entry: breakerBirthAndSseFramingEntry
+    require_probes: [boundaryKillProbe "breaker-birth-and-sse-framing:birth-burn-crisis-sse-framing-and-aot-bounds",
+                     concurrencyKillProbe "breaker-birth-and-sse-framing:concurrent-policy-invariance",
+                     goalAttackProbe "breaker-birth-and-sse-framing:goal:reach-healthy-birth-crisis-reject-and-rt118-trip",
+                     goalAttackProbe "breaker-birth-and-sse-framing:goal:reach-open-refresh-sse-500-and-stale-aot",
+                     goalAttackProbe "breaker-birth-and-sse-framing:goal:refute-breaker-birth-and-sse-safety",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:prebirth-burn-false-trip",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:open-breaker-stale-wedge",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:premature-200-on-prefill-error",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:genuine-low-ram-or-swap-at-birth",
+                     backwardReachProbe "breaker-birth-and-sse-framing:attack:defensive-healthy-cold-boot-sse-stream"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-One Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Two Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries
