@@ -1,0 +1,29 @@
+{
+  "name": "unified-decision-packstore-escalation",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/unified_decision_escalation_packstore_spec.qnt",
+  "main": "unified_decision_escalation_packstore_spec",
+  "sources": [
+    "std/algorithms/epistemic-decision-packstore.ss",
+    "std/algorithms/decision-head-uma-lease-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-decision-packstore-and-uma-lease-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "cold-start-hydrate-corner",
+      "predicate": "packGen >= 1 and l0Hits >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "cross-plane-packstore-safety",
+      "predicate": "safetyInvariant",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 30
+    }
+  ]
+}

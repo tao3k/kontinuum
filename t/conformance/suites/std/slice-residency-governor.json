@@ -1,0 +1,29 @@
+{
+  "name": "slice-residency-governor",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/slice_residency_governor_spec.qnt",
+  "main": "slice_residency_zero_legacy_spec",
+  "sources": [
+    "std/lease/slice-residency-governor.ss"
+  ],
+  "fault": {
+    "anchor": "if (segAllowed(breakerOpen, pressureLevel, memAdmit)) all {",
+    "mutant": "if (true) all {"
+  },
+  "adversarialGoals": [
+    {
+      "name": "open-breaker-reclaim-corner",
+      "predicate": "breakerOpen and pressureLevel == 3 and offloadReclaimsUnderOpen > 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "zero-post-trip-exec-and-0ulp",
+      "predicate": "postTripSliceExecs == 0 and postTripRestoreCopies == 0 and postTripSpecSubmits == 0 and kdtAll0Ulp",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

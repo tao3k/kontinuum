@@ -19,6 +19,7 @@
         :std/misc/ports
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
+        :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/std/algorithms/counterfactual-causal-refutation)
 
 (def (jref obj key)
@@ -184,6 +185,13 @@
       'already-forbidden)
     (assert-eq! 'witness-ref-exact (cccr-witness-ref-fast st 2) 7777)
     (assert-eq! 'cone-ref-exact (cccr-cone-ref-fast st 2) 4)
+    ;; Syncing an already-forbidden motif to mesh must preserve its stored witness (7777), not peer's 9998
+    (let ((mesh (byzantine-mesh-create "cccr-sync-node" 3 1 128)))
+      (let-values (((verdict mstat slot)
+                    (cccr-verify-and-sync-mesh! st mesh 2 4 9998 (lambda (mid _c) (not (fx= mid 2))))))
+        (assert-eq! 'mesh-sync-verdict verdict 'already-forbidden)
+        (assert-eq! 'mesh-sync-status mstat 'admitted)
+        (assert-eq! 'mesh-sync-stored-witness-slot slot (fxand 7777 127))))
     ;; Order-invariant XOR digest across reversed insertion orders
     (let ((s1 (cccr-store-create 64 80 12000))
           (s2 (cccr-store-create 64 80 12000)))

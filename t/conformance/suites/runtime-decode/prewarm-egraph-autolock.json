@@ -1,0 +1,17 @@
+{
+  "name": "prewarm-egraph-autolock",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/persistent-cps-mimo-trace-jit/prewarm_egraph_autolock.qnt",
+  "main": "prewarm_egraph_autolock",
+  "maxSteps": 25,
+  "sources": [
+    "runtime/decode/prewarm-egraph-autolock.ss"
+  ],
+  "implArgs": [
+    "t/conformance/prewarm-egraph-autolock-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "progPos' = initProgPos,",
+    "mutant": "progPos' = initProgPos + 1,"
+  }
+}

@@ -80,20 +80,25 @@
         (unwind-protect
           (let* ((r1 (actor-pool-lease-ensure-borrow!
                        slot w1
-                       (lambda (p) (actor-worker-pool-workers p))))
-                 (r2 (actor-pool-lease-ensure-borrow!
-                       slot hi-w
-                       (lambda (p) (actor-worker-pool-workers p))))
-                 (_ (actor-pool-lease-shutdown! slot))
-                 (m (actor-pool-lease-slot-metrics slot)))
-            (and (fx>= r1 w1)
-                 (fx>= r2 hi-w)
-                 (fx= (hash-get m "borrows") 2)
-                 (fx= (hash-get m "resizes") 1)
-                 (fx= (hash-get m "closes") 2)
-                 (fx= (hash-get m "active_workers") 0)
-                 (fx= (hash-get m "inflight") 0)))
-          (actor-pool-lease-close! slot))))
+                       (lambda (p) (actor-worker-pool-workers p)))))
+            (if (not (fx= (actor-pool-lease-slot-inflight slot) 0))
+              #f
+              (let* ((r2 (actor-pool-lease-ensure-borrow!
+                           slot hi-w
+                           (lambda (p) (actor-worker-pool-workers p)))))
+                (if (not (fx= (actor-pool-lease-slot-inflight slot) 0))
+                  #f
+                  (let* ((_ (actor-pool-lease-shutdown! slot))
+                         (m (actor-pool-lease-slot-metrics slot)))
+                    (and (fx>= r1 w1)
+                         (fx>= r2 hi-w)
+                         (fx= (hash-get m "borrows") 2)
+                         (fx= (hash-get m "resizes") 1)
+                         (fx= (hash-get m "closes") 2)
+                         (fx= (hash-get m "active_workers") 0)
+                         (fx= (hash-get m "inflight") 0)))))))
+          (when (fx= (actor-pool-lease-slot-inflight slot) 0)
+            (actor-pool-lease-close! slot)))))
 
     (property "lane-registry-monotonic-prefix-preserving-growth" (spec)
       (trials: 64)
@@ -182,6 +187,17 @@
                  (list (cons 'lease-slot slot) (cons 'workers 4))) => #f)))
 
     (test-case "Deterministic borrow-drain-before-close blocks resize close until active wave exits"
+      ;; 1. Synchronous borrow must release `inflight` cleanly back to 0 (checked outside
+      ;;    `actor-pool-lease-close!` unwind so a leaked-inflight fault fails immediately instead of deadlocking)
+      (let ((sync-slot (create-actor-pool-lease-slot)))
+        (actor-pool-lease-ensure-borrow!
+          sync-slot 2
+          (lambda (_pool) (check (actor-pool-lease-slot-inflight sync-slot) => 1)))
+        (let ((rem (actor-pool-lease-slot-inflight sync-slot)))
+          (when (fx= rem 0)
+            (actor-pool-lease-close! sync-slot))
+          (check rem => 0)
+          (when (fx= rem 0)
       (let* ((slot (create-actor-pool-lease-slot))
              (borrowed-gate (make-completion 'borrowed-gate))
              (release-gate (make-completion 'release-gate))
@@ -216,14 +232,15 @@
                 (check (actor-worker-pool-closed? old-p) => #f)
                 (check (completion-ready? resize-done) => #f)
                 (completion-post! release-gate #t)
-                (thread-join! borrower)
-                (thread-join! resizer)
+                (thread-join! borrower 2.0 'borrower-timeout)
+                (check (thread-join! resizer 2.0 'resizer-deadlock) => (void))
                 (check (completion-ready? resize-done) => #t)
                 (check (actor-worker-pool-closed? old-p) => #t)
                 (check (atomic-fxbox-ref uaf-observed (memory-order acquire)) => 0)
                 (check (actor-pool-lease-slot-active-workers slot) => 4)
                 (check (hash-get (actor-pool-lease-slot-metrics slot) "drains") => 1))))
-          (actor-pool-lease-close! slot))))
+          (when (fx= (actor-pool-lease-slot-inflight slot) 0)
+            (actor-pool-lease-close! slot))))))))
 
     (test-case "Partial-spawn rollback and unwind-safe worker exception barrier drain preserve epoch parity"
       (let* ((spawn-count (make-atomic-fxbox 0))
@@ -317,6 +334,13 @@
             (check (atomic-fxbox-ref ran-after-close (memory-order acquire)) => 0)))))
 
     (test-case "Concurrent 6-actor borrow vs resize/shutdown stress has zero UAF and exact conservation"
+      (let ((preflight (create-actor-pool-lease-slot)))
+        (actor-pool-lease-ensure-borrow! preflight 1 (lambda (_p) (void)))
+        (let ((pre-rem (actor-pool-lease-slot-inflight preflight)))
+          (when (fx= pre-rem 0)
+            (actor-pool-lease-close! preflight))
+          (check pre-rem => 0)
+          (when (fx= pre-rem 0)
       (let ((slot (create-actor-pool-lease-slot))
             (stop-b (make-atomic-fxbox 0))
             (errs (make-atomic-fxbox 0))
@@ -372,14 +396,17 @@
                                 (thread-yield!)
                                 (actor-pool-lease-shutdown! slot)))
                             (slp (fx+ iter 1)))))))))
-            (for-each thread-join! lifecyclers)
+            (for-each (lambda (th) (check (thread-join! th 2.0 'lifecycle-deadlock) => (void))) lifecyclers)
             (atomic-fxbox-set! stop-b 1 (memory-order release))
-            (for-each thread-join! borrowers)
-            (actor-pool-lease-shutdown! slot)
+            (for-each (lambda (th) (check (thread-join! th 2.0 'borrower-deadlock) => (void))) borrowers)
+            (let ((rem (actor-pool-lease-slot-inflight slot)))
+              (check rem => 0)
+              (when (fx= rem 0)
+                (actor-pool-lease-shutdown! slot)))
             (check (atomic-fxbox-ref errs (memory-order acquire)) => 0)
-            (check (fx> (atomic-fxbox-ref waves (memory-order acquire)) 0) => #t)
-            (check (actor-pool-lease-slot-inflight slot) => 0))
-          (actor-pool-lease-close! slot))))
+            (check (fx> (atomic-fxbox-ref waves (memory-order acquire)) 0) => #t))
+          (when (fx= (actor-pool-lease-slot-inflight slot) 0)
+            (actor-pool-lease-close! slot))))))))
 
     (test-case "Speculative draft staging enforces positive stride and copies clamped ngram drafts"
       (let* ((pool (create-actor-worker-pool 2))

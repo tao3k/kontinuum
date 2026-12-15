@@ -1,0 +1,30 @@
+{
+  "name": "emmu-seqlock-directory-atomic-hydrate",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_spec.qnt",
+  "main": "emmu_seqlock_directory_atomic_hydrate_spec",
+  "sources": [
+    "runtime/emmu-kv/gambit-emmu-slab.ss",
+    "runtime/emmu-kv/short-circuit-mmu.ss"
+  ],
+  "fault": {
+    "anchor": "val nextCount = if (step2.added) cAfterOldKey + 1 else cAfterOldKey",
+    "mutant": "val nextCount = if (step2.added) cAfterOldKey + 2 else cAfterOldKey"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dense-probe-backward-shift-corner",
+      "predicate": "dirCount >= 3 and dirSeq >= 4",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-torn-read-and-double-grad",
+      "predicate": "tornReads == 0 and doubleGraduations == 0 and ghostL2Bypasses == 0 and dirCount <= SLAB_CAP",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 30
+    }
+  ]
+}

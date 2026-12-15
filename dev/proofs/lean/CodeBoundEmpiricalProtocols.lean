@@ -171,16 +171,30 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "reversible-epistemic-continuation:goal:cone-rewind-corner",
                      goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety"]
   bind: concurrencyPoolActorTeardownProtocol entry: concurrencyPoolActorTeardownEntry
-    require_probes: [conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check"]
+    require_probes: [conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check",
+                     goalAttackProbe "concurrency-pool-actor-teardown:goal:closed-handle-and-fiber-rollback-corner",
+                     goalAttackProbe "concurrency-pool-actor-teardown:goal:teardown-atomic-state-safety"]
   bind: chatTurnPrefixAndWorkerLifecycleProtocol entry: chatTurnPrefixAndWorkerLifecycleEntry
     require_probes: [boundaryKillProbe "chat-turn-prefix-and-worker-lifecycle:longest-prefix-cli-bounds-and-prefetch-floor",
                      concurrencyKillProbe "chat-turn-prefix-and-worker-lifecycle:concurrent-parent-pipe-eof-zero-orphan-completion",
                      goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-long-turn-live-hit",
                      goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-zero-orphan-and-help",
                      goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:refute-lifecycle-invariants"]
+  bind: pinSafeDeferredRetireCacheProtocol entry: pinSafeDeferredRetireCacheEntry
+    require_probes: [conformanceProbe "pin-safe-deferred-retire-cache:quint-loader-check",
+                     goalAttackProbe "pin-safe-deferred-retire-cache:goal:deferred-retire-pin-corner",
+                     goalAttackProbe "pin-safe-deferred-retire-cache:goal:pin-safe-conservation-safety"]
+  bind: unifiedDecisionPackstoreEscalationProtocol entry: unifiedDecisionPackstoreEscalationEntry
+    require_probes: [conformanceProbe "unified-decision-packstore-escalation:quint-loader-check",
+                     goalAttackProbe "unified-decision-packstore-escalation:goal:cold-start-hydrate-corner",
+                     goalAttackProbe "unified-decision-packstore-escalation:goal:cross-plane-packstore-safety"]
+  bind: fiberContinuationActorExecutorProtocol entry: fiberContinuationActorExecutorEntry
+    require_probes: [conformanceProbe "fiber-continuation-actor-executor:quint-loader-check",
+                     goalAttackProbe "fiber-continuation-actor-executor:goal:hot-fiber-preemption-corner",
+                     goalAttackProbe "fiber-continuation-actor-executor:goal:fiber-actor-isolation-safety"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Three Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

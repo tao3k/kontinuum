@@ -13,166 +13,12 @@ namespace Kontinuum.LiveRefutationReceipts
 open LeanPoo.Functional.EmpiricalRefutation
 open LeanPoo.Object
 open LeanPoo.Object.CodeContractSyntax
-def_live_receipt turnQuiescentConfigGovernor "turn-quiescent-config-governor"
-  sources: ["std/algorithms/turn-quiescent-config-governor.ss" @@ "447d0e9846e63b6b4e557e7fb86ef39e"]
-  spec:    ("dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt" @@ "240e471b45b56d14818e49aec1a360ed")
-  oracle:  ("t/conformance/turn-quiescent-itf-conformance.ss" @@ "438a4093fcf58501a67041e2bc4dfb9e")
-  digest:  "9b7583817078f793d6d0a519e9c60aa7"
-  probes:  [conformanceProbe "turn-quiescent-config-governor:itf-conformance", faultKillProbe "turn-quiescent-config-governor:non-vacuity-fault-kill"]
-
-def_live_receipt bankedGdnPoolAndSafeQuotient "banked-gdn-pool-and-safe-quotient"
-  sources: ["runtime/decode/banked-gdn-pool.ss" @@ "327cfda5efc475ad86b940aab50c48aa", "runtime/decode/canonical-quotient-verifier.ss" @@ "ea331a081220589e10445830e5d289b0"]
-  spec:    ("dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt" @@ "e1ddc74716798dbba1ec4d40170fc038")
-  oracle:  ("t/conformance/banked-gdn-quotient-itf-conformance.ss" @@ "25ab0e3175227447b7c2e9ef1d58bd1b")
-  digest:  "65be0f4bd11d17d14721843d37b26269"
-  probes:  [conformanceProbe "banked-gdn-pool-and-safe-quotient:itf-conformance", faultKillProbe "banked-gdn-pool-and-safe-quotient:non-vacuity-fault-kill", permutationKillProbe "canonical-quotient:sibling-order-invariance"]
-
-def_live_receipt emmuKvBranchStealTable "emmu-kv-branch-steal-table"
-  sources: ["runtime/emmu-kv/branch-steal-table.ss" @@ "d6ee25e613c6b412ed1a164ec3823eff"]
-  spec:    ("dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt" @@ "ba6cadd1a1d1fea193e97b1285ff2e59")
-  oracle:  ("t/conformance/branch-steal-itf-conformance.ss" @@ "624f7e1d86d3f2c72d1bb12c73644efc")
-  digest:  "8c7ced076540b0ac927cc9c9fa250304"
-  probes:  [conformanceProbe "emmu-kv-branch-steal-table:itf-conformance", faultKillProbe "emmu-kv-branch-steal-table:non-vacuity-fault-kill"]
-
-def_live_receipt emmuKvTierDramBank "emmu-kv-tier-dram-bank"
-  sources: ["runtime/emmu-kv/tier-dram-bank.ss" @@ "fed1cc9a4f6d535563e91771132b578b", "std/lease/emmu-slab-arena.ss" @@ "630545a5b21a462064a04e23e4c78425", "std/lease/emmu-slab-storage.ss" @@ "489e1c2894753786b8e173590bd4579e"]
-  spec:    ("dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt" @@ "56bc516ad4d3885cacfb9bd065a5110b")
-  oracle:  ("t/conformance/tier-dram-bank-itf-conformance.ss" @@ "da026ecd62595265e79ca35dce6d2770")
-  digest:  "86b401fc93428a95d8b8dedf25cd533a"
-  probes:  [conformanceProbe "emmu-kv-tier-dram-bank:itf-conformance", faultKillProbe "emmu-kv-tier-dram-bank:non-vacuity-fault-kill", boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
-
-def_live_receipt emmuKvTierDiskStore "emmu-kv-tier-disk-store"
-  sources: ["runtime/emmu-kv/tier-disk-store.ss" @@ "4c6f9122eb72aae0a3461f4c46bf64cd", "std/lease/emmu-slab-arena.ss" @@ "630545a5b21a462064a04e23e4c78425", "std/lease/emmu-slab-storage.ss" @@ "489e1c2894753786b8e173590bd4579e"]
-  spec:    ("dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt" @@ "4452f96e1f457ef03413be429ec6324d")
-  oracle:  ("t/conformance/tier-disk-store-itf-conformance.ss" @@ "aa384d2d03ca8c51f203d11eb2a827d8")
-  digest:  "a2f4c99640795d6f0be604424300dd31"
-  probes:  [conformanceProbe "emmu-kv-tier-disk-store:itf-conformance", faultKillProbe "emmu-kv-tier-disk-store:non-vacuity-fault-kill", faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
-
-def_live_receipt emmuKvFabricSession "emmu-kv-fabric-session"
-  sources: ["std/lease/profile-bundle.ss" @@ "c6071c0e9b35206536a38f1eb92629bc", "runtime/emmu-kv/still-arena-ops.ss" @@ "0c0fdaf0104fcc47b09988538ccd5c42", "runtime/emmu-kv/container-lineage-ops.ss" @@ "a8584778e2e92ba92dfbefcce2540699", "runtime/emmu-kv/spec-memo-index.ss" @@ "f82197c1f5aeb86a4281ed8cf93eb657", "runtime/emmu-kv/epoch-continuation-ring.ss" @@ "e088dc134b23b1706266b083ce655948"]
-  spec:    ("dev/proofs/quint/emmu_kv_fabric_session_spec.qnt" @@ "0aa7235f162710bcc8bd7e7d4246dba4")
-  oracle:  ("t/conformance/fabric-session-itf-conformance.ss" @@ "9eb2738308463d4730e2d0b60a8c4750")
-  digest:  "539509a52e9ff6a01b67730ac8fed9d1"
-  probes:  [conformanceProbe "emmu-kv-fabric-session:itf-conformance", faultKillProbe "emmu-kv-fabric-session:non-vacuity-fault-kill", concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
-
-def_live_receipt actorDataPlaneLifecycle "actor-data-plane-lifecycle"
-  sources: ["runtime/emmu-kv/features/pd-slab-stage/stage.ss" @@ "2365d32c33f8ed3bcbd828267fe1d1d3", "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss" @@ "6aa9cce514626b67cc947ec464a0e94c"]
-  spec:    ("dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt" @@ "181e3fd2491edf48021e4b5c1a575250")
-  oracle:  ("t/conformance/actor-data-plane-lifecycle-itf-conformance.ss" @@ "96b8c853bc9309431ac55efdefb788aa")
-  digest:  "224c2db7c6c04fe720482f1d8bd05397"
-  probes:  [conformanceProbe "actor-data-plane-lifecycle:itf-conformance", faultKillProbe "actor-data-plane-lifecycle:non-vacuity-fault-kill", concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
-
-def_live_receipt clusterRouterEppLifecycle "cluster-router-epp-lifecycle"
-  sources: ["server/idwr-mesh/cluster-router-epp-state.ss" @@ "e43677d82e25e06e5aefe97d74533c79", "server/idwr-mesh/cluster-router-epp-scoring.ss" @@ "37503348da9e6fbccf6ab4acb5088c91"]
-  spec:    ("dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt" @@ "f217d0c96ef6e2148f1d95efac6fa947")
-  oracle:  ("t/conformance/cluster-router-epp-itf-conformance.ss" @@ "31bbccf6284b044e32f9919078e1a4e6")
-  digest:  "f381e5f5b84d12cde6b10dc97192092a"
-  probes:  [conformanceProbe "cluster-router-epp-lifecycle:itf-conformance", faultKillProbe "cluster-router-epp-lifecycle:non-vacuity-fault-kill", concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race", boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction"]
-
-def_live_receipt byzantineEpistemicMesh "byzantine-epistemic-mesh"
-  sources: ["std/algorithms/byzantine-epistemic-mesh.ss" @@ "7966da0b8d1dc017786c627a32afcc3f"]
-  spec:    ("dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt" @@ "42b44d1a8cf5f54d412313bef0215ee0")
-  oracle:  ("t/conformance/byzantine-epistemic-mesh-itf-conformance.ss" @@ "e43eb4874af3beb4f02414afe0c8efb6")
-  digest:  "ac4514016676f406ed8996e12149ef00"
-  probes:  [conformanceProbe "byzantine-epistemic-mesh:itf-conformance", faultKillProbe "byzantine-epistemic-mesh:non-vacuity-fault-kill", concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence", boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard"]
-
-def_live_receipt lockfreeTopicAndAffinityDirectory "lockfree-topic-and-affinity-directory"
-  sources: ["runtime/concurrency/topic-directory.ss" @@ "79a8dd23446c500fecdd9eedf0529d24"]
-  spec:    ("dev/proofs/quint/lockfree_engine_index_and_topic_directory_spec.qnt" @@ "42b462886d7ed8f188b9d28323e3b2a9")
-  oracle:  ("t/conformance/topic-directory-itf-conformance.ss" @@ "827b6f95b965b520e1b9fae473d8e66f")
-  digest:  "e0dad474767edeca326f1787790ed162"
-  probes:  [conformanceProbe "lockfree-topic-and-affinity-directory:itf-conformance", faultKillProbe "lockfree-topic-and-affinity-directory:non-vacuity-fault-kill", concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence", boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity"]
-
-def_live_receipt clusterTrafficGovernanceSync "cluster-traffic-governance-sync"
-  sources: ["server/idwr-mesh/cluster-traffic-governance-state.ss" @@ "dbaae8b58be2f0fd52d1df64974a602b"]
-  spec:    ("dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt" @@ "7549822f562184b5fc88c96fcf70123b")
-  oracle:  ("t/conformance/cluster-traffic-governance-itf-conformance.ss" @@ "cd67e2b7b7fda78668868b1ee111ecb8")
-  digest:  "e8456c679d67110dc2979d495b2e9b99"
-  probes:  [conformanceProbe "cluster-traffic-governance-sync:itf-conformance", faultKillProbe "cluster-traffic-governance-sync:non-vacuity-fault-kill", goalAttackProbe "cluster-traffic-governance-sync:goal:lossless-bounded-fifo-safety", goalAttackProbe "cluster-traffic-governance-sync:goal:overflow-and-shed-corner", boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim", concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
-
-def_live_receipt epistemicDecisionCollapse "epistemic-decision-collapse"
-  sources: ["std/algorithms/epistemic-decision-collapse.ss" @@ "3b7eacebb98980fba3c9b3b66f5a62a7"]
-  spec:    ("dev/proofs/quint/epistemic_decision_collapse_spec.qnt" @@ "f3a0a469f09962408ff21820057fe879")
-  oracle:  ("t/conformance/epistemic-decision-collapse-itf-conformance.ss" @@ "1d1d9b9d4ec80d7dd06b046497a44509")
-  digest:  "51249f600ea2b2d5086d80578f0d7494"
-  probes:  [conformanceProbe "epistemic-decision-collapse:itf-conformance", faultKillProbe "epistemic-decision-collapse:non-vacuity-fault-kill", concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast", boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch"]
-
-def_live_receipt cartridgeRevocationCoherency "cartridge-revocation-coherency"
-  sources: ["std/algorithms/proof-carrying-skill-cartridge.ss" @@ "4a80bb128112bb107a36c4ddb8dfa59a", "std/algorithms/epistemic-decision-collapse.ss" @@ "3b7eacebb98980fba3c9b3b66f5a62a7"]
-  spec:    ("dev/proofs/quint/cartridge_revocation_coherency_spec.qnt" @@ "8d284d07cac86130954beb52b82a8561")
-  oracle:  ("t/conformance/cartridge-revocation-coherency-itf-conformance.ss" @@ "b134f445b17888cc5769b9fdf19b52a5")
-  digest:  "87ce554b055a5bcb4a0920e0603202db"
-  probes:  [conformanceProbe "cartridge-revocation-coherency:itf-conformance", faultKillProbe "cartridge-revocation-coherency:non-vacuity-fault-kill", concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup", goalAttackProbe "cartridge-revocation-coherency:goal:foreign-revocation-corner", goalAttackProbe "cartridge-revocation-coherency:goal:zero-stale-serve-and-launder", boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard"]
-
-def_live_receipt counterfactualCausalRefutation "counterfactual-causal-refutation"
-  sources: ["std/algorithms/counterfactual-causal-refutation.ss" @@ "7acbfb64afa72fdbbda8e5417743aa87"]
-  spec:    ("dev/proofs/quint/counterfactual_causal_refutation_spec.qnt" @@ "7fb50402e895a40409357f1b4aaaa248")
-  oracle:  ("t/conformance/counterfactual-causal-refutation-itf-conformance.ss" @@ "76f0ef46c9d7f9e7ece3eaa76d59b81d")
-  digest:  "222df79d2649e2d465e3d7d16adafde0"
-  probes:  [conformanceProbe "counterfactual-causal-refutation:itf-conformance", faultKillProbe "counterfactual-causal-refutation:non-vacuity-fault-kill", concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress", boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense"]
-
-def_live_receipt stateHandoffSyncAndSeal "state-handoff-sync-and-seal"
-  sources: ["server/idwr-mesh/state-handoff-state.ss" @@ "304a9b31cfaebec765ccd07396fd5735", "server/idwr-mesh/state-handoff-routes.ss" @@ "ec052ac7bb54ffa7cb62891f4ac96b5b", "server/idwr-mesh/state-handoff-codec.ss" @@ "0e930b073f789fc2f5debec7cb247601"]
-  spec:    ("dev/proofs/quint/state_handoff_sync_seal_spec.qnt" @@ "0b977af0628593c877c5f2d323f966e4")
-  oracle:  ("t/conformance/state-handoff-sync-seal-itf-conformance.ss" @@ "b7e9b36dba38666f758e002847b8bd50")
-  digest:  "c3e54461e9eda24a3e5a257ccd24f7c6"
-  probes:  [conformanceProbe "state-handoff-sync-and-seal:itf-conformance", faultKillProbe "state-handoff-sync-and-seal:non-vacuity-fault-kill", goalAttackProbe "state-handoff-sync-and-seal:goal:tamper-or-tenant-conflict-corner", goalAttackProbe "state-handoff-sync-and-seal:goal:zero-cross-tenant-or-unsafe-accept", concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress", boundaryKillProbe "state-handoff:negative-tenant-aba-fifo-and-cap-shrink"]
-
-def_live_receipt epistemicTraceJitGossip "epistemic-trace-jit-gossip"
-  sources: ["runtime/decode/epistemic-trace-jit.ss" @@ "0b7de3cfda7576722bc43d267f620d67"]
-  spec:    ("dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt" @@ "df9504c32601436bd54d2ade8cc45da9")
-  oracle:  ("t/conformance/epistemic-trace-jit-gossip-itf-conformance.ss" @@ "0635d215878bcafebdf7e170a793ca89")
-  digest:  "7f48befb5c50fcbffc97b6c191b84651"
-  probes:  [conformanceProbe "epistemic-trace-jit-gossip:itf-conformance", faultKillProbe "epistemic-trace-jit-gossip:non-vacuity-fault-kill", goalAttackProbe "epistemic-trace-jit-gossip:goal:super32-annihilation-corner", goalAttackProbe "epistemic-trace-jit-gossip:goal:zero-poison-or-sram-overflow", boundaryKillProbe "epistemic-trace-jit:byzantine-downgrade-shield-window-and-empty-anchor", faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence"]
-
-def_live_receipt prewarmEgraphAutolock "prewarm-egraph-autolock"
-  sources: ["runtime/decode/prewarm-egraph-autolock.ss" @@ "7c28babc59cbccd5f3224aedbadb4594"]
-  spec:    ("dev/proofs/quint/persistent-cps-mimo-trace-jit/prewarm_egraph_autolock.qnt" @@ "a77558c2099fcf31a6bc340637e90c4a")
-  oracle:  ("t/conformance/prewarm-egraph-autolock-itf-conformance.ss" @@ "3acd4fe547673ed04b5ed0966fb32929")
-  digest:  "6763c4118f61ac8bf303283cca5e6d2e"
-  probes:  [conformanceProbe "prewarm-egraph-autolock:itf-conformance", faultKillProbe "prewarm-egraph-autolock:non-vacuity-fault-kill", boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup", faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
-
-def_live_receipt geometricWaveHorizon "geometric-wave-horizon"
-  sources: ["runtime/decode/geometric-wave-horizon.ss" @@ "008479654eaff83962521c7cdb789975", "runtime/decode/epistemic-wave-governor.ss" @@ "b84384f1bb5c4cdf0456d4ab101ad13f"]
-  spec:    ("dev/proofs/quint/geometric_wave_horizon_spec.qnt" @@ "07111a10d6b9c53677d395407b74809e")
-  oracle:  ("t/conformance/geometric-wave-horizon-itf-conformance.ss" @@ "c4de58efba1e38d3aef312888417c0f6")
-  digest:  "74c4f54672e92c9d5300019c834b782e"
-  probes:  [conformanceProbe "geometric-wave-horizon:itf-conformance", faultKillProbe "geometric-wave-horizon:non-vacuity-fault-kill", boundaryKillProbe "geometric-wave-horizon:boundary-occupancy-and-governor-math", concurrencyKillProbe "geometric-wave-horizon:concurrent-prewarm-stats-and-shape-memo-poisoning"]
-
-def_live_receipt directReplyQuorumAndFence "direct-reply-quorum-and-fence"
-  sources: ["runtime/concurrency/race-coordinator.ss" @@ "2971e466a353368dbeec50913d2351ac"]
-  spec:    ("dev/proofs/quint/actor-race-quorum-stream/direct_reply_quorum_and_fence_spec.qnt" @@ "a857965c9ecbedc98b4072412a3923b9")
-  oracle:  ("t/conformance/direct-reply-quorum-and-fence-itf-conformance.ss" @@ "a3c8ec59478c0544079d368cde6ec560")
-  digest:  "6027dab76daeec8af794a23f0c5543df"
-  probes:  [conformanceProbe "direct-reply-quorum-and-fence:itf-conformance", faultKillProbe "direct-reply-quorum-and-fence:non-vacuity-fault-kill", concurrencyKillProbe "direct-reply-quorum-and-fence:concurrent-race-calm-and-fence-stress", boundaryKillProbe "direct-reply-quorum-and-fence:oob-overflow-and-monotone-quorum"]
-
-def_live_receipt microStreamBroker "micro-stream-broker"
-  sources: ["runtime/concurrency/micro-stream.ss" @@ "6159e720bafc0838200a0bb33468aa2a"]
-  spec:    ("dev/proofs/quint/actor-race-quorum-stream/micro_stream_broker_spec.qnt" @@ "f95e5a534868f51a3552ea00a846e721")
-  oracle:  ("t/conformance/micro-stream-broker-itf-conformance.ss" @@ "bfaa355b3b352b1c4685c8c8afe20eda")
-  digest:  "6ce9bb8c2fa2793348d4709f61bdf67d"
-  probes:  [conformanceProbe "micro-stream-broker:itf-conformance", faultKillProbe "micro-stream-broker:non-vacuity-fault-kill", concurrencyKillProbe "micro-stream-broker:concurrent-dekker-wake-piggyback-and-nonneg-pending", boundaryKillProbe "micro-stream-broker:fair-alternation-and-atomic-receipt-fail-closed"]
-
-def_live_receipt lineagePoolCoherency "lineage-pool-coherency"
-  sources: ["std/algorithms/lineage-pool-core.ss" @@ "2c6d2e8ebe56e465f63c21cf88456768", "std/algorithms/lineage-pool.ss" @@ "bfa76e336eedaaa3fcb5d09a0f4249a3", "std/algorithms/lineage-pool-session.ss" @@ "aa9a1750a10346129e49d00dafdb122d"]
-  spec:    ("dev/proofs/quint/lineage_pool_coherency_spec.qnt" @@ "14baec3d4ff3c073ffbb9d77f752acb4")
-  oracle:  ("t/conformance/lineage-pool-coherency-itf-conformance.ss" @@ "95d530aa5767003c2cdc4ab92dc648f9")
-  digest:  "e1829c396831ccc9e3ff42b44fac272b"
-  probes:  [conformanceProbe "lineage-pool-coherency:itf-conformance", faultKillProbe "lineage-pool-coherency:non-vacuity-fault-kill", concurrencyKillProbe "lineage-pool-coherency:concurrent-seqlock-append-and-transitive-quarantine", boundaryKillProbe "lineage-pool-coherency:transitive-quarantine-evict-and-session-cleanup"]
-
 def_live_receipt reasoningEpistemicSync "reasoning-epistemic-sync"
   sources: ["reasoning/evolution/reasoning-sync-governor.ss" @@ "a1307368941c72209f9cc92d67fd9f6e", "reasoning/evolution/wave-window-meter.ss" @@ "d06a3edbe9a5fd17b5b9b94b29f29654", "reasoning/evolution/self-evolution-loop.ss" @@ "8819cf7b5976dd15990eaad46ca49c29"]
   spec:    ("dev/proofs/quint/reasoning_epistemic_sync_spec.qnt" @@ "e293efeebdd19517a97de45a3ce959ab")
   oracle:  ("t/conformance/reasoning-epistemic-sync-itf-conformance.ss" @@ "b3856ec85fb165bfc964c4456a5f45ff")
   digest:  "5a88c4670f9a71fdde693f1691e44b2a"
   probes:  [conformanceProbe "reasoning-epistemic-sync:itf-conformance", faultKillProbe "reasoning-epistemic-sync:non-vacuity-fault-kill", concurrencyKillProbe "reasoning-epistemic-sync:concurrent-daemon-drain-and-wave-meter", boundaryKillProbe "reasoning-epistemic-sync:fail-closed-gates-and-peer-reserve"]
-
-def_live_receipt lazyOverclockGovernance "lazy-overclock-governance"
-  sources: ["runtime/emmu-kv/lazy-overclock.ss" @@ "b6b4bff84de499a3549e7d9208061bc1"]
-  spec:    ("dev/proofs/quint/lazy_overclock_governance_and_short_circuit_serving_spec.qnt" @@ "213c61c5ec40d02762f1b229bbb56f38")
-  oracle:  ("t/conformance/lazy-overclock-governance-itf-conformance.ss" @@ "3a32360b2eb7f519881e2c9789afa636")
-  digest:  "865c7b4aef0f60ca99170a48edc978d2"
-  probes:  [conformanceProbe "lazy-overclock-governance:itf-conformance", faultKillProbe "lazy-overclock-governance:non-vacuity-fault-kill", concurrencyKillProbe "lazy-overclock-governance:concurrent-pin-shed-drain-and-destroy-freeze", boundaryKillProbe "lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard"]
 
 def_live_receipt actorDirectForwardDispatch "actor-direct-forward-dispatch"
   sources: ["runtime/concurrency/features/actor-dispatch-pool/pool.ss" @@ "c373cf6c8dec185b4140d8775bddfa21"]
@@ -188,12 +34,110 @@ def_live_receipt adaptiveSupervisedActor "adaptive-supervised-actor"
   digest:  "5a1db9c620c3bcd8e9558a4a33d7e69b"
   probes:  [conformanceProbe "adaptive-supervised-actor:itf-conformance", faultKillProbe "adaptive-supervised-actor:non-vacuity-fault-kill", concurrencyKillProbe "adaptive-supervised-actor:concurrent-cas-rescale-monotonic-gen-and-credit-conservation", boundaryKillProbe "adaptive-supervised-actor:sizing-antitonicity-restart-escalation-and-burst-actor"]
 
+def_live_receipt concurrencyPoolActorTeardown "concurrency-pool-actor-teardown"
+  sources: ["runtime/concurrency/features/actor-worker-pool/pool.ss" @@ "b0d80b6c263443b17fe14fc95bf57019", "runtime/concurrency/features/actor-worker-pool/draft-staging.ss" @@ "eda150d4af36c88671c603a9b253c818"]
+  spec:    ("dev/proofs/quint/concurrency_pool_actor_teardown_and_atomic_state_negative_mutants.qnt" @@ "b45766215223938292024e480cb2dd49")
+  oracle:  ("t/yanxu/Runtime/concurrency/actor-worker-pool-single-authority-convergence-pbt-test.ss" @@ "64d60ecd3d07c01006a5901dafdf494c")
+  digest:  "35336452197ab78c00b0d116ddf68c18"
+  probes:  [conformanceProbe "concurrency-pool-actor-teardown:itf-conformance", faultKillProbe "concurrency-pool-actor-teardown:non-vacuity-fault-kill", goalAttackProbe "concurrency-pool-actor-teardown:goal:closed-handle-and-fiber-rollback-corner", goalAttackProbe "concurrency-pool-actor-teardown:goal:teardown-atomic-state-safety", conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check"]
+
+def_live_receipt directReplyQuorumAndFence "direct-reply-quorum-and-fence"
+  sources: ["runtime/concurrency/race-coordinator.ss" @@ "2971e466a353368dbeec50913d2351ac"]
+  spec:    ("dev/proofs/quint/actor-race-quorum-stream/direct_reply_quorum_and_fence_spec.qnt" @@ "a857965c9ecbedc98b4072412a3923b9")
+  oracle:  ("t/conformance/direct-reply-quorum-and-fence-itf-conformance.ss" @@ "980c82aee7e22543494c8571e10d49f0")
+  digest:  "c14a8a8a2f87787df4f59b7d17a5f14c"
+  probes:  [conformanceProbe "direct-reply-quorum-and-fence:itf-conformance", faultKillProbe "direct-reply-quorum-and-fence:non-vacuity-fault-kill", concurrencyKillProbe "direct-reply-quorum-and-fence:concurrent-race-calm-and-fence-stress", boundaryKillProbe "direct-reply-quorum-and-fence:oob-overflow-and-monotone-quorum"]
+
+def_live_receipt fiberContinuationActorExecutor "fiber-continuation-actor-executor"
+  sources: ["runtime/concurrency/features/fiber-continuation-lane/lane.ss" @@ "342d91bd07b30cbee24458b6b4e7d76c", "runtime/concurrency/features/actor-executor/executor.ss" @@ "d62ea725f27db4c765a47d945513ba43"]
+  spec:    ("dev/proofs/quint/fiber-actor-spec-slice/fiber_actor_spec_slice.qnt" @@ "271af47cfacce47a9f914321e92d5196")
+  oracle:  ("t/yanxu/Runtime/concurrency/runtime-actor-executor-worker-chain-features-pbt-test.ss" @@ "77be2f35d7c99409d795f1517162e4dc")
+  digest:  "e62c55d753bc2d1ad43135a20886fe48"
+  probes:  [conformanceProbe "fiber-continuation-actor-executor:itf-conformance", faultKillProbe "fiber-continuation-actor-executor:non-vacuity-fault-kill", goalAttackProbe "fiber-continuation-actor-executor:goal:fiber-actor-isolation-safety", goalAttackProbe "fiber-continuation-actor-executor:goal:hot-fiber-preemption-corner", conformanceProbe "fiber-continuation-actor-executor:quint-loader-check"]
+
+def_live_receipt lockfreeTopicAndAffinityDirectory "lockfree-topic-and-affinity-directory"
+  sources: ["runtime/concurrency/topic-directory.ss" @@ "79a8dd23446c500fecdd9eedf0529d24"]
+  spec:    ("dev/proofs/quint/lockfree_engine_index_and_topic_directory_spec.qnt" @@ "42b462886d7ed8f188b9d28323e3b2a9")
+  oracle:  ("t/conformance/topic-directory-itf-conformance.ss" @@ "a3b03844889dcc9ddee3b7943e79f643")
+  digest:  "ad7709d97c44ceb127ddfb5276371b65"
+  probes:  [conformanceProbe "lockfree-topic-and-affinity-directory:itf-conformance", faultKillProbe "lockfree-topic-and-affinity-directory:non-vacuity-fault-kill", concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence", boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity"]
+
+def_live_receipt microStreamBroker "micro-stream-broker"
+  sources: ["runtime/concurrency/micro-stream.ss" @@ "6159e720bafc0838200a0bb33468aa2a"]
+  spec:    ("dev/proofs/quint/actor-race-quorum-stream/micro_stream_broker_spec.qnt" @@ "f95e5a534868f51a3552ea00a846e721")
+  oracle:  ("t/conformance/micro-stream-broker-itf-conformance.ss" @@ "bfaa355b3b352b1c4685c8c8afe20eda")
+  digest:  "6ce9bb8c2fa2793348d4709f61bdf67d"
+  probes:  [conformanceProbe "micro-stream-broker:itf-conformance", faultKillProbe "micro-stream-broker:non-vacuity-fault-kill", concurrencyKillProbe "micro-stream-broker:concurrent-dekker-wake-piggyback-and-nonneg-pending", boundaryKillProbe "micro-stream-broker:fair-alternation-and-atomic-receipt-fail-closed"]
+
+def_live_receipt bankedGdnPoolAndSafeQuotient "banked-gdn-pool-and-safe-quotient"
+  sources: ["runtime/decode/banked-gdn-pool.ss" @@ "327cfda5efc475ad86b940aab50c48aa", "runtime/decode/canonical-quotient-verifier.ss" @@ "ea331a081220589e10445830e5d289b0"]
+  spec:    ("dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt" @@ "e1ddc74716798dbba1ec4d40170fc038")
+  oracle:  ("t/conformance/banked-gdn-quotient-itf-conformance.ss" @@ "25ab0e3175227447b7c2e9ef1d58bd1b")
+  digest:  "65be0f4bd11d17d14721843d37b26269"
+  probes:  [conformanceProbe "banked-gdn-pool-and-safe-quotient:itf-conformance", faultKillProbe "banked-gdn-pool-and-safe-quotient:non-vacuity-fault-kill", permutationKillProbe "canonical-quotient:sibling-order-invariance"]
+
+def_live_receipt epistemicTraceJitGossip "epistemic-trace-jit-gossip"
+  sources: ["runtime/decode/epistemic-trace-jit.ss" @@ "0b7de3cfda7576722bc43d267f620d67"]
+  spec:    ("dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt" @@ "df9504c32601436bd54d2ade8cc45da9")
+  oracle:  ("t/conformance/epistemic-trace-jit-gossip-itf-conformance.ss" @@ "0635d215878bcafebdf7e170a793ca89")
+  digest:  "56045ff9ce2b349f3c72b4393bea0ea5"
+  probes:  [conformanceProbe "epistemic-trace-jit-gossip:itf-conformance", faultKillProbe "epistemic-trace-jit-gossip:non-vacuity-fault-kill", goalAttackProbe "epistemic-trace-jit-gossip:goal:super32-annihilation-corner", goalAttackProbe "epistemic-trace-jit-gossip:goal:zero-poison-or-sram-overflow", boundaryKillProbe "epistemic-trace-jit:byzantine-downgrade-shield-window-and-empty-anchor", faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence"]
+
+def_live_receipt geometricWaveHorizon "geometric-wave-horizon"
+  sources: ["runtime/decode/geometric-wave-horizon.ss" @@ "008479654eaff83962521c7cdb789975", "runtime/decode/epistemic-wave-governor.ss" @@ "b84384f1bb5c4cdf0456d4ab101ad13f"]
+  spec:    ("dev/proofs/quint/geometric_wave_horizon_spec.qnt" @@ "07111a10d6b9c53677d395407b74809e")
+  oracle:  ("t/conformance/geometric-wave-horizon-itf-conformance.ss" @@ "8194d6cb6bfd85b5b1fa39ad0156b7d4")
+  digest:  "be7574856c8bffdc615fbc00f141d805"
+  probes:  [conformanceProbe "geometric-wave-horizon:itf-conformance", faultKillProbe "geometric-wave-horizon:non-vacuity-fault-kill", boundaryKillProbe "geometric-wave-horizon:boundary-occupancy-and-governor-math", concurrencyKillProbe "geometric-wave-horizon:concurrent-prewarm-stats-and-shape-memo-poisoning"]
+
+def_live_receipt prewarmEgraphAutolock "prewarm-egraph-autolock"
+  sources: ["runtime/decode/prewarm-egraph-autolock.ss" @@ "7c28babc59cbccd5f3224aedbadb4594"]
+  spec:    ("dev/proofs/quint/persistent-cps-mimo-trace-jit/prewarm_egraph_autolock.qnt" @@ "a77558c2099fcf31a6bc340637e90c4a")
+  oracle:  ("t/conformance/prewarm-egraph-autolock-itf-conformance.ss" @@ "3acd4fe547673ed04b5ed0966fb32929")
+  digest:  "6763c4118f61ac8bf303283cca5e6d2e"
+  probes:  [conformanceProbe "prewarm-egraph-autolock:itf-conformance", faultKillProbe "prewarm-egraph-autolock:non-vacuity-fault-kill", boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup", faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
+
+def_live_receipt actorDataPlaneLifecycle "actor-data-plane-lifecycle"
+  sources: ["runtime/emmu-kv/features/pd-slab-stage/stage.ss" @@ "2365d32c33f8ed3bcbd828267fe1d1d3", "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss" @@ "6aa9cce514626b67cc947ec464a0e94c"]
+  spec:    ("dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt" @@ "181e3fd2491edf48021e4b5c1a575250")
+  oracle:  ("t/conformance/actor-data-plane-lifecycle-itf-conformance.ss" @@ "96b8c853bc9309431ac55efdefb788aa")
+  digest:  "224c2db7c6c04fe720482f1d8bd05397"
+  probes:  [conformanceProbe "actor-data-plane-lifecycle:itf-conformance", faultKillProbe "actor-data-plane-lifecycle:non-vacuity-fault-kill", concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
+
+def_live_receipt emmuKvBranchStealTable "emmu-kv-branch-steal-table"
+  sources: ["runtime/emmu-kv/branch-steal-table.ss" @@ "d6ee25e613c6b412ed1a164ec3823eff"]
+  spec:    ("dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt" @@ "ba6cadd1a1d1fea193e97b1285ff2e59")
+  oracle:  ("t/conformance/branch-steal-itf-conformance.ss" @@ "624f7e1d86d3f2c72d1bb12c73644efc")
+  digest:  "8c7ced076540b0ac927cc9c9fa250304"
+  probes:  [conformanceProbe "emmu-kv-branch-steal-table:itf-conformance", faultKillProbe "emmu-kv-branch-steal-table:non-vacuity-fault-kill"]
+
+def_live_receipt emmuKvTierDiskStore "emmu-kv-tier-disk-store"
+  sources: ["runtime/emmu-kv/tier-disk-store.ss" @@ "4c6f9122eb72aae0a3461f4c46bf64cd", "std/lease/emmu-slab-arena.ss" @@ "630545a5b21a462064a04e23e4c78425", "std/lease/emmu-slab-storage.ss" @@ "489e1c2894753786b8e173590bd4579e"]
+  spec:    ("dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt" @@ "4452f96e1f457ef03413be429ec6324d")
+  oracle:  ("t/conformance/tier-disk-store-itf-conformance.ss" @@ "aa384d2d03ca8c51f203d11eb2a827d8")
+  digest:  "a2f4c99640795d6f0be604424300dd31"
+  probes:  [conformanceProbe "emmu-kv-tier-disk-store:itf-conformance", faultKillProbe "emmu-kv-tier-disk-store:non-vacuity-fault-kill", faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
+
+def_live_receipt emmuKvTierDramBank "emmu-kv-tier-dram-bank"
+  sources: ["runtime/emmu-kv/tier-dram-bank.ss" @@ "fed1cc9a4f6d535563e91771132b578b", "std/lease/emmu-slab-arena.ss" @@ "630545a5b21a462064a04e23e4c78425", "std/lease/emmu-slab-storage.ss" @@ "489e1c2894753786b8e173590bd4579e"]
+  spec:    ("dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt" @@ "56bc516ad4d3885cacfb9bd065a5110b")
+  oracle:  ("t/conformance/tier-dram-bank-itf-conformance.ss" @@ "da026ecd62595265e79ca35dce6d2770")
+  digest:  "86b401fc93428a95d8b8dedf25cd533a"
+  probes:  [conformanceProbe "emmu-kv-tier-dram-bank:itf-conformance", faultKillProbe "emmu-kv-tier-dram-bank:non-vacuity-fault-kill", boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
+
 def_live_receipt emmuSeqlockDirectoryAtomicHydrate "emmu-seqlock-directory-atomic-hydrate"
   sources: ["runtime/emmu-kv/gambit-emmu-slab.ss" @@ "0a1c4b1bdb7930bbe7e48f4216e432c7", "runtime/emmu-kv/short-circuit-mmu.ss" @@ "438de278ec343125a037ed770bab90ae"]
   spec:    ("dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_spec.qnt" @@ "6c371a905c2d856a0be2e87fa14b40dc")
   oracle:  ("t/conformance/emmu-seqlock-directory-atomic-hydrate-itf-conformance.ss" @@ "406c5ab8a42e82c2bbdc597e102df4a2")
   digest:  "97ee6f76485ddbc586e7651b31ce1c7d"
   probes:  [conformanceProbe "emmu-seqlock-directory-atomic-hydrate:itf-conformance", faultKillProbe "emmu-seqlock-directory-atomic-hydrate:non-vacuity-fault-kill", goalAttackProbe "emmu-seqlock-directory-atomic-hydrate:goal:dense-probe-backward-shift-corner", goalAttackProbe "emmu-seqlock-directory-atomic-hydrate:goal:zero-torn-read-and-double-grad", concurrencyKillProbe "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate", boundaryKillProbe "emmu-seqlock-directory:knuth-backward-shift-exact-once-grad-and-boot-barrier"]
+
+def_live_receipt lazyOverclockGovernance "lazy-overclock-governance"
+  sources: ["runtime/emmu-kv/lazy-overclock.ss" @@ "b6b4bff84de499a3549e7d9208061bc1"]
+  spec:    ("dev/proofs/quint/lazy_overclock_governance_and_short_circuit_serving_spec.qnt" @@ "213c61c5ec40d02762f1b229bbb56f38")
+  oracle:  ("t/conformance/lazy-overclock-governance-itf-conformance.ss" @@ "3a32360b2eb7f519881e2c9789afa636")
+  digest:  "865c7b4aef0f60ca99170a48edc978d2"
+  probes:  [conformanceProbe "lazy-overclock-governance:itf-conformance", faultKillProbe "lazy-overclock-governance:non-vacuity-fault-kill", concurrencyKillProbe "lazy-overclock-governance:concurrent-pin-shed-drain-and-destroy-freeze", boundaryKillProbe "lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard"]
 
 def_live_receipt meshResidencyGovernor "mesh-residency-governor"
   sources: ["runtime/residency/mesh-residency-governor.ss" @@ "e5beb782ac07fb0fa4a62e68f88aca58"]
@@ -202,6 +146,20 @@ def_live_receipt meshResidencyGovernor "mesh-residency-governor"
   digest:  "eed4d8d402be0cbf99fcabe51ac4267b"
   probes:  [conformanceProbe "mesh-residency-governor:itf-conformance", faultKillProbe "mesh-residency-governor:non-vacuity-fault-kill", boundaryKillProbe "mesh-residency-governor:antitone-branch-lease-open-and-clamp-bounds", concurrencyKillProbe "mesh-residency-governor:concurrent-eager-poo-telemetry-and-reset", goalAttackProbe "mesh-residency-governor:goal:no-open-steal-or-leak", goalAttackProbe "mesh-residency-governor:goal:open-breaker-max-pressure"]
 
+def_live_receipt clusterRouterEppLifecycle "cluster-router-epp-lifecycle"
+  sources: ["server/idwr-mesh/cluster-router-epp-state.ss" @@ "e43677d82e25e06e5aefe97d74533c79", "server/idwr-mesh/cluster-router-epp-scoring.ss" @@ "37503348da9e6fbccf6ab4acb5088c91"]
+  spec:    ("dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt" @@ "f217d0c96ef6e2148f1d95efac6fa947")
+  oracle:  ("t/conformance/cluster-router-epp-itf-conformance.ss" @@ "31bbccf6284b044e32f9919078e1a4e6")
+  digest:  "f381e5f5b84d12cde6b10dc97192092a"
+  probes:  [conformanceProbe "cluster-router-epp-lifecycle:itf-conformance", faultKillProbe "cluster-router-epp-lifecycle:non-vacuity-fault-kill", concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race", boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction"]
+
+def_live_receipt clusterTrafficGovernanceSync "cluster-traffic-governance-sync"
+  sources: ["server/idwr-mesh/cluster-traffic-governance-state.ss" @@ "dbaae8b58be2f0fd52d1df64974a602b"]
+  spec:    ("dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt" @@ "7549822f562184b5fc88c96fcf70123b")
+  oracle:  ("t/conformance/cluster-traffic-governance-itf-conformance.ss" @@ "cd67e2b7b7fda78668868b1ee111ecb8")
+  digest:  "e8456c679d67110dc2979d495b2e9b99"
+  probes:  [conformanceProbe "cluster-traffic-governance-sync:itf-conformance", faultKillProbe "cluster-traffic-governance-sync:non-vacuity-fault-kill", goalAttackProbe "cluster-traffic-governance-sync:goal:lossless-bounded-fifo-safety", goalAttackProbe "cluster-traffic-governance-sync:goal:overflow-and-shed-corner", boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim", concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
+
 def_live_receipt meshGatewaySyncLifecycle "mesh-gateway-sync-lifecycle"
   sources: ["server/idwr-mesh/mesh-gateway-state.ss" @@ "17b568a00f041414baa6769b3e9f3f7b", "server/idwr-mesh/mesh-gateway-codec.ss" @@ "9a1876fe6407563c175c306f7d520df1"]
   spec:    ("dev/proofs/quint/mesh_gateway_sync_lifecycle_spec.qnt" @@ "fc5fd8333a0e3d2f1e03db0f40a59d30")
@@ -209,82 +167,26 @@ def_live_receipt meshGatewaySyncLifecycle "mesh-gateway-sync-lifecycle"
   digest:  "09692b53d7aeb4f9e4624811b83d301b"
   probes:  [conformanceProbe "mesh-gateway-sync-lifecycle:itf-conformance", faultKillProbe "mesh-gateway-sync-lifecycle:non-vacuity-fault-kill", boundaryKillProbe "mesh-gateway-sync-lifecycle:codec-validation-dynamic-config-sync-and-unwind", concurrencyKillProbe "mesh-gateway-sync-lifecycle:concurrent-cas-lifecycle-conns-and-stats-storm"]
 
-def_live_receipt sliceResidencyGovernor "slice-residency-governor"
-  sources: ["std/lease/slice-residency-governor.ss" @@ "8295a037b19178a0572115647f532fba"]
-  spec:    ("dev/proofs/quint/slice_residency_governor_spec.qnt" @@ "2354605c8110fa6e81576cf125b2bac7")
-  oracle:  ("t/conformance/slice-residency-governor-itf-conformance.ss" @@ "f6b9596c7d35f3ef258c56687779fcc1")
-  digest:  "5ce8f73e5ba76df5d7a541ddc902cd4f"
-  probes:  [conformanceProbe "slice-residency-governor:itf-conformance", faultKillProbe "slice-residency-governor:non-vacuity-fault-kill", concurrencyKillProbe "slice-residency-governor:concurrent-telemetry-and-horizon-probe-swap", boundaryKillProbe "slice-residency-governor:footprint-guard-mode-lattice-and-caps", goalAttackProbe "slice-residency-governor:goal:open-breaker-reclaim-corner", goalAttackProbe "slice-residency-governor:goal:zero-post-trip-exec-and-0ulp"]
+def_live_receipt stateHandoffSyncAndSeal "state-handoff-sync-and-seal"
+  sources: ["server/idwr-mesh/state-handoff-state.ss" @@ "304a9b31cfaebec765ccd07396fd5735", "server/idwr-mesh/state-handoff-routes.ss" @@ "ec052ac7bb54ffa7cb62891f4ac96b5b", "server/idwr-mesh/state-handoff-codec.ss" @@ "0e930b073f789fc2f5debec7cb247601"]
+  spec:    ("dev/proofs/quint/state_handoff_sync_seal_spec.qnt" @@ "0b977af0628593c877c5f2d323f966e4")
+  oracle:  ("t/conformance/state-handoff-sync-seal-itf-conformance.ss" @@ "b7e9b36dba38666f758e002847b8bd50")
+  digest:  "c3e54461e9eda24a3e5a257ccd24f7c6"
+  probes:  [conformanceProbe "state-handoff-sync-and-seal:itf-conformance", faultKillProbe "state-handoff-sync-and-seal:non-vacuity-fault-kill", goalAttackProbe "state-handoff-sync-and-seal:goal:tamper-or-tenant-conflict-corner", goalAttackProbe "state-handoff-sync-and-seal:goal:zero-cross-tenant-or-unsafe-accept", concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress", boundaryKillProbe "state-handoff:negative-tenant-aba-fifo-and-cap-shrink"]
 
-def_live_receipt dispatchResidencyGovernor "dispatch-residency-governor"
-  sources: ["std/lease/dispatch-residency-governor.ss" @@ "07a7032e67f1c5097a139c5143a7eac3"]
-  spec:    ("dev/proofs/quint/dispatch_residency_governor_spec.qnt" @@ "aca9c648a0716701c5a11b080e3857ff")
-  oracle:  ("t/conformance/dispatch-residency-governor-itf-conformance.ss" @@ "ae1c304c04fbe36060852cac1ab08e24")
-  digest:  "a9bc1c0ce0674e15edf4604ba1a8f741"
-  probes:  [conformanceProbe "dispatch-residency-governor:itf-conformance", faultKillProbe "dispatch-residency-governor:non-vacuity-fault-kill", backwardRefuteProbe "dispatch-residency-governor:attack:buggy-open-replay", concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive", goalAttackProbe "dispatch-residency-governor:goal:open-breaker-tape-cap-clamp", goalAttackProbe "dispatch-residency-governor:goal:zero-hydrate-orphan-or-leak", boundaryKillProbe "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp"]
+def_live_receipt byzantineEpistemicMesh "byzantine-epistemic-mesh"
+  sources: ["std/algorithms/byzantine-epistemic-mesh.ss" @@ "7966da0b8d1dc017786c627a32afcc3f"]
+  spec:    ("dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt" @@ "42b44d1a8cf5f54d412313bef0215ee0")
+  oracle:  ("t/conformance/byzantine-epistemic-mesh-itf-conformance.ss" @@ "e43eb4874af3beb4f02414afe0c8efb6")
+  digest:  "ac4514016676f406ed8996e12149ef00"
+  probes:  [conformanceProbe "byzantine-epistemic-mesh:itf-conformance", faultKillProbe "byzantine-epistemic-mesh:non-vacuity-fault-kill", concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence", boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard"]
 
-def_live_receipt graphDiffMorphism "graph-diff-morphism"
-  sources: ["std/algorithms/graph-diff-morphism.ss" @@ "f7149755fa2246ea42a7b9bebf658db0"]
-  spec:    ("dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt" @@ "a5149ac1de021b74a7a4681fa2eed157")
-  oracle:  ("t/yanxu/Std/std-wave-twenty-graph-diff-morphism-test.ss" @@ "2e3703613042e9ad31a67a1b7587167c")
-  digest:  "224c3d235a8651dfe2be20e69fb651d9"
-  probes:  [conformanceProbe "graph-diff-morphism:itf-conformance", faultKillProbe "graph-diff-morphism:non-vacuity-fault-kill", goalAttackProbe "graph-diff-morphism:goal:committed-morphism-corner", goalAttackProbe "graph-diff-morphism:goal:graph-morphism-safety", conformanceProbe "graph-diff-morphism:quint-loader-check"]
-
-def_live_receipt epistemicSiliconSynthesis "epistemic-silicon-synthesis"
-  sources: ["std/algorithms/epistemic-silicon-synthesis.ss" @@ "4df767c412a0ea4b2834c2964f0cee29"]
-  spec:    ("dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt" @@ "0828180b718f7ab26033969fd7bf2a7a")
-  oracle:  ("t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss" @@ "2b03c693aebe65806cd174631be5e3ee")
-  digest:  "4285f4293ba444f2141eae6adfa92587"
-  probes:  [conformanceProbe "epistemic-silicon-synthesis:itf-conformance", faultKillProbe "epistemic-silicon-synthesis:non-vacuity-fault-kill", goalAttackProbe "epistemic-silicon-synthesis:goal:unsafe-kernel-rejection-corner", goalAttackProbe "epistemic-silicon-synthesis:goal:zero-memory-or-semantic-hazard", conformanceProbe "epistemic-silicon-synthesis:quint-loader-check"]
-
-def_live_receipt semanticResidualTransport "semantic-residual-transport"
-  sources: ["std/algorithms/semantic-residual-transport.ss" @@ "0924c294063795a0c0c21346000b94d6"]
-  spec:    ("dev/proofs/quint/semantic_residual_compression_transport_spec.qnt" @@ "d9e467a5046665fcc010228780f80de1")
-  oracle:  ("t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss" @@ "004dbc952defe570005fdabc3b0b4246")
-  digest:  "374523640fd09918bfd1ec7b73f10e29"
-  probes:  [conformanceProbe "semantic-residual-transport:itf-conformance", faultKillProbe "semantic-residual-transport:non-vacuity-fault-kill", goalAttackProbe "semantic-residual-transport:goal:residual-transport-safety", conformanceProbe "semantic-residual-transport:quint-loader-check"]
-
-def_live_receipt marginCertifiedDepthExit "margin-certified-depth-exit"
-  sources: ["std/algorithms/margin-certified-depth-exit.ss" @@ "78b48fd8a65e12d79c7c7fb0fc8bec5a"]
-  spec:    ("dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt" @@ "29697e1f590f2fe30b5ded83ad5ca05c")
-  oracle:  ("t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss" @@ "5170e2612665e39dd19f3e454f514344")
-  digest:  "8e2b3da11418c99ec38e58c4b4a3a86f"
-  probes:  [conformanceProbe "margin-certified-depth-exit:itf-conformance", faultKillProbe "margin-certified-depth-exit:non-vacuity-fault-kill", goalAttackProbe "margin-certified-depth-exit:goal:early-exit-savings-corner", goalAttackProbe "margin-certified-depth-exit:goal:zero-argmax-flip-safety", conformanceProbe "margin-certified-depth-exit:quint-loader-check"]
-
-def_live_receipt lowmemEnergyStillSlab "lowmem-energy-still-slab"
-  sources: ["std/algorithms/lowmem-energy-store.ss" @@ "29d4ff0698273fda223fd1494e5fc884", "std/algorithms/lowmem-keyless-folding.ss" @@ "f0169c8f473f0b6ffd9d2b6e8a22a388", "std/algorithms/lowmem-asymmetric-silicon.ss" @@ "898adfc29a906592c9aa4ddb56481a7e", "std/algorithms/lowmem-pingpong-stream.ss" @@ "b5f2382d1b4200b394fdb85566042b36", "std/algorithms/single-node-lowmem-energy-engine.ss" @@ "fff2bf0b4f5b6d0300e68364304aa4b2"]
-  spec:    ("dev/proofs/quint/hotpath_lowmem_closure_spec.qnt" @@ "a21e49510fb3d74f49a1acc47b0cac49")
-  oracle:  ("t/yanxu/Std/std-wave-twentyseven-lowmem-energy-still-slab-test.ss" @@ "eabb4c3fdeb79ea2158b28f8c25302e9")
-  digest:  "01b0ed8989818dd6411bfa890987395d"
-  probes:  [conformanceProbe "lowmem-energy-still-slab:itf-conformance", faultKillProbe "lowmem-energy-still-slab:non-vacuity-fault-kill", goalAttackProbe "lowmem-energy-still-slab:goal:lowmem-closure-safety", conformanceProbe "lowmem-energy-still-slab:quint-loader-check"]
-
-def_live_receipt selfEvolvingVerifier "self-evolving-verifier"
-  sources: ["std/algorithms/self-evolving-verifier.ss" @@ "dff318afa517eb06f8a19c22b4891e2a"]
-  spec:    ("dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt" @@ "d8e0368f57173d7db8b9ed7d07d91b90")
-  oracle:  ("t/yanxu/Std/std-wave-twentytwo-self-evolving-verifier-test.ss" @@ "8cf856245a7c16b167c8771ac2762d34")
-  digest:  "6947207b243abab8c77533cefa729e22"
-  probes:  [conformanceProbe "self-evolving-verifier:itf-conformance", faultKillProbe "self-evolving-verifier:non-vacuity-fault-kill", goalAttackProbe "self-evolving-verifier:goal:reward-hack-blocked-corner", goalAttackProbe "self-evolving-verifier:goal:root-tcb-godel-safety", conformanceProbe "self-evolving-verifier:quint-loader-check"]
-
-def_live_receipt stdLeaseLedger "std-lease-ledger"
-  sources: ["std/lease/ledger.ss" @@ "6d5d0fb6762a0e4ddd65886361ddeacf"]
-  spec:    ("dev/proofs/quint/std_lease_domain_and_headroom_spec.qnt" @@ "4cf8fbb839a3047dcad0265664ed830f")
-  oracle:  ("t/yanxu/Std/global-spinlock-free-algorithms-and-lease-test.ss" @@ "763e82c4b2458540922fac51f3f9fea2")
-  digest:  "788fcca2116849eb6d41d1e5ffa17d72"
-  probes:  [conformanceProbe "std-lease-ledger:itf-conformance", faultKillProbe "std-lease-ledger:non-vacuity-fault-kill", goalAttackProbe "std-lease-ledger:goal:double-release-blocked-corner", goalAttackProbe "std-lease-ledger:goal:lease-conservation-master-safety", conformanceProbe "std-lease-ledger:quint-loader-check"]
-
-def_live_receipt reversibleEpistemicContinuation "reversible-epistemic-continuation"
-  sources: ["std/algorithms/reversible-epistemic-continuation.ss" @@ "077c0e4b3e7cf8b86bb6e85bf484569a"]
-  spec:    ("dev/proofs/quint/reversible_epistemic_continuation_spec.qnt" @@ "e2a047d5e407349c0592e387280178b3")
-  oracle:  ("t/yanxu/Std/std-wave-eighteen-reversible-continuation-and-fast-collapse-test.ss" @@ "a5c4a594b160c65ec1862272f91f21c8")
-  digest:  "be514668695c46ce6278949ab875ebf3"
-  probes:  [conformanceProbe "reversible-epistemic-continuation:itf-conformance", faultKillProbe "reversible-epistemic-continuation:non-vacuity-fault-kill", goalAttackProbe "reversible-epistemic-continuation:goal:cone-rewind-corner", goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety", conformanceProbe "reversible-epistemic-continuation:quint-loader-check"]
-
-def_live_receipt concurrencyPoolActorTeardown "concurrency-pool-actor-teardown"
-  sources: ["runtime/concurrency/features/actor-worker-pool/pool.ss" @@ "b0d80b6c263443b17fe14fc95bf57019", "runtime/concurrency/features/actor-worker-pool/draft-staging.ss" @@ "eda150d4af36c88671c603a9b253c818"]
-  spec:    ("dev/proofs/quint/concurrency_pool_actor_teardown_and_atomic_state_negative_mutants.qnt" @@ "b45766215223938292024e480cb2dd49")
-  oracle:  ("t/yanxu/Runtime/concurrency/actor-worker-pool-single-authority-convergence-pbt-test.ss" @@ "dfe48019d6df4e635419134baeb1387a")
-  digest:  "6fe6b56ff5bd98e7e01b52c642f72d25"
-  probes:  [conformanceProbe "concurrency-pool-actor-teardown:itf-conformance", faultKillProbe "concurrency-pool-actor-teardown:non-vacuity-fault-kill", conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check"]
+def_live_receipt cartridgeRevocationCoherency "cartridge-revocation-coherency"
+  sources: ["std/algorithms/proof-carrying-skill-cartridge.ss" @@ "4a80bb128112bb107a36c4ddb8dfa59a", "std/algorithms/epistemic-decision-collapse.ss" @@ "3b7eacebb98980fba3c9b3b66f5a62a7"]
+  spec:    ("dev/proofs/quint/cartridge_revocation_coherency_spec.qnt" @@ "8d284d07cac86130954beb52b82a8561")
+  oracle:  ("t/conformance/cartridge-revocation-coherency-itf-conformance.ss" @@ "dbc44dcdf35e4029de465ce6659e78b0")
+  digest:  "cdff93a096816c1b18c8295c0edd17db"
+  probes:  [conformanceProbe "cartridge-revocation-coherency:itf-conformance", faultKillProbe "cartridge-revocation-coherency:non-vacuity-fault-kill", concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup", goalAttackProbe "cartridge-revocation-coherency:goal:foreign-revocation-corner", goalAttackProbe "cartridge-revocation-coherency:goal:zero-stale-serve-and-launder", boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard"]
 
 def_live_receipt chatTurnPrefixAndWorkerLifecycle "chat-turn-prefix-and-worker-lifecycle"
   sources: ["std/algorithms/chat-turn-lifecycle-policy.ss" @@ "4c49d6e0d382cef8be26d5a0e5b37776"]
@@ -293,19 +195,138 @@ def_live_receipt chatTurnPrefixAndWorkerLifecycle "chat-turn-prefix-and-worker-l
   digest:  "c8f6901ccaf537769bb4723c24444aec"
   probes:  [conformanceProbe "chat-turn-prefix-and-worker-lifecycle:itf-conformance", faultKillProbe "chat-turn-prefix-and-worker-lifecycle:non-vacuity-fault-kill", concurrencyKillProbe "chat-turn-prefix-and-worker-lifecycle:concurrent-parent-pipe-eof-zero-orphan-completion", goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-long-turn-live-hit", goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-zero-orphan-and-help", goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:refute-lifecycle-invariants", boundaryKillProbe "chat-turn-prefix-and-worker-lifecycle:longest-prefix-cli-bounds-and-prefetch-floor"]
 
+def_live_receipt counterfactualCausalRefutation "counterfactual-causal-refutation"
+  sources: ["std/algorithms/counterfactual-causal-refutation.ss" @@ "7acbfb64afa72fdbbda8e5417743aa87"]
+  spec:    ("dev/proofs/quint/counterfactual_causal_refutation_spec.qnt" @@ "7fb50402e895a40409357f1b4aaaa248")
+  oracle:  ("t/conformance/counterfactual-causal-refutation-itf-conformance.ss" @@ "88b6b14fe84e5541cbe8b6904d4ca668")
+  digest:  "a64da6950a99fc560f1d470566d4e322"
+  probes:  [conformanceProbe "counterfactual-causal-refutation:itf-conformance", faultKillProbe "counterfactual-causal-refutation:non-vacuity-fault-kill", concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress", boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense"]
+
+def_live_receipt dispatchResidencyGovernor "dispatch-residency-governor"
+  sources: ["std/lease/dispatch-residency-governor.ss" @@ "07a7032e67f1c5097a139c5143a7eac3"]
+  spec:    ("dev/proofs/quint/dispatch_residency_governor_spec.qnt" @@ "aca9c648a0716701c5a11b080e3857ff")
+  oracle:  ("t/conformance/dispatch-residency-governor-itf-conformance.ss" @@ "ae1c304c04fbe36060852cac1ab08e24")
+  digest:  "a9bc1c0ce0674e15edf4604ba1a8f741"
+  probes:  [conformanceProbe "dispatch-residency-governor:itf-conformance", faultKillProbe "dispatch-residency-governor:non-vacuity-fault-kill", backwardRefuteProbe "dispatch-residency-governor:attack:buggy-open-replay", concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive", goalAttackProbe "dispatch-residency-governor:goal:open-breaker-tape-cap-clamp", goalAttackProbe "dispatch-residency-governor:goal:zero-hydrate-orphan-or-leak", boundaryKillProbe "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp"]
+
+def_live_receipt emmuKvFabricSession "emmu-kv-fabric-session"
+  sources: ["std/lease/profile-bundle.ss" @@ "c6071c0e9b35206536a38f1eb92629bc", "runtime/emmu-kv/still-arena-ops.ss" @@ "0c0fdaf0104fcc47b09988538ccd5c42", "runtime/emmu-kv/container-lineage-ops.ss" @@ "a8584778e2e92ba92dfbefcce2540699", "runtime/emmu-kv/spec-memo-index.ss" @@ "f82197c1f5aeb86a4281ed8cf93eb657", "runtime/emmu-kv/epoch-continuation-ring.ss" @@ "e088dc134b23b1706266b083ce655948"]
+  spec:    ("dev/proofs/quint/emmu_kv_fabric_session_spec.qnt" @@ "0aa7235f162710bcc8bd7e7d4246dba4")
+  oracle:  ("t/conformance/fabric-session-itf-conformance.ss" @@ "9eb2738308463d4730e2d0b60a8c4750")
+  digest:  "539509a52e9ff6a01b67730ac8fed9d1"
+  probes:  [conformanceProbe "emmu-kv-fabric-session:itf-conformance", faultKillProbe "emmu-kv-fabric-session:non-vacuity-fault-kill", concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
+
+def_live_receipt epistemicDecisionCollapse "epistemic-decision-collapse"
+  sources: ["std/algorithms/epistemic-decision-collapse.ss" @@ "3b7eacebb98980fba3c9b3b66f5a62a7"]
+  spec:    ("dev/proofs/quint/epistemic_decision_collapse_spec.qnt" @@ "f3a0a469f09962408ff21820057fe879")
+  oracle:  ("t/conformance/epistemic-decision-collapse-itf-conformance.ss" @@ "137d72fb25b746a0a4a5d5a4fe089abf")
+  digest:  "7f20d5cf556e72a6097c84152a6104dd"
+  probes:  [conformanceProbe "epistemic-decision-collapse:itf-conformance", faultKillProbe "epistemic-decision-collapse:non-vacuity-fault-kill", concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast", boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch"]
+
+def_live_receipt epistemicSiliconSynthesis "epistemic-silicon-synthesis"
+  sources: ["std/algorithms/epistemic-silicon-synthesis.ss" @@ "4df767c412a0ea4b2834c2964f0cee29"]
+  spec:    ("dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt" @@ "0828180b718f7ab26033969fd7bf2a7a")
+  oracle:  ("t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss" @@ "2b03c693aebe65806cd174631be5e3ee")
+  digest:  "4285f4293ba444f2141eae6adfa92587"
+  probes:  [conformanceProbe "epistemic-silicon-synthesis:itf-conformance", faultKillProbe "epistemic-silicon-synthesis:non-vacuity-fault-kill", goalAttackProbe "epistemic-silicon-synthesis:goal:unsafe-kernel-rejection-corner", goalAttackProbe "epistemic-silicon-synthesis:goal:zero-memory-or-semantic-hazard", conformanceProbe "epistemic-silicon-synthesis:quint-loader-check"]
+
+def_live_receipt graphDiffMorphism "graph-diff-morphism"
+  sources: ["std/algorithms/graph-diff-morphism.ss" @@ "f7149755fa2246ea42a7b9bebf658db0"]
+  spec:    ("dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt" @@ "a5149ac1de021b74a7a4681fa2eed157")
+  oracle:  ("t/yanxu/Std/std-wave-twenty-graph-diff-morphism-test.ss" @@ "2e3703613042e9ad31a67a1b7587167c")
+  digest:  "224c3d235a8651dfe2be20e69fb651d9"
+  probes:  [conformanceProbe "graph-diff-morphism:itf-conformance", faultKillProbe "graph-diff-morphism:non-vacuity-fault-kill", goalAttackProbe "graph-diff-morphism:goal:committed-morphism-corner", goalAttackProbe "graph-diff-morphism:goal:graph-morphism-safety", conformanceProbe "graph-diff-morphism:quint-loader-check"]
+
+def_live_receipt lineagePoolCoherency "lineage-pool-coherency"
+  sources: ["std/algorithms/lineage-pool-core.ss" @@ "2c6d2e8ebe56e465f63c21cf88456768", "std/algorithms/lineage-pool.ss" @@ "bfa76e336eedaaa3fcb5d09a0f4249a3", "std/algorithms/lineage-pool-session.ss" @@ "aa9a1750a10346129e49d00dafdb122d"]
+  spec:    ("dev/proofs/quint/lineage_pool_coherency_spec.qnt" @@ "14baec3d4ff3c073ffbb9d77f752acb4")
+  oracle:  ("t/conformance/lineage-pool-coherency-itf-conformance.ss" @@ "ec4dbbc546997b524ee823a752d29a4a")
+  digest:  "f5992b3716955ba97a0c5ef4821a02f5"
+  probes:  [conformanceProbe "lineage-pool-coherency:itf-conformance", faultKillProbe "lineage-pool-coherency:non-vacuity-fault-kill", concurrencyKillProbe "lineage-pool-coherency:concurrent-seqlock-append-and-transitive-quarantine", boundaryKillProbe "lineage-pool-coherency:transitive-quarantine-evict-and-session-cleanup"]
+
+def_live_receipt lowmemEnergyStillSlab "lowmem-energy-still-slab"
+  sources: ["std/algorithms/lowmem-energy-store.ss" @@ "29d4ff0698273fda223fd1494e5fc884", "std/algorithms/lowmem-keyless-folding.ss" @@ "f0169c8f473f0b6ffd9d2b6e8a22a388", "std/algorithms/lowmem-asymmetric-silicon.ss" @@ "898adfc29a906592c9aa4ddb56481a7e", "std/algorithms/lowmem-pingpong-stream.ss" @@ "b5f2382d1b4200b394fdb85566042b36", "std/algorithms/single-node-lowmem-energy-engine.ss" @@ "fff2bf0b4f5b6d0300e68364304aa4b2"]
+  spec:    ("dev/proofs/quint/hotpath_lowmem_closure_spec.qnt" @@ "a21e49510fb3d74f49a1acc47b0cac49")
+  oracle:  ("t/yanxu/Std/std-wave-twentyseven-lowmem-energy-still-slab-test.ss" @@ "eabb4c3fdeb79ea2158b28f8c25302e9")
+  digest:  "01b0ed8989818dd6411bfa890987395d"
+  probes:  [conformanceProbe "lowmem-energy-still-slab:itf-conformance", faultKillProbe "lowmem-energy-still-slab:non-vacuity-fault-kill", goalAttackProbe "lowmem-energy-still-slab:goal:lowmem-closure-safety", conformanceProbe "lowmem-energy-still-slab:quint-loader-check"]
+
+def_live_receipt marginCertifiedDepthExit "margin-certified-depth-exit"
+  sources: ["std/algorithms/margin-certified-depth-exit.ss" @@ "78b48fd8a65e12d79c7c7fb0fc8bec5a"]
+  spec:    ("dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt" @@ "29697e1f590f2fe30b5ded83ad5ca05c")
+  oracle:  ("t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss" @@ "5170e2612665e39dd19f3e454f514344")
+  digest:  "8e2b3da11418c99ec38e58c4b4a3a86f"
+  probes:  [conformanceProbe "margin-certified-depth-exit:itf-conformance", faultKillProbe "margin-certified-depth-exit:non-vacuity-fault-kill", goalAttackProbe "margin-certified-depth-exit:goal:early-exit-savings-corner", goalAttackProbe "margin-certified-depth-exit:goal:zero-argmax-flip-safety", conformanceProbe "margin-certified-depth-exit:quint-loader-check"]
+
+def_live_receipt pinSafeDeferredRetireCache "pin-safe-deferred-retire-cache"
+  sources: ["std/cache/store.ss" @@ "35feabcd657e081fe7fcb7080db6da1c", "std/cache/policies.ss" @@ "c0fafe5c6dbcac039d4797cd0bc5b981"]
+  spec:    ("dev/proofs/quint/pin_safe_deferred_retire_cache_spec.qnt" @@ "6a02de4235d3b78f4c459390de657661")
+  oracle:  ("t/yanxu/Std/std-wave-eighteen-pin-safe-deferred-retire-cache-pbt-test.ss" @@ "99b9a36698ea89e5c764ff895b545cce")
+  digest:  "89c529dbf25d93f845b1d8f271de1045"
+  probes:  [conformanceProbe "pin-safe-deferred-retire-cache:itf-conformance", faultKillProbe "pin-safe-deferred-retire-cache:non-vacuity-fault-kill", goalAttackProbe "pin-safe-deferred-retire-cache:goal:deferred-retire-pin-corner", goalAttackProbe "pin-safe-deferred-retire-cache:goal:pin-safe-conservation-safety", conformanceProbe "pin-safe-deferred-retire-cache:quint-loader-check"]
+
+def_live_receipt reversibleEpistemicContinuation "reversible-epistemic-continuation"
+  sources: ["std/algorithms/reversible-epistemic-continuation.ss" @@ "077c0e4b3e7cf8b86bb6e85bf484569a"]
+  spec:    ("dev/proofs/quint/reversible_epistemic_continuation_spec.qnt" @@ "e2a047d5e407349c0592e387280178b3")
+  oracle:  ("t/yanxu/Std/std-wave-eighteen-reversible-continuation-and-fast-collapse-test.ss" @@ "a5c4a594b160c65ec1862272f91f21c8")
+  digest:  "be514668695c46ce6278949ab875ebf3"
+  probes:  [conformanceProbe "reversible-epistemic-continuation:itf-conformance", faultKillProbe "reversible-epistemic-continuation:non-vacuity-fault-kill", goalAttackProbe "reversible-epistemic-continuation:goal:cone-rewind-corner", goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety", conformanceProbe "reversible-epistemic-continuation:quint-loader-check"]
+
+def_live_receipt selfEvolvingVerifier "self-evolving-verifier"
+  sources: ["std/algorithms/self-evolving-verifier.ss" @@ "dff318afa517eb06f8a19c22b4891e2a"]
+  spec:    ("dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt" @@ "d8e0368f57173d7db8b9ed7d07d91b90")
+  oracle:  ("t/yanxu/Std/std-wave-twentytwo-self-evolving-verifier-test.ss" @@ "8cf856245a7c16b167c8771ac2762d34")
+  digest:  "6947207b243abab8c77533cefa729e22"
+  probes:  [conformanceProbe "self-evolving-verifier:itf-conformance", faultKillProbe "self-evolving-verifier:non-vacuity-fault-kill", goalAttackProbe "self-evolving-verifier:goal:reward-hack-blocked-corner", goalAttackProbe "self-evolving-verifier:goal:root-tcb-godel-safety", conformanceProbe "self-evolving-verifier:quint-loader-check"]
+
+def_live_receipt semanticResidualTransport "semantic-residual-transport"
+  sources: ["std/algorithms/semantic-residual-transport.ss" @@ "0924c294063795a0c0c21346000b94d6"]
+  spec:    ("dev/proofs/quint/semantic_residual_compression_transport_spec.qnt" @@ "d9e467a5046665fcc010228780f80de1")
+  oracle:  ("t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss" @@ "004dbc952defe570005fdabc3b0b4246")
+  digest:  "374523640fd09918bfd1ec7b73f10e29"
+  probes:  [conformanceProbe "semantic-residual-transport:itf-conformance", faultKillProbe "semantic-residual-transport:non-vacuity-fault-kill", goalAttackProbe "semantic-residual-transport:goal:residual-transport-safety", conformanceProbe "semantic-residual-transport:quint-loader-check"]
+
+def_live_receipt sliceResidencyGovernor "slice-residency-governor"
+  sources: ["std/lease/slice-residency-governor.ss" @@ "8295a037b19178a0572115647f532fba"]
+  spec:    ("dev/proofs/quint/slice_residency_governor_spec.qnt" @@ "2354605c8110fa6e81576cf125b2bac7")
+  oracle:  ("t/conformance/slice-residency-governor-itf-conformance.ss" @@ "f6b9596c7d35f3ef258c56687779fcc1")
+  digest:  "5ce8f73e5ba76df5d7a541ddc902cd4f"
+  probes:  [conformanceProbe "slice-residency-governor:itf-conformance", faultKillProbe "slice-residency-governor:non-vacuity-fault-kill", concurrencyKillProbe "slice-residency-governor:concurrent-telemetry-and-horizon-probe-swap", boundaryKillProbe "slice-residency-governor:footprint-guard-mode-lattice-and-caps", goalAttackProbe "slice-residency-governor:goal:open-breaker-reclaim-corner", goalAttackProbe "slice-residency-governor:goal:zero-post-trip-exec-and-0ulp"]
+
+def_live_receipt stdLeaseLedger "std-lease-ledger"
+  sources: ["std/lease/ledger.ss" @@ "6d5d0fb6762a0e4ddd65886361ddeacf"]
+  spec:    ("dev/proofs/quint/std_lease_domain_and_headroom_spec.qnt" @@ "4cf8fbb839a3047dcad0265664ed830f")
+  oracle:  ("t/yanxu/Std/global-spinlock-free-algorithms-and-lease-test.ss" @@ "763e82c4b2458540922fac51f3f9fea2")
+  digest:  "788fcca2116849eb6d41d1e5ffa17d72"
+  probes:  [conformanceProbe "std-lease-ledger:itf-conformance", faultKillProbe "std-lease-ledger:non-vacuity-fault-kill", goalAttackProbe "std-lease-ledger:goal:double-release-blocked-corner", goalAttackProbe "std-lease-ledger:goal:lease-conservation-master-safety", conformanceProbe "std-lease-ledger:quint-loader-check"]
+
+def_live_receipt turnQuiescentConfigGovernor "turn-quiescent-config-governor"
+  sources: ["std/algorithms/turn-quiescent-config-governor.ss" @@ "447d0e9846e63b6b4e557e7fb86ef39e"]
+  spec:    ("dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt" @@ "240e471b45b56d14818e49aec1a360ed")
+  oracle:  ("t/conformance/turn-quiescent-itf-conformance.ss" @@ "964bbba6ede48b3dd52ee26e6312cf54")
+  digest:  "eb68861b24a54191aa83edecaaa63ff5"
+  probes:  [conformanceProbe "turn-quiescent-config-governor:itf-conformance", faultKillProbe "turn-quiescent-config-governor:non-vacuity-fault-kill"]
+
+def_live_receipt unifiedDecisionPackstoreEscalation "unified-decision-packstore-escalation"
+  sources: ["std/algorithms/epistemic-decision-packstore.ss" @@ "7e8e0aac56e1999067ca099c50962c78", "std/algorithms/decision-head-uma-lease-governor.ss" @@ "7a8ca9fe396683925c29c4cf1b0853bf"]
+  spec:    ("dev/proofs/quint/unified_decision_escalation_packstore_spec.qnt" @@ "1fd813141be6760d52e2b74b63be404f")
+  oracle:  ("t/yanxu/Std/std-decision-packstore-and-uma-lease-pbt-test.ss" @@ "3e367e1eab89e9eaa143c4cf04e1ca8e")
+  digest:  "cf9b1d351f79b3e7a20faa3b3a82f351"
+  probes:  [conformanceProbe "unified-decision-packstore-escalation:itf-conformance", faultKillProbe "unified-decision-packstore-escalation:non-vacuity-fault-kill", goalAttackProbe "unified-decision-packstore-escalation:goal:cold-start-hydrate-corner", goalAttackProbe "unified-decision-packstore-escalation:goal:cross-plane-packstore-safety", conformanceProbe "unified-decision-packstore-escalation:quint-loader-check"]
+
 
 def allLiveSubjects : List CodeSubject :=
-  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject, clusterRouterEppLifecycleSubject, byzantineEpistemicMeshSubject, lockfreeTopicAndAffinityDirectorySubject, clusterTrafficGovernanceSyncSubject, epistemicDecisionCollapseSubject, cartridgeRevocationCoherencySubject, counterfactualCausalRefutationSubject, stateHandoffSyncAndSealSubject, epistemicTraceJitGossipSubject, prewarmEgraphAutolockSubject, geometricWaveHorizonSubject, directReplyQuorumAndFenceSubject, microStreamBrokerSubject, lineagePoolCoherencySubject, reasoningEpistemicSyncSubject, lazyOverclockGovernanceSubject, actorDirectForwardDispatchSubject, adaptiveSupervisedActorSubject, emmuSeqlockDirectoryAtomicHydrateSubject, meshResidencyGovernorSubject, meshGatewaySyncLifecycleSubject, sliceResidencyGovernorSubject, dispatchResidencyGovernorSubject, graphDiffMorphismSubject, epistemicSiliconSynthesisSubject, semanticResidualTransportSubject, marginCertifiedDepthExitSubject, lowmemEnergyStillSlabSubject, selfEvolvingVerifierSubject, stdLeaseLedgerSubject, reversibleEpistemicContinuationSubject, concurrencyPoolActorTeardownSubject, chatTurnPrefixAndWorkerLifecycleSubject ]
+  [ reasoningEpistemicSyncSubject, actorDirectForwardDispatchSubject, adaptiveSupervisedActorSubject, concurrencyPoolActorTeardownSubject, directReplyQuorumAndFenceSubject, fiberContinuationActorExecutorSubject, lockfreeTopicAndAffinityDirectorySubject, microStreamBrokerSubject, bankedGdnPoolAndSafeQuotientSubject, epistemicTraceJitGossipSubject, geometricWaveHorizonSubject, prewarmEgraphAutolockSubject, actorDataPlaneLifecycleSubject, emmuKvBranchStealTableSubject, emmuKvTierDiskStoreSubject, emmuKvTierDramBankSubject, emmuSeqlockDirectoryAtomicHydrateSubject, lazyOverclockGovernanceSubject, meshResidencyGovernorSubject, clusterRouterEppLifecycleSubject, clusterTrafficGovernanceSyncSubject, meshGatewaySyncLifecycleSubject, stateHandoffSyncAndSealSubject, byzantineEpistemicMeshSubject, cartridgeRevocationCoherencySubject, chatTurnPrefixAndWorkerLifecycleSubject, counterfactualCausalRefutationSubject, dispatchResidencyGovernorSubject, emmuKvFabricSessionSubject, epistemicDecisionCollapseSubject, epistemicSiliconSynthesisSubject, graphDiffMorphismSubject, lineagePoolCoherencySubject, lowmemEnergyStillSlabSubject, marginCertifiedDepthExitSubject, pinSafeDeferredRetireCacheSubject, reversibleEpistemicContinuationSubject, selfEvolvingVerifierSubject, semanticResidualTransportSubject, sliceResidencyGovernorSubject, stdLeaseLedgerSubject, turnQuiescentConfigGovernorSubject, unifiedDecisionPackstoreEscalationSubject ]
 
 def allLiveEntries : List CodeBoundEntry :=
-  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry, clusterRouterEppLifecycleEntry, byzantineEpistemicMeshEntry, lockfreeTopicAndAffinityDirectoryEntry, clusterTrafficGovernanceSyncEntry, epistemicDecisionCollapseEntry, cartridgeRevocationCoherencyEntry, counterfactualCausalRefutationEntry, stateHandoffSyncAndSealEntry, epistemicTraceJitGossipEntry, prewarmEgraphAutolockEntry, geometricWaveHorizonEntry, directReplyQuorumAndFenceEntry, microStreamBrokerEntry, lineagePoolCoherencyEntry, reasoningEpistemicSyncEntry, lazyOverclockGovernanceEntry, actorDirectForwardDispatchEntry, adaptiveSupervisedActorEntry, emmuSeqlockDirectoryAtomicHydrateEntry, meshResidencyGovernorEntry, meshGatewaySyncLifecycleEntry, sliceResidencyGovernorEntry, dispatchResidencyGovernorEntry, graphDiffMorphismEntry, epistemicSiliconSynthesisEntry, semanticResidualTransportEntry, marginCertifiedDepthExitEntry, lowmemEnergyStillSlabEntry, selfEvolvingVerifierEntry, stdLeaseLedgerEntry, reversibleEpistemicContinuationEntry, concurrencyPoolActorTeardownEntry, chatTurnPrefixAndWorkerLifecycleEntry ]
+  [ reasoningEpistemicSyncEntry, actorDirectForwardDispatchEntry, adaptiveSupervisedActorEntry, concurrencyPoolActorTeardownEntry, directReplyQuorumAndFenceEntry, fiberContinuationActorExecutorEntry, lockfreeTopicAndAffinityDirectoryEntry, microStreamBrokerEntry, bankedGdnPoolAndSafeQuotientEntry, epistemicTraceJitGossipEntry, geometricWaveHorizonEntry, prewarmEgraphAutolockEntry, actorDataPlaneLifecycleEntry, emmuKvBranchStealTableEntry, emmuKvTierDiskStoreEntry, emmuKvTierDramBankEntry, emmuSeqlockDirectoryAtomicHydrateEntry, lazyOverclockGovernanceEntry, meshResidencyGovernorEntry, clusterRouterEppLifecycleEntry, clusterTrafficGovernanceSyncEntry, meshGatewaySyncLifecycleEntry, stateHandoffSyncAndSealEntry, byzantineEpistemicMeshEntry, cartridgeRevocationCoherencyEntry, chatTurnPrefixAndWorkerLifecycleEntry, counterfactualCausalRefutationEntry, dispatchResidencyGovernorEntry, emmuKvFabricSessionEntry, epistemicDecisionCollapseEntry, epistemicSiliconSynthesisEntry, graphDiffMorphismEntry, lineagePoolCoherencyEntry, lowmemEnergyStillSlabEntry, marginCertifiedDepthExitEntry, pinSafeDeferredRetireCacheEntry, reversibleEpistemicContinuationEntry, selfEvolvingVerifierEntry, semanticResidualTransportEntry, sliceResidencyGovernorEntry, stdLeaseLedgerEntry, turnQuiescentConfigGovernorEntry, unifiedDecisionPackstoreEscalationEntry ]
 
 theorem all_live_subjects_bound :
     allLiveSubjects.all CodeSubject.boundToRealCode = true := by
-  simp [allLiveSubjects, turnQuiescentConfigGovernor_subject_bound, bankedGdnPoolAndSafeQuotient_subject_bound, emmuKvBranchStealTable_subject_bound, emmuKvTierDramBank_subject_bound, emmuKvTierDiskStore_subject_bound, emmuKvFabricSession_subject_bound, actorDataPlaneLifecycle_subject_bound, clusterRouterEppLifecycle_subject_bound, byzantineEpistemicMesh_subject_bound, lockfreeTopicAndAffinityDirectory_subject_bound, clusterTrafficGovernanceSync_subject_bound, epistemicDecisionCollapse_subject_bound, cartridgeRevocationCoherency_subject_bound, counterfactualCausalRefutation_subject_bound, stateHandoffSyncAndSeal_subject_bound, epistemicTraceJitGossip_subject_bound, prewarmEgraphAutolock_subject_bound, geometricWaveHorizon_subject_bound, directReplyQuorumAndFence_subject_bound, microStreamBroker_subject_bound, lineagePoolCoherency_subject_bound, reasoningEpistemicSync_subject_bound, lazyOverclockGovernance_subject_bound, actorDirectForwardDispatch_subject_bound, adaptiveSupervisedActor_subject_bound, emmuSeqlockDirectoryAtomicHydrate_subject_bound, meshResidencyGovernor_subject_bound, meshGatewaySyncLifecycle_subject_bound, sliceResidencyGovernor_subject_bound, dispatchResidencyGovernor_subject_bound, graphDiffMorphism_subject_bound, epistemicSiliconSynthesis_subject_bound, semanticResidualTransport_subject_bound, marginCertifiedDepthExit_subject_bound, lowmemEnergyStillSlab_subject_bound, selfEvolvingVerifier_subject_bound, stdLeaseLedger_subject_bound, reversibleEpistemicContinuation_subject_bound, concurrencyPoolActorTeardown_subject_bound, chatTurnPrefixAndWorkerLifecycle_subject_bound]
+  simp [allLiveSubjects, reasoningEpistemicSync_subject_bound, actorDirectForwardDispatch_subject_bound, adaptiveSupervisedActor_subject_bound, concurrencyPoolActorTeardown_subject_bound, directReplyQuorumAndFence_subject_bound, fiberContinuationActorExecutor_subject_bound, lockfreeTopicAndAffinityDirectory_subject_bound, microStreamBroker_subject_bound, bankedGdnPoolAndSafeQuotient_subject_bound, epistemicTraceJitGossip_subject_bound, geometricWaveHorizon_subject_bound, prewarmEgraphAutolock_subject_bound, actorDataPlaneLifecycle_subject_bound, emmuKvBranchStealTable_subject_bound, emmuKvTierDiskStore_subject_bound, emmuKvTierDramBank_subject_bound, emmuSeqlockDirectoryAtomicHydrate_subject_bound, lazyOverclockGovernance_subject_bound, meshResidencyGovernor_subject_bound, clusterRouterEppLifecycle_subject_bound, clusterTrafficGovernanceSync_subject_bound, meshGatewaySyncLifecycle_subject_bound, stateHandoffSyncAndSeal_subject_bound, byzantineEpistemicMesh_subject_bound, cartridgeRevocationCoherency_subject_bound, chatTurnPrefixAndWorkerLifecycle_subject_bound, counterfactualCausalRefutation_subject_bound, dispatchResidencyGovernor_subject_bound, emmuKvFabricSession_subject_bound, epistemicDecisionCollapse_subject_bound, epistemicSiliconSynthesis_subject_bound, graphDiffMorphism_subject_bound, lineagePoolCoherency_subject_bound, lowmemEnergyStillSlab_subject_bound, marginCertifiedDepthExit_subject_bound, pinSafeDeferredRetireCache_subject_bound, reversibleEpistemicContinuation_subject_bound, selfEvolvingVerifier_subject_bound, semanticResidualTransport_subject_bound, sliceResidencyGovernor_subject_bound, stdLeaseLedger_subject_bound, turnQuiescentConfigGovernor_subject_bound, unifiedDecisionPackstoreEscalation_subject_bound]
 
 theorem all_live_entries_admitted :
     allLiveEntries.all CodeBoundEntry.admitted = true := by
-  simp [allLiveEntries, turnQuiescentConfigGovernor_entry_admitted, bankedGdnPoolAndSafeQuotient_entry_admitted, emmuKvBranchStealTable_entry_admitted, emmuKvTierDramBank_entry_admitted, emmuKvTierDiskStore_entry_admitted, emmuKvFabricSession_entry_admitted, actorDataPlaneLifecycle_entry_admitted, clusterRouterEppLifecycle_entry_admitted, byzantineEpistemicMesh_entry_admitted, lockfreeTopicAndAffinityDirectory_entry_admitted, clusterTrafficGovernanceSync_entry_admitted, epistemicDecisionCollapse_entry_admitted, cartridgeRevocationCoherency_entry_admitted, counterfactualCausalRefutation_entry_admitted, stateHandoffSyncAndSeal_entry_admitted, epistemicTraceJitGossip_entry_admitted, prewarmEgraphAutolock_entry_admitted, geometricWaveHorizon_entry_admitted, directReplyQuorumAndFence_entry_admitted, microStreamBroker_entry_admitted, lineagePoolCoherency_entry_admitted, reasoningEpistemicSync_entry_admitted, lazyOverclockGovernance_entry_admitted, actorDirectForwardDispatch_entry_admitted, adaptiveSupervisedActor_entry_admitted, emmuSeqlockDirectoryAtomicHydrate_entry_admitted, meshResidencyGovernor_entry_admitted, meshGatewaySyncLifecycle_entry_admitted, sliceResidencyGovernor_entry_admitted, dispatchResidencyGovernor_entry_admitted, graphDiffMorphism_entry_admitted, epistemicSiliconSynthesis_entry_admitted, semanticResidualTransport_entry_admitted, marginCertifiedDepthExit_entry_admitted, lowmemEnergyStillSlab_entry_admitted, selfEvolvingVerifier_entry_admitted, stdLeaseLedger_entry_admitted, reversibleEpistemicContinuation_entry_admitted, concurrencyPoolActorTeardown_entry_admitted, chatTurnPrefixAndWorkerLifecycle_entry_admitted]
+  simp [allLiveEntries, reasoningEpistemicSync_entry_admitted, actorDirectForwardDispatch_entry_admitted, adaptiveSupervisedActor_entry_admitted, concurrencyPoolActorTeardown_entry_admitted, directReplyQuorumAndFence_entry_admitted, fiberContinuationActorExecutor_entry_admitted, lockfreeTopicAndAffinityDirectory_entry_admitted, microStreamBroker_entry_admitted, bankedGdnPoolAndSafeQuotient_entry_admitted, epistemicTraceJitGossip_entry_admitted, geometricWaveHorizon_entry_admitted, prewarmEgraphAutolock_entry_admitted, actorDataPlaneLifecycle_entry_admitted, emmuKvBranchStealTable_entry_admitted, emmuKvTierDiskStore_entry_admitted, emmuKvTierDramBank_entry_admitted, emmuSeqlockDirectoryAtomicHydrate_entry_admitted, lazyOverclockGovernance_entry_admitted, meshResidencyGovernor_entry_admitted, clusterRouterEppLifecycle_entry_admitted, clusterTrafficGovernanceSync_entry_admitted, meshGatewaySyncLifecycle_entry_admitted, stateHandoffSyncAndSeal_entry_admitted, byzantineEpistemicMesh_entry_admitted, cartridgeRevocationCoherency_entry_admitted, chatTurnPrefixAndWorkerLifecycle_entry_admitted, counterfactualCausalRefutation_entry_admitted, dispatchResidencyGovernor_entry_admitted, emmuKvFabricSession_entry_admitted, epistemicDecisionCollapse_entry_admitted, epistemicSiliconSynthesis_entry_admitted, graphDiffMorphism_entry_admitted, lineagePoolCoherency_entry_admitted, lowmemEnergyStillSlab_entry_admitted, marginCertifiedDepthExit_entry_admitted, pinSafeDeferredRetireCache_entry_admitted, reversibleEpistemicContinuation_entry_admitted, selfEvolvingVerifier_entry_admitted, semanticResidualTransport_entry_admitted, sliceResidencyGovernor_entry_admitted, stdLeaseLedger_entry_admitted, turnQuiescentConfigGovernor_entry_admitted, unifiedDecisionPackstoreEscalation_entry_admitted]
 
 end Kontinuum.LiveRefutationReceipts

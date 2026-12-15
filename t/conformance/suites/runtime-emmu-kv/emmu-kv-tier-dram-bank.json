@@ -1,0 +1,19 @@
+{
+  "name": "emmu-kv-tier-dram-bank",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt",
+  "main": "emmu_kv_tier_dram_bank_offload_restore_spec",
+  "maxSteps": 25,
+  "sources": [
+    "runtime/emmu-kv/tier-dram-bank.ss",
+    "std/lease/emmu-slab-arena.ss",
+    "std/lease/emmu-slab-storage.ss"
+  ],
+  "implArgs": [
+    "t/conformance/tier-dram-bank-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "liveBlocks' = liveBlocks + 1,",
+    "mutant": "liveBlocks' = liveBlocks + 2,"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "epistemic-trace-jit-gossip",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt",
+  "main": "persistent_cps_mimo_trace_jit",
+  "maxSteps": 25,
+  "sources": [
+    "runtime/decode/epistemic-trace-jit.ss"
+  ],
+  "implArgs": [
+    "t/conformance/epistemic-trace-jit-gossip-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "totalVerifiedSteps' = (totalVerifiedSteps + 1),",
+    "mutant": "totalVerifiedSteps' = (totalVerifiedSteps + 2),"
+  },
+  "adversarialGoals": [
+    {
+      "name": "super32-annihilation-corner",
+      "predicate": "super32AnnihilatedWaves >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "zero-poison-or-sram-overflow",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

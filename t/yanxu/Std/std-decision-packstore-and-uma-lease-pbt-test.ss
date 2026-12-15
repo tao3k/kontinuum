@@ -16,6 +16,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/types
+        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor)
@@ -187,4 +188,11 @@
       (let ((derived (derive-epistemic-decision-packstore
                        (.o complexity-class: 'O-linear-slab-hydrate-custom))))
         (check (element? EpistemicDecisionPackStoreContract derived) => #t)
-        (check (.@ derived zero-ffi?) => #t)))))
+        (check (.@ derived zero-ffi?) => #t))
+      ;; Tracked CLOS-MOP admissibility guards (`prob-bp <= 10000` and `slot-id < soft-limit`)
+      (check (engine-contract-admissible? EpistemicDecisionPackStore. '((prob-bp . 9500))) => #t)
+      (check (engine-contract-admissible? EpistemicDecisionPackStore. '((prob-bp . 10001))) => #f)
+      (check (engine-contract-admissible? DecisionHeadUmaLeaseEngine.
+               '((slot-id . 3) (soft-limit . 8))) => #t)
+      (check (engine-contract-admissible? DecisionHeadUmaLeaseEngine.
+               '((slot-id . 8) (soft-limit . 8))) => #f))))

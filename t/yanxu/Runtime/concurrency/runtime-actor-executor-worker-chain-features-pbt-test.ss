@@ -60,9 +60,31 @@
         (let-values (((st v) (FiberContinuationLaneIface-run-fiber! iface sched 1 (lambda () 42))))
           (check st => 'done)
           (check v => 42))
+        ;; Hot fiber (priority=1) continues under hard pressure, while normal fiber (priority=0) yields
+        (let-values (((st-hot v-hot)
+                      (FiberContinuationLaneIface-run-fiber!
+                        iface sched 1
+                        (lambda () (actor-exec-maybe-preempt-on-pressure! sched 2 1)))))
+          (check st-hot => 'done)
+          (check v-hot => 'continued))
+        (let-values (((st-y _fb)
+                      (FiberContinuationLaneIface-run-fiber!
+                        iface sched 0
+                        (lambda ()
+                          (let ((r (actor-exec-maybe-preempt-on-pressure! sched 2 0)))
+                            (list 'resumed r))))))
+          (check st-y => 'suspended)
+          (check (FiberContinuationLaneIface-suspended-count iface sched) => 1)
+          (let-values (((drained outs) (actor-exec-drain-mem-preempted! sched 0 4)))
+            (check drained => 1)
+            (check (length outs) => 1))
+          (check (FiberContinuationLaneIface-suspended-count iface sched) => 0))
+        (let ((m (FiberContinuationLaneIface-metrics iface)))
+          (check (list? m) => #t)
+          (check (> (cdr (assoc "lane_c_yields" m)) 0) => #t)
+          (check (> (cdr (assoc "lane_c_resumes" m)) 0) => #t))
         (check (fixnum? (FiberContinuationLaneIface-close-scheduler! iface sched)) => #t)
-        (check (actor-exec-continuation-scheduler-closed? sched) => #t)
-        (check (list? (FiberContinuationLaneIface-metrics iface)) => #t)))
+        (check (actor-exec-continuation-scheduler-closed? sched) => #t)))
 
     (test-case "3. (concurrency +actor-executor) parallel range covers every index exactly once"
       (let ((iface (.@ ConcurrencyActorExecutorExports actor-executor-iface)))
@@ -80,6 +102,25 @@
             (when (< i n)
               (check (vector-ref hits i) => 1)
               (lp (+ i 1)))))
+        ;; Pressure residency hook throttling `req-w` below requested workers must record throttle telemetry
+        (let ((before-thr (actor-exec-pressure-throttles))
+              (cb-hits 0))
+          (unwind-protect
+            (begin
+              (actor-exec-register-residency-policy!
+                (lambda () (values #t #t 1))
+                (lambda (req-w _a _m _p) (if (> req-w 1) 1 req-w))
+                (lambda (_tag _a _m _p) #t)
+                (lambda () (set! cb-hits (+ cb-hits 1))))
+              (ActorExecutorIface-parallel-range!
+                iface 'pbt-throttle 32 (lambda (_tid _sbuf _lo _hi) (void)))
+              (check (> (actor-exec-pressure-throttles) before-thr) => #t)
+              (check (> cb-hits 0) => #t))
+            (actor-exec-register-residency-policy!
+              (lambda () (values #t #t 0))
+              (lambda (req-w _a _m _p) req-w)
+              (lambda (_tag _a _m _p) #t)
+              (lambda () (void)))))
         (let ((m (ActorExecutorIface-metrics iface)))
           (check (or (hash-table? m) (pair? m)) => #t))))
 

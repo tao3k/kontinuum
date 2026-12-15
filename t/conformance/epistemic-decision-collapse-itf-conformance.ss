@@ -298,6 +298,10 @@
     ;; Disjoint cone {2} remains 100% preserved!
     (assert-eq! 'disjoint-fast-preserved
       (epistemic-decision-collapse-lookup-fast dc 43 7000 #f 4) 3)
+    ;; Foreign revocation epoch sync must advance monotonically and ignore stale epochs
+    (assert-eq! 'sync-frev-advance (epistemic-decision-collapse-sync-foreign-rev-epoch! dc 5) 5)
+    (assert-eq! 'sync-frev-stale-ignored (epistemic-decision-collapse-sync-foreign-rev-epoch! dc 3) 5)
+    (assert-eq! 'sync-frev-observed (epistemic-decision-collapse-foreign-rev-epoch dc) 5)
     (assert-eq! 'safe-after-boundary (epistemic-decision-collapse-safe? dc) #t))
   (displayln "[REFUTE-PROBE] kind=boundary id=epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch"))
 

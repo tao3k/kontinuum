@@ -17,6 +17,9 @@
   verified under `lean -DwarningAsError=true`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace PinSafeDeferredRetireCacheAndToctouFreeKvSafety
 
 -- ============================================================================
@@ -363,5 +366,22 @@ theorem boundedTrimStrictlyDecreasesOrHalts
   · intro hz
     unfold boundedTrimNext
     simp [hz]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: pinSafeDeferredRetireCacheEntry
+  proves: [
+    legacyInvalidateTriggersPinnedUaf,
+    legacyInsertAdmitsStaleEpochZombie,
+    legacyUnpinnedForkSuffersToctouUaf,
+    insertDirectPreservesWellFormed,
+    removeEntryPreservesWellFormedAndNeverReleasesPinned,
+    invalidateEpochSplitPreservesConservationAndZeroUaf,
+    unpinRetiredFinalReleasesExactlyOnce,
+    closeAndDrainGuaranteesZeroLeakAndZeroUaf,
+    atomicLookupAndPinEliminatesToctouForkUaf,
+    boundedTrimStrictlyDecreasesOrHalts
+  ]
 
 end PinSafeDeferredRetireCacheAndToctouFreeKvSafety

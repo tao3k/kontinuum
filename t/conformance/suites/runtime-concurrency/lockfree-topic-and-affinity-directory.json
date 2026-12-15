@@ -1,0 +1,16 @@
+{
+  "name": "lockfree-topic-and-affinity-directory",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/lockfree_engine_index_and_topic_directory_spec.qnt",
+  "main": "lockfree_engine_index_and_topic_directory_spec",
+  "sources": [
+    "runtime/concurrency/topic-directory.ss"
+  ],
+  "implArgs": [
+    "t/conformance/topic-directory-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "affPubVer' = if (delayMirror) affPubVer else (if (nextVer > affPubVer) nextVer else affPubVer),",
+    "mutant": "affPubVer' = if (delayMirror) affPubVer else (if (nextVer > affPubVer) nextVer + 1 else affPubVer),"
+  }
+}

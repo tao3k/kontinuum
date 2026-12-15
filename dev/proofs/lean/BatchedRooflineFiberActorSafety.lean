@@ -9,6 +9,9 @@
 --   5. Cooperative SRFI-226 `'spec-slice-yield` priority=1 hot-fiber non-starvation
 --   6. Fail-closed `Audit0ULP` custody blocking `8x32` FP16 AMX under `require0Ulp = true`
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.StageXVI1
 
 /-- PTQ1_0 28-byte block geometry and stride-136 TG alignment constants. -/
@@ -119,5 +122,18 @@ theorem amx_8x32_cutover_audit_custody (B : Nat) :
     allowAmx8x32 true B = false := by
   unfold allowAmx8x32
   rfl
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: fiberContinuationActorExecutorEntry
+  proves: [
+    ptq1_vectorized_unpack_alignment_and_coverage,
+    keep_gpu_x_continuity_soundness,
+    spec_slice_coda_io_amortization_dominance,
+    actor_isolated_ctx_non_aliasing,
+    cooperative_yield_hot_non_starvation,
+    amx_8x32_cutover_audit_custody
+  ]
 
 end Kontinuum.StageXVI1

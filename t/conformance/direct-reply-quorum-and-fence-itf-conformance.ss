@@ -238,6 +238,21 @@
       (assert-eq! 'zero-race-nowin st 'no-winner)
       (assert-eq! 'zero-race-idx idx -1)
       (assert-eq! 'zero-race-ep ep 5)))
+  ;; 2b. Unsettled race must return `'timeout` (not `'no-winner`), while settling all shards
+  ;;     without a winner while awaiting must wake and return `'no-winner`.
+  (let ((arb-to (new-stream-race-arbiter "timeout-race" 6 2)))
+    (let-values (((st idx _p ep) (stream-race-await-winner! arb-to 0.005)))
+      (assert-eq! 'unsettled-race-timeout st 'timeout)
+      (assert-eq! 'unsettled-race-idx idx -1)
+      (assert-eq! 'unsettled-race-ep ep 6)))
+  (let* ((arb-nw (new-stream-race-arbiter "nowin-race" 7 2))
+         (waiter (spawn (lambda ()
+                          (let-values (((st idx _p ep) (stream-race-await-winner! arb-nw 0.5)))
+                            (list st idx ep))))))
+    (thread-yield!)
+    (assert-eq! 'nowin-settle-0 (stream-race-record-shard-done-once! arb-nw 0) #t)
+    (assert-eq! 'nowin-settle-1 (stream-race-record-shard-done-once! arb-nw 1) #t)
+    (assert-eq! 'nowin-await-result (thread-join! waiter) '(no-winner -1 7)))
   ;; 3. Monotone CALM `2-of-4` early wakeup + straggler cancel-fn + impossible early wakeup
   (let* ((cancelled (make-atomic-fxbox 0))
          (col       (new-calm-quorum-collector 2 4 #t

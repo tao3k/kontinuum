@@ -1,0 +1,21 @@
+{
+  "name": "semantic-residual-transport",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/semantic_residual_compression_transport_spec.qnt",
+  "main": "semantic_residual_compression_transport_spec",
+  "sources": [
+    "std/algorithms/semantic-residual-transport.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "residual-transport-safety",
+      "predicate": "invAllSafety",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

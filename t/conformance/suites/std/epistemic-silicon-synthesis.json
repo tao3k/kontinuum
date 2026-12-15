@@ -1,0 +1,28 @@
+{
+  "name": "epistemic-silicon-synthesis",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt",
+  "main": "epistemic_to_silicon_joint_synthesis_spec",
+  "sources": [
+    "std/algorithms/epistemic-silicon-synthesis.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "unsafe-kernel-rejection-corner",
+      "predicate": "rejectedUnsafeKernels >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "zero-memory-or-semantic-hazard",
+      "predicate": "invAllSafety",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

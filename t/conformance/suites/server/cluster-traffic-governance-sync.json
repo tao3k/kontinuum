@@ -1,0 +1,33 @@
+{
+  "name": "cluster-traffic-governance-sync",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt",
+  "main": "cluster_traffic_governance_sync_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/idwr-mesh/cluster-traffic-governance-state.ss"
+  ],
+  "implArgs": [
+    "t/conformance/cluster-traffic-governance-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "inflight' = inflight + 1,",
+    "mutant": "inflight' = inflight + 2,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "overflow-and-shed-corner",
+      "predicate": "overflowHits >= 1 and shedCount >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "lossless-bounded-fifo-safety",
+      "predicate": "not(throttledVictimLost) and bucketOrder.length() <= MAX_BUCKETS and overflowMilli >= 0",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

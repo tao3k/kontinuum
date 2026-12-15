@@ -363,4 +363,30 @@
           (check (atomic-fxbox-ref retained-b (memory-order acquire))
                  => (atomic-fxbox-ref released-b (memory-order acquire))))))
 
+    (test-case "Idle-TTL sweep, CLOS-MOP pin-evictability guard, and EpochWatermark smallest-epoch victim selection"
+      ;; 1. `cache-store-sweep-expired!` with `idle-ttl-ms:` evicts only once idle >= ttl
+      (let ((st-idle (make-bounded-cache-store 4 policy: PinProtectedLruPolicy.)))
+        (cache-store-insert! st-idle 'k-idle "s" 'v 1000 0 0)
+        (check (cache-store-sweep-expired! st-idle 1050 #f idle-ttl-ms: 100) => 0)
+        (check (cache-store-sweep-expired! st-idle 1150 #f idle-ttl-ms: 100) => 1)
+        (check (cache-store-live-count st-idle) => 0)
+        (cache-store-close! st-idle))
+      ;; 2. Tracked CLOS-MOP `cache-entry-evictable?` on `CachePolicyBase.` rejects pinned entries
+      (let ((st-mop (make-bounded-cache-store 4 policy: CachePolicyBase.)))
+        (cache-store-insert! st-mop 'k-pin "s" 'v 10 0 0)
+        (let ((ce (cache-store-lookup-and-pin! st-mop 'k-pin 11)))
+          (check (cache-entry-evictable? CachePolicyBase. ce 20) => #f)
+          (cache-store-unpin-entry! st-mop ce)
+          (check (cache-entry-evictable? CachePolicyBase. ce 20) => #t))
+        (cache-store-close! st-mop))
+      ;; 3. `EpochWatermarkEvictionPolicy.` evicts strictly smallest epoch first
+      (let ((st-ep (make-bounded-cache-store 2 policy: EpochWatermarkEvictionPolicy. auto-evict?: #t)))
+        (cache-store-insert! st-ep 'ep-hi "s" 'v-hi 10 0 5)
+        (cache-store-insert! st-ep 'ep-lo "s" 'v-lo 20 0 2)
+        (cache-store-insert! st-ep 'ep-new "s" 'v-new 30 0 6)
+        (check (cache-store-lookup! st-ep 'ep-lo 31) => #f)
+        (check (cache-store-lookup! st-ep 'ep-hi 31) => 'v-hi)
+        (check (cache-store-lookup! st-ep 'ep-new 31) => 'v-new)
+        (cache-store-close! st-ep)))
+
     (verify-spec-in-test-suite! PinSafeDeferredRetireCacheSpec.)))

@@ -1,0 +1,14 @@
+{
+  "name": "geometric-wave-horizon",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/geometric_wave_horizon_spec.qnt",
+  "main": "geometric_wave_horizon_spec",
+  "sources": [
+    "runtime/decode/geometric-wave-horizon.ss",
+    "runtime/decode/epistemic-wave-governor.ss"
+  ],
+  "fault": {
+    "anchor": "prewarmCount' = prewarmCount + 1,",
+    "mutant": "prewarmCount' = prewarmCount + 2,"
+  }
+}

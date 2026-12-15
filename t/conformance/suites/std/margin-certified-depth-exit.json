@@ -1,0 +1,28 @@
+{
+  "name": "margin-certified-depth-exit",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt",
+  "main": "margin_certified_depth_adaptive_exit_spec",
+  "sources": [
+    "std/algorithms/margin-certified-depth-exit.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "early-exit-savings-corner",
+      "predicate": "earlyExitTokens >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "zero-argmax-flip-safety",
+      "predicate": "invAllSafety",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

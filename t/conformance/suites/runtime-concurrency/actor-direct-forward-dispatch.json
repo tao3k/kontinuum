@@ -1,0 +1,29 @@
+{
+  "name": "actor-direct-forward-dispatch",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/actor_direct_forward_dispatch_spec.qnt",
+  "main": "actor_direct_forward_dispatch_spec",
+  "sources": [
+    "runtime/concurrency/features/actor-dispatch-pool/pool.ss"
+  ],
+  "fault": {
+    "anchor": "if (poolClosed) all {",
+    "mutant": "if (false) all {"
+  },
+  "adversarialGoals": [
+    {
+      "name": "close-under-flight-corner",
+      "predicate": "poolClosed and poolRejectedClosed >= 1 and poolSettledOk + poolSettledErr >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-thread-conservation-safety",
+      "predicate": "fwdThreadSpawns == 0 and poolInFlight >= 0 and (poolSettledOk + poolSettledErr + poolInFlight == poolAdmitted)",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 30
+    }
+  ]
+}

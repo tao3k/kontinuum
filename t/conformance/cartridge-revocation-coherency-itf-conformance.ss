@@ -328,6 +328,16 @@
       (epistemic-decision-collapse-lookup-fast dc 910 7000 #f 1) +EDC-FAST-FOREIGN-REVOKED+)
     (assert-eq! 'nat-preserved-in-dc
       (epistemic-decision-collapse-lookup-fast dc 911 7000 #f 4) 2)
+    ;; Full `lookup!` must reject `key <= 0` fail-closed while serving valid positive key `911`
+    (let-values (((hit? st _w _pf _wt _lv _c _we _pe)
+                  (epistemic-decision-collapse-lookup! dc 0 0.70 #f 4)))
+      (assert-eq! 'zero-key-lookup-miss hit? #f)
+      (assert-eq! 'zero-key-lookup-status st 'contaminated-or-invalid))
+    (let-values (((hit? st win _pf _wt _lv _c _we _pe)
+                  (epistemic-decision-collapse-lookup! dc 911 0.70 #f 4)))
+      (assert-eq! 'pos-key-lookup-hit hit? #t)
+      (assert-eq! 'pos-key-lookup-status st 'fast-hit)
+      (assert-eq! 'pos-key-lookup-winner win 2))
     (assert-eq! 'bank-safe-boundary (skill-cartridge-bank-safe? bank) #t))
   (displayln "[REFUTE-PROBE] kind=boundary id=cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard"))
 

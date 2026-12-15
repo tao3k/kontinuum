@@ -8,6 +8,8 @@
   and Multi-Owner Yuanxu Benchmark Exclusion.
 -/
 import LeanPoo.Proof.Patch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace UnifiedDecisionEscalationAndDurablePackstore
 
@@ -236,6 +238,20 @@ theorem thm_poo_bench_patch_frame_preserves_exclusion
     simp [bindHardwareProfilePatch, LeanPoo.Proof.Patch.set]
   simpa [LeanPoo.Proof.Patch.then, sealProdExclusionPatch,
          LeanPoo.Proof.Patch.set, LeanPoo.Proof.Patch.apply] using hFrame
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: unifiedDecisionPackstoreEscalationEntry
+  proves: [
+    thm_cross_plane_mutation_fences_both_planes,
+    thm_cross_plane_disjoint_cone_preserved,
+    thm_l2_auto_escalation_never_seals_l0,
+    thm_durable_packstore_provenance_and_crc_gate,
+    thm_durable_hydration_enables_zero_gpu_request_one,
+    thm_multi_owner_benchmarks_disjoint_from_prod,
+    thm_poo_bench_patch_frame_preserves_exclusion
+  ]
 
 end UnifiedDecisionEscalationAndDurablePackstore
 

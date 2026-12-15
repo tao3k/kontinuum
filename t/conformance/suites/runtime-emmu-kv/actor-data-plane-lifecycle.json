@@ -1,0 +1,18 @@
+{
+  "name": "actor-data-plane-lifecycle",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt",
+  "main": "actor_data_plane_lifecycle_spec",
+  "maxSteps": 25,
+  "sources": [
+    "runtime/emmu-kv/features/pd-slab-stage/stage.ss",
+    "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss"
+  ],
+  "implArgs": [
+    "t/conformance/actor-data-plane-lifecycle-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "stLiveCounter' = stLiveCounter + 1,",
+    "mutant": "stLiveCounter' = stLiveCounter + 2,"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "micro-stream-broker",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/actor-race-quorum-stream/micro_stream_broker_spec.qnt",
+  "main": "micro_stream_broker_spec",
+  "sources": [
+    "runtime/concurrency/micro-stream.ss"
+  ],
+  "fault": {
+    "anchor": "submittedItems' = submittedItems + 1,",
+    "mutant": "submittedItems' = submittedItems + 2,"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "lowmem-energy-still-slab",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/hotpath_lowmem_closure_spec.qnt",
+  "main": "live_hotpath_lowmem_closure_spec",
+  "sources": [
+    "std/algorithms/lowmem-energy-store.ss",
+    "std/algorithms/lowmem-keyless-folding.ss",
+    "std/algorithms/lowmem-asymmetric-silicon.ss",
+    "std/algorithms/lowmem-pingpong-stream.ss",
+    "std/algorithms/single-node-lowmem-energy-engine.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twentyseven-lowmem-energy-still-slab-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "lowmem-closure-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ]
+}

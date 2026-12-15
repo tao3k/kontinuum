@@ -211,6 +211,15 @@
             (replay-step! idx prev cur f)
             (assert-state-match! idx cur f)
             (lp cur (cdr rest) (fx+ idx 1)))))
+      (let ((f-jit (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)))
+        (turn-config-fence-begin-shadow! f-jit #t (fx+ +TQCE-MAX-HOST-JITTER-PCT+ 1) #t)
+        (unless (eq? (turn-config-fence-finalize-shadow! f-jit #f +TQCE-PROJ-DFA+ 6) 'rejected-unsafe)
+          (displayln "CONFORMANCE_SHADOW_JITTER_REJECT_FAILED")
+          (exit 1))
+        (turn-config-fence-begin-shadow! f-jit #t +TQCE-MAX-HOST-JITTER-PCT+ #t)
+        (when (eq? (turn-config-fence-finalize-shadow! f-jit #f +TQCE-PROJ-DFA+ 6) 'rejected-unsafe)
+          (displayln "CONFORMANCE_SHADOW_JITTER_ACCEPT_FAILED")
+          (exit 1)))
       (unless (and (engine-contract-admissible? TurnQuiescentConfigEngine.
                      '((gdn-target . 4) (phys-slot-cap . 8)))
                    (not (engine-contract-admissible? TurnQuiescentConfigEngine.

@@ -213,6 +213,12 @@
     (assert-eq! 'fast-from-pool (s32vector-ref from-p 0) 1)
     (assert-eq! 'fast-draft-0 (s32vector-ref out 0) 40)
     (assert-eq! 'fast-hits-1 (lineage-pool-hits lp-fast) 1)
+    ;; Discontinuous chunk append with `insert-sep = 1` must insert `+lp-sep+` so
+    ;; suffix `(40 50 60)` does NOT cross the seam into `(70 80 90)`.
+    (assert-eq! 'fast-append-sep (lineage-pool-append! lp-fast 7 (s32vector 70 80 90 100) 4 1) 4)
+    (assert-eq! 'fast-sep-blocks-cross-seam (lineage-pool-propose-ngram! lp-fast 7 (s32vector 40 50 60) 3 4 2 out from-p) 0)
+    (assert-eq! 'fast-post-sep-hit (lineage-pool-propose-ngram! lp-fast 7 (s32vector 70 80 90) 3 4 2 out from-p) 1)
+    (assert-eq! 'fast-post-sep-draft (s32vector-ref out 0) 100)
     (assert-eq! 'fast-close (lineage-pool-close! lp-fast) #t))
   ;; 0b. Custom non-default `stream-stride = 2`, non-positive stride fallback, and O(1) incremental history buffer reuse!
   (let* ((l2 (lineage-session-create 4 256 2))

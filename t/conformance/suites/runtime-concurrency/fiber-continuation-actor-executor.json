@@ -1,0 +1,29 @@
+{
+  "name": "fiber-continuation-actor-executor",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/fiber-actor-spec-slice/fiber_actor_spec_slice.qnt",
+  "main": "fiber_actor_spec_slice",
+  "sources": [
+    "runtime/concurrency/features/fiber-continuation-lane/lane.ss",
+    "runtime/concurrency/features/actor-executor/executor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/concurrency/runtime-actor-executor-worker-chain-features-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "hot-fiber-preemption-corner",
+      "predicate": "hotCompletedCount >= 1 and verifiedRowsThisWave >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "fiber-actor-isolation-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 30
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "counterfactual-causal-refutation",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/counterfactual_causal_refutation_spec.qnt",
+  "main": "counterfactual_causal_refutation_spec",
+  "maxSteps": 25,
+  "sources": [
+    "std/algorithms/counterfactual-causal-refutation.ss"
+  ],
+  "implArgs": [
+    "t/conformance/counterfactual-causal-refutation-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "preExecRefutations' = if (not(alreadyForbidden) and isDoomed) preExecRefutations + 1 else preExecRefutations,",
+    "mutant": "preExecRefutations' = if (not(alreadyForbidden) and isDoomed) preExecRefutations + 2 else preExecRefutations,"
+  }
+}

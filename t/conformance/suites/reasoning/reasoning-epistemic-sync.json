@@ -1,0 +1,15 @@
+{
+  "name": "reasoning-epistemic-sync",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_epistemic_sync_spec.qnt",
+  "main": "reasoning_epistemic_sync_spec",
+  "sources": [
+    "reasoning/evolution/reasoning-sync-governor.ss",
+    "reasoning/evolution/wave-window-meter.ss",
+    "reasoning/evolution/self-evolution-loop.ss"
+  ],
+  "fault": {
+    "anchor": "harvests: tel.harvests + 1,",
+    "mutant": "harvests: tel.harvests + 2,"
+  }
+}

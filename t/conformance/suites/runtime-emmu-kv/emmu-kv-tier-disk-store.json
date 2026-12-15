@@ -1,0 +1,18 @@
+{
+  "name": "emmu-kv-tier-disk-store",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt",
+  "main": "emmu_kv_tier_disk_store_persistence_spec",
+  "sources": [
+    "runtime/emmu-kv/tier-disk-store.ss",
+    "std/lease/emmu-slab-arena.ss",
+    "std/lease/emmu-slab-storage.ss"
+  ],
+  "implArgs": [
+    "t/conformance/tier-disk-store-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "usedBytes' = usedAfterEvict + ENTRY_BYTES,",
+    "mutant": "usedBytes' = usedAfterEvict + ENTRY_BYTES + 1,"
+  }
+}

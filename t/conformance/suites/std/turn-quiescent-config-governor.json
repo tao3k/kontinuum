@@ -1,0 +1,16 @@
+{
+  "name": "turn-quiescent-config-governor",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt",
+  "main": "turn_quiescent_config_shadow_evolution_spec",
+  "sources": [
+    "std/algorithms/turn-quiescent-config-governor.ss"
+  ],
+  "implArgs": [
+    "t/conformance/turn-quiescent-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "pinnedWaves' = pinnedWaves + 1",
+    "mutant": "pinnedWaves' = pinnedWaves + 2"
+  }
+}

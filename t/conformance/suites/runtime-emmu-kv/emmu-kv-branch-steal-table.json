@@ -1,0 +1,16 @@
+{
+  "name": "emmu-kv-branch-steal-table",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt",
+  "main": "emmu_kv_branch_steal_table_lifecycle_spec",
+  "sources": [
+    "runtime/emmu-kv/branch-steal-table.ss"
+  ],
+  "implArgs": [
+    "t/conformance/branch-steal-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "localQsbrPins' = localQsbrPins + 1,",
+    "mutant": "localQsbrPins' = localQsbrPins + 2,"
+  }
+}

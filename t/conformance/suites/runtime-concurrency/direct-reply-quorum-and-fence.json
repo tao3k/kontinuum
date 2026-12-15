@@ -1,0 +1,13 @@
+{
+  "name": "direct-reply-quorum-and-fence",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/actor-race-quorum-stream/direct_reply_quorum_and_fence_spec.qnt",
+  "main": "direct_reply_quorum_and_fence_spec",
+  "sources": [
+    "runtime/concurrency/race-coordinator.ss"
+  ],
+  "fault": {
+    "anchor": "val nextDone = if (fresh) doneCount + 1 else doneCount",
+    "mutant": "val nextDone = if (fresh) doneCount + 2 else doneCount"
+  }
+}

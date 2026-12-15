@@ -1,0 +1,31 @@
+{
+  "name": "concurrency-pool-actor-teardown",
+  "extends": "native-gxtest",
+  "spec": "dev/proofs/quint/concurrency_pool_actor_teardown_and_atomic_state_negative_mutants.qnt",
+  "main": "concurrency_pool_actor_teardown_and_atomic_state_negative_mutants",
+  "sources": [
+    "runtime/concurrency/features/actor-worker-pool/pool.ss",
+    "runtime/concurrency/features/actor-worker-pool/draft-staging.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/concurrency/actor-worker-pool-single-authority-convergence-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "closed-handle-and-fiber-rollback-corner",
+      "predicate": "not(handleLive) and fiberRollbackFaults >= 1",
+      "mode": "reach",
+      "step": "stepSafe",
+      "maxSamples": 300,
+      "maxSteps": 30
+    },
+    {
+      "name": "teardown-atomic-state-safety",
+      "predicate": "InvSafe",
+      "mode": "refute",
+      "step": "stepSafe",
+      "maxSamples": 300,
+      "maxSteps": 30
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "byzantine-epistemic-mesh",
+  "extends": "quint-itf-gxi",
+  "spec": "dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt",
+  "main": "byzantine_proof_carrying_epistemic_mesh_spec",
+  "maxSteps": 25,
+  "sources": [
+    "std/algorithms/byzantine-epistemic-mesh.ss"
+  ],
+  "implArgs": [
+    "t/conformance/byzantine-epistemic-mesh-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "val clampedVerifyUs = if (verifyBurstUs <= MAX_VERIFY_BUDGET_US) verifyBurstUs else MAX_VERIFY_BUDGET_US",
+    "mutant": "val clampedVerifyUs = if (verifyBurstUs <= MAX_VERIFY_BUDGET_US) verifyBurstUs else MAX_VERIFY_BUDGET_US + 1"
+  }
+}

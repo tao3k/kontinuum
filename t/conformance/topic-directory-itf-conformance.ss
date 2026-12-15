@@ -191,6 +191,8 @@
       (assert-eq! 'bm-roundtrip (expert-bitmap->ids req) '(0 5 63 128 255))
       (assert-eq! 'bm-popcount (expert-bitmap-popcount req) 5)
       (assert-eq! 'bm-cold-misses-bm2 (expert-bitmap-cold-misses req bm2) 3)
+      (assert-eq! 'bm-union-count (expert-bitmap-union-count req bm2) 5)
+      (assert-eq! 'bm-jaccard-partial (fl> (expert-bitmap-jaccard req bm2) 0.35) #t)
       (worker-expert-bitmap-set! adir "w1" bm1)
       (worker-expert-bitmap-set! adir "w2" bm2)
       (let-values (((best _sc cold ov)
