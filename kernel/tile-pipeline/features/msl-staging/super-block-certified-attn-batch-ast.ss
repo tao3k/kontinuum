@@ -226,6 +226,10 @@
                                   (or (>= (+ blk local_blks) eff_hb)
                                       (call cs32_is_org anchor_mask anchor_words blk))))
             (if (not is_anc) ((continue)))
+            ;; Law 9C Theorem EX-1b: hardware exclude_mask strictly dominates Sink/Local/OrgAnchor!
+            (if (call cs32_is_excluded anchor_mask anchor_words blk)
+              ((if (== sg (u 0)) ((+= loc_skip (u 1))))
+               (continue)))
             (+= loc_anc (u 1))
             ,@eval-prefix-blk-stmts)
           ;; Pass 1b: Unconditional Exact Tail `[tail_start .. t_lim)` (disjoint from `[0 .. tail_start)`)!
@@ -265,6 +269,8 @@
           (decl uint mid_end (- eff_hb local_blks))
           (for (decl uint blk (+ sink_blks sg)) (< blk mid_end) (+= blk (u 8))
             (if (call cs32_is_org anchor_mask anchor_words blk) ((continue)))
+            (if (call cs32_is_excluded anchor_mask anchor_words blk)
+              ((+= loc_skip (u 1)) (continue)))
             (if (and (> mass_budget (f 0.0)) (> m_floor (neg (f 1e+29))))
               ((decl ulong env_base (+ env_head (* (call ulong blk) (ul ,D))))
                (decl (device const half4 *) kmu_p  (cast (device const half4 *) (+ K_min env_base)))
@@ -299,8 +305,10 @@
                ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 1))) 'ev_add))))
              (if (== sg (u 0))
                ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 2))) '(+ loc_anc (u 1)))))))))
-         ;; Theorem BC-2: Exact Single-Pass Linear Scan (`ZeroUlpExactCert.` `eps_mass == 0.0` or short prefix)
+         ;; Theorem BC-2 + Law 9C EX-1b: Exact Single-Pass Linear Scan honoring hardware `exclude_mask`
          ((for (decl uint t sg) (< t t_lim) (+= t (u 8))
+            (if (and (< t tail_start) (call cs32_is_excluded anchor_mask anchor_words (shr t (u 5))))
+              ((continue)))
             (if (and (== is_tree (u 1)) (>= t pos0))
               ((decl uint j (- t pos0))
                (if (== (bit-and (shr bmask j) (ul 1)) (ul 0)) ((continue)))))

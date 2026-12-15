@@ -280,14 +280,16 @@
        (tg-array float  sh_m 8)
        (tg-array float  sh_l 8)
        (tg-array float4 sh_o 256)
-       ;; Anchor-First Pass (Theorem C-4 & C-5):
-       ;; Evaluate Sink ∪ LocalTail ∪ OrgContext Causal-Star anchor blocks FIRST
-       ;; so `m_floor` immediately locks at the global attention peak!
+       ;; Anchor-First Pass (Theorem C-4 & C-5) + Law 9C EX-1b Hardware Exclude Precedence:
        (for (decl uint blk (u 0)) (< blk n_blocks) (+= blk (u 1))
          (decl bool is_anc (or (< blk sink_blks)
                                (or (>= (+ blk local_blks) n_blocks)
                                    (call cs32_is_org anchor_mask anchor_words blk))))
          (if (not is_anc) ((continue)))
+         (if (call cs32_is_excluded anchor_mask anchor_words blk)
+           ((if (and (== sg (u 0)) (== lane (u 0)))
+              ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 0))) '(u 1)))))
+            (continue)))
          (if (and (== sg (u 0)) (== lane (u 0)))
            ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 1))) '(u 1)))
             (expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 2))) '(u 1)))))
@@ -321,6 +323,8 @@
        (decl uint loc_eval (u 0))
        (for (decl uint blk (+ sink_blks sg)) (< blk mid_end) (+= blk (u 8))
          (if (call cs32_is_org anchor_mask anchor_words blk) ((continue)))
+         (if (call cs32_is_excluded anchor_mask anchor_words blk)
+           ((+= loc_skip (u 1)) (continue)))
          (if (and (and (> mass_budget (f 0.0)) (< z_alpha (f 1.0e5))) (> m_floor (neg (f 1e+29))))
            ((decl ulong env_base (+ env_head (* (call ulong blk) (ul ,D))))
             (decl (device const half4 *) kmu_p  (cast (device const half4 *) (+ K_min env_base)))
@@ -483,6 +487,10 @@
                                (or (>= (+ blk local_blks) n_blocks)
                                    (call cs32_is_org anchor_mask anchor_words blk))))
          (if (not is_anc) ((continue)))
+         (if (call cs32_is_excluded anchor_mask anchor_words blk)
+           ((if (and (== sg (u 0)) (== lane (u 0)))
+              ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 0))) '(u 1)))))
+            (continue)))
          (if (and (== sg (u 0)) (== lane (u 0)))
            ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 1))) '(u 1)))
             (expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 2))) '(u 1)))))
@@ -506,6 +514,10 @@
             (* (call ulong hkv) (call ulong cap_blks))))
        (for (decl uint blk sink_blks) (< blk mid_end) (+= blk (u 1))
          (if (call cs32_is_org anchor_mask anchor_words blk) ((continue)))
+         (if (call cs32_is_excluded anchor_mask anchor_words blk)
+           ((if (and (== sg (u 0)) (== lane (u 0)))
+              ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 0))) '(u 1)))))
+            (continue)))
          (if (and (and (> mass_budget (f 0.0)) (< z_alpha (f 1.0e5))) (> m_floor (neg (f 1e+29))))
            ((decl ulong env_base (+ env_head (* (call ulong blk) (call ulong D))))
             (decl float mu_dot (f 0.0))
@@ -577,6 +589,11 @@
                     (decl uint wi (shr blk (u 5)))
                     (if (>= wi nwords) ((return false)))
                     (return (!= (bit-and (shr (ref mask wi) (bit-and blk (u 31))) (u 1)) (u 0)))))
+         (exc-fn `(inline-fn bool cs32_is_excluded
+                    ((,(.call L .gptr-ro 'uint) mask) (uint nwords) (uint blk))
+                    (decl uint wi (shr blk (u 5)))
+                    (if (>= wi nwords) ((return false)))
+                    (return (!= (bit-and (shr (ref mask (+ nwords wi)) (bit-and blk (u 31))) (u 1)) (u 0)))))
          (k-env  (%emit-certified-env-range-kernel L))
          (k-d128 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d128 1))
          (k-d256 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d256 2))
@@ -588,7 +605,7 @@
          (khm    (emit-holographic-moe-corouter-kernels L))
          (kle    (emit-logit-entropy-sensor-kernels L)))
     (emit-msl-sexpr (append (list 'msl-unit '(include <metal_stdlib>) '(using metal)
-                                  p-str sig-fn anc-fn k-env k-d128 k-d256 k-d512 k-gen)
+                                  p-str sig-fn anc-fn exc-fn k-env k-d128 k-d256 k-d512 k-gen)
                             kbats
                             kmimos
                             khm

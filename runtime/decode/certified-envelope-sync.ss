@@ -33,6 +33,7 @@
   certified-wave-ctrl-total-words
   certified-write-wave-ctrl-cert-table!
   certified-upload-org-anchors-mask!
+  certified-upload-org-excludes-mask!
   certified-env-dispatch-range-1cb!
   CertifiedEnvelopeSync.)
 
@@ -166,6 +167,35 @@
           anchor-blocks)
         (gpu-prog-write-u32! prog bid 0 mask aw)
         (slot-set-count! s cnt)
+        (set! total cnt)))
+    total))
+
+;; Upload Law 9C hardware `exclude_mask` into the upper half `[aw .. 2*aw)` (byte offset `aw * 4`)
+;; of `anchor_mask_bid`, strictly disjoint from `anchor_mask[0 .. aw)` (`Theorem EX-1a`).
+(def (certified-upload-org-excludes-mask!
+       prog
+       (layers : :vector)
+       (exclude-blocks : :list)
+       slot-anchor-words slot-cap-blocks slot-anchor-mask-bid) => :fixnum
+  (let ((total 0))
+    (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length layers)))
+      (let* ((s    (vector-ref layers i))
+             (aw   (:- (slot-anchor-words s) :fixnum))
+             (capb (:- (slot-cap-blocks s) :fixnum))
+             (bid  (:- (slot-anchor-mask-bid s) :fixnum))
+             (mask (make-u32vector aw 0))
+             (cnt  0))
+        (for-each
+          (lambda (blk)
+            (when (and (fixnum? blk) (fx>= blk 0) (fx< blk capb))
+              (let* ((wi  (fxarithmetic-shift-right blk 5))
+                     (bit (fxarithmetic-shift-left 1 (fxand blk 31)))
+                     (old (u32vector-ref mask wi)))
+                (when (fx= (fxand old bit) 0)
+                  (u32vector-set! mask wi (fxior old bit))
+                  (set! cnt (fx+ cnt 1))))))
+          exclude-blocks)
+        (gpu-prog-write-u32! prog bid (fx* aw 4) mask aw)
         (set! total cnt)))
     total))
 

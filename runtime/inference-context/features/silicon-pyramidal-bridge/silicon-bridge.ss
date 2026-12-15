@@ -38,6 +38,8 @@
   ics-emmu-kv-slab-mount-admissible?
   ics-capture-emmu-kv-slab!
   ics-mount-emmu-kv-slab!
+  ics-capture-global-emmu-kv-slab!
+  ics-mount-global-emmu-kv-slab!
   ics-free-emmu-kv-slab!)
 
 (defstruct ics-gpu-attn-layer-info
@@ -458,6 +460,79 @@
                             (dst-off (fx* (fx+ (fx* h l.kv-cap) dst-pos) l.head-dim 4)))
                         (set! blits (cons (vector ksnp src-off l.k-bid dst-off head-slice-b) blits))
                         (set! blits (cons (vector vsnp src-off l.v-bid dst-off head-slice-b) blits)))))))))
+          sb.layer-bufs)
+        (%submit-emmu-kv-blit-batch! prog (reverse blits))
+        #t))))
+
+;; Capture ONLY Global attention layers (`swa-win == 0`) for `[src-pos .. src-pos + tok-len)`
+;; in 1 CB (`Theorem EX-2f`: zero SWA ring-buffer conflict, zero causal echo in downstream KV!).
+(def (ics-capture-global-emmu-kv-slab!
+       prog
+       (topo : ics-gpu-topology)
+       (src-pos : :fixnum)
+       (tok-len : :fixnum)) => ics-emmu-kv-slab
+  (let* ((layers (ics-gpu-topology-attn-layers topo))
+         (n      (vector-length layers))
+         (seen   (make-hash-table))
+         (bufs   '())
+         (blits  '())
+         (tot-b  0))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((l (vector-ref layers i)))
+        (using (ly l :- ics-gpu-attn-layer-info)
+          (when (and (fx= ly.swa-win 0)
+                     (fx<= (fx+ src-pos tok-len) ly.kv-cap)
+                     (not (hash-key? seen ly.k-bid)))
+            (hash-put! seen ly.k-bid #t)
+            (let* ((kb   (ics-layer-emmu-kv-slab-byte-size ly tok-len))
+                   (ksnp (gpu-prog-alloc-raw-buf! prog kb 1))
+                   (vsnp (gpu-prog-alloc-raw-buf! prog kb 1)))
+              (set! tot-b (+ tot-b (* 2 kb)))
+              (set! bufs (cons (vector i ksnp vsnp kb) bufs))
+              (if (eq? ly.dtype 'f16)
+                (let ((src-off (fx* src-pos ly.h-kv ly.head-dim 2)))
+                  (set! blits (cons (vector ly.k-bid src-off ksnp 0 kb) blits))
+                  (set! blits (cons (vector ly.v-bid src-off vsnp 0 kb) blits)))
+                (let ((head-slice-b (fx* tok-len ly.head-dim 4)))
+                  (do ((h 0 (fx+ h 1))) ((fx>= h ly.h-kv))
+                    (let ((src-off (fx* (fx+ (fx* h ly.kv-cap) src-pos) ly.head-dim 4))
+                          (dst-off (fx* h head-slice-b)))
+                      (set! blits (cons (vector ly.k-bid src-off ksnp dst-off head-slice-b) blits))
+                      (set! blits (cons (vector ly.v-bid src-off vsnp dst-off head-slice-b) blits)))))))))))
+    (%submit-emmu-kv-blit-batch! prog (reverse blits))
+    (make-ics-emmu-kv-slab tok-len src-pos tot-b (reverse bufs) #f)))
+
+;; Mount a captured Global-only `EMUU-KV` slab back into `[dst-pos .. dst-pos + tok-len)`
+;; on Global layers (`swa-win == 0`) in 1 CB (`< 0.1 ms` DMA, SWA ring buffers untouched!).
+(def (ics-mount-global-emmu-kv-slab!
+       prog
+       (topo : ics-gpu-topology)
+       (slab : ics-emmu-kv-slab)
+       (dst-pos : :fixnum)) => :boolean
+  (using (sb slab :- ics-emmu-kv-slab)
+    (if sb.freed?
+      #f
+      (let* ((layers (ics-gpu-topology-attn-layers topo))
+             (blits  '()))
+        (for-each
+          (lambda (ent)
+            (let* ((li   (:- (vector-ref ent 0) :fixnum))
+                   (ksnp (:- (vector-ref ent 1) :fixnum))
+                   (vsnp (:- (vector-ref ent 2) :fixnum))
+                   (kb   (:- (vector-ref ent 3) :fixnum))
+                   (ly   (vector-ref layers li)))
+              (using (l ly :- ics-gpu-attn-layer-info)
+                (when (and (fx= l.swa-win 0) (fx<= (fx+ dst-pos sb.token-len) l.kv-cap))
+                  (if (eq? l.dtype 'f16)
+                    (let ((dst-off (fx* dst-pos l.h-kv l.head-dim 2)))
+                      (set! blits (cons (vector ksnp 0 l.k-bid dst-off kb) blits))
+                      (set! blits (cons (vector vsnp 0 l.v-bid dst-off kb) blits)))
+                    (let ((head-slice-b (fx* sb.token-len l.head-dim 4)))
+                      (do ((h 0 (fx+ h 1))) ((fx>= h l.h-kv))
+                        (let ((src-off (fx* h head-slice-b))
+                              (dst-off (fx* (fx+ (fx* h l.kv-cap) dst-pos) l.head-dim 4)))
+                          (set! blits (cons (vector ksnp src-off l.k-bid dst-off head-slice-b) blits))
+                          (set! blits (cons (vector vsnp src-off l.v-bid dst-off head-slice-b) blits))))))))))
           sb.layer-bufs)
         (%submit-emmu-kv-blit-batch! prog (reverse blits))
         #t))))

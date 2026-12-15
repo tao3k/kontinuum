@@ -332,7 +332,10 @@
                                              +AUTHORITY-NL-LIFTER+
                                              +AUTHORITY-SIGNED-POLICY+)))
                  (tenant (or (%prop-ci props "TENANT_DOMAIN") p-ten))
-                 (tags   (let ((ts (.ref h 'tags))) (if (list? ts) ts '())))
+                 (tags   (let* ((ts (.ref h 'tags))
+                                (base (if (list? ts) ts '()))
+                                (enr  (%split-ids (%prop-ci props "ENRICHED_TAGS"))))
+                           (if (null? enr) base (ics-babel-dedup-strings (append base enr)))))
                  (metas  (filter (lambda (pr) (and (pair? pr) (ics-org-emmu-meta-key? (car pr)))) props))
                  (own-blks (filter (lambda (b)
                                      (let ((bs (ics-org-babel-block-byte-start b)))

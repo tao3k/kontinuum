@@ -379,6 +379,7 @@
                                (or (>= (+ blk local_blks) eff_hb)
                                    (call cs32_is_org anchor_mask anchor_words blk))))
          (if (not is_anc) ((continue)))
+         (if (call cs32_is_excluded anchor_mask anchor_words blk) ((continue)))
          (+= loc_anc (u 1))
          (decl uint t_base (shl blk (u 5)))
          (for (decl uint sub (u 0)) (< sub (u 32)) (+= sub (u 8))
@@ -563,6 +564,8 @@
        ;; Split-K Disjoint Middle Blocks with 8× Shared Envelope + Collective Annihilation + Free-Ride
        (for (decl uint blk p_bstart) (< blk p_bend) (+= blk (u 1))
          (if (call cs32_is_org anchor_mask anchor_words blk) ((continue)))
+         (if (call cs32_is_excluded anchor_mask anchor_words blk)
+           ((if val ((+= loc_skip (u 1)))) (continue)))
          (decl ulong env_base (+ env_head (* (call ulong blk) (ul ,D))))
          (if (< tid (u ,d4))
            ((decl (device const half4 *) kmu_p  (cast (device const half4 *) (+ K_min env_base)))

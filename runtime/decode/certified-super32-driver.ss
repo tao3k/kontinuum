@@ -2,28 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Law 7 Single-CB GPU-Resident Anchor-First Certified Super32 Attention Bank
-;;; & Streaming Multi-Token `graph-tape-encoder` Op-Rewriter
+;;; Law 7 + Law 9C Single-CB GPU-Resident Certified Super32 Attention Bank & Op-Rewriter
 ;;; (`runtime/decode/certified-super32-driver.ss`, RFC-0006 & ADR-0246).
-;;;
-;;; Formal Proofs: `CertifiedContinuumSuper32Safety.lean` (Theorems C-1..C-8 &
-;;; `[RED-NEG-C-1..5]`) + `ics_certified_continuum_super32_spec.qnt`.
-;;;
-;;; Key Properties:
-;;;   - ZERO binary Dual Mode: ONE unified GPU kernel serves ALL
-;;;     `InformationCertificate.` tiers (`ZeroUlpExactCert.`,
-;;;     `ArgmaxInvariantCert.`, `BoundedKlCert.`, `CanonicalQuotientCert.`).
-;;;   - ZERO host KV/Q readbacks & ZERO extra Command Buffers: inside the SAME
-;;;     decode CB right before `+mg-op-gqa-attn+`, emits:
-;;;       1) O(1) incremental GPU `[K_min, K_max]` tail-block envelope update
-;;;          (`kont_gqa_certified_env_range_f16`, 1 block per decode step!),
-;;;       2) Anchor-First Directed-Affine Certified Super32 Attention
-;;;          (`kont_gqa_certified_super32_f16_d{128,256,512}` / `_generic`).
-;;;   - Dedicated GPU library slot `+gqa-certified-super32-lib-slot+ = 2`
-;;;     (zero conflict with slots 0, 1, 3, 4, 5, 6, 7).
-;;;   - Model-blind global FP16 discovery (SWA & GDN excluded automatically).
-;;;   - Explicit leak-free `certified-super32-bank-free!`.
-;;;   - Strictly ZERO C/FFI imports, ZERO raw OS mutexes, ZERO mutable globals.
+;;; Proofs: `CertifiedContinuumSuper32Safety.lean`, `HardwareExcludeMaskMconeAndOrgEnrichPersistenceSafety.lean`.
+;;; Pure Gerbil Scheme: ZERO C/FFI, ZERO raw OS mutexes, ZERO mutable globals.
 
 (import (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-ast
@@ -54,6 +36,8 @@
   certified-super32-bank-set-certificate!
   certified-super32-bank-set-org-anchors!
   certified-super32-bank-clear-org-anchors!
+  certified-super32-bank-set-org-excludes!
+  certified-super32-bank-clear-org-excludes!
   certified-super32-bank-invalidate-envelopes!
   certified-super32-bank-sync-range!
   certified-super32-bank-sync-full!
@@ -258,7 +242,8 @@
                                      (fx= (fxmodulo h-q h-kv) 0))
                               (let* ((mn-b (gpu-prog-alloc-raw-buf! prog env-sz 0))
                                      (mx-b (gpu-prog-alloc-raw-buf! prog mx-sz 0))
-                                     (am-b (gpu-prog-alloc-raw-buf! prog (fx* awords 4) 0)))
+                                     ;; Packed `anchor_mask[0..aw)` + `exclude_mask[aw..2*aw)` (`Theorem EX-1a`)
+                                     (am-b (gpu-prog-alloc-raw-buf! prog (fx* awords 8) 0)))
                                 (if (or (< mn-b 0) (< mx-b 0) (< am-b 0))
                                   (begin
                                     (when (>= mn-b 0) (gpu-prog-free-buf! prog mn-b))
@@ -266,7 +251,7 @@
                                     (when (>= am-b 0) (gpu-prog-free-buf! prog am-b))
                                     (lp (fx+ i 1) lidx acc))
                                   (begin
-                                    (gpu-prog-write-u32! prog am-b 0 (make-u32vector awords 0) awords)
+                                    (gpu-prog-write-u32! prog am-b 0 (make-u32vector (fx* awords 2) 0) (fx* awords 2))
                                     (lp (fx+ i 1) (fx+ lidx 1)
                                         (cons (make-certified-super32-layer-slot
                                                 lidx i q-b k-b v-b o-b mn-b mx-b am-b awords
@@ -326,9 +311,6 @@
   (void))
 
 ;; Update active `InformationCertificate.` in-place in GPU `wave_ctrl` (`Theorem ZM-1b`).
-;; Returns `#t` ONLY if active Split-K needs a one-time structural promotion from exact-only
-;; 1-stage Split-K to unified 3-stage certified Split-K; returns `#f` (`0` CPU tape recompiles!)
-;; on ALL non-Split-K transitions and ALL subsequent Split-K transitions!
 (def (certified-super32-bank-set-certificate! (bank : certified-super32-bank) cert) => :boolean
   (using (b bank :- certified-super32-bank)
     (let* ((nc      (coerce-information-certificate cert))
@@ -364,6 +346,25 @@
 
 (def (certified-super32-bank-clear-org-anchors! (bank : certified-super32-bank)) => :void
   (certified-super32-bank-set-org-anchors! bank '())
+  (void))
+
+;; Upload Law 9C hardware `exclude_mask` (`Theorem EX-1a/1b`); promotes Split-K to unified 3-stage when non-empty.
+(def (certified-super32-bank-set-org-excludes!
+       (bank : certified-super32-bank)
+       (exclude-blocks : :list)) => :fixnum
+  (using (b bank :- certified-super32-bank)
+    (let ((cnt (certified-upload-org-excludes-mask!
+                 b.prog b.layers exclude-blocks
+                 certified-super32-layer-slot-anchor-words
+                 certified-super32-layer-slot-cap-blocks
+                 certified-super32-layer-slot-anchor-mask-bid)))
+      (when (and (fx> cnt 0) (certified-mimo-splitk-bundle? b.splitk-bundle))
+        (set! (certified-mimo-splitk-bundle-unified-cert-tape?
+                (:- b.splitk-bundle certified-mimo-splitk-bundle)) #t))
+      cnt)))
+
+(def (certified-super32-bank-clear-org-excludes! (bank : certified-super32-bank)) => :void
+  (certified-super32-bank-set-org-excludes! bank '())
   (void))
 
 (def (certified-super32-bank-invalidate-envelopes! (bank : certified-super32-bank)) => :void
@@ -477,12 +478,7 @@
 ;; (`BatchedCertifiedSuper32AndStackSafety.lean` Theorems BC-1..BC-3 & `[RED-NEG-BC-3]`):
 ;;   - Fail-closed bypass whenever `gpu-program-oopp-compacted?` is `#t` (`layer_kv_pos[l] != pos0`).
 ;;   - `B = 1` linear: delegates to `certified-super32-bank-prepare-step!` (Theorem C-11
-;;     zero-invalidation streaming!) and updates `wave_ctrl`.
-;;   - `B in [2..16]` OR non-linear (`is_tree in {1, 2}`, incl. trailing-compacted
-;;     `eff-K = 1` `M-Cone`): syncs `[0 .. hist_end)` ONCE per `(emuu-kv-write-epoch,
-;;     emuu-kv-compaction-epoch)` (catching equal-length prompt overwrites fail-closed while
-;;     performing `0` rebuilds across multi-step immutable-prefix `M-Cone`!), updates
-;;     `16 B` `wave_ctrl` with ZERO tape invalidation!
+;; Single-CB auto pre-submit (`B=1` linear and `B in [2..16]` / Tree / M-Cone).
 (def (certified-super32-bank-auto-pre-submit!
        (bank : certified-super32-bank)
        (tenc : graph-tape-encoder)
@@ -552,13 +548,7 @@
         (set! b.auto-waves (fx+ b.auto-waves 1)))))
   (void))
 
-;; Install 100% GPU-Resident Zero-Re-Encode 1-CB Unified Op-Rewriter + Pre-Submit Hook:
-;;   - `B == 1` linear: O(1) tail envelope update + `kont_gqa_certified_super32_f16_d*`
-;;     (patched in-place via `tape-patch-record-pos-plus-one!`).
-;;   - `B in [2..16]` OR non-linear (`is_tree in {1, 2}` `Trace-JIT` / Tree / `M-Cone`):
-;;     `kont_gqa_certified_super32_batch_f16_d*` reading GPU-authoritative `MgCertifiedPlan`
-;;     (`%active-plan-buf`) and `wave_ctrl` (patched in-place via `tape-patch-record-batch-mul!`)!
-;; Strictly inside the SAME single Metal 3 Command Buffer with ZERO CPU re-encode!
+;; Install 1-CB unified Certified Super32 op-rewriter + pre-submit hook.
 (def (certified-super32-bank-install-rewriter!
        (tenc : graph-tape-encoder)
        (bank : certified-super32-bank))
@@ -792,6 +782,7 @@
   .free!: certified-super32-bank-free!
   .set-certificate!: certified-super32-bank-set-certificate!
   .set-org-anchors!: certified-super32-bank-set-org-anchors!
+  .set-org-excludes!: certified-super32-bank-set-org-excludes!
   .prepare-step!: certified-super32-bank-prepare-step!
   .with-rewriter: with-certified-super32-rewriter
   .stats: certified-super32-bank-stats)

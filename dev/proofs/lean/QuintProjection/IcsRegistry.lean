@@ -19,12 +19,13 @@ import QuintProjection.IcsOrgBabelGqlCompressionSpec
 import QuintProjection.IcsOrgNativeUnifiedMetadataSpec
 import QuintProjection.IcsOrgSexprLateralMvccMconeSpec
 import QuintProjection.IcsFoldedTreeIndexSymbioticKvSpec
+import QuintProjection.IcsHardwareExcludeMconeOrgEnrichSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (20/20 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (21/21 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -111,6 +112,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_folded_tree_index_symbiotic_kv_spec.qnt"
       "ics_folded_tree_index_symbiotic_kv_spec"
-      (fun _ => IcsFoldedTreeIndexSymbioticKv.artifact) ]
+      (fun _ => IcsFoldedTreeIndexSymbioticKv.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_hardware_exclude_mcone_org_enrich_spec.qnt"
+      "ics_hardware_exclude_mcone_org_enrich_spec"
+      (fun _ => IcsHardwareExcludeMconeOrgEnrich.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

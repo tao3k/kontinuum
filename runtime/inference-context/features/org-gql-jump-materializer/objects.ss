@@ -27,7 +27,8 @@
         "./holographic-corouting.ss"
         "./org-metadata-ssot.ss"
         "./org-elements-sexpr-search.ss"
-        "./uncompressed-kv-precision-search.ss")
+        "./uncompressed-kv-precision-search.ss"
+        "./org-symbiotic-enrich-persistence.ss")
 
 (export
   OrgGqlJumpMaterializer.
@@ -39,6 +40,7 @@
   IsoGqlOrgTranslator.
   SymbioticMachineCalibrator.
   UncompressedEmmuKvDirectory.
+  OrgSymbioticEnrichPersister.
   MultiTierResidencyAllocator.
   ContextDecodeResonanceBus.
   HolographicCoRouting.
@@ -95,6 +97,9 @@
   calibrate-query: symbiotic-machine-calibrate-query
   calibrate-enrichments: symbiotic-machine-calibrate-enrichments
   plan-uncompressed-kv-search: ics-plan-uncompressed-kv-precision-search
+  plan-hardware-exclude-search: ics-plan-uncompressed-kv-hardware-exclude-search
+  enrich-persister: OrgSymbioticEnrichPersister.
+  persist-calibrated-enrichments: ics-persist-calibrated-enrichments-to-org
   extract-epistemic-graph: ics-extract-org-epistemic-graph
   project-sexpr-mvcc-interlock: ics-project-org-sexpr-mvcc-interlock
   unified-dred-blast-radius: ics-org-sexpr-unified-dred-blast-radius

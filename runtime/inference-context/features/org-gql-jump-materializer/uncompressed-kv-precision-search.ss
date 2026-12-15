@@ -51,11 +51,13 @@
   (struct-out ics-uncompressed-kv-section-entry)
   (struct-out ics-uncompressed-kv-directory)
   (struct-out ics-uncompressed-kv-search-plan)
+  (struct-out ics-hardware-exclude-retarget-plan)
   UncompressedEmmuKvDirectory.
   ics-graph-syntax-program->iso-gql-ast
   ics-iso-gql-ast->graph-syntax-program
   ics-build-uncompressed-kv-directory
-  ics-plan-uncompressed-kv-precision-search)
+  ics-plan-uncompressed-kv-precision-search
+  ics-plan-uncompressed-kv-hardware-exclude-search)
 
 ;; ============================================================================
 ;; 1. Records & Physical Super32 Block Directory (`kv-compression-loss = 0`)
@@ -80,7 +82,8 @@
    (resident-ids        : :list)
    (total-tokens        : :fixnum)
    (total-blocks        : :fixnum)
-   (kv-compression-loss : :fixnum)) ;; ALWAYS `0`
+   (kv-compression-loss : :fixnum)  ;; ALWAYS `0`
+   (causal-isolated-ids : :list))   ;; section IDs mounted with zero cross-sibling causal echo (`Theorem EX-2f`)
   transparent: #t
   final: #t)
 
@@ -205,7 +208,9 @@
 
 ;; Build exact physical Super32 block directory from mounted section token spans:
 ;; `span-records`: list of `(section-id subtree-id stratum tok-start tok-end raw-bytes mode)`.
-(def (ics-build-uncompressed-kv-directory (span-records : :list)) => ics-uncompressed-kv-directory
+(def (ics-build-uncompressed-kv-directory
+       (span-records : :list)
+       causal-isolated-ids: (causal-isolated-ids : :list := '())) => ics-uncompressed-kv-directory
   (let ((by-id (make-hash-table))
         (ents  '())
         (rids  '())
@@ -231,7 +236,7 @@
       span-records)
     (let ((tot-b (if (fx> max-t 0) (fxarithmetic-shift-right (fx+ max-t 31) 5) 0)))
       (make-ics-uncompressed-kv-directory
-        (reverse ents) by-id (reverse rids) max-t tot-b 0))))
+        (reverse ents) by-id (reverse rids) max-t tot-b 0 causal-isolated-ids))))
 
 (def (%collect-sorted-blocks (dir : ics-uncompressed-kv-directory) (section-ids : :list)) => :list
   (let ((ht (ics-uncompressed-kv-directory-entry-by-id dir))
@@ -309,3 +314,134 @@
               (make-ics-uncompressed-kv-search-plan
                 #t 'in-place-surgical-retarget 'uncompressed-kv-surgical-retarget-admitted
                 crec focal-ids lat-wits pin-secs '() anc-blks cold-blks 0 0))))))))
+
+;; ============================================================================
+;; 4. Law 9C Hardware `exclude_mask` Fail-Closed Admission Planner (`Theorems EX-2a..2e`)
+;; ============================================================================
+
+(defstruct ics-hardware-exclude-retarget-plan
+  ((admitted?            : :boolean)
+   (mode                 : :symbol)   ;; 'in-place-surgical-retarget | 'in-place-hardware-exclude-retarget | 'dred-slab-reassembly-required | 'query-rejected
+   (reason               : :symbol)
+   (base-plan            : ics-uncompressed-kv-search-plan)
+   (anchor-blocks        : :list)     ;; sorted Super32 blocks for `anchor_mask[0..aw)` (disjoint from `exclude-blocks`)
+   (exclude-blocks       : :list)     ;; sorted Super32 blocks for `exclude_mask[aw..2*aw)` (`Theorem EX-1a/1b`)
+   (excised-in-kv-ids    : :list)
+   (masked-query-prefill? : :boolean)
+   (base-re-prefill-toks : :fixnum)   ;; `0` when hardware-excluded or no retractions!
+   (kv-compression-loss  : :fixnum))  ;; ALWAYS `0`
+  transparent: #t
+  final: #t)
+
+;; Check whether EVERY excised section lies strictly outside active SWA window
+;; (`swa-window = 0 ∨ tok-end + swa-window <= base-len`) AND inside complete Super32
+;; prefix blocks (`tok-end <= (base-len >> 5) << 5`), AND shares ZERO Super32 blocks
+;; with ANY MVCC-visible resident section (`Theorems EX-2a..2e`).
+(def (ics-plan-uncompressed-kv-hardware-exclude-search
+       (idx : epistemic-org-graph-index)
+       (dir : ics-uncompressed-kv-directory)
+       (ctx : epistemic-mvcc-query-ctx)
+       raw-query
+       has-gdn-layers?:       (has-gdn-layers? : :boolean := #f)
+       swa-window:            (swa-window : :fixnum := 0)
+       masked-query-prefill?: (masked-query-prefill? : :boolean := #t)
+       lateral-rels:          (lateral-rels : :list := '(contradicts supersedes causes supports depends-on after babel-var babel-noweb babel-call))
+       max-hops:              (max-hops : :fixnum := 2)
+       calibrator:            (calibrator SymbioticMachineCalibrator.))
+  => ics-hardware-exclude-retarget-plan
+  (let* ((bp   (ics-plan-uncompressed-kv-precision-search
+                 idx dir ctx raw-query
+                 lateral-rels: lateral-rels max-hops: max-hops calibrator: calibrator))
+         (bmd  (ics-uncompressed-kv-search-plan-mode bp))
+         (exc  (ics-uncompressed-kv-search-plan-excised-in-kv-ids bp))
+         (anc  (ics-uncompressed-kv-search-plan-anchor-blocks bp))
+         (tot  (ics-uncompressed-kv-directory-total-tokens dir)))
+    (cond
+      ((eq? bmd 'query-rejected)
+       (make-ics-hardware-exclude-retarget-plan
+         #f 'query-rejected (ics-uncompressed-kv-search-plan-reason bp)
+         bp '() '() '() #f 0 0))
+      ((null? exc)
+       (make-ics-hardware-exclude-retarget-plan
+         #t 'in-place-surgical-retarget 'uncompressed-kv-surgical-retarget-admitted
+         bp anc '() '() #f 0 0))
+      ;; Theorem EX-2c: Hybrid GDN recurrent state already folded resident prefix -> fail closed!
+      (has-gdn-layers?
+       (make-ics-hardware-exclude-retarget-plan
+         #f 'dred-slab-reassembly-required 'hybrid-gdn-requires-dred-reassembly
+         bp anc '() exc #f tot 0))
+      ;; Theorem EX-2d: Query delta-prefill MUST execute through masked CertifiedSuper32!
+      ((not masked-query-prefill?)
+       (make-ics-hardware-exclude-retarget-plan
+         #f 'dred-slab-reassembly-required 'unmasked-query-prefill-requires-dred
+         bp anc '() exc #f tot 0))
+      (else
+       (let* ((ht       (ics-uncompressed-kv-directory-entry-by-id dir))
+              (exc-ht   (let ((t (make-hash-table))) (for-each (lambda (id) (hash-put! t id #t)) exc) t))
+              (vis-ids  (filter (lambda (id) (not (hash-key? exc-ht id)))
+                                (ics-uncompressed-kv-directory-resident-ids dir)))
+              (pfx-end  (fxarithmetic-shift-left (fxarithmetic-shift-right tot 5) 5))
+              (swa-bad? (let lp ((xs exc))
+                          (and (pair? xs)
+                               (let ((e (hash-ref ht (car xs) #f)))
+                                 (or (and e (fx> swa-window 0)
+                                          (fx> (fx+ (ics-uncompressed-kv-section-entry-tok-end e) swa-window) tot))
+                                     (lp (cdr xs)))))))
+              (tail-bad? (let lp ((xs exc))
+                           (and (pair? xs)
+                                (let ((e (hash-ref ht (car xs) #f)))
+                                  (or (and e (fx> (ics-uncompressed-kv-section-entry-tok-end e) pfx-end))
+                                      (lp (cdr xs)))))))
+              (excl-blks (%collect-sorted-blocks dir exc))
+              (vis-blks  (%collect-sorted-blocks dir vis-ids))
+              (vis-bht   (let ((t (make-hash-table))) (for-each (lambda (b) (hash-put! t b #t)) vis-blks) t))
+              (ovl-bad?  (let lp ((bs excl-blks))
+                           (and (pair? bs)
+                                (or (hash-key? vis-bht (car bs))
+                                    (lp (cdr bs))))))
+              ;; Theorem EX-2f: Multi-layer causal-echo completeness!
+              ;; Unless an excised section `e` was mounted with causal isolation, ANY
+              ;; visible section `v` sitting causally after `e` (`v.tok-end > e.tok-start`)
+              ;; carries Layer `1..L-1` KV echoes of `e` -> MUST fail closed to DRed!
+              (iso-ids   (ics-uncompressed-kv-directory-causal-isolated-ids dir))
+              (echo-bad? (let lp ((xs exc))
+                           (and (pair? xs)
+                                (let* ((eid (car xs))
+                                       (e   (hash-ref ht eid #f)))
+                                  (or (and e
+                                           (not (member eid iso-ids))
+                                           (let vlp ((vs vis-ids))
+                                             (and (pair? vs)
+                                                  (let ((v (hash-ref ht (car vs) #f)))
+                                                    (or (and v (fx> (ics-uncompressed-kv-section-entry-tok-end v)
+                                                                    (ics-uncompressed-kv-section-entry-tok-start e)))
+                                                        (vlp (cdr vs)))))))
+                                      (lp (cdr xs))))))))
+         (cond
+           ;; Theorem EX-2e: Retracted section inside active SWA window -> fail closed!
+           (swa-bad?
+            (make-ics-hardware-exclude-retarget-plan
+              #f 'dred-slab-reassembly-required 'swa-tail-retraction-requires-dred
+              bp anc '() exc #f tot 0))
+           ;; Retracted section inside trailing partial `< 32`-token block -> fail closed!
+           (tail-bad?
+            (make-ics-hardware-exclude-retarget-plan
+              #f 'dred-slab-reassembly-required 'partial-tail-block-requires-dred
+              bp anc '() exc #f tot 0))
+           ;; Theorem EX-2a: Partial Super32 block overlap with visible section -> fail closed!
+           (ovl-bad?
+            (make-ics-hardware-exclude-retarget-plan
+              #f 'dred-slab-reassembly-required 'partial-block-overlap-requires-dred
+              bp anc '() exc #f tot 0))
+           ;; Theorem EX-2f: Downstream visible KV carries multi-layer causal echo -> fail closed!
+           (echo-bad?
+            (make-ics-hardware-exclude-retarget-plan
+              #f 'dred-slab-reassembly-required 'causal-echo-in-downstream-kv-requires-dred
+              bp anc '() exc #f tot 0))
+           ;; Theorem EX-2b: All 5 physical invariants hold -> admit 0-re-prefill hardware exclude!
+           (else
+            (let* ((ebht     (let ((t (make-hash-table))) (for-each (lambda (b) (hash-put! t b #t)) excl-blks) t))
+                   (clean-an (filter (lambda (b) (not (hash-key? ebht b))) anc)))
+              (make-ics-hardware-exclude-retarget-plan
+                #t 'in-place-hardware-exclude-retarget 'hardware-exclude-mask-retarget-admitted
+                bp clean-an excl-blks exc #t 0 0)))))))))
