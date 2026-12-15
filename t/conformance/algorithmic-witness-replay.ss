@@ -16,7 +16,11 @@
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/std/algorithms/epistemic-frontier-kernels
         :tao3k/kontinuum/reasoning/evidence/proto-slot-slab
-        :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl)
+        :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl
+        :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
+        :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
+        :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
+        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock)
 
 (export main)
 
@@ -121,6 +125,115 @@
         (displayln "[WITNESS-UNREJECTED] bad-bloom=" bad-bloom? " self-grad=" self-grad?)
         (exit 0)))))
 
+(def (replay-ascent-stale-epoch wit)
+  (let* ((cap       (jref wit "domainCap"))
+         (fact-ep   (jref wit "factEpoch"))
+         (alive?    (jref wit "branchAlive"))
+         (dmask     (jref wit "deltaMask"))
+         (cur-st    (jref wit "curStratum"))
+         (next-st   (jref wit "nextStratum"))
+         (st        (ascent-fixpoint-create cap 1))
+         (_         (ascent-fixpoint-lineage-retract! st 0)) ;; epoch -> 2
+         (cur-ep    (ascent-fixpoint-epoch st))
+         (ok-str?   (ascent-fixpoint-advance-stratum! st cur-st))
+         (bad-str?  (ascent-fixpoint-advance-stratum! st next-st))
+         (bad-adm?  (ascent-fixpoint-delta-admit! st dmask fact-ep alive?))
+         (known0    (ascent-fixpoint-known-mask st))
+         (ok-adm?   (ascent-fixpoint-delta-admit! st dmask cur-ep #t)))
+    (unless (and ok-str? ok-adm? (fx= cur-ep 2))
+      (displayln "[WITNESS-CONTROL-FAIL] ok-str=" ok-str? " ok-adm=" ok-adm? " cur-ep=" cur-ep)
+      (exit 0))
+    (if (and (not bad-adm?) (not bad-str?) (fx= known0 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] ascent-fixpoint rejected stale-epoch M6 delta and stratum regression")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] bad-adm=" bad-adm? " bad-str=" bad-str? " known0=" known0)
+        (exit 0)))))
+
+(def (replay-hierarchical-ring-bound wit exp act)
+  (let* ((max-slots (jref wit "maxSlots"))
+         (slot-b    (jref wit "slotBytes"))
+         (m         (jref wit "milestones"))
+         (max-c     (jref exp "maxAllowedCost"))
+         (flat-c    (jref act "observedOptCost"))
+         (st        (resume-ring-create max-slots slot-b)))
+    (let lp ((i 0))
+      (when (fx< i m)
+        (resume-ring-append-commit! st #t)
+        (lp (fx+ i 1))))
+    (let ((ring-b (resume-ring-active-bytes st))
+          (dur    (resume-ring-durable-milestones st))
+          (comps  (resume-ring-compactions st)))
+      (unless (and (fx= dur m) (fx>= comps 1))
+        (displayln "[WITNESS-CONTROL-FAIL] dur=" dur " comps=" comps)
+        (exit 0))
+      (if (and (fx<= ring-b max-c) (fx< ring-b flat-c))
+        (begin
+          (displayln "[WITNESS-REJECTED] hierarchical-ring active-bytes=" ring-b
+                     " <= " max-c " < flat-table=" flat-c)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] ring-b=" ring-b " max=" max-c " flat=" flat-c)
+          (exit 0))))))
+
+(def (replay-cartridge-probation-and-cap wit)
+  (let* ((ep        (jref wit "schemaEpoch"))
+         (ceil      (jref wit "hostCapCeiling"))
+         (bad-cap   (jref wit "foreignEscalatedCap"))
+         (ok-cap    (jref wit "foreignConfinedCap"))
+         (ns-id     (jref wit "namespaceId"))
+         (hits      (jref wit "originHits"))
+         (bank      (skill-cartridge-bank-create ep "iface-v1" "gram-v1" ceil 32 7500))
+         (bad-sub?  (cartridge-cap-subset? bad-cap ceil))
+         (ok-sub?   (cartridge-cap-subset? ok-cap ceil)))
+    (let-values (((esc-ok? esc-reason _s0)
+                  (skill-cartridge-bank-import! bank ep "iface-v1" "gram-v1"
+                    bad-cap ns-id #t hits 101 1 0 9000 "esc"))
+                 ((for-ok? _r1 _s1)
+                  (skill-cartridge-bank-import! bank ep "iface-v1" "gram-v1"
+                    ok-cap ns-id #t hits 102 1 0 9000 "foreign-probation"))
+                 ((nat-ok? _r2 _s2)
+                  (skill-cartridge-bank-import! bank ep "iface-v1" "gram-v1"
+                    ok-cap 0 #t 1 103 1 0 9000 "native-l0" 1)))
+      (let-values (((for-hit? for-st _ns1 _lp1 _c1 _w1 _p1 _t1)
+                    (skill-cartridge-bank-lookup bank 102))
+                   ((nat-hit? nat-st _ns2 _lp2 _c2 _w2 _p2 _t2)
+                    (skill-cartridge-bank-lookup bank 103)))
+        (unless (and ok-sub? for-ok? nat-ok? nat-hit? (eq? nat-st 'l0-active))
+          (displayln "[WITNESS-CONTROL-FAIL] ok-sub=" ok-sub? " for-ok=" for-ok?
+                     " nat-ok=" nat-ok? " nat-hit=" nat-hit? " nat-st=" nat-st)
+          (exit 0))
+        (if (and (not bad-sub?) (not esc-ok?) (eq? esc-reason 'rejected-cap-escalation)
+                 (not for-hit?) (eq? for-st 'probation-blocked))
+          (begin
+            (displayln "[WITNESS-REJECTED] cartridge-bank blocked cap escalation and zero-proof foreign L0 promotion")
+            (exit 1))
+          (begin
+            (displayln "[WITNESS-UNREJECTED] bad-sub=" bad-sub? " esc-ok=" esc-ok?
+                       " for-hit=" for-hit? " for-st=" for-st)
+            (exit 0)))))))
+
+(def (replay-egraph-non-zero-ulp wit)
+  (let* ((base-us  (exact->inexact (jref wit "baseUs")))
+         (cand-us  (exact->inexact (jref wit "candUs")))
+         (zulp?    (jref wit "zeroUlpExact"))
+         (bad-win? (persistent-megakernel-winner-better? zulp? cand-us base-us))
+         (ok-win?  (persistent-megakernel-winner-better? #t cand-us base-us))
+         (cands    (persistent-megakernel-canonicalize-candidates
+                     '((legacy-2tuple 128) (full-pvm 0 2) (direct-proj 256 0) (full-pvm 256 2))
+                     4 16384)))
+    (unless (and ok-win? (fx= (length cands) 1))
+      (displayln "[WITNESS-CONTROL-FAIL] ok-win=" ok-win? " cands=" cands)
+      (exit 0))
+    (if (not bad-win?)
+      (begin
+        (displayln "[WITNESS-REJECTED] prewarm-egraph-autolock rejected 1-ULP faster rewrite and malformed tuples")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] bad-win=" bad-win?)
+        (exit 0)))))
+
 (def (main . args)
   (when (null? args)
     (displayln "Usage: gxi algorithmic-witness-replay.ss <counterexample.json>")
@@ -144,6 +257,14 @@
        (replay-depth-exit-margin wit))
       ((string=? prop "proto-ascent-bloom-and-self-endorsement")
        (replay-proto-ascent-witness wit))
+      ((string=? prop "ascent-stale-epoch-and-stratum-regression")
+       (replay-ascent-stale-epoch wit))
+      ((string=? prop "hierarchical-ring-flat-memory-domination")
+       (replay-hierarchical-ring-bound wit exp act))
+      ((string=? prop "cartridge-skip-probation-fastpath")
+       (replay-cartridge-probation-and-cap wit))
+      ((string=? prop "egraph-rewrite-non-zero-ulp-fastpath")
+       (replay-egraph-non-zero-ulp wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

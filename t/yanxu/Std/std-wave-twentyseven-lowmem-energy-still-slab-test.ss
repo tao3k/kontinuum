@@ -358,6 +358,10 @@
         (check (lowmem-thermal-cap-fast (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ 20000)) => 20000)
         (check (lowmem-thermal-cap-fast (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ 50000)) => +SILICON-TDP-CAP-MW+)
         (let ((cs-lo (keyless-chat-state-create +KEYLESS-RAM-CAP-KIB+ 131072 1048576 65536 2048 8))
-              (cs-hi (keyless-chat-state-create +KEYLESS-RAM-CAP-KIB+ 131072 1048576 65536 2048 64)))
+              (cs-hi (keyless-chat-state-create +KEYLESS-RAM-CAP-KIB+ 131072 1048576 65536 2048 64))
+              (cs-tight (keyless-chat-state-create 300 100 100 100 50 4)))
           (check (s64vector-ref (keyless-chat-state-meta cs-lo) 3) => 8)
-          (check (s64vector-ref (keyless-chat-state-meta cs-hi) 3) => +KEYLESS-MAX-ANCHORS+))))))
+          (check (s64vector-ref (keyless-chat-state-meta cs-hi) 3) => +KEYLESS-MAX-ANCHORS+)
+          ;; Tight RAM ceiling: promote-anchor? with act < cap exceeds 300 KiB and fails closed, while non-promoting fits
+          (check (keyless-chat-fold-turn! cs-tight 16 #t #f 101) => #f)
+          (check (keyless-chat-fold-turn! cs-tight 16 #f #f 102) => #t))))))

@@ -112,6 +112,30 @@
           (and (eq? ok? (fx<= (fx+ a b) 8))
                (fx<= (branch-gov-active-branches st) 8)))))
 
+    ;; Wave release clamps strictly to active branches (never underflows negative)
+    (property "branch-gov-release-wave-clamped-to-active-branches" (spec)
+      (trials: 16) (seed: 6010)
+      ((a (gen-fixnum-range 1 5))
+       (extra (gen-fixnum-range 1 4)))
+      (let ((st (branch-gov-create 8)))
+        (branch-gov-fork! st a)
+        (let ((rel-ok? (branch-gov-release-wave! st (branch-gov-committed-epoch st) (fx+ a extra))))
+          (and rel-ok?
+               (fx= (branch-gov-active-branches st) 0)
+               (fx= (branch-gov-excised-losers st) a)))))
+
+    ;; Atomic resume accounts for volatile milestone loss iff rec-m < cur-m
+    (property "resume-ring-atomic-resume-accounts-volatile-loss-only-when-rec-lt-cur" (spec)
+      (trials: 16) (seed: 6011)
+      ((extra-vol (gen-fixnum-range 1 5)))
+      (let ((r (resume-ring-create 8 64)))
+        (resume-ring-append-commit! r #t)
+        (resume-ring-append-commit! r #t)
+        (s64vector-set! r 4 (fx+ 2 extra-vol))
+        (resume-ring-atomic-resume! r)
+        (and (fx= (resume-ring-durable-milestones r) 2)
+             (fx= (resume-ring-lost-milestones r) extra-vol))))
+
     ;; Ceiling XXIV-A: Defect M9 stale world-epoch commit blocked, clean cone intact
     (property "world-drift-defect-m9-stale-blocked-and-clean-cone-preserved" (spec)
       (trials: 48) (seed: 6007)

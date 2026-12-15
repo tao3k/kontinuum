@@ -1,0 +1,39 @@
+{
+  "name": "ascent-monotonic-long-horizon-fixpoint",
+  "extends": "native-gxtest",
+  "domains": [
+    "algorithmic-convergence",
+    "optimization-refinement",
+    "algebraic-law",
+    "theoretical-bound",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/ascent_monotonic_long_horizon_fixpoint_spec.qnt",
+  "main": "ascent_monotonic_long_horizon_fixpoint_spec",
+  "sources": [
+    "std/algorithms/long-horizon-lineage-ascent-evolution.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-long-horizon-lineage-ascent-evolution-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "ascent-monotonic-master-invariants",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "ascent-stale-epoch-and-stratum-regression",
+      "traceFile": "dev/proofs/attacks/ascent-stale-epoch-and-stratum-regression-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}

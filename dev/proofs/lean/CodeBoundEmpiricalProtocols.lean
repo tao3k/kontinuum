@@ -91,7 +91,8 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "epistemic-trace-jit-gossip:goal:zero-poison-or-sram-overflow"]
   bind: prewarmEgraphAutolockProtocol  entry: prewarmEgraphAutolockEntry
     require_probes: [boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup",
-                     faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
+                     faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope",
+                     optimizationRefuteProbe "prewarm-egraph-autolock:attack:egraph-rewrite-non-zero-ulp-fastpath"]
   bind: geometricWaveHorizonProtocol   entry: geometricWaveHorizonEntry
     require_probes: [boundaryKillProbe "geometric-wave-horizon:boundary-occupancy-and-governor-math",
                      concurrencyKillProbe "geometric-wave-horizon:concurrent-prewarm-stats-and-shape-memo-poisoning"]
@@ -224,9 +225,21 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [conformanceProbe "std-epistemic-frontier:quint-loader-check",
                      goalAttackProbe "std-epistemic-frontier:goal:frontier-depth-exit-vsync-master-invariants",
                      optimizationRefuteProbe "std-epistemic-frontier:attack:depth-exit-margin-tightness"]
+  bind: ascentMonotonicLongHorizonFixpointProtocol entry: ascentMonotonicLongHorizonFixpointEntry
+    require_probes: [conformanceProbe "ascent-monotonic-long-horizon-fixpoint:quint-loader-check",
+                     goalAttackProbe "ascent-monotonic-long-horizon-fixpoint:goal:ascent-monotonic-master-invariants",
+                     optimizationRefuteProbe "ascent-monotonic-long-horizon-fixpoint:attack:ascent-stale-epoch-and-stratum-regression"]
+  bind: hierarchicalLongHorizonResumeProtocol entry: hierarchicalLongHorizonResumeEntry
+    require_probes: [conformanceProbe "hierarchical-long-horizon-resume:quint-loader-check",
+                     goalAttackProbe "hierarchical-long-horizon-resume:goal:hierarchical-resume-master-invariants",
+                     theoreticalBoundRefuteProbe "hierarchical-long-horizon-resume:attack:hierarchical-ring-flat-memory-domination"]
+  bind: crossRepoProofCarryingCartridgeProtocol entry: crossRepoProofCarryingCartridgeEntry
+    require_probes: [conformanceProbe "cross-repo-proof-carrying-cartridge:quint-loader-check",
+                     goalAttackProbe "cross-repo-proof-carrying-cartridge:goal:cross-repo-cartridge-master-invariants",
+                     algebraicLawRefuteProbe "cross-repo-proof-carrying-cartridge:attack:cartridge-skip-probation-fastpath"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Forty-Eight Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-One Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

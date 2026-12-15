@@ -26,6 +26,7 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Proof.Invalidation
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 
@@ -184,6 +185,7 @@ structure PsoCandidate where
   sramBytes : Nat
   zeroUlpExact : Bool
   latencyUs : Nat
+  deriving DecidableEq
 
 def candidateHardwareAdmissible (hw : HardwareEnvelope) (c : PsoCandidate) : Bool :=
   decide (0 < c.kRes ∧
@@ -364,7 +366,55 @@ theorem runBoundedTopKProbes_bounds_and_restores
       exact ih _ (Nat.succ_le_of_lt hCond.1) hCond.2
     · exact ⟨hK, hT, rfl, rfl, rfl, rfl⟩
 
-/-! ## 5. Code-Bound Empirical Contract Grounding (`LeanPoo.Verification`) -/
+/-! ## 5. Constructive Algorithmic Refutation (`LeanPoo.Verification.AlgorithmicRefutation`) -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+/-- Unsound latency-only E-Graph selector skipping the `0-ULP` exactness guard. -/
+def naiveLatencyOnlyAdmits (hw : HardwareEnvelope) (baseUs : Nat) (c : PsoCandidate) : Bool :=
+  candidateHardwareAdmissible hw c && decide (0 < c.latencyUs ∧ c.latencyUs < baseUs)
+
+def witnessHwEnv : HardwareEnvelope :=
+  { computeUnits := 8, maxResidentTgs := 64, maxRegsPerThread := 128, maxSramBytes := 32768 }
+
+def witnessFastOneUlpCandidate : PsoCandidate :=
+  { kRes := 2, regsPerThread := 64, sramBytes := 16384, zeroUlpExact := false, latencyUs := 50 }
+
+def egraphLatencyOnlyRefutation : Option PsoCandidate :=
+  refuteOptimization [witnessFastOneUlpCandidate]
+    (fun c => candidateStrictlyBetter witnessHwEnv 100 c)
+    (fun c => naiveLatencyOnlyAdmits witnessHwEnv 100 c)
+    (fun _ a b => a == b)
+
+theorem egraph_latency_only_selector_refuted :
+    ¬ (∀ c : PsoCandidate,
+      (candidateStrictlyBetter witnessHwEnv 100 c == naiveLatencyOnlyAdmits witnessHwEnv 100 c) = true) :=
+  refuteOptimization_disproves [witnessFastOneUlpCandidate]
+    (fun c => candidateStrictlyBetter witnessHwEnv 100 c)
+    (fun c => naiveLatencyOnlyAdmits witnessHwEnv 100 c)
+    (fun _ a b => a == b)
+    witnessFastOneUlpCandidate rfl
+
+def egraphLatencyOnlyWitness : CounterexampleWitness :=
+  exportOptimizationCounterexample
+    "egraph-rewrite-non-zero-ulp-fastpath"
+    witnessFastOneUlpCandidate
+    (fun c => candidateStrictlyBetter witnessHwEnv 100 c)
+    (fun c => naiveLatencyOnlyAdmits witnessHwEnv 100 c)
+    (fun c => Lean.Json.mkObj [("candUs", Lean.Json.num c.latencyUs),
+                               ("zeroUlpExact", Lean.Json.bool c.zeroUlpExact)])
+    Lean.Json.bool
+    "Faster candidate (50us < 100us) with zeroUlpExact=false is strictly rejected by selectBestPso."
+
+#guard egraphLatencyOnlyRefutation == some witnessFastOneUlpCandidate
+#guard detectWitnessProbeKind egraphLatencyOnlyWitness.toJson == .optimizationRefinement
+#guard (CounterexampleWitness.fromJson? egraphLatencyOnlyWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
+/-! ## 6. Code-Bound Empirical Contract Grounding (`LeanPoo.Verification`) -/
 
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
@@ -374,6 +424,7 @@ bind_code_contract realCodeContract
            prewarm_autolock_invalidation_exact,
            prewarm_autolock_winner_zero_ulp_and_strict_speedup,
            prewarm_autolock_fails_closed_when_no_faster_zero_ulp,
-           runBoundedTopKProbes_bounds_and_restores]
+           runBoundedTopKProbes_bounds_and_restores,
+           egraph_latency_only_selector_refuted]
 
 end Kontinuum.PersistentCpsMimo.PrewarmEgraphAutoLock

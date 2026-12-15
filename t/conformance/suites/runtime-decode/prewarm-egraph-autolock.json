@@ -18,5 +18,16 @@
   "fault": {
     "anchor": "progPos' = initProgPos,",
     "mutant": "progPos' = initProgPos + 1,"
-  }
+  },
+  "attackReplays": [
+    {
+      "name": "egraph-rewrite-non-zero-ulp-fastpath",
+      "traceFile": "dev/proofs/attacks/egraph-rewrite-non-zero-ulp-fastpath-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
 }

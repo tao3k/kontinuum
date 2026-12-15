@@ -21,6 +21,10 @@ Proves:
      arbitrary interleaved Lineage-Ascent traces.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.AscentMonotonicLongHorizonFixpointSafety
 
 /-- Unstratified negation toggle: `p_{t+1} = !p_t`. -/
@@ -291,5 +295,69 @@ theorem ascent_stratum_and_epoch_monotonic
             simp [ascentStep]
       have hR := ih (ascentStep s ev)
       exact ⟨Nat.le_trans hStep.1 hR.1, Nat.le_trans hStep.2 hR.2⟩
+
+/-! ## Constructive Algorithmic Refutation & Code-Bound Contract Grounding -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+/-- Unfenced naive semi-naive admission optimization skipping `factEpoch == lineageEpoch`. -/
+def naiveUnfencedAscentKnown (s : FencedAscentState) (ev : AscentEvent) : Nat :=
+  match ev with
+  | .semiNaiveDelta k _ branchAlive =>
+      if branchAlive && k > 0 && s.knownFacts + k <= s.domainCap then
+        s.knownFacts + k
+      else
+        s.knownFacts
+  | .advanceStratum _ => s.knownFacts
+  | .lineageRetract retained => min retained s.knownFacts
+
+def witnessStaleAscentState : FencedAscentState :=
+  { domainCap := 16, knownFacts := 0, stratumId := 3, lineageEpoch := 2,
+    productiveSteps := 0, redundantDerivations := 0, phantomDerivations := 0 }
+
+def ascentUnfencedRefutation : Option FencedAscentState :=
+  refuteOptimization [witnessStaleAscentState]
+    (fun s => (ascentStep s (.semiNaiveDelta 2 1 true)).knownFacts)
+    (fun s => naiveUnfencedAscentKnown s (.semiNaiveDelta 2 1 true))
+    (fun _ a b => a == b)
+
+theorem unfenced_ascent_optimization_refuted :
+    ¬ (∀ s : FencedAscentState,
+      ((ascentStep s (.semiNaiveDelta 2 1 true)).knownFacts ==
+       naiveUnfencedAscentKnown s (.semiNaiveDelta 2 1 true)) = true) :=
+  refuteOptimization_disproves [witnessStaleAscentState]
+    (fun s => (ascentStep s (.semiNaiveDelta 2 1 true)).knownFacts)
+    (fun s => naiveUnfencedAscentKnown s (.semiNaiveDelta 2 1 true))
+    (fun _ a b => a == b)
+    witnessStaleAscentState rfl
+
+def ascentUnfencedWitness : CounterexampleWitness :=
+  exportOptimizationCounterexample
+    "ascent-stale-epoch-and-stratum-regression"
+    witnessStaleAscentState
+    (fun s => (ascentStep s (.semiNaiveDelta 2 1 true)).knownFacts)
+    (fun s => naiveUnfencedAscentKnown s (.semiNaiveDelta 2 1 true))
+    (fun s => Lean.Json.mkObj [("lineageEpoch", Lean.Json.num s.lineageEpoch),
+                               ("factEpoch", Lean.Json.num 1)])
+    (fun n => Lean.Json.num n)
+    "Unfenced semi-naive admission admits stale-epoch M6 phantom facts (factEpoch=1 < lineageEpoch=2)."
+
+#guard ascentUnfencedRefutation == some witnessStaleAscentState
+#guard detectWitnessProbeKind ascentUnfencedWitness.toJson == .optimizationRefinement
+#guard (CounterexampleWitness.fromJson? ascentUnfencedWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  ascentMonotonicLongHorizonFixpointEntry
+  proves: [unstratified_negation_has_no_fixpoint,
+           lattice_join_confluent,
+           stale_or_dead_fact_strictly_rejected,
+           ascent_stratum_and_epoch_monotonic,
+           unfenced_ascent_optimization_refuted]
 
 end Kontinuum.AscentMonotonicLongHorizonFixpointSafety

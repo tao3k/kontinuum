@@ -15,6 +15,10 @@
        resume traces.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace HierarchicalLongHorizonResumeSafety
 
 /-- Uncompacted flat milestone table grows linearly O(M) in RAM. -/
@@ -357,5 +361,50 @@ theorem hierarchical_ring_dominates_flat_table
   unfold flatMilestoneTableBytes
   have hLt : maxSlots * slotBytes < m * slotBytes := Nat.mul_lt_mul_of_pos_right hM hSlot
   exact Nat.lt_of_le_of_lt hBound hLt
+
+/-! ## Constructive Algorithmic Refutation & Code-Bound Contract Grounding -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+def flatTableCostRefutation : Option Nat :=
+  refuteCostDomination [1, 4, 8, 9, 16] (fun m => decide (0 < m))
+    (fun m => flatMilestoneTableBytes m 64)
+    (fun _ => 8 * 64)
+
+/-- Constructive `refuteCostDomination` witness: at `maxSlots = 8, slotBytes = 64, m = 9`,
+    a flat uncompacted milestone table (`576` B) violates the O(1) ring RAM ceiling (`512` B). -/
+theorem flat_milestone_table_cost_domination_refuted :
+    ¬ (∀ m : Nat, decide (0 < m) = true → flatMilestoneTableBytes m 64 ≤ 8 * 64) :=
+  refuteCostDomination_disproves [1, 4, 8, 9, 16] (fun m => decide (0 < m))
+    (fun m => flatMilestoneTableBytes m 64)
+    (fun _ => 8 * 64) 9 rfl
+
+def flatTableCostWitness : CounterexampleWitness :=
+  exportCostDominationCounterexample
+    "hierarchical-ring-flat-memory-domination"
+    9
+    (fun m => flatMilestoneTableBytes m 64)
+    (fun _ => 8 * 64)
+    (fun m => Lean.Json.mkObj [("maxSlots", Lean.Json.num 8), ("slotBytes", Lean.Json.num 64),
+                               ("milestones", Lean.Json.num m)])
+    "At tight threshold m=9 > maxSlots=8, flat table bytes (576) strictly exceed O(1) ring ceiling (512)."
+
+#guard flatTableCostRefutation == some 9
+#guard detectWitnessProbeKind flatTableCostWitness.toJson == .theoreticalBound
+#guard (CounterexampleWitness.fromJson? flatTableCostWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  hierarchicalLongHorizonResumeEntry
+  proves: [flat_milestone_table_exceeds_ram_cap,
+           crash_then_resume_preserves_exact_durable_state,
+           full_ring_auto_compaction_strict_progress,
+           hierarchical_ring_dominates_flat_table,
+           flat_milestone_table_cost_domination_refuted]
 
 end HierarchicalLongHorizonResumeSafety

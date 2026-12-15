@@ -170,7 +170,23 @@
                (fx= (lineage-horizon-dead-reads lin) 0)
                (fx= (ascent-fixpoint-phantom-derivations asc) 0)
                (fx= (evolution-governor-milestones evo) 5)
-               (fx= (evolution-governor-goodhart-accepted evo) 0))))))
+               (fx= (evolution-governor-goodhart-accepted evo) 0)))))
+
+    ;; Initial active bytes clamp: min(1024, max-active-bytes)
+    (property "lineage-horizon-initial-active-bytes-clamped-to-cap" (spec)
+      (trials: 16) (seed: 5010)
+      ((small-cap (gen-fixnum-range 64 512))
+       (large-cap (gen-fixnum-range 2048 8192)))
+      (let ((s-small (lineage-horizon-create 8 3 small-cap))
+            (s-large (lineage-horizon-create 8 3 large-cap)))
+        (let ((ok-init (and (fx= (lineage-horizon-active-bytes s-small) small-cap)
+                            (fx= (lineage-horizon-active-bytes s-large) 1024))))
+          (lineage-horizon-seal-milestone! s-large #t (fx+ large-cap 4096))
+          (let ((clamped-hi (lineage-horizon-active-bytes s-large)))
+            (lineage-horizon-seal-milestone! s-large #t 512)
+            (and ok-init
+                 (fx= clamped-hi large-cap)
+                 (fx= (lineage-horizon-active-bytes s-large) 512)))))))
 
   (complexity
     (complexity-law "ascent-semi-naive-delta-and-m6-fence-const-time" (spec)

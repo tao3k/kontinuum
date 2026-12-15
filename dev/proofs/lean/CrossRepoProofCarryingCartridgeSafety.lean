@@ -41,6 +41,10 @@
      `localProofPasses = 0` it remains strictly ineligible for `L0` dispatch.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace CrossRepoProofCarryingCartridgeSafety
 
 /-- Explicit 4-bit capability lattice (no external BitVec imports needed). -/
@@ -224,5 +228,76 @@ theorem blueteam_l0_active_strictly_capability_confined
   unfold portableSealValid at hSeal
   simp only [Bool.and_eq_true] at hSeal
   exact hSeal.2
+
+/-! ## Constructive Algorithmic Refutation & Code-Bound Contract Grounding -/
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+/-- Unsound fast-path promotion skipping local probation when `originHits >= 100`. -/
+def naiveOriginHitsFastpath (host : HostEnv) (c : SkillCartridge) (localPasses : Nat) :
+    CartridgeStage :=
+  if portableSealValid host c && !(c.namespaceId != 0 && c.revocationEpoch < host.foreignRevocationEpoch) then
+    if localPasses == 0 && c.originHits < 100 then
+      CartridgeStage.ImportedProbation
+    else
+      CartridgeStage.L0Active
+  else
+    CartridgeStage.Rejected
+
+def witnessHostEnv : HostEnv :=
+  { schemaEpoch := 7, ifaceDigest := 1, grammarDigest := 1,
+    capCeiling := { capRead := true, capAstPatch := true, capBuild := false, capNet := false },
+    foreignRevocationEpoch := 1 }
+
+def witnessForeignCartridge : SkillCartridge :=
+  { schemaEpoch := 7, ifaceDigest := 1, grammarDigest := 1, signatureOk := true,
+    reqCap := { capRead := true, capAstPatch := true, capBuild := false, capNet := false },
+    originHits := 1000, namespaceId := 42, revocationEpoch := 1 }
+
+def cartridgeProbationRefutation : Option SkillCartridge :=
+  refuteOptimization [witnessForeignCartridge]
+    (fun c => admitCartridge witnessHostEnv c 0)
+    (fun c => naiveOriginHitsFastpath witnessHostEnv c 0)
+    (fun _ a b => a == b)
+
+theorem skip_probation_fastpath_refuted :
+    ¬ (∀ c : SkillCartridge,
+      (admitCartridge witnessHostEnv c 0 == naiveOriginHitsFastpath witnessHostEnv c 0) = true) :=
+  refuteOptimization_disproves [witnessForeignCartridge]
+    (fun c => admitCartridge witnessHostEnv c 0)
+    (fun c => naiveOriginHitsFastpath witnessHostEnv c 0)
+    (fun _ a b => a == b)
+    witnessForeignCartridge rfl
+
+def cartridgeProbationWitness : CounterexampleWitness :=
+  exportOptimizationCounterexample
+    "cartridge-skip-probation-fastpath"
+    witnessForeignCartridge
+    (fun c => admitCartridge witnessHostEnv c 0)
+    (fun c => naiveOriginHitsFastpath witnessHostEnv c 0)
+    (fun c => Lean.Json.mkObj [("namespaceId", Lean.Json.num c.namespaceId),
+                               ("originHits", Lean.Json.num c.originHits)])
+    (fun st => Lean.Json.str (reprStr st))
+    "Foreign cartridge with originHits=1000 and localProofPasses=0 must stay in ImportedProbation."
+
+#guard cartridgeProbationRefutation == some witnessForeignCartridge
+#guard detectWitnessProbeKind cartridgeProbationWitness.toJson == .optimizationRefinement
+#guard (CounterexampleWitness.fromJson? cartridgeProbationWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  crossRepoProofCarryingCartridgeEntry
+  proves: [redteam_naive_import_escalates_capability,
+           blueteam_capability_intersection_confined,
+           blueteam_zero_local_proof_never_reaches_l0,
+           blueteam_revocation_isolates_foreign_preserves_native,
+           blueteam_cold_start_wakeup_collapse,
+           blueteam_l0_active_strictly_capability_confined,
+           skip_probation_fastpath_refuted]
 
 end CrossRepoProofCarryingCartridgeSafety

@@ -18,6 +18,7 @@
 ;;;      with zero duplicate `(parent, tok)` siblings.
 
 (import (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :clan/poo/object .o)
         :tao3k/kontinuum/runtime/decode/banked-gdn-pool
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier)
 
@@ -140,11 +141,13 @@
                  " n2=" (quotient-normalize-token bqs 2)
                  " n3=" (quotient-normalize-token bqs 3))
       (exit 1)))
-  ;; CLOS-MOP `StrictIdentityNormalizer.` emits `"ID:<piece>"` sentinel keys (`len >= 3` guard):
-  ;; identical pieces MUST NOT collapse under strict identity!
+  ;; CLOS-MOP sub-prototype inheriting `StrictIdentityNormalizer.`'s `"ID:<piece>"`
+  ;; `quotient-piece-key` under active `'whitespace-punct` policy: exercises the
+  ;; `len >= 3` `"ID:"` sentinel skip guard directly!
   (let* ((sent-pieces #("same" "same" "x" "x"))
+         (id-sub-norm (.o (:: @ [StrictIdentityNormalizer.]) policy: 'whitespace-punct))
          (sqs (make-bpe-quotient-session 4 (lambda (t) (vector-ref sent-pieces t))
-                normalizer: StrictIdentityNormalizer.)))
+                normalizer: id-sub-norm)))
     (unless (and (fx= (quotient-normalize-token sqs 0) 0)
                  (fx= (quotient-normalize-token sqs 1) 1)
                  (fx= (quotient-normalize-token sqs 2) 2)
