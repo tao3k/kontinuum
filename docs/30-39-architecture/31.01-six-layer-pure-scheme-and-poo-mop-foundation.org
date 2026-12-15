@@ -164,3 +164,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/runtime/thread-scheduler/concurrency-lane-fault-accounting-and-atomic-rpc-sequencing.sysml][concurrency-lane-fault-accounting-and-atomic-rpc-sequencing.sysml]]
 - [[file:../../dev/sysml/runtime/thread-scheduler/concurrency-pool-actor-teardown-and-atomic-state.sysml][concurrency-pool-actor-teardown-and-atomic-state.sysml]]
 - [[file:../../dev/sysml/server/http-plane/http-and-scheduler-plane-fault-accounting-and-atomic-state.sysml][http-and-scheduler-plane-fault-accounting-and-atomic-state.sysml]]
+- [[file:../../dev/sysml/runtime/residency/residency-transport-mesh-and-cadence-fault-safety.sysml][residency-transport-mesh-and-cadence-fault-safety.sysml]]

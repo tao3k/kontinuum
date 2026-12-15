@@ -13,7 +13,8 @@
 ;;;     - 26 (`+op-idwr-full-step+`):    [64B header] -> [64B reply + M UTF-8 bytes piece]
 ;;;     - 27 (`+op-idwr-full-stream+`):  [64B header + turns_wire + strat] -> streaming frames
 
-(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         (only-in :clan/poo/object .@ .call)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
@@ -63,6 +64,8 @@
   remote-moe-full-warm!
   remote-moe-full-stream!
   open-remote-moe-full-stream!
+  full-rt-rpc-io-fault-count
+  reset-full-rt-rpc-io-fault-count!
   remote-moe-full-stream-next!
   remote-moe-full-stream-close!)
 
@@ -123,6 +126,24 @@
 (def (%resolve-session-max-seq) => :fixnum
   (if (fx>= (%live-avail-ram-mb) 10240) 8192 4096))
 
+(def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
+
+(def (full-rt-rpc-io-fault-count) => :fixnum
+  (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
+
+(def (reset-full-rt-rpc-io-fault-count!) => :void
+  (atomic-fxbox-set! %full-rt-rpc-io-faults 0 (memory-order release))
+  (void))
+
+(def (%full-rt-rpc-step! (label : :string) thunk) => :void
+  (with-catch
+    (lambda (e)
+      (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order acquire-release))
+      (display (string-append "[full-rt-rpc] " label " fault: ") (host-console-error-port))
+      (display-exception e (host-console-error-port))
+      (void))
+    (lambda () (thunk) (void))))
+
 (def (%ensure-slot-session-locked! host (st : full-rt-worker-ctx) (slot : :fixnum) gguf close-moe-fn)
   (let ((cur-slot (full-rt-worker-ctx-active-slot st))
         (cur-rt   (full-rt-worker-ctx-rt st)))
@@ -135,10 +156,10 @@
       (let ((cur-c4 (full-rt-worker-ctx-c4-stack st)))
         (when (c4-rewriter-stack? cur-c4)
           (let ((tenc (and cur-rt (make-metal-tape-encoder (model-session-graph cur-rt)))))
-            (with-catch void (lambda () (c4-rewriter-stack-free-owned! cur-c4 tenc))))
+            (%full-rt-rpc-step! "swap-c4-free" (lambda () (c4-rewriter-stack-free-owned! cur-c4 tenc))))
           (set! (full-rt-worker-ctx-c4-stack st) #f)))
       (when cur-rt
-        (with-catch void (lambda () (model-session-close! cur-rt)))
+        (%full-rt-rpc-step! "swap-session-close" (lambda () (model-session-close! cur-rt)))
         (set! (full-rt-worker-ctx-rt st) #f))
       (close-moe-fn)
       (let* ((gdir    (path-directory gguf))
@@ -217,7 +238,7 @@
     (lambda (e)
       (display "[full-rt-worker] warm error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
-      (with-catch void (lambda ()
+      (%full-rt-rpc-step! "warm-error-reply" (lambda ()
         (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
@@ -282,7 +303,7 @@
     (lambda (e)
       (display "[full-rt-worker] prefill error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
-      (with-catch void (lambda ()
+      (%full-rt-rpc-step! "prefill-error-reply" (lambda ()
         (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
@@ -323,7 +344,7 @@
     (lambda (e)
       (display "[full-rt-worker] step error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
-      (with-catch void (lambda ()
+      (%full-rt-rpc-step! "step-error-reply" (lambda ()
         (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
@@ -372,7 +393,7 @@
     (lambda (e)
       (display "[full-rt-worker] stream error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
-      (with-catch void (lambda ()
+      (%full-rt-rpc-step! "stream-error-reply" (lambda ()
         (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
@@ -537,7 +558,7 @@
                                  (eos-hit?  (and (pair? em-rev)
                                                  (memv (car em-rev) (model-session-eos-ids rt))))
                                  (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0)))
-                            (with-catch void (lambda ()
+                            (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (host-port-write-subu8vector!
                                 (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
                                   (list emitted-n
@@ -573,7 +594,7 @@
           (prompt-tokens . ,(%get-u32 rep 6))
           (prefill-ms    . ,(/ (%get-u32 rep 7) 1000.0))
           (rss-mb        . ,(%get-u32 rep 8))))
-      (finally (with-catch void (lambda () (host-port-close! conn)))))))
+      (finally (%full-rt-rpc-step! "prefill-client-close" (lambda () (host-port-close! conn)))))))
 
 (def (remote-moe-full-step! client (temperature 0.0) (seed 42))
   (let* ((seq (+ (unbox (.@ client seq-box)) 1))
@@ -600,7 +621,7 @@
             (step-ms . ,(/ (%get-u32 rep 7) 1000.0))
             (rss-mb  . ,(%get-u32 rep 9))
             (piece   . ,piece))))
-      (finally (with-catch void (lambda () (host-port-close! conn)))))))
+      (finally (%full-rt-rpc-step! "step-client-close" (lambda () (host-port-close! conn)))))))
 
 ;; Barrier-free persistent single-TCP stream cursor (`rpcReconnects == 0`) so
 ;; callers inside `:std/control` delimited continuations can safely capture!
@@ -630,14 +651,14 @@
       (unless (and ack (= (%get-u32 ack 0) +full-rpc-magic+)
                    (= (%get-u32 ack 1) +op-idwr-full-stream+)
                    (= (%get-u32 ack 2) seq) (= (%get-u32 ack 3) 1))
-        (with-catch void (lambda () (host-port-close! conn)))
+        (%full-rt-rpc-step! "stream-open-fail-close" (lambda () (host-port-close! conn)))
         (error "open-remote-moe-full-stream!: worker prefill/stream open failed" slot))
       (vector conn seq (%get-u32 ack 5) (%get-u32 ack 6) 0 (%get-u32 ack 8) #f))))
 
 (def (remote-moe-full-stream-close! h)
   (when (and (vector? h) (not (vector-ref h 6)))
     (vector-set! h 6 #t)
-    (with-catch void (lambda () (host-port-close! (vector-ref h 0))))))
+    (%full-rt-rpc-step! "stream-client-close" (lambda () (host-port-close! (vector-ref h 0))))))
 
 ;; Reads next event from the persistent TCP stream without dynamic-wind barriers:
 ;;   - returns `(list 'token step tid piece)`
@@ -706,7 +727,7 @@
           (vocab-size  . ,(%get-u32 rep 5))
           (warm-ms     . ,(/ (%get-u32 rep 6) 1000.0))
           (rss-mb      . ,(%get-u32 rep 7))))
-      (finally (with-catch void (lambda () (host-port-close! conn)))))))
+      (finally (%full-rt-rpc-step! "warm-client-close" (lambda () (host-port-close! conn)))))))
 
 ;; Convenience wrapper for non-continuation callers.
 (def (remote-moe-full-stream! client slot turns-str max-tokens

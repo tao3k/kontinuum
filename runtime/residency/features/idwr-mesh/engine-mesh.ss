@@ -60,6 +60,7 @@
           `((engine-id    . ,(.@ self engine-id))
             (role         . ,(.@ self role))
             (profile-id   . symbolic-oracle))))))
+(force-object EpistemicEngine.)
 
 ;; 2. Proposer Engine: any Inference ModelProfile plugs in via `profile:`.
 (.def (ModelProposerEngine. self [EpistemicEngine.])
@@ -70,6 +71,7 @@
                 (error "ModelProposerEngine.: override `propose-fn:` to supply candidate continuations"))
   propose:    (lambda (scope q-tokens context)
                 ((.@ self propose-fn) self scope q-tokens context)))
+(force-object ModelProposerEngine.)
 
 ;; 3. Epistemic Evaluator Engine: Zero-Decode S_K-equivariant ForkStar / HDS ranker.
 (.def (IdwrEvaluatorEngine. self [EpistemicEngine.])
@@ -87,6 +89,7 @@
         (unless ok?
           (error "IdwrEvaluatorEngine.rank-candidates failed" (.@ self engine-id) req-domain num-cands))
         (values probs meta stats))))
+(force-object IdwrEvaluatorEngine.)
 
 ;; 4. Episodic Memory Retriever Engine: Tenant-Isolated & DRed-Safe O(log M) EMMU-MemTree.
 (.def (MemTreeRetrieverEngine. self [EpistemicEngine.])
@@ -107,6 +110,7 @@
                      temperature: (.@ self temperature))))
   recall:      (lambda (scope req-domain q-tokens spec)
                  ((.@ self recall-fn) self scope req-domain q-tokens spec)))
+(force-object MemTreeRetrieverEngine.)
 
 ;; 5. Verifier Engine: pluggable execution / formal / symbolic oracle (0..N compose fail-closed).
 (.def (OracleVerifierEngine. self [EpistemicEngine.])
@@ -117,6 +121,7 @@
                       (values #t #f))
   verify-candidate: (lambda (child-scope cand-idx probs prov)
                       ((.@ self oracle-fn) self child-scope cand-idx probs prov)))
+(force-object OracleVerifierEngine.)
 
 ;; Pure-Scheme deterministic descending sort by f32vector score (zero external stdlib deps).
 (def (%sort-indices-desc (probs : :f32vector) (k : :fixnum)) => :list
@@ -326,8 +331,10 @@
             (loop (cdr es) (if (eq? (.@ e role) target-role) (cons e acc) acc))))))
   with-engine:
     (lambda (eng)
-      (.o (:: @ self)
-          engines: (append (.@ self engines) (list eng))))
+      (let ((m (.o (:: @ self)
+                   engines: (append (.@ self engines) (list eng)))))
+        (force-object m)
+        m))
   collaborate-step:
     (lambda (parent-scope q-tokens child-ghost (memory-spec #f))
         (let* ((dom        (.@ self weaver-domain))
@@ -474,6 +481,7 @@
                                               (if will-bt? (fx+ backtracks 1) backtracks)
                                               (fx+ cdcl-sk n-sk) will-bt? next-sealed?
                                               (cons (list ci prov vnotes) feedback))))))))))))))))))))
+(force-object EpistemicEngineMesh.)
 
 (def (make-proposer-engine eid mprof pfn)
   (let ((e (.o (:: @ ModelProposerEngine.)
@@ -516,10 +524,12 @@
                        max-ssm-slots:       (mssm : :fixnum := 2)
                        max-backtracks:      (mbt : :fixnum := 3)
                        park-cartridge-path: (cpath : :string := (runtime-scratch-path "kont_engine_mesh_parent.emmu")))
-  (.o (:: @ EpistemicEngineMesh.)
-      engines:             engs
-      weaver-domain:       dom
-      child-emmu-slot:     cslot
-      max-ssm-slots:       mssm
-      max-backtracks:      mbt
-      park-cartridge-path: cpath))
+  (let ((m (.o (:: @ EpistemicEngineMesh.)
+               engines:             engs
+               weaver-domain:       dom
+               child-emmu-slot:     cslot
+               max-ssm-slots:       mssm
+               max-backtracks:      mbt
+               park-cartridge-path: cpath)))
+    (force-object m)
+    m))

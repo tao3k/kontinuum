@@ -14,7 +14,7 @@
 ;;;   - Open-world `:clan/poo/object` (`EpochBurstDecoder.` inherits
 ;;;     `EpistemicEngine.`) — ZERO hardcoded model names.
 
-(import (only-in :clan/poo/object .def .o .@)
+(import (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
@@ -39,11 +39,14 @@
   role:             'epoch-burst-actuator
   guard-stride:     4
   max-epoch-tokens: 64)
+(force-object EpochBurstDecoder.)
 
 (def (make-epoch-burst-decoder (p-guard-stride 4) (p-max-epoch 64))
-  (.o (:: @ EpochBurstDecoder.)
-    guard-stride:     p-guard-stride
-    max-epoch-tokens: p-max-epoch))
+  (let ((d (.o (:: @ EpochBurstDecoder.)
+               guard-stride:     p-guard-stride
+               max-epoch-tokens: p-max-epoch)))
+    (force-object d)
+    d))
 
 (def (%burst-now-us)
   (inexact->exact (round (* 1000000.0 (host-clock-now-s)))))

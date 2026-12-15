@@ -503,4 +503,22 @@
         (check (deliver-inbound-reply-entry! tbl "__reply/902" good-ev good-env) => #t)
         (check (atomic-fxbox-ref ok-cnt (memory-order acquire)) => 1)
         (check (unbox ok-box) => 'healthy)
-        (check (direct-reply-callback-fault-count) => (fx+ before 1))))))
+        (check (direct-reply-callback-fault-count) => (fx+ before 1))))
+
+    (test-case "Disconnect reply send fault increments tx fault counter without phantom wakeup inflation"
+      (reset-ensemble-peer-tx-fault-count!)
+      (let* ((before   (ensemble-peer-tx-fault-count))
+             (tbl      (make-concurrent-table 16 equal? equal?-hash))
+             (wakeups  (make-atomic-fxbox 0))
+             ;; Non-thread target causes `thread-send-fast!` to raise deterministically
+             (bad-ev   (vector 'not-a-thread "did:peer:dead" 777 %natwdrp-proto
+                               (Handle "did:peer:dead" "srv") (make-atomic-fxbox 0) #f)))
+        (concurrent-table-set! tbl "__reply/777" bad-ev)
+        (deliver-disconnect-entry! tbl wakeups "did:peer:a" "__reply/777" bad-ev)
+        ;; Truthful accounting: wakeup counter stays 0 on send fault; tx fault counter increments +1
+        (check (atomic-fxbox-ref wakeups (memory-order acquire)) => 0)
+        (check (ensemble-peer-tx-fault-count) => (fx+ before 1))
+        ;; Entry was still reclaimed exact-once from reply-waiters table
+        (check (concurrent-table-ref tbl "__reply/777" #f) => #f)
+        ;; Static TransportDisconnectPolicy. is eagerly materialized for SMP concurrent reads
+        (check (compute-adaptive-disconnect-workers 8 8 0) => 4)))))

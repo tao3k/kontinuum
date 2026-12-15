@@ -65,6 +65,7 @@
         ensemble-host-tx-pool ensemble-host-rx-pool ensemble-host-recycle-rx-slab!
         ensemble-host-connected-peer-dids
         ensemble-host-stats ensemble-host-close!
+        ensemble-host-teardown-fault-count reset-ensemble-host-teardown-fault-count!
         peer-disconnected-reply? peer-disconnected-did
         raw-slab-message? raw-slab-peer-did raw-slab-tag
         raw-slab-stream-id raw-slab-block-idx raw-slab-bytes
@@ -84,6 +85,24 @@
 (def +default-tx-slab-bytes+   65664)   ;; 64 KiB payload + up to 128B Bit-31 frame header
 (def +default-rx-slab-bytes+   65536)   ;; exact 64 KiB KV-slab RX pool size
 (def +default-slab-pool-cap+   512)     ;; bounded 32 MiB max pooled slabs per direction
+
+(def %ensemble-host-teardown-faults (make-atomic-fxbox 0))
+
+(def (ensemble-host-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %ensemble-host-teardown-faults (memory-order acquire)))
+
+(def (reset-ensemble-host-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %ensemble-host-teardown-faults 0 (memory-order release))
+  (void))
+
+(def (%ensemble-host-teardown-step! (label : :string) thunk) => :void
+  (with-catch
+    (lambda (e)
+      (atomic-fxbox-fetch-add! %ensemble-host-teardown-faults 1 (memory-order acquire-release))
+      (display (string-append "[ensemble-host] " label " fault: ") (host-console-error-port))
+      (display-exception e (host-console-error-port))
+      (void))
+    (lambda () (thunk) (void))))
 
 (defstruct ensemble-actor-host
   ((did                 : :string)
@@ -591,8 +610,8 @@
       (when (peer-channel? ch)
         (using (c ch :- peer-channel)
           (remove-peer-channel! s c #t)
-          (with-catch void (lambda () (host-transport-writer-close! c.writer)))
-          (with-catch void (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))))))
+          (%ensemble-host-teardown-step! "disconnect-writer-close" (lambda () (host-transport-writer-close! c.writer)))
+          (%ensemble-host-teardown-step! "disconnect-conn-close" (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))))))
 
 (def (%ensemble-host-send-raw-slab-default! (h : ensemble-actor-host) (peer-did : :string)
                                             (actor-name : :string) (tag : :string)
@@ -632,6 +651,7 @@
         (rx-raw-direct . ,(r s.rx-raw-direct)) (data-lane-sends . ,(r s.data-lane-sends))
         (wire-fastpath-skips . ,(r s.wire-fastpath-skips))
         (disconnect-wakeups . ,(r s.disconnect-wakeups))
+        (teardown-faults . ,(ensemble-host-teardown-fault-count))
         (connected-peers . ,(concurrent-table-size s.peer-channels))
         (data-networks . ,(length (:- (struct-atomic-ref ensemble-actor-host s data-nets acquire) :list)))
         (tx-pool . ,(slab-pool-stats s.tx-slab-pool))
@@ -657,11 +677,11 @@
             (using (c ch :- peer-channel)
               (peer-channel-mark-closed! c)
               (signal-channel-tx! c)
-              (with-catch void (lambda () (completion-wait! c.tx-done)))
+              (%ensemble-host-teardown-step! "close-tx-done-wait" (lambda () (completion-wait! c.tx-done)))
               (%wake-channel-waiters! s c)
-              (with-catch void (lambda () (host-transport-writer-close! c.writer)))))
+              (%ensemble-host-teardown-step! "close-writer" (lambda () (host-transport-writer-close! c.writer)))))
           chs)
-        (for-each (lambda (dn) (with-catch void (lambda () (host-ensemble-network-close! dn)))) dnets)
-        (with-catch void (lambda () (host-ensemble-network-close! s.network)))
+        (for-each (lambda (dn) (%ensemble-host-teardown-step! "close-data-net" (lambda () (host-ensemble-network-close! dn)))) dnets)
+        (%ensemble-host-teardown-step! "close-ctrl-net" (lambda () (host-ensemble-network-close! s.network)))
         (when (actor-dispatch-pool? dp)
           (actor-dispatch-pool-close! (:- dp actor-dispatch-pool)))))))

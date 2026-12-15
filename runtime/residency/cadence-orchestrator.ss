@@ -17,7 +17,7 @@
 ;;;     - Dynamically aggregates telemetry snapshots from all active stages for
 ;;;       `/metrics` JSON & Prometheus exposition (`overclock-telemetry.ss`).
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
+(import (only-in :clan/poo/object .def .o .@ .call .mix force-object)
         :std/sync/atomic
         :std/sync/channel
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
@@ -44,7 +44,27 @@
         make-default-cadence-orchestrator
         install-cadence-orchestrator!
         current-cadence-orchestrator
-        shutdown-cadence-orchestrator!)
+        shutdown-cadence-orchestrator!
+        cadence-orchestrator-fault-count
+        reset-cadence-orchestrator-fault-count!)
+
+(def %cadence-orchestrator-faults (make-atomic-fxbox 0))
+
+(def (cadence-orchestrator-fault-count) => :fixnum
+  (atomic-fxbox-ref %cadence-orchestrator-faults (memory-order acquire)))
+
+(def (reset-cadence-orchestrator-fault-count!) => :void
+  (atomic-fxbox-set! %cadence-orchestrator-faults 0 (memory-order release))
+  (void))
+
+(def (%cadence-fault-step! (label : :string) thunk) => :void
+  (with-catch
+    (lambda (e)
+      (atomic-fxbox-fetch-add! %cadence-orchestrator-faults 1 (memory-order acquire-release))
+      (display (string-append "[cadence-orchestrator] " label " fault: ") (host-console-error-port))
+      (display-exception e (host-console-error-port))
+      (void))
+    (lambda () (thunk) (void))))
 
 ;;; =========================================================================
 ;;; 1. Open N-Stage Multi-Cadence Orchestrator (`CadenceOrchestratorProto.`)
@@ -72,28 +92,30 @@
             (if (.call self .closed?)
               #f
               (let ((kept (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) sn)))
-                                  (unbox (.@ self stages-b)))))
-                (set-box! (.@ self stages-b) (append kept (list stage)))
+                                  (atomic-box-ref (.@ self stages-b) (memory-order acquire)))))
+                (atomic-box-set! (.@ self stages-b) (append kept (list stage)) (memory-order release))
                 stage))))))
 
   .unregister-stage!:
     (lambda ((stage-name : :symbol))
       (let ((m (.@ self mu)))
         (with-completion-fifo-gate m
-          (set-box! (.@ self stages-b)
-                    (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) stage-name)))
-                            (unbox (.@ self stages-b))))
+          (atomic-box-set! (.@ self stages-b)
+                           (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) stage-name)))
+                                   (atomic-box-ref (.@ self stages-b) (memory-order acquire)))
+                           (memory-order release))
           (void))))
 
   .stage-names:
     (lambda ()
       (with-completion-fifo-gate (.@ self mu)
-        (map (lambda (st) (:- (.@ st name) :symbol)) (unbox (.@ self stages-b)))))
+        (map (lambda (st) (:- (.@ st name) :symbol))
+             (atomic-box-ref (.@ self stages-b) (memory-order acquire)))))
 
   .find-stage:
     (lambda ((stage-name : :symbol))
       (with-completion-fifo-gate (.@ self mu)
-        (let lp ((xs (unbox (.@ self stages-b))))
+        (let lp ((xs (atomic-box-ref (.@ self stages-b) (memory-order acquire))))
           (cond
            ((null? xs) #f)
            ((eq? (:- (.@ (car xs) name) :symbol) stage-name) (car xs))
@@ -106,7 +128,8 @@
       (if (.call self .closed?)
         '()
         (let* ((seq    (fx+ 1 (atomic-fxbox-fetch-add! (.@ self event-seq-b) 1 (memory-order acquire-release))))
-               (stages (with-completion-fifo-gate (.@ self mu) (unbox (.@ self stages-b))))
+               (stages (with-completion-fifo-gate (.@ self mu)
+                         (atomic-box-ref (.@ self stages-b) (memory-order acquire))))
                (fired  '()))
           (for-each
             (lambda (st)
@@ -132,7 +155,7 @@
   .telemetry-snapshot:
     (lambda ()
       (let* ((gov      (.@ self governor))
-             (stages   (unbox (.@ self stages-b)))
+             (stages   (atomic-box-ref (.@ self stages-b) (memory-order acquire)))
              (st-hash  (make-hash-table))
              (base     (make-hash-table)))
         (for-each
@@ -144,6 +167,7 @@
         (hash-put! base "enabled" #t)
         (hash-put! base "event_seq" (atomic-fxbox-ref (.@ self event-seq-b) (memory-order acquire)))
         (hash-put! base "stage_count" (length stages))
+        (hash-put! base "orchestrator_faults" (cadence-orchestrator-fault-count))
         (hash-put! base "stages" st-hash)
         (when gov
           (let-values (((host-avail host-pressure) (.call gov .probe-host)))
@@ -189,10 +213,12 @@
     (lambda ()
       (when (fx= (atomic-fxbox-compare-and-swap! (.@ self closed-b) 0 1 (memory-order acquire-release)) 0)
         (register-overclock-telemetry-provider! #f)
-        (let ((stages (with-completion-fifo-gate (.@ self mu) (unbox (.@ self stages-b)))))
-          (for-each (lambda (st) (with-catch void (lambda () (.call st .shutdown!))))
+        (let ((stages (with-completion-fifo-gate (.@ self mu)
+                        (atomic-box-ref (.@ self stages-b) (memory-order acquire)))))
+          (for-each (lambda (st) (%cadence-fault-step! "stage-shutdown" (lambda () (.call st .shutdown!))))
                     (reverse stages))))
       (void)))
+(force-object CadenceOrchestratorProto.)
 
 (def (make-cadence-orchestrator (gov #f) (initial-stages : :list := '()) (wire-metrics? : :boolean := #t))
   (let* ((deduped (let lp ((xs initial-stages) (acc '()))
@@ -202,7 +228,7 @@
                              (sn (:- (.@ st name) :symbol))
                              (kept (filter (lambda (x) (not (eq? (:- (.@ x name) :symbol) sn))) acc)))
                         (lp (cdr xs) (append kept (list st)))))))
-         (sb  (box deduped))
+         (sb  (make-atomic-box deduped))
          (eb  (make-atomic-fxbox 0))
          (cb  (make-atomic-fxbox 0))
          (m   (make-completion-fifo-gate 'kont-cadence-orch))
@@ -212,6 +238,7 @@
                         closed-b: cb
                         mu: m)
                     CadenceOrchestratorProto.)))
+    (force-object rt)
     (when wire-metrics?
       (register-overclock-telemetry-provider! (lambda () (.call rt .telemetry-snapshot))))
     rt))
@@ -221,18 +248,20 @@
 ;;; =========================================================================
 
 (def (make-wave-meter-stage (stage-name : :symbol := 'wave-meter))
-  (let ((wm (new-wave-window-meter)))
-    (.mix (.o name: stage-name
-              trigger-every: 1
-              meter: wm
-              .on-fire!:
-                (lambda (ctx)
-                  (let ((tok (or (and (hash-table? ctx) (hash-get ctx "tokens_decoded")) 0))
-                        (us  (or (and (hash-table? ctx) (hash-get ctx "wave_us")) 0)))
-                    (wave-meter-record-wave! wm (:- tok :fixnum) (:- us :fixnum))))
-              .snapshot:
-                (lambda () (wave-meter-stats wm)))
-          CadenceStageProto.)))
+  (let* ((wm (new-wave-window-meter))
+         (st (.mix (.o name: stage-name
+                       trigger-every: 1
+                       meter: wm
+                       .on-fire!:
+                         (lambda (ctx)
+                           (let ((tok (or (and (hash-table? ctx) (hash-get ctx "tokens_decoded")) 0))
+                                 (us  (or (and (hash-table? ctx) (hash-get ctx "wave_us")) 0)))
+                             (wave-meter-record-wave! wm (:- tok :fixnum) (:- us :fixnum))))
+                       .snapshot:
+                         (lambda () (wave-meter-stats wm)))
+                   CadenceStageProto.)))
+    (force-object st)
+    st))
 
 (def (make-evolution-stage gov
                            (wm : wave-window-meter)
@@ -246,50 +275,48 @@
                    (self-evolution-restore-lineage! ctrl persist-path apply!)
                    #f))
          (dm     (start-self-evolution-daemon! ctrl apply!))
-         (last-b (box #f))
-         (cad    (if (fx> cadence-events 1) cadence-events 1)))
-    (.mix (.o name: stage-name
-              trigger-every: cad
-              should-fire?: trigger-pred
-              governor: gov
-              meter: wm
-              daemon: dm
-              lineage-path: persist-path
-              warm-started?: warm?
-              last-result-b: last-b
-              .on-fire!:
-                (lambda (ctx)
-                  (let* ((h     (.@ gov handle))
-                         (tel   (c4-lazy-handle-telemetry h))
-                         (ulp?  (c4-lazy-handle-verify-hot-pool-0ulp? h))
-                         (extra (or (and (hash-table? ctx) (hash-get ctx "extra_candidates")) '()))
-                         (mets  (and (hash-table? ctx) (hash-get ctx "extra_metrics"))))
-                    (let-values (((host-avail host-pressure) (.call gov .probe-host)))
-                      (let* ((win (wave-meter-harvest-window! wm tel host-avail host-pressure ulp?))
-                             (res (trigger-self-evolution-tick! dm win extra mets)))
-                        (set-box! last-b res)
-                        (when (and (string? persist-path)
-                                   (memq (self-evolution-step-result-action res)
-                                         '(pareto-promoted promotion-confirmed regression-rollback)))
-                          (self-evolution-save-lineage! ctrl persist-path))
-                        res))))
-              .snapshot:
-                (lambda ()
-                  (let ((sn (.call gov .evolution-snapshot)))
-                    (hash-put! sn "warm_started" warm?)
-                    sn))
-              .shutdown!:
-                (lambda ()
-                  (stop-self-evolution-daemon! dm)
-                  (when (string? persist-path)
-                    (with-catch
-                      (lambda (e)
-                        (display (string-append "[cadence-orchestrator] lineage save fault: "
-                                                (error-message e) "\n")
-                                 (host-console-error-port)))
-                      (lambda () (self-evolution-save-lineage! ctrl persist-path))))
-                  (void)))
-          CadenceStageProto.)))
+         (last-b (make-atomic-box #f))
+         (cad    (if (fx> cadence-events 1) cadence-events 1))
+         (st     (.mix (.o name: stage-name
+                           trigger-every: cad
+                           should-fire?: trigger-pred
+                           governor: gov
+                           meter: wm
+                           daemon: dm
+                           lineage-path: persist-path
+                           warm-started?: warm?
+                           last-result-b: last-b
+                           .on-fire!:
+                             (lambda (ctx)
+                               (let* ((h     (.@ gov handle))
+                                      (tel   (c4-lazy-handle-telemetry h))
+                                      (ulp?  (c4-lazy-handle-verify-hot-pool-0ulp? h))
+                                      (extra (or (and (hash-table? ctx) (hash-get ctx "extra_candidates")) '()))
+                                      (mets  (and (hash-table? ctx) (hash-get ctx "extra_metrics"))))
+                                 (let-values (((host-avail host-pressure) (.call gov .probe-host)))
+                                   (let* ((win (wave-meter-harvest-window! wm tel host-avail host-pressure ulp?))
+                                          (res (trigger-self-evolution-tick! dm win extra mets)))
+                                     (atomic-box-set! last-b res (memory-order release))
+                                     (when (and (string? persist-path)
+                                                (memq (self-evolution-step-result-action res)
+                                                      '(pareto-promoted promotion-confirmed regression-rollback)))
+                                       (self-evolution-save-lineage! ctrl persist-path))
+                                     res))))
+                           .snapshot:
+                             (lambda ()
+                               (let ((sn (.call gov .evolution-snapshot)))
+                                 (hash-put! sn "warm_started" warm?)
+                                 sn))
+                           .shutdown!:
+                             (lambda ()
+                               (stop-self-evolution-daemon! dm)
+                               (when (string? persist-path)
+                                 (%cadence-fault-step! "lineage-save"
+                                   (lambda () (self-evolution-save-lineage! ctrl persist-path))))
+                               (void)))
+                       CadenceStageProto.)))
+    (force-object st)
+    st))
 
 ;; Open adaptive cadence dilation controller (`FederatedConsensusAndAdaptiveCadence.lean` Thm 3):
 ;; dilates period exponentially under consecutive steady `'keep-incumbent` ticks (slashing idle
@@ -302,34 +329,36 @@
          (streak-b   (make-atomic-fxbox 0))
          (period-b   (make-atomic-fxbox base))
          (next-b     (make-atomic-fxbox base))
-         (last-seq-b (make-atomic-fxbox 0)))
-    (.o base-every: base
-        max-every: hi
-        .should-fire?:
-          (lambda (_ctx (seq : :fixnum))
-            (if (fx>= seq (atomic-fxbox-ref next-b (memory-order acquire)))
-              (begin
-                (atomic-fxbox-set! last-seq-b seq (memory-order release))
-                #t)
-              #f))
-        .record-action!:
-          (lambda ((action : :symbol))
-            (let* ((streak (if (eq? action 'keep-incumbent)
-                             (fx+ 1 (atomic-fxbox-ref streak-b (memory-order acquire)))
-                             0))
-                   (period (compute-adaptive-cadence-period base streak hi))
-                   (seq    (atomic-fxbox-ref last-seq-b (memory-order acquire))))
-              (atomic-fxbox-set! streak-b streak (memory-order release))
-              (atomic-fxbox-set! period-b period (memory-order release))
-              (atomic-fxbox-set! next-b (fx+ seq period) (memory-order release))
-              period))
-        .snapshot:
-          (lambda ()
-            (hash ("base_every"     base)
-                  ("max_every"      hi)
-                  ("current_period" (atomic-fxbox-ref period-b (memory-order acquire)))
-                  ("steady_streak"  (atomic-fxbox-ref streak-b (memory-order acquire)))
-                  ("next_fire_seq"  (atomic-fxbox-ref next-b (memory-order acquire))))))))
+         (last-seq-b (make-atomic-fxbox 0))
+         (ctrl       (.o base-every: base
+                         max-every: hi
+                         .should-fire?:
+                           (lambda (_ctx (seq : :fixnum))
+                             (if (fx>= seq (atomic-fxbox-ref next-b (memory-order acquire)))
+                               (begin
+                                 (atomic-fxbox-set! last-seq-b seq (memory-order release))
+                                 #t)
+                               #f))
+                         .record-action!:
+                           (lambda ((action : :symbol))
+                             (let* ((streak (if (eq? action 'keep-incumbent)
+                                              (fx+ 1 (atomic-fxbox-ref streak-b (memory-order acquire)))
+                                              0))
+                                    (period (compute-adaptive-cadence-period base streak hi))
+                                    (seq    (atomic-fxbox-ref last-seq-b (memory-order acquire))))
+                               (atomic-fxbox-set! streak-b streak (memory-order release))
+                               (atomic-fxbox-set! period-b period (memory-order release))
+                               (atomic-fxbox-set! next-b (fx+ seq period) (memory-order release))
+                               period))
+                         .snapshot:
+                           (lambda ()
+                             (hash ("base_every"     base)
+                                   ("max_every"      hi)
+                                   ("current_period" (atomic-fxbox-ref period-b (memory-order acquire)))
+                                   ("steady_streak"  (atomic-fxbox-ref streak-b (memory-order acquire)))
+                                   ("next_fire_seq"  (atomic-fxbox-ref next-b (memory-order acquire))))))))
+    (force-object ctrl)
+    ctrl))
 
 ;; Model-agnostic autonomous self-evolution stage driven by ANY `self-evolution-controller`
 ;; (works identically on dense AND MoE servers with or without a C4 lazy-slab handle).
@@ -356,117 +385,111 @@
          (_reg-w   (when (and regime-mem reg-path)
                      (.call regime-mem .load-json! reg-path init-mr 1)))
          (dm       (start-self-evolution-daemon! ctrl apply-fn!))
-         (last-b   (box #f))
-         (prom-b   (box #f))
-         (on-rb-b  (box #f))
+         (last-b   (make-atomic-box #f))
+         (prom-b   (make-atomic-box #f))
+         (on-rb-b  (make-atomic-box #f))
          (cad      (if (fx> cadence-events 1) cadence-events 1))
          (eff-pred (or trigger-pred
                        (and adaptive-ctrl
                             (lambda (ctx seq) (.call adaptive-ctrl .should-fire? ctx seq)))))
-         (empty-tel (hash)))
-    (.mix (.o name: stage-name
-              trigger-every: cad
-              should-fire?: eff-pred
-              controller: ctrl
-              meter: wm
-              daemon: dm
-              lineage-path: persist-path
-              warm-started?: warm?
-              last-result-b: last-b
-              adaptive-cadence: adaptive-ctrl
-              .set-on-rollback!:
-                (lambda (fn)
-                  (set-box! on-rb-b (if (procedure? fn) fn #f))
-                  (void))
-              .on-fire!:
-                (lambda (ctx)
-                  (let* ((tel   (if (procedure? telemetry-fn) (telemetry-fn) empty-tel))
-                         (ulp?  (if (procedure? ulp0-fn) (and (ulp0-fn) #t) #t))
-                         (extra (or (and (hash-table? ctx) (hash-get ctx "extra_candidates")) '()))
-                         (c-met (and (hash-table? ctx) (hash-get ctx "extra_metrics")))
-                         (s-met (and (procedure? extra-metrics-fn) (extra-metrics-fn)))
-                         (wm-st (wave-meter-stats wm))
-                         (w-cnt (:- (or (hash-get wm-st "window_waves") 0) :integer))
-                         (w-us  (:- (or (hash-get wm-st "window_us") 0) :integer))
-                         (avg-u (if (> w-cnt 0) (quotient w-us w-cnt) 0))
-                         (mets  (let ((merged (make-hash-table)))
-                                  (hash-put! merged "avg_wave_us" avg-u)
-                                  (when (hash-table? s-met)
-                                    (for-each (lambda (k) (hash-put! merged k (hash-get s-met k)))
-                                              (hash-keys s-met)))
-                                  (when (hash-table? c-met)
-                                    (for-each (lambda (k) (hash-put! merged k (hash-get c-met k)))
-                                              (hash-keys c-met)))
-                                  merged)))
-                    (let-values (((host-avail host-pressure)
-                                  (if (procedure? probe-fn)
-                                    (probe-fn)
-                                    (values (:- (host-hw-available-ram-bytes) :integer)
-                                            (:- (host-hw-vm-pressure-level) :fixnum)))))
-                      (let* ((win (wave-meter-harvest-window! wm tel host-avail host-pressure ulp?))
-                             (res (trigger-self-evolution-tick! dm win extra mets)))
-                        (set-box! last-b res)
-                        (let ((act (self-evolution-step-result-action res)))
-                          (when adaptive-ctrl
-                            (.call adaptive-ctrl .record-action! act))
-                          (cond
-                           ((eq? act 'pareto-promoted)
-                            (set-box! prom-b (self-evolution-step-result-active-strategy res)))
-                           ((eq? act 'promotion-confirmed)
-                            (set-box! prom-b #f)
-                            (when regime-mem
-                              (let* ((st   (self-evolution-step-result-active-strategy res))
-                                     (sn   (self-evolution-controller-snapshot ctrl))
-                                     (umap (hash-get sn "empirical_utility"))
-                                     (nms  (symbol->string (:- (.@ st name) :symbol)))
-                                     (cak  (string-append nms "@" (canonical-lane-weights-key (strategy-lane-weights st))))
-                                     (u    (let ((v (and (hash-table? umap)
-                                                         (or (hash-get umap cak) (hash-get umap nms)))))
-                                             (if (integer? v) (:- v :integer) 100))))
-                                (.call regime-mem .record-confirmed! st mets u init-mr))))
-                           ((memq act '(regression-rollback fail-closed-rollback))
-                            (let ((failed (unbox prom-b))
-                                  (rb-fn  (unbox on-rb-b)))
-                              (set-box! prom-b #f)
-                              (when (and regime-mem failed)
-                                (.call regime-mem .invalidate-on-rollback! failed mets))
-                              (when (and (procedure? rb-fn) failed)
-                                (let ((rs (if regime-mem (.call regime-mem .classify mets) "")))
-                                  (rb-fn failed rs))))))
-                          (when (and (string? persist-path)
-                                     (memq act '(pareto-promoted promotion-confirmed regression-rollback fail-closed-rollback)))
-                            (self-evolution-save-lineage! ctrl persist-path)
-                            (when (and regime-mem reg-path)
-                              (with-catch void (lambda () (.call regime-mem .save-json! reg-path))))))
-                        res))))
-              .snapshot:
-                (lambda ()
-                  (let ((sn (self-evolution-controller-snapshot ctrl)))
-                    (hash-put! sn "warm_started" warm?)
-                    (when adaptive-ctrl
-                      (hash-put! sn "adaptive_cadence" (.call adaptive-ctrl .snapshot)))
-                    (when regime-mem
-                      (hash-put! sn "regime_memory" (.call regime-mem .snapshot)))
-                    sn))
-              .shutdown!:
-                (lambda ()
-                  (stop-self-evolution-daemon! dm)
-                  (when (string? persist-path)
-                    (with-catch
-                      (lambda (e)
-                        (display (string-append "[cadence-orchestrator] lineage save fault: "
-                                                (error-message e) "\n")
-                                 (host-console-error-port)))
-                      (lambda () (self-evolution-save-lineage! ctrl persist-path))))
-                  (when (and regime-mem reg-path)
-                    (with-catch
-                      (lambda (e)
-                        (display (string-append "[cadence-orchestrator] regime-memory save fault: "
-                                                (error-message e) "\n")
-                                 (host-console-error-port)))
-                      (lambda () (.call regime-mem .save-json! reg-path))))
-                  (void)))
-          CadenceStageProto.)))
+         (empty-tel (hash))
+         (st (.mix (.o name: stage-name
+                       trigger-every: cad
+                       should-fire?: eff-pred
+                       controller: ctrl
+                       meter: wm
+                       daemon: dm
+                       lineage-path: persist-path
+                       warm-started?: warm?
+                       last-result-b: last-b
+                       adaptive-cadence: adaptive-ctrl
+                       .set-on-rollback!:
+                         (lambda (fn)
+                           (atomic-box-set! on-rb-b (if (procedure? fn) fn #f) (memory-order release))
+                           (void))
+                       .on-fire!:
+                         (lambda (ctx)
+                           (let* ((tel   (if (procedure? telemetry-fn) (telemetry-fn) empty-tel))
+                                  (ulp?  (if (procedure? ulp0-fn) (and (ulp0-fn) #t) #t))
+                                  (extra (or (and (hash-table? ctx) (hash-get ctx "extra_candidates")) '()))
+                                  (c-met (and (hash-table? ctx) (hash-get ctx "extra_metrics")))
+                                  (s-met (and (procedure? extra-metrics-fn) (extra-metrics-fn)))
+                                  (wm-st (wave-meter-stats wm))
+                                  (w-cnt (:- (or (hash-get wm-st "window_waves") 0) :integer))
+                                  (w-us  (:- (or (hash-get wm-st "window_us") 0) :integer))
+                                  (avg-u (if (> w-cnt 0) (quotient w-us w-cnt) 0))
+                                  (mets  (let ((merged (make-hash-table)))
+                                           (hash-put! merged "avg_wave_us" avg-u)
+                                           (when (hash-table? s-met)
+                                             (for-each (lambda (k) (hash-put! merged k (hash-get s-met k)))
+                                                       (hash-keys s-met)))
+                                           (when (hash-table? c-met)
+                                             (for-each (lambda (k) (hash-put! merged k (hash-get c-met k)))
+                                                       (hash-keys c-met)))
+                                           merged)))
+                             (let-values (((host-avail host-pressure)
+                                           (if (procedure? probe-fn)
+                                             (probe-fn)
+                                             (values (:- (host-hw-available-ram-bytes) :integer)
+                                                     (:- (host-hw-vm-pressure-level) :fixnum)))))
+                               (let* ((win (wave-meter-harvest-window! wm tel host-avail host-pressure ulp?))
+                                      (res (trigger-self-evolution-tick! dm win extra mets)))
+                                 (atomic-box-set! last-b res (memory-order release))
+                                 (let ((act (self-evolution-step-result-action res)))
+                                   (when adaptive-ctrl
+                                     (.call adaptive-ctrl .record-action! act))
+                                   (cond
+                                    ((eq? act 'pareto-promoted)
+                                     (atomic-box-set! prom-b (self-evolution-step-result-active-strategy res) (memory-order release)))
+                                    ((eq? act 'promotion-confirmed)
+                                     (atomic-box-set! prom-b #f (memory-order release))
+                                     (when regime-mem
+                                       (let* ((st   (self-evolution-step-result-active-strategy res))
+                                              (sn   (self-evolution-controller-snapshot ctrl))
+                                              (umap (hash-get sn "empirical_utility"))
+                                              (nms  (symbol->string (:- (.@ st name) :symbol)))
+                                              (cak  (string-append nms "@" (canonical-lane-weights-key (strategy-lane-weights st))))
+                                              (u    (let ((v (and (hash-table? umap)
+                                                                  (or (hash-get umap cak) (hash-get umap nms)))))
+                                                      (if (integer? v) (:- v :integer) 100))))
+                                         (.call regime-mem .record-confirmed! st mets u init-mr))))
+                                    ((memq act '(regression-rollback fail-closed-rollback))
+                                     (let ((failed (atomic-box-swap! prom-b #f (memory-order acquire-release)))
+                                           (rb-fn  (atomic-box-ref on-rb-b (memory-order acquire))))
+                                       (when (and regime-mem failed)
+                                         (.call regime-mem .invalidate-on-rollback! failed mets))
+                                       (when (and (procedure? rb-fn) failed)
+                                         (let ((rs (if regime-mem (.call regime-mem .classify mets) "")))
+                                           (rb-fn failed rs))))))
+                                   (when (and (string? persist-path)
+                                              (memq act '(pareto-promoted promotion-confirmed regression-rollback fail-closed-rollback)))
+                                     (self-evolution-save-lineage! ctrl persist-path)
+                                     (when (and regime-mem reg-path)
+                                       (%cadence-fault-step! "regime-memory-save"
+                                         (lambda () (.call regime-mem .save-json! reg-path))))))
+                                 res))))
+                       .snapshot:
+                         (lambda ()
+                           (let ((sn (self-evolution-controller-snapshot ctrl)))
+                             (hash-put! sn "warm_started" warm?)
+                             (when adaptive-ctrl
+                               (hash-put! sn "adaptive_cadence" (.call adaptive-ctrl .snapshot)))
+                             (when regime-mem
+                               (hash-put! sn "regime_memory" (.call regime-mem .snapshot)))
+                             sn))
+                       .shutdown!:
+                         (lambda ()
+                           (stop-self-evolution-daemon! dm)
+                           (when (string? persist-path)
+                             (%cadence-fault-step! "lineage-save"
+                               (lambda () (self-evolution-save-lineage! ctrl persist-path))))
+                           (when (and regime-mem reg-path)
+                             (%cadence-fault-step! "regime-memory-shutdown-save"
+                               (lambda () (.call regime-mem .save-json! reg-path))))
+                           (void)))
+                   CadenceStageProto.)))
+    (force-object st)
+    st))
 
 ;; Open host-safe physical lane actuator stage: computes live C11 `host_safe_headroom`
 ;; and dispatches conserved byte shares across ALL registered `LaneActuatorProto.`
@@ -480,59 +503,62 @@
                                     (every-events : :fixnum := 1)
                                     (stage-name : :symbol := 'host-lane-actuators)
                                     (trigger-pred #f))
-  (let ((acts-b       (box actuators))
-        (dispatch-b   (make-atomic-fxbox 0))
-        (last-usable-b (box 0))
-        (last-floor-b  (box 0))
-        (last-res-b    (box 0))
-        (last-hsafe-b (box 0))
-        (last-avail-b (box 0))
-        (last-press-b (make-atomic-fxbox 0))
-        (cad          (if (fx> every-events 1) every-events 1)))
-    (.mix (.o name: stage-name
-              trigger-every: cad
-              should-fire?: trigger-pred
-              actuators-box: acts-b
-              .on-fire!:
-                (lambda (_ctx)
-                  (let-values (((host-avail host-pressure)
-                                (if (procedure? probe-fn)
-                                  (probe-fn)
-                                  (values (:- (host-hw-available-ram-bytes) :integer)
-                                          (:- (host-hw-vm-pressure-level) :fixnum)))))
-                    (let* ((usable  (:- (usable-bytes-fn) :integer))
-                           (fl      (:- (floor-bytes-fn) :integer))
-                           (res-b   (:- (reserve-bytes-fn) :integer))
-                           (hsafe   (compute-host-safe-headroom-bytes
-                                      usable fl host-avail res-b host-pressure))
-                           (lw      (:- (lane-weights-fn) :list))
-                           (applied (dispatch-named-lane-actuators!
-                                      (unbox acts-b) lw hsafe host-pressure)))
-                      (set-box! last-usable-b usable)
-                      (set-box! last-floor-b fl)
-                      (set-box! last-res-b res-b)
-                      (set-box! last-hsafe-b hsafe)
-                      (set-box! last-avail-b host-avail)
-                      (atomic-fxbox-set! last-press-b (:- host-pressure :fixnum) (memory-order release))
-                      (atomic-fxbox-fetch-add! dispatch-b 1 (memory-order relaxed))
-                      applied)))
-              .snapshot:
-                (lambda ()
-                  (let ((amap (make-hash-table)))
-                    (for-each
-                      (lambda (act)
-                        (hash-put! amap (symbol->string (:- (.@ act lane-id) :symbol))
-                                   (.call act .snapshot)))
-                      (unbox acts-b))
-                    (hash ("dispatch_count"      (atomic-fxbox-ref dispatch-b (memory-order acquire)))
-                          ("usable_bytes"        (unbox last-usable-b))
-                          ("floor_bytes"         (unbox last-floor-b))
-                          ("host_reserve_bytes"  (unbox last-res-b))
-                          ("safe_headroom_bytes" (unbox last-hsafe-b))
-                          ("host_avail_bytes"    (unbox last-avail-b))
-                          ("host_pressure_level" (atomic-fxbox-ref last-press-b (memory-order acquire)))
-                          ("actuators"           amap)))))
-          CadenceStageProto.)))
+  (let* ((acts-b       (make-atomic-box actuators))
+         (dispatch-b   (make-atomic-fxbox 0))
+         (last-usable-b (make-atomic-box 0))
+         (last-floor-b  (make-atomic-box 0))
+         (last-res-b    (make-atomic-box 0))
+         (last-hsafe-b (make-atomic-box 0))
+         (last-avail-b (make-atomic-box 0))
+         (last-press-b (make-atomic-fxbox 0))
+         (cad          (if (fx> every-events 1) every-events 1))
+         (st (.mix (.o name: stage-name
+                       trigger-every: cad
+                       should-fire?: trigger-pred
+                       actuators-box: acts-b
+                       .on-fire!:
+                         (lambda (_ctx)
+                           (let-values (((host-avail host-pressure)
+                                         (if (procedure? probe-fn)
+                                           (probe-fn)
+                                           (values (:- (host-hw-available-ram-bytes) :integer)
+                                                   (:- (host-hw-vm-pressure-level) :fixnum)))))
+                             (let* ((usable  (:- (usable-bytes-fn) :integer))
+                                    (fl      (:- (floor-bytes-fn) :integer))
+                                    (res-b   (:- (reserve-bytes-fn) :integer))
+                                    (hsafe   (compute-host-safe-headroom-bytes
+                                               usable fl host-avail res-b host-pressure))
+                                    (lw      (:- (lane-weights-fn) :list))
+                                    (applied (dispatch-named-lane-actuators!
+                                               (atomic-box-ref acts-b (memory-order acquire))
+                                               lw hsafe host-pressure)))
+                               (atomic-box-set! last-usable-b usable (memory-order release))
+                               (atomic-box-set! last-floor-b fl (memory-order release))
+                               (atomic-box-set! last-res-b res-b (memory-order release))
+                               (atomic-box-set! last-hsafe-b hsafe (memory-order release))
+                               (atomic-box-set! last-avail-b host-avail (memory-order release))
+                               (atomic-fxbox-set! last-press-b (:- host-pressure :fixnum) (memory-order release))
+                               (atomic-fxbox-fetch-add! dispatch-b 1 (memory-order relaxed))
+                               applied)))
+                       .snapshot:
+                         (lambda ()
+                           (let ((amap (make-hash-table)))
+                             (for-each
+                               (lambda (act)
+                                 (hash-put! amap (symbol->string (:- (.@ act lane-id) :symbol))
+                                            (.call act .snapshot)))
+                               (atomic-box-ref acts-b (memory-order acquire)))
+                             (hash ("dispatch_count"      (atomic-fxbox-ref dispatch-b (memory-order acquire)))
+                                   ("usable_bytes"        (atomic-box-ref last-usable-b (memory-order acquire)))
+                                   ("floor_bytes"         (atomic-box-ref last-floor-b (memory-order acquire)))
+                                   ("host_reserve_bytes"  (atomic-box-ref last-res-b (memory-order acquire)))
+                                   ("safe_headroom_bytes" (atomic-box-ref last-hsafe-b (memory-order acquire)))
+                                   ("host_avail_bytes"    (atomic-box-ref last-avail-b (memory-order acquire)))
+                                   ("host_pressure_level" (atomic-fxbox-ref last-press-b (memory-order acquire)))
+                                   ("actuators"           amap)))))
+                   CadenceStageProto.)))
+    (force-object st)
+    st))
 
 ;; Convenience builder composing wave-meter + evolution stages; callers freely add/remove
 ;; any number of additional stages via `.register-stage!` / `.unregister-stage!`.
@@ -582,13 +608,13 @@
          (enqueue!
            (lambda (bs us)
              (when (fx= (atomic-fxbox-ref stop-b (memory-order acquire)) 0)
-               (with-catch void (lambda () (channel-try-put ch (cons bs us)))))
+               (%cadence-fault-step! "async-wave-enqueue" (lambda () (channel-try-put ch (cons bs us)))))
              (void)))
          (stop!
            (lambda ()
              (when (fx= (atomic-fxbox-compare-and-swap! stop-b 0 1 (memory-order acquire-release)) 0)
-               (with-catch void (lambda () (channel-close ch)))
-               (with-catch void (lambda () (host-thread-join! worker 1.0 #f))))
+               (%cadence-fault-step! "async-channel-close" (lambda () (channel-close ch)))
+               (%cadence-fault-step! "async-worker-join" (lambda () (host-thread-join! worker 1.0 #f))))
              (void))))
     (values enqueue! stop!)))
 
@@ -623,9 +649,9 @@
          (unreg (and hooks (cadence-teardown-hooks-unreg hooks)))
          (stop! (and hooks (cadence-teardown-hooks-stop! hooks)))
          (orch  (atomic-box-swap! *cadence-orchestrator* #f (memory-order acquire-release))))
-    (when (procedure? unreg) (with-catch void unreg))
-    (when (procedure? stop!) (with-catch void stop!))
-    (when orch (with-catch void (lambda () (.call orch .shutdown!))))
+    (when (procedure? unreg) (%cadence-fault-step! "teardown-unreg" unreg))
+    (when (procedure? stop!) (%cadence-fault-step! "teardown-stop" stop!))
+    (when orch (%cadence-fault-step! "teardown-orch-shutdown" (lambda () (.call orch .shutdown!))))
     (register-overclock-telemetry-provider! #f)
     (void)))
 

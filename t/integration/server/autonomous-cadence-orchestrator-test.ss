@@ -24,6 +24,8 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/pid
+        :std/sync/atomic
+        :std/sync/threads
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
@@ -462,4 +464,49 @@
           (lambda ()
             (with-catch void (lambda () (when (file-exists? lin-path) (delete-file lin-path))))
             (with-catch void (lambda () (when (file-exists? gguf) (delete-file gguf))))
-            (with-catch void (lambda () (delete-directory tmp-dir)))))))))
+            (with-catch void (lambda () (delete-directory tmp-dir))))))
+
+    (test-case "Cadence orchestrator isolates stage shutdown faults, tracks atomic faults, and handles SMP snapshot/dispatch races"
+      (reset-cadence-orchestrator-fault-count!)
+      (let* ((before       (cadence-orchestrator-fault-count))
+             (healthy-down (make-atomic-fxbox 0))
+             (st-ok (.mix (.o name: 'healthy-stage
+                              trigger-every: 1
+                              .on-fire!: (lambda (_ctx) 'ok)
+                              .snapshot: (lambda () (hash ("ok" #t)))
+                              .shutdown!: (lambda ()
+                                            (atomic-fxbox-fetch-add! healthy-down 1 (memory-order acquire-release))
+                                            (void)))
+                          CadenceStageProto.))
+             (st-bad (.mix (.o name: 'faulting-stage
+                               trigger-every: 1
+                               .on-fire!: (lambda (_ctx) 'ok)
+                               .snapshot: (lambda () (hash ("ok" #t)))
+                               .shutdown!: (lambda () (error "injected-cadence-stage-shutdown-fault")))
+                           CadenceStageProto.))
+             (orch (make-cadence-orchestrator #f (list st-ok st-bad) #f))
+             (ctrl (make-adaptive-cadence-controller 2 16)))
+        ;; 8 concurrent SMP threads hammering `.observe-wave!`, `.telemetry-snapshot`, and adaptive cadence
+        (let ((threads
+               (let lp ((i 0) (acc '()))
+                 (if (fx>= i 8)
+                   acc
+                   (lp (fx+ i 1)
+                       (cons (spawn
+                               (lambda ()
+                                 (let lp2 ((j 0))
+                                   (when (fx< j 25)
+                                     (.call orch .observe-wave! 4 5000)
+                                     (let ((sn (.call orch .telemetry-snapshot)))
+                                       (unless (and (hash-table? sn) (fx= (hash-get sn "stage_count") 2))
+                                         (error "torn cadence snapshot" sn)))
+                                     (.call ctrl .should-fire? #f (fx+ j 1))
+                                     (lp2 (fx+ j 1))))))
+                             acc))))))
+          (for-each thread-join! threads))
+        ;; Shutdown reverses stages: st-bad faults first, yet st-ok MUST still run and fault count increments +1
+        (.call orch .shutdown!)
+        (check (atomic-fxbox-ref healthy-down (memory-order acquire)) => 1)
+        (check (cadence-orchestrator-fault-count) => (fx+ before 1))
+        (let ((sn (.call orch .telemetry-snapshot)))
+          (check (hash-get sn "orchestrator_faults") => (fx+ before 1))))))))

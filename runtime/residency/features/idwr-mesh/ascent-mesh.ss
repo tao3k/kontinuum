@@ -21,7 +21,7 @@
 ;;;     3. Hygienic Gerbil Scheme Macro DSL (`define-epistemic-mesh`, `with-epistemic-scope`)
 ;;;        & Multi-Step $O(1)$-VRAM Horizon Search (`epistemic-search-horizon`).
 
-(import (only-in :clan/poo/object .def .o .@ .call .has?)
+(import (only-in :clan/poo/object .def .o .@ .call .has? force-object)
         :std/sync/atomic
         :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
@@ -406,6 +406,7 @@
                             (.@ self forbidden-tags)
                             learned
                             prov-vec ctx))))
+(force-object AscentPrunerEngine.)
 
 ;; 4. POO CDCL Critic Engine (`role: 'critic`): turns verifier rejection notes into Datalog conflict clauses!
 (.def (AscentCdclCriticEngine. self [EpistemicEngine.])
@@ -428,28 +429,33 @@
         (when store
           (for-each (lambda (t) (cdcl-store-learn! store t))
                     ((.@ self extract-tags-fn) ci vnotes prov))))))
+(force-object AscentCdclCriticEngine.)
 
 (def (make-ascent-pruner-engine eid ctfn
                                 implications:   (imps : :list := '())
                                 forbidden-tags: (fobs : :list := '())
                                 clause-store:   (cstore #f))
-  (.o (:: @ AscentPrunerEngine.)
-      engine-id:      eid
-      cand-tags-fn:   ctfn
-      implications:   imps
-      forbidden-tags: fobs
-      clause-store:   cstore))
+  (let ((e (.o (:: @ AscentPrunerEngine.)
+               engine-id:      eid
+               cand-tags-fn:   ctfn
+               implications:   imps
+               forbidden-tags: fobs
+               clause-store:   cstore)))
+    (force-object e)
+    e))
 
 (def (make-ascent-cdcl-critic-engine eid cstore
                                      extract-tags-fn: (xfn #f))
-  (if xfn
-    (.o (:: @ AscentCdclCriticEngine.)
-        engine-id:       eid
-        clause-store:    cstore
-        extract-tags-fn: xfn)
-    (.o (:: @ AscentCdclCriticEngine.)
-        engine-id:    eid
-        clause-store: cstore)))
+  (let ((e (if xfn
+             (.o (:: @ AscentCdclCriticEngine.)
+                 engine-id:       eid
+                 clause-store:    cstore
+                 extract-tags-fn: xfn)
+             (.o (:: @ AscentCdclCriticEngine.)
+                 engine-id:    eid
+                 clause-store: cstore))))
+    (force-object e)
+    e))
 
 ;;; =========================================================================
 ;;; 3. Multi-Step O(1)-VRAM Horizon Search Over EpistemicEngineMesh.
@@ -471,10 +477,12 @@
         (let* ((st       (car rem))
                (q-toks   (if (pair? st) (car st) st))
                (mem-spec (if (pair? st) (cdr st) #f))
-               (step-mesh (.o (:: @ mesh)
-                              child-emmu-slot: (fx+ base-cslot depth)
-                              park-cartridge-path: (string-append (.@ mesh park-cartridge-path)
-                                                                  ".d" (number->string depth))))
+               (step-mesh (let ((sm (.o (:: @ mesh)
+                                        child-emmu-slot: (fx+ base-cslot depth)
+                                        park-cartridge-path: (string-append (.@ mesh park-cartridge-path)
+                                                                            ".d" (number->string depth)))))
+                            (force-object sm)
+                            sm))
                (res      (.call step-mesh collaborate-step cur-scope q-toks child-ghost mem-spec))
                (ok?      (cdr (assq 'verified? res)))
                (wscope   (cdr (assq 'winner-scope res))))

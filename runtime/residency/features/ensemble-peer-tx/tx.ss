@@ -82,11 +82,31 @@
         cancel-reply-waiter-entry!
         deliver-fast-rpc-disconnect!
         wake-channel-waiters!
-        maybe-trim-channel-waiters!)
+        maybe-trim-channel-waiters!
+        ensemble-peer-tx-fault-count
+        reset-ensemble-peer-tx-fault-count!)
 
 (def +tx-coalesce-max-frames+ 64)
 (def +tx-coalesce-max-bytes+  262144)  ;; 256 KiB coalesced TLS write burst cap
 (def +tx-scratch-cap-bytes+   524288)  ;; 512 KiB actor-private reusable TX scratch
+
+(def %ensemble-peer-tx-faults (make-atomic-fxbox 0))
+
+(def (ensemble-peer-tx-fault-count) => :fixnum
+  (atomic-fxbox-ref %ensemble-peer-tx-faults (memory-order acquire)))
+
+(def (reset-ensemble-peer-tx-fault-count!) => :void
+  (atomic-fxbox-set! %ensemble-peer-tx-faults 0 (memory-order release))
+  (void))
+
+(def (%ensemble-tx-step! (label : :string) thunk) => :void
+  (with-catch
+    (lambda (e)
+      (atomic-fxbox-fetch-add! %ensemble-peer-tx-faults 1 (memory-order acquire-release))
+      (display (string-append "[ensemble-peer-tx] " label " fault: ") (host-console-error-port))
+      (display-exception e (host-console-error-port))
+      (void))
+    (lambda () (thunk) (void))))
 
 ;; 128-byte cache-line-isolated inline-atomic `peer-channel` (ZERO mutex, ZERO condvar,
 ;; ZERO heap-allocated `atomic-fxbox` wrappers!).
@@ -178,7 +198,7 @@
            1)
     (let ((th (struct-atomic-ref peer-channel c tx-actor-slot acquire)))
       (when th
-        (with-catch void (lambda () (thread-send-fast! th 'tx-wake))))
+        (%ensemble-tx-step! "tx-wake-send" (lambda () (thread-send-fast! th 'tx-wake))))
       #t)
     #f))
 
@@ -241,7 +261,7 @@
                             (struct-atomic-set! peer-channel c closed-slot 1 sequentially-consistent)
                             (signal-channel-tx! c))
                           (on-ctrl-error! c))
-                        (with-catch void (lambda () (host-ensemble-stream-close! c.stream))))
+                        (%ensemble-tx-step! "tx-error-stream-close" (lambda () (host-ensemble-stream-close! c.stream))))
                       (lambda ()
                         (let loop ()
                           (when (fx= (:- (struct-atomic-ref peer-channel c abort-slot acquire) :fixnum) 0)
@@ -347,9 +367,9 @@
                      :fixnum)
                  0)
         (completion-wait! c.inflight-done))
-      (unless abort? (with-catch void (lambda () (completion-wait! c.tx-done))))
-      (with-catch void (lambda () (host-transport-writer-close! c.writer)))
-      (when abort? (with-catch void (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))
+      (unless abort? (%ensemble-tx-step! "close-tx-done-wait" (lambda () (completion-wait! c.tx-done))))
+      (%ensemble-tx-step! "close-writer" (lambda () (host-transport-writer-close! c.writer)))
+      (when abort? (%ensemble-tx-step! "close-abort-conn" (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))
       (let ((recycled (drain-and-recycle-tx-q! c)))
         (when (and (efg-store? fabric-opt) (fx> recycled 0))
           (efg-record-channel-close-drain! fabric-opt recycled)))))
@@ -402,8 +422,7 @@
               (lambda ()
                 (dp.callback dp.target dp.seqno (list '__kont_peer_disconnected dead-did))))))
          ((and target-th req-seqno)
-          (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))
-          (with-catch void
+          (%ensemble-tx-step! "disconnect-reply-send"
             (lambda ()
               (thread-send-fast! target-th
                 (Envelope source:   dest-h
@@ -411,7 +430,8 @@
                           message:  (list '__kont_peer_disconnected dead-did)
                           protocol: proto
                           continue: req-seqno
-                          options:  #f))))))))))
+                          options:  #f))
+              (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))))))))))
 
 ;; Atomic exact-once reclamation of an unclaimed wire reply waiter (timeout / early-return).
 ;; Returns `#t` if this call claimed and removed the waiter, `#f` if already claimed.

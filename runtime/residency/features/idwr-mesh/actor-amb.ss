@@ -20,7 +20,7 @@
 ;;;      `memtree-journal-load` / `memtree-journal-recall!`): atomic content-integrity
 ;;;      S-expression persistence feeding `:gerbil-ascent` transitive DRed compilation.
 
-(import (only-in :clan/poo/object .o .@ .call .has?)
+(import (only-in :clan/poo/object .o .@ .call .has? force-object)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
@@ -30,6 +30,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
@@ -43,6 +44,8 @@
         decode-idwr-mesh-fast-rpc
         memtree-journal-save!
         memtree-journal-load
+        memtree-journal-cleanup-fault-count
+        reset-memtree-journal-cleanup-fault-count!
         memtree-journal-recall!)
 
 ;;; =========================================================================
@@ -57,14 +60,16 @@
   (let ((n-w (max 1 (length engs))))
     (unless (idwr-fanout-amb-admitted? n-w 1 1 mssm mssm 1)
       (error "REQ-IDWR-14 violated in make-fanout-engine-mesh" n-w mssm))
-    (.o (:: @ EpistemicEngineMesh.)
-        engines:             engs
-        weaver-domain:       dom
-        child-emmu-slot:     cslot
-        max-ssm-slots:       mssm
-        max-backtracks:      mbt
-        parallel-fanout?:       #t
-        park-cartridge-path: cpath)))
+    (let ((m (.o (:: @ EpistemicEngineMesh.)
+                 engines:             engs
+                 weaver-domain:       dom
+                 child-emmu-slot:     cslot
+                 max-ssm-slots:       mssm
+                 max-backtracks:      mbt
+                 parallel-fanout?:       #t
+                 park-cartridge-path: cpath)))
+      (force-object m)
+      m)))
 
 ;;; =========================================================================
 ;;; 2. First-Class Scheme Neuro-Symbolic `epistemic-amb` Continuations (`call/cc`)
@@ -311,6 +316,14 @@
   (call-with-output-string (lambda (p) (write payload p))))
 
 (def %memtree-tmp-seq (make-atomic-fxbox 0))
+(def %memtree-journal-cleanup-faults (make-atomic-fxbox 0))
+
+(def (memtree-journal-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %memtree-journal-cleanup-faults (memory-order acquire)))
+
+(def (reset-memtree-journal-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %memtree-journal-cleanup-faults 0 (memory-order release))
+  (void))
 
 (def (%next-memtree-tmp-path path)
   (let ((seq (fx+ 1 (atomic-fxbox+/fetch! %memtree-tmp-seq 1 (memory-order acquire-release)))))
@@ -374,7 +387,13 @@
       #t
       (finally
         (when (and (not renamed?) (host-storage-file-exists? tmp))
-          (with-catch void (lambda () (host-storage-delete-file tmp))))))))
+          (with-catch
+            (lambda (e)
+              (atomic-fxbox-fetch-add! %memtree-journal-cleanup-faults 1 (memory-order acquire-release))
+              (display "[actor-amb] memtree journal tmp delete fault: " (host-console-error-port))
+              (display-exception e (host-console-error-port))
+              (void))
+            (lambda () (host-storage-delete-file tmp))))))))
 
 (def (memtree-journal-load (path : :string))
   ;; Fail-closed structural schema, bounds & FNV-1a integrity validator

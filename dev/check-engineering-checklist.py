@@ -1736,6 +1736,90 @@ def main() -> int:
         else:
             http_and_scheduler_plane_violations.append((req_rel, "missing:file"))
 
+    # Residency transport, IDWR mesh, and cadence orchestrator fault accounting,
+    # atomic visibility, and eager POO materialization hard gate.
+    residency_transport_mesh_cadence_violations = []
+    _rtmc_silent_files = (
+        "runtime/residency/features/ensemble-host/host.ss",
+        "runtime/residency/features/ensemble-peer-tx/tx.ss",
+        "runtime/residency/features/ensemble-peer-rx/rx.ss",
+        "runtime/residency/features/idwr-mesh/full-rt-rpc.ss",
+        "runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss",
+        "runtime/residency/features/idwr-mesh/actor-amb.ss",
+        "runtime/residency/cadence-orchestrator.ss",
+    )
+    for rel in _rtmc_silent_files:
+        if not os.path.exists(rel):
+            residency_transport_mesh_cadence_violations.append((rel, "missing:file"))
+            continue
+        with open(rel, "r", encoding="utf-8", errors="replace") as rf:
+            txt = rf.read()
+        if re.search(r"\(with-catch\s+void\b", txt):
+            residency_transport_mesh_cadence_violations.append((rel, "silent-catch"))
+
+    if os.path.exists("runtime/residency/cadence-orchestrator.ss"):
+        with open("runtime/residency/cadence-orchestrator.ss", "r", encoding="utf-8", errors="replace") as rf:
+            cad_txt = rf.read()
+        if re.search(r"\((?:box|set-box!|unbox)\b", cad_txt):
+            residency_transport_mesh_cadence_violations.append(
+                ("runtime/residency/cadence-orchestrator.ss", "non-atomic-box")
+            )
+
+    for req_rel, req_tokens in (
+        (
+            "runtime/residency/features/ensemble-host/host.ss",
+            ("ensemble-host-teardown-fault-count", "%ensemble-host-teardown-step!", "(teardown-faults ."),
+        ),
+        (
+            "runtime/residency/features/ensemble-peer-tx/tx.ss",
+            ("ensemble-peer-tx-fault-count", "%ensemble-tx-step!"),
+        ),
+        (
+            "runtime/residency/features/ensemble-peer-rx/rx.ss",
+            ("ensemble-peer-rx-teardown-fault-count", "%ensemble-rx-teardown-step!", "(force-object TransportDisconnectPolicy.)"),
+        ),
+        (
+            "runtime/residency/features/idwr-mesh/full-rt-rpc.ss",
+            ("full-rt-rpc-io-fault-count", "%full-rt-rpc-step!"),
+        ),
+        (
+            "runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss",
+            ("full-rt-span-cleanup-fault-count", "%full-rt-span-cleanup-step!", "(cleanup-faults"),
+        ),
+        (
+            "runtime/residency/features/idwr-mesh/actor-amb.ss",
+            ("memtree-journal-cleanup-fault-count", "(force-object m)"),
+        ),
+        (
+            "runtime/residency/features/idwr-mesh/ascent-mesh.ss",
+            ("(force-object AscentPrunerEngine.)", "(force-object AscentCdclCriticEngine.)", "(force-object e)", "(force-object sm)"),
+        ),
+        (
+            "runtime/residency/features/idwr-mesh/engine-mesh.ss",
+            ("(force-object EpistemicEngine.)", "(force-object EpistemicEngineMesh.)", "(force-object m)"),
+        ),
+        (
+            "runtime/residency/features/idwr-mesh/epoch-burst-decoder.ss",
+            ("(force-object EpochBurstDecoder.)", "(force-object d)"),
+        ),
+        (
+            "runtime/residency/features/idwr-mesh/sparse-pager.ss",
+            ("(force-object SparseMmapPagerEngine.)", "(force-object p)"),
+        ),
+        (
+            "runtime/residency/cadence-orchestrator.ss",
+            ("cadence-orchestrator-fault-count", "%cadence-fault-step!", "(force-object CadenceOrchestratorProto.)", '"orchestrator_faults"'),
+        ),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    residency_transport_mesh_cadence_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            residency_transport_mesh_cadence_violations.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1821,6 +1905,7 @@ def main() -> int:
         f"CONCURRENCY_LANE_FAULT_ACCOUNTING_AND_ATOMIC_RPC_VIOLATIONS={len(concurrency_lane_fault_and_atomic_rpc_violations)} "
         f"CONCURRENCY_POOL_ACTOR_TEARDOWN_AND_ATOMIC_STATE_VIOLATIONS={len(concurrency_pool_actor_teardown_and_atomic_state_violations)} "
         f"HTTP_AND_SCHEDULER_PLANE_FAULT_ACCOUNTING_AND_ATOMIC_STATE_VIOLATIONS={len(http_and_scheduler_plane_violations)} "
+        f"RESIDENCY_TRANSPORT_MESH_AND_CADENCE_FAULT_SAFETY_VIOLATIONS={len(residency_transport_mesh_cadence_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2190,6 +2275,10 @@ def main() -> int:
     if http_and_scheduler_plane_violations:
         hard_failures.append(
             f"HTTP_AND_SCHEDULER_PLANE_FAULT_ACCOUNTING_AND_ATOMIC_STATE_VIOLATIONS={http_and_scheduler_plane_violations[:10]}"
+        )
+    if residency_transport_mesh_cadence_violations:
+        hard_failures.append(
+            f"RESIDENCY_TRANSPORT_MESH_AND_CADENCE_FAULT_SAFETY_VIOLATIONS={residency_transport_mesh_cadence_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

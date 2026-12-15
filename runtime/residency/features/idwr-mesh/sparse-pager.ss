@@ -13,7 +13,7 @@
 ;;;     3. Zero-cache-pollution `F_NOCACHE` `pread` streaming into a fixed 16 MiB scratch ring.
 ;;;     4. Zero-cache-pollution `F_NOCACHE` single-row `256 B` `PLE` lookup out of 11.52 GB Shard 2.
 
-(import (only-in :clan/poo/object .def .o .@ .call)
+(import (only-in :clan/poo/object .def .o .@ .call force-object)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u64)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
@@ -190,6 +190,7 @@
     (lambda ()
       (for-each idwr-sparse-pager-close! (.@ self shard-pagers))
       #t))
+(force-object SparseMmapPagerEngine.)
 
 (def (make-sparse-mmap-pager-engine eid prof (gguf-paths : :list)
                                     kidx-paths: (kpaths #f)
@@ -210,15 +211,17 @@
           (set! tot-us (+ tot-us us))
           (when hit? (set! hits (fx+ hits 1)))
           (lp (cdr gs) (cdr ks)))))
-    (.o (:: @ SparseMmapPagerEngine.)
-        engine-id: eid
-        profile: prof
-        shard-pagers: (reverse pagers)
-        open-us-total: tot-us
-        kidx-hits: hits
-        hot-expert-cap-mb: hot-mb
-        ple-cap-mb: ple-mb
-        regime-expert-map: rmap)))
+    (let ((p (.o (:: @ SparseMmapPagerEngine.)
+                 engine-id: eid
+                 profile: prof
+                 shard-pagers: (reverse pagers)
+                 open-us-total: tot-us
+                 kidx-hits: hits
+                 hot-expert-cap-mb: hot-mb
+                 ple-cap-mb: ple-mb
+                 regime-expert-map: rmap)))
+      (force-object p)
+      p)))
 
 ;; Strict `REQ-IDWR-19` Single-Active-Big-MoE check (`active_big_models <= 1`, cap <= 8 GiB!).
 (def (sparse-pager-single-model-budget-check pager-engine

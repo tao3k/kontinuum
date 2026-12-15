@@ -45,13 +45,32 @@
   full-rt-worker-release-prefix-locked!
   full-rt-worker-drain-evict-locked!
   full-rt-worker-begin-chat-lcp-locked!
-  full-rt-worker-run-span-first-stream!)
+  full-rt-worker-run-span-first-stream!
+  full-rt-span-cleanup-fault-count
+  reset-full-rt-span-cleanup-fault-count!)
 
 ;; ============================================================================
 ;; 1. Single-Authority Worker Context & Zero-Reset LCP KV+GDN Prefix Reuse
 ;; ============================================================================
 
 (def %full-rt-hook-seq-b (make-atomic-fxbox 0))
+(def %full-rt-span-cleanup-faults (make-atomic-fxbox 0))
+
+(def (full-rt-span-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %full-rt-span-cleanup-faults (memory-order acquire)))
+
+(def (reset-full-rt-span-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %full-rt-span-cleanup-faults 0 (memory-order release))
+  (void))
+
+(def (%full-rt-span-cleanup-step! (label : :string) thunk) => :void
+  (with-catch
+    (lambda (e)
+      (atomic-fxbox-fetch-add! %full-rt-span-cleanup-faults 1 (memory-order acquire-release))
+      (display (string-append "[full-rt-span-bridge] " label " fault: ") (host-console-error-port))
+      (display-exception e (host-console-error-port))
+      (void))
+    (lambda () (thunk) (void))))
 
 (defstruct full-rt-worker-ctx
   (rt
@@ -121,8 +140,8 @@
          (had? (or (fx>= sid 0) (fx>= msid 0) (fx> (full-rt-worker-ctx-live-kv-len st) 0))))
     (when (full-rt-worker-ctx-rt st)
       (let ((pool (model-session-gdn-pool (full-rt-worker-ctx-rt st))))
-        (when (fx>= sid 0) (with-catch void (lambda () (gdn-pool-release-slot! pool sid))))
-        (when (fx>= msid 0) (with-catch void (lambda () (gdn-pool-release-slot! pool msid))))))
+        (when (fx>= sid 0) (%full-rt-span-cleanup-step! "gdn-release-prefix" (lambda () (gdn-pool-release-slot! pool sid))))
+        (when (fx>= msid 0) (%full-rt-span-cleanup-step! "gdn-release-mt" (lambda () (gdn-pool-release-slot! pool msid))))))
     (set! (full-rt-worker-ctx-prefix-slot-id st) -1)
     (set! (full-rt-worker-ctx-prefix-pf-toks st) '())
     (set! (full-rt-worker-ctx-mt-slot-id st) -1)
@@ -134,7 +153,7 @@
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
       (when (full-rt-worker-ctx-rt st)
-        (with-catch void (lambda () (model-session-reset! (full-rt-worker-ctx-rt st))))))
+        (%full-rt-span-cleanup-step! "session-reset" (lambda () (model-session-reset! (full-rt-worker-ctx-rt st))))))
     (when (and had? count-evict?)
       (set! (full-rt-worker-ctx-prefix-evictions st)
             (fx+ (full-rt-worker-ctx-prefix-evictions st) 1)))
@@ -188,7 +207,8 @@
               (shadow-anchor-present? . ,(cdr (assq 'shadow-anchor-present? ctel)))
               (shadow-demotions       . ,(cdr (assq 'shadow-demotions ctel)))
               (shadow-resumes         . ,(cdr (assq 'shadow-resumes ctel)))
-              (demote-copy-bytes      . ,(cdr (assq 'demote-copy-bytes ctel))))))
+              (demote-copy-bytes      . ,(cdr (assq 'demote-copy-bytes ctel)))
+              (cleanup-faults         . ,(full-rt-span-cleanup-fault-count)))))
         :list)))
 
 ;; Atomic-box CAS breaker-hook registration. The hook invokes
@@ -224,14 +244,14 @@
         (set! w.live-kv-rev '())
         (set! w.live-kv-len 0)
         (when (span-kernel-supervisor? w.span-sup)
-          (with-catch void (lambda () (stop-span-kernel-supervisor! w.span-sup)))
+          (%full-rt-span-cleanup-step! "stop-span-sup" (lambda () (stop-span-kernel-supervisor! w.span-sup)))
           (set! w.span-sup #f))
         (when (c4-rewriter-stack? w.c4-stack)
           (let ((tenc (and w.rt (make-metal-tape-encoder (model-session-graph w.rt)))))
-            (with-catch void (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
+            (%full-rt-span-cleanup-step! "free-c4-stack" (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
           (set! w.c4-stack #f))
         (when w.rt
-          (with-catch void (lambda () (model-session-close! w.rt)))
+          (%full-rt-span-cleanup-step! "close-session" (lambda () (model-session-close! w.rt)))
           (set! w.rt #f))
         (set! w.active-slot 0)
         (set! w.backend #f)))))
@@ -298,7 +318,7 @@
                                         pool -1 nep (list-ref pids new-anc))))))
                      (when (fx>= (:- nsid :fixnum) 0)
                        (when (fx>= old-mt 0)
-                         (with-catch void (lambda () (gdn-pool-release-slot! pool old-mt))))
+                         (%full-rt-span-cleanup-step! "gdn-release-old-mt" (lambda () (gdn-pool-release-slot! pool old-mt))))
                        (set! (full-rt-worker-ctx-mt-slot-id w) (:- nsid :fixnum))
                        (set! (full-rt-worker-ctx-mt-slot-epoch w) nep)
                        (let ((atoks (reverse (%frt-take-rev pids new-anc))))
@@ -399,7 +419,7 @@
                                      pool -1 nep (:- (model-session-next-input-tok rt) :fixnum))))))
                   (when (fx>= (:- sid :fixnum) 0)
                     (when (fx>= old-ex 0)
-                      (with-catch void (lambda () (gdn-pool-release-slot! pool old-ex))))
+                      (%full-rt-span-cleanup-step! "gdn-release-old-prefix" (lambda () (gdn-pool-release-slot! pool old-ex))))
                     (set! (full-rt-worker-ctx-prefix-slot-id w) (:- sid :fixnum))
                     (set! (full-rt-worker-ctx-prefix-slot-epoch w) nep)
                     (let ((ptoks (reverse (%frt-take-rev opids (fx- olen 1)))))

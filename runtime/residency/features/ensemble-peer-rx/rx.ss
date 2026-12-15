@@ -36,13 +36,14 @@
                  host-ensemble-network-close!
                  host-ensemble-network-connect!
                  host-ensemble-connection-open-stream!)
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address))
 
@@ -52,6 +53,8 @@
         remove-eq-item
         direct-reply-callback-fault-count
         reset-direct-reply-callback-fault-count!
+        ensemble-peer-rx-teardown-fault-count
+        reset-ensemble-peer-rx-teardown-fault-count!
         deliver-inbound-reply-entry!
         dispatch-inbound-envelope-tables!
         dispatch-inbound-fast-rpc-tables!
@@ -69,6 +72,25 @@
   normal-max-workers: 4
   warn-max-workers:   2
   critical-workers:   1)
+(force-object TransportDisconnectPolicy.)
+
+(def %ensemble-peer-rx-teardown-faults (make-atomic-fxbox 0))
+
+(def (ensemble-peer-rx-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %ensemble-peer-rx-teardown-faults (memory-order acquire)))
+
+(def (reset-ensemble-peer-rx-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %ensemble-peer-rx-teardown-faults 0 (memory-order release))
+  (void))
+
+(def (%ensemble-rx-teardown-step! (label : :string) thunk) => :void
+  (with-catch
+    (lambda (e)
+      (atomic-fxbox-fetch-add! %ensemble-peer-rx-teardown-faults 1 (memory-order acquire-release))
+      (display (string-append "[ensemble-peer-rx] " label " fault: ") (host-console-error-port))
+      (display-exception e (host-console-error-port))
+      (void))
+    (lambda () (thunk) (void))))
 
 (def (compute-adaptive-disconnect-workers (total-cores : :fixnum)
                                           (vm-procs : :fixnum)
@@ -229,7 +251,7 @@
           (with-catch
             (lambda (_e)
               (close-lane!)
-              (with-catch void (lambda () (host-ensemble-stream-close! stream))))
+              (%ensemble-rx-teardown-step! "rx-error-stream-close" (lambda () (host-ensemble-stream-close! stream))))
             (lambda ()
               (let loop ()
                 (when (rx-buf-read-exact-or-eof! rx hdr 4)
@@ -403,10 +425,10 @@
             (let ((ch (vector-ref vec i))
                   (dn (vector-ref dn-vec i)))
               (when (peer-channel? ch)
-                (with-catch void (lambda () (close-data-channel! (:- ch peer-channel) #t))))
+                (%ensemble-rx-teardown-step! "dial-rollback-close-channel" (lambda () (close-data-channel! (:- ch peer-channel) #t))))
               (when dn
                 (remove-data-net! dn)
-                (with-catch void (lambda () (host-ensemble-network-close! dn)))))
+                (%ensemble-rx-teardown-step! "dial-rollback-close-net" (lambda () (host-ensemble-network-close! dn)))))
             (lp (fx+ i 1))))
         (raise e))
       (lambda ()
@@ -419,7 +441,7 @@
                 (lambda (de)
                   (vector-set! dn-vec idx #f)
                   (remove-data-net! dn)
-                  (with-catch void (lambda () (host-ensemble-network-close! dn)))
+                  (%ensemble-rx-teardown-step! "dial-lane-close-net" (lambda () (host-ensemble-network-close! dn)))
                   (raise de))
                 (lambda ()
                   (let* ((cn (host-ensemble-network-connect! dn peer-did (list (:- la Address)) #f))
