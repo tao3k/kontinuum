@@ -50,6 +50,7 @@
         "features/org-gql-jump-materializer/org-mrr-graphar-sediment"
         "features/org-gql-jump-materializer/org-mrr-graphar-disk-store"
         "features/org-gql-jump-materializer/org-mrr-graphar-delta-store"
+        "features/org-gql-jump-materializer/org-mrr-graphar-delta-compactor"
         "features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port"
         "features/org-gql-jump-materializer/types"
         "features/org-gql-jump-materializer/objects"

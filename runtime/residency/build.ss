@@ -388,5 +388,6 @@
         "epistemic-chat-sedimentation"
         "epistemic-unified-pipeline"
         "epistemic-scale-free-unified-closure"
+        "epistemic-compact-focal-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

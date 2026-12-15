@@ -265,21 +265,48 @@
     ((fx= auth 1)  "C")
     (else          "D")))
 
+(def (%extract-org-section-pure-body (raw : :string)) => :string
+  (let ((t (string-trim raw)))
+    (if (or (fx<= (string-length t) 1) (not (char=? (string-ref t 0) #\*)))
+      t
+      (let* ((len (string-length t))
+             (lines
+               (let lp ((i 0) (s 0) (acc '()))
+                 (cond
+                   ((fx>= i len) (reverse (cons (substring t s len) acc)))
+                   ((char=? (string-ref t i) #\newline)
+                    (lp (fx+ i 1) (fx+ i 1) (cons (substring t s i) acc)))
+                   (else (lp (fx+ i 1) s acc))))))
+        ;; Drop leading `* ...` heading line and optional `:PROPERTIES: ... :END:` drawer
+        ;; so re-hydrating an already-Org-formatted payload never nests duplicate `* ` headings!
+        (let* ((after-h (if (pair? lines) (cdr lines) '()))
+               (rest
+                 (if (and (pair? after-h)
+                          (string-ci=? (string-trim (car after-h)) ":PROPERTIES:"))
+                   (let skip ((xs (cdr after-h)))
+                     (cond
+                       ((null? xs) '())
+                       ((string-ci=? (string-trim (car xs)) ":END:") (cdr xs))
+                       (else (skip (cdr xs)))))
+                   after-h))
+               (body (string-trim (string-join rest "\n"))))
+          (if (fx> (string-length body) 0) body t))))))
+
 (def (%fact->org-section-spec (f : sediment-fact-record))
   (let* ((eid  (sediment-fact-record-entity-id f))
          (auth (sediment-fact-record-authority f))
          (dom  (sediment-fact-record-domain-id f))
          (props (list
                   (cons "ID" eid)
-                  (cons "FACT_ID" (sediment-fact-record-fact-id f))
-                  (cons "GENERATION_ID" (number->string (sediment-fact-record-generation-id f)))
+                  (cons "EMUU_META_FACT_ID" (sediment-fact-record-fact-id f))
+                  (cons "EMUU_META_GENERATION_ID" (number->string (sediment-fact-record-generation-id f)))
                   (cons "EMUU_STRATUM" (if (fx>= auth 3) "0" "1"))
                   (cons "C4_RANK" (number->string auth))
                   (cons "TENANT_DOMAIN" dom)
                   (cons "VALID_FROM" (number->string (sediment-fact-record-vt-start f)))
                   (cons "VALID_TO" (number->string (sediment-fact-record-vt-end f)))
                   (cons "TX_TIME" (number->string (sediment-fact-record-kt f)))
-                  (cons "CONTENT_DIGEST" (sediment-fact-record-raw-content-digest f)))))
+                  (cons "EMUU_META_CONTENT_DIGEST" (sediment-fact-record-raw-content-digest f)))))
     (make-org-section-spec
       1
       (string-append "Sediment Fact " eid)
@@ -287,7 +314,7 @@
       priority: (%authority->priority-cookie auth)
       tags: (list (string-append "tenant_" dom) "sediment_hydrated")
       properties: props
-      body: (string-trim (sediment-fact-record-verbatim-payload f)))))
+      body: (%extract-org-section-pure-body (sediment-fact-record-verbatim-payload f)))))
 
 ;; Reconstruct a lossless native `.org` SSOT document directly via `orgize`
 ;; (`org-document-from-specs` + `ics-org-append-homoiconic-rule`) from a
@@ -313,7 +340,8 @@
                          (sediment-rule-record-domain-id r)
                          (sediment-rule-record-canonical-sexpr r)
                          #f)))
-            (lp (cdr rules) (ics-org-append-homoiconic-rule doc meta lifecycle: 'active-persistent))))))))
+            (lp (cdr rules)
+                (ics-org-append-homoiconic-rule doc meta lifecycle: 'active-persistent level: 1))))))))
 
 ;; ============================================================================
 ;; 4. Verified Content-Addressed `EpistemicSedimentPortCap.` & Disposable KV Port

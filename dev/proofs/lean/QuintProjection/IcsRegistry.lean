@@ -29,12 +29,13 @@ import QuintProjection.IcsBaseSingleStreamBpatDraftSpec
 import QuintProjection.IcsUnifiedBeyondBandwidthClosureSpec
 import QuintProjection.IcsScaleFreeAutonomousClosureSpec
 import QuintProjection.IcsDeltaChunkInterWaveHoloSpec
+import QuintProjection.IcsDeltaCompactionFocalIsolationSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (30/30 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (31/31 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -161,6 +162,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_delta_chunk_interwave_holo_spec.qnt"
       "ics_delta_chunk_interwave_holo_spec"
-      (fun _ => IcsDeltaChunkInterWaveHolo.artifact) ]
+      (fun _ => IcsDeltaChunkInterWaveHolo.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_delta_compaction_focal_isolation_spec.qnt"
+      "ics_delta_compaction_focal_isolation_spec"
+      (fun _ => IcsDeltaCompactionFocalIsolation.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
