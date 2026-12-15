@@ -22,10 +22,6 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
                  full-rt-compute-async-prefetch-budget-mb)
-        (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
-                 bg-prefetch-should-yield?)
-        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-                 weight-prefetch-stride-offsets)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl current-enable-thinking?)
@@ -48,13 +44,12 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-hw-available-ram-bytes)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
-                 host-clock-now-s host-storage-file-exists? host-storage-file-size
-                 host-storage-open-input-file host-storage-path-expand host-transport-open-tcp-client)
+                 host-clock-now-s host-storage-file-exists?
+                 host-storage-path-expand host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-port-close! host-port-read-subu8vector! host-port-input-byte-position! host-port-write-subu8vector!)
+                 host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
@@ -145,38 +140,13 @@
       (void))
     (lambda () (thunk) (void))))
 
-;; Off-lock background strided GGUF read-ahead into OS unified page cache while user types.
-(def (%spawn-budgeted-gguf-prefetch! (gguf : :string) (floor-mb : :fixnum := 8192)) => :void
-  (let* ((fbytes (if (host-storage-file-exists? gguf) (host-storage-file-size gguf) 0))
-         (fmb    (if (and (integer? fbytes) (> fbytes 0)) (:- (quotient fbytes 1048576) :fixnum) 0))
-         (bud-mb (full-rt-compute-async-prefetch-budget-mb (%live-avail-ram-mb) floor-mb fmb))
-         (offs   (weight-prefetch-stride-offsets fmb bud-mb 4)))
-    (when (pair? offs)
-      (host-thread-spawn/name 'warm-gguf-prefetch
-        (lambda ()
-          (%full-rt-rpc-step! "warm-gguf-prefetch"
-            (lambda ()
-              (let ((p   (host-storage-open-input-file gguf))
-                    (buf (make-u8vector 4194304 0)))
-                (try
-                  (let lp ((xs offs))
-                    (when (and (pair? xs)
-                               (not (bg-prefetch-should-yield?
-                                      (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))
-                                      (%live-avail-ram-mb) floor-mb)))
-                      (host-port-input-byte-position! p (* (car xs) 1048576))
-                      (let ((k (host-port-read-subu8vector! buf 0 4194304 p)))
-                        (when (and (fixnum? k) (fx> k 0)) (lp (cdr xs))))))
-                  (finally
-                    (%full-rt-rpc-step! "warm-gguf-prefetch-close"
-                      (lambda () (host-port-close! p))))))))))))
-  (void))
 (def (%ensure-slot-session-locked! host (st : full-rt-worker-ctx) (slot : :fixnum) gguf close-moe-fn)
   (let ((cur-slot (full-rt-worker-ctx-active-slot st))
         (cur-rt   (full-rt-worker-ctx-rt st)))
     ;; Strict single-active-big-model invariant (`active_big <= 1`):
-    ;; free owned 4D C4 stack BEFORE closing any previous runtime (`Theorem FDLS-8`).
+    ;; drain background PTE wiring and free owned rewriter stack BEFORE closing previous runtime.
     (when (or (not cur-rt) (not (fx= cur-slot slot)))
+      (full-rt-worker-cancel-and-drain-prefetch-locked! st)
       (full-rt-worker-release-prefix-locked! st #f)
       (full-rt-worker-invalidate-trace-jit-locked! st)
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
@@ -321,13 +291,17 @@
                        (vs  (model-session-vocab-size rt))
                        (dt  (max 1 (- (%now-us) t0)))
                        (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                  ;; Spawn generation-guarded off-lock MAP_SHARED MADV_WILLNEED PTE pre-wiring
+                  ;; synchronously under gate so teardown always joins deterministically!
+                  (when (string? prefetch-gguf)
+                    (full-rt-worker-spawn-weight-wiring-locked!
+                      st prefetch-gguf
+                      (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
+                      %live-avail-ram-mb 8192))
                   (host-port-write-subu8vector!
                     (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss))
                     0 64 conn)
-                  (force-output conn))))
-            ;; Off-lock budget-bounded OS page-cache prefetch while user types!
-            (when (string? prefetch-gguf)
-              (%spawn-budgeted-gguf-prefetch! prefetch-gguf 8192))))))))
+                  (force-output conn))))))))))
 
 (def (full-rt-worker-handle-prefill! host st conn req seq close-moe-fn)
   (with-catch

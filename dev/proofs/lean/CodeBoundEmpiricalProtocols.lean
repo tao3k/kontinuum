@@ -362,9 +362,17 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "std-epistemic-sync-governor:goal:std-sync-tlb-pack-vm-bundle-corner",
                      goalAttackProbe "std-epistemic-sync-governor:goal:std-epistemic-sync-master-safety",
                      theoreticalBoundRefuteProbe "std-epistemic-sync-governor:attack:std-sync-symlink-neg-offset-counterexample"]
+  bind: weightWiringAndAttentionCertProtocol entry: weightWiringAndAttentionCertEntry
+    require_probes: [goalAttackProbe "weight-wiring-and-attention-cert:goal:weight-wiring-and-cert-master-invariants",
+                     goalAttackProbe "weight-wiring-and-attention-cert:goal:reach-shared-wiring-and-zero-ulp-cert-convergence",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:uaf-close-during-active-prefetch",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:prefetch-during-active-turn-or-low-ram",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:non-zero-ulp-or-active-turn-cert-upgrade",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:oversized-entropy-sensor-or-invalid-map",
+                     backwardReachProbe "weight-wiring-and-attention-cert:attack:safe-shared-wiring-and-cert-convergence"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Three Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Four Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

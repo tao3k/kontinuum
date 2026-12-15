@@ -537,10 +537,12 @@ def _compiled_serve_ssi_paths() -> List[Path]:
         Path("runtime") / "residency" / "features" / "idwr-mesh" / "full-rt-span-bridge.ss",
         Path("runtime") / "residency" / "features" / "residency-guard" / "adaptive-circuit-breaker.ss",
         Path("runtime") / "decode" / "composable-rewriter-stack.ss",
+        Path("runtime") / "decode" / "device-program.ss",
         Path("runtime") / "decode" / "engine.ss",
         Path("runtime") / "inference-engine" / "bpe-tokenizer.ss",
         Path("kernel") / "tile-pipeline" / "features" / "graph-ast" / "graph-pipeline-objects.ss",
         Path("std") / "algorithms" / "serving-acceleration-policy.ss",
+        Path("std") / "algorithms" / "weight-wiring-and-attention-cert-policy.ss",
         Path("std") / "algorithms" / "breaker-birth-and-sse-framing-policy.ss",
     )
     found: List[Path] = []

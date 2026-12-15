@@ -12,6 +12,9 @@
         :std/sync/atomic
         (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
+        :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
+        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
@@ -152,4 +155,36 @@
         (check (get-tok!) => 'mock-tok)
         (check (unbox opens) => 1)
         (close-tok!)
-        (check (unbox closes) => 1)))))
+        (check (unbox closes) => 1)))
+
+    (test-case "5. MAP_SHARED PTE advise sentinel, zero-UAF drain, and quiescent 0-ULP Super32 + entropy sensor"
+      (let ((st (make-full-rt-worker-state)))
+        (check (full-rt-worker-cancel-and-drain-prefetch-locked! st) => #t))
+      (let ((gguf (%resolve-opt-model "openjev-4b/Qwen3.5-4B-Q4_0.gguf")))
+        (when gguf
+          (let ((sess (open-model-session gguf 4096)))
+            (try
+              (let* ((prog (model-session-graph sess))
+                     (tenc (make-metal-tape-encoder prog))
+                     (st   (create-c4-rewriter-stack))
+                     (rc-a (gpu-prog-advise-file-range! prog gguf 0 33554432))
+                     (rc-b (gpu-prog-advise-file-range! prog "/nonexistent/weight.gguf" 0 4096)))
+                (check rc-a => 0)
+                (check (< rc-b 0) => #t)
+                (let ((att (c4-rewriter-stack-attach-live-four-dim!
+                             st prog tenc 20000 8192 allow-sync-arena-pack?: #f)))
+                  (check (cdr (assq 'logit-entropy-sensor att)) => #t)
+                  (check (not (not (c4-rewriter-stack-active-logit-entropy-sensor st))) => #t))
+                ;; Active turn blocks quiescent upgrade; quiescent zero-turn admits strict 0-ULP Super32
+                (check (rewriter-stack-upgrade-deferred-arena!
+                         st prog tenc 1 20000 8192 allow-sync-pack?: #f) => #f)
+                (check (rewriter-stack-upgrade-deferred-arena!
+                         st prog tenc 0 20000 8192 allow-sync-pack?: #f) => #t)
+                (check (not (not (c4-rewriter-stack-active-certified-super32 st))) => #t)
+                (reset-composable-rewriter-stack-fault-count!)
+                (c4-rewriter-stack-free-owned! st tenc)
+                (check (composable-rewriter-stack-fault-count) => 0)
+                (check (c4-rewriter-stack-active-certified-super32 st) => #f)
+                (check (c4-rewriter-stack-active-logit-entropy-sensor st) => #f))
+              (finally
+                (model-session-close! sess)))))))))

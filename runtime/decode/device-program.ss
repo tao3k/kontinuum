@@ -61,7 +61,7 @@
   gpu-prog-alloc-raw-buf!
   +default-lean-batch-cap+
   gpu-prog-free-buf!
-  gpu-prog-bind-weight!
+  gpu-prog-bind-weight! gpu-prog-advise-file-range!
   gpu-prog-bind-ple!
   gpu-prog-append-op!
   gpu-prog-set-output!
@@ -409,6 +409,9 @@
           (when (>= wid (gpu-program-n-weights prog))
             (set! (gpu-program-n-weights prog) (+ wid 1))))
         wid))))
+(def (gpu-prog-advise-file-range! prog file-path byte-off byte-len)
+  (if (and prog (string? file-path) (> byte-len 0))
+    (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8000000000000000 byte-len)) -1))
 
 (def (gpu-prog-bind-ple! prog tensor-name target-buf n-heads head-dim eos-id params-u64)
   (let ((binding (make-ple-host-binding

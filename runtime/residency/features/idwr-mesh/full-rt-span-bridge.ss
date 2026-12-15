@@ -17,11 +17,17 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
-                 full-rt-select-prefix-reuse-strategy)
+                 full-rt-select-prefix-reuse-strategy
+                 full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy
                  breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  trace-jit-slot-scope-valid?)
+        (only-in :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
+                 +weight-advise-default-slice-mb+
+                 prefetch-slice-admissible?
+                 session-close-admissible?
+                 weight-advise-slice-plan)
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -39,9 +45,11 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-clock-now-s host-storage-file-exists? host-storage-file-size)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-current host-thread-join! host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
@@ -58,6 +66,8 @@
   full-rt-worker-begin-chat-lcp-locked!
   full-rt-worker-invalidate-trace-jit-locked!
   full-rt-worker-ensure-trace-jit-locked!
+  full-rt-worker-cancel-and-drain-prefetch-locked!
+  full-rt-worker-spawn-weight-wiring-locked!
   full-rt-worker-upgrade-arena-locked!
   full-rt-worker-run-span-first-stream!
   full-rt-span-cleanup-fault-count
@@ -114,7 +124,11 @@
    c4-stack
    trace-jit
    (trace-jit-slot    : :fixnum)
-   (trace-jit-vocab   : :fixnum))
+   (trace-jit-vocab   : :fixnum)
+   prefetch-gen
+   prefetch-spawned-gen
+   prefetch-active
+   prefetch-thread)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -125,7 +139,8 @@
     (make-full-rt-worker-ctx
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
-      (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0)))
+      (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
+      (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-box #f))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -257,6 +272,7 @@
             (:- prev-cb residency-breaker) w.evict-hook-id)))
       (.call w.conv-coord .clear-shadow-anchor!)
       (%with-frt-gate w
+        (full-rt-worker-cancel-and-drain-prefetch-locked! w)
         (full-rt-worker-release-prefix-locked! w #f)
         (set! w.live-kv-rev '())
         (set! w.live-kv-len 0)
@@ -705,38 +721,69 @@
   (set! (full-rt-worker-ctx-trace-jit-vocab st) 0)
   (void))
 
-;; Return the active slot's persistent cross-turn `TraceJitWaveBridge`, rebuilding
-;; fail-closed whenever `(trace-jit-slot-scope-valid? ...)` does not hold.
+;; Return active slot's persistent TraceJitWaveBridge, rebuilding fail-closed on scope mismatch.
 (def (full-rt-worker-ensure-trace-jit-locked! (st : full-rt-worker-ctx))
-  (let* ((rt   (full-rt-worker-ctx-rt st))
-         (slot (full-rt-worker-ctx-active-slot st))
-         (voc  (if rt (:- (model-session-vocab-size rt) :fixnum) 0))
-         (cur  (full-rt-worker-ctx-trace-jit st)))
-    (if (not rt)
-      (begin (full-rt-worker-invalidate-trace-jit-locked! st) #f)
+  (let* ((rt (full-rt-worker-ctx-rt st)) (slot (full-rt-worker-ctx-active-slot st))
+         (voc (if rt (:- (model-session-vocab-size rt) :fixnum) 0)) (cur (full-rt-worker-ctx-trace-jit st)))
+    (if (not rt) (begin (full-rt-worker-invalidate-trace-jit-locked! st) #f)
       (if (and (trace-jit-wave-bridge? cur)
-               (trace-jit-slot-scope-valid?
-                 (full-rt-worker-ctx-trace-jit-slot st) slot
-                 (full-rt-worker-ctx-trace-jit-vocab st) voc))
+               (trace-jit-slot-scope-valid? (full-rt-worker-ctx-trace-jit-slot st) slot
+                                            (full-rt-worker-ctx-trace-jit-vocab st) voc))
         cur
-        (let* ((prog (model-session-graph rt))
-               (br   (create-trace-jit-wave-bridge prog-opt: prog promote-hits: 2)))
+        (let ((br (create-trace-jit-wave-bridge prog-opt: (model-session-graph rt) promote-hits: 2)))
           (trace-jit-bridge-set-eos-ids! br (model-session-eos-ids rt))
           (set! (full-rt-worker-ctx-trace-jit st) br)
           (set! (full-rt-worker-ctx-trace-jit-slot st) slot)
-          (set! (full-rt-worker-ctx-trace-jit-vocab st) voc)
-          br)))))
+          (set! (full-rt-worker-ctx-trace-jit-vocab st) voc) br)))))
 
-;; Quiescent deferred weight-arena + megakernel upgrade on active dense slots.
-(def (full-rt-worker-upgrade-arena-locked! (st : full-rt-worker-ctx)
-                                           (active-turns : :fixnum)
-                                           (avail-ram-mb : :fixnum)
-                                           (floor-ram-mb : :fixnum := 8192)) => :boolean
-  (let ((rt (full-rt-worker-ctx-rt st))
-        (c4 (full-rt-worker-ctx-c4-stack st)))
+;; Cancel active background PTE-wiring worker and join it before session close/swap.
+(def (full-rt-worker-cancel-and-drain-prefetch-locked! (st : full-rt-worker-ctx)) => :boolean
+  (using (w st :- full-rt-worker-ctx)
+    (atomic-fxbox-fetch-add! w.prefetch-gen 1 (memory-order acquire-release))
+    (let ((th (atomic-box-swap! w.prefetch-thread #f (memory-order acquire-release))))
+      (when th (%full-rt-span-cleanup-step! "join-weight-wiring" (lambda () (host-thread-join! th)))))
+    (session-close-admissible?
+      (:- (atomic-fxbox-ref w.prefetch-gen (memory-order acquire)) :fixnum)
+      (:- (atomic-fxbox-ref w.prefetch-spawned-gen (memory-order acquire)) :fixnum)
+      (:- (atomic-fxbox-ref w.prefetch-active (memory-order acquire)) :fixnum))))
+
+;; Off-lock generation-guarded MAP_SHARED MADV_WILLNEED PTE pre-wiring over 32 MiB slices.
+(def (full-rt-worker-spawn-weight-wiring-locked!
+       (st : full-rt-worker-ctx) (gguf : :string) active-turns-fn avail-ram-fn (floor-mb : :fixnum := 8192)) => :void
+  (using (w st :- full-rt-worker-ctx)
+    (full-rt-worker-cancel-and-drain-prefetch-locked! w)
+    (let* ((prog (and w.rt (model-session-graph w.rt)))
+           (fbytes (if (and prog (host-storage-file-exists? gguf)) (host-storage-file-size gguf) 0))
+           (fmb (if (and (integer? fbytes) (> fbytes 0)) (:- (quotient fbytes 1048576) :fixnum) 0))
+           (bud-mb (full-rt-compute-async-prefetch-budget-mb (avail-ram-fn) floor-mb fmb))
+           (offs (weight-advise-slice-plan fmb bud-mb +weight-advise-default-slice-mb+)))
+      (when (and prog (pair? offs))
+        (let ((my-gen (fx+ (:- (atomic-fxbox-fetch-add! w.prefetch-gen 1 (memory-order acquire-release)) :fixnum) 1)))
+          (atomic-fxbox-set! w.prefetch-spawned-gen my-gen (memory-order release))
+          (atomic-fxbox-fetch-add! w.prefetch-active 1 (memory-order acquire-release))
+          (atomic-box-set! w.prefetch-thread
+            (host-thread-spawn/name 'weight-pte-wiring
+              (lambda ()
+                (try
+                  (%full-rt-span-cleanup-step! "weight-pte-wiring"
+                    (lambda ()
+                      (let lp ((xs offs))
+                        (when (pair? xs)
+                          (let* ((off-mb (:- (car xs) :fixnum))
+                                 (len-mb (fxmin +weight-advise-default-slice-mb+ (fxmax 0 (fx- fmb off-mb)))))
+                            (when (prefetch-slice-admissible?
+                                    my-gen (:- (atomic-fxbox-ref w.prefetch-gen (memory-order acquire)) :fixnum)
+                                    (:- (active-turns-fn) :fixnum) (:- (avail-ram-fn) :fixnum) floor-mb fmb off-mb len-mb)
+                              (gpu-prog-advise-file-range! prog gguf (* off-mb 1048576) (* len-mb 1048576))
+                              (lp (cdr xs))))))))
+                  (finally (atomic-fxbox-fetch-sub! w.prefetch-active 1 (memory-order acquire-release))))))
+            (memory-order release)))))) (void))
+
+;; Quiescent deferred weight-arena + megakernel + strict 0-ULP certified Super32 upgrade.
+(def (full-rt-worker-upgrade-arena-locked!
+       (st : full-rt-worker-ctx) (active-turns : :fixnum) (avail-ram-mb : :fixnum) (floor-ram-mb : :fixnum := 8192)) => :boolean
+  (let ((rt (full-rt-worker-ctx-rt st)) (c4 (full-rt-worker-ctx-c4-stack st)))
     (if (and rt (c4-rewriter-stack? c4))
-      (let* ((prog (model-session-graph rt))
-             (tenc (make-metal-tape-encoder prog)))
-        (rewriter-stack-upgrade-deferred-arena!
-          c4 prog tenc active-turns avail-ram-mb floor-ram-mb allow-sync-pack?: #t))
+      (let ((prog (model-session-graph rt)))
+        (rewriter-stack-upgrade-deferred-arena! c4 prog (make-metal-tape-encoder prog) active-turns avail-ram-mb floor-ram-mb allow-sync-pack?: #t))
       #f)))

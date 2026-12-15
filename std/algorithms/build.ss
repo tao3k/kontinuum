@@ -198,6 +198,7 @@
         "cold-boot-and-mmap-prefill-policy"
         "breaker-birth-and-sse-framing-policy"
         "serving-acceleration-policy"
+        "weight-wiring-and-attention-cert-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

@@ -1,0 +1,9 @@
+{
+  "name": "prefetch-during-active-turn-or-low-ram",
+  "description": "Adversarial trace: background MADV_WILLNEED slice attempted during an active chat turn or below RAM floor + 512 MiB guard or with stale generation.",
+  "states": [
+    { "kind": "prefetch-slice", "myGen": 1, "curGen": 1, "activeTurns": 1, "availRamMb": 18432, "floorRamMb": 8192, "fileMb": 14336, "sliceOffMb": 0, "sliceMb": 32, "expectAdmit": true },
+    { "kind": "prefetch-slice", "myGen": 1, "curGen": 1, "activeTurns": 0, "availRamMb": 8500, "floorRamMb": 8192, "fileMb": 14336, "sliceOffMb": 32, "sliceMb": 32, "expectAdmit": true },
+    { "kind": "prefetch-slice", "myGen": 1, "curGen": 2, "activeTurns": 0, "availRamMb": 18432, "floorRamMb": 8192, "fileMb": 14336, "sliceOffMb": 64, "sliceMb": 32, "expectAdmit": true }
+  ]
+}

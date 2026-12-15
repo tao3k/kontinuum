@@ -39,9 +39,12 @@ void               kont_gpu_dev_close(kont_gpu_device_t *dev);
 int32_t  kont_gpu_dev_alloc_buf(kont_gpu_device_t *dev, uint64_t n_bytes, uint32_t storage_kind);
 
 /* Bind `[byte_off, byte_off + byte_len)` inside `file_path` as a zero-copy GPU
- * weight handle. Lazily opens/mmaps `file_path` and chunk-maps via
- * `newBufferWithBytesNoCopy:` without any file-format knowledge in C/ObjC.
- * Returns weight_id (`>= 0`) or `< 0` on error. */
+ * weight handle. Lazily opens/mmaps `file_path` (`MAP_SHARED`, read-only) and
+ * chunk-maps via `newBufferWithBytesNoCopy:` without any file-format knowledge.
+ * When `(byte_len & (1ULL << 63)) != 0`, acts as a read-locked `MADV_WILLNEED`
+ * PTE-wiring advise sentinel over `[byte_off, byte_off + (byte_len & ~(1ULL<<63)))`
+ * on an already-mapped file (returns 0 on success, < 0 on error).
+ * Otherwise returns weight_id (`>= 0`) or `< 0` on error. */
 int32_t  kont_gpu_dev_bind_file_range(kont_gpu_device_t *dev,
                                       const char *file_path,
                                       uint64_t byte_off,

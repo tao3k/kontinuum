@@ -354,7 +354,7 @@ static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_pat
 #ifdef F_RDAHEAD
     (void)fcntl(fd, F_RDAHEAD, 1);
 #endif
-    void *base = mmap(NULL, (size_t)mlen, PROT_READ, MAP_PRIVATE, fd, 0);
+    void *base = mmap(NULL, (size_t)mlen, PROT_READ, MAP_SHARED, fd, 0);
     close(fd);
     if (base == MAP_FAILED) return -1;
 
@@ -796,6 +796,34 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                                      const char *file_path,
                                      uint64_t byte_off, uint64_t byte_len) {
     if (!d || !file_path || !file_path[0] || byte_len == 0ULL) return -1;
+    const uint64_t advise_flag = (1ULL << 63);
+    if ((byte_len & advise_flag) != 0ULL) {
+        uint64_t advise_len = byte_len & ~advise_flag;
+        if (advise_len == 0ULL) return -1;
+        pthread_rwlock_rdlock(&d->lock);
+        int ri = -1;
+        for (uint32_t i = 0u; i < d->n_mmaps; ++i) {
+            if (d->mmaps[i].path && strcmp(d->mmaps[i].path, file_path) == 0) {
+                ri = (int)i;
+                break;
+            }
+        }
+        if (ri < 0) { pthread_rwlock_unlock(&d->lock); return -2; }
+        const kont_gpu_mmap_reg_t *reg = &d->mmaps[ri];
+        if (!reg->mmap_base || byte_off > reg->mmap_len || advise_len > reg->mmap_len - byte_off) {
+            pthread_rwlock_unlock(&d->lock);
+            return -3;
+        }
+        size_t ps = (size_t)sysconf(_SC_PAGESIZE);
+        uint64_t pmask = ~(uint64_t)(ps - 1u);
+        uint64_t aoff = byte_off & pmask;
+        uint64_t aend = ((byte_off + advise_len) + ps - 1u) & pmask;
+        if (aend > reg->mmap_len) aend = reg->mmap_len;
+        uint64_t alen = (aend > aoff) ? (aend - aoff) : 0ULL;
+        int rc = (alen > 0ULL) ? madvise((uint8_t *)reg->mmap_base + aoff, (size_t)alen, MADV_WILLNEED) : 0;
+        pthread_rwlock_unlock(&d->lock);
+        return (rc == 0) ? 0 : -4;
+    }
     @autoreleasepool {
         pthread_rwlock_wrlock(&d->lock);
         int ri = dev_ensure_file_map_locked(d, file_path);

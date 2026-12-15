@@ -30,6 +30,11 @@
                  turn-allow-sync-arena-pack?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  deferred-arena-upgrade-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
+                 certified-attention-upgrade-admissible?
+                 entropy-sensor-attach-admissible?)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
         (only-in "device-program.ss" gpu-prog-has-recurrent? gpu-program-has-moe?)
@@ -254,6 +259,22 @@
                                 (c4-rewriter-stack-set-q4gpu!
                                   stack tenc a mode: 'pareto-f32 min-b: 1 max-b: 64))
                               a)))))
+         (les      (and prog
+                        (entropy-sensor-attach-admissible?
+                          #t (and (logit-entropy-sensor? (c4-rewriter-stack-logit-entropy-sens stack)) #t) 528)
+                        (with-catch
+                          (lambda (e)
+                            (display "[c4-stack] logit-entropy-sensor attach skipped: " (host-console-error-port))
+                            (display-exception e (host-console-error-port))
+                            #f)
+                          (lambda ()
+                            (let ((s (logit-entropy-sensor-discover! prog)))
+                              (if (and (logit-entropy-sensor? s)
+                                       (logit-entropy-sensor-supported? s)
+                                       (entropy-sensor-attach-admissible?
+                                         #t #f (logit-entropy-sensor-observer-bytes s)))
+                                (begin (c4-rewriter-stack-set-logit-entropy-sensor! stack tenc s) s)
+                                (begin (when (logit-entropy-sensor? s) (logit-entropy-sensor-free! s)) #f)))))))
          (pvm      (and (q4gpu-weight-arena? q4ar)
                         (with-catch
                           (lambda (e)
@@ -268,13 +289,15 @@
                               b))))))
     `((superstage-fusion     . ,(and (superstage-fusion-bank? ssf) #t))
       (mimo-flash            . ,(and (mimo-flash-bank? mimo) #t))
+      (logit-entropy-sensor  . ,(and (logit-entropy-sensor? les) #t))
       (q4gpu-arena           . ,(and (q4gpu-weight-arena? q4ar) #t))
       (persistent-megakernel . ,(and (persistent-megakernel-bank? pvm) #t))
       (est-pack-mb           . ,est-mb)
       (active-layers         . ,(c4-rewriter-stack-active-layers stack)))))
 
 ;; Quiescent deferred upgrade: attaches packed `Q4_0_GPU` arena + Persistent Megakernel VM
-;; onto an active dense rewriter stack once `active-turns == 0` and RAM headroom is verified.
+;; on dense models AND strict `0-ULP` Certified Super32 attention (`ZeroUlpExactCert.`) on
+;; BOTH dense and MoE global-GQA models once `active-turns == 0` and RAM headroom holds.
 (def (rewriter-stack-upgrade-deferred-arena!
        (stack : c4-rewriter-stack)
        prog
@@ -290,36 +313,56 @@
                        (q4gpu-arena-estimate-bytes prog)
                        0))
            (est-mb   (quotient (+ est-b 1048575) 1048576))
-           (admit?   (and (<= est-b +q4gpu-auto-max-dense-bytes+)
+           (admit-q4 (and (<= est-b +q4gpu-auto-max-dense-bytes+)
                           (deferred-arena-upgrade-admissible?
                             has-moe? has-q4? allow-pack? active-turns
-                            avail-ram-mb est-mb floor-ram-mb))))
-      (if (not admit?)
-        #f
-        (let* ((q4ar (with-catch
-                       (lambda (e)
-                         (display "[c4-stack] deferred q4gpu-arena upgrade skipped: " (host-console-error-port))
-                         (display-exception e (host-console-error-port))
-                         #f)
-                       (lambda ()
-                         (let ((a (q4gpu-arena-create prog)))
-                           (when (q4gpu-weight-arena? a)
-                             (c4-rewriter-stack-set-q4gpu!
-                               stack tenc a mode: 'pareto-f32 min-b: 1 max-b: 64))
-                           a))))
-               (pvm  (and (q4gpu-weight-arena? q4ar)
-                          (with-catch
-                            (lambda (e)
-                              (display "[c4-stack] deferred persistent-megakernel upgrade skipped: " (host-console-error-port))
-                              (display-exception e (host-console-error-port))
-                              #f)
-                            (lambda ()
-                              (let ((b (persistent-megakernel-bank-create!
-                                         prog q4gpu-arena: q4ar)))
-                                (when (persistent-megakernel-bank? b)
-                                  (c4-rewriter-stack-set-pvm! stack tenc b))
-                                b))))))
-          (and (q4gpu-weight-arena? q4ar) #t))))))
+                            avail-ram-mb est-mb floor-ram-mb)))
+           (q4-ok?   (if (not admit-q4)
+                       #f
+                       (let* ((q4ar (with-catch
+                                      (lambda (e)
+                                        (display "[c4-stack] deferred q4gpu-arena upgrade skipped: " (host-console-error-port))
+                                        (display-exception e (host-console-error-port))
+                                        #f)
+                                      (lambda ()
+                                        (let ((a (q4gpu-arena-create prog)))
+                                          (when (q4gpu-weight-arena? a)
+                                            (c4-rewriter-stack-set-q4gpu!
+                                              stack tenc a mode: 'pareto-f32 min-b: 1 max-b: 64))
+                                          a))))
+                              (_pvm (and (q4gpu-weight-arena? q4ar)
+                                         (with-catch
+                                           (lambda (e)
+                                             (display "[c4-stack] deferred persistent-megakernel upgrade skipped: " (host-console-error-port))
+                                             (display-exception e (host-console-error-port))
+                                             #f)
+                                           (lambda ()
+                                             (let ((b (persistent-megakernel-bank-create!
+                                                        prog q4gpu-arena: q4ar)))
+                                               (when (persistent-megakernel-bank? b)
+                                                 (c4-rewriter-stack-set-pvm! stack tenc b))
+                                               b))))))
+                         (and (q4gpu-weight-arena? q4ar) #t))))
+           (g-cnt    (if prog (length (super-topm-discover-global-layers prog)) 0))
+           (est-env  (if (fx> g-cnt 0) (fx* g-cnt 4) 0))
+           (admit-cs (and prog
+                          (certified-attention-upgrade-admissible?
+                            g-cnt (and (certified-super32-bank? st.certified-super32) #t)
+                            active-turns #t avail-ram-mb est-env floor-ram-mb)))
+           (cs-ok?   (if (not admit-cs)
+                       #f
+                       (with-catch
+                         (lambda (e)
+                           (display "[c4-stack] deferred certified-super32 upgrade skipped: " (host-console-error-port))
+                           (display-exception e (host-console-error-port))
+                           #f)
+                         (lambda ()
+                           (let ((cb (certified-super32-bank-discover! prog certificate: ZeroUlpExactCert.)))
+                             (if (and (certified-super32-bank? cb)
+                                      (fx> (vector-length (certified-super32-bank-layers cb)) 0))
+                               (begin (c4-rewriter-stack-set-certified-super32! stack tenc cb) #t)
+                               (begin (when (certified-super32-bank? cb) (certified-super32-bank-free! cb)) #f))))))))
+      (or q4-ok? cs-ok?))))
 
 ;; Deterministic owned-GPU teardown BEFORE `model-session-close!` (`Theorem FDLS-8`).
 (def (c4-rewriter-stack-free-owned! (stack : c4-rewriter-stack)
@@ -327,13 +370,21 @@
   (using (st stack :- c4-rewriter-stack)
     (let ((pvm  st.pvm-bank)
           (mimo st.mimo-flash-bank)
+          (cs32 st.certified-super32)
+          (les  st.logit-entropy-sens)
           (q4   (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
       (set! st.superstage-bank #f)
       (set! st.q4gpu-entry #f)
       (set! st.pvm-bank #f)
       (set! st.mimo-flash-bank #f)
+      (set! st.certified-super32 #f)
+      (set! st.logit-entropy-sens #f)
       (when (graph-tape-encoder? tenc-opt)
         (c4-rewriter-stack-sync! stack (:- tenc-opt graph-tape-encoder)))
+      (when (certified-super32-bank? cs32)
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (certified-super32-bank-free! (:- cs32 certified-super32-bank)))))
+      (when (logit-entropy-sensor? les)
+        (with-catch %composable-rewriter-stack-record-fault! (lambda () (logit-entropy-sensor-free! (:- les logit-entropy-sensor)))))
       (when (persistent-megakernel-bank? pvm)
         (with-catch %composable-rewriter-stack-record-fault! (lambda () (persistent-megakernel-bank-free! (:- pvm persistent-megakernel-bank)))))
       (when (mimo-flash-bank? mimo)
