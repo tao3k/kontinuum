@@ -44,6 +44,7 @@
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-wave-frame
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (export (import: :tao3k/kontinuum/server/delta-strata/async-wave-frame)
@@ -157,9 +158,9 @@
                    (explicit? (eq? suspend-mode 'explicit-frame))
                    (fk-box    (box 0))
                    (dp-box    (box 0))
-                   (s1-box    (box #f))
-                   (s2p-box   (box #f))
-                   (s2d-box   (box #f))
+                   (s1-box    (make-atomic-box #f))
+                   (s2p-box   (make-atomic-box #f))
+                   (s2d-box   (make-atomic-box #f))
                    (handlers  (make-microkernel-effect-handlers
                                 env req-domain req-policy graft-adapter vocab-size named-oracles
                                 slab-pool: slab-pool async-warmup?: async?
@@ -177,23 +178,24 @@
                      (lambda (on-ready)
                        (let ((r1 (perform! +emmu-effect-mount-cartridge+
                                            (list module-ids staged-s req-domain req-policy #t))))
-                         (set-box! s1-box r1)
+                         (atomic-box-set! s1-box r1 (memory-order release))
                          (if (not (and (hash-table? r1) (hash-get r1 "ok")))
                            (hash ("status" 'error) ("code" (or (hash-get r1 "status") 400)) ("detail" r1))
                            (let ((rp (perform! +emmu-effect-lookahead-predict+
                                                (list probe h-res-f32 k-pre
                                                      req-domain req-policy src-mod min-conf-bps))))
-                             (set-box! s2p-box rp)
+                             (atomic-box-set! s2p-box rp (memory-order release))
                              (if (not (and (hash-table? rp) (hash-get rp "ok")))
                                (hash ("status" 'error) ("code" (or (hash-get rp "status") 422)) ("detail" rp))
                                (begin
                                  (when spec-ok?
-                                   (set-box! s2d-box
+                                   (atomic-box-set! s2d-box
                                      (perform! +emmu-effect-lookahead-dispatch+
                                                (list (residual-lookahead-probe-src-layer probe)
                                                      (residual-lookahead-probe-delta probe)
                                                      (hash-get (hash-get rp "result") "candidates")
-                                                     req-domain req-policy src-mod))))
+                                                     req-domain req-policy src-mod))
+                                     (memory-order release)))
                                  (on-ready)))))))))
               (subf32vector-move! s-f32 0 sn staged-s 0)
               (subf32vector-move! h-out-f32 0 hn staged-h 0)
@@ -244,7 +246,9 @@
                                                  s-f32 staged-s h-out-f32 staged-h
                                                  (residual-lookahead-probe-target-layer probe)
                                                  graft-adapter gov-plan fk-box dp-box
-                                                 (unbox s1-box) (unbox s2p-box) (unbox s2d-box)
+                                                 (atomic-box-ref s1-box (memory-order acquire))
+                                                 (atomic-box-ref s2p-box (memory-order acquire))
+                                                 (atomic-box-ref s2d-box (memory-order acquire))
                                                  suspend-mode fbox)))
                                       (set! wt.next-wave-id (fx+ id 1))
                                       (hash-put! wt.slots-ht id sl)

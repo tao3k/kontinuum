@@ -33,13 +33,21 @@
 (import :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        :std/sync/atomic)
+
+(def *ascent-governance-cluster-fault-count* (make-atomic-fxbox 0))
+(def (ascent-governance-cluster-fault-count) (atomic-fxbox-ref *ascent-governance-cluster-fault-count* (memory-order acquire)))
+(def (reset-ascent-governance-cluster-fault-count!) (atomic-fxbox-set! *ascent-governance-cluster-fault-count* 0 (memory-order release)) (void))
+(def (%ascent-governance-cluster-record-fault-zero! _e) (atomic-fxbox-fetch-add! *ascent-governance-cluster-fault-count* 1 (memory-order relaxed)) 0)
+(def (%ascent-governance-cluster-record-fault-false! _e) (atomic-fxbox-fetch-add! *ascent-governance-cluster-fault-count* 1 (memory-order relaxed)) #f)
 
 (export ascent-verify-cluster-rollout-drain
         ascent-verify-cluster-snapshot
         cluster-safe-fs-path?
         cluster-write-atomic-file!
-        cluster-write-atomic-ab!)
+        cluster-write-atomic-ab!
+        ascent-governance-cluster-fault-count reset-ascent-governance-cluster-fault-count!)
 
 ;; ============================================================================
 ;; 1. Compiled Stratified Datalog Kernel: Rollout & Drain Admission
@@ -490,12 +498,11 @@
 
 (def (%next-atomic-tmp-path path tag)
   (let ((seq (mesh-atomic-seq-next! %atomic-fs-seq))
-        (pid (with-exception-catcher (lambda (_e) 0) (lambda () (host-process-current-pid)))))
+        (pid (with-exception-catcher %ascent-governance-cluster-record-fault-zero! (lambda () (host-process-current-pid)))))
     (string-append path "." tag "." (number->string pid) "." (number->string seq) ".tmp")))
 
 (def (%cleanup-tmp-silent! tmp)
-  (with-exception-catcher
-    (lambda (_e) #f)
+  (with-exception-catcher %ascent-governance-cluster-record-fault-false!
     (lambda ()
       (when (host-storage-file-exists? tmp)
         (host-storage-delete-file tmp)))))
@@ -524,8 +531,7 @@
          (had-prev (host-storage-file-exists? dst-path))
          (bak-made #f))
     (when (and keep-backup? had-prev)
-      (let ((prev-raw (with-exception-catcher
-                        (lambda (_e) #f)
+      (let ((prev-raw (with-exception-catcher %ascent-governance-cluster-record-fault-false!
                         (lambda ()
                           (host-storage-call-with-input-file dst-path
                             (lambda (p) (read-line p #f)))))))

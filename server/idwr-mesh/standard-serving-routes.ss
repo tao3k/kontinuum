@@ -12,7 +12,8 @@
 ;;; defense-in-depth admin authorization, and fail-closed request/ID validation.
 ;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO C/FFI.
 
-(export standard-protocol-try-http-route!)
+(export standard-protocol-try-http-route!
+        standard-serving-routes-fault-count reset-standard-serving-routes-fault-count!)
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
@@ -27,7 +28,13 @@
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-state
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        :std/sync/atomic)
+
+(def *standard-serving-routes-fault-count* (make-atomic-fxbox 0))
+(def (standard-serving-routes-fault-count) (atomic-fxbox-ref *standard-serving-routes-fault-count* (memory-order acquire)))
+(def (reset-standard-serving-routes-fault-count!) (atomic-fxbox-set! *standard-serving-routes-fault-count* 0 (memory-order release)) (void))
+(def (%standard-serving-routes-record-fault-false! _e) (atomic-fxbox-fetch-add! *standard-serving-routes-fault-count* 1 (memory-order relaxed)) #f)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -203,7 +210,7 @@
             (standard-responses-store-delete! gw rid)
             (let ((gm (.@ gw gpu-mutex)))
               (with-completion-fifo-gate gm
-                (with-exception-catcher (lambda (_e) #f)
+                (with-exception-catcher %standard-serving-routes-record-fault-false!
                   (lambda ()
                     (cloud-daemon-retract-lazy!
                       gw

@@ -20,7 +20,8 @@
         cloud-daemon-retract-lazy!
         cloud-daemon-maybe-auto-compact!
         cloud-daemon-try-http-route!
-        packstore-cloud-daemon-contract-admitted?)
+        packstore-cloud-daemon-contract-admitted?
+        packstore-cloud-daemon-fault-count reset-packstore-cloud-daemon-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@ .slot?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -30,7 +31,13 @@
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        :std/sync/atomic)
+
+(def *packstore-cloud-daemon-fault-count* (make-atomic-fxbox 0))
+(def (packstore-cloud-daemon-fault-count) (atomic-fxbox-ref *packstore-cloud-daemon-fault-count* (memory-order acquire)))
+(def (reset-packstore-cloud-daemon-fault-count!) (atomic-fxbox-set! *packstore-cloud-daemon-fault-count* 0 (memory-order release)) (void))
+(def (%packstore-cloud-daemon-record-fault-false! _e) (atomic-fxbox-fetch-add! *packstore-cloud-daemon-fault-count* 1 (memory-order relaxed)) #f)
 
 (.def (MeshPackstoreCloudDaemon. self)
   cache-engine: 'emmu-cache
@@ -58,7 +65,7 @@
       latch
       (lambda ()
         (when p-sighup
-          (with-exception-catcher (lambda (_e) #f) (lambda () (p-sighup))))
+          (with-exception-catcher %packstore-cloud-daemon-record-fault-false! (lambda () (p-sighup))))
         (let ((sig (c-kont-idwr-signal-stop-requested)))
           (cond
             ((> sig 0) (set! res-sig sig) #t)

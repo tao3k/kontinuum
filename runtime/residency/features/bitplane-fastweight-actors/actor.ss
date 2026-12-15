@@ -112,7 +112,7 @@
            (lg-if     (cast LeaseLedgerIface ledger))
            (pruner    (make-interval-moe-pruner-iface))
            (dpool     (make-serving-supervisor-dispatch-pool "bitplane-fastweight-worker"))
-           (sup-box   (box #f))
+           (sup-box   (make-atomic-box #f))
            (sup-ready (make-completion 'bitplane-fastweight-sup-published))
            (ready-c   (make-completion 'bitplane-fastweight-sup-ready))
            (th
@@ -121,7 +121,7 @@
                 (actor-local-state)
                 (completion-try-post! ready-c #t)
                 (completion-wait! sup-ready)
-                (let ((sp (:- (unbox sup-box) bitplane-fw-kernel-supervisor)))
+                (let ((sp (:- (atomic-box-ref sup-box (memory-order acquire)) bitplane-fw-kernel-supervisor)))
                   (let loop ()
                     (<- protocol: proto:/kontinuum-bitplane-fastweight
                         (['serve-turn treq]
@@ -207,7 +207,7 @@
            (sup  (make-bitplane-fw-kernel-supervisor
                    peer th fw-iface fw-raw pruner lg-if ledger bb creg ms owns-m?
                    1 0 '() '() 0 0 dpool)))
-      (set-box! sup-box sup)
+      (atomic-box-set! sup-box sup (memory-order release))
       (completion-try-post! sup-ready #t)
       (completion-wait! ready-c)
       sup)))

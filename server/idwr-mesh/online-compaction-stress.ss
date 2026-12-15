@@ -16,6 +16,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
 
 (.def (MeshOnlineCompactionStress. self)
@@ -91,10 +92,10 @@
         ;;   W2 (Tenant B, 2002): Concurrent SSE revisit of Domain 2 on oc-tenant-b-gemma
         ;;   W3 (Tenant B, 2002): Concurrent SSE Qwen4-35B serving (dual-model 42.66 GiB concurrency!)
         ;;   W4 (Adversarial, 2002): Cross-tenant compaction attack on Tenant A's oc-tenant-a-qwen -> 403!
-        (let* ((w1-box (box #f))
-               (w2-box (box #f))
-               (w3-box (box #f))
-               (w4-box (box #f))
+        (let* ((w1-box (make-atomic-box #f))
+               (w2-box (make-atomic-box #f))
+               (w3-box (make-atomic-box #f))
+               (w4-box (make-atomic-box #f))
                (t1 (host-thread-start!
                      (host-thread-make
                        (lambda ()
@@ -107,7 +108,7 @@
                                                           (%compact-payload "gemma-4-26b-a4b" "oc-tenant-a-gemma" 1001))))
                                  (set! st code)
                                  (set! obj (http-json-parse (%http-body raw))))))
-                           (set-box! w1-box `((st . ,st) (obj . ,obj) (err . ,err))))))))
+                           (atomic-box-set! w1-box `((st . ,st) (obj . ,obj) (err . ,err)) (memory-order release)))))))
                (t2 (host-thread-start!
                      (host-thread-make
                        (lambda ()
@@ -120,7 +121,7 @@
                                                           (%chat-payload "gemma-4-26b-a4b" "oc-tenant-b-gemma" 2002 (cadr dom-b) #t 2))))
                                  (set! st code)
                                  (set! m (multitenant-extract-meta-hash raw #t)))))
-                           (set-box! w2-box `((st . ,st) (meta . ,m) (err . ,err))))))))
+                           (atomic-box-set! w2-box `((st . ,st) (meta . ,m) (err . ,err)) (memory-order release)))))))
                (t3 (host-thread-start!
                      (host-thread-make
                        (lambda ()
@@ -133,7 +134,7 @@
                                                           (%chat-payload "qwen4-35b-a3b" "oc-tenant-b-qwen" 2002 qwen-b-prm #t 2))))
                                  (set! st code)
                                  (set! m (multitenant-extract-meta-hash raw #t)))))
-                           (set-box! w3-box `((st . ,st) (meta . ,m) (err . ,err))))))))
+                           (atomic-box-set! w3-box `((st . ,st) (meta . ,m) (err . ,err)) (memory-order release)))))))
                (t4 (host-thread-start!
                      (host-thread-make
                        (lambda ()
@@ -146,15 +147,15 @@
                                                           (%compact-payload "qwen4-35b-a3b" "oc-tenant-a-qwen" 2002))))
                                  (set! st code)
                                  (set! obj (http-json-parse (%http-body raw))))))
-                           (set-box! w4-box `((st . ,st) (obj . ,obj) (err . ,err)))))))))
+                           (atomic-box-set! w4-box `((st . ,st) (obj . ,obj) (err . ,err)) (memory-order release))))))))
           (host-thread-join! t1)
           (host-thread-join! t2)
           (host-thread-join! t3)
           (host-thread-join! t4)
-          (let* ((w1  (unbox w1-box))
-                 (w2  (unbox w2-box))
-                 (w3  (unbox w3-box))
-                 (w4  (unbox w4-box))
+          (let* ((w1  (atomic-box-ref w1-box (memory-order acquire)))
+                 (w2  (atomic-box-ref w2-box (memory-order acquire)))
+                 (w3  (atomic-box-ref w3-box (memory-order acquire)))
+                 (w4  (atomic-box-ref w4-box (memory-order acquire)))
                  (cobj (%alist-ref w1 'obj))
                  (w1-st (%alist-ref w1 'st))
                  (w2-st (%alist-ref w2 'st))

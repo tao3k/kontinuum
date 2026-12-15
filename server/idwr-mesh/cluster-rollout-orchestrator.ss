@@ -35,7 +35,8 @@
         cluster-rollout-orchestrator-stats-alist
         cluster-rollout-orchestrator-format-metrics
         cluster-rollout-orchestrator-try-http-route!
-        cluster-rollout-orchestrator-contract-admitted?)
+        cluster-rollout-orchestrator-contract-admitted?
+        cluster-rollout-orchestrator-fault-count reset-cluster-rollout-orchestrator-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :std/sync/atomic
@@ -50,6 +51,11 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance)
+
+(def *cluster-rollout-orchestrator-fault-count* (make-atomic-fxbox 0))
+(def (cluster-rollout-orchestrator-fault-count) (atomic-fxbox-ref *cluster-rollout-orchestrator-fault-count* (memory-order acquire)))
+(def (reset-cluster-rollout-orchestrator-fault-count!) (atomic-fxbox-set! *cluster-rollout-orchestrator-fault-count* 0 (memory-order release)) (void))
+(def (%cluster-rollout-orchestrator-record-fault-empty-list! _e) (atomic-fxbox-fetch-add! *cluster-rollout-orchestrator-fault-count* 1 (memory-order relaxed)) '())
 
 (def RolloutStrategyType
   (Union (Exactly "progressive-canary-zero-loss")
@@ -242,8 +248,7 @@
                    (lambda ()
                      (list (hash-keys (.@ r draining-map))
                            (hash-keys (.@ r drained-map))
-                           (with-exception-catcher
-                             (lambda (_e) '())
+                           (with-exception-catcher %cluster-rollout-orchestrator-record-fault-empty-list!
                              (lambda ()
                                (let ((hr (.@ r health-rebalance-state)))
                                  (if hr (hash-keys (.@ hr quarantined-map)) '()))))))))

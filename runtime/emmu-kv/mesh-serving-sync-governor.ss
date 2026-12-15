@@ -36,6 +36,11 @@
                  serving-with-owned-lock)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
+(def *mesh-serving-sync-governor-fault-count* (make-atomic-fxbox 0))
+(def (mesh-serving-sync-governor-fault-count) (atomic-fxbox-ref *mesh-serving-sync-governor-fault-count* (memory-order acquire)))
+(def (reset-mesh-serving-sync-governor-fault-count!) (atomic-fxbox-set! *mesh-serving-sync-governor-fault-count* 0 (memory-order release)) (void))
+(def (%mesh-serving-sync-governor-record-fault-false! _e) (atomic-fxbox-fetch-add! *mesh-serving-sync-governor-fault-count* 1 (memory-order relaxed)) #f)
+
 (export
   ;; Re-exported wait-free singleton cell primitives from Runtime.emmu
   serving-singleton-cell
@@ -83,7 +88,8 @@
   ;; 7. Sealed POO contract & coordinator
   MeshServingSyncContract
   MeshServingSyncGovernorCoordinator.
-  mesh-serving-sync-governor-summary)
+  mesh-serving-sync-governor-summary
+        mesh-serving-sync-governor-fault-count reset-mesh-serving-sync-governor-fault-count!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -337,8 +343,7 @@
                 cur))))
     (if th
       (begin
-        (with-exception-catcher
-          (lambda (_e) #f)
+        (with-exception-catcher %mesh-serving-sync-governor-record-fault-false!
           (lambda () (host-thread-join! th timeout-sec 'timeout)))
         #t)
       #f)))

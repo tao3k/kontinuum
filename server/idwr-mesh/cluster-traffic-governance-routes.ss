@@ -19,7 +19,8 @@
   cluster-traffic-governance-set-fairness!
   cluster-traffic-governance-reload-proto!
   cluster-traffic-governance-format-metrics
-  cluster-traffic-governance-try-http-route!)
+  cluster-traffic-governance-try-http-route!
+        cluster-traffic-governance-routes-fault-count reset-cluster-traffic-governance-routes-fault-count!)
 
 (import (only-in :clan/poo/object .def .@ .ref .call)
         :std/sync/atomic
@@ -33,6 +34,11 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state)
+
+(def *cluster-traffic-governance-routes-fault-count* (make-atomic-fxbox 0))
+(def (cluster-traffic-governance-routes-fault-count) (atomic-fxbox-ref *cluster-traffic-governance-routes-fault-count* (memory-order acquire)))
+(def (reset-cluster-traffic-governance-routes-fault-count!) (atomic-fxbox-set! *cluster-traffic-governance-routes-fault-count* 0 (memory-order release)) (void))
+(def (%cluster-traffic-governance-routes-record-fault-false! _e) (atomic-fxbox-fetch-add! *cluster-traffic-governance-routes-fault-count* 1 (memory-order relaxed)) #f)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -108,7 +114,7 @@
     (traffic-governance-bump-firewall-reject! r)
     (.call ClusterTrafficGovernance. json-resp conn 400 '(("ok" . #f) ("error" . "payload_too_large"))))
    (else
-    (let* ((obj  (with-exception-catcher (lambda (_e) #f) (lambda () (http-json-parse body))))
+    (let* ((obj  (with-exception-catcher %cluster-traffic-governance-routes-record-fault-false! (lambda () (http-json-parse body))))
            (p    (if (hash-table? obj) (http-json-extract-str obj "path" "") ""))
            (spec (and (hash-table? obj) (hash-get obj "spec")))
            (res  (cond

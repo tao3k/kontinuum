@@ -157,7 +157,7 @@
                                 (endorser-id : :fixnum)
                                 (root-valid? : :boolean))
   (using (sp sup :- bitplane-fw-kernel-supervisor)
-    (let ((res-box (box (cons #f 'uninitialized))))
+    (let ((res-box (make-atomic-box (cons #f 'uninitialized))))
       (with-actor-nursery
         (lambda (nursery)
           (nursery-spawn-actor/name
@@ -168,8 +168,8 @@
                            (lambda ()
                              (using (fw sp.fw-store-iface :- SymbolicFastWeightStoreIface)
                                (fw.distill-rule! rule proposer-id endorser-id root-valid?))))))
-                (set-box! res-box out))))))
-      (let ((r (unbox res-box)))
+                (atomic-box-set! res-box out (memory-order release)))))))
+      (let ((r (atomic-box-ref res-box (memory-order acquire))))
         (when (and (pair? r) (car r))
           (telemetry-sink-record-slot! default-bitplane-fw-actor-telemetry-sink 10 1))
         r))))
@@ -340,8 +340,8 @@
             (lambda ((req : ef-distill-spec-req) (k : effect-continuation) (k-clone : effect-continuation))
               ;; COW multi-shot `clone-effect-k!` probationary distillation race inside
               ;; a supervised nested `with-actor-nursery`!
-              (let ((b1-box (box #f))
-                    (b2-box (box #f)))
+              (let ((b1-box (make-atomic-box #f))
+                    (b2-box (make-atomic-box #f)))
                 (with-actor-nursery
                   (lambda (nursery)
                     (nursery-spawn-actor/name
@@ -353,13 +353,16 @@
                                    (ef-distill-spec-req-proposer-id req)
                                    (ef-distill-spec-req-endorser-id req)
                                    (ef-distill-spec-req-root-valid? req))))
-                          (set-box! b1-box (and (pair? r) (car r))))))
+                          (atomic-box-set! b1-box (and (pair? r) (car r)) (memory-order release)))))
                     (nursery-spawn-actor/name
                       nursery 'bitplane-fw-spec-distill-shadow
                       (lambda ()
-                        (set-box! b2-box (sev-refines-root-all-fast?
-                                           (fastweight-store-sev sp.fw-store-raw)))))))
-                (let ((ok? (and (unbox b1-box) (unbox b2-box))))
+                        (atomic-box-set! b2-box
+                                         (sev-refines-root-all-fast?
+                                           (fastweight-store-sev sp.fw-store-raw))
+                                         (memory-order release))))))
+                (let ((ok? (and (atomic-box-ref b1-box (memory-order acquire))
+                                (atomic-box-ref b2-box (memory-order acquire)))))
                   (abort-effect-k! k-clone)
                   (resume-effect-k! k ok?)))))
            (noop-lazy-lsb

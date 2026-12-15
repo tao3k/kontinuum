@@ -14,7 +14,13 @@
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists?)
+        :std/sync/atomic)
+
+(def *durable-streaming-checkpoint-fault-count* (make-atomic-fxbox 0))
+(def (durable-streaming-checkpoint-fault-count) (atomic-fxbox-ref *durable-streaming-checkpoint-fault-count* (memory-order acquire)))
+(def (reset-durable-streaming-checkpoint-fault-count!) (atomic-fxbox-set! *durable-streaming-checkpoint-fault-count* 0 (memory-order release)) (void))
+(def (%durable-streaming-checkpoint-record-fault-empty-list! _e) (atomic-fxbox-fetch-add! *durable-streaming-checkpoint-fault-count* 1 (memory-order relaxed)) '())
 
 (export (import: :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec)
         DurableCheckpointStore
@@ -29,7 +35,8 @@
         start-durable-streaming-wave!
         resume-durable-streaming-wave!
         rehydrate-durable-checkpoint-dir!
-        durable-checkpoint-store-telemetry)
+        durable-checkpoint-store-telemetry
+        durable-streaming-checkpoint-fault-count reset-durable-streaming-checkpoint-fault-count!)
 
 (defstruct DurableCheckpointStore
   (mu store-dir next-seq live-sessions
@@ -468,7 +475,7 @@
                                         now-ms: (now-override #f))
   (let* ((dir (DurableCheckpointStore-store-dir store))
          (entries (if (host-storage-file-exists? dir)
-                    (with-exception-catcher (lambda (_) '()) (lambda () (host-storage-directory-files dir)))
+                    (with-exception-catcher %durable-streaming-checkpoint-record-fault-empty-list! (lambda () (host-storage-directory-files dir)))
                     '()))
          (seen (make-hash-table))
          (verified 0) (healed 0) (rejected 0) (sessions '()))

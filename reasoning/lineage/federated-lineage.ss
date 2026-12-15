@@ -45,7 +45,8 @@
         federated-export-bundle
         federated-bundle->json
         federated-json->bundle
-        federated-import-bundle!)
+        federated-import-bundle!
+        federated-lineage-fault-count reset-federated-lineage-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
@@ -55,7 +56,14 @@
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/lineage/declarative-engine
-        :tao3k/kontinuum/reasoning/lineage/lineage-registry)
+        :tao3k/kontinuum/reasoning/lineage/lineage-registry
+        :std/sync/atomic)
+
+(def *federated-lineage-fault-count* (make-atomic-fxbox 0))
+(def (federated-lineage-fault-count) (atomic-fxbox-ref *federated-lineage-fault-count* (memory-order acquire)))
+(def (reset-federated-lineage-fault-count!) (atomic-fxbox-set! *federated-lineage-fault-count* 0 (memory-order release)) (void))
+(def (%federated-lineage-record-fault-false! _e) (atomic-fxbox-fetch-add! *federated-lineage-fault-count* 1 (memory-order relaxed)) #f)
+(def (%federated-lineage-record-fault-neg1! _e) (atomic-fxbox-fetch-add! *federated-lineage-fault-count* 1 (memory-order relaxed)) -1)
 
 ;; ============================================================================
 ;; Domain 4: Declarative `EvolvableFederationPolicy.` (`:: @ [FederationPolicy. Evolvable.]`)
@@ -314,8 +322,7 @@
    (else (equal? a b))))
 
 (def (%parse-policy-json-safe str)
-  (with-exception-catcher
-    (lambda (_e) #f)
+  (with-exception-catcher %federated-lineage-record-fault-false!
     (lambda ()
       (let ((obj (string->json str %federated-json-read-opts)))
         (if (hash-table? obj) obj #f)))))
@@ -373,7 +380,7 @@
   (let* ((tid   (.@ env target_id))
          (peer  (.@ env source_peer_id))
          (pname (.@ env policy_name))
-         (cgen  (with-exception-catcher (lambda (_e) -1)
+         (cgen  (with-exception-catcher %federated-lineage-record-fault-neg1!
                                         (lambda () (lineage-registry-active-generation reg tid))))
          (tag   (make-prompt-token 'federated-import-gate)))
     (call-with-control-prompt

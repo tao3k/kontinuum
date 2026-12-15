@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn))
 
 (export ConvergenceZeroSpillWavePolicy
@@ -280,14 +281,14 @@
       (base-epoch : :fixnum)
       (pol : ConvergenceZeroSpillWavePolicy)
       (stage0-fn #f))
-  (let* ((stage0-done (box 0))
+  (let* ((stage0-done (make-atomic-fxbox 0))
          (stage0-th
           (host-thread-spawn
            (lambda ()
              (let loop ((i 0))
                (when (< i n-reqs)
                  (when stage0-fn (stage0-fn i))
-                 (set-box! stage0-done (+ (unbox stage0-done) 1))
+                 (atomic-fxbox-fetch-add! stage0-done 1 (memory-order relaxed))
                  (loop (+ i 1)))))))
          (gpu-res
           (execute-convergence-zerospill-wave-ring!
@@ -296,4 +297,4 @@
            n-reqs seq-len layer-start layer-count
            tenant-domain base-epoch pol)))
     (host-thread-join! stage0-th)
-    (append gpu-res (list (cons 'stage0-reqs-completed (unbox stage0-done))))))
+    (append gpu-res (list (cons 'stage0-reqs-completed (atomic-fxbox-ref stage0-done (memory-order acquire)))))))

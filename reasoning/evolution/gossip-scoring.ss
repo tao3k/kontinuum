@@ -52,7 +52,8 @@
         gossip-build-ihave-summary
         gossip-compute-iwant
         gossip-export-iwant-delta
-        gossip-receive-scored!)
+        gossip-receive-scored!
+        gossip-scoring-fault-count reset-gossip-scoring-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
@@ -65,7 +66,13 @@
         :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/lineage/federated-lineage
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
-        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle)
+        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
+        :std/sync/atomic)
+
+(def *gossip-scoring-fault-count* (make-atomic-fxbox 0))
+(def (gossip-scoring-fault-count) (atomic-fxbox-ref *gossip-scoring-fault-count* (memory-order acquire)))
+(def (reset-gossip-scoring-fault-count!) (atomic-fxbox-set! *gossip-scoring-fault-count* 0 (memory-order release)) (void))
+(def (%gossip-scoring-record-fault-empty-list! _e) (atomic-fxbox-fetch-add! *gossip-scoring-fault-count* 1 (memory-order relaxed)) '())
 
 ;; ============================================================================
 ;; Domain 6: Declarative `EvolvablePeerScoringPolicy.`
@@ -569,8 +576,7 @@
   (cond
    ((hash-table? bundle-or-json) (%collect-from-hash bundle-or-json))
    ((string? bundle-or-json)
-    (with-exception-catcher
-      (lambda (_e) '())
+    (with-exception-catcher %gossip-scoring-record-fault-empty-list!
       (lambda ()
         (let ((obj (call-with-input-string bundle-or-json
                      (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t))))))

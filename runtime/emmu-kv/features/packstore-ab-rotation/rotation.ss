@@ -26,7 +26,8 @@
         packstore-ab-self-heal-primary!
         packstore-ab-rotation-contract-admitted?
         (struct-out runtime-packstore-ab-rotation-adapter)
-        make-packstore-ab-rotation-iface)
+        make-packstore-ab-rotation-iface
+        packstore-ab-rotation-fault-count reset-packstore-ab-rotation-fault-count!)
 
 (import :std/interface
         (only-in :clan/poo/object .def)
@@ -34,7 +35,13 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
         "./types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?)
+        :std/sync/atomic)
+
+(def *packstore-ab-rotation-fault-count* (make-atomic-fxbox 0))
+(def (packstore-ab-rotation-fault-count) (atomic-fxbox-ref *packstore-ab-rotation-fault-count* (memory-order acquire)))
+(def (reset-packstore-ab-rotation-fault-count!) (atomic-fxbox-set! *packstore-ab-rotation-fault-count* 0 (memory-order release)) (void))
+(def (%packstore-ab-rotation-record-fault-false! _e) (atomic-fxbox-fetch-add! *packstore-ab-rotation-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-ab-rotation missing key" k))))
@@ -50,8 +57,7 @@
 (def (packstore-ab-read-file-string path)
   (if (not (host-storage-file-exists? path))
     #f
-    (with-exception-catcher
-      (lambda (_e) #f)
+    (with-exception-catcher %packstore-ab-rotation-record-fault-false!
       (lambda ()
         (host-storage-call-with-input-file path
           (lambda (p)

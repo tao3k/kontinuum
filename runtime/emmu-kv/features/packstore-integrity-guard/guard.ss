@@ -12,7 +12,8 @@
         packstore-manifest-seal-digest
         packstore-manifest-parse-strict
         packstore-manifest-verify-doc
-        packstore-integrity-guard-contract-admitted?)
+        packstore-integrity-guard-contract-admitted?
+        packstore-integrity-guard-fault-count reset-packstore-integrity-guard-fault-count!)
 
 (import :std/interface
         "types.ss"
@@ -21,7 +22,13 @@
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops ascii-string->u8)
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :std/sync/atomic)
+
+(def *packstore-integrity-guard-fault-count* (make-atomic-fxbox 0))
+(def (packstore-integrity-guard-fault-count) (atomic-fxbox-ref *packstore-integrity-guard-fault-count* (memory-order acquire)))
+(def (reset-packstore-integrity-guard-fault-count!) (atomic-fxbox-set! *packstore-integrity-guard-fault-count* 0 (memory-order release)) (void))
+(def (%packstore-integrity-guard-record-fault-false! _e) (atomic-fxbox-fetch-add! *packstore-integrity-guard-fault-count* 1 (memory-order relaxed)) #f)
 
 (def MANIFEST-FORMAT-V1 "kontinuum-packstore-manifest-v1")
 (def MANIFEST-SEAL-SIG  "kontinuum-packstore-manifest-seal-v1")
@@ -117,8 +124,7 @@
 (def (packstore-manifest-parse-strict raw-str)
   (if (or (not (string? raw-str)) (= (string-length raw-str) 0))
     #f
-    (with-exception-catcher
-      (lambda (_e) #f)
+    (with-exception-catcher %packstore-integrity-guard-record-fault-false!
       (lambda ()
         (let ((obj (string->json raw-str %strict-json-read-opts)))
           (if (hash-table? obj) obj #f))))))

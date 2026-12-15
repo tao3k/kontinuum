@@ -82,7 +82,8 @@
         mesh-gateway-record-inference-stats!
         mesh-gateway-sync-telemetry-alist
         mesh-gateway-unwind-resources!
-        UnifiedMeshServingGateway.)
+        UnifiedMeshServingGateway.
+        mesh-gateway-state-fault-count reset-mesh-gateway-state-fault-count!)
 
 (import (only-in :clan/poo/object .def .@)
         :std/sync/atomic
@@ -96,6 +97,11 @@
                  create-event-latch
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec)
+
+(def *mesh-gateway-state-fault-count* (make-atomic-fxbox 0))
+(def (mesh-gateway-state-fault-count) (atomic-fxbox-ref *mesh-gateway-state-fault-count* (memory-order acquire)))
+(def (reset-mesh-gateway-state-fault-count!) (atomic-fxbox-set! *mesh-gateway-state-fault-count* 0 (memory-order release)) (void))
+(def (%mesh-gateway-state-record-fault-false! _e) (atomic-fxbox-fetch-add! *mesh-gateway-state-fault-count* 1 (memory-order relaxed)) #f)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -208,21 +214,22 @@
             (old-gen (mesh-gateway-dynamic-config-gen ctrl)))
         (if (fx<= cur-gen old-gen)
           #f
-          (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
-            (let* ((rt2      (mesh-gateway-dynamic-config ctrl))
-                   (cur-gen2 (if (dynamic-config-runtime? rt2) (dynamic-config-active-gen rt2 'models) -1))
-                   (old-gen2 (mesh-gateway-dynamic-config-gen ctrl)))
-              (if (or (not (dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
-                #f
-                (let ((next-models (mesh-gateway-models-from-dynamic-config
-                                     rt2 path-bindings (mesh-gateway-active-models ctrl))))
-                  (if (pair? next-models)
-                    (begin
-                      (mesh-gateway-set-active-models! ctrl next-models)
-                      (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) cur-gen2 (memory-order release))
-                      (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) 1 (memory-order relaxed))
-                      #t)
-                    #f))))))))))
+          (and (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
+                 (let* ((rt2      (mesh-gateway-dynamic-config ctrl))
+                        (cur-gen2 (if (dynamic-config-runtime? rt2) (dynamic-config-active-gen rt2 'models) -1))
+                        (old-gen2 (mesh-gateway-dynamic-config-gen ctrl)))
+                   (if (or (not (dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
+                     #f
+                     (let ((next-models (mesh-gateway-models-from-dynamic-config
+                                          rt2 path-bindings (mesh-gateway-active-models ctrl))))
+                       (if (pair? next-models)
+                         (begin
+                           (mesh-gateway-set-active-models! ctrl next-models)
+                           (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) cur-gen2 (memory-order release))
+                           (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) 1 (memory-order relaxed))
+                           #t)
+                         #f)))))
+               #t))))))
 
 (def (mesh-gateway-attach-dynamic-config! ctrl rt (path-bindings '())) => :boolean
   (if (not (dynamic-config-runtime? rt))
@@ -361,7 +368,7 @@
         (let ((comp (make-completion)))
           (atomic-box-set! (mesh-gateway-ctrl-drain-comp-ab ctrl) comp)
           (when (fx= (mesh-gateway-active-conns ctrl) 0)
-            (with-exception-catcher (lambda (_e) #f)
+            (with-exception-catcher %mesh-gateway-state-record-fault-false!
               (lambda () (completion-post! comp #t)))))
         #t)
       #f)))
@@ -386,7 +393,7 @@
                   (let ((comp (make-completion)))
                     (atomic-box-set! (mesh-gateway-ctrl-drain-comp-ab ctrl) comp)
                     (when (fx= (mesh-gateway-active-conns ctrl) 0)
-                      (with-exception-catcher (lambda (_e) #f)
+                      (with-exception-catcher %mesh-gateway-state-record-fault-false!
                         (lambda () (completion-post! comp #t)))))
                   #t)
                 (lp)))))
@@ -436,7 +443,7 @@
                            (fx>= (mesh-gateway-phase ctrl) +mesh-gateway-phase-stopping+))
                   (let ((comp (atomic-box-ref (mesh-gateway-ctrl-drain-comp-ab ctrl))))
                     (when comp
-                      (with-exception-catcher (lambda (_e) #f)
+                      (with-exception-catcher %mesh-gateway-state-record-fault-false!
                         (lambda () (completion-post! comp #t))))))
                 nxt)
               (lp))))))))
@@ -581,8 +588,7 @@
     (for-each
       (lambda (thunk)
         (when (procedure? thunk)
-          (with-exception-catcher
-            (lambda (_e) #f)
+          (with-exception-catcher %mesh-gateway-state-record-fault-false!
             (lambda ()
               (thunk)
               (set! count (fx+ count 1))))))

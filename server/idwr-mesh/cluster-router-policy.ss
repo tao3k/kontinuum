@@ -26,7 +26,8 @@
         router-backend-http-request
         router-parse-req-method-path
         router-filter-proxy-headers
-        router-member-int?)
+        router-member-int?
+        cluster-router-policy-fault-count reset-cluster-router-policy-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .ref .+ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
@@ -34,7 +35,13 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!)
+        :std/sync/atomic)
+
+(def *cluster-router-policy-fault-count* (make-atomic-fxbox 0))
+(def (cluster-router-policy-fault-count) (atomic-fxbox-ref *cluster-router-policy-fault-count* (memory-order acquire)))
+(def (reset-cluster-router-policy-fault-count!) (atomic-fxbox-set! *cluster-router-policy-fault-count* 0 (memory-order release)) (void))
+(def (%cluster-router-policy-record-fault-false! _e) (atomic-fxbox-fetch-add! *cluster-router-policy-fault-count* 1 (memory-order relaxed)) #f)
 
 (def RoutingStrategyType
   (Union (Exactly "cache-affinity-load-aware")
@@ -186,7 +193,7 @@
                        (resp (router-read-all-string p)))
                   `((ok . #t) (status . ,(car st)) (status-str . ,(cdr st))
                     (headers . ,hdrs) (body . ,resp))))))
-          (lambda () (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! p)))))))))
+          (lambda () (with-exception-catcher %cluster-router-policy-record-fault-false! (lambda () (host-port-close! p)))))))))
 
 (def (router-parse-req-method-path rl)
   (let* ((sp1 (http-str-find-sub rl " " 0))

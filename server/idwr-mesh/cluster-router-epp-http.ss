@@ -16,7 +16,8 @@
         cluster-router-format-metrics
         cluster-router-handle-client!
         cluster-router-start!
-        cluster-router-stop!)
+        cluster-router-stop!
+        cluster-router-epp-http-fault-count reset-cluster-router-epp-http-fault-count!)
 
 (import (only-in :clan/poo/object .@ .ref)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto proto-prefix-item-match?)
@@ -33,7 +34,13 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!)
+        :std/sync/atomic)
+
+(def *cluster-router-epp-http-fault-count* (make-atomic-fxbox 0))
+(def (cluster-router-epp-http-fault-count) (atomic-fxbox-ref *cluster-router-epp-http-fault-count* (memory-order acquire)))
+(def (reset-cluster-router-epp-http-fault-count!) (atomic-fxbox-set! *cluster-router-epp-http-fault-count* 0 (memory-order release)) (void))
+(def (%cluster-router-epp-http-record-fault-false! _e) (atomic-fxbox-fetch-add! *cluster-router-epp-http-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (cluster-router-probe-all-backends r policy model prev-id cache-key bearer-tok)
   (let* ((probe-path (.ref policy 'probe-endpoint))
@@ -213,7 +220,7 @@
                                 (cluster-router-record-owner! r bearer-tok rid bidx))))
                           (http-write-json-response conn st-str bbody extra-headers: extra)
                           `((ok . #t) (status . ,code) (streamed . #t))))))))))
-          (lambda () (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! p)))))))))
+          (lambda () (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! p)))))))))
 
 (def (%handle-responses-post! r conn req body bearer-tok)
   (cluster-router-bump-counter! r 'requests-atomic 1)
@@ -482,8 +489,7 @@
   (dynamic-wind
     (lambda () #t)
     (lambda ()
-      (with-exception-catcher
-        (lambda (_e) #f)
+      (with-exception-catcher %cluster-router-epp-http-record-fault-false!
         (lambda ()
           (let ((req (http-read-request conn)))
             (when req
@@ -545,7 +551,7 @@
                     (list->hash-table `(("ok" . #f) ("error" . "route_not_found") ("path" . ,path))))))))))))
     (lambda ()
       (cluster-router-leave-handler! r)
-      (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! conn))))))
+      (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! conn))))))
 
 ;; Exact-once CAS-guarded start: prevents duplicate TCP binds & accept loops.
 (def (cluster-router-start! r)
@@ -556,9 +562,9 @@
         (lambda (e)
           (let ((srv (unbox srv-box)))
             (when srv
-              (with-exception-catcher (lambda (_e2) #f) (lambda () (host-port-close! srv)))))
+              (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))))
           (set-box! (.@ r srv-port-box) #f)
-          (set-box! (.@ r running-box) #f)
+          (atomic-box-set! (.@ r running-box) #f (memory-order release))
           (cluster-router-abort-start! r)
           (raise e))
         (lambda ()
@@ -570,16 +576,16 @@
                  (th  (host-thread-make
                         (lambda ()
                           (let lp ()
-                            (when (and (unbox (.@ r running-box))
+                            (when (and (atomic-box-ref (.@ r running-box) (memory-order acquire))
                                        (fx= (cluster-router-lifecycle-state r) +router-lifecycle-running+))
-                              (let ((c (with-exception-catcher (lambda (_e) #f) (lambda () (read srv)))))
+                              (let ((c (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (read srv)))))
                                 (when c
                                   (host-thread-start! (host-thread-make (lambda () (cluster-router-handle-client! r c))))
                                   (lp)))))))))
             (cluster-state-snapshot-on-start! r)
             (set-box! (.@ r srv-port-box) srv)
-            (set-box! (.@ r running-box) #t)
-            (set-box! (.@ r srv-thread-box) th)
+            (atomic-box-set! (.@ r running-box) #t (memory-order release))
+            (atomic-box-set! (.@ r srv-thread-box) th (memory-order release))
             (cluster-router-finish-start! r)
             (host-thread-start! th)
             (cluster-health-watch-start! r)
@@ -592,17 +598,17 @@
     (dynamic-wind
       (lambda () #t)
       (lambda ()
-        (set-box! (.@ r running-box) #f)
-        (with-exception-catcher (lambda (_e) #f) (lambda () (cluster-health-watch-stop! r)))
-        (with-exception-catcher (lambda (_e) #f) (lambda () (cluster-state-snapshot-on-stop! r)))
+        (atomic-box-set! (.@ r running-box) #f (memory-order release))
+        (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-health-watch-stop! r)))
+        (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-state-snapshot-on-stop! r)))
         (let ((srv (unbox (.@ r srv-port-box))))
           (when srv
-            (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
+            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))
             (set-box! (.@ r srv-port-box) #f)))
-        (let ((th (unbox (.@ r srv-thread-box))))
+        (let ((th (atomic-box-ref (.@ r srv-thread-box) (memory-order acquire))))
           (when th
-            (with-exception-catcher (lambda (_e) #f) (lambda () (host-thread-join! th 1.0)))
-            (set-box! (.@ r srv-thread-box) #f)))
+            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-thread-join! th 1.0)))
+            (atomic-box-set! (.@ r srv-thread-box) #f (memory-order release))))
         #t)
       (lambda ()
         (cluster-router-finish-stop! r)))))

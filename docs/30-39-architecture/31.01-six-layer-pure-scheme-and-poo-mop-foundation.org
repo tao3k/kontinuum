@@ -167,3 +167,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/runtime/residency/residency-transport-mesh-and-cadence-fault-safety.sysml][residency-transport-mesh-and-cadence-fault-safety.sysml]]
 - [[file:../../dev/sysml/runtime/residency/residency-storage-session-and-actor-fault-safety.sysml][residency-storage-session-and-actor-fault-safety.sysml]]
 - [[file:../../dev/sysml/runtime/global-production-fault-accounting-and-atomic-handoff-safety.sysml][global-production-fault-accounting-and-atomic-handoff-safety.sysml]]
+- [[file:../../dev/sysml/runtime/global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml][global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml]]

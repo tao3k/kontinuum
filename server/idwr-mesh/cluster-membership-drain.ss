@@ -33,7 +33,8 @@
         cluster-router-deregister-node!
         cluster-router-reload-membership-proto!
         cluster-membership-try-http-route!
-        cluster-membership-drain-contract-admitted?)
+        cluster-membership-drain-contract-admitted?
+        cluster-membership-drain-fault-count reset-cluster-membership-drain-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :std/sync/atomic
@@ -45,6 +46,11 @@
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
+
+(def *cluster-membership-drain-fault-count* (make-atomic-fxbox 0))
+(def (cluster-membership-drain-fault-count) (atomic-fxbox-ref *cluster-membership-drain-fault-count* (memory-order acquire)))
+(def (reset-cluster-membership-drain-fault-count!) (atomic-fxbox-set! *cluster-membership-drain-fault-count* 0 (memory-order release)) (void))
+(def (%cluster-membership-drain-record-fault-empty-list! _e) (atomic-fxbox-fetch-add! *cluster-membership-drain-fault-count* 1 (memory-order relaxed)) '())
 
 (def PoolControlModeType
   (Union (Exactly "dynamic-membership-proactive-drain")
@@ -273,8 +279,7 @@
                   (else (cons (car ys) (ins item (cdr ys))))))))))
 
 (def (%router-quarantined-idxs r)
-  (with-exception-catcher
-    (lambda (_e) '())
+  (with-exception-catcher %cluster-membership-drain-record-fault-empty-list!
     (lambda ()
       (let ((hr (.@ r health-rebalance-state)))
         (if hr

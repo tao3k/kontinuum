@@ -24,6 +24,8 @@
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
+        :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
@@ -534,4 +536,21 @@
       (reset-completion-gate-fault-count!)
       (let ((g (make-completion-fifo-gate)))
         (check (with-completion-fifo-gate g (+ 20 22)) => 42)
-        (check (completion-gate-fault-count) => 0)))))
+        (check (completion-gate-fault-count) => 0)))
+
+    (test-case "Red-team Wave C7: global exception-catcher accounting and cross-thread atomic box handoffs"
+      ;; 1. Malformed JSON in packstore-manifest-parse-strict accounts +1 atomic fault and returns #f.
+      (reset-packstore-integrity-guard-fault-count!)
+      (check (packstore-manifest-parse-strict "{invalid-json") => #f)
+      (check (packstore-integrity-guard-fault-count) => 1)
+      (reset-packstore-integrity-guard-fault-count!)
+      (check (packstore-integrity-guard-fault-count) => 0)
+      ;; 2. cluster-health-rebalance watch-thread-box uses atomic-box acquire/release and accounts clean reset.
+      (reset-cluster-health-rebalance-fault-count!)
+      (let* ((hr (make-cluster-health-rebalance-state))
+             (wb (.@ hr watch-thread-box)))
+        (check (atomic-box-ref wb (memory-order acquire)) => #f)
+        (atomic-box-set! wb 'sentinel-thread (memory-order release))
+        (check (atomic-box-ref wb (memory-order acquire)) => 'sentinel-thread)
+        (atomic-box-set! wb #f (memory-order release))
+        (check (cluster-health-rebalance-fault-count) => 0)))))

@@ -23,7 +23,8 @@
         audit-trail-verify-chain!
         ratelimit-audit-try-http-route!
         packstore-rate-limit-audit-contract-admitted?
-        packstore-audit-hashchain-rotate-contract-admitted?)
+        packstore-audit-hashchain-rotate-contract-admitted?
+        packstore-ratelimit-audit-fault-count reset-packstore-ratelimit-audit-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
@@ -32,7 +33,14 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-output-file host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
+        :std/sync/atomic)
+
+(def *packstore-ratelimit-audit-fault-count* (make-atomic-fxbox 0))
+(def (packstore-ratelimit-audit-fault-count) (atomic-fxbox-ref *packstore-ratelimit-audit-fault-count* (memory-order acquire)))
+(def (reset-packstore-ratelimit-audit-fault-count!) (atomic-fxbox-set! *packstore-ratelimit-audit-fault-count* 0 (memory-order release)) (void))
+(def (%packstore-ratelimit-audit-record-fault-empty-list! _e) (atomic-fxbox-fetch-add! *packstore-ratelimit-audit-fault-count* 1 (memory-order relaxed)) '())
+(def (%packstore-ratelimit-audit-record-fault-zero! _e) (atomic-fxbox-fetch-add! *packstore-ratelimit-audit-fault-count* 1 (memory-order relaxed)) 0)
 
 (def AUDIT-GENESIS-HASH
   "0000000000000000000000000000000000000000000000000000000000000000")
@@ -74,8 +82,7 @@
     (vector seq prev-hash ts event status route tok-mask dom detail ver engine)))
 
 (def (%read-all-lines path)
-  (with-exception-catcher
-    (lambda (_e) '())
+  (with-exception-catcher %packstore-ratelimit-audit-record-fault-empty-list!
     (lambda ()
       (if (and (string? path) (host-storage-file-exists? path))
         (host-storage-call-with-input-file path
@@ -126,7 +133,7 @@
 (def (%maybe-rotate-locked! lc path)
   (let ((maxb (unbox (.@ lc audit-max-bytes-box))))
     (when (and (> maxb 0) (host-storage-file-exists? path))
-      (let ((sz (with-exception-catcher (lambda (_e) 0)
+      (let ((sz (with-exception-catcher %packstore-ratelimit-audit-record-fault-zero!
                   (lambda () (host-file-info-size (host-storage-file-info path))))))
         (when (>= sz maxb)
           (let ((rot (%audit-rotated-path path)))

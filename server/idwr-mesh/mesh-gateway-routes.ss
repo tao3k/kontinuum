@@ -15,7 +15,8 @@
         mesh-gateway-handle-chat-route!
         mesh-gateway-handle-client!
         start-mesh-gateway-http!
-        stop-mesh-gateway-http!)
+        stop-mesh-gateway-http!
+        mesh-gateway-routes-fault-count reset-mesh-gateway-routes-fault-count!)
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
@@ -47,7 +48,13 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
+        :std/sync/atomic)
+
+(def *mesh-gateway-routes-fault-count* (make-atomic-fxbox 0))
+(def (mesh-gateway-routes-fault-count) (atomic-fxbox-ref *mesh-gateway-routes-fault-count* (memory-order acquire)))
+(def (reset-mesh-gateway-routes-fault-count!) (atomic-fxbox-set! *mesh-gateway-routes-fault-count* 0 (memory-order release)) (void))
+(def (%mesh-gateway-routes-record-fault-false! _e) (atomic-fxbox-fetch-add! *mesh-gateway-routes-fault-count* 1 (memory-order relaxed)) #f)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -333,7 +340,7 @@
   (with-exception-catcher
     (lambda (e)
       (display-exception e (host-console-error-port))
-      (with-exception-catcher (lambda (_) #f) (lambda () (host-port-close! conn))))
+      (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (host-port-close! conn))))
     (lambda ()
       (let ((req (http-read-request conn))
             (lc  (.@ gw lifecycle)))
@@ -476,14 +483,14 @@
               (begin
                 (set-box! (.@ gw running-box) #f)
                 (set-box! (.@ gw server-box) #f)
-                (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
+                (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (host-port-close! srv)))
                 gw)
               (let ((th (host-thread-start!
                           (host-thread-make
                             (lambda ()
                               (let lp ()
                                 (when (fx= (mesh-gateway-phase ctrl) +mesh-gateway-phase-running+)
-                                  (let ((conn (with-exception-catcher (lambda (_e) #f) (lambda () (read srv)))))
+                                  (let ((conn (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (read srv)))))
                                     (when conn
                                       (if (mesh-gateway-try-enter-conn! ctrl)
                                         (host-thread-start!
@@ -493,7 +500,7 @@
                                                 (lambda () #f)
                                                 (lambda () (mesh-gateway-handle-client! gw conn))
                                                 (lambda () (mesh-gateway-leave-conn! ctrl))))))
-                                        (with-exception-catcher (lambda (_e) #f)
+                                        (with-exception-catcher %mesh-gateway-routes-record-fault-false!
                                           (lambda ()
                                             (http-write-json-response conn "503 Service Unavailable"
                                               (list->hash-table '(("ok" . #f) ("error" . "gateway_overloaded")))
@@ -509,7 +516,7 @@
       (set-box! (.@ gw running-box) #f)
       (let ((srv (unbox (.@ gw server-box))))
         (when srv
-          (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
+          (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (host-port-close! srv)))
           (set-box! (.@ gw server-box) #f)))
       (mesh-gateway-wait-drain! ctrl 200)
       (mesh-gateway-finish-stop! ctrl))))

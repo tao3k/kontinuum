@@ -18,6 +18,11 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
+(def *durable-checkpoint-codec-fault-count* (make-atomic-fxbox 0))
+(def (durable-checkpoint-codec-fault-count) (atomic-fxbox-ref *durable-checkpoint-codec-fault-count* (memory-order acquire)))
+(def (reset-durable-checkpoint-codec-fault-count!) (atomic-fxbox-set! *durable-checkpoint-codec-fault-count* 0 (memory-order release)) (void))
+(def (%durable-checkpoint-codec-record-fault-false! _e) (atomic-fxbox-fetch-add! *durable-checkpoint-codec-fault-count* 1 (memory-order relaxed)) #f)
+
 (export +dsc-cap-all+
         +dsc-format-tag+
         +dsc-default-ttl-ms+
@@ -60,7 +65,8 @@
         dsc-decode-rotation-action
         dsc-record->params-u64
         dsc-record->json-string
-        dsc-parse-checkpoint-json)
+        dsc-parse-checkpoint-json
+        durable-checkpoint-codec-fault-count reset-durable-checkpoint-codec-fault-count!)
 
 (def +dsc-cap-all+        31)
 (def +dsc-format-tag+     "kontinuum-durable-stream-checkpoint")
@@ -126,13 +132,12 @@
 
 (def (dsc-ensure-dir! dir)
   (unless (host-storage-file-exists? dir)
-    (with-exception-catcher (lambda (_e) #f) (lambda () (host-storage-create-directory* dir)))))
+    (with-exception-catcher %durable-checkpoint-codec-record-fault-false! (lambda () (host-storage-create-directory* dir)))))
 
 (def +dsc-max-file-bytes+ 1048576)
 
 (def (%dsc-lstat-info path)
-  (with-exception-catcher
-    (lambda (_e) #f)
+  (with-exception-catcher %durable-checkpoint-codec-record-fault-false!
     (lambda () (host-storage-file-info path #f))))
 
 (def (dsc-read-file-string path)
@@ -141,8 +146,7 @@
                   (eq? (host-file-info-type info) 'regular)
                   (<= (host-file-info-size info) +dsc-max-file-bytes+)))
       #f
-      (with-exception-catcher
-        (lambda (_e) #f)
+      (with-exception-catcher %durable-checkpoint-codec-record-fault-false!
         (lambda ()
           (host-storage-call-with-input-file path
             (lambda (p)
@@ -171,7 +175,7 @@
       (string-length raw-str)
       (finally
         (unless ok?
-          (with-exception-catcher (lambda (_) #f)
+          (with-exception-catcher %durable-checkpoint-codec-record-fault-false!
             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (dsc-decode-slot-status code)
@@ -463,8 +467,7 @@
         (zero-s (make-u8vector 32 0)))
     (if (not (and (string? raw) (> (string-length raw) 0)))
       (values #f zero-p zero-s #f #f #f)
-      (let ((doc (with-exception-catcher
-                   (lambda (_e) #f)
+      (let ((doc (with-exception-catcher %durable-checkpoint-codec-record-fault-false!
                    (lambda () (string->json raw %dsc-json-read-opts)))))
         (if (not (%dsc-exact-keys? doc))
           (values #f zero-p zero-s #f #f #f)

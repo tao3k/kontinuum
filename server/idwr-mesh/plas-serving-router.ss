@@ -34,7 +34,8 @@
         plas-run-metal-decode-parity!
         plas-try-http-route!
         plas-metal-serving-contract-admitted?
-        plas-wave3-decode-contract-admitted?)
+        plas-wave3-decode-contract-admitted?
+        plas-serving-router-fault-count reset-plas-serving-router-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
@@ -50,7 +51,13 @@
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront
         :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
-        :tao3k/kontinuum/server/idwr-mesh/plas-policy-evolution)
+        :tao3k/kontinuum/server/idwr-mesh/plas-policy-evolution
+        :std/sync/atomic)
+
+(def *plas-serving-router-fault-count* (make-atomic-fxbox 0))
+(def (plas-serving-router-fault-count) (atomic-fxbox-ref *plas-serving-router-fault-count* (memory-order acquire)))
+(def (reset-plas-serving-router-fault-count!) (atomic-fxbox-set! *plas-serving-router-fault-count* 0 (memory-order release)) (void))
+(def (%plas-serving-router-record-fault-false! _e) (atomic-fxbox-fetch-add! *plas-serving-router-fault-count* 1 (memory-order relaxed)) #f)
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` 3-in-1 roundtrip capable).
 (def PlasMetalMetrics
@@ -134,7 +141,7 @@
 
 (def (close-plas-serving-state! ps)
   (when ps
-    (with-exception-catcher (lambda (_e) #f)
+    (with-exception-catcher %plas-serving-router-record-fault-false!
       (lambda () (plas-actor-stop! (.@ ps actor-th))))))
 
 (def (%alist-ref a k)

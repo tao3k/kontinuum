@@ -34,7 +34,8 @@
         cluster-health-rebalance-stats-alist
         cluster-health-rebalance-format-metrics
         cluster-health-rebalance-try-http-route!
-        cluster-health-rebalance-contract-admitted?)
+        cluster-health-rebalance-contract-admitted?
+        cluster-health-rebalance-fault-count reset-cluster-health-rebalance-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :std/sync/atomic
@@ -51,6 +52,11 @@
                  create-event-latch
                  event-latch-wait-predicate!)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
+
+(def *cluster-health-rebalance-fault-count* (make-atomic-fxbox 0))
+(def (cluster-health-rebalance-fault-count) (atomic-fxbox-ref *cluster-health-rebalance-fault-count* (memory-order acquire)))
+(def (reset-cluster-health-rebalance-fault-count!) (atomic-fxbox-set! *cluster-health-rebalance-fault-count* 0 (memory-order release)) (void))
+(def (%cluster-health-rebalance-record-fault-false! _e) (atomic-fxbox-fetch-add! *cluster-health-rebalance-fault-count* 1 (memory-order relaxed)) #f)
 
 (def RebalanceStrategyType
   (Union (Exactly "skew-aware-least-loaded")
@@ -134,7 +140,7 @@
       auto-quarantines-box: (box 0)
       auto-recoveries-box:  (box 0)
       rebalance-moves-box:  (box 0)
-      watch-thread-box:     (box #f)))
+      watch-thread-box:     (make-atomic-box #f)))
 
 (def (cluster-health-rebalance-proto-default)
   (.call ClusterHealthRebalance. default-proto))
@@ -335,30 +341,30 @@
          (th (host-thread-make
                (lambda ()
                  (let lp ()
-                   (when (unbox (.@ r running-box))
+                   (when (atomic-box-ref (.@ r running-box) (memory-order acquire))
                      (let* ((proto (unbox (.@ hr proto-box)))
                             (ms    (max 200 (.ref proto 'watch-interval-ms)))
                             (steps (max 1 (quotient ms 200))))
                        (let ((watch-latch (create-event-latch 'cluster-health-watch)))
                          (event-latch-wait-predicate!
                            watch-latch
-                           (lambda () (not (unbox (.@ r running-box))))
+                           (lambda () (not (atomic-box-ref (.@ r running-box) (memory-order acquire))))
                            (/ (exact->inexact ms) 1000.0)
                            0.05))
-                       (when (unbox (.@ r running-box))
-                         (with-exception-catcher (lambda (_e) #f)
+                       (when (atomic-box-ref (.@ r running-box) (memory-order acquire))
+                         (with-exception-catcher %cluster-health-rebalance-record-fault-false!
                            (lambda () (%run-single-health-sweep! r)))
                          (lp)))))))))
-    (set-box! (.@ hr watch-thread-box) th)
+    (atomic-box-set! (.@ hr watch-thread-box) th (memory-order release))
     (host-thread-start! th)
     th))
 
 (def (cluster-health-watch-stop! r)
   (let* ((hr (%hr-state r))
-         (th (unbox (.@ hr watch-thread-box))))
+         (th (atomic-box-ref (.@ hr watch-thread-box) (memory-order acquire))))
     (when th
-      (with-exception-catcher (lambda (_e) #f) (lambda () (host-thread-join! th 1.0)))
-      (set-box! (.@ hr watch-thread-box) #f))
+      (with-exception-catcher %cluster-health-rebalance-record-fault-false! (lambda () (host-thread-join! th 1.0)))
+      (atomic-box-set! (.@ hr watch-thread-box) #f (memory-order release)))
     #t))
 
 (def (%compute-skew entries)

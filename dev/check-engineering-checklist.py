@@ -1927,6 +1927,123 @@ def main() -> int:
         else:
             global_prod_silent_void_and_atomic_handoff_violations.append((req_rel, "missing:file"))
 
+    # Global production zero-silent-exception-catcher and cross-thread atomic box handoff gate:
+    # Enforce zero silent `(with-exception-catcher (lambda (...) <const>) ...)` across ALL
+    # production `.ss` files in `TOP_DIRS`, and verify release/acquire atomic handoffs across
+    # all worker/actor/nursery/router cross-thread boxes.
+    global_prod_silent_exc_and_cross_thread_box_violations = []
+    rx_silent_exc_catcher = re.compile(
+        r"\(with-exception-catcher\s+(?:void|\(lambda\s*(?:\([^)]*\)|[A-Za-z0-9_?!-]+)\s*(?:#f|#t|0|0\.0|-1|\"\"|'\(\)|\(void\)|\(list\)|\(values\s+#f(?:\s+#f)+\))\s*\))"
+    )
+    for top_dir in TOP_DIRS:
+        if not os.path.isdir(top_dir):
+            continue
+        for dp, _, fns in os.walk(top_dir):
+            for fn in sorted(fns):
+                if not fn.endswith(".ss"):
+                    continue
+                fp = os.path.join(dp, fn)
+                with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                    src = f.read()
+                for m in rx_silent_exc_catcher.finditer(src):
+                    ln = src[:m.start()].count("\n") + 1
+                    global_prod_silent_exc_and_cross_thread_box_violations.append(
+                        (fp, f"silent-with-exception-catcher:L{ln}")
+                    )
+
+    for req_rel, req_tokens in (
+        (
+            "runtime/emmu-kv/convergence-zerospill-wave.ss",
+            (
+                "(stage0-done (make-atomic-fxbox 0))",
+                "(atomic-fxbox-fetch-add! stage0-done 1 (memory-order relaxed))",
+                "(atomic-fxbox-ref stage0-done (memory-order acquire))",
+            ),
+        ),
+        (
+            "runtime/residency/features/bitplane-fastweight-actors/actor.ss",
+            (
+                "(sup-box   (make-atomic-box #f))",
+                "(atomic-box-ref sup-box (memory-order acquire))",
+                "(atomic-box-set! sup-box sup (memory-order release))",
+            ),
+        ),
+        (
+            "runtime/residency/features/bitplane-fastweight-actors/turn-exec.ss",
+            (
+                "(res-box (make-atomic-box (cons #f 'uninitialized)))",
+                "(b1-box (make-atomic-box #f))",
+                "(b2-box (make-atomic-box #f))",
+            ),
+        ),
+        (
+            "runtime/residency/features/hole-dag-actors/turn-exec.ss",
+            (
+                "(coalescer-info-b (make-atomic-box (vector 0 0 0)))",
+                "(atomic-box-set! coalescer-info-b",
+                "(atomic-box-ref coalescer-info-b (memory-order acquire))",
+            ),
+        ),
+        (
+            "server/delta-strata/async-microkernel-wave.ss",
+            (
+                "(s1-box    (make-atomic-box #f))",
+                "(s2p-box   (make-atomic-box #f))",
+                "(s2d-box   (make-atomic-box #f))",
+            ),
+        ),
+        (
+            "server/idwr-mesh/online-compaction-stress.ss",
+            (
+                "(w1-box (make-atomic-box #f))",
+                "(w2-box (make-atomic-box #f))",
+                "(w3-box (make-atomic-box #f))",
+                "(w4-box (make-atomic-box #f))",
+            ),
+        ),
+        (
+            "server/delimited-control/http-sse.ss",
+            (
+                "(thr-b       (make-atomic-box #f))",
+                "(atomic-box-set! (.@ gw thread-box) th (memory-order release))",
+                "(atomic-box-ref (.@ gw thread-box) (memory-order acquire))",
+            ),
+        ),
+        (
+            "server/idwr-mesh/cluster-router-epp-state.ss",
+            (
+                "running-box:                   (make-atomic-box #f)",
+                "srv-thread-box:                (make-atomic-box #f)",
+            ),
+        ),
+        (
+            "server/idwr-mesh/cluster-router-epp-http.ss",
+            (
+                "cluster-router-epp-http-fault-count",
+                "(atomic-box-set! (.@ r running-box) #t (memory-order release))",
+                "(atomic-box-set! (.@ r srv-thread-box) th (memory-order release))",
+            ),
+        ),
+        (
+            "server/idwr-mesh/cluster-health-rebalance.ss",
+            (
+                "cluster-health-rebalance-fault-count",
+                "watch-thread-box:     (make-atomic-box #f)",
+                "(atomic-box-ref (.@ r running-box) (memory-order acquire))",
+            ),
+        ),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    global_prod_silent_exc_and_cross_thread_box_violations.append(
+                        (req_rel, f"missing:{tok}")
+                    )
+        else:
+            global_prod_silent_exc_and_cross_thread_box_violations.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2015,6 +2132,7 @@ def main() -> int:
         f"RESIDENCY_TRANSPORT_MESH_AND_CADENCE_FAULT_SAFETY_VIOLATIONS={len(residency_transport_mesh_cadence_violations)} "
         f"RESIDENCY_STORAGE_SESSION_AND_ACTOR_FAULT_SAFETY_VIOLATIONS={len(residency_storage_session_actor_violations)} "
         f"GLOBAL_PROD_SILENT_VOID_CATCHES_AND_ATOMIC_HANDOFF_VIOLATIONS={len(global_prod_silent_void_and_atomic_handoff_violations)} "
+        f"GLOBAL_PROD_SILENT_EXCEPTION_CATCHERS_AND_CROSS_THREAD_BOX_VIOLATIONS={len(global_prod_silent_exc_and_cross_thread_box_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2396,6 +2514,10 @@ def main() -> int:
     if global_prod_silent_void_and_atomic_handoff_violations:
         hard_failures.append(
             f"GLOBAL_PROD_SILENT_VOID_CATCHES_AND_ATOMIC_HANDOFF_VIOLATIONS={global_prod_silent_void_and_atomic_handoff_violations[:10]}"
+        )
+    if global_prod_silent_exc_and_cross_thread_box_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_SILENT_EXCEPTION_CATCHERS_AND_CROSS_THREAD_BOX_VIOLATIONS={global_prod_silent_exc_and_cross_thread_box_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

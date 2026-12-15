@@ -18,7 +18,8 @@
         tenant-auth-poll-sighup-reload!
         tenant-auth-authorize-request!
         tenant-auth-try-http-route!
-        packstore-tenant-auth-reload-contract-admitted?)
+        packstore-tenant-auth-reload-contract-admitted?
+        packstore-tenant-auth-policy-fault-count reset-packstore-tenant-auth-policy-fault-count!)
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
@@ -29,7 +30,13 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?)
+        :std/sync/atomic)
+
+(def *packstore-tenant-auth-policy-fault-count* (make-atomic-fxbox 0))
+(def (packstore-tenant-auth-policy-fault-count) (atomic-fxbox-ref *packstore-tenant-auth-policy-fault-count* (memory-order acquire)))
+(def (reset-packstore-tenant-auth-policy-fault-count!) (atomic-fxbox-set! *packstore-tenant-auth-policy-fault-count* 0 (memory-order release)) (void))
+(def (%packstore-tenant-auth-policy-record-fault-false! _e) (atomic-fxbox-fetch-add! *packstore-tenant-auth-policy-fault-count* 1 (memory-order relaxed)) #f)
 
 (.def (MeshPackstoreTenantAuthPolicy. self)
   cache-engine: 'emmu-cache
@@ -39,8 +46,7 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def (%read-file-string path)
-  (with-exception-catcher
-    (lambda (_e) #f)
+  (with-exception-catcher %packstore-tenant-auth-policy-record-fault-false!
     (lambda ()
       (and (string? path)
            (> (string-length path) 0)
@@ -77,8 +83,7 @@
         (else #f)))
 
 (def (%parse-and-validate-policy-json raw cur-ver)
-  (with-exception-catcher
-    (lambda (_e) #f)
+  (with-exception-catcher %packstore-tenant-auth-policy-record-fault-false!
     (lambda ()
       (let ((obj (and (string? raw)
                       (> (string-length raw) 0)

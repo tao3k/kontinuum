@@ -18,7 +18,8 @@
         close-mesh-gateway!
         mesh-gateway-telemetry-alist
         mesh-gateway-select-slot
-        mesh-gateway-execute-inference!)
+        mesh-gateway-execute-inference!
+        mesh-gateway-exec-fault-count reset-mesh-gateway-exec-fault-count!)
 
 (import (only-in :clan/poo/object .o .@ .has?)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
@@ -51,7 +52,13 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
+        :std/sync/atomic)
+
+(def *mesh-gateway-exec-fault-count* (make-atomic-fxbox 0))
+(def (mesh-gateway-exec-fault-count) (atomic-fxbox-ref *mesh-gateway-exec-fault-count* (memory-order acquire)))
+(def (reset-mesh-gateway-exec-fault-count!) (atomic-fxbox-set! *mesh-gateway-exec-fault-count* 0 (memory-order release)) (void))
+(def (%mesh-gateway-exec-record-fault-false! _e) (atomic-fxbox-fetch-add! *mesh-gateway-exec-fault-count* 1 (memory-order relaxed)) #f)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -256,7 +263,7 @@
       (set-box! (.@ gw running-box) #f)
       (let ((srv (unbox (.@ gw server-box))))
         (when srv
-          (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
+          (with-exception-catcher %mesh-gateway-exec-record-fault-false! (lambda () (host-port-close! srv)))
           (set-box! (.@ gw server-box) #f)))
       (mesh-gateway-wait-drain! ctrl 200)
       (let* ((slot-closes

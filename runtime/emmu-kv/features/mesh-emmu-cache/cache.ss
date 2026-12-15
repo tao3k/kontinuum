@@ -36,7 +36,8 @@
         emmu-cache-next-dred-epoch!
         emmu-cache-record-tenant-reject!
         emmu-cache-telemetry-alist
-        mesh-emmu-cache-contract-admitted?)
+        mesh-emmu-cache-contract-admitted?
+        mesh-emmu-cache-fault-count reset-mesh-emmu-cache-fault-count!)
 
 (import :std/interface
         "types.ss"
@@ -48,7 +49,13 @@
         :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?)
+        :std/sync/atomic)
+
+(def *mesh-emmu-cache-fault-count* (make-atomic-fxbox 0))
+(def (mesh-emmu-cache-fault-count) (atomic-fxbox-ref *mesh-emmu-cache-fault-count* (memory-order acquire)))
+(def (reset-mesh-emmu-cache-fault-count!) (atomic-fxbox-set! *mesh-emmu-cache-fault-count* 0 (memory-order release)) (void))
+(def (%mesh-emmu-cache-record-fault-false! _e) (atomic-fxbox-fetch-add! *mesh-emmu-cache-fault-count* 1 (memory-order relaxed)) #f)
 
 (def EMMU-CACHE-N-HEADS 24)
 (def EMMU-CACHE-SEAM-ELEMS 64)
@@ -111,7 +118,7 @@
                                   pack-bytes: (p-pack-bytes (* 16 1024 1024))
                                   fresh?: (p-fresh? #t))
   (when (and p-fresh? (host-storage-file-exists? p-pack-path))
-    (with-exception-catcher (lambda (_) #f) (lambda () (host-storage-delete-file p-pack-path))))
+    (with-exception-catcher %mesh-emmu-cache-record-fault-false! (lambda () (host-storage-delete-file p-pack-path))))
   (let* ((arena (emmu-arena-create-direct p-cap))
          (_     (unless arena (error "EMMU Cache: arena create failed")))
          (disj  (emmu-planes-disjoint-direct arena))

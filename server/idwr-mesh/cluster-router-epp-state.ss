@@ -346,9 +346,9 @@
                      deregistrations-box:           (box 0)
                      admin-token:                   p-admin-token
                      mtx:                           (make-completion-fifo-gate 'cluster-router-epp)
-                     running-box:                   (box #f)
+                     running-box:                   (make-atomic-box #f)
                      srv-port-box:                  (box #f)
-                     srv-thread-box:                (box #f)
+                     srv-thread-box:                (make-atomic-box #f)
                      policy-snapshot-atomic:        (make-atomic-box (cons policy 1))
                      handoff-proto-box:             (box (state-handoff-proto-default))
                      rr-cursor-atomic:              (make-atomic-fxbox 0)
