@@ -319,7 +319,7 @@
   (if (not exe)
     "unprobed"
     (:- (with-catch
-          (lambda (_) "unknown")
+          (lambda (_) (%tile-formal-cas-record-fault! #f) "unknown")
           (lambda ()
             (let-values (((_rc out _to?)
                           (host-process-run-capture exe '("--version") stderr-to-stdout?: #t)))

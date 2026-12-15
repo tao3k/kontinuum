@@ -50,7 +50,14 @@
         spec-tree-default-worker-count
         spawn-spec-tree-actor-pool!
         stop-spec-tree-actor-pool!
-        build-spec-tree-parallel!)
+        build-spec-tree-parallel!
+        spec-tree-actors-fault-count
+        reset-spec-tree-actors-fault-count!)
+
+(def *spec-tree-actors-fault-count* (make-atomic-fxbox 0))
+(def (spec-tree-actors-fault-count) => :fixnum (atomic-fxbox-ref *spec-tree-actors-fault-count* (memory-order acquire)))
+(def (reset-spec-tree-actors-fault-count!) (atomic-fxbox-set! *spec-tree-actors-fault-count* 0 (memory-order release)) (void))
+(def (%spec-tree-actors-record-fault! _e) (atomic-fxbox-fetch-add! *spec-tree-actors-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +spec-tree-max-nodes+ 32)
 (def +spec-tree-max-depth+ 12)
@@ -316,7 +323,7 @@
   (let ((n (vector-length pool)))
     (let lp ((i 0))
       (when (fx< i n)
-        (with-catch (lambda (_) 'stopped)
+        (with-catch (lambda (_) (%spec-tree-actors-record-fault! #f) 'stopped)
           (lambda () (actor-call (:- (vector-ref pool i) Peer) 'stop proto:/kontinuum-spec-tree timeout: 5.0)))
         (lp (fx+ i 1))))))
 

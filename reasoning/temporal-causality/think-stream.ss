@@ -10,7 +10,8 @@
 ;;; Strictly ZERO dependency on `server/` — serving adapters only attach/detach
 ;;; request IDs and pass a tokenizer decode/encode closure.
 
-(import :std/sync/atomic
+(import :std/actor
+        :std/sync/atomic
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
@@ -19,7 +20,7 @@
         "store.ss"
         "think-risk-semiring.ss"
         "think-deduction.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-receive host-thread-send host-thread-spawn/name))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-spawn/name))
 
 (export (struct-out ascent-think-stream)
         proto:/kontinuum-ascent-think
@@ -130,6 +131,7 @@
                        (values st.frontier-closed? st.opaque-frame? st.rewinds-used st.max-rewinds))))
          (let ((vd (with-catch
                      (lambda (_e)
+                       (%think-stream-record-fault! _e)
                        (fx-counter-cas! st.pending-state 1 0)
                        #f)
                      (lambda ()
@@ -142,66 +144,31 @@
            (or vd 'error)))))
     (_ 'stopped)))
 
-(cond-expand
- (,(with-catch (lambda (_) #f) (lambda () (import-module ':std/sync/atomic) #t))
-  (import :std/actor)
-  (def (%actor-call-async peer msg proto timeout: (timeo 5.0))
-    (actor-call-async (:- peer Peer) msg proto timeout: timeo))
+(def (%actor-call-async peer msg proto timeout: (timeo 5.0))
+  (actor-call-async (:- peer Peer) msg proto timeout: timeo))
 
-  (def (spawn-ascent-think-coprocessor!)
-    (let* ((ready (make-completion 'ascent-think-coprocessor-ready))
-           (th
-            (host-thread-spawn/name 'kont-ascent-think
-              (lambda ()
-                (completion-try-post! ready #t)
-                (let loop ()
-                  (<- protocol: proto:/kontinuum-ascent-think
-                      ('stop
-                       (--> 'stopped))
-                      (msg
-                       (--> (%dispatch-coprocessor-msg msg))
-                       (loop))))))))
-      (completion-wait! ready)
-      (LocalActor th)))
+(def (spawn-ascent-think-coprocessor!)
+  (let* ((ready (make-completion 'ascent-think-coprocessor-ready))
+         (th
+          (host-thread-spawn/name 'kont-ascent-think
+            (lambda ()
+              (completion-try-post! ready #t)
+              (let loop ()
+                (<- protocol: proto:/kontinuum-ascent-think
+                    ('stop
+                     (--> 'stopped))
+                    (msg
+                     (--> (%dispatch-coprocessor-msg msg))
+                     (loop))))))))
+    (completion-wait! ready)
+    (LocalActor th)))
 
-  (def (stop-ascent-think-coprocessor! actor-ref) => :symbol
-    (when actor-ref
-      (with-catch %think-stream-record-fault!
-        (lambda ()
-          (actor-call (:- actor-ref Peer) 'stop proto:/kontinuum-ascent-think timeout: 5.0))))
-    'stopped))
- (else
-  (def (%actor-call-async peer msg _proto timeout: (_timeo 5.0))
-    (let ((c (make-completion 'ascent-think-async)))
-      (host-thread-send peer (cons msg c))
-      c))
-
-  (def (spawn-ascent-think-coprocessor!)
-    (let* ((ready (make-completion 'ascent-think-coprocessor-ready))
-           (th
-            (host-thread-spawn/name 'kont-ascent-think
-              (lambda ()
-                (completion-post! ready #t)
-                (let loop ()
-                  (let* ((env (host-thread-receive))
-                         (msg (car env))
-                         (rep (cdr env)))
-                    (if (eq? msg 'stop)
-                      (completion-post! rep 'stopped)
-                      (begin
-                        (completion-post! rep (%dispatch-coprocessor-msg msg))
-                        (loop)))))))))
-      (completion-wait! ready)
-      th))
-
-  (def (stop-ascent-think-coprocessor! actor-ref) => :symbol
-    (when actor-ref
-      (with-catch %think-stream-record-fault!
-        (lambda ()
-          (let ((c (make-completion 'ascent-think-stop)))
-            (host-thread-send actor-ref (cons 'stop c))
-            (completion-wait! c)))))
-    'stopped)))
+(def (stop-ascent-think-coprocessor! actor-ref) => :symbol
+  (when actor-ref
+    (with-catch %think-stream-record-fault!
+      (lambda ()
+        (actor-call (:- actor-ref Peer) 'stop proto:/kontinuum-ascent-think timeout: 5.0))))
+  'stopped)
 
 (def (ascent-think-probe-async actor-ref (spec : ascent-think-spec)
                                (clause-facts : :list)
@@ -654,6 +621,7 @@
           (when comp
             (with-catch
               (lambda (_e)
+                (%think-stream-record-fault! _e)
                 ;; Reset wedged `pending-state == 1` on actor timeout/failure!
                 (with-completion-fifo-gate s.mu
                   (when (fx= (fx-counter-cas! s.pending-state 1 0) 1)
@@ -703,6 +671,7 @@
                            (fx= (fx-counter-cas! s.pending-state 0 1) 0))
                     (let ((comp (with-catch
                                   (lambda (_e)
+                                    (%think-stream-record-fault! _e)
                                     ;; Reset `pending-state` 1 -> 0 if dispatch fails!
                                     (fx-counter-cas! s.pending-state 1 0)
                                     #f)

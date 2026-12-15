@@ -403,7 +403,7 @@
                  ;; Close newly opened Metal session if pool/backend mount throws!
                  (let ((opened-sess #f))
                    (with-catch
-                     (lambda (_e)
+                     (lambda (_e) (%decision-head-runtime-record-fault! _e)
                        (when opened-sess
                          (%run-isolated! (lambda () (model-session-close! opened-sess))))
                        #f)

@@ -442,7 +442,7 @@
                  (idx (:- (car item) :fixnum))
                  (ev (cdr item)))
             (with-catch
-              (lambda (_e)
+              (lambda (_e) (%multi-choice-record-fault! _e)
                 (set! client-dead? #t)
                 (fanout-cancel-all! g leader))
               (lambda ()

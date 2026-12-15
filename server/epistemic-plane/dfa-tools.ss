@@ -42,7 +42,14 @@
         make-sse-m19-deecho-filter
         sanitize-http-dup-think-close
         serve-sse-req!
-        serve-sync-req!)
+        serve-sync-req!
+        dfa-tools-fault-count
+        reset-dfa-tools-fault-count!)
+
+(def *dfa-tools-fault-count* (make-atomic-fxbox 0))
+(def (dfa-tools-fault-count) => :fixnum (atomic-fxbox-ref *dfa-tools-fault-count* (memory-order acquire)))
+(def (reset-dfa-tools-fault-count!) (atomic-fxbox-set! *dfa-tools-fault-count* 0 (memory-order release)) (void))
+(def (%dfa-tools-record-fault! _e) (atomic-fxbox-fetch-add! *dfa-tools-fault-count* 1 (memory-order relaxed)) (void))
 
 (def %dfa-cache-max 64)
 (def %dfa-cache (create-cow-bounded-cache 'kont-dfa-cache %dfa-cache-max))
@@ -499,7 +506,7 @@
                 (write-sse-chunk! writer req-id tail s.model-name)
                 (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))))))
         (with-catch
-          (lambda (_e)
+          (lambda (_e) (%dfa-tools-record-fault! _e)
             (req-cancel! req)
             (void))
           (lambda ()

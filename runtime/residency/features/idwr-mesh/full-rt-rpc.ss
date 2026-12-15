@@ -449,7 +449,7 @@
             (let* ((t0        (%now-us))
                    (gguf      (list-ref (cdr entry) 1))
                    (use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
-                   (strat     (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
+                   (strat     (with-catch (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (resolve-decode-strategy "tree-spec"))
                                           (lambda () (resolve-decode-strategy strat-nm)))))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
               ;; Attach 4D C4 stack BEFORE prefill so cold Turn 1 prefill runs fused (`Theorem FDLS-4`).
@@ -488,7 +488,7 @@
                                  (when (and (> wlen 0) (not (unbox broken?)))
                                    (set-box! wave-pos 0)
                                    (with-catch
-                                     (lambda (_) (set-box! broken? #t))
+                                     (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (set-box! broken? #t))
                                      (lambda ()
                                        (host-port-write-subu8vector! wave-buf 0 wlen conn)
                                        (force-output conn))))))))
@@ -582,7 +582,7 @@
                         (unless (unbox broken?)
                           (when (> eos-len 0)
                             (with-catch
-                              (lambda (_e) (set-box! broken? #t) (void))
+                              (lambda (_e) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (set-box! broken? #t) (void))
                               (lambda ()
                                 (%write-frame+payload! conn
                                   (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+

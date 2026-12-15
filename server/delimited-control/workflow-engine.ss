@@ -15,7 +15,7 @@
 ;;;     4. Fail-closed `compact-graph-dirty-cone` automatic self-healing rollback +
 ;;;        final `WitnessTree` Merkle DAG certification (`timeline-merkle-audit`).
 
-(import :std/control
+(import :std/sync/atomic :std/control
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-signal-pid!)
         (only-in :tao3k/kontinuum/std/ops/event-latch-ops
@@ -28,7 +28,14 @@
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
 
 (export
-  execute-verified-epistemic-workflow!)
+  execute-verified-epistemic-workflow!
+        workflow-engine-fault-count
+        reset-workflow-engine-fault-count!)
+
+(def *workflow-engine-fault-count* (make-atomic-fxbox 0))
+(def (workflow-engine-fault-count) => :fixnum (atomic-fxbox-ref *workflow-engine-fault-count* (memory-order acquire)))
+(def (reset-workflow-engine-fault-count!) (atomic-fxbox-set! *workflow-engine-fault-count* 0 (memory-order release)) (void))
+(def (%workflow-engine-record-fault! _e) (atomic-fxbox-fetch-add! *workflow-engine-fault-count* 1 (memory-order relaxed)) (void))
 
 (def (%wf-str-contains? hay needle)
   (and (string? hay) (string? needle) (rc-string-contains? hay needle)))
@@ -44,7 +51,7 @@
   ;; If the Worker OS process died (`SIGKILL` / broken socket), shifts via native
   ;; `:std/control` one-shot delimited continuation to `recovery-tag` so the
   ;; supervisor transparently respawns a fresh Worker OS PID and resumes `(raw-k val)`.
-  (let ((res (with-catch (lambda (_e) 'worker-dead) thunk)))
+  (let ((res (with-catch (lambda (_e) (%workflow-engine-record-fault! _e) 'worker-dead) thunk)))
     (if (eq? res 'worker-dead)
       (call-with-one-shot-composable-continuation
         (lambda (raw-k)

@@ -124,8 +124,7 @@
   final: #t)
 
 (define-type ContinuationBackendSymbol
-  (Or (Exactly 'native-control)
-      (Exactly 'portable-control)))
+  (Exactly 'native-control))
 
 (define-type OneShotStateSymbol
   (Or (Exactly 'live)

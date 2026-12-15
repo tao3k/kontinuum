@@ -82,7 +82,7 @@
 
 (def (%read-file-span (path : :string) (off : :fixnum) (len : :fixnum))
   (with-catch
-   (lambda (_) (make-u8vector (fxmax 0 len) 0))
+   (lambda (_) (%idwr-engine-record-fault! #f) (make-u8vector (fxmax 0 len) 0))
    (lambda ()
      (host-storage-call-with-input-file [path: path]
        (lambda (p)

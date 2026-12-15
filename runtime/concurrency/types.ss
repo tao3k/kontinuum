@@ -17,12 +17,10 @@
         ConcurrencyScopeType)
 
 (define-type ThreadRuntimeSymbol
-  (Or (Exactly 'unified-threads)
-      (Exactly 'portable-threads)))
+  (Exactly 'unified-threads))
 
 (define-type ControlRuntimeSymbol
-  (Or (Exactly 'native-control)
-      (Exactly 'portable-control)))
+  (Exactly 'native-control))
 
 (define-type OneShotCellStateSymbol
   (Or (Exactly 'live)

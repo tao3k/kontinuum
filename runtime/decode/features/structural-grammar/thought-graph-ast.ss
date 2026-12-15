@@ -403,7 +403,7 @@
 (def (%decode-quoted-str-lexeme lex-opt) => :string
   (if (and (string? lex-opt) (fx>= (string-length lex-opt) 2))
     (:- (with-catch
-          (lambda (_e) (substring lex-opt 1 (fx- (string-length lex-opt) 1)))
+          (lambda (_e) (%thought-graph-ast-record-fault! _e) (substring lex-opt 1 (fx- (string-length lex-opt) 1)))
           (lambda ()
             (let ((v (read-json (open-input-string lex-opt))))
               (if (string? v) (:- v :string) ""))))

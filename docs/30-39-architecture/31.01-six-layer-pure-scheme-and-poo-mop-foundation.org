@@ -169,3 +169,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/runtime/global-production-fault-accounting-and-atomic-handoff-safety.sysml][global-production-fault-accounting-and-atomic-handoff-safety.sysml]]
 - [[file:../../dev/sysml/runtime/global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml][global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml]]
 - [[file:../../dev/sysml/runtime/global-runtime-fallback-catch-accounting-safety.sysml][global-runtime-fallback-catch-accounting-safety.sysml]]
+- [[file:../../dev/sysml/runtime/universal-exception-accounting-and-direct-capability-safety.sysml][universal-exception-accounting-and-direct-capability-safety.sysml]]

@@ -162,7 +162,7 @@
          (raw-body (utf8->string (host-http-client-response-content req)))
          (dt-ms    (- (%now-ms) t0))
          (parsed   (with-catch
-                     (lambda (_e) (hash ("raw" raw-body)))
+                     (lambda (_e) (%scenario-suite-runner-record-fault! _e) (hash ("raw" raw-body)))
                      (lambda ()
                        (if (fx> (string-length raw-body) 0)
                          (string->json raw-body %ls-json-opts)
@@ -487,7 +487,7 @@
 
 (def (%fetch-metrics-safe target)
   (with-catch
-    (lambda (_e) (hash))
+    (lambda (_e) (%scenario-suite-runner-record-fault! _e) (hash))
     (lambda ()
       (let-values (((st obj _dt) (scenario-http-request-json target "GET" "/metrics")))
         (if (and (fx= st 200) (hash-table? obj)) obj (hash))))))

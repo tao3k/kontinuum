@@ -642,6 +642,7 @@
                           (lambda ()
                             (with-exception-handler
                               (lambda (_e)
+                                (atomic-fxbox-fetch-add! %slice-abort-drain-faults 1 (memory-order relaxed))
                                 (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
                                 (abort-to-control-prompt err-tok -1))
                               (lambda ()

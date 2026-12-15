@@ -15,7 +15,7 @@
 ;;; Proven in `TotalRuntimeSubstrateControllerDecouplingSafety.lean` (12 theorems)
 ;;; and `total_runtime_substrate_controller_decoupling_negative_mutants.qnt` (5/5 NEG).
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@ .call .mix)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Record)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -60,7 +60,14 @@
   dag-desc-compute-digest-fields
   kv-slot-bytes
   mla-slot-bytes
-  host-os-page-bytes)
+  host-os-page-bytes
+        platform-catalog-port-fault-count
+        reset-platform-catalog-port-fault-count!)
+
+(def *platform-catalog-port-fault-count* (make-atomic-fxbox 0))
+(def (platform-catalog-port-fault-count) => :fixnum (atomic-fxbox-ref *platform-catalog-port-fault-count* (memory-order acquire)))
+(def (reset-platform-catalog-port-fault-count!) (atomic-fxbox-set! *platform-catalog-port-fault-count* 0 (memory-order release)) (void))
+(def (%platform-catalog-port-record-fault! _e) (atomic-fxbox-fetch-add! *platform-catalog-port-fault-count* 1 (memory-order relaxed)) (void))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -278,7 +285,7 @@
        +fmt-auto+))
     (else
      (:- (with-catch
-       (lambda (_e) +fmt-auto+)
+       (lambda (_e) (%platform-catalog-port-record-fault! _e) +fmt-auto+)
        (lambda ()
          (let ((hdr (make-u8vector 4 0)))
            (host-storage-call-with-input-file (list path: path)

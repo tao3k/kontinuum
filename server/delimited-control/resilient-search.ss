@@ -133,7 +133,7 @@
          (do-decode (lambda ()
                       (idwr-eff-decode! plane prompt-str task-kind target-tokens
                                         headroom-mb mid-headroom-mb))))
-    (let ((res (with-catch (lambda (_e) 'worker-dead) do-decode)))
+    (let ((res (with-catch (lambda (_e) (%resilient-search-record-fault! _e) 'worker-dead) do-decode)))
       (if (eq? res 'worker-dead)
         ;; Shift via native atomic one-shot continuation to Crash-Recovery Handler!
         (call-with-one-shot-composable-continuation

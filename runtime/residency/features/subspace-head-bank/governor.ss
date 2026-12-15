@@ -6,7 +6,7 @@
 ;;; and Large-Vocab ARM64 I8MM Cold-vs-Warm Amortization Profiler
 ;;; (`runtime/residency/features/subspace-head-bank/governor.ss`).
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu-kv/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu-kv/ctx-governed-wave
@@ -25,7 +25,14 @@
         head-bank-governor-trim!
         head-bank-governor-drain!
         head-bank-governor-telemetry
-        benchmark-resident-subspace-head-amortization!)
+        benchmark-resident-subspace-head-amortization!
+        subspace-head-bank-fault-count
+        reset-subspace-head-bank-fault-count!)
+
+(def *subspace-head-bank-fault-count* (make-atomic-fxbox 0))
+(def (subspace-head-bank-fault-count) => :fixnum (atomic-fxbox-ref *subspace-head-bank-fault-count* (memory-order acquire)))
+(def (reset-subspace-head-bank-fault-count!) (atomic-fxbox-set! *subspace-head-bank-fault-count* 0 (memory-order release)) (void))
+(def (%subspace-head-bank-record-fault! _e) (atomic-fxbox-fetch-add! *subspace-head-bank-fault-count* 1 (memory-order relaxed)) (void))
 
 (defstruct head-bank-governor
   (mu bank static-max-bytes fallback-bytes headroom-bps min-reserve-bytes
@@ -49,7 +56,7 @@
 
 (def (%default-uma-probe)
   (with-catch
-    (lambda (_)
+    (lambda (_) (%subspace-head-bank-record-fault! #f)
       (list (cons 'ok? #f) (cons 'live-avail-mib 0)
             (cons 'total-ram-mib 0) (cons 'os-pressure-level 2)))
     (lambda () (probe-uma-headroom))))
@@ -101,7 +108,7 @@
 ;; Returns `(values eff-budget-bytes uma-ok? uma-avail-mib)`.
 (def (head-bank-governor-effective-budget (gov : head-bank-governor))
   (let* ((uma   (with-catch
-                  (lambda (_) (list (cons 'ok? #f) (cons 'live-avail-mib 0)
+                  (lambda (_) (%subspace-head-bank-record-fault! #f) (list (cons 'ok? #f) (cons 'live-avail-mib 0)
                                     (cons 'total-ram-mib 0) (cons 'os-pressure-level 2)))
                   (lambda () ((head-bank-governor-uma-probe-fn gov)))))
          (uok?  (and (%alist-ref-default uma 'ok? #f) #t))

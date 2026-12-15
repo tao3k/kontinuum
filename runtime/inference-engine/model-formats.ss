@@ -8,7 +8,7 @@
 ;;; I/O using explicit logical cursors (zero buffered `input-port-byte-position`
 ;;; drift) and declarative Weight Binding Table resolution (`plan-policy.ss`).
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
@@ -23,7 +23,14 @@
 (export model-load
         model-save-gguf
         model-save-safetensors-dir
-        model-save-hybrid-ssm-safetensors-dir)
+        model-save-hybrid-ssm-safetensors-dir
+        model-formats-fault-count
+        reset-model-formats-fault-count!)
+
+(def *model-formats-fault-count* (make-atomic-fxbox 0))
+(def (model-formats-fault-count) => :fixnum (atomic-fxbox-ref *model-formats-fault-count* (memory-order acquire)))
+(def (reset-model-formats-fault-count!) (atomic-fxbox-set! *model-formats-fault-count* 0 (memory-order release)) (void))
+(def (%model-formats-record-fault! _e) (atomic-fxbox-fetch-add! *model-formats-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; ── Directory & GGML DType Helpers (LE/GGUF I/O delegated to `std/ops/binary-cursor-ops`) ──
 
@@ -544,7 +551,7 @@
          (dir     (if is-dir? dir-or-file (path-directory dir-or-file)))
          (cfg-p   (host-storage-path-expand "config.json" dir))
          (cfg     (if (host-storage-file-exists? cfg-p)
-                    (with-catch (lambda (_e) (make-hash-table))
+                    (with-catch (lambda (_e) (%model-formats-record-fault! _e) (make-hash-table))
                       (lambda () (host-storage-call-with-input-file cfg-p (lambda (p) (read-json p %st-json-opts)))))
                     (make-hash-table)))
          (st-files (if is-dir?

@@ -302,7 +302,7 @@
                          (lambda (na lslot . rest)
                            (apply model-session-mtp-advance! sess na lslot rest))
                          #f #f require-0ulp?))
-                 (wb   (with-catch (lambda (_e) 200000000)
+                 (wb   (with-catch (lambda (_e) (%device-graph-span-bridge-record-fault! _e) 200000000)
                          (lambda () (max 1048576 (host-file-info-size (host-storage-file-info gguf-path))))))
                  (seq-n (atomic-fxbox-fetch-add! %dg-hook-seq-b 1 (memory-order relaxed)))
                  (sid-s (string-append "dg-prefix-" (number->string seq-n)))

@@ -112,7 +112,7 @@
     v))
 
 (def (%store-dir-mutex (store-dir : :string))
-  (let* ((key (with-catch (lambda (_) store-dir) (lambda () (host-storage-path-normalize store-dir))))
+  (let* ((key (with-catch (lambda (_) (atomic-fxbox-fetch-add! *epistemic-decision-packstore-fault-count* 1 (memory-order relaxed)) store-dir) (lambda () (host-storage-path-normalize store-dir))))
          (h   (decision-collapse-fnv-mix-string 2166136261 key))
          (idx (fxand h (fx- +packstore-dir-lock-stripes+ 1))))
     (vector-ref *packstore-dir-lock-stripes* idx)))

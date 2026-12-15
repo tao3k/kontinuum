@@ -239,10 +239,10 @@
             (def (send-sse! obj)
               (unless (unbox disconn?)
                 (with-catch
-                  (lambda (_e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
                   (lambda () (http-send-sse-json! conn obj)))))
             (with-catch
-              (lambda (_e) (set-box! disconn? #t))
+              (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
               (lambda ()
                 (display (string-append "HTTP/1.1 200 OK\r\n"
                                         "Content-Type: text/event-stream\r\n"
@@ -423,10 +423,10 @@
                 (def (send-sse! obj)
                   (unless (unbox disconn?)
                     (with-catch
-                      (lambda (_e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
-                  (lambda (_e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-session-routes-record-fault! _e) (set-box! disconn? #t))
                   (lambda ()
                     (display (string-append "HTTP/1.1 200 OK\r\n"
                                             "Content-Type: text/event-stream\r\n"

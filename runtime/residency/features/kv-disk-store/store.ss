@@ -92,7 +92,7 @@
     (if (not (procedure? fn))
       0
       (let ((res (with-catch
-                   (lambda (_e) 3)
+                   (lambda (_e) (atomic-fxbox-fetch-add! *disk-completion-wait-faults* 1 (memory-order relaxed)) 3)
                    (lambda ()
                      (let ((lvl (fn)))
                        (if (fixnum? lvl) lvl 3))))))

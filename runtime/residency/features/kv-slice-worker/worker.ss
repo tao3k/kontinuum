@@ -219,7 +219,7 @@
          (next-st 3))
     (unwind-protect
       (with-catch
-        (lambda (_e) (set! next-st 3))
+        (lambda (_e) (atomic-fxbox-fetch-add! *kv-slice-completion-post-faults* 1 (memory-order relaxed)) (set! next-st 3))
         (lambda ()
           ;; Abort DRAM->HBM restore slice fail-closed if breaker tripped OPEN
           ;; or MemoryGovernor denied GPU admission (never copies into HBM under critical!).
@@ -258,7 +258,7 @@
          (next-st 3))
     (unwind-protect
       (with-catch
-        (lambda (_e) (set! next-st 3))
+        (lambda (_e) (atomic-fxbox-fetch-add! *kv-slice-completion-post-faults* 1 (memory-order relaxed)) (set! next-st 3))
         (lambda ()
           (let ((rc (emmu-seq-offload-copy-slice! off src-seq start-blk cnt)))
             (set! end-blk (emmu-dram-slice-cursor-advance start-blk cnt tot))

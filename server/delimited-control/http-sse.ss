@@ -423,7 +423,7 @@
                          (sent-cnt (box 0))
                          (fin-rsn  (box "stop")))
                     (with-catch
-                      (lambda (_e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-sse-record-fault! _e) (set-box! disconn? #t))
                       (lambda ()
                         (let ((hdr (string->utf8
                                      (string-append "HTTP/1.1 200 OK\r\n"

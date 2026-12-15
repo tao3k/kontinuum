@@ -205,7 +205,7 @@
          (raw (if (fx> eb sb) (utf8-byte-slice u8 sb eb) "")))
     (if (fx>= (string-length raw) 2)
       (:- (with-catch
-            (lambda (_e) (substring raw 1 (fx- (string-length raw) 1)))
+            (lambda (_e) (atomic-fxbox-fetch-add! *thought-graph-fold-fault-count* 1 (memory-order relaxed)) (substring raw 1 (fx- (string-length raw) 1)))
             (lambda ()
               (let ((v (read-json (open-input-string raw))))
                 (if (string? v) (:- v :string) ""))))

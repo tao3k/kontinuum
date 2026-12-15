@@ -191,7 +191,7 @@
       ((not (fx= (host-file-info-size fi) expected-size)) 'corrupt)
       (else
        (with-catch
-        (lambda (_)
+        (lambda (_) (%tier-disk-store-record-fault! #f)
           (if (%lstat-info path) 'corrupt 'missing))
         (lambda ()
           (host-storage-call-with-input-file [path: path]
@@ -217,7 +217,7 @@
                                  (number->string seq)))
              (ok? #f))
         (with-catch
-         (lambda (_)
+         (lambda (_) (%tier-disk-store-record-fault! #f)
            (unless ok? (%unlink-quiet! tmp))
            #f)
          (lambda ()

@@ -291,7 +291,7 @@
                 (def (send-sse! obj)
                   (unless (unbox disconn?)
                     (with-catch
-                      (lambda (_e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (def (stream-phase! slot model-id tok prompt-text ntoks)
                   (unless (unbox disconn?)
@@ -309,7 +309,7 @@
                       (lambda ()
                         (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 6144)))))
                 (with-catch
-                  (lambda (_e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
                   (lambda ()
                     (display (string-append "HTTP/1.1 200 OK\r\n"
                                             "Content-Type: text/event-stream\r\n"
@@ -371,10 +371,10 @@
                 (def (send-sse! obj)
                   (unless (unbox disconn?)
                     (with-catch
-                      (lambda (_e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
-                  (lambda (_e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
                   (lambda ()
                     (display (string-append "HTTP/1.1 200 OK\r\n"
                                             "Content-Type: text/event-stream\r\n"

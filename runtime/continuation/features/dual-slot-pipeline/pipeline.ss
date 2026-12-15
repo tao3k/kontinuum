@@ -46,7 +46,14 @@
         dual-slot-retire!
         dual-slot-abort!
         (struct-out runtime-dual-slot-pipeline-adapter)
-        make-dual-slot-pipeline-iface)
+        make-dual-slot-pipeline-iface
+        dual-slot-pipeline-fault-count
+        reset-dual-slot-pipeline-fault-count!)
+
+(def *dual-slot-pipeline-fault-count* (make-atomic-fxbox 0))
+(def (dual-slot-pipeline-fault-count) => :fixnum (atomic-fxbox-ref *dual-slot-pipeline-fault-count* (memory-order acquire)))
+(def (reset-dual-slot-pipeline-fault-count!) (atomic-fxbox-set! *dual-slot-pipeline-fault-count* 0 (memory-order release)) (void))
+(def (%dual-slot-pipeline-record-fault! _e) (atomic-fxbox-fetch-add! *dual-slot-pipeline-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +SLOT-IDLE+     0)
 (def +SLOT-PREP+     1)
@@ -288,11 +295,11 @@
   (let ((pa (dual-slot-pipeline-lane-a-peer p))
         (pb (dual-slot-pipeline-lane-b-peer p)))
     (when pa
-      (with-catch (lambda (_) 'stopped)
+      (with-catch (lambda (_) (%dual-slot-pipeline-record-fault! #f) 'stopped)
         (lambda () (actor-call (:- pa Peer) 'stop proto:/kontinuum-dual-slot timeout: 5.0)))
       (set! (dual-slot-pipeline-lane-a-peer p) #f))
     (when pb
-      (with-catch (lambda (_) 'stopped)
+      (with-catch (lambda (_) (%dual-slot-pipeline-record-fault! #f) 'stopped)
         (lambda () (actor-call (:- pb Peer) 'stop proto:/kontinuum-dual-slot timeout: 5.0)))
       (set! (dual-slot-pipeline-lane-b-peer p) #f))
     (void)))

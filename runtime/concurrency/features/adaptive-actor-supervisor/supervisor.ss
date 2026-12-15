@@ -637,7 +637,7 @@
              (m    (make-actor-pool-msg 'exec-cast thunk sh ctx-bindings pctx 0)))
         (if (LocalActor? peer)
           (with-catch
-            (lambda (_ex)
+            (lambda (_ex) (%adaptive-actor-supervisor-record-fault! _ex)
               (%msg-release-credit-once! m)
               #f)
             (lambda ()

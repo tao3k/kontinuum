@@ -232,7 +232,7 @@
     (cond
       ((not info) 'skipped-missing)
       ((eq? (host-file-info-type info) 'regular)
-       (:- (with-catch (lambda (_) 'skipped-missing)
+       (:- (with-catch (lambda (_) (%serving-lifecycle-governor-record-fault! #f) 'skipped-missing)
              (lambda ()
                (host-storage-delete-file path)
                'unlinked))

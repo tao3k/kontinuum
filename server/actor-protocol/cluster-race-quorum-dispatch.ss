@@ -183,7 +183,7 @@
      ((and (cluster-fast-ctrl? s) (ensemble-actor-host? s.ehost) (Handle? pr))
       (let ((dh (:- pr Handle)))
         (with-catch
-          (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
+          (lambda (_ce) (atomic-fxbox-fetch-add! *cluster-waiter-cancel-faults* 1 (memory-order relaxed)) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
           (lambda ()
             (atomic-fxbox-fetch-add! *cluster-fast-ctrl-sends* 1 (memory-order relaxed))
             (engine-actor-fast-cancel-race!
@@ -194,7 +194,7 @@
       (let ((la (:- pr LocalActor)))
         (if (%local-actor-alive? la)
           (with-catch
-            (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
+            (lambda (_ce) (atomic-fxbox-fetch-add! *cluster-waiter-cancel-faults* 1 (memory-order relaxed)) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
             (lambda ()
               (let* ((rp  (DirectReplyPeer %discard-direct-reply-cb #f proto:/kontinuum-engine 1))
                      (env (Envelope source: rp
@@ -223,7 +223,7 @@
         #f
         (lambda ()
           (with-catch
-            (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
+            (lambda (_ce) (atomic-fxbox-fetch-add! *cluster-waiter-cancel-faults* 1 (memory-order relaxed)) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
             (lambda ()
               (engine-actor-call pr ['cancel-tree-race-epoch race-id launch-ep] timeout: 5.0)))))))))
 

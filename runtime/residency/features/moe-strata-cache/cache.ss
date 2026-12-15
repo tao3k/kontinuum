@@ -167,7 +167,7 @@
   (void))
 
 (def (stop-moe-lookahead-actor! (peer : Peer))
-  (with-catch (lambda (_) 'stopped)
+  (with-catch (lambda (_) (atomic-fxbox-fetch-add! *moe-strata-lane-release-faults* 1 (memory-order relaxed)) 'stopped)
     (lambda () (actor-call peer 'stop proto:/kontinuum-moe-lookahead timeout: 5.0))))
 
 ;;; ── Zero-Mutex Atomic Snapshot Lifecycle Wiring ────────────────────────

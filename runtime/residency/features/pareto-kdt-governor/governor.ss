@@ -61,7 +61,14 @@
         pareto-kdt-couple-self-evolution!
         shutdown-pareto-kdt-governor!
         (struct-out runtime-pareto-kdt-governor-adapter)
-        make-pareto-kdt-governor-iface)
+        make-pareto-kdt-governor-iface
+        pareto-kdt-governor-fault-count
+        reset-pareto-kdt-governor-fault-count!)
+
+(def *pareto-kdt-governor-fault-count* (make-atomic-fxbox 0))
+(def (pareto-kdt-governor-fault-count) => :fixnum (atomic-fxbox-ref *pareto-kdt-governor-fault-count* (memory-order acquire)))
+(def (reset-pareto-kdt-governor-fault-count!) (atomic-fxbox-set! *pareto-kdt-governor-fault-count* 0 (memory-order release)) (void))
+(def (%pareto-kdt-governor-record-fault! _e) (atomic-fxbox-fetch-add! *pareto-kdt-governor-fault-count* 1 (memory-order relaxed)) (void))
 
 (def +KDT-MAX-SRAM-BYTES+ 32768)
 (def +KDT-MAX-GEN+ #xFFFFFF)
@@ -339,7 +346,7 @@
   (let ((peer (pareto-kdt-table-governor-peer tbl)))
     (set! (pareto-kdt-table-governor-peer tbl) #f)
     (if peer
-      (with-catch (lambda (_) 'stopped)
+      (with-catch (lambda (_) (%pareto-kdt-governor-record-fault! #f) 'stopped)
         (lambda () (actor-call (:- peer Peer) 'stop proto:/kontinuum-pareto-kdt-governor timeout: 5.0)))
       'stopped)))
 

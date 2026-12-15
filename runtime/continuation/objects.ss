@@ -7,7 +7,7 @@
 ;;; effects, and composable inference runners delegating low-level SRFI-226/230
 ;;; mechanics to `Runtime.fanout-primitives` and pure brackets to `funcs.ss`.
 
-(import
+(import :std/sync/atomic
         :tao3k/kontinuum/std/lease/emmu-slab-arena "./types.ss"
         (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
                  make-compiler-continuation-capability
@@ -46,7 +46,14 @@
         run-effect-loop
         run-mcts-cow-search
         run-semantic-rollback-verification
-        run-nested-prompt-composition)
+        run-nested-prompt-composition
+        continuation-objects-fault-count
+        reset-continuation-objects-fault-count!)
+
+(def *continuation-objects-fault-count* (make-atomic-fxbox 0))
+(def (continuation-objects-fault-count) => :fixnum (atomic-fxbox-ref *continuation-objects-fault-count* (memory-order acquire)))
+(def (reset-continuation-objects-fault-count!) (atomic-fxbox-set! *continuation-objects-fault-count* 0 (memory-order release)) (void))
+(def (%continuation-objects-record-fault! _e) (atomic-fxbox-fetch-add! *continuation-objects-fault-count* 1 (memory-order relaxed)) (void))
 
 ;;; -------------------------------------------------------------------------
 ;;; 1. Multi-Prompt Delimited Continuations, Marks & Effect Barriers
@@ -201,7 +208,7 @@
     (let ((guard (make-linear-oneshot (lambda (x) (+ x 1)))))
       (invoke-linear-oneshot! guard 41)
       (with-catch
-        (lambda (_e) (set! linear-blocked? (linear-oneshot-consumed? guard)))
+        (lambda (_e) (%continuation-objects-record-fault! _e) (set! linear-blocked? (linear-oneshot-consumed? guard)))
         (lambda () (invoke-linear-oneshot! guard 42))))
     (let-values (((_ zero-leak?)
                   (with-cow-arena (+ (* episodes 6) 32) 256 1

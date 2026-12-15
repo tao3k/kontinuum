@@ -158,7 +158,7 @@
                                0.0)))
                     (if (> rem 0.0)
                       (with-catch
-                        (lambda (_timeout-ex) (reverse batch))
+                        (lambda (_timeout-ex) (atomic-fxbox-fetch-add! %idwr-mesh-actor-teardown-faults 1 (memory-order relaxed)) (reverse batch))
                         (lambda ()
                           (<- protocol: proto:/kontinuum-idwr-mesh
                               timeout: rem
@@ -444,7 +444,7 @@
 
 (def (stop-idwr-mesh-actor! (hdl : idwr-mesh-actor-handle))
   (let ((res (with-catch
-               (lambda (_e) 'stopped)
+               (lambda (_e) (atomic-fxbox-fetch-add! %idwr-mesh-actor-teardown-faults 1 (memory-order relaxed)) 'stopped)
                (lambda () (idwr-mesh-actor-call hdl 'stop)))))
     (%idwr-mesh-actor-fault-step! (lambda () (host-thread-join! (&idwr-mesh-actor-handle-thread hdl))))
     res))

@@ -234,7 +234,7 @@
 
 (def (hex-decode-safe s) => :u8vector
   (if (and (string? s) (fx> (string-length s) 0) (fx= (fxand (string-length s) 1) 0))
-    (:- (with-catch (lambda (_) (make-u8vector 0)) (lambda () (hex-decode s))) :u8vector)
+    (:- (with-catch (lambda (_) (atomic-fxbox-fetch-add! *byte-codec-ops-fault-count* 1 (memory-order relaxed)) (make-u8vector 0)) (lambda () (hex-decode s))) :u8vector)
     (make-u8vector 0)))
 
 (def (hex-nibble-safe ch)

@@ -20,7 +20,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `Any`, ZERO ASCII digits in exported `Std.*` symbols.
 
-(import :std/format
+(import :std/sync/atomic :std/format
         :std/encoding/json
         (only-in :clan/poo/object .def .@ .o)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
@@ -37,7 +37,14 @@
   semantic-judge-score-pair
   make-default-semantic-judge-config
   resolve-semantic-judge-prototype
-  evaluate-debiased-semantic-assertion)
+  evaluate-debiased-semantic-assertion
+        semantic-judge-fault-count
+        reset-semantic-judge-fault-count!)
+
+(def *semantic-judge-fault-count* (make-atomic-fxbox 0))
+(def (semantic-judge-fault-count) => :fixnum (atomic-fxbox-ref *semantic-judge-fault-count* (memory-order acquire)))
+(def (reset-semantic-judge-fault-count!) (atomic-fxbox-set! *semantic-judge-fault-count* 0 (memory-order release)) (void))
+(def (%semantic-judge-record-fault! _e) (atomic-fxbox-fetch-add! *semantic-judge-fault-count* 1 (memory-order relaxed)) (void))
 
 (def %sj-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -136,7 +143,7 @@
              ((fx< j i) #f)
              ((char=? (string-ref txt j) #\})
               (with-catch
-                (lambda (_e) (lp-end (fx- j 1)))
+                (lambda (_e) (%semantic-judge-record-fault! _e) (lp-end (fx- j 1)))
                 (lambda ()
                   (let ((obj (string->json (substring txt i (fx+ j 1)) %sj-json-opts)))
                     (if (hash-table? obj) obj (lp-end (fx- j 1)))))))

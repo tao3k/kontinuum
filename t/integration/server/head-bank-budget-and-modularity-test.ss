@@ -24,6 +24,8 @@
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/control-ops
+        :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/abi
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
@@ -574,4 +576,20 @@
         (check receipt => #f)
         (check (grammar-frontends-fault-count) => 1))
       (reset-grammar-frontends-fault-count!)
-      (check (grammar-frontends-fault-count) => 0))))
+      (check (grammar-frontends-fault-count) => 0))
+
+    (test-case "Red-team Wave C9: direct capability binding and universal try-catch / with-catch fault accounting"
+      ;; 1. Direct native control runtime with zero cond-expand portable fallback.
+      (check (control-runtime-kind) => 'native-control)
+      ;; 2. try/catch fallback in tensor-abi preserves exact (values #f out6) shape and accounts +1 fault.
+      (reset-tensor-abi-fault-count!)
+      (let-values (((ok? out6) (qwen-config-validate-via-wire "{invalid-qwen-json")))
+        (check ok? => #f)
+        (check (u32vector? out6) => #t)
+        (check (u32vector-length out6) => 6)
+        (check (tensor-abi-fault-count) => 1))
+      (reset-tensor-abi-fault-count!)
+      (check (tensor-abi-fault-count) => 0)
+      ;; 3. subspace-head-bank governor fault counter starts clean and resets cleanly.
+      (reset-subspace-head-bank-fault-count!)
+      (check (subspace-head-bank-fault-count) => 0))))

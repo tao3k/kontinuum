@@ -2044,17 +2044,52 @@ def main() -> int:
         else:
             global_prod_silent_exc_and_cross_thread_box_violations.append((req_rel, "missing:file"))
 
-    # Global production zero-runtime-silent-fallback-with-catch gate:
-    # Enforce zero runtime silent-fallback `(with-catch (lambda (...) <const>) ...)`
-    # across all 8 production planes outside sibling-active `kernel/tile-pipeline/`
-    # and the 3 compile-time `cond-expand` `import-module` capability probes.
+    # Global production zero-runtime-silent-fallback-with-catch gate +
+    # universal exception accounting & direct capability binding gate:
+    # Enforce across all 8 production planes outside sibling-active directories:
+    #   1. Zero runtime silent-fallback `(with-catch (lambda (...) <const>) ...)`.
+    #   2. Zero compile-time `cond-expand` `import-module` capability probes.
+    #   3. Zero dead `'portable-control` / `'portable-threads` runtime union branches.
+    #   4. Zero unaccounted unused-arg `with-catch`, `try/catch`, or aborting
+    #      `with-exception-handler` sites anywhere across all 8 planes.
     global_prod_runtime_silent_fallback_catch_violations = []
-    allowed_compile_time_import_probes = {
-        ("std/ops/control-ops.ss", "import-module ':std/control"),
-        ("runtime/concurrency/objects.ss", "import-module ':std/sync/concurrent"),
-        ("reasoning/temporal-causality/think-stream.ss", "import-module ':std/sync/atomic"),
-    }
+    global_prod_universal_exc_and_direct_cap_violations = []
     sibling_active_prefixes = ("runtime/inference-context/", "kernel/tile-pipeline/")
+    rx_cap_probe = re.compile(r"\(cond-expand\b[\s\S]{0,140}?import-module")
+    rx_dead_portable = re.compile(r"'(?:portable-control|portable-threads)\b")
+    rx_exc_acct = re.compile(
+        r"(record-fault|fault-count|fault!|atomic-fxbox|atomic-inc|log-|warn|error|raise|fail|abort|"
+        r"err\b|status|reason|ok:\s*#f|error:|rejected|telemetry-sink-record-slot|fx-counter-add!|"
+        r"%lane-c-add!|%rcf-inc-|%ws-inc-|%lrs-rec!|%store-bump-atomic!)"
+    )
+
+    def _find_sexpr_end_c9(s, start):
+        depth = 0
+        in_str = False
+        esc = False
+        i = start
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        return i + 1
+            i += 1
+        return n
+
     for top_dir in TOP_DIRS:
         if not os.path.isdir(top_dir):
             continue
@@ -2066,23 +2101,88 @@ def main() -> int:
                 if any(fp.startswith(p) for p in sibling_active_prefixes):
                     continue
                 with open(fp, "r", encoding="utf-8", errors="replace") as f:
-                    flines = f.read().splitlines()
-                for idx, line in enumerate(flines, 1):
-                    code = strip_comments(line)
+                    raw_src = f.read()
+                flines = raw_src.splitlines()
+                code_lines = [strip_comments(x) for x in flines]
+                full_code = "\n".join(code_lines)
+
+                for idx, code in enumerate(code_lines, 1):
                     if "with-catch" in code or "with-exception-catcher" in code:
                         pair = " ".join(
-                            strip_comments(x).strip()
-                            for x in flines[idx - 1 : min(len(flines), idx + 1)]
+                            x.strip() for x in code_lines[idx - 1 : min(len(code_lines), idx + 1)]
                         )
                         if rx_silent_catch.search(code) or rx_silent_catch.search(pair):
-                            if any(
-                                fp == afp and tok in pair
-                                for afp, tok in allowed_compile_time_import_probes
-                            ):
-                                continue
                             global_prod_runtime_silent_fallback_catch_violations.append(
                                 (fp, f"runtime-silent-fallback-catch:L{idx}")
                             )
+
+                if rx_cap_probe.search(full_code):
+                    global_prod_universal_exc_and_direct_cap_violations.append(
+                        (fp, "cond-expand-import-module-probe")
+                    )
+                if rx_dead_portable.search(full_code):
+                    global_prod_universal_exc_and_direct_cap_violations.append(
+                        (fp, "dead-portable-runtime-branch")
+                    )
+
+                for wm in re.finditer(r"\(with-catch\s+\(lambda\s+\(([^()\s]+)\)", full_code):
+                    arg = wm.group(1)
+                    l_start = full_code.find("(lambda", wm.start())
+                    l_end = _find_sexpr_end_c9(full_code, l_start)
+                    l_expr = full_code[l_start:l_end]
+                    body = l_expr[l_expr.find(")") + 1 : -1].strip()
+                    arg_used = bool(
+                        re.search(
+                            r"(?<![\w\-?!/*+<>=$%])" + re.escape(arg) + r"(?![\w\-?!/*+<>=$%])",
+                            body,
+                        )
+                    )
+                    if not arg_used and not rx_exc_acct.search(body):
+                        ln = full_code[: wm.start()].count("\n") + 1
+                        global_prod_universal_exc_and_direct_cap_violations.append(
+                            (fp, f"unaccounted-with-catch:L{ln}")
+                        )
+
+                for tm in re.finditer(r"\(catch\s+\(([^()\s]+)\)", full_code):
+                    arg = tm.group(1)
+                    c_end = _find_sexpr_end_c9(full_code, tm.start())
+                    c_expr = full_code[tm.start() : c_end]
+                    body = c_expr[c_expr.find(")") + 1 : -1].strip()
+                    arg_used = bool(
+                        re.search(
+                            r"(?<![\w\-?!/*+<>=$%])" + re.escape(arg) + r"(?![\w\-?!/*+<>=$%])",
+                            body,
+                        )
+                    )
+                    if not arg_used and not rx_exc_acct.search(body):
+                        ln = full_code[: tm.start()].count("\n") + 1
+                        global_prod_universal_exc_and_direct_cap_violations.append(
+                            (fp, f"unaccounted-try-catch:L{ln}")
+                        )
+
+                for hm in re.finditer(
+                    r"\(with-exception-handler\s+\(lambda\s+\(([^()\s]+)\)", full_code
+                ):
+                    arg = hm.group(1)
+                    l_start = full_code.find("(lambda", hm.start())
+                    l_end = _find_sexpr_end_c9(full_code, l_start)
+                    l_expr = full_code[l_start:l_end]
+                    body = l_expr[l_expr.find(")") + 1 : -1].strip()
+                    arg_used = bool(
+                        re.search(
+                            r"(?<![\w\-?!/*+<>=$%])" + re.escape(arg) + r"(?![\w\-?!/*+<>=$%])",
+                            body,
+                        )
+                    )
+                    if (
+                        not arg_used
+                        and "abort-to-control-prompt" in body
+                        and not re.search(r"(record-fault|fault-count|fault!|atomic-fxbox|fx-counter-add!)", body)
+                    ):
+                        ln = full_code[: hm.start()].count("\n") + 1
+                        global_prod_universal_exc_and_direct_cap_violations.append(
+                            (fp, f"unaccounted-aborting-exception-handler:L{ln}")
+                        )
 
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
@@ -2174,6 +2274,7 @@ def main() -> int:
         f"GLOBAL_PROD_SILENT_VOID_CATCHES_AND_ATOMIC_HANDOFF_VIOLATIONS={len(global_prod_silent_void_and_atomic_handoff_violations)} "
         f"GLOBAL_PROD_SILENT_EXCEPTION_CATCHERS_AND_CROSS_THREAD_BOX_VIOLATIONS={len(global_prod_silent_exc_and_cross_thread_box_violations)} "
         f"GLOBAL_PROD_RUNTIME_SILENT_FALLBACK_CATCH_VIOLATIONS={len(global_prod_runtime_silent_fallback_catch_violations)} "
+        f"GLOBAL_PROD_UNIVERSAL_EXCEPTION_ACCOUNTING_AND_ZERO_CAPABILITY_PROBE_VIOLATIONS={len(global_prod_universal_exc_and_direct_cap_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2563,6 +2664,10 @@ def main() -> int:
     if global_prod_runtime_silent_fallback_catch_violations:
         hard_failures.append(
             f"GLOBAL_PROD_RUNTIME_SILENT_FALLBACK_CATCH_VIOLATIONS={global_prod_runtime_silent_fallback_catch_violations[:10]}"
+        )
+    if global_prod_universal_exc_and_direct_cap_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_UNIVERSAL_EXCEPTION_ACCOUNTING_AND_ZERO_CAPABILITY_PROBE_VIOLATIONS={global_prod_universal_exc_and_direct_cap_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

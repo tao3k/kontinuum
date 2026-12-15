@@ -11,6 +11,7 @@
 ;;;      (replaces static C string catalog & `str_eq_ci` in `platform_catalog.c`/`registry.c`).
 
 (import :std/interface
+        :std/sync/atomic
         "types.ss"
          :std/encoding/json
         :std/vector/u8vector
@@ -28,6 +29,8 @@
         PlatformHardwareCatalogContract
         +openjev-tensor-specs+
         +platform-hardware-catalog+
+        tensor-abi-fault-count
+        reset-tensor-abi-fault-count!
         safetensors-read-header
         openjev-head-extract-spans
         openjev-head-verify-f32-spans
@@ -337,6 +340,11 @@
 
 ;; Parse and validate Qwen4 config natively in Pure Scheme (ZERO C config-wire FFI!).
 ;; Returns `(values ok? out-u32-6)` with `{n_layers, hidden_dim, rot_dim, ple_id, qsa_cnt, vocab}`.
+(def *tensor-abi-fault-count* (make-atomic-fxbox 0))
+(def (tensor-abi-fault-count) => :fixnum (atomic-fxbox-ref *tensor-abi-fault-count* (memory-order acquire)))
+(def (reset-tensor-abi-fault-count!) (atomic-fxbox-set! *tensor-abi-fault-count* 0 (memory-order release)) (void))
+(def (%tensor-abi-record-fault! _e) (atomic-fxbox-fetch-add! *tensor-abi-fault-count* 1 (memory-order relaxed)) (void))
+
 (def (qwen-config-validate-via-wire (json-text : :string))
   (let ((out6 (make-u32vector 6 0)))
     (try
@@ -361,7 +369,9 @@
               (u32vector-set! out6 5 vocab)
               (values #t out6))
             (values #f out6))))
-      (catch (_e) (values #f out6)))))
+      (catch (_e)
+        (%tensor-abi-record-fault! _e)
+        (values #f out6)))))
 
 ;; ============================================================================
 ;; 3. Declarative POO Hardware Platform Catalog (replaces `platform_catalog.c`)
