@@ -392,6 +392,7 @@
        raw-query
        (hole-stems : :list)
        (max-toks-per-hole : :fixnum)
+       max-lanes:     (max-lanes : :fixnum := 16)
        query-vt:      (query-vt : :fixnum := 25)
        query-kt:      (query-kt : :fixnum := 25)
        active-branch: (active-branch : :fixnum := 0)
@@ -407,6 +408,7 @@
       (epistemic-chat-causal-cut-execute-mcone!
         ms.cut-session raw-query hole-stems
         max-gen-per-hole: max-toks-per-hole
+        max-lanes: max-lanes
         query-vt: query-vt query-kt: query-kt
         active-branch: active-branch max-hops: max-hops
         tenant: tenant certificate: cert
