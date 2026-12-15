@@ -16,6 +16,9 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace ShannonEntropyBpatRedBlue
 
@@ -426,5 +429,35 @@ theorem bt8k_grouped_verify_gqa_kv_reuse_and_safetensors_fold
   · rw [Int.add_comm]
     rw [Int.mul_assoc wqHid wHid xHid, Int.mul_assoc wqEmb wEmb xEmb]
 
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def entropyGovernorHighSurprisalWitness : Nat × Nat × Nat :=
+  (2380, 195, 140)
+
+theorem entropy_governor_naive_high_surprisal_wide_probe_refuted :
+    ¬ (∀ x : Nat × Nat × Nat, (fun y => decide (y.1 > 0 ∧ y.2.2 < y.2.1)) x = true →
+      x.1 * x.2.1 ≤ x.1 * x.2.2) :=
+  refuteCostDomination_disproves [entropyGovernorHighSurprisalWitness]
+    (fun y => decide (y.1 > 0 ∧ y.2.2 < y.2.1))
+    (fun y => y.1 * y.2.1)
+    (fun y => y.1 * y.2.2)
+    entropyGovernorHighSurprisalWitness rfl
+
+bind_code_contract shannonEntropyTreeGovernorContract
+  entry: shannonEntropyTreeGovernorEntry
+  require_probes: [conformanceProbe "shannon-entropy-tree-governor:quint-loader-check",
+                   goalAttackProbe "shannon-entropy-tree-governor:goal:entropy-governor-high-surprisal-and-lazy-flush-corner",
+                   goalAttackProbe "shannon-entropy-tree-governor:goal:entropy-governor-lazy-tape-master-safety",
+                   optimizationRefuteProbe "shannon-entropy-tree-governor:attack:entropy-governor-maxwell-demon-observer-breach-counterexample"]
+  proves: [rb8a_blind_high_surprisal_probe_worsens_bpat,
+           bt8a_entropy_gated_width_strictly_reduces_bpat,
+           bt8b_exact_tree_expectation_bounds,
+           entropy_governor_naive_high_surprisal_wide_probe_refuted]
+
+end RealCodeBinding
 
 end ShannonEntropyBpatRedBlue

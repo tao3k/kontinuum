@@ -53,12 +53,16 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-scale-free-closure-policy
         :tao3k/kontinuum/std/algorithms/still-ring-slab
-        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor)
+        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-delta-sediment-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor)
 
 (export main)
 
 (include "itf-harness.ss")
 (include "algorithmic-witness-replay-ext.ss")
+(include "algorithmic-witness-replay-ext2.ss")
 
 (def (replay-asymmetric-silicon-energy wit exp act)
   (let* ((k-ops (jref wit "kOps"))
@@ -444,6 +448,12 @@
        (replay-still-ring-unaligned-stride-and-overflow wit))
       ((string=? prop "naive-coherent-lease-serves-dirty-slot-cone-and-wipes-warm-epoch-on-resource-edit")
        (replay-coherent-lease-naive-unaligned-and-stale-commit wit))
+      ((string=? prop "naive-delta-sediment-rewrites-historical-base-and-bleeds-interwave-tenant-hologram")
+       (replay-delta-sediment-historical-rewrite-and-cross-tenant wit))
+      ((string=? prop "naive-max-risk-dogmatic-halt-ignores-additive-boole-union-and-ood-saturation")
+       (replay-conformal-semiring-naive-max-risk wit))
+      ((string=? prop "naive-unbounded-observer-and-high-surprisal-wide-probe-worsen-bpat")
+       (replay-entropy-governor-maxwell-demon-observer-breach wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

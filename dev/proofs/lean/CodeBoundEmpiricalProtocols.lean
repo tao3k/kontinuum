@@ -406,9 +406,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "coherent-serving-lease-governor:goal:coherent-lease-semantic-bump-and-bundle-corner",
                      goalAttackProbe "coherent-serving-lease-governor:goal:coherent-lease-governor-master-safety",
                      optimizationRefuteProbe "coherent-serving-lease-governor:attack:coherent-lease-naive-unaligned-and-stale-commit-counterexample"]
+  bind: epistemicDeltaSedimentHoloProtocol entry: epistemicDeltaSedimentHoloEntry
+    require_probes: [conformanceProbe "epistemic-delta-sediment-holo:quint-loader-check",
+                     goalAttackProbe "epistemic-delta-sediment-holo:goal:delta-sediment-interwave-and-endogenous-corner",
+                     goalAttackProbe "epistemic-delta-sediment-holo:goal:delta-sediment-interwave-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-delta-sediment-holo:attack:delta-sediment-historical-rewrite-and-cross-tenant-counterexample"]
+  bind: thinkRiskConformalSemiringProtocol entry: thinkRiskConformalSemiringEntry
+    require_probes: [conformanceProbe "think-risk-conformal-semiring:quint-loader-check",
+                     goalAttackProbe "think-risk-conformal-semiring:goal:conformal-semiring-cegar-and-epoch-corner",
+                     goalAttackProbe "think-risk-conformal-semiring:goal:conformal-semiring-three-axioms-master-safety",
+                     algebraicLawRefuteProbe "think-risk-conformal-semiring:attack:conformal-semiring-naive-max-risk-dogmatic-halt-counterexample"]
+  bind: shannonEntropyTreeGovernorProtocol entry: shannonEntropyTreeGovernorEntry
+    require_probes: [conformanceProbe "shannon-entropy-tree-governor:quint-loader-check",
+                     goalAttackProbe "shannon-entropy-tree-governor:goal:entropy-governor-high-surprisal-and-lazy-flush-corner",
+                     goalAttackProbe "shannon-entropy-tree-governor:goal:entropy-governor-lazy-tape-master-safety",
+                     optimizationRefuteProbe "shannon-entropy-tree-governor:attack:entropy-governor-maxwell-demon-observer-breach-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-One Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eighty-Four Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

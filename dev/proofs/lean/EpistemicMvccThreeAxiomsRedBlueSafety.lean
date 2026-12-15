@@ -1,4 +1,4 @@
-/-!
+/-
   EpistemicMvccThreeAxiomsRedBlueSafety.lean
 
   Unbounded universal mathematical proofs and constructive Red-Team counterexamples
@@ -30,6 +30,10 @@
 
   Self-contained (zero external imports, zero axioms, zero sorry).
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace EpistemicMvccThreeAxiomsRedBlue
 
@@ -441,5 +445,37 @@ theorem bt3d_tier_c_margin_witness_zero_false_slash_and_byzantine_catch
     (hHonestForge : zForge - epsHw ≤ zForge' ∧ zForge' ≤ zForge + epsHw) :
     (z1' > z2') ∧ (zForge' < z1') := by
   omega
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def conformalSemiringDogmaticChainWitness : List Nat :=
+  [73, 73, 73, 73, 73, 73, 73, 73, 73, 73,
+   73, 73, 73, 73, 73, 73, 73, 73, 73, 73]
+
+theorem conformal_semiring_naive_max_risk_dogmatic_halt_refuted :
+    ¬ (∀ xs : List Nat, (fun ys => decide (maxRisk ys ≤ 105)) xs = true →
+      sumRisks xs ≤ 105) :=
+  refuteCostDomination_disproves [conformalSemiringDogmaticChainWitness]
+    (fun ys => decide (maxRisk ys ≤ 105))
+    sumRisks
+    (fun _ => 105)
+    conformalSemiringDogmaticChainWitness rfl
+
+bind_code_contract thinkRiskConformalSemiringContract
+  entry: thinkRiskConformalSemiringEntry
+  require_probes: [conformanceProbe "think-risk-conformal-semiring:quint-loader-check",
+                   goalAttackProbe "think-risk-conformal-semiring:goal:conformal-semiring-cegar-and-epoch-corner",
+                   goalAttackProbe "think-risk-conformal-semiring:goal:conformal-semiring-three-axioms-master-safety",
+                   algebraicLawRefuteProbe "think-risk-conformal-semiring:attack:conformal-semiring-naive-max-risk-dogmatic-halt-counterexample"]
+  proves: [sumRisks_mono,
+           rb3a_min_margin_dogmatic_halt_refuted_and_additive_union_sound,
+           bt3c_cegar_unsat_culprit_exists_and_terminates,
+           conformal_semiring_naive_max_risk_dogmatic_halt_refuted]
+
+end RealCodeBinding
 
 end EpistemicMvccThreeAxiomsRedBlue

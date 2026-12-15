@@ -114,6 +114,13 @@
     (let-values (((sl cnt bts) (pd-slab-stage-take! stage-id stream-id 1 timeout-s: 1.0)))
       (unless (and (fx= cnt 1) (fx= bts 48) (pair? sl))
         (fail! "zombie-probe-take-mismatch" 'cnt cnt 'bts bts)))
+    ;; Blocking take! MUST decrement live-slabs and live-bytes back to 0!
+    (let ((st-after-take (pd-slab-stage-stats)))
+      (unless (and (fx= (stat-ref st-after-take 'live-slabs) 0)
+                   (fx= (stat-ref st-after-take 'live-bytes) 0))
+        (fail! "zombie-probe-take-telemetry-leak"
+               'live-slabs (stat-ref st-after-take 'live-slabs)
+               'live-bytes (stat-ref st-after-take 'live-bytes))))
     ;; Negative plen guard: must never underflow live-bytes below 0.
     (let ((ok-neg? (pd-slab-stage-put-item! stage-id "peer-neg" stream-id 1000
                                             'neg-len-payload -16 shm?: #t)))
@@ -204,7 +211,28 @@
                   (eq? (actor-direct-call peer0 'stop proto:/kontinuum-adaptive-actor-pool timeout: 0.15)
                        'stopped)))))
         (when still-alive?
-          (fail! "sup-shard-peer-survived-stop"))))))
+          (fail! "sup-shard-peer-survived-stop")))))
+  ;; Rest-for-one strategy MUST restart both faulted shard 0 and downstream shard 1
+  (let* ((sup-rfo (start-adaptive-actor-supervisor!
+                    hardware-sample: (make-adaptive-hardware-sample 2 0 2 4096 8192 256 128 0)
+                    strategy: 'rest-for-one
+                    max-restarts: 2
+                    restart-window-ms: 60000))
+         (sv-rfo  (adaptive-actor-supervisor-shards-vec sup-rfo))
+         (s0      (vector-ref sv-rfo 0))
+         (s1      (vector-ref sv-rfo 1)))
+    (unwind-protect
+      (let ((e0-before (adaptive-actor-shard-epoch s0))
+            (e1-before (adaptive-actor-shard-epoch s1)))
+        (let ((rres (adaptive-actor-trigger-shard-fault! sup-rfo 0 'rfo-probe)))
+          (unless (and (eq? rres 'restarted)
+                       (fx> (adaptive-actor-shard-epoch s0) e0-before)
+                       (fx> (adaptive-actor-shard-epoch s1) e1-before))
+            (fail! "sup-rest-for-one-did-not-restart-downstream"
+                   'res rres
+                   'e0-before e0-before 'e0-after (adaptive-actor-shard-epoch s0)
+                   'e1-before e1-before 'e1-after (adaptive-actor-shard-epoch s1)))))
+      (stop-adaptive-actor-supervisor! sup-rfo))))
 
 (def (replay-trace! path)
   (let* ((doc      (call-with-input-file path read-json))

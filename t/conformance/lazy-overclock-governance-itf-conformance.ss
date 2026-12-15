@@ -215,6 +215,16 @@
     (assert-eq! 'c4-keep-low-rank (and (vector-ref (lazy-overclock-ctx-hot-pool-slabs c2) 0) #t) #t)
     (assert-eq! 'c4-evict-high-rank (vector-ref (lazy-overclock-ctx-hot-pool-slabs c2) 1) #f)
     (lazy-overclock-destroy! c2))
+  ;; C4 drain victim selection across multiple eligible indices (> 0): slot (0,1) with higher rank 30
+  ;; MUST beat later slot (0,2) with lower rank 10 (catches `fx< victim 0` -> `fx> victim 0` mutation!).
+  (let ((c3 (lazy-overclock-create 1 4 +unit-bytes+ (* 16 +unit-bytes+) 0 1)))
+    (lazy-set-c4-rank! c3 0 1 30)
+    (lazy-set-c4-rank! c3 0 2 10)
+    (lazy-load-expert! c3 0 1)
+    (lazy-load-expert! c3 0 2)
+    (lazy-advance-epoch! c3)
+    (assert-eq! 'c4-drain-picks-higher-rank-slot1 (lazy-begin-drain-c4-packed! c3 0) 1)
+    (lazy-overclock-destroy! c3))
   (displayln "[REFUTE-PROBE] kind=boundary id=lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard"))
 
 ;; Live Red-Team Concurrency Probe:

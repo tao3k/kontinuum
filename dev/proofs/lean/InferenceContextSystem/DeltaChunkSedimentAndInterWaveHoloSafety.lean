@@ -1,4 +1,4 @@
-/-!
+/-
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -30,6 +30,10 @@ Unbounded Pure Lean 4 Formal Proof (`0 sorry`, `0 axiom`, `-DwarningAsError=true
     zombie revival, cross-tenant inter-wave hologram bleed, spine `b=0`
     corruption / tape recompile, and chatter admitted into delta sediment).
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.InferenceContextSystem.DeltaChunkSedimentAndInterWaveHoloSafety
 
@@ -325,5 +329,42 @@ theorem red_neg_dc_6_chatter_sediment_pollution_rejected :
             promptInjected := false, foreignTrajAdmitted := 0, deltaCommitOk := true }, ?_, ?_⟩
   · decide
   · intro hAdm; rcases hAdm with ⟨_, hCh, _⟩; exact Nat.succ_ne_zero _ hCh
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def deltaSedimentHistoricalRewriteWitness : DeltaChunkCommitReceipt :=
+  { baseTotalVertices := 1201, baseTotalBytes := 2521837,
+    deltaVertices := 2, deltaBytes := 960,
+    historicalBytesRewritten := 2521837,
+    parentCidMatchesHead := true, baseCidImmutable := true,
+    allDeltaChildrenVerified := true, lstatRegularOnly := true,
+    tenantDomainMatches := true, chainDepthBefore := 0, chainDepthAfter := 1 }
+
+theorem delta_sediment_naive_historical_rewrite_and_cross_tenant_refuted :
+    ¬ (∀ r : DeltaChunkCommitReceipt, (fun _ => true) r = true →
+      r.deltaBytes + r.historicalBytesRewritten ≤ r.deltaBytes) :=
+  refuteCostDomination_disproves [deltaSedimentHistoricalRewriteWitness]
+    (fun _ => true)
+    (fun r => r.deltaBytes + r.historicalBytesRewritten)
+    (fun r => r.deltaBytes)
+    deltaSedimentHistoricalRewriteWitness rfl
+
+bind_code_contract epistemicDeltaSedimentHoloContract
+  entry: epistemicDeltaSedimentHoloEntry
+  require_probes: [conformanceProbe "epistemic-delta-sediment-holo:quint-loader-check",
+                   goalAttackProbe "epistemic-delta-sediment-holo:goal:delta-sediment-interwave-and-endogenous-corner",
+                   goalAttackProbe "epistemic-delta-sediment-holo:goal:delta-sediment-interwave-master-safety",
+                   theoreticalBoundRefuteProbe "epistemic-delta-sediment-holo:attack:delta-sediment-historical-rewrite-and-cross-tenant-counterexample"]
+  proves: [theorem_DC_1a_zero_historical_rewrite,
+           theorem_DC_1b_delta_strictly_cheaper_than_full_rewrite,
+           theorem_IW_2a_interwave_fence_and_zero_recompile,
+           theorem_IW_2c_few_global_floor_preserved,
+           delta_sediment_naive_historical_rewrite_and_cross_tenant_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.DeltaChunkSedimentAndInterWaveHoloSafety

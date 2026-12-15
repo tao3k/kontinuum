@@ -165,6 +165,15 @@
                  (fx= (quotient-normalize-token eqs 1) 0)
                  (fx= (quotient-normalize-token eqs 2) 2))
       (displayln "CONFORMANCE_EMBEDDING_COSINE_QUOTIENT_MISMATCH")
+      (exit 1)))
+  ;; List-form multi-member equivalence group `'(2 5 9)` MUST collapse all valid non-negative members to min-id 2
+  (let ((lqs (make-equivalence-quotient-session 12 '((2 5 9 -1 99)))))
+    (unless (and (quotient-verify-table-idempotent? lqs)
+                 (fx= (quotient-normalize-token lqs 2) 2)
+                 (fx= (quotient-normalize-token lqs 5) 2)
+                 (fx= (quotient-normalize-token lqs 9) 2)
+                 (fx= (quotient-normalize-token lqs 4) 4))
+      (displayln "CONFORMANCE_LIST_EQUIVALENCE_GROUP_MISMATCH")
       (exit 1))))
 
 (def (replay-trace! path)
