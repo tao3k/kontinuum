@@ -62,6 +62,8 @@
         layer-slice-certify-mcde-early-exit!
         reset-layer-slice-continuation-metrics!
         layer-slice-continuation-metrics
+        layer-slice-abort-drain-fault-count
+        reset-layer-slice-abort-drain-fault-count!
         ;; Coherency coordinator & CLOS-MOP/pipeline re-exports
         layer-spans-disjoint?
         layer-slice-prefetch-disjoint?
@@ -98,6 +100,15 @@
 (def %slice-lookahead-overlaps  (make-fx-counter 0))
 (def %slice-gpu-resident-skips  (make-fx-counter 0))
 (def %slice-aborted-cleanups    (make-fx-counter 0))
+(def %slice-abort-drain-faults  (make-atomic-fxbox 0))
+(def (layer-slice-abort-drain-fault-count) => :fixnum
+  (atomic-fxbox-ref %slice-abort-drain-faults (memory-order acquire)))
+(def (reset-layer-slice-abort-drain-fault-count!) => :void
+  (atomic-fxbox-set! %slice-abort-drain-faults 0 (memory-order release)) (void))
+(def (%slice-abort-drain-step! thunk) => :void
+  (with-catch
+    (lambda (_e) (atomic-fxbox-fetch-add! %slice-abort-drain-faults 1 (memory-order relaxed)) (void))
+    (lambda () (thunk) (void))))
 (def %slice-pressure-denials    (make-fx-counter 0))
 
 ;; Dedicated Lane C SRFI-226 scheduler managed via atomic handoff with deterministic close.
@@ -120,6 +131,7 @@
   (fx-counter-set! %slice-lookahead-overlaps 0)
   (fx-counter-set! %slice-gpu-resident-skips 0)
   (fx-counter-set! %slice-aborted-cleanups 0)
+  (reset-layer-slice-abort-drain-fault-count!)
   (fx-counter-set! %slice-pressure-denials 0)
   (layer-stream-swap-scheduler! 'kont-live-layer-slice-prompt)
   (layer-stream-reset-default-coord!)
@@ -138,6 +150,7 @@
           ("slice_lookahead_overlaps"       (fx-counter-ref %slice-lookahead-overlaps))
           ("slice_gpu_resident_skips"       (fx-counter-ref %slice-gpu-resident-skips))
           ("slice_aborted_cleanups"         (fx-counter-ref %slice-aborted-cleanups))
+          ("slice_abort_drain_faults"       (layer-slice-abort-drain-fault-count))
           ("slice_pressure_denials"         (fx-counter-ref %slice-pressure-denials))
           ("live_sliced_waves"              (fx-counter-ref %slice-live-waves))
           ("live_sliced_prefill_waves"      (fx-counter-ref %slice-live-prefill-waves))
@@ -477,9 +490,9 @@
                 (vector-set! st-vec 1 #f)
                 (vector-set! st-vec 2 '())
                 (when (Completion? pf)
-                  (with-catch void (lambda () (completion-wait! pf))))
+                  (%slice-abort-drain-step! (lambda () (completion-wait! pf))))
                 (when (pair? evs)
-                  (with-catch void (lambda () (drain-cold-evict-completions! evs)))))))
+                  (%slice-abort-drain-step! (lambda () (drain-cold-evict-completions! evs)))))))
           (lambda ()
             (let lp ((segs plan) (last-ran 0) (ev-comps '()))
               (if (null? segs)

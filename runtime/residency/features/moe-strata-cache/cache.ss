@@ -81,7 +81,9 @@
         moe-strata-attach-low-memory-stack!
         moe-strata-lazy-handle
         moe-strata-prefetch-suppressions
-        moe-strata-telemetry)
+        moe-strata-telemetry
+        moe-strata-lane-release-fault-count
+        reset-moe-strata-lane-release-fault-count!)
 
 ;;; ── Supervised Gerbil `:std/actor` Lookahead Prefetcher ─────────────────
 
@@ -194,6 +196,17 @@
 (def *moe-strata-coact-edges*           (make-atomic-fxbox 0))
 (def *moe-strata-p1-sheds*              (make-atomic-fxbox 0))
 (def *moe-strata-prefetch-suppressions* (make-atomic-fxbox 0))
+(def *moe-strata-lane-release-faults*   (make-atomic-fxbox 0))
+(def (moe-strata-lane-release-fault-count) => :fixnum
+  (atomic-fxbox-ref *moe-strata-lane-release-faults* (memory-order acquire)))
+(def (reset-moe-strata-lane-release-fault-count!) => :void
+  (atomic-fxbox-set! *moe-strata-lane-release-faults* 0 (memory-order release)) (void))
+(def (%moe-release-cpu-lane! hr) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! *moe-strata-lane-release-faults* 1 (memory-order relaxed))
+      (void))
+    (lambda () (hybrid-router-release-cpu-lane! hr) (void))))
 
 (def (%moe-snap-ref) => %moe-strata-snap
   (:- (atomic-box-ref *moe-strata-snap-box* (memory-order acquire)) %moe-strata-snap))
@@ -308,7 +321,7 @@
                 (n  (cdr lease)))
             (let lp ((i 0))
               (when (and hr (fx< i n))
-                (with-catch void (lambda () (hybrid-router-release-cpu-lane! hr)))
+                (%moe-release-cpu-lane! hr)
                 (lp (fx+ i 1)))))))
       leases)
     (when tbl
@@ -430,7 +443,7 @@
                 (if (moe-strata-closed? tbl)
                   (let dlp ((i 0))
                     (when (fx< i acquired)
-                      (with-catch void (lambda () (hybrid-router-release-cpu-lane! hr)))
+                      (%moe-release-cpu-lane! hr)
                       (dlp (fx+ i 1))))
                   (begin
                     (%moe-leases-put-cas! receipt (cons hr acquired))
@@ -440,7 +453,7 @@
                         (when (pair? reclaimed)
                           (let dlp ((i 0))
                             (when (fx< i (cdr reclaimed))
-                              (with-catch void (lambda () (hybrid-router-release-cpu-lane! (car reclaimed))))
+                              (%moe-release-cpu-lane! (car reclaimed))
                               (dlp (fx+ i 1))))))))))
               (if prefetch?
                 (begin
@@ -463,7 +476,7 @@
             (n  (cdr lease)))
         (let lp ((i 0))
           (when (and hr (fx< i n))
-            (with-catch void (lambda () (hybrid-router-release-cpu-lane! hr)))
+            (%moe-release-cpu-lane! hr)
             (lp (fx+ i 1))))))
     (if aborted?
       (atomic-fxbox-fetch-add! *moe-strata-unwinds* 1 (memory-order relaxed))
@@ -572,6 +585,7 @@
       (hash-put! base "coactivation_edges_total" (atomic-fxbox-ref *moe-strata-coact-edges* (memory-order acquire)))
       (hash-put! base "bitplane_p1_sheds_total" (atomic-fxbox-ref *moe-strata-p1-sheds* (memory-order acquire)))
       (hash-put! base "prefetch_suppressions_total" (moe-strata-prefetch-suppressions))
+      (hash-put! base "lane_release_faults" (moe-strata-lane-release-fault-count))
       (hash-put! base "active_wave_leases"
                  (length (:- (atomic-box-ref *moe-strata-leases-box* (memory-order acquire)) :list)))
       base)))

@@ -51,6 +51,8 @@
         victim-slot-word-parts
         victim-local-qsbr-pins
         victim-stats
+        branch-steal-teardown-fault-count
+        reset-branch-steal-teardown-fault-count!
         stolen-lease-slot
         stolen-lease-branch-id
         stolen-lease-gen
@@ -225,11 +227,23 @@
     (set! (branch-steal-victim-thread v) th)
     v))
 
+(def %branch-steal-teardown-faults (make-atomic-fxbox 0))
+(def (branch-steal-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %branch-steal-teardown-faults (memory-order acquire)))
+(def (reset-branch-steal-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %branch-steal-teardown-faults 0 (memory-order release)) (void))
+(def (%branch-steal-teardown-step! thunk) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %branch-steal-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda () (thunk) (void))))
+
 (def (stop-branch-steal-actor! (v : branch-steal-victim)) => :void
   (when (fx= (:- (struct-atomic-cas! branch-steal-victim v closed-slot 0 1 acquire-release) :fixnum) 0)
     (when v.thread
-      (with-catch void (lambda () (thread-send-fast! v.thread 'stop)))
-      (with-catch void (lambda () (host-thread-join! v.thread 2.0))))
+      (%branch-steal-teardown-step! (lambda () (thread-send-fast! v.thread 'stop)))
+      (%branch-steal-teardown-step! (lambda () (host-thread-join! v.thread 2.0))))
     (close-branch-lease-table! v.table))
   (void))
 

@@ -48,7 +48,9 @@
         merkle-kv-probe-peer!
         merkle-kv-plan-delta-handoff!
         merkle-kv-select-best-peer
-        merkle-kv-probe-best-peer!)
+        merkle-kv-probe-best-peer!
+        merkle-kv-teardown-fault-count
+        reset-merkle-kv-teardown-fault-count!)
 
 (defrule (%mkv-fx-add! obj slot delta)
   (let lp ()
@@ -58,6 +60,17 @@
         (lp)))))
 
 (def +mkv-probe-flag-want-partial+ 1)
+(def %merkle-kv-teardown-faults (make-atomic-fxbox 0))
+(def (merkle-kv-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %merkle-kv-teardown-faults (memory-order acquire)))
+(def (reset-merkle-kv-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %merkle-kv-teardown-faults 0 (memory-order release)) (void))
+(def (%merkle-kv-teardown-step! thunk) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %merkle-kv-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda () (thunk) (void))))
 (def +u64-max+ #xffffffffffffffff)
 (def +zero-hash32+ (make-u8vector 32 0))
 (def +mkv-chain-shards+ 32)
@@ -391,8 +404,8 @@
 (def (stop-merkle-kv-probe-actor! (pa : merkle-kv-probe-actor)) => :void
   (when (fx= (atomic-fxbox-swap! pa.closed-b 1 (memory-order acquire-release)) 0)
     (when pa.thread
-      (with-catch void (lambda () (thread-send-fast! pa.thread 'stop)))
-      (with-catch void (lambda () (host-thread-join! pa.thread 2.0)))))
+      (%merkle-kv-teardown-step! (lambda () (thread-send-fast! pa.thread 'stop)))
+      (%merkle-kv-teardown-step! (lambda () (host-thread-join! pa.thread 2.0)))))
   (void))
 
 (def (%rpc-probe! (ehost : ensemble-actor-host) (peer-did : :string) (aname : :string)

@@ -39,6 +39,8 @@
         *kv-sliced-pressure-denials*
         *kv-dram-shadow-redrops*
         *kv-dram-shadow-sheds*
+        kv-slice-completion-post-fault-count
+        reset-kv-slice-completion-post-fault-count!
         *kv-pf-bg-copy-ms*
         *kv-scan-needed*
         *kv-scan-gen*
@@ -79,6 +81,17 @@
 (def *kv-sliced-pressure-denials* (make-atomic-fxbox 0))
 (def *kv-dram-shadow-redrops*   (make-atomic-fxbox 0))
 (def *kv-dram-shadow-sheds*     (make-atomic-fxbox 0))
+(def *kv-slice-completion-post-faults* (make-atomic-fxbox 0))
+(def (kv-slice-completion-post-fault-count) => :fixnum
+  (atomic-fxbox-ref *kv-slice-completion-post-faults* (memory-order acquire)))
+(def (reset-kv-slice-completion-post-fault-count!) => :void
+  (atomic-fxbox-set! *kv-slice-completion-post-faults* 0 (memory-order release)) (void))
+(def (%kv-slice-post-completion! (comp : Completion) (next-st : :fixnum)) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! *kv-slice-completion-post-faults* 1 (memory-order relaxed))
+      (void))
+    (lambda () (completion-post! comp next-st) (void))))
 (def *kv-pf-bg-copy-ms*         (atom 0.0))
 (def *kv-copy-rate-state*       (atom (cons 0.03 0))) ;; (ewma-ms-per-slab . sample-count)
 (def *kv-scan-needed*           (make-atomic-fxbox 0))
@@ -228,7 +241,7 @@
         (using (p ps :- pinned-session)
           (set! p.pf-cursor end-blk)
           (atomic-fxbox-set! p.pf-state next-st (memory-order release))
-          (with-catch void (lambda () (completion-post! comp next-st)))))))
+          (%kv-slice-post-completion! comp next-st)))))
   (void))
 
 (def (%handle-offload-slice-msg! msg)
@@ -259,7 +272,7 @@
         (using (p ps :- pinned-session)
           (set! p.off-cursor end-blk)
           (atomic-fxbox-set! p.off-state next-st (memory-order release))
-          (with-catch void (lambda () (completion-post! comp next-st)))))))
+          (%kv-slice-post-completion! comp next-st)))))
   (void))
 
 (def (start-kv-prefetch-worker!)
@@ -288,6 +301,7 @@
   (atomic-fxbox-set! *kv-sliced-pressure-denials* 0 (memory-order release))
   (atomic-fxbox-set! *kv-dram-shadow-redrops* 0 (memory-order release))
   (atomic-fxbox-set! *kv-dram-shadow-sheds* 0 (memory-order release))
+  (reset-kv-slice-completion-post-fault-count!)
   (atomic-fxbox-set! *kv-scan-needed* 0 (memory-order release))
   (atomic-fxbox-set! *kv-pending-hints* 0 (memory-order release))
   (atom-reset! *kv-pf-bg-copy-ms* 0.0)

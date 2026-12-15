@@ -37,7 +37,9 @@
         hot-load-lora-safetensors!
         apply-delta-stratum-row-f32!
         apply-composed-deltas-row-f32!
-        apply-composed-deltas-batch-f32!)
+        apply-composed-deltas-batch-f32!
+        delta-strata-tmp-cleanup-fault-count
+        reset-delta-strata-tmp-cleanup-fault-count!)
 
 (def +max-safetensors-header-bytes+ (* 16 1024 1024))
 
@@ -205,6 +207,12 @@
             ((flfinite? (f32vector-ref v i)) (lp (fx+ i 1)))
             (else #f)))))
 
+(def %delta-strata-tmp-cleanup-faults (make-atomic-fxbox 0))
+(def (delta-strata-tmp-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %delta-strata-tmp-cleanup-faults (memory-order acquire)))
+(def (reset-delta-strata-tmp-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %delta-strata-tmp-cleanup-faults 0 (memory-order release)) (void))
+
 (def (%st-write-atomic-bytes! (path : :string) (out : :u8vector)) => :void
   (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %st-atomic-seq-b 1 'acquire-release)))
          (tmp (string-append path ".st." (number->string (host-process-current-pid)) "."
@@ -219,7 +227,11 @@
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+          (with-catch
+            (lambda (_e)
+              (atomic-fxbox-fetch-add! %delta-strata-tmp-cleanup-faults 1 (memory-order relaxed))
+              (void))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%ends-with? (s : :string) (sfx : :string)) => :boolean
   (let ((sl (string-length s)) (xl (string-length sfx)))

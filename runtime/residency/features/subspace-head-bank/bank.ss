@@ -17,7 +17,8 @@
 ;;;   - Graceful drain closes all idle slots immediately and closes active handles
 ;;;     on release, guaranteeing `opened == closed` (`leaked_handles == 0`).
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
@@ -43,7 +44,9 @@
         i8mm-head-bank-trim-to-bytes!
         i8mm-head-bank-byte-telemetry
         i8mm-head-bank-drain!
-        i8mm-head-bank-telemetry)
+        i8mm-head-bank-telemetry
+        subspace-head-bank-close-fault-count
+        reset-subspace-head-bank-close-fault-count!)
 
 (defstruct i8mm-head-slot
   (slot-id state gen tenant-u32 vocab-size hidden-dim
@@ -74,9 +77,19 @@
 (def (%with-bank-lock (bk : i8mm-head-bank) thunk)
   (with-completion-fifo-gate bk.mu (thunk)))
 
+(def %subspace-head-close-faults (make-atomic-fxbox 0))
+(def (subspace-head-bank-close-fault-count) => :fixnum
+  (atomic-fxbox-ref %subspace-head-close-faults (memory-order acquire)))
+(def (reset-subspace-head-bank-close-fault-count!) => :void
+  (atomic-fxbox-set! %subspace-head-close-faults 0 (memory-order release)) (void))
+
 (def (%safe-close-handle! close-fn h)
   (when (and (integer? h) (> h 0))
-    (with-catch void (lambda () (close-fn h)))))
+    (with-catch
+      (lambda (_e)
+        (atomic-fxbox-fetch-add! %subspace-head-close-faults 1 (memory-order relaxed))
+        (void))
+      (lambda () (close-fn h)))))
 
 (def (%reset-slot! (s : i8mm-head-slot))
   (set! s.state 'empty)

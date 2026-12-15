@@ -48,7 +48,9 @@
         seal-peft-bundle-manifest
         verify-peft-bundle-manifest
         save-sealed-peft-manifest!
-        load-and-verify-sealed-peft-manifest)
+        load-and-verify-sealed-peft-manifest
+        peft-adapter-bundle-tmp-cleanup-fault-count
+        reset-peft-adapter-bundle-tmp-cleanup-fault-count!)
 
 (def +max-peft-header-bytes+ (* 32 1024 1024))
 
@@ -217,6 +219,7 @@
       total-norm-bps: 0
       total-bytes: 0
       active-bank: 0))
+(force-object PeftAdapterBundleProto.)
 
 (def (make-peft-adapter-bundle (bid : :symbol) (dtag : :integer) (deltas : :list)
                                default-rank: (drank 8)
@@ -236,7 +239,7 @@
           (hash-put! layer-norm-ht l (+ (or (hash-get layer-norm-ht l) 0) nb))
           (set! tnorm (+ tnorm nb))))
       deltas)
-    (.o (:: @ [PeftAdapterBundleProto.])
+    (let ((o (.o (:: @ [PeftAdapterBundleProto.])
         bundle-id: bid
         domain-tag: dtag
         default-rank: drank
@@ -262,6 +265,7 @@
                   ("total_norm_bps" tnorm)
                   ("total_bytes"    tbytes)
                   ("active_bank"    abank))))))
+      (force-object o) o)))
 
 ;; Write a real multi-layer HuggingFace PEFT directory containing:
 ;;   - `adapter_config.json` (`peft_type`, `r`, `lora_alpha`, `target_modules`,
@@ -344,6 +348,11 @@
       (values cfg-path st-path (u8vector-length out)))))
 
 (def %peft-atomic-seq-b (make-atomic-fxbox 0))
+(def %peft-bundle-tmp-cleanup-faults (make-atomic-fxbox 0))
+(def (peft-adapter-bundle-tmp-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %peft-bundle-tmp-cleanup-faults (memory-order acquire)))
+(def (reset-peft-adapter-bundle-tmp-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %peft-bundle-tmp-cleanup-faults 0 (memory-order release)) (void))
 
 (def (%peft-f32vec-all-finite? (v : :f32vector)) => :boolean
   (let ((n (f32vector-length v)))
@@ -366,7 +375,11 @@
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+          (with-catch
+            (lambda (_e)
+              (atomic-fxbox-fetch-add! %peft-bundle-tmp-cleanup-faults 1 (memory-order relaxed))
+              (void))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%resolve-pattern-number pat (prefix : :string) (tmod-s : :string) default-val)
   (if (not (hash-table? pat))

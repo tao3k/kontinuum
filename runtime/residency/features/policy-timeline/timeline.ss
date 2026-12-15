@@ -23,7 +23,9 @@
 
 (export parse-adapted-model-spec
         PolicyBoundTimelineProto.
-        make-policy-bound-timeline)
+        make-policy-bound-timeline
+        policy-timeline-tmp-cleanup-fault-count
+        reset-policy-timeline-tmp-cleanup-fault-count!)
 
 (def (%split-char (s : :string) (ch : :char)) => :list
   (let ((n (string-length s)))
@@ -67,6 +69,11 @@
         (values #f 'invalid-model-spec '()))))))
 
 (def %tl-atomic-seq (make-atomic-fxbox 0))
+(def %policy-timeline-tmp-cleanup-faults (make-atomic-fxbox 0))
+(def (policy-timeline-tmp-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %policy-timeline-tmp-cleanup-faults (memory-order acquire)))
+(def (reset-policy-timeline-tmp-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %policy-timeline-tmp-cleanup-faults 0 (memory-order release)) (void))
 
 (def (%tl-write-atomic-string! (out-path : :string) (payload : :string))
   (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %tl-atomic-seq 1 (memory-order acquire-release))))
@@ -82,7 +89,11 @@
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+          (with-catch
+            (lambda (_e)
+              (atomic-fxbox-fetch-add! %policy-timeline-tmp-cleanup-faults 1 (memory-order relaxed))
+              (void))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%copy-cut-hash e)
   (let ((cp-h (make-hash-table)))
@@ -92,6 +103,7 @@
 (def PolicyBoundTimelineProto.
   (.o (:: @ [])
       schema: +policy-timeline-schema+))
+(force-object PolicyBoundTimelineProto.)
 
 ;; Multi-session FNV-64 chain-sealed timeline bound to a live control plane.
 ;; Histories are stored oldest-first inside `sessions-ht`.
@@ -104,7 +116,7 @@
         (gate        (make-completion-fifo-gate 'policy-bound-timeline)))
     (def (with-gate thunk)
       (with-completion-fifo-gate gate (thunk)))
-    (.o (:: @ [PolicyBoundTimelineProto.])
+    (let ((o (.o (:: @ [PolicyBoundTimelineProto.])
         schema: +policy-timeline-schema+
         .record-turn!:
           (lambda ((sid : :string) (cursor-tok : :integer)
@@ -555,3 +567,4 @@
         .session-history:
           (lambda ((sid : :string))
             (with-gate (lambda () (or (hash-get sessions-ht sid) '())))))))
+      (force-object o) o)))

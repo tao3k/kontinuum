@@ -47,6 +47,8 @@
         kv-disk-store-metrics
         kv-disk-set-floor-pressure-fn!
         reset-kv-disk-store-stats!
+        kv-disk-completion-wait-fault-count
+        reset-kv-disk-completion-wait-fault-count!
         make-kv-disk-store-iface)
 
 ;; Sealed immutable Tier-3 disk configuration snapshot published atomically so
@@ -71,6 +73,15 @@
 (def %disk-floor-pressure-fn (make-atomic-box #f))
 (def *disk-floor-skips*   (make-atomic-fxbox 0))
 (def *disk-dup-hyd-skips* (make-atomic-fxbox 0))
+(def *disk-completion-wait-faults* (make-atomic-fxbox 0))
+(def (kv-disk-completion-wait-fault-count) => :fixnum
+  (atomic-fxbox-ref *disk-completion-wait-faults* (memory-order acquire)))
+(def (reset-kv-disk-completion-wait-fault-count!) => :void
+  (atomic-fxbox-set! *disk-completion-wait-faults* 0 (memory-order release)) (void))
+(def (%disk-await-comp! (comp : Completion)) => :void
+  (with-catch
+    (lambda (_e) (atomic-fxbox-fetch-add! *disk-completion-wait-faults* 1 (memory-order relaxed)) (void))
+    (lambda () (completion-wait! comp) (void))))
 
 (def (kv-disk-set-floor-pressure-fn! fn) => :void
   (atomic-box-set! %disk-floor-pressure-fn (and (procedure? fn) fn) (memory-order release))
@@ -423,7 +434,7 @@
             (if (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 1)
               (atomic-fxbox-fetch-add! *disk-async-zero-wt* 1 (memory-order relaxed))
               (let ((t0 (now-s)))
-                (with-catch void (lambda () (completion-wait! comp)))
+                (%disk-await-comp! comp)
                 (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
                   (atomic-fxbox-fetch-add! *disk-async-wait-us* (fxmax 0 us) (memory-order relaxed)))
                 (atomic-fxbox-fetch-add! *disk-async-waited* 1 (memory-order relaxed))))))
@@ -444,7 +455,7 @@
             (when (string? rid)
               (concurrent-table-delete! *disk-req-inflight* (:- rid :string)))
             (unless (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 1)
-              (with-catch void (lambda () (completion-wait! comp))))))
+              (%disk-await-comp! comp))))
         (lp))))
   (kv-disk-drain-completed-snaps!)
   (void))
@@ -479,7 +490,7 @@
              (dom (%full-domain-key cfg scope-key))
              (done-b (make-atomic-fxbox 0))
              (claimed-b (make-atomic-fxbox 0))
-             (res-box (box (cons #f 0)))
+             (res-box (make-atomic-box (cons #f 0)))
              (comp (make-completion 'kont-disk-hydrate-async))
              (rec (vector comp done-b claimed-b res-box req-id))
              ;; Lock-free atomic check-and-insert preventing duplicate hydrate TOCTOU overwrite (0 mutexes).
@@ -506,7 +517,7 @@
                     (lambda ()
                       (let-values (((seq loaded)
                                     (fanout-disk-hydrate-prefix! ds arena max-blocks u32 eff-n dom 4 4)))
-                        (set-box! res-box (cons seq loaded))
+                        (atomic-box-set! res-box (cons seq loaded) (memory-order release))
                         loaded))
                     (lambda ()
                       (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
@@ -535,16 +546,15 @@
                               (atomic-fxbox-fetch-add! *disk-hyd-zero-wt* 1 (memory-order relaxed))
                               (values 0.0 'zero-wait))
                             (let ((t0 (now-s)))
-                              (with-catch void (lambda () (completion-wait! comp)))
+                              (%disk-await-comp! comp)
                               (let* ((dt (* (- (now-s) t0) 1000.0))
                                      (us (inexact->exact (round (* dt 1000.0)))))
                                 (atomic-fxbox-fetch-add! *disk-hyd-wait-us* (fxmax 0 us) (memory-order relaxed))
                                 (atomic-fxbox-fetch-add! *disk-hyd-waited* 1 (memory-order relaxed))
                                 (values dt 'partial-wait))))))
-              (let* ((pr (unbox res-box))
+              (let* ((pr (atomic-box-swap! res-box (cons #f 0) (memory-order acquire-release)))
                      (seq (car pr))
                      (loaded (:- (cdr pr) :fixnum)))
-                (set-box! res-box (cons #f 0))
                 (when (and seq (fx> loaded 0))
                   (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
                   (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms))))
@@ -560,9 +570,8 @@
         (when (string? rid)
           (concurrent-table-delete! *disk-hydrate-ct* (:- rid :string)))
         (unless (fx= (atomic-fxbox-ref done-b (memory-order acquire)) 1)
-          (with-catch void (lambda () (completion-wait! comp))))
-        (let ((seq (car (unbox res-box))))
-          (set-box! res-box (cons #f 0))
+          (%disk-await-comp! comp))
+        (let ((seq (car (atomic-box-swap! res-box (cons #f 0) (memory-order acquire-release)))))
           (when seq
             (emmu-seq-release-all! seq)
             (atomic-fxbox-fetch-add! *disk-hyd-discarded* 1 (memory-order relaxed))))))))
@@ -771,6 +780,7 @@
             ("async_hydrate_wait_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-hyd-wait-us* (memory-order acquire))) 1000.0))
             ("floor_pressure_skips" (atomic-fxbox-ref *disk-floor-skips* (memory-order acquire)))
             ("dup_hydrate_skips" (atomic-fxbox-ref *disk-dup-hyd-skips* (memory-order acquire)))
+            ("completion_wait_faults" (kv-disk-completion-wait-fault-count))
             ("restore_ms_total" (atom-deref *disk-restore-ms*))))))
 
 (defstruct kv-disk-store-adapter () final: #t)

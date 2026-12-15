@@ -21,7 +21,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
@@ -49,7 +49,9 @@
   default-mcone-actor-telemetry-sink
   MConeHoleActorTelemetryCollector.
   mcone-actor-telemetry-snapshot
-  reset-mcone-actor-telemetry!)
+  reset-mcone-actor-telemetry!
+  mcone-hole-teardown-fault-count
+  reset-mcone-hole-teardown-fault-count!)
 
 ;; ============================================================================
 ;; 1. Telemetry Collector & Snapshot
@@ -60,6 +62,13 @@
   implementation-name: 'still-slab-backed-mcone-hole-actor-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-mcone-actor-telemetry-sink)
+(force-object MConeHoleActorTelemetryCollector.)
+
+(def %mcone-hole-teardown-faults (make-atomic-fxbox 0))
+(def (mcone-hole-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %mcone-hole-teardown-faults (memory-order acquire)))
+(def (reset-mcone-hole-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %mcone-hole-teardown-faults 0 (memory-order release)) (void))
 
 (def (reset-mcone-actor-telemetry!) => :void
   (telemetry-sink-reset! default-mcone-actor-telemetry-sink)
@@ -182,7 +191,11 @@
 (def (stop-mcone-hole-supervisor! (sup : mcone-hole-supervisor)) => :boolean
   (if (fx= (atomic-fxbox-swap! (mcone-hole-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
     (begin
-      (with-catch void (lambda () (mcone-hole-call sup 'stop timeout: 5.0)))
+      (with-catch
+        (lambda (_e)
+          (atomic-fxbox-fetch-add! %mcone-hole-teardown-faults 1 (memory-order relaxed))
+          (void))
+        (lambda () (mcone-hole-call sup 'stop timeout: 5.0)))
       (%mcone-supervisor-close-resources! sup)
       #t)
     (begin

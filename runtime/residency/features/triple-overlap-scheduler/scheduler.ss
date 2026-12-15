@@ -35,9 +35,22 @@
         triple-overlap-p-workers
         triple-overlap-staging-slots
         triple-overlap-run-wave!
-        triple-overlap-stats)
+        triple-overlap-stats
+        triple-overlap-teardown-fault-count
+        reset-triple-overlap-teardown-fault-count!)
 
 (def (%now-ns) (inexact->exact (floor (* (host-clock-now-s) 1e9))))
+(def %triple-overlap-teardown-faults (make-atomic-fxbox 0))
+(def (triple-overlap-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %triple-overlap-teardown-faults (memory-order acquire)))
+(def (reset-triple-overlap-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %triple-overlap-teardown-faults 0 (memory-order release)) (void))
+(def (%triple-overlap-teardown-step! thunk) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %triple-overlap-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda () (thunk) (void))))
 
 (defstruct triple-overlap-coordinator
   ((p-workers      : :fixnum)
@@ -97,10 +110,10 @@
 
 (def (close-triple-overlap-coordinator! (c : triple-overlap-coordinator)) => :void
   (when (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order acquire-release)) 0)
-    (with-catch void (lambda () (thread-send-fast! c.p-thread 'stop)))
-    (with-catch void (lambda () (thread-send-fast! c.e-thread 'stop)))
-    (with-catch void (lambda () (host-thread-join! c.p-thread 2.0)))
-    (with-catch void (lambda () (host-thread-join! c.e-thread 2.0)))
+    (%triple-overlap-teardown-step! (lambda () (thread-send-fast! c.p-thread 'stop)))
+    (%triple-overlap-teardown-step! (lambda () (thread-send-fast! c.e-thread 'stop)))
+    (%triple-overlap-teardown-step! (lambda () (host-thread-join! c.p-thread 2.0)))
+    (%triple-overlap-teardown-step! (lambda () (host-thread-join! c.e-thread 2.0)))
     (let ((a0 (u64vector-ref c.staging-addrs 0))
           (a1 (u64vector-ref c.staging-addrs 1)))
       (u64vector-set! c.staging-addrs 0 0)

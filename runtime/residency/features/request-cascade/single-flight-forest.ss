@@ -48,7 +48,9 @@
         stop-single-flight-actor!
         remote-flight-join!
         remote-flight-publish!
-        remote-flight-retract!)
+        remote-flight-retract!
+        single-flight-teardown-fault-count
+        reset-single-flight-teardown-fault-count!)
 
 (defrule (%sf-fx-add! type obj slot delta)
   (let lp ()
@@ -58,6 +60,17 @@
         (lp)))))
 
 (def +u64-max+ #xffffffffffffffff)
+(def %single-flight-teardown-faults (make-atomic-fxbox 0))
+(def (single-flight-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %single-flight-teardown-faults (memory-order acquire)))
+(def (reset-single-flight-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %single-flight-teardown-faults 0 (memory-order release)) (void))
+(def (%single-flight-teardown-step! thunk) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %single-flight-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda () (thunk) (void))))
 (def +zero-key32+ (make-u8vector 32 0))
 (def +sf-shard-count+ 64)
 (def +sf-shard-mask+ 63)
@@ -607,8 +620,8 @@
 (def (stop-single-flight-actor! (a : single-flight-actor)) => :void
   (when (fx= (atomic-fxbox-swap! a.closed-b 1 (memory-order acquire-release)) 0)
     (when a.thread
-      (with-catch void (lambda () (thread-send-fast! a.thread 'stop)))
-      (with-catch void (lambda () (host-thread-join! a.thread 2.0)))))
+      (%single-flight-teardown-step! (lambda () (thread-send-fast! a.thread 'stop)))
+      (%single-flight-teardown-step! (lambda () (host-thread-join! a.thread 2.0)))))
   (void))
 
 (def (%call-fj! (ehost : ensemble-actor-host) (peer-did : :string) (aname : :string)

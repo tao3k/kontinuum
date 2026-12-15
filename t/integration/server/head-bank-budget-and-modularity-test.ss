@@ -7,6 +7,9 @@
 
 (import :std/test
         :std/sync/atomic
+        (only-in :clan/poo/object .o .@ .call)
+        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
+        :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
@@ -458,4 +461,46 @@
         (check (hash-get r64 "top1_deterministic") => #t)
         (check (hash-get r64 "opened") => 1)
         (check (hash-get r64 "hits") => 5)
-        (check (hash-get r64 "leaked_handles") => 0)))))
+        (check (hash-get r64 "leaked_handles") => 0)))
+
+    (test-case "Red-team Wave C5b: head-bank close fault, shadow-anchor child teardown isolation, and eager POO materialization"
+      ;; 1. Faulting close-fn in subspace-head-bank increments close fault counter without breaking drain.
+      (reset-subspace-head-bank-close-fault-count!)
+      (let* ((next-h (make-atomic-fxbox 100))
+             (bk (new-i8mm-head-bank
+                   max-slots: 2
+                   open-fn: (lambda (_v _hd _mr _mc)
+                              (atomic-fxbox-fetch-add! next-h 1 (memory-order relaxed)))
+                   close-fn: (lambda (_h) (error "injected close-fn fault")))))
+        (let-values (((ok? code lease) (i8mm-head-bank-acquire! bk 77 1024 256 2 8)))
+          (check ok? => #t)
+          (check code => 200)
+          (check (i8mm-head-bank-release! bk lease) => #t))
+        (i8mm-head-bank-drain! bk)
+        (check (subspace-head-bank-close-fault-count) => 1))
+      ;; 2. Faulting tier-cascade .close! inside shadow-anchor still closes comp-fabric and accounts +1 fault.
+      (reset-metal-shadow-anchor-teardown-fault-count!)
+      (let* ((comp-closed (make-atomic-fxbox 0))
+             (bad-tc (.o .close!: (lambda () (error "injected tier-cascade close fault"))))
+             (ok-cf  (.o .close!: (lambda () (atomic-fxbox-fetch-add! comp-closed 1 (memory-order relaxed)) (void))))
+             (sa     (make-metal-shadow-anchor-coordinator floor-budget-bytes: (* 2 1048576)))
+             (sa-red (.o (:: @ sa)
+                       owns-children?: #t
+                       closed-b: (make-atomic-fxbox 0)
+                       tier-cascade: bad-tc
+                       comp-fabric: ok-cf)))
+        (check (metal-shadow-anchor-coordinator? sa) => #t)
+        (check (integer? (.@ MetalShadowAnchorPolicy. max-seam-bps)) => #t)
+        (check (integer? (.@ DramTierCascadePolicy. default-top-k)) => #t)
+        (.call sa-red .close!)
+        (check (atomic-fxbox-ref comp-closed (memory-order acquire)) => 1)
+        (check (metal-shadow-anchor-teardown-fault-count) => 1)
+        (check (cdr (assq 'teardown-faults (.call sa-red .snapshot))) => 1)
+        (.call sa .close!))
+      ;; 3. DRAM tier-cascade factory eagerly materializes and reports teardown_faults in .snapshot.
+      (reset-dram-tier-cascade-teardown-fault-count!)
+      (let ((tc (make-dram-tier-cascade-coordinator floor-budget-bytes: (* 2 1048576))))
+        (check (dram-tier-cascade-coordinator? tc) => #t)
+        (check (hash-get (.call tc .snapshot) "teardown_faults") => 0)
+        (.call tc .close!)
+        (check (dram-tier-cascade-teardown-fault-count) => 0)))))

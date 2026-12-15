@@ -31,7 +31,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .o .@ .call .has? object?)
+        (only-in :clan/poo/object .def .o .@ .call .has? object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
@@ -46,7 +46,9 @@
         make-metal-shadow-anchor-coordinator
         metal-shadow-anchor-coordinator?
         classify-anchor-resume-tier
-        shadow-anchor-block-specs-from-tokens)
+        shadow-anchor-block-specs-from-tokens
+        metal-shadow-anchor-teardown-fault-count
+        reset-metal-shadow-anchor-teardown-fault-count!)
 
 ;; Structured block descriptor for Split-Merkle `H_spine` Pre-RoPE + GDN reuse.
 (defstruct metal-anchor-block-spec
@@ -137,6 +139,13 @@
   default-sink-count: 2
   compress-gdn-q8?: #t
   enable-monotonic-advance?: #t)
+(force-object MetalShadowAnchorPolicy.)
+
+(def %shadow-anchor-teardown-faults (make-atomic-fxbox 0))
+(def (metal-shadow-anchor-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %shadow-anchor-teardown-faults (memory-order acquire)))
+(def (reset-metal-shadow-anchor-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %shadow-anchor-teardown-faults 0 (memory-order release)) (void))
 
 (.defgeneric classify-anchor-resume-tier (policy gpu-live? shadow-live? exact-prefix? comp-ok? seam-bps))
 
@@ -452,7 +461,8 @@
         (cold-fallbacks             . ,(atomic-fxbox-ref (.@ self cold-fallbacks-b) (memory-order acquire)))
         (seam-rejects               . ,(atomic-fxbox-ref (.@ self seam-rejects-b) (memory-order acquire)))
         (tenant-rejects             . ,(atomic-fxbox-ref (.@ self tenant-rejects-b) (memory-order acquire)))
-        (anchor-advances            . ,(atomic-fxbox-ref (.@ self anchor-advances-b) (memory-order acquire))))))
+        (anchor-advances            . ,(atomic-fxbox-ref (.@ self anchor-advances-b) (memory-order acquire)))
+        (teardown-faults            . ,(metal-shadow-anchor-teardown-fault-count)))))
 
   .close!:
   (lambda ()
@@ -460,9 +470,18 @@
       (with-completion-fifo-gate (.@ self mu)
         (hash-clear! (.@ self entries)))
       (when (.@ self owns-children?)
-        (with-catch void (lambda () (.call (.@ self tier-cascade) .close!)))
-        (with-catch void (lambda () (.call (.@ self comp-fabric) .close!)))))
+        (with-catch
+          (lambda (_e)
+            (atomic-fxbox-fetch-add! %shadow-anchor-teardown-faults 1 (memory-order relaxed))
+            (void))
+          (lambda () (.call (.@ self tier-cascade) .close!)))
+        (with-catch
+          (lambda (_e)
+            (atomic-fxbox-fetch-add! %shadow-anchor-teardown-faults 1 (memory-order relaxed))
+            (void))
+          (lambda () (.call (.@ self comp-fabric) .close!)))))
     (void)))
+(force-object MetalShadowAnchorCoordinatorProto.)
 
 (def (make-metal-shadow-anchor-coordinator
        policy: (pol MetalShadowAnchorPolicy.)
@@ -479,7 +498,7 @@
                   (make-dram-tier-cascade-coordinator
                     floor-budget-bytes: floor-b
                     bank-bytes: (max 65536 (quotient floor-b 8))))))
-    (.o (:: @ MetalShadowAnchorCoordinatorProto.)
+    (let ((o (.o (:: @ MetalShadowAnchorCoordinatorProto.)
       policy: pol
       comp-fabric: cf
       tier-cascade: tc
@@ -498,6 +517,7 @@
       seam-rejects-b: (make-atomic-fxbox 0)
       tenant-rejects-b: (make-atomic-fxbox 0)
       anchor-advances-b: (make-atomic-fxbox 0))))
+      (force-object o) o)))
 
 (def (metal-shadow-anchor-coordinator? x) => :boolean
   (if (and (object? x)

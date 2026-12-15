@@ -53,7 +53,9 @@
         offheap-session-flush!
         offheap-session-stats
         close-offheap-peer-session!
-        offheap-session-pressure-suppressions)
+        offheap-session-pressure-suppressions
+        offheap-session-teardown-fault-count
+        reset-offheap-session-teardown-fault-count!)
 
 (defrule (%oh-fx-add! type obj slot delta)
   (let lp ()
@@ -63,6 +65,17 @@
         (lp)))))
 
 (def +oh-hello-flag-aead+ 1)
+(def %offheap-session-teardown-faults (make-atomic-fxbox 0))
+(def (offheap-session-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %offheap-session-teardown-faults (memory-order acquire)))
+(def (reset-offheap-session-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %offheap-session-teardown-faults 0 (memory-order release)) (void))
+(def (%offheap-session-teardown-step! thunk) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %offheap-session-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda () (thunk) (void))))
 (def +oh-hello-flag-0ulp+ 2)
 (def +u64-max+ #xffffffffffffffff)
 (def *oh-pressure-suppressions* (make-atomic-fxbox 0))
@@ -95,7 +108,7 @@
     (for-each
       (lambda (p)
         (concurrent-table-delete! acc.peer-servers (car p))
-        (with-catch void (lambda () (close-offheap-data-server! (cdr p)))))
+        (%offheap-session-teardown-step! (lambda () (close-offheap-data-server! (cdr p)))))
       pairs))
   (void))
 
@@ -227,7 +240,7 @@
                                       #f #f)
                               (begin
                                 (when old
-                                  (with-catch void (lambda () (close-offheap-data-server! old)))
+                                  (%offheap-session-teardown-step! (lambda () (close-offheap-data-server! old)))
                                   (%oh-fx-add! offheap-session-acceptor acc rekeys-slot 1))
                                 (concurrent-table-set! acc.peer-epochs pdid ep)
                                 (%acc-register-server! acc pdid nsrv)
@@ -260,8 +273,8 @@
 (def (stop-offheap-session-acceptor! (acc : offheap-session-acceptor)) => :void
   (when (fx= (:- (struct-atomic-swap! offheap-session-acceptor acc closed-slot 1 acquire-release) :fixnum) 0)
     (when acc.thread
-      (with-catch void (lambda () (thread-send-fast! acc.thread 'stop)))
-      (with-catch void (lambda () (host-thread-join! acc.thread 1.0))))
+      (%offheap-session-teardown-step! (lambda () (thread-send-fast! acc.thread 'stop)))
+      (%offheap-session-teardown-step! (lambda () (host-thread-join! acc.thread 1.0))))
     (%acc-close-all-servers! acc))
   (void))
 
@@ -386,11 +399,11 @@
               (struct-atomic-set! offheap-peer-session s last-aead-slot raead? release)
               (struct-atomic-set! offheap-peer-session s last-0ulp-slot r0ulp? release)
               (let ((old (%oh-sess-snap-client csn)))
-                (when old (with-catch void (lambda () (close-offheap-data-client! old)))))
+                (when old (%offheap-session-teardown-step! (lambda () (close-offheap-data-client! old)))))
               #t)
             (begin
               ;; Session closed or concurrently rekeyed mid-dial: immediately close candidate (0 leak).
-              (with-catch void (lambda () (close-offheap-data-client! ncli)))
+              (%offheap-session-teardown-step! (lambda () (close-offheap-data-client! ncli)))
               (error "offheap session closed or concurrently rekeyed" s.peer-did new-epoch))))))))
 
 (def (offheap-session-send-u8! (s : offheap-peer-session) (u8 : :u8vector)
@@ -515,5 +528,5 @@
     (when (%oh-sess-snap? old)
       (let ((cli (%oh-sess-snap-client (:- old %oh-sess-snap))))
         (when cli
-          (with-catch void (lambda () (close-offheap-data-client! cli)))))))
+          (%offheap-session-teardown-step! (lambda () (close-offheap-data-client! cli)))))))
   (void))

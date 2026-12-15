@@ -15,7 +15,7 @@
 ;;;   - `server/actor-protocol/shm-slab-lane` (off-heap `MAP_SHARED` 0-ULP slab ring)
 ;;; preserving strict layering (`RUNTIME_IMPORTS_SERVER=0`, zero flat files in `server/`).
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
+(import (only-in :clan/poo/object .def .o .@ .call .mix force-object)
         :std/actor
         :std/encoding/json
         :std/sync/atomic
@@ -37,7 +37,9 @@
         make-cluster-residency-mesh-bridge
         publish-federated-strategy-over-mesh!
         spawn-federated-strategy-gossip-actor!
-        stop-federated-strategy-gossip-actor!)
+        stop-federated-strategy-gossip-actor!
+        expert-mesh-gossip-teardown-fault-count
+        reset-expert-mesh-gossip-teardown-fault-count!)
 
 (def (%broadcast-hint-if-attached! ehost peer-dids actor-name model-id layer expert state epoch node-id)
   (when (and ehost (pair? peer-dids))
@@ -364,8 +366,8 @@
                                          (cap-dir #f)
                                          (ring #f)
                                          (stale-limit : :integer := 5))
-  (let ((slab-tbl (make-hash-table-eq)))
-    (.mix (.o governor: gov
+  (let* ((slab-tbl (make-hash-table-eq))
+         (o (.mix (.o governor: gov
               mesh-dir: dir
               capacity-dir: cap-dir
               shm-ring: ring
@@ -379,7 +381,9 @@
               max-stale-epochs: stale-limit
               ehost: ensemble-host
               peer-dids: target-peer-dids)
-          ClusterResidencyMeshBridgeProto.)))
+           ClusterResidencyMeshBridgeProto.)))
+    (force-object o)
+    o))
 
 ;;; =========================================================================
 ;;; Encrypted mTLS Federated Strategy Gossip Transport (ADR-0074 )
@@ -442,6 +446,12 @@
             (event-burst-actor-stop-flag act)
             act)))
 
+(def %expert-mesh-gossip-teardown-faults (make-atomic-fxbox 0))
+(def (expert-mesh-gossip-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %expert-mesh-gossip-teardown-faults (memory-order acquire)))
+(def (reset-expert-mesh-gossip-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %expert-mesh-gossip-teardown-faults 0 (memory-order release)) (void))
+
 (def (stop-federated-strategy-gossip-actor! hdl) => :void
   (cond
    ((and (vector? hdl) (fx>= (vector-length hdl) 3)
@@ -449,5 +459,9 @@
     (stop-event-burst-actor! (:- (vector-ref hdl 2) event-burst-actor)))
    ((and (vector? hdl) (fx>= (vector-length hdl) 2))
     (atomic-fxbox-set! (vector-ref hdl 1) 1 (memory-order release))
-    (with-catch void (lambda () (host-thread-join! (vector-ref hdl 0))))))
+    (with-catch
+      (lambda (_e)
+        (atomic-fxbox-fetch-add! %expert-mesh-gossip-teardown-faults 1 (memory-order relaxed))
+        (void))
+      (lambda () (host-thread-join! (vector-ref hdl 0))))))
   (void))

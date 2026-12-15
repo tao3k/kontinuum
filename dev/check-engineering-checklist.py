@@ -1820,6 +1820,59 @@ def main() -> int:
         else:
             residency_transport_mesh_cadence_violations.append((req_rel, "missing:file"))
 
+    # Entire runtime/residency/ zero-silent-catch, atomic KV-disk res-box handoff,
+    # and eager POO materialization hard gate.
+    residency_storage_session_actor_violations = []
+    for root_d, _dirs, fnames in os.walk("runtime/residency"):
+        for fn in sorted(fnames):
+            if not fn.endswith(".ss"):
+                continue
+            rel = os.path.join(root_d, fn)
+            with open(rel, "r", encoding="utf-8", errors="replace") as rf:
+                txt = rf.read()
+            if re.search(r"\(with-catch\s+void\b", txt):
+                residency_storage_session_actor_violations.append((rel, "silent-catch"))
+
+    if os.path.exists("runtime/residency/features/kv-disk-store/store.ss"):
+        with open("runtime/residency/features/kv-disk-store/store.ss", "r", encoding="utf-8", errors="replace") as rf:
+            kds_txt = rf.read()
+        if re.search(r"\((?:box|set-box!|unbox)\b", kds_txt):
+            residency_storage_session_actor_violations.append(
+                ("runtime/residency/features/kv-disk-store/store.ss", "non-atomic-box")
+            )
+
+    for req_rel, req_tokens in (
+        ("runtime/residency/delta-strata-safetensors.ss", ("delta-strata-tmp-cleanup-fault-count",)),
+        ("runtime/residency/peft-adapter-bundle.ss", ("peft-adapter-bundle-tmp-cleanup-fault-count", "(force-object PeftAdapterBundleProto.)", "(force-object o)")),
+        ("runtime/residency/stratum-lazy-exporter.ss", ("stratum-exporter-tmp-cleanup-fault-count",)),
+        ("runtime/residency/features/cartridge-plane/bank.ss", ("cartridge-bank-tmp-cleanup-fault-count", '"tmp_cleanup_faults"')),
+        ("runtime/residency/features/policy-timeline/timeline.ss", ("policy-timeline-tmp-cleanup-fault-count", "(force-object PolicyBoundTimelineProto.)", "(force-object o)")),
+        ("runtime/residency/device-shadow-anchor-bridge.ss", ("metal-shadow-anchor-teardown-fault-count", "(teardown-faults", "(force-object MetalShadowAnchorPolicy.)", "(force-object MetalShadowAnchorCoordinatorProto.)", "(force-object o)")),
+        ("runtime/residency/dram-tier-cascade-coordinator.ss", ("dram-tier-cascade-teardown-fault-count", '"teardown_faults"', "(force-object DramTierCascadePolicy.)", "(force-object DramTierCascadeCoordinatorProto.)", "(force-object o)")),
+        ("runtime/residency/features/subspace-head-bank/bank.ss", ("subspace-head-bank-close-fault-count",)),
+        ("runtime/residency/features/moe-strata-cache/cache.ss", ("moe-strata-lane-release-fault-count", "%moe-release-cpu-lane!", '"lane_release_faults"')),
+        ("runtime/residency/features/kv-disk-store/store.ss", ("kv-disk-completion-wait-fault-count", "%disk-await-comp!", '"completion_wait_faults"', "(make-atomic-box (cons #f 0))", "atomic-box-swap! res-box")),
+        ("runtime/residency/features/kv-slice-worker/worker.ss", ("kv-slice-completion-post-fault-count", "%kv-slice-post-completion!")),
+        ("runtime/residency/features/layer-stream-coherency/layer-slice-continuation.ss", ("layer-slice-abort-drain-fault-count", "%slice-abort-drain-step!", '"slice_abort_drain_faults"')),
+        ("runtime/residency/features/offheap-session/session.ss", ("offheap-session-teardown-fault-count", "%offheap-session-teardown-step!")),
+        ("runtime/residency/features/offheap-session/branch-steal-mesh.ss", ("branch-steal-teardown-fault-count", "%branch-steal-teardown-step!")),
+        ("runtime/residency/features/offheap-session/merkle-kv-prefix.ss", ("merkle-kv-teardown-fault-count", "%merkle-kv-teardown-step!")),
+        ("runtime/residency/features/request-cascade/single-flight-forest.ss", ("single-flight-teardown-fault-count", "%single-flight-teardown-step!")),
+        ("runtime/residency/features/request-cascade/spec-memo-tree.ss", ("spec-memo-teardown-fault-count", "%spec-memo-teardown-step!")),
+        ("runtime/residency/features/span-serving-actors/actor.ss", ("span-kernel-fault-count", "%span-kernel-step!", "(force-object SpanKernelTelemetryCollector.)")),
+        ("runtime/residency/features/hole-dag-actors/actor.ss", ("mcone-hole-teardown-fault-count", "(force-object MConeHoleActorTelemetryCollector.)")),
+        ("runtime/residency/features/triple-overlap-scheduler/scheduler.ss", ("triple-overlap-teardown-fault-count", "%triple-overlap-teardown-step!")),
+        ("runtime/residency/features/expert-mesh/bridge.ss", ("expert-mesh-gossip-teardown-fault-count", "(force-object o)")),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    residency_storage_session_actor_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            residency_storage_session_actor_violations.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1906,6 +1959,7 @@ def main() -> int:
         f"CONCURRENCY_POOL_ACTOR_TEARDOWN_AND_ATOMIC_STATE_VIOLATIONS={len(concurrency_pool_actor_teardown_and_atomic_state_violations)} "
         f"HTTP_AND_SCHEDULER_PLANE_FAULT_ACCOUNTING_AND_ATOMIC_STATE_VIOLATIONS={len(http_and_scheduler_plane_violations)} "
         f"RESIDENCY_TRANSPORT_MESH_AND_CADENCE_FAULT_SAFETY_VIOLATIONS={len(residency_transport_mesh_cadence_violations)} "
+        f"RESIDENCY_STORAGE_SESSION_AND_ACTOR_FAULT_SAFETY_VIOLATIONS={len(residency_storage_session_actor_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2279,6 +2333,10 @@ def main() -> int:
     if residency_transport_mesh_cadence_violations:
         hard_failures.append(
             f"RESIDENCY_TRANSPORT_MESH_AND_CADENCE_FAULT_SAFETY_VIOLATIONS={residency_transport_mesh_cadence_violations[:10]}"
+        )
+    if residency_storage_session_actor_violations:
+        hard_failures.append(
+            f"RESIDENCY_STORAGE_SESSION_AND_ACTOR_FAULT_SAFETY_VIOLATIONS={residency_storage_session_actor_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

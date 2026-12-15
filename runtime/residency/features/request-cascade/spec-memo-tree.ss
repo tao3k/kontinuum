@@ -39,11 +39,24 @@
         spawn-spec-memo-actor!
         stop-spec-memo-actor!
         remote-spec-memo-graft!
-        spec-memo-pressure-suppressions)
+        spec-memo-pressure-suppressions
+        spec-memo-teardown-fault-count
+        reset-spec-memo-teardown-fault-count!)
 
 (def +smt-st-miss+ 0)
 (def +smt-st-hit+  1)
 (def *smt-pressure-suppressions* (make-atomic-fxbox 0))
+(def %spec-memo-teardown-faults (make-atomic-fxbox 0))
+(def (spec-memo-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %spec-memo-teardown-faults (memory-order acquire)))
+(def (reset-spec-memo-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %spec-memo-teardown-faults 0 (memory-order release)) (void))
+(def (%spec-memo-teardown-step! thunk) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %spec-memo-teardown-faults 1 (memory-order relaxed))
+      (void))
+    (lambda () (thunk) (void))))
 
 (def (spec-memo-pressure-suppressions) => :fixnum
   (atomic-fxbox-ref *smt-pressure-suppressions* (memory-order acquire)))
@@ -186,8 +199,8 @@
 (def (stop-spec-memo-actor! (a : spec-memo-actor)) => :void
   (when (fx= (atomic-fxbox-swap! a.closed-b 1 (memory-order acquire-release)) 0)
     (when a.thread
-      (with-catch void (lambda () (thread-send-fast! a.thread 'stop)))
-      (with-catch void (lambda () (host-thread-join! a.thread 2.0)))))
+      (%spec-memo-teardown-step! (lambda () (thread-send-fast! a.thread 'stop)))
+      (%spec-memo-teardown-step! (lambda () (host-thread-join! a.thread 2.0)))))
   (void))
 
 ;; Remote 1-RTT 0-GPU-FLOP draft graft over Lane-0 mTLS (48B REQ -> 32..284B REPLY).

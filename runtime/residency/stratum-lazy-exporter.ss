@@ -14,7 +14,9 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export c4-manifest-write!
-        c4-manifest-read-digests)
+        c4-manifest-read-digests
+        stratum-exporter-tmp-cleanup-fault-count
+        reset-stratum-exporter-tmp-cleanup-fault-count!)
 
 (def %c4-manifest-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -23,6 +25,11 @@
   (if (symbol? id) (symbol->string id) (object->string id)))
 
 (def %c4-manifest-atomic-seq-b (make-atomic-fxbox 0))
+(def %stratum-exporter-tmp-cleanup-faults (make-atomic-fxbox 0))
+(def (stratum-exporter-tmp-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %stratum-exporter-tmp-cleanup-faults (memory-order acquire)))
+(def (reset-stratum-exporter-tmp-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %stratum-exporter-tmp-cleanup-faults 0 (memory-order release)) (void))
 
 (def (%c4-manifest-write-atomic! (path : :string) (content : :string)) => :void
   (let* ((seq (fx+ (atomic-fxbox-fetch-add! %c4-manifest-atomic-seq-b 1 (memory-order relaxed)) 1))
@@ -39,7 +46,11 @@
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+          (with-catch
+            (lambda (_e)
+              (atomic-fxbox-fetch-add! %stratum-exporter-tmp-cleanup-faults 1 (memory-order relaxed))
+              (void))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (c4-manifest-write! (load-order : :list)
                          (unload-order : :list)

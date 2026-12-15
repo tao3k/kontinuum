@@ -17,7 +17,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         ./effects.ss
@@ -43,7 +43,9 @@
   default-span-kernel-telemetry-sink
   SpanKernelTelemetryCollector.
   span-kernel-telemetry-snapshot
-  reset-span-kernel-telemetry!)
+  reset-span-kernel-telemetry!
+  span-kernel-fault-count
+  reset-span-kernel-fault-count!)
 
 ;; ============================================================================
 ;; 1. Telemetry Collector & Snapshot
@@ -54,6 +56,19 @@
   implementation-name: 'still-slab-backed-span-actor-kernel-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-span-kernel-telemetry-sink)
+(force-object SpanKernelTelemetryCollector.)
+
+(def %span-kernel-faults (make-atomic-fxbox 0))
+(def (span-kernel-fault-count) => :fixnum
+  (atomic-fxbox-ref %span-kernel-faults (memory-order acquire)))
+(def (reset-span-kernel-fault-count!) => :void
+  (atomic-fxbox-set! %span-kernel-faults 0 (memory-order release)) (void))
+(def (%span-kernel-step! thunk) => :void
+  (with-catch
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! %span-kernel-faults 1 (memory-order relaxed))
+      (void))
+    (lambda () (thunk) (void))))
 
 (def (reset-span-kernel-telemetry!) => :void
   (telemetry-sink-reset! default-span-kernel-telemetry-sink)
@@ -147,7 +162,7 @@
                                        (lambda ()
                                          (with-catch
                                            (lambda (ex)
-                                             (with-catch void
+                                             (%span-kernel-step!
                                                (lambda ()
                                                  (send-reply! (make-actor-fault-reply 0 1 ex) in-reply))))
                                            (lambda ()
@@ -155,7 +170,7 @@
                                                (send-reply! receipt in-reply)))))
                                        context: (list (cons 'req-id (span-turn-request-req-id req-obj))))))
                                (when (actor-backpressure-shed? dispatched)
-                                 (with-catch void (lambda () (send-reply! dispatched in-reply)))))
+                                 (%span-kernel-step! (lambda () (send-reply! dispatched in-reply)))))
                              (serve))
                             ('stop
                              (when (fx= (atomic-fxbox-swap! (span-kernel-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
@@ -175,7 +190,7 @@
 (def (stop-span-kernel-supervisor! (sup : span-kernel-supervisor)) => :boolean
   (if (fx= (atomic-fxbox-swap! (span-kernel-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
     (begin
-      (with-catch void (lambda () (span-kernel-call sup 'stop timeout: 5.0)))
+      (%span-kernel-step! (lambda () (span-kernel-call sup 'stop timeout: 5.0)))
       (let ((apool (span-kernel-supervisor-adaptive-pool sup)))
         (when (adaptive-actor-supervisor? apool)
           (stop-adaptive-actor-supervisor! apool)))

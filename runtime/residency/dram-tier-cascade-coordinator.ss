@@ -23,7 +23,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .o .@ .call .has? object?)
+        (only-in :clan/poo/object .def .o .@ .call .has? object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/residency/dram-double-buffer-streamer
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
@@ -35,7 +35,9 @@
         DramTierCascadePolicy.
         DramTierCascadeCoordinatorProto.
         make-dram-tier-cascade-coordinator
-        dram-tier-cascade-coordinator?)
+        dram-tier-cascade-coordinator?
+        dram-tier-cascade-teardown-fault-count
+        reset-dram-tier-cascade-teardown-fault-count!)
 
 ;; Deterministic FNV-64 Merkle slab digest over `(seq-id, epoch, slab-idx, payload-u8)`.
 (def (compute-cascade-slab-digest (seq-id : :string)
@@ -75,6 +77,13 @@
   landmark-overhead-bytes-per-slab: 128
   default-sink-count: 2
   default-top-k: 4)
+(force-object DramTierCascadePolicy.)
+
+(def %dram-tier-cascade-teardown-faults (make-atomic-fxbox 0))
+(def (dram-tier-cascade-teardown-fault-count) => :fixnum
+  (atomic-fxbox-ref %dram-tier-cascade-teardown-faults (memory-order acquire)))
+(def (reset-dram-tier-cascade-teardown-fault-count!) => :void
+  (atomic-fxbox-set! %dram-tier-cascade-teardown-faults 0 (memory-order release)) (void))
 
 (.defgeneric cascade-select-nvme-slabs (policy entry top-k))
 
@@ -474,18 +483,24 @@
               ("nvme_demotions" (unbox (.@ self nvme-demotions-box)))
               ("nvme_promotions" (unbox (.@ self nvme-promotions-box)))
               ("nvme_rollbacks" (unbox (.@ self nvme-rollbacks-box)))
-              ("nvme_digest_rejects" (unbox (.@ self nvme-digest-rejects-box)))))))
+              ("nvme_digest_rejects" (unbox (.@ self nvme-digest-rejects-box)))
+              ("teardown_faults" (dram-tier-cascade-teardown-fault-count))))))
 
   .close!:
   (lambda ()
     (when (fx= (atomic-fxbox-swap! (.@ self closed-b) 1 (memory-order acquire-release)) 0)
-      (with-catch void (lambda () (.call (.@ self streamer) .close!)))
+      (with-catch
+        (lambda (_e)
+          (atomic-fxbox-fetch-add! %dram-tier-cascade-teardown-faults 1 (memory-order relaxed))
+          (void))
+        (lambda () (.call (.@ self streamer) .close!)))
       (with-completion-fifo-gate (.@ self mu)
         (hash-clear! (.@ self entries))
         (set-box! (.@ self shadow-bytes-box) 0)
         (set-box! (.@ self dram-only-bytes-box) 0)
         (set-box! (.@ self landmark-bytes-box) 0)))
     (void)))
+(force-object DramTierCascadeCoordinatorProto.)
 
 (def (make-dram-tier-cascade-coordinator
        floor-budget-bytes: (budget (* 256 1048576))
@@ -495,7 +510,7 @@
   (let* ((eff-floor (max 131072 budget))
          (eff-bank  (max 4096 (min bank-b (quotient eff-floor 4))))
          (st        (make-dram-double-buffer-streamer eff-bank)))
-    (.o (:: @ DramTierCascadeCoordinatorProto.)
+    (let ((o (.o (:: @ DramTierCascadeCoordinatorProto.)
         policy: pol
         mu: (make-completion-fifo-gate 'dram-tier-cascade-coordinator)
         closed-b: (make-atomic-fxbox 0)
@@ -514,6 +529,7 @@
         nvme-rollbacks-box: (box 0)
         nvme-digest-rejects-box: (box 0)
         arbitrator: arb)))
+      (force-object o) o)))
 
 (def (dram-tier-cascade-coordinator? x) => :boolean
   (if (and (object? x)

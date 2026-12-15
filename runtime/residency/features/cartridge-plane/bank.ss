@@ -32,7 +32,9 @@
         bank-get-cartridge
         bank-compose-order!
         bank-telemetry-snapshot
-        make-cartridge-mount-effect-handler)
+        make-cartridge-mount-effect-handler
+        cartridge-bank-tmp-cleanup-fault-count
+        reset-cartridge-bank-tmp-cleanup-fault-count!)
 
 (def +gdn-cartridge-disk-schema+ "kontinuum.gdn-algebraic-cartridge.v1")
 (def +emmu-effect-mount-cartridge+ 'emmu/mount-cartridge)
@@ -96,6 +98,11 @@
                                  ("f32_bytes"        (gdn-cartridge-f32-bytes nh dk dv))))))))))
 
 (def %cart-atomic-seq (make-atomic-fxbox 0))
+(def %cartridge-bank-tmp-cleanup-faults (make-atomic-fxbox 0))
+(def (cartridge-bank-tmp-cleanup-fault-count) => :fixnum
+  (atomic-fxbox-ref %cartridge-bank-tmp-cleanup-faults (memory-order acquire)))
+(def (reset-cartridge-bank-tmp-cleanup-fault-count!) => :void
+  (atomic-fxbox-set! %cartridge-bank-tmp-cleanup-faults 0 (memory-order release)) (void))
 
 (def (%cart-write-atomic-string! (out-path : :string) (payload : :string))
   (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %cart-atomic-seq 1 (memory-order acquire-release))))
@@ -111,7 +118,11 @@
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
+          (with-catch
+            (lambda (_e)
+              (atomic-fxbox-fetch-add! %cartridge-bank-tmp-cleanup-faults 1 (memory-order relaxed))
+              (void))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def +gdn-cartridge-top-keys+
   '("schema" "cartridge_id" "domain_tag" "policy_seal" "n_heads" "dk" "dv"
@@ -388,7 +399,8 @@
               ("composed_cache_hits"    (unbox (gdn-cartridge-bank-rec-comp-hits-b bank)))
               ("composed_cache_misses"  (unbox (gdn-cartridge-bank-rec-comp-misses-b bank)))
               ("tokens_avoided_prefill" (unbox (gdn-cartridge-bank-rec-tokens-avoided-b bank)))
-              ("evictions"              (unbox (gdn-cartridge-bank-rec-evictions-b bank))))))))
+              ("evictions"              (unbox (gdn-cartridge-bank-rec-evictions-b bank)))
+              ("tmp_cleanup_faults"     (cartridge-bank-tmp-cleanup-fault-count)))))))
 
 ;; Koka-style zero-capture tail-resumptive handler for `'emmu/mount-cartridge` (`ADR-0129`).
 ;; Payload: `(list module-ids s-f32 req-domain req-policy-seal)` or with trailing `commit?`.
