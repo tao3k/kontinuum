@@ -128,7 +128,25 @@ bind_code_protocol prewarmEgraphAutolockProtocol (Nat × Nat, Bool)
   require_probes: [boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup",
                    faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventeen Live Subsystems -/
+bind_code_protocol geometricWaveHorizonProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          geometricWaveHorizonEntry
+  require_probes: [boundaryKillProbe "geometric-wave-horizon:boundary-occupancy-and-governor-math",
+                   concurrencyKillProbe "geometric-wave-horizon:concurrent-prewarm-stats-and-shape-memo-poisoning"]
+
+bind_code_protocol directReplyQuorumAndFenceProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          directReplyQuorumAndFenceEntry
+  require_probes: [boundaryKillProbe "direct-reply-quorum-and-fence:oob-overflow-and-monotone-quorum",
+                   concurrencyKillProbe "direct-reply-quorum-and-fence:concurrent-race-calm-and-fence-stress"]
+
+bind_code_protocol microStreamBrokerProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          microStreamBrokerEntry
+  require_probes: [boundaryKillProbe "micro-stream-broker:fair-alternation-and-atomic-receipt-fail-closed",
+                   concurrencyKillProbe "micro-stream-broker:concurrent-dekker-wake-piggyback-and-nonneg-pending"]
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Twenty Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

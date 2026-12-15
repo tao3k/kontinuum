@@ -1,5 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 import ActorRaceQuorumStream.ProtocolC3AndMicroStreamBrokerSafety
 
 namespace Kontinuum.ActorRaceQuorumStreamProtocol
@@ -540,5 +542,13 @@ theorem duplicateEpochCancelIsSingleWinner
     · simp [stepRaceCancelFence, hNe, hLive, hStale]
     · simp [stepRaceCancelFence, hNe, hLive, hStale]
 
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract directReplyQuorumAndFenceCodeContract
+  entry:  directReplyQuorumAndFenceEntry
+  proves: [raceArbiterInitValid, stepRaceArbiterPreservesInvariant,
+           raceArbiterTracePreservesInvariant, zeroShardArbiterNeverElectsWinner,
+           calmTracePreservesInvariant, calmClosedFrontierImmutable,
+           raceCancelFenceTracePreservesInvariant, duplicateEpochCancelIsSingleWinner]
 
 end Kontinuum.ActorRaceQuorumStreamProtocol

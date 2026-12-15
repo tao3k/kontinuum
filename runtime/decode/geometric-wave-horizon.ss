@@ -365,36 +365,32 @@
 ;; and returns `(cons templates-compiled replay-psos-compiled)`.
 (def (dyadic-prewarm-run! (coord : dyadic-prewarm-coordinator) prewarm-thunk) => :symbol
   (using (c coord :- dyadic-prewarm-coordinator)
-    (:- (cond
-          ((not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0))
-           (atomic-fxbox-fetch-add! c.post-close-rejected-b 1 (memory-order relaxed))
-           'closed)
-          ((fx= (atomic-fxbox-ref c.prewarm-rev-b (memory-order acquire))
-                (atomic-fxbox-ref c.policy-rev-b (memory-order acquire)))
-           'already-warm)
-          (else
-           (with-completion-fifo-gate c.mu
-             (let ((closed-v (atomic-fxbox-ref c.closed-b (memory-order acquire)))
-                   (pol-rev  (atomic-fxbox-ref c.policy-rev-b (memory-order acquire)))
-                   (warm-rev (atomic-fxbox-ref c.prewarm-rev-b (memory-order acquire))))
-               (cond
-                 ((not (fx= closed-v 0))
-                  (atomic-fxbox-fetch-add! c.post-close-rejected-b 1 (memory-order relaxed))
-                  'closed)
-                 ((fx= warm-rev pol-rev)
-                  'already-warm)
-                 (else
-                  (let ((res (if (procedure? prewarm-thunk) (prewarm-thunk) '(0 . 0))))
-                    (when (pair? res)
-                      (let ((tc (car res))
-                            (rc (cdr res)))
-                        (when (and (fixnum? tc) (fx> tc 0))
-                          (atomic-fxbox-fetch-add! c.compiled-templates-b tc (memory-order relaxed)))
-                        (when (and (fixnum? rc) (fx> rc 0))
-                          (atomic-fxbox-fetch-add! c.compiled-replay-psos-b rc (memory-order relaxed)))))
-                    (atomic-fxbox-fetch-add! c.prewarm-count-b 1 (memory-order release))
-                    (atomic-fxbox-set! c.prewarm-rev-b pol-rev (memory-order release))
-                    'prewarmed)))))))
+    (:- (if (and (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)
+                 (fx= (atomic-fxbox-ref c.prewarm-rev-b (memory-order acquire))
+                      (atomic-fxbox-ref c.policy-rev-b (memory-order acquire))))
+          'already-warm
+          (with-completion-fifo-gate c.mu
+            (let ((closed-v (atomic-fxbox-ref c.closed-b (memory-order acquire)))
+                  (pol-rev  (atomic-fxbox-ref c.policy-rev-b (memory-order acquire)))
+                  (warm-rev (atomic-fxbox-ref c.prewarm-rev-b (memory-order acquire))))
+              (cond
+                ((not (fx= closed-v 0))
+                 (atomic-fxbox-fetch-add! c.post-close-rejected-b 1 (memory-order relaxed))
+                 'closed)
+                ((fx= warm-rev pol-rev)
+                 'already-warm)
+                (else
+                 (let ((res (if (procedure? prewarm-thunk) (prewarm-thunk) '(0 . 0))))
+                   (when (pair? res)
+                     (let ((tc (car res))
+                           (rc (cdr res)))
+                       (when (and (fixnum? tc) (fx> tc 0))
+                         (atomic-fxbox-fetch-add! c.compiled-templates-b tc (memory-order relaxed)))
+                       (when (and (fixnum? rc) (fx> rc 0))
+                         (atomic-fxbox-fetch-add! c.compiled-replay-psos-b rc (memory-order relaxed)))))
+                   (atomic-fxbox-fetch-add! c.prewarm-count-b 1 (memory-order release))
+                   (atomic-fxbox-set! c.prewarm-rev-b pol-rev (memory-order release))
+                   'prewarmed))))))
         :symbol)))
 
 (def (dyadic-prewarm-close! (coord : dyadic-prewarm-coordinator)) => :boolean
@@ -408,16 +404,17 @@
 
 (def (dyadic-prewarm-stats (coord : dyadic-prewarm-coordinator))
   (using (c coord :- dyadic-prewarm-coordinator)
-    `((name                . ,c.name)
-      (closed              . ,(dyadic-prewarm-closed? coord))
-      (close-count         . ,(atomic-fxbox-ref c.close-count-b (memory-order acquire)))
-      (policy-rev          . ,(atomic-fxbox-ref c.policy-rev-b (memory-order acquire)))
-      (prewarm-rev         . ,(atomic-fxbox-ref c.prewarm-rev-b (memory-order acquire)))
-      (prewarm-count       . ,(atomic-fxbox-ref c.prewarm-count-b (memory-order acquire)))
-      (prewarm-gpu-waves   . ,(atomic-fxbox-ref c.prewarm-gpu-waves-b (memory-order acquire)))
-      (post-close-rejected . ,(atomic-fxbox-ref c.post-close-rejected-b (memory-order acquire)))
-      (compiled-templates  . ,(atomic-fxbox-ref c.compiled-templates-b (memory-order acquire)))
-      (compiled-replay-psos . ,(atomic-fxbox-ref c.compiled-replay-psos-b (memory-order acquire))))))
+    (with-completion-fifo-gate c.mu
+      `((name                . ,c.name)
+        (closed              . ,(not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)))
+        (close-count         . ,(atomic-fxbox-ref c.close-count-b (memory-order acquire)))
+        (policy-rev          . ,(atomic-fxbox-ref c.policy-rev-b (memory-order acquire)))
+        (prewarm-rev         . ,(atomic-fxbox-ref c.prewarm-rev-b (memory-order acquire)))
+        (prewarm-count       . ,(atomic-fxbox-ref c.prewarm-count-b (memory-order acquire)))
+        (prewarm-gpu-waves   . ,(atomic-fxbox-ref c.prewarm-gpu-waves-b (memory-order acquire)))
+        (post-close-rejected . ,(atomic-fxbox-ref c.post-close-rejected-b (memory-order acquire)))
+        (compiled-templates  . ,(atomic-fxbox-ref c.compiled-templates-b (memory-order acquire)))
+        (compiled-replay-psos . ,(atomic-fxbox-ref c.compiled-replay-psos-b (memory-order acquire)))))))
 
 ;; -------------------------------------------------------------------------
 ;; Sealed POO Contract & Coordinator Prototype

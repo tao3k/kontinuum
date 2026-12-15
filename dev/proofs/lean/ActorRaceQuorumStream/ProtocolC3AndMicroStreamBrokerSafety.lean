@@ -31,6 +31,8 @@ import LeanPoo.Prototype.SharedCellRefinement
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Invalidation
 import LeanPoo.Functional.ComponentPublication
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.ActorRaceQuorumStreamProtocol
 
@@ -536,5 +538,11 @@ theorem uninstalledSleepAlwaysWakesPiggybackers
     sNext.wakeSlot = .idle ∧ sNext.wokenGen = g := by
   simp [stepBroker, hSlp]
 
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract microStreamBrokerCodeContract
+  entry:  microStreamBrokerEntry
+  proves: [brokerInitValid, stepBrokerPreservesInvariant, brokerTracePreservesInvariant,
+           explicitWakeNeverDropsIntoIdle, uninstalledSleepAlwaysWakesPiggybackers]
 
 end Kontinuum.ActorRaceQuorumStreamProtocol

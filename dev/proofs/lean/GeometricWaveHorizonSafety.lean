@@ -10,6 +10,9 @@
   under `-DwarningAsError=true`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Decode.GeometricWaveHorizon
 
 def bpScale : Nat := 10000
@@ -781,5 +784,14 @@ theorem runPrewarmTrace_from_init_prewarm_le_policy (acts : List PrewarmAction) 
     (runPrewarmTrace initPrewarmState acts).policyRev :=
   prewarmStrongInv_count_le_policy _
     (runPrewarmTrace_preserves_strong initPrewarmState acts initPrewarmState_strong)
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  geometricWaveHorizonEntry
+  proves: [optimalPrefillChunks_conserves_tokens, optimalPrefillChunks_dominates_greedy,
+           applyPrewarm_zero_gpu_waves, applyPrewarm_fail_closed, applyClose_exact_once_count,
+           runPrewarmTrace_from_init_zero_gpu_waves, runPrewarmTrace_from_init_close_le_one,
+           runPrewarmTrace_from_init_prewarm_le_policy]
 
 end Kontinuum.Decode.GeometricWaveHorizon

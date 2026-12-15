@@ -28,7 +28,7 @@
         :std/sync/threads
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-yield!))
 
 (export ;; Monotonic epoch-fenced cancellation registry
         (struct-out race-cancel-fence)
@@ -212,28 +212,30 @@
                                  (active-epoch : :fixnum)
                                  (th : :thread))
   => :boolean
-  (using (f rf :- race-cancel-fence)
-    (let* ((sh  (%race-fence-shard race-id))
-           (mu  (vector-ref f.wake-mus sh))
-           (tbl (vector-ref f.wake-tbls sh))
-           (cancelled-ep
-            (with-completion-fifo-gate mu
-              (let* ((b  (race-acquire-fence-box! rf race-id))
-                     (mc (fx-counter-ref b)))
-                (if (and (fx> mc 0) (fx<= active-epoch mc))
-                  mc
-                  (begin
-                    (hash-put! tbl race-id
-                               (cons (cons active-epoch th) (or (hash-get tbl race-id) '())))
-                    0))))))
-      (if (fx> (:- cancelled-ep :fixnum) 0)
-        (begin
-          (with-catch void
-            (lambda ()
-              (thread-send-fast! th (list 'kont-race-cancel race-id cancelled-ep))
-              (%rcf-inc-wakes! f)))
-          #t)
-        #f))))
+  (if (fx<= active-epoch 0)
+    #f
+    (using (f rf :- race-cancel-fence)
+      (let* ((sh  (%race-fence-shard race-id))
+             (mu  (vector-ref f.wake-mus sh))
+             (tbl (vector-ref f.wake-tbls sh))
+             (cancelled-ep
+              (with-completion-fifo-gate mu
+                (let* ((b  (race-acquire-fence-box! rf race-id))
+                       (mc (fx-counter-ref b)))
+                  (if (and (fx> mc 0) (fx<= active-epoch mc))
+                    mc
+                    (begin
+                      (hash-put! tbl race-id
+                                 (cons (cons active-epoch th) (or (hash-get tbl race-id) '())))
+                      0))))))
+        (if (fx> (:- cancelled-ep :fixnum) 0)
+          (begin
+            (with-catch void
+              (lambda ()
+                (thread-send-fast! th (list 'kont-race-cancel race-id cancelled-ep))
+                (%rcf-inc-wakes! f)))
+            #t)
+          #f)))))
 
 ;; Clean up `race-id` fence strictly if `cleared-epoch > 0` and no newer cancel
 ;; (`> cleared-epoch`) or waiter raced in. Non-positive `cleared-epoch` fails closed.
@@ -418,9 +420,20 @@
                   #t)
                 (lp))))))))))
 
+;; Wait until a claimed winner completes its two-instruction release publish of
+;; `payload-slot` + `winner-slot` so concurrent shard drain never masks a won race.
+(def (%sra-finish-claimed-winner! (a : stream-race-arbiter))
+  (let lp ()
+    (let ((w (:- (struct-atomic-ref stream-race-arbiter a winner-slot acquire) :fixnum)))
+      (if (fx>= w 0)
+        (values 'won w (struct-atomic-ref stream-race-arbiter a payload-slot acquire) a.race-epoch)
+        (begin
+          (host-thread-yield!)
+          (lp))))))
+
 ;; Zero-mutex wait until first winner publish lands, all shards finish with no winner,
-;; or optional `timeout-s` expires. Always checks `winner-slot` first so a winner
-;; is never masked by concurrent shard drain.
+;; or optional `timeout-s` expires. Always checks `winner-slot` and `claim-slot` first
+;; so a claimed winner is never masked by concurrent shard drain.
 (def (stream-race-await-winner! (arb : stream-race-arbiter) (timeout-s #f))
   (using (a arb :- stream-race-arbiter)
     (let ((w0 (:- (struct-atomic-ref stream-race-arbiter a winner-slot acquire) :fixnum)))
@@ -429,9 +442,13 @@
         (let ((d0 (:- (struct-atomic-ref stream-race-arbiter a done-slot acquire) :fixnum)))
           (if (fx>= d0 a.total-shards)
             (let ((w1 (:- (struct-atomic-ref stream-race-arbiter a winner-slot acquire) :fixnum)))
-              (if (fx>= w1 0)
-                (values 'won w1 (struct-atomic-ref stream-race-arbiter a payload-slot acquire) a.race-epoch)
-                (values 'no-winner -1 #f a.race-epoch)))
+              (cond
+               ((fx>= w1 0)
+                (values 'won w1 (struct-atomic-ref stream-race-arbiter a payload-slot acquire) a.race-epoch))
+               ((fx>= (:- (struct-atomic-ref stream-race-arbiter a claim-slot acquire) :fixnum) 0)
+                (%sra-finish-claimed-winner! a))
+               (else
+                (values 'no-winner -1 #f a.race-epoch))))
             (begin
               (if timeout-s
                 (%completion-wait-deadline!
@@ -443,6 +460,8 @@
                 (cond
                  ((fx>= w2 0)
                   (values 'won w2 (struct-atomic-ref stream-race-arbiter a payload-slot acquire) a.race-epoch))
+                 ((fx>= (:- (struct-atomic-ref stream-race-arbiter a claim-slot acquire) :fixnum) 0)
+                  (%sra-finish-claimed-winner! a))
                  ((fx>= (:- (struct-atomic-ref stream-race-arbiter a done-slot acquire) :fixnum) a.total-shards)
                   (values 'no-winner -1 #f a.race-epoch))
                  (else

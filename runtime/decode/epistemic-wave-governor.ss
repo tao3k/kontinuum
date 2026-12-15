@@ -239,23 +239,21 @@
                                             (draft-conf-bp : :fixnum := -1))
   (using (g gov :- epistemic-wave-governor)
     (let ((cap (effective-wave-batch-cap draft-len max-gamma seq-rem max-batch)))
-      (let-values (((chosen ep)
-                    (with-completion-fifo-gate g.mu
-                      (let ((cur-ep (atomic-fxbox-ref g.epoch-b (memory-order acquire))))
-                        (if (not (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0))
-                          (values 1 cur-ep)
-                          (let ((eff-p (if (fx< draft-conf-bp 0)
-                                         g.alpha-bp-val
-                                         (fuse-survival-confidence-bp g.alpha-bp-val draft-conf-bp))))
-                            (values (select-optimal-canonical-batch g.lat-us-vec eff-p cap)
-                                    cur-ep)))))))
-        (atomic-fxbox-fetch-add! g.waves-b 1 (memory-order relaxed))
-        (if (fx= chosen 1)
-          (atomic-fxbox-fetch-add! g.b1-waves-b 1 (memory-order relaxed))
-          (atomic-fxbox-fetch-add! g.batched-waves-b 1 (memory-order relaxed)))
-        (when (and (fx< chosen cap) (not (canonical-batch? cap)))
-          (atomic-fxbox-fetch-add! g.snaps-b 1 (memory-order relaxed)))
-        (values chosen ep)))))
+      (with-completion-fifo-gate g.mu
+        (let* ((cur-ep (atomic-fxbox-ref g.epoch-b (memory-order acquire)))
+               (chosen (if (not (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0))
+                         1
+                         (let ((eff-p (if (fx< draft-conf-bp 0)
+                                        g.alpha-bp-val
+                                        (fuse-survival-confidence-bp g.alpha-bp-val draft-conf-bp))))
+                           (select-optimal-canonical-batch g.lat-us-vec eff-p cap)))))
+          (atomic-fxbox-fetch-add! g.waves-b 1 (memory-order relaxed))
+          (if (fx= chosen 1)
+            (atomic-fxbox-fetch-add! g.b1-waves-b 1 (memory-order relaxed))
+            (atomic-fxbox-fetch-add! g.batched-waves-b 1 (memory-order relaxed)))
+          (when (and (fx< chosen cap) (not (canonical-batch? cap)))
+            (atomic-fxbox-fetch-add! g.snaps-b 1 (memory-order relaxed)))
+          (values chosen cur-ep))))))
 
 ;; Record observed hardware wave latency (`obs-us`) and accepted draft tokens
 ;; (`accepted-draft`) fenced by `(closed-b, captured-epoch)`.
@@ -312,33 +310,27 @@
 
 (def (epistemic-wave-governor-close! (gov : epistemic-wave-governor)) => :boolean
   (using (g gov :- epistemic-wave-governor)
-    (:- (fx= (atomic-fxbox-swap! g.closed-b 1 (memory-order acquire-release)) 0) :boolean)))
+    (:- (with-completion-fifo-gate g.mu
+          (fx= (atomic-fxbox-swap! g.closed-b 1 (memory-order acquire-release)) 0))
+        :boolean)))
 
 (def (epistemic-wave-governor-telemetry (gov : epistemic-wave-governor))
   (using (g gov :- epistemic-wave-governor)
-    (let-values (((alpha l0 l1 l2 l3 l4 l5)
-                  (with-completion-fifo-gate g.mu
-                    (values g.alpha-bp-val
-                            (s32vector-ref g.lat-us-vec 0)
-                            (s32vector-ref g.lat-us-vec 1)
-                            (s32vector-ref g.lat-us-vec 2)
-                            (s32vector-ref g.lat-us-vec 3)
-                            (s32vector-ref g.lat-us-vec 4)
-                            (s32vector-ref g.lat-us-vec 5)))))
-      `((closed         . ,(epistemic-wave-governor-closed? gov))
-        (epoch          . ,(epistemic-wave-governor-epoch gov))
-        (alpha-bp       . ,alpha)
+    (with-completion-fifo-gate g.mu
+      `((closed         . ,(not (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0)))
+        (epoch          . ,(atomic-fxbox-ref g.epoch-b (memory-order acquire)))
+        (alpha-bp       . ,g.alpha-bp-val)
         (waves-governed . ,(atomic-fxbox-ref g.waves-b (memory-order acquire)))
         (b1-waves       . ,(atomic-fxbox-ref g.b1-waves-b (memory-order acquire)))
         (batched-waves  . ,(atomic-fxbox-ref g.batched-waves-b (memory-order acquire)))
         (canonical-snaps . ,(atomic-fxbox-ref g.snaps-b (memory-order acquire)))
         (stale-rejected . ,(atomic-fxbox-ref g.stale-b (memory-order acquire)))
-        (lat-us-b1      . ,l0)
-        (lat-us-b2      . ,l1)
-        (lat-us-b4      . ,l2)
-        (lat-us-b8      . ,l3)
-        (lat-us-b16     . ,l4)
-        (lat-us-b32     . ,l5)))))
+        (lat-us-b1      . ,(s32vector-ref g.lat-us-vec 0))
+        (lat-us-b2      . ,(s32vector-ref g.lat-us-vec 1))
+        (lat-us-b4      . ,(s32vector-ref g.lat-us-vec 2))
+        (lat-us-b8      . ,(s32vector-ref g.lat-us-vec 3))
+        (lat-us-b16     . ,(s32vector-ref g.lat-us-vec 4))
+        (lat-us-b32     . ,(s32vector-ref g.lat-us-vec 5))))))
 
 ;; ============================================================================
 ;; 3. Revision-Fenced Tile Shape-Plan Memoizer (Wait-Free Read Snapshot)
@@ -391,25 +383,31 @@
             (begin
               (atomic-fxbox-fetch-add! m.hits-b 1 (memory-order relaxed))
               v)
-            (%shape-memo-slow-solve! m key solve-fn)))
-        (%shape-memo-slow-solve! m key solve-fn)))))
+            (%shape-memo-slow-solve! m key solve-fn rev)))
+        (%shape-memo-slow-solve! m key solve-fn rev)))))
 
-(def (%shape-memo-slow-solve! (m : shape-plan-memo) key solve-fn)
-  (let ((computed (solve-fn)))
-    (with-completion-fifo-gate m.mu
-      (let* ((rev  (atomic-fxbox-ref m.live-rev-b (memory-order acquire)))
-             (snap (atomic-box-ref m.snap-box (memory-order acquire)))
-             (base (if (fx= (car snap) rev) (cdr snap) (make-hash-table)))
-             (existing (hash-ref base key %shape-memo-absent)))
-        (if (not (eq? existing %shape-memo-absent))
-          (begin
-            (atomic-fxbox-fetch-add! m.hits-b 1 (memory-order relaxed))
-            existing)
-          (let ((next-ht (hash-copy base)))
-            (hash-put! next-ht key computed)
-            (atomic-box-set! m.snap-box (cons rev next-ht) (memory-order release))
-            (atomic-fxbox-fetch-add! m.misses-b 1 (memory-order relaxed))
-            computed))))))
+(def (%shape-memo-slow-solve! (m : shape-plan-memo) key solve-fn (start-rev : :fixnum))
+  (let lp ((srev start-rev))
+    (let ((computed (solve-fn)))
+      (let-values (((done? val next-rev)
+                    (with-completion-fifo-gate m.mu
+                      (let* ((rev  (atomic-fxbox-ref m.live-rev-b (memory-order acquire)))
+                             (snap (atomic-box-ref m.snap-box (memory-order acquire)))
+                             (base (if (fx= (car snap) rev) (cdr snap) (make-hash-table)))
+                             (existing (hash-ref base key %shape-memo-absent)))
+                        (cond
+                          ((not (eq? existing %shape-memo-absent))
+                           (atomic-fxbox-fetch-add! m.hits-b 1 (memory-order relaxed))
+                           (values #t existing rev))
+                          ((not (fx= rev srev))
+                           (values #f #f rev))
+                          (else
+                           (let ((next-ht (hash-copy base)))
+                             (hash-put! next-ht key computed)
+                             (atomic-box-set! m.snap-box (cons rev next-ht) (memory-order release))
+                             (atomic-fxbox-fetch-add! m.misses-b 1 (memory-order relaxed))
+                             (values #t computed rev))))))))
+        (if done? val (lp next-rev))))))
 
 (def (shape-plan-memo-stats (memo : shape-plan-memo))
   (using (m memo :- shape-plan-memo)

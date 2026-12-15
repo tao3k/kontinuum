@@ -321,6 +321,64 @@
         "anchor": "progPos' = initProgPos,",
         "mutant": "progPos' = initProgPos + 1,"
       }
+    },
+    {
+      "name": "geometric-wave-horizon",
+      "spec": "dev/proofs/quint/geometric_wave_horizon_spec.qnt",
+      "main": "geometric_wave_horizon_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/decode/geometric-wave-horizon.ss",
+        "runtime/decode/epistemic-wave-governor.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/geometric-wave-horizon-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "prewarmCount' = prewarmCount + 1,",
+        "mutant": "prewarmCount' = prewarmCount + 2,"
+      }
+    },
+    {
+      "name": "direct-reply-quorum-and-fence",
+      "spec": "dev/proofs/quint/actor-race-quorum-stream/direct_reply_quorum_and_fence_spec.qnt",
+      "main": "direct_reply_quorum_and_fence_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/concurrency/race-coordinator.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/direct-reply-quorum-and-fence-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "val nextDone = if (fresh) doneCount + 1 else doneCount",
+        "mutant": "val nextDone = if (fresh) doneCount + 2 else doneCount"
+      }
+    },
+    {
+      "name": "micro-stream-broker",
+      "spec": "dev/proofs/quint/actor-race-quorum-stream/micro_stream_broker_spec.qnt",
+      "main": "micro_stream_broker_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/concurrency/micro-stream.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/micro-stream-broker-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "submittedItems' = submittedItems + 1,",
+        "mutant": "submittedItems' = submittedItems + 2,"
+      }
     }
   ]
 }

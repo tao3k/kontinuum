@@ -164,13 +164,13 @@
   (using (m mq :- two-queue-merger)
     (if (eq? lane 'watched)
       (begin
-        (lfq-enqueue! m.watched-q item)
         (%tqm-add-pending-watched! m 1)
-        (%tqm-add-enq-watched! m))
+        (%tqm-add-enq-watched! m)
+        (lfq-enqueue! m.watched-q item))
       (begin
-        (lfq-enqueue! m.peer-q item)
         (%tqm-add-pending-peer! m 1)
-        (%tqm-add-enq-peer! m))))
+        (%tqm-add-enq-peer! m)
+        (lfq-enqueue! m.peer-q item))))
   (void))
 
 (def (two-queue-pending-count (mq : two-queue-merger)) => :fixnum
@@ -188,14 +188,14 @@
 (def (two-queue-drain-batch! (mq : two-queue-merger) (max-items : :fixnum := 0)) => :list
   (using (m mq :- two-queue-merger)
     (let ((cap (if (fx> max-items 0) max-items 1073741823)))
-      (let lp ((turn (:- m.turn-slot :fixnum))
+      (let lp ((turn (:- (struct-atomic-ref two-queue-merger m turn-slot relaxed) :fixnum))
                (taken 0 :- :fixnum)
                (empty-streak 0 :- :fixnum)
                (acc '() :- :list))
         => :list
         (if (or (fx>= taken cap) (fx>= empty-streak 2))
           (begin
-            (set! m.turn-slot turn)
+            (struct-atomic-set! two-queue-merger m turn-slot turn relaxed)
             (when (fx> taken 0)
               (%tqm-add-imported! m taken))
             (reverse acc))
@@ -411,32 +411,39 @@
           (micro-stream-drain-batch! brk max-batch))))))
 
 ;; Batch-deliver receipts verifying exact 1-to-1 `wait-key` alignment via `thread-send-fast!`.
+;; Pre-validates length equality and all wait-keys before delivering any receipt so
+;; mismatches fail closed atomically with zero partial deliveries.
 (def (micro-stream-publish-receipts! (brk : micro-stream-broker)
                                      (rows : :list)
                                      (receipts : :list))
   => :fixnum
   (using (b brk :- micro-stream-broker)
-    (let lp ((rs rows :- :list) (cs receipts :- :list) (sent 0 :- :fixnum))
-      => :fixnum
+    (let chk ((rs rows :- :list) (cs receipts :- :list))
       (cond
-       ((and (null? rs) (null? cs))
-        (when (fx> sent 0) (%msb-add-receipts! b sent))
-        sent)
+       ((and (null? rs) (null? cs)) (void))
        ((or (null? rs) (null? cs))
-        (error "micro-stream receipt batch length mismatch")
-        0)
+        (error "micro-stream receipt batch length mismatch"))
        (else
         (let* ((row  (:- (car rs) step-row))
                (rcpt (:- (car cs) step-receipt)))
           (unless (fx= (step-row-wait-key row) (step-receipt-wait-key rcpt))
             (error "micro-stream wait-key mismatch"
                    (step-row-wait-key row) (step-receipt-wait-key rcpt)))
-          (let ((tgt (step-row-reply-target row)))
-            (cond
-             ((thread? tgt)    (thread-send-fast! (:- tgt :thread) (cons 'kont-step-receipt rcpt)))
-             ((procedure? tgt) (tgt rcpt))
-             (tgt              (lfq-enqueue! tgt rcpt))))
-          (lp (cdr rs) (cdr cs) (fx+ sent 1))))))))
+          (chk (cdr rs) (cdr cs))))))
+    (let lp ((rs rows :- :list) (cs receipts :- :list) (sent 0 :- :fixnum))
+      => :fixnum
+      (if (null? rs)
+        (begin
+          (when (fx> sent 0) (%msb-add-receipts! b sent))
+          sent)
+        (let* ((row  (:- (car rs) step-row))
+               (rcpt (:- (car cs) step-receipt))
+               (tgt  (step-row-reply-target row)))
+          (cond
+           ((thread? tgt)    (thread-send-fast! (:- tgt :thread) (cons 'kont-step-receipt rcpt)))
+           ((procedure? tgt) (tgt rcpt))
+           (tgt              (lfq-enqueue! tgt rcpt)))
+          (lp (cdr rs) (cdr cs) (fx+ sent 1)))))))
 
 (def (micro-stream-stats (brk : micro-stream-broker))
   (using (b brk :- micro-stream-broker)
