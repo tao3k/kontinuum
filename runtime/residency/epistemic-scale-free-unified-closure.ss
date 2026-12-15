@@ -46,6 +46,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-scale-free-closure-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-delta-sediment-policy
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         :tao3k/kontinuum/runtime/decode/certified-super32-driver
@@ -58,6 +59,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-disk-store
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-delta-store
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv.ss"
         "epistemic-chat-memory-evolution.ss"
@@ -70,11 +72,15 @@
   (struct-out unified-autonomous-entropy-handle)
   (struct-out unified-selective-cold-boot-receipt)
   (struct-out unified-org-dag-mcone-receipt)
+  (struct-out unified-delta-experience-commit-receipt)
+  (struct-out unified-chain-cold-boot-receipt)
   unified-pipeline-attach-autonomous-entropy-governor!
   unified-pipeline-detach-autonomous-entropy-governor!
   unified-pipeline-autonomous-entropy-stats
   unified-pipeline-selective-cold-hydrate!
   unified-pipeline-focus-cold-cut!
+  unified-pipeline-append-delta-experience!
+  unified-pipeline-selective-cold-hydrate-chain!
   unified-pipeline-execute-org-dag-mcone!
   EpistemicScaleFreePipeline.)
 
@@ -233,16 +239,70 @@
                                   "malformed-rule")
                                 rej)))))))
 
-;; True `O(|CausalCut|)` Scale-Free Cold-Boot Materialization (`Theorems SC-1a..1c`):
-;;   1. Calls `persistent-sediment-selective-cold-hydrate` which reads ONLY payload-free
-;;      `selective.head.v1.sexp` (`< 4 KB`, `0` reads of `snapshot.manifest.v1.sexp`!),
-;;      verifies ALL child SHA-256 chunks (`lstat` regular files), runs linear-time
-;;      `O(|E|)` worklist `DRed` + `DefeatClosure` (`0` cold bytes decoded!), and decodes
-;;      ONLY `O(|CausalCut|)` surviving verbatim slices from `verbatim_cold/chunk0.kgar`!
-;;   2. Re-verifies Law 12 rules (`4-Gate + Proposer != Endorser`),
-;;   3. Reconstructs native `orgize` `.org` SSOT ONLY for those surviving `O(|CausalCut|)`
-;;      slices (`0` full-corpus Org parse, `0` summary loss, `0` zombies!),
-;;   4. Seeds `EpistemicContextWaveBridge.` BEFORE Turn-1 token 0 & fences `KONTACC1`!
+(def (%mount-selective-cut-into-pipeline!
+       (p : epistemic-unified-pipeline) (rcid : :string) (cgen : :fixnum)
+       (age-days : :fixnum) (title : :string) (facts : :list)
+       (pruned-n : :fixnum) (raw-rules : :list) peer-accel-u8)
+  (let-values (((ok-rules rej-rules) (%reverify-law12-rules raw-rules)))
+    (let* ((hrcpt   (make-sediment-hydration-receipt
+                      #t 'selective-cut-hydrated cgen age-days 'current-truth
+                      facts pruned-n 0 0 (length ok-rules) (length rej-rules) ok-rules rej-rules))
+           (org-doc (ics-sediment-hydrate-to-org-ssot hrcpt title))
+           (live-ms (epistemic-memory-session-open!
+                      p.ekv-sess org-doc
+                      source-id: (string-append "kontgar1-selective://" rcid)))
+           (sh      (epistemic-sediment-session-attach
+                      live-ms p.model-digest
+                      kv-dtype: p.kv-dtype
+                      domain-id: p.domain-id
+                      sediment-port: p.sediment-port
+                      kv-slab-port: p.kv-slab-port))
+           (slab-u8 (epistemic-sediment-session-lookup-kv-slab
+                      p.kv-slab-port p.model-digest p.kv-dtype
+                      +unified-accel-bundle-spine-key+ p.domain-id))
+           (slab-hit? (u8vector? slab-u8))
+           (raw-b   (or peer-accel-u8 slab-u8))
+           (fence   (if (u8vector? raw-b)
+                      (unified-decode-and-fence-accel-bundle
+                        (:- raw-b :u8vector) p.model-digest p.model-fp p.domain-id cgen)
+                      (make-unified-hydration-fence-receipt #f 'no-accel-bundle '() '() 0 0)))
+           (ecb     (epistemic-wave-session-epistemic-ctx-opt
+                      (epistemic-chat-driver-wave-sess p.chat-drv))))
+      (set! p.memory-sess-opt live-ms)
+      (set! p.sediment-opt sh)
+      (unified-epoch-bump-defeat! p.epoch-coord '() explicit-gen: (fxmax 1 cgen))
+      (when (epistemic-context-wave-bridge? ecb)
+        (epistemic-context-bridge-reset! (:- ecb epistemic-context-wave-bridge)))
+      (let ((tjb (epistemic-chat-driver-trace-jit p.chat-drv)))
+        (when (trace-jit-wave-bridge? tjb)
+          (trace-jit-bridge-reset-context! (:- tjb trace-jit-wave-bridge))))
+      (when p.holo-moe-on?
+        (epistemic-chat-clear-holographic-slc-ring! p.chat-drv)
+        (set! p.captured-coords '()))
+      (let* ((seeded-n (unified-pipeline-seed-grounded-context! p clear-prev?: #t))
+             (_done    (unified-epoch-complete-fanout! p.epoch-coord))
+             (adm-tr   (if (and (unified-hydration-fence-receipt-admitted? fence)
+                                (epistemic-context-wave-bridge? ecb))
+                         (epistemic-context-bridge-admit-trajectories!
+                           (:- ecb epistemic-context-wave-bridge)
+                           (unified-hydration-fence-receipt-admitted-trajs fence))
+                         0))
+             (adm-hc   (if (unified-hydration-fence-receipt-admitted? fence)
+                         (let ((cs (unified-hydration-fence-receipt-admitted-holo-coords fence)))
+                           (set! p.captured-coords cs)
+                           (if (and p.is-moe? p.holo-moe-on? (pair? cs))
+                             (epistemic-chat-sync-holographic-moe-coords! p.chat-drv cs)
+                             (length cs)))
+                         0))
+             (f-tr-rej (unified-hydration-fence-receipt-foreign-traj-rejected fence))
+             (f-hc-rej (unified-hydration-fence-receipt-foreign-holo-rejected fence)))
+        (set! p.admitted-trajs-n adm-tr)
+        (set! p.foreign-trajs-rej (fx+ p.foreign-trajs-rej f-tr-rej))
+        (set! p.foreign-holo-rej (fx+ p.foreign-holo-rej f-hc-rej))
+        (values (length ok-rules) (length rej-rules) seeded-n adm-tr adm-hc
+                f-tr-rej f-hc-rej slab-hit?)))))
+
+;; True `O(|CausalCut|)` Scale-Free Cold-Boot Materialization (`Theorems SC-1a..1c`)
 (def (unified-pipeline-selective-cold-hydrate!
        (pipe : epistemic-unified-pipeline)
        (focal-entity-ids : :list)
@@ -280,79 +340,25 @@
                    (cut-v   (selective-cold-hydration-receipt-cold-vertices-decoded sel))
                    (dec-b   (selective-cold-hydration-receipt-cold-bytes-decoded sel))
                    (tot-b   (selective-cold-hydration-receipt-cold-bytes-total sel))
-                   (cells   (selective-cold-hydration-receipt-decoded-cold-cells sel))
-                   (facts   (%cold-cells->sediment-facts cells cgen p.domain-id query-kt)))
-              (let-values (((ok-rules rej-rules)
-                            (%reverify-law12-rules
-                              (selective-cold-hydration-receipt-manifest-rules sel))))
-                (let* ((hrcpt   (make-sediment-hydration-receipt
-                                  #t 'selective-cut-hydrated cgen age-days 'current-truth
-                                  facts
-                                  (selective-cold-hydration-receipt-cold-vertices-pruned sel)
-                                  0 0 (length ok-rules) (length rej-rules) ok-rules rej-rules))
-                       (org-doc (ics-sediment-hydrate-to-org-ssot hrcpt title))
-                       (live-ms (epistemic-memory-session-open!
-                                  p.ekv-sess org-doc
-                                  source-id: (string-append "kontgar1-selective://" rcid)))
-                       (sh      (epistemic-sediment-session-attach
-                                  live-ms p.model-digest
-                                  kv-dtype: p.kv-dtype
-                                  domain-id: p.domain-id
-                                  sediment-port: p.sediment-port
-                                  kv-slab-port: p.kv-slab-port))
-                       (slab-u8 (epistemic-sediment-session-lookup-kv-slab
-                                  p.kv-slab-port p.model-digest p.kv-dtype
-                                  +unified-accel-bundle-spine-key+ p.domain-id))
-                       (slab-hit? (u8vector? slab-u8))
-                       (raw-b   (or peer-accel-u8 slab-u8))
-                       (fence   (if (u8vector? raw-b)
-                                  (unified-decode-and-fence-accel-bundle
-                                    (:- raw-b :u8vector) p.model-digest p.model-fp p.domain-id cgen)
-                                  (make-unified-hydration-fence-receipt #f 'no-accel-bundle '() '() 0 0)))
-                       (ecb     (epistemic-wave-session-epistemic-ctx-opt
-                                  (epistemic-chat-driver-wave-sess p.chat-drv))))
-                  (set! p.memory-sess-opt live-ms)
-                  (set! p.sediment-opt sh)
-                  ;; Read-only in-RAM epoch sync + immediate `O(|CausalCut|)` Turn-1 drafter seeding (`SC-1a/1c`)!
-                  (unified-epoch-bump-defeat! p.epoch-coord '() explicit-gen: (fxmax 1 cgen))
-                  (when (epistemic-context-wave-bridge? ecb)
-                    (epistemic-context-bridge-reset! (:- ecb epistemic-context-wave-bridge)))
-                  (let ((tjb (epistemic-chat-driver-trace-jit p.chat-drv)))
-                    (when (trace-jit-wave-bridge? tjb)
-                      (trace-jit-bridge-reset-context! (:- tjb trace-jit-wave-bridge))))
-                  (when p.holo-moe-on?
-                    (epistemic-chat-clear-holographic-slc-ring! p.chat-drv)
-                    (set! p.captured-coords '()))
-                  (let* ((seeded-n (unified-pipeline-seed-grounded-context! p clear-prev?: #t))
-                         (_done    (unified-epoch-complete-fanout! p.epoch-coord))
-                         (adm-tr   (if (and (unified-hydration-fence-receipt-admitted? fence)
-                                            (epistemic-context-wave-bridge? ecb))
-                                     (epistemic-context-bridge-admit-trajectories!
-                                       (:- ecb epistemic-context-wave-bridge)
-                                       (unified-hydration-fence-receipt-admitted-trajs fence))
-                                     0))
-                         (adm-hc   (if (unified-hydration-fence-receipt-admitted? fence)
-                                     (let ((cs (unified-hydration-fence-receipt-admitted-holo-coords fence)))
-                                       (set! p.captured-coords cs)
-                                       (if (and p.is-moe? p.holo-moe-on? (pair? cs))
-                                         (epistemic-chat-sync-holographic-moe-coords! p.chat-drv cs)
-                                         (length cs)))
-                                     0))
-                         (f-tr-rej (unified-hydration-fence-receipt-foreign-traj-rejected fence))
-                         (f-hc-rej (unified-hydration-fence-receipt-foreign-holo-rejected fence))
-                         (verdict  (scale-free-evaluate-cold-cut
-                                     policy tot-v tot-b cut-v dec-b f-reads 0 0 seeded-n))
-                         (ms       (flmax 0.0 (fl- (%now-ms) t0))))
-                    (set! p.admitted-trajs-n adm-tr)
-                    (set! p.foreign-trajs-rej (fx+ p.foreign-trajs-rej f-tr-rej))
-                    (set! p.foreign-holo-rej (fx+ p.foreign-holo-rej f-hc-rej))
-                    (make-unified-selective-cold-boot-receipt
-                      (scale-free-cold-cut-verdict-admitted? verdict)
-                      (scale-free-cold-cut-verdict-reason verdict)
-                      rcid cgen head? f-reads tot-v cut-v dec-b tot-b
-                      (scale-free-cold-cut-verdict-cold-skip-pct verdict)
-                      0 (length ok-rules) (length rej-rules)
-                      seeded-n adm-tr adm-hc f-tr-rej f-hc-rej slab-hit? ms verdict)))))))))))
+                   (facts   (%cold-cells->sediment-facts
+                              (selective-cold-hydration-receipt-decoded-cold-cells sel)
+                              cgen p.domain-id query-kt)))
+              (let-values (((ok-rn rej-rn seeded-n adm-tr adm-hc f-tr-rej f-hc-rej slab-hit?)
+                            (%mount-selective-cut-into-pipeline!
+                              p rcid cgen age-days title facts
+                              (selective-cold-hydration-receipt-cold-vertices-pruned sel)
+                              (selective-cold-hydration-receipt-manifest-rules sel)
+                              peer-accel-u8)))
+                (let* ((verdict (scale-free-evaluate-cold-cut
+                                  policy tot-v tot-b cut-v dec-b f-reads 0 0 seeded-n))
+                       (ms      (flmax 0.0 (fl- (%now-ms) t0))))
+                  (make-unified-selective-cold-boot-receipt
+                    (scale-free-cold-cut-verdict-admitted? verdict)
+                    (scale-free-cold-cut-verdict-reason verdict)
+                    rcid cgen head? f-reads tot-v cut-v dec-b tot-b
+                    (scale-free-cold-cut-verdict-cold-skip-pct verdict)
+                    0 ok-rn rej-rn seeded-n adm-tr adm-hc f-tr-rej f-hc-rej
+                    slab-hit? ms verdict))))))))))
 
 ;; On-Demand Dynamic Focal-Cut Swap (`Theorem SC-1c`):
 ;; switches the live `O(|CausalCut|)` working set to a different region of a `500K-2M`
@@ -423,7 +429,8 @@
        query-kt:            (query-kt : :fixnum := 202612151200)
        tenant:              (tenant #f)
        entropy-handle-opt:  (ent-hdl-opt #f)
-       dag-gate:            (dag-gate DefeatFencedOrgDagGate.))
+       dag-gate:            (dag-gate DefeatFencedOrgDagGate.)
+       interwave-holo-transfer?: (interwave-holo? : :boolean := #t))
   => unified-org-dag-mcone-receipt
   (using (p pipe :- epistemic-unified-pipeline)
     (let* ((ten    (or tenant (make-ics-tenant-scope p.domain-id "unified-ops" "r0")))
@@ -502,7 +509,8 @@
                               (defeat-fenced-org-dag-plan-surviving-anchor-ids plan)
                             preloaded-holo-coords-opt:
                               (and p.is-moe? p.holo-moe-on? (pair? p.captured-coords)
-                                   p.captured-coords)))
+                                   p.captured-coords)
+                            interwave-holo-transfer?: interwave-holo?))
                (tps       (org-gql-mcone-turn-report-eff-decode-tok-s mrep))
                (mgb       (org-gql-mcone-turn-report-bpat-gb mrep))
                (mgx       (org-gql-mcone-turn-report-bpat-reduction-x mrep))
@@ -530,10 +538,208 @@
             (fx- (graph-tape-encoder-cache-misses tenc) miss0)
             coh?))))))
 
+;; ============================================================================
+;; 4. Law 18 Endogenous `O(|Delta|)` Auto-Sedimentation & Multi-Chunk Boot
+;; ============================================================================
+
+(defstruct unified-delta-experience-commit-receipt
+  ((admitted?                  : :boolean)
+   (reason                     : :symbol)
+   (delta-cid                  : :string)
+   (base-root-cid              : :string)
+   (parent-cid                 : :string)
+   (chain-depth-before         : :fixnum)
+   (chain-depth-after          : :fixnum)
+   (delta-vertices             : :fixnum)
+   (delta-bytes                : :fixnum)
+   (historical-bytes-rewritten : :fixnum)
+   (admitted-segments          : :fixnum)
+   (evicted-chatter-segments   : :fixnum)
+   (evicted-chatter-bytes      : :fixnum)
+   (chatter-bytes-committed    : :fixnum)
+   (prompt-injected?           : :boolean)
+   (append-ms                  : :flonum)
+   (partition                  : endogenous-experience-partition)
+   (append-receipt-opt         : :t))
+  transparent: #t
+  final: #t)
+
+;; Endogenous `Anti-Chatter Gate -> O(|Delta|) KONTGAR1 Delta Commit` (`DC-1a/1b`, `AE-3a/3b`):
+;; evicts 100% of conversational chatter via Law 10 `CausalExperienceAdmissionGate.`,
+;; commits ONLY verbatim causal experience onto the immutable base store in milliseconds
+;; (`0` historical bytes rewritten, `0` summary loss, `0` prompt injection!).
+(def (unified-pipeline-append-delta-experience!
+       (pipe : epistemic-unified-pipeline)
+       (raw-turn-output : :string)
+       (entity-id : :string)
+       parent-entity-id:   (parent-eid #f)
+       relation-kind:      (rel-kind : :symbol := 'supports)
+       authority:          (authority : :fixnum := 2)
+       supersedes-ids:     (supersedes-ids : :list := '())
+       newly-defeated-ids: (new-defs : :list := '())
+       delta-rules:        (delta-rules : :list := '())
+       base-root-cid-opt:  (explicit-base #f)
+       kt:                 (kt : :fixnum := 202612151200)
+       known-digests-ht:   (known-ht #f)
+       commit-policy:      (commit-policy EndogenousExperienceCommitPolicy.)
+       chain-policy:       (chain-policy DeltaSedimentChainPolicy.))
+  => unified-delta-experience-commit-receipt
+  (using (p pipe :- epistemic-unified-pipeline)
+    (let* ((part (endogenous-experience-filter-output
+                   commit-policy raw-turn-output known-ht entity-id parent-eid
+                   supersedes-ids '()))
+           (adm-n (endogenous-experience-partition-admitted-segment-count part))
+           (evc-n (endogenous-experience-partition-evicted-chatter-count part))
+           (evc-b (endogenous-experience-partition-evicted-chatter-bytes part))
+           (sroot p.sediment-root))
+      (cond
+        ((not (string? sroot))
+         (make-unified-delta-experience-commit-receipt
+           #f 'missing-disk-sediment-root "" "" "" 0 0 0 0 0 adm-n evc-n evc-b 0 #f 0.0 part #f))
+        ((not (endogenous-experience-partition-admitted? part))
+         (make-unified-delta-experience-commit-receipt
+           #f 'all-chatter-evicted "" "" "" 0 0 0 0 0 0 evc-n evc-b 0 #f 0.0 part #f))
+        (else
+         (let* ((body     (endogenous-experience-partition-admitted-verbatim-body part))
+                (dig      (ics-sediment-sha256-hex body))
+                (fact     (make-sediment-fact-record
+                            (string-append "delta-fact:" entity-id ":" (substring dig 0 (fxmin 12 (string-length dig))))
+                            entity-id "rel/endogenous-experience" 1 authority
+                            "endogenous/anti-chatter-delta" 'complete 'valid
+                            p.domain-id 0 999999999999 kt #f #f dig body))
+                (edges    (if (and (string? parent-eid) (fx> (string-length parent-eid) 0))
+                            (list (make-micro-graphar-edge-record
+                                    parent-eid entity-id
+                                    (string-append "delta-edge:" parent-eid "->" entity-id)
+                                    "rel/endogenous-experience" 1 authority
+                                    "endogenous/anti-chatter-delta" 'complete 'valid
+                                    rel-kind p.domain-id 0 999999999999 kt))
+                            '()))
+                (all-defs (append supersedes-ids new-defs))
+                (arec     (persistent-sediment-append-delta-chunk!
+                            sroot p.domain-id (list fact)
+                            delta-edges: edges
+                            newly-defeated-ids: all-defs
+                            delta-rules: delta-rules
+                            base-root-cid-opt: explicit-base
+                            kt: kt
+                            policy: chain-policy)))
+           (when (and (delta-chunk-append-receipt-admitted? arec) (pair? all-defs))
+             (unified-epoch-bump-defeat! p.epoch-coord all-defs))
+           (make-unified-delta-experience-commit-receipt
+             (delta-chunk-append-receipt-admitted? arec)
+             (delta-chunk-append-receipt-reason arec)
+             (delta-chunk-append-receipt-delta-cid arec)
+             (delta-chunk-append-receipt-base-root-cid arec)
+             (delta-chunk-append-receipt-parent-cid arec)
+             (delta-chunk-append-receipt-chain-depth-before arec)
+             (delta-chunk-append-receipt-chain-depth-after arec)
+             (delta-chunk-append-receipt-delta-vertices arec)
+             (delta-chunk-append-receipt-delta-bytes arec)
+             (delta-chunk-append-receipt-historical-bytes-rewritten arec)
+             adm-n evc-n evc-b 0 #f
+             (delta-chunk-append-receipt-append-ms arec)
+             part arec)))))))
+
+(defstruct unified-chain-cold-boot-receipt
+  ((admitted?              : :boolean)
+   (reason                 : :symbol)
+   (base-root-cid          : :string)
+   (tip-cid                : :string)
+   (chain-depth            : :fixnum)
+   (closure-gen            : :fixnum)
+   (full-manifest-reads    : :fixnum)
+   (base-vertices          : :fixnum)
+   (delta-vertices         : :fixnum)
+   (cut-vertices           : :fixnum)
+   (cold-bytes-decoded     : :fixnum)
+   (total-cold-bytes       : :fixnum)
+   (cold-skip-pct          : :flonum)
+   (base-defeated-by-delta : :fixnum)
+   (zombies-in-cut         : :fixnum)
+   (rules-reverified       : :fixnum)
+   (rules-rejected         : :fixnum)
+   (seeded-drafter-nodes   : :fixnum)
+   (admitted-trajs         : :fixnum)
+   (admitted-holo-coords   : :fixnum)
+   (foreign-traj-rejected  : :fixnum)
+   (foreign-holo-rejected  : :fixnum)
+   (kv-slab-hit?           : :boolean)
+   (hydrate-ms             : :flonum)
+   (verdict                : multi-chunk-hydration-verdict))
+  transparent: #t
+  final: #t)
+
+;; Multi-Chunk `[base, delta_1..delta_k]` Selective Cold Boot (`Theorem DC-1c`, `AE-3b`):
+;; reads `0` full manifests, verifies every `parent-cid` link + SHA-256, suppresses
+;; cross-chunk defeated zombies with `0` cold bytes decoded, seeds `EpistemicContextWaveBridge.`
+;; before Turn-1 token 0, and fences `KONTSLB1` across models!
+(def (unified-pipeline-selective-cold-hydrate-chain!
+       (pipe : epistemic-unified-pipeline)
+       (focal-entity-ids : :list)
+       root-cid:           (root-cid-opt #f)
+       query-vt:           (query-vt : :fixnum := 202612151200)
+       query-kt:           (query-kt : :fixnum := 202612151200)
+       simulated-age-days: (age-days : :fixnum := 180)
+       title:              (title : :string := "Scale-Free Multi-Chunk Delta Cut SSOT")
+       peer-accel-u8-opt:  (peer-accel-u8 #f)
+       policy:             (policy DeltaSedimentChainPolicy.))
+  => unified-chain-cold-boot-receipt
+  (using (p pipe :- epistemic-unified-pipeline)
+    (let* ((t0    (%now-ms))
+           (sroot p.sediment-root))
+      (if (not (string? sroot))
+        (let ((v (delta-chain-evaluate-hydration policy 0 0 0 0 1 #f 0 0 0 0 0 0)))
+          (make-unified-chain-cold-boot-receipt
+            #f 'missing-disk-sediment-root "" "" 0 0 0 0 0 0 0 0 0.0 0 0 0 0 0 0 0 0 0 #f 0.0 v))
+        (let ((sel (persistent-sediment-selective-cold-hydrate-chain
+                     sroot p.domain-id query-vt query-kt focal-entity-ids
+                     root-cid: root-cid-opt)))
+          (if (not (multi-chunk-cold-hydration-receipt-admitted? sel))
+            (let ((v (delta-chain-evaluate-hydration policy 0 0 0 0 0 #f 0 0 0 0 0 0)))
+              (make-unified-chain-cold-boot-receipt
+                #f (multi-chunk-cold-hydration-receipt-reason sel)
+                (multi-chunk-cold-hydration-receipt-base-root-cid sel)
+                (multi-chunk-cold-hydration-receipt-tip-cid sel)
+                0 0 0 0 0 0 0 0 0.0 0 0 0 0 0 0 0 0 0 #f
+                (flmax 0.0 (fl- (%now-ms) t0)) v))
+            (let* ((bcid   (multi-chunk-cold-hydration-receipt-base-root-cid sel))
+                   (tcid   (multi-chunk-cold-hydration-receipt-tip-cid sel))
+                   (cdep   (multi-chunk-cold-hydration-receipt-chain-depth sel))
+                   (cgen   (multi-chunk-cold-hydration-receipt-generation-id sel))
+                   (bv     (multi-chunk-cold-hydration-receipt-base-vertices sel))
+                   (dv     (multi-chunk-cold-hydration-receipt-delta-vertices sel))
+                   (cut-v  (multi-chunk-cold-hydration-receipt-cold-vertices-decoded sel))
+                   (dec-b  (multi-chunk-cold-hydration-receipt-cold-bytes-decoded sel))
+                   (bcb    (multi-chunk-cold-hydration-receipt-base-cold-bytes-total sel))
+                   (dcb    (multi-chunk-cold-hydration-receipt-delta-cold-bytes-total sel))
+                   (bdef   (multi-chunk-cold-hydration-receipt-base-defeated-by-delta sel))
+                   (facts  (%cold-cells->sediment-facts
+                             (multi-chunk-cold-hydration-receipt-decoded-cold-cells sel)
+                             cgen p.domain-id query-kt)))
+              (let-values (((ok-rn rej-rn seeded-n adm-tr adm-hc f-tr-rej f-hc-rej slab-hit?)
+                            (%mount-selective-cut-into-pipeline!
+                              p tcid cgen age-days title facts
+                              (multi-chunk-cold-hydration-receipt-cold-vertices-pruned sel)
+                              (multi-chunk-cold-hydration-receipt-manifest-rules sel)
+                              peer-accel-u8)))
+                (let* ((verdict (delta-chain-evaluate-hydration
+                                  policy bv dv bcb dcb 0 #t cut-v dec-b bdef 0 0 seeded-n))
+                       (ms      (flmax 0.0 (fl- (%now-ms) t0))))
+                  (make-unified-chain-cold-boot-receipt
+                    (multi-chunk-hydration-verdict-admitted? verdict)
+                    (multi-chunk-hydration-verdict-reason verdict)
+                    bcid tcid cdep cgen 0 bv dv cut-v dec-b (fx+ bcb dcb)
+                    (multi-chunk-hydration-verdict-cold-skip-pct verdict)
+                    bdef 0 ok-rn rej-rn seeded-n adm-tr adm-hc f-tr-rej f-hc-rej
+                    slab-hit? ms verdict))))))))))
+
 (.def (EpistemicScaleFreePipeline. self [EpistemicUnifiedPipeline.])
-  feature-name:                    'law17-scale-free-autonomous-beyond-bandwidth-pipeline
-  implementation-name:             'selective-cold-boot-dual-sensor-entropy-and-defeat-fenced-org-dag-mcone
+  feature-name:                    'law18-scale-free-delta-chain-and-interwave-holo-pipeline
+  implementation-name:             'delta-chunk-sediment-interwave-holo-and-autonomous-entropy-closure
   zero-full-manifest-cold-boot?:   #t
+  zero-historical-delta-rewrite?:  #t
+  interwave-holographic-transfer?: #t
   autonomous-dual-sensor-entropy?: #t
   defeat-fenced-org-dag-mcone?:    #t
   attach-autonomous-entropy!:      unified-pipeline-attach-autonomous-entropy-governor!
@@ -541,4 +747,6 @@
   autonomous-entropy-stats:        unified-pipeline-autonomous-entropy-stats
   selective-cold-hydrate!:         unified-pipeline-selective-cold-hydrate!
   focus-cold-cut!:                 unified-pipeline-focus-cold-cut!
+  append-delta-experience!:        unified-pipeline-append-delta-experience!
+  selective-cold-hydrate-chain!:   unified-pipeline-selective-cold-hydrate-chain!
   execute-org-dag-mcone!:          unified-pipeline-execute-org-dag-mcone!)

@@ -28,6 +28,7 @@
         "epistemic-context-drafter"
         "epistemic-bpat-unified-coordinator"
         "epistemic-scale-free-closure-policy"
+        "epistemic-delta-sediment-policy"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"

@@ -41,7 +41,10 @@
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-tree-governor-b1-bytes)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-                 ZeroUlpExactCert. ArgmaxInvariantCert.)
+                 ZeroUlpExactCert. ArgmaxInvariantCert.
+                 coerce-information-certificate cert-strictness-rank)
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-delta-sediment-policy
+        :tao3k/kontinuum/runtime/decode/certified-super32-driver
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
@@ -411,7 +414,9 @@
        precomputed-sections-opt:    (pre-secs-opt #f)
        precomputed-egraph-opt:      (pre-egraph-opt #f)
        precomputed-gql-anchors-opt: (pre-anc-opt #f)
-       preloaded-holo-coords-opt:   (pre-holo-coords #f)) => org-gql-mcone-turn-report
+       preloaded-holo-coords-opt:   (pre-holo-coords #f)
+       interwave-holo-transfer?:    (interwave-holo? : :boolean := #t)
+       interwave-holo-policy:       (iw-policy InterWaveHologramTransferPolicy.)) => org-gql-mcone-turn-report
   (unless (engine-contract-admissible? compiler org-input)
     (error "epistemic-chat-org-gql-execute-mcone-turn!: constitutional contract violation"))
   (let* ((br   (:- (epistemic-chat-ics-emmu-kv-bridge-opt ekv) epistemic-chat-ics-bridge))
@@ -503,7 +508,17 @@
                           (all-outs '()) (cur-pfx ctx-toks) (cur-pos tot-pos)
                           (ehook (epistemic-chat-driver-wave-entropy-hook drv))
                           (has-tap? (and (epistemic-chat-holographic-tap drv) #t))
-                          (tap-obs '()) (tap-n 0))
+                          (tap-obs '()) (tap-n 0)
+                          (iw-transfers 0) (iw-promoted-n 0) (iw-recompiles 0)
+                          (wave-ms-acc '()) (wave-tok-acc '())
+                          (wave-raw-acc '()) (wave-kept-acc '())
+                          (prev-raw 0) (prev-kept 0)
+                          (nglob (let ((bk (epistemic-chat-certified-super32-bank drv)))
+                                   (if (certified-super32-bank? bk)
+                                     (vector-length (certified-super32-bank-layers
+                                                      (:- bk certified-super32-bank)))
+                                     0)))
+                          (eff-rk (cert-strictness-rank (coerce-information-certificate caller-cert))))
                       (dynamic-wind
                         void
                         (lambda ()
@@ -562,10 +577,43 @@
                                 (set! tot-dms  (fl+ tot-dms (thought-mcone-report-decode-ms rep)))
                                 (set! tot-toks (fx+ tot-toks wtoks))
                                 (set! tot-nan  (fx+ tot-nan (thought-mcone-report-nan-count rep)))
+                                (set! wave-ms-acc  (cons (thought-mcone-report-decode-ms rep) wave-ms-acc))
+                                (set! wave-tok-acc (cons wtoks wave-tok-acc))
+                                (when cr-drv
+                                  (let-values (((r-cur k-cur _h _rs _sl _sw)
+                                                (holographic-moe-corouter-read-full-silicon-stats!
+                                                  (:- cr-drv holographic-moe-corouter))))
+                                    (set! wave-raw-acc  (cons (fxmax 0 (fx- r-cur prev-raw)) wave-raw-acc))
+                                    (set! wave-kept-acc (cons (fxmax 0 (fx- k-cur prev-kept)) wave-kept-acc))
+                                    (set! prev-raw r-cur)
+                                    (set! prev-kept k-cur)))
                                 (set! bpat-tok-sum (fl+ bpat-tok-sum
                                                         (fl* (thought-mcone-report-bpat-gb rep)
                                                              (exact->inexact wtoks))))
                                 (set! all-outs (append all-outs w-al))
+                                ;; Law 18 Inter-Wave GPU Holographic MoE Expert Transfer (`Theorems IW-2a..2c`):
+                                ;; promote strictly tenant/causal-fenced Wave `w` `HolographicRouterTap.`
+                                ;; coordinates into `HolographicMoeCoRouter.` `Plane 0` in-place BEFORE
+                                ;; Wave `w+1` launches (`0` CPU tape recompiles, `0-ULP` spine `b=0`!).
+                                (when (and (pair? (cdr ws)) interwave-holo? cr-drv (pair? tap-obs))
+                                  (let* ((nxt-s  (cadr ws))
+                                         (anc-c  (org-gql-filter-causal-ancestors nxt-s sections all-outs))
+                                         (eff-c  (if (pair? anc-c) anc-c w-al))
+                                         (m-b4   (graph-tape-encoder-cache-misses tenc))
+                                         (iw-pl  (interwave-hologram-plan-transfer
+                                                   iw-policy widx (fx+ widx 1) #t #t
+                                                   (length eff-c) 0 tap-obs
+                                                   (if (list? pre-holo-coords) pre-holo-coords '())
+                                                   nglob eff-rk #t 0)))
+                                    (when (and (inter-wave-hologram-transfer-plan-admitted? iw-pl)
+                                               (pair? (inter-wave-hologram-transfer-plan-promoted-coords iw-pl)))
+                                      (let ((up-n (holographic-moe-corouter-upload-coords!
+                                                    (:- cr-drv holographic-moe-corouter)
+                                                    (inter-wave-hologram-transfer-plan-promoted-coords iw-pl))))
+                                        (set! iw-transfers  (fx+ iw-transfers 1))
+                                        (set! iw-promoted-n (fx+ iw-promoted-n up-n))
+                                        (set! iw-recompiles (fx+ iw-recompiles
+                                                                 (fx- (graph-tape-encoder-cache-misses tenc) m-b4)))))))
                                 ;; Zero-Redundant-Base-Prefill Multi-Wave Causal `:AFTER:` Handoff
                                 ;; (`Theorems MW-3b/3c`): filter strictly to causal ancestors of
                                 ;; Wave `widx + 1`, re-mount warm `EMUU-KV` base slabs (+ GDN tip),
@@ -646,15 +694,26 @@
                                        (let-values (((raw kept holo resc slc swr)
                                                      (holographic-moe-corouter-read-full-silicon-stats!
                                                        (:- cr-drv holographic-moe-corouter))))
-                                         `((plane0-coords   . ,p0-cnt)
-                                           (hw-raw-unique   . ,raw)
-                                           (hw-kept-unique  . ,kept)
-                                           (hw-holo-kept    . ,holo)
-                                           (hw-slc-kept     . ,slc)
-                                           (hw-slc-writes   . ,swr)
-                                           (hw-mass-rescues . ,resc)
-                                           (tap-samples     . ,tap-n)))
-                                       `((plane0-coords . 0) (tap-samples . ,tap-n))))
+                                         `((plane0-coords        . ,p0-cnt)
+                                           (hw-raw-unique        . ,raw)
+                                           (hw-kept-unique       . ,kept)
+                                           (hw-holo-kept         . ,holo)
+                                           (hw-slc-kept          . ,slc)
+                                           (hw-slc-writes        . ,swr)
+                                           (hw-mass-rescues      . ,resc)
+                                           (tap-samples          . ,tap-n)
+                                           (interwave-transfers  . ,iw-transfers)
+                                           (interwave-promoted   . ,iw-promoted-n)
+                                           (interwave-recompiles . ,iw-recompiles)
+                                           (wave-decode-ms       . ,(reverse wave-ms-acc))
+                                           (wave-tokens          . ,(reverse wave-tok-acc))
+                                           (wave-raw-unique      . ,(reverse wave-raw-acc))
+                                           (wave-kept-unique     . ,(reverse wave-kept-acc))))
+                                       `((plane0-coords . 0)
+                                         (tap-samples . ,tap-n)
+                                         (interwave-transfers . 0)
+                                         (wave-decode-ms . ,(reverse wave-ms-acc))
+                                         (wave-tokens . ,(reverse wave-tok-acc)))))
                              (os     (open-output-string)))
                         (for-each (lambda (kv)
                                     (display "** " os) (display (car kv) os) (newline os)
