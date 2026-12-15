@@ -42,6 +42,7 @@
         "features/org-gql-jump-materializer/residency-resonance"
         "features/org-gql-jump-materializer/holographic-corouting"
         "features/org-gql-jump-materializer/org-metadata-ssot"
+        "features/org-gql-jump-materializer/org-temporal-memory-dsl"
         "features/org-gql-jump-materializer/org-elements-sexpr-search"
         "features/org-gql-jump-materializer/uncompressed-kv-precision-search"
         "features/org-gql-jump-materializer/org-symbiotic-enrich-persistence"

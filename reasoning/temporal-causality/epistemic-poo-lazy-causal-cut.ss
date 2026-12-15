@@ -38,7 +38,8 @@
         "epistemic-graph-search-index.ss"
         "epistemic-graph-query-engine.ss"
         "epistemic-gql-org-translator.ss"
-        "epistemic-gql-org-symbiotic.ss")
+        "epistemic-gql-org-symbiotic.ss"
+        "epistemic-memory-belief-revision.ss")
 
 (export
   (struct-out poo-c4-lazy-cut-plan)
@@ -158,68 +159,87 @@
                        (pid (epistemic-lateral-edge-src-id ed)))
                   (when (and (memq rel allowed-rels)
                              (epistemic-mvcc-edge-visible? ed ctx))
-                    ;; If `p` strictly supersedes/contradicts `u`, `p` is an overriding challenger, not a premise of `u`;
-                    ;; for causal dependencies (`after`, `depends-on`, `causes`, `supports`, `babel-*`), `p` precedes `u`!
-                    (unless (or (eq? rel 'supersedes) (eq? rel 'contradicts))
+                    ;; If `p` strictly defeats/contradicts `u`, `p` is an overriding challenger, not a premise of `u`;
+                    ;; for causal dependencies (`after`, `depends-on`, `mitigates`, `causes`, `supports`, `babel-*`), `p` precedes `u`!
+                    (unless (memq rel +MEMORY-DEFEAT-RELS+)
                       (add-parent! pid)))))
               (hash-ref ix.in-adj uid '()))
-            ;; 2. Outgoing `:SUPERSEDES:` / `:CONTRADICTS:` emitted by `u`:
-            ;;    - `:SUPERSEDES:` target `v` is SHADOWED (`Theorem LC-1c`: `0` GPU KV tokens!)
-            ;;    - `:CONTRADICTS:` target `v` with strictly lower authority (`auth(u) > auth(v)`)
-            ;;      is ALSO shadowed; equal/higher authority remains a premise for tension audit!
+            ;; 2. Outgoing Law 10/11 defeat edges emitted by `u`:
+            ;;    Delegates strictly to `epistemic-memory-admits-direct-defeat?` (Rule 8 SSOT!
+            ;;    Theorems `LC-1c`, `ME-1a..1c`): admitted targets are SHADOWED (`0` GPU KV tokens!).
             (for-each
               (lambda (ed)
                 (let* ((rel (epistemic-lateral-edge-rel ed))
                        (vid (epistemic-lateral-edge-dst-id ed)))
                   (when (and (memq rel allowed-rels)
+                             (memq rel +MEMORY-DEFEAT-RELS+)
                              (epistemic-mvcc-edge-visible? ed ctx))
                     (let* ((vrk (hash-ref ix.id->rank vid #f))
                            (vnd (and vrk (vector-ref nvec vrk))))
                       (when (and vnd (epistemic-mvcc-node-visible? vnd ctx))
-                        (cond
-                          ((eq? rel 'supersedes)
-                           (set! shadows (cons vid shadows)))
-                          ((eq? rel 'contradicts)
-                           (if (fx> u.authority (epistemic-org-node-authority vnd))
-                             (set! shadows (cons vid shadows))
-                             (add-parent! vid)))))))))
+                        (if (epistemic-memory-admits-direct-defeat? u vnd rel)
+                          (set! shadows (cons vid shadows))
+                          (when (eq? rel 'contradicts)
+                            (add-parent! vid))))))))
               (hash-ref ix.out-adj uid '()))
             ;; 3. Org hierarchy parent (stratum-0/1 section lineage) as general fallback base
             (when (string? u.parent-id)
               (add-parent! u.parent-id))
             (values (reverse parents) (%dedup-keep-first shadows) (reverse pairs))))))))
 
-;; Pull any higher-authority visible `:SUPERSEDES:` / `:CONTRADICTS:` challengers
-;; targeting a focal node `fid` into the query's focal frontier so overrides are
-;; NEVER missed even when the user queries the older base section ID!
+;; Pull any higher-authority visible defeat challengers (`resolves`, `rectifies`,
+;; `invalidates`, `supersedes`, `contradicts`) targeting a focal node `fid` — OR
+;; targeting an upstream premise/bug of a retired focal workaround — into the query's
+;; focal frontier so corrections & upstream fixes are NEVER missed even when querying
+;; the older error, bug, or retired workaround ID!
 (def (%expand-focal-overrides
        (idx : epistemic-org-graph-index)
        (ctx : epistemic-mvcc-query-ctx)
        (focal-ids : :list)
-       (allowed-rels : :list)) => :list
+       (allowed-rels : :list)
+       (rev : memory-revision-receipt)) => :list
   (using (ix idx :- epistemic-org-graph-index)
-    (let ((seen (make-hash-table))
-          (out  '()))
+    (let ((seen   (make-hash-table))
+          (out    '())
+          (ret-ht (let ((t (make-hash-table)))
+                    (for-each (lambda (id) (hash-put! t id #t))
+                              (memory-revision-receipt-all-retired-ids rev))
+                    t))
+          (rsn-ht (memory-revision-receipt-defeat-reasons-ht rev)))
       (def (push! id)
-        (unless (hash-key? seen id)
+        (when (and (string? id)
+                   (not (hash-key? ret-ht id))
+                   (not (hash-key? seen id)))
           (hash-put! seen id #t)
           (set! out (cons id out))))
-      ;; Put overriding challengers FIRST (leftmost in POO `.mix` = highest C4 precedence!)
-      (for-each
-        (lambda (fid)
-          (for-each
-            (lambda (ed)
-              (let* ((rel (epistemic-lateral-edge-rel ed))
-                     (sid (epistemic-lateral-edge-src-id ed)))
-                (when (and (or (eq? rel 'supersedes) (eq? rel 'contradicts))
-                           (memq rel allowed-rels)
-                           (epistemic-mvcc-edge-visible? ed ctx))
-                  (let* ((srk (hash-ref ix.id->rank sid #f))
-                         (snd (and srk (vector-ref ix.nodes-vec srk))))
-                    (when (and snd (epistemic-mvcc-node-visible? snd ctx))
-                      (push! sid))))))
-            (hash-ref ix.in-adj fid '())))
-        focal-ids)
+      (def (pull-challengers! tid depth)
+        (let ((ent (hash-ref rsn-ht tid #f)))
+          (when (and (pair? ent) (string? (cdr ent)) (not (string=? (cdr ent) "dred-lfp")))
+            (push! (cdr ent))))
+        (for-each
+          (lambda (ed)
+            (let* ((rel (epistemic-lateral-edge-rel ed))
+                   (sid (epistemic-lateral-edge-src-id ed)))
+              (when (and (memq rel allowed-rels)
+                         (epistemic-mvcc-edge-visible? ed ctx))
+                (let* ((srk (hash-ref ix.id->rank sid #f))
+                       (snd (and srk (vector-ref ix.nodes-vec srk))))
+                  (when (and snd (epistemic-mvcc-node-visible? snd ctx))
+                    (cond
+                      ((memq rel +MEMORY-DEFEAT-RELS+)
+                       (let* ((trk (hash-ref ix.id->rank tid #f))
+                              (tnd (and trk (vector-ref ix.nodes-vec trk))))
+                         (when (and tnd (epistemic-memory-admits-direct-defeat? snd tnd rel))
+                           (push! sid))))
+                      ;; If `tid` was transitively retired via `DRed`, walk upstream support
+                      ;; (`mitigates`/`depends-on`/`after`) to pull the verified fix that retired it!
+                      ((and (fx> depth 0)
+                            (hash-key? ret-ht tid)
+                            (memq rel '(mitigates depends-on after)))
+                       (pull-challengers! sid (fx- depth 1)))))))))
+          (hash-ref ix.in-adj tid '())))
+      ;; Put overriding challengers / verified fixes FIRST (leftmost in POO `.mix` = highest C4 precedence!)
+      (for-each (lambda (fid) (pull-challengers! fid 4)) focal-ids)
       (for-each push! focal-ids)
       (reverse out))))
 
@@ -265,52 +285,62 @@
             (make-poo-c4-lazy-cut-plan
               #f (symbiotic-query-calibration-receipt-reason crec) crec
               '() '() '() '() '() tot-n tot-b tot-t 0 0 0 100.0 0 #f (make-hash-table))
-            (let* ((raw-foc  (symbiotic-query-calibration-receipt-matched-ids crec))
-                   (eff-foc  (%expand-focal-overrides ix ctx raw-foc lateral-rels))
-                   (anc-ids  (%collect-visible-stratum0-anchors ix ctx))
+            (let* ((rev      (epistemic-memory-compute-dred-revision ix ctx))
+                   (ret-ids  (memory-revision-receipt-all-retired-ids rev))
+                   (ret-ht   (let ((t (make-hash-table)))
+                               (for-each (lambda (id) (hash-put! t id #t)) ret-ids)
+                               t))
+                   (raw-foc  (symbiotic-query-calibration-receipt-matched-ids crec))
+                   (eff-foc  (%expand-focal-overrides ix ctx raw-foc lateral-rels rev))
+                   (anc-ids  (filter (lambda (aid) (not (hash-key? ret-ht aid)))
+                                     (%collect-visible-stratum0-anchors ix ctx)))
                    (proto-ht (make-hash-table))
                    (visiting (make-hash-table))
                    (all-pairs '())
                    (cycle?   #f))
               ;; Lazily construct native `:clan/poo/object` prototypes ONLY for the tiny
-              ;; backward causal light-cone `S_cone` (`O(|S_cone|)` — NEVER touches non-cut nodes!).
+              ;; grounded backward causal light-cone `S_cone` (`O(|S_cone|)` — NEVER touches
+              ;; non-cut or Law 11 `DRed`-retired stale nodes!).
               (def (build-node-proto! uid depth)
                 (or (hash-ref proto-ht uid #f)
-                    (if (hash-key? visiting uid)
-                      (begin (set! cycle? #t) PooCausalRoot.)
-                      (let* ((rk (hash-ref ix.id->rank uid #f))
-                             (nd (and rk (vector-ref ix.nodes-vec rk))))
-                        (if (not nd)
-                          PooCausalRoot.
-                          (begin
-                            (hash-put! visiting uid #t)
-                            (let-values (((pids sids epairs)
-                                          (if (fx< depth max-hops)
-                                            (%node-causal-parents-and-shadows ix ctx uid lateral-rels)
-                                            (values '() '() '()))))
-                              (set! all-pairs (append epairs all-pairs))
-                              (let* ((pprotos (if (null? pids)
-                                                (list PooCausalRoot.)
-                                                (map (lambda (pid) (build-node-proto! pid (fx+ depth 1))) pids)))
-                                     (rb      (epistemic-org-node-raw-bytes nd))
-                                     (own     (.o node-id:        uid
-                                                  stratum:        (epistemic-org-node-stratum nd)
-                                                  authority:      (epistemic-org-node-authority nd)
-                                                  raw-bytes:      rb
-                                                  est-tokens:     (%est-tokens-from-bytes rb)
-                                                  ;; POO native C4 Precedence List chaining (`Theorem LC-1a`)
-                                                  causal-lineage: => (lambda (sup) (cons uid sup))
-                                                  ;; POO native C4 shadowing union (`Theorem LC-1c`)
-                                                  shadowed-ids:   => (lambda (sup) (append sids sup))
-                                                  ;; POO native lazy thunk (`Theorem LC-2a`): ONLY runs on demand!
-                                                  lazy-materialized-slab:
-                                                    (if (procedure? materialize-fn)
-                                                      (materialize-fn uid nd)
-                                                      (list 'lazy-slab uid rb))))
-                                     (composed (apply .mix own pprotos)))
-                                (hash-remove! visiting uid)
-                                (hash-put! proto-ht uid composed)
-                                composed))))))))
+                    (if (hash-key? ret-ht uid)
+                      PooCausalRoot.
+                      (if (hash-key? visiting uid)
+                        (begin (set! cycle? #t) PooCausalRoot.)
+                        (let* ((rk (hash-ref ix.id->rank uid #f))
+                               (nd (and rk (vector-ref ix.nodes-vec rk))))
+                          (if (not nd)
+                            PooCausalRoot.
+                            (begin
+                              (hash-put! visiting uid #t)
+                              (let-values (((pids sids epairs)
+                                            (if (fx< depth max-hops)
+                                              (%node-causal-parents-and-shadows ix ctx uid lateral-rels)
+                                              (values '() '() '()))))
+                                (let ((live-pids (filter (lambda (p) (not (hash-key? ret-ht p))) pids)))
+                                  (set! all-pairs (append epairs all-pairs))
+                                  (let* ((pprotos (if (null? live-pids)
+                                                    (list PooCausalRoot.)
+                                                    (map (lambda (pid) (build-node-proto! pid (fx+ depth 1))) live-pids)))
+                                         (rb      (epistemic-org-node-raw-bytes nd))
+                                         (own     (.o node-id:        uid
+                                                      stratum:        (epistemic-org-node-stratum nd)
+                                                      authority:      (epistemic-org-node-authority nd)
+                                                      raw-bytes:      rb
+                                                      est-tokens:     (%est-tokens-from-bytes rb)
+                                                      ;; POO native C4 Precedence List chaining (`Theorem LC-1a`)
+                                                      causal-lineage: => (lambda (sup) (cons uid sup))
+                                                      ;; POO native C4 shadowing union (`Theorem LC-1c`)
+                                                      shadowed-ids:   => (lambda (sup) (append sids sup))
+                                                      ;; POO native lazy thunk (`Theorem LC-2a`): ONLY runs on demand!
+                                                      lazy-materialized-slab:
+                                                        (if (procedure? materialize-fn)
+                                                          (materialize-fn uid nd)
+                                                          (list 'lazy-slab uid rb))))
+                                         (composed (apply .mix own pprotos)))
+                                    (hash-remove! visiting uid)
+                                    (hash-put! proto-ht uid composed)
+                                    composed))))))))))
               (let* ((foc-protos (map (lambda (fid) (build-node-proto! fid 0)) eff-foc))
                      (anc-protos (map (lambda (aid) (build-node-proto! aid max-hops)) anc-ids))
                      (roots      (append foc-protos anc-protos))
@@ -320,9 +350,11 @@
                 (if cycle?
                   (make-poo-c4-lazy-cut-plan
                     #f 'causal-cycle-detected-in-c4-cone crec
-                    raw-foc '() '() '() '() tot-n tot-b tot-t 0 0 0 100.0 0 q-proto proto-ht)
+                    raw-foc '() ret-ids '() '() tot-n tot-b tot-t 0 0 0 100.0 0 q-proto proto-ht)
                   (let* ((raw-pl   (%dedup-keep-first (.@ q-proto causal-lineage)))
-                         (shad-ids (%dedup-keep-first (.@ q-proto shadowed-ids)))
+                         ;; Union POO C4 direct shadows with Law 11 Well-Founded `DRed` retired IDs
+                         ;; (`Theorem ME-3b`: ZERO defeated/stale/zombie memories enter GPU `EMUU-KV`!)
+                         (shad-ids (%dedup-keep-first (append (.@ q-proto shadowed-ids) ret-ids)))
                          (shad-ht  (let ((t (make-hash-table)))
                                      (for-each (lambda (id) (hash-put! t id #t)) shad-ids)
                                      t))
@@ -358,7 +390,7 @@
        (ctx : epistemic-mvcc-query-ctx)
        raw-query
        max-hops:       (max-hops : :fixnum := 4)
-       lateral-rels:   (lateral-rels : :list := '(contradicts supersedes causes supports depends-on after babel-var babel-noweb babel-call))
+       lateral-rels:   (lateral-rels : :list := +MEMORY-ALL-LATERAL-RELS+)
        materialize-fn: (materialize-fn #f)
        resolver:       (resolver PooC4LazyCausalCutResolver.)) => poo-c4-lazy-cut-plan
   (resolve-poo-c4-lazy-cut resolver idx ctx raw-query max-hops lateral-rels materialize-fn))

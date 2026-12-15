@@ -39,15 +39,20 @@
                  make-org-section-spec
                  org-apply-edits
                  org-edit-append-section
+                 org-edit-set-todo
+                 org-edit-set-planning
                  org-edit-upsert-properties)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/syntax
                  org-section
                  org-document
                  org-document-from-specs)
+        (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-scan
+                 parse-todo-keyword-value)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-symbiotic
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate)
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
+        "./org-temporal-memory-dsl.ss")
 
 (export
   org-section
@@ -64,7 +69,10 @@
   ics-persist-calibrated-enrichments-to-org
   ics-org-admission-receipt->section-spec
   ics-org-append-admitted-causal-section
-  ics-org-render-admitted-causal-section)
+  ics-org-render-admitted-causal-section
+  ics-org-append-memory-entry
+  ics-org-extract-document-todo-keywords
+  ics-org-close-headline-with-timestamp)
 
 (defstruct ics-org-enrichment-persist-receipt
   ((admitted?            : :boolean)
@@ -127,8 +135,13 @@
     ((contradicts) (values src-id "CONTRADICTS" dst-id #f))
     ((causes)      (values src-id "CAUSES"      dst-id #f))
     ((supersedes)  (values src-id "SUPERSEDES"  dst-id #f))
-    ;; Reverse-direction causal dependencies: `dst` declares `:AFTER: src` / `:DEPENDS_ON: src`
+    ((rectifies)   (values src-id "RECTIFIES"   dst-id #f))
+    ((resolves)    (values src-id "RESOLVES"    dst-id #f))
+    ((invalidates) (values src-id "INVALIDATES" dst-id #f))
+    ;; Reverse-direction causal dependencies & bug mitigations:
+    ;; `dst` declares `:AFTER: src` / `:DEPENDS_ON: src` / `:MITIGATES: src`
     ;; so `org-elements-sexpr-search.ss` reconstructs exact causal edge `src -> dst`!
+    ((mitigates)   (values dst-id "MITIGATES"   src-id #t))
     ((after)       (values dst-id "AFTER"       src-id #t))
     ((depends-on)  (values dst-id "DEPENDS_ON"  src-id #t))
     (else          (values src-id "SUPPORTS"    dst-id #f))))
@@ -267,6 +280,71 @@
     ""
     (org-materialize-document emitter "" arec level)))
 
+;; Append a Law 11 `memory-entry-descriptor` into `.org` SSOT strictly via CLOS-MOP
+;; `orgize` parser-verified AST using native Org TODO status, `[#A/#B/#C]` priority,
+;; single-line `SCHEDULED`/`DEADLINE`/`CLOSED` planning, and `:tags:` (`0` sidecars!).
+(def (ics-org-append-memory-entry
+       (org-text : :string)
+       (desc : memory-entry-descriptor)
+       level: (level : :fixnum := 2)
+       emitter: (emitter OrgSymbioticEnrichPersister.)) => :string
+  (org-materialize-document emitter org-text desc level))
+
+;; Dynamically extract the document's OWN `#+TODO:` / `#+SEQ_TODO:` / `#+TYP_TODO:`
+;; open & closed keyword lists using upstream `agentic-ai-lab`'s `parse-todo-keyword-value`
+;; and upstream `orgize`'s `+org-edit-default-todo-keywords+` / `+org-edit-default-done-keywords+`
+;; (Rule 4d & Rule 8 SSOT: ZERO locally duplicated keyword lists or hand-rolled parsers!).
+(def (ics-org-extract-document-todo-keywords (org-text : :string))
+  (let ((opens '())
+        (dones '())
+        (found? #f))
+    (for-each
+      (lambda (line)
+        (let* ((tr (string-trim line))
+               (len (string-length tr)))
+          (let ((rest
+                 (cond
+                   ((and (fx>= len 7) (string-ci=? (substring tr 0 7) "#+TODO:"))
+                    (string-trim (substring tr 7 len)))
+                   ((and (fx>= len 11) (string-ci=? (substring tr 0 11) "#+SEQ_TODO:"))
+                    (string-trim (substring tr 11 len)))
+                   ((and (fx>= len 11) (string-ci=? (substring tr 0 11) "#+TYP_TODO:"))
+                    (string-trim (substring tr 11 len)))
+                   (else #f))))
+            (when (and rest (fx> (string-length rest) 0))
+              (set! found? #t)
+              (let-values (((tw dw) (parse-todo-keyword-value rest)))
+                (for-each (lambda (w) (unless (member w opens) (set! opens (append opens (list w))))) tw)
+                (for-each (lambda (w) (unless (member w dones) (set! dones (append dones (list w))))) dw))))))
+      (string-split org-text #\newline))
+    (if found?
+      (values (if (null? opens) +org-edit-default-todo-keywords+ opens)
+              (if (null? dones) +org-edit-default-done-keywords+ dones))
+      (values +org-edit-default-todo-keywords+ +org-edit-default-done-keywords+))))
+
+;; Transition an existing Org headline to native closed status (e.g. `DONE` or ANY
+;; document-declared closed keyword after `|` in `#+TODO:`) with an inactive
+;; `CLOSED: [YYYY-MM-DD HH:MM]` timestamp via `orgize` AST edits (`Theorem ME-5b`)!
+(def (ics-org-close-headline-with-timestamp
+       (org-text : :string)
+       (target-id : :string)
+       (closed-ts : :string)
+       done-keyword:  (done-kw : :string := "DONE")
+       todo-keywords: (todo-kws #f)
+       done-keywords: (done-kws #f)) => :string
+  (let-values (((doc-opens doc-dones) (ics-org-extract-document-todo-keywords org-text)))
+    (let* ((eff-opens (or todo-kws doc-opens))
+           (eff-dones (or done-kws doc-dones))
+           (upd1 (org-apply-edits
+                   org-text
+                   (list (org-edit-set-todo target-id done-kw)
+                         (org-edit-set-planning target-id "CLOSED" closed-ts))
+                   todo-keywords: eff-opens
+                   done-keywords: eff-dones))
+           (out  (if (string? upd1) upd1 (.ref upd1 'output))))
+      (org-scan-projection-document out)
+      out)))
+
 (.def OrgSymbioticEnrichPersister.
   feature-name:          'law9c-org-ssot-calibrated-enrichment-persistence
   implementation-name:   'poo-mop-orgize-parser-verified-ast-emitter-and-firewall
@@ -279,7 +357,8 @@
   materialize-document:  org-materialize-document
   admission->spec:       ics-org-admission-receipt->section-spec
   append-causal-section: ics-org-append-admitted-causal-section
-  render-causal-section: ics-org-render-admitted-causal-section)
+  render-causal-section: ics-org-render-admitted-causal-section
+  append-memory-entry:   ics-org-append-memory-entry)
 
 (without-observation
   (lambda ()
@@ -294,6 +373,17 @@
              tags:       r.section-tags
              properties: r.section-properties
              body:       r.section-body)))
+        ((memory-entry-descriptor? payload)
+         (using (d payload :- memory-entry-descriptor)
+           (let ((plan-pairs (epistemic-org-build-planning-pairs d.scheduled d.deadline d.closed)))
+             (make-org-section-spec
+               level d.title
+               todo:       d.todo-keyword
+               priority:   d.priority
+               tags:       d.tags
+               planning:   plan-pairs
+               properties: (epistemic-memory-descriptor->properties d)
+               body:       d.body))))
         (else
          (error "org-emit-section-spec: unsupported Org AST payload" payload))))
 

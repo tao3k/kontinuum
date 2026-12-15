@@ -26,9 +26,11 @@
         "./residency-resonance.ss"
         "./holographic-corouting.ss"
         "./org-metadata-ssot.ss"
+        "./org-temporal-memory-dsl.ss"
         "./org-elements-sexpr-search.ss"
         "./uncompressed-kv-precision-search.ss"
         "./org-symbiotic-enrich-persistence.ss"
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-poo-lazy-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate)
 
@@ -43,6 +45,9 @@
   SymbioticMachineCalibrator.
   UncompressedEmmuKvDirectory.
   OrgSymbioticEnrichPersister.
+  OrgStandardWorkflowPolicy.
+  EpistemicDslConvergenceInterface.
+  EpistemicMemoryBeliefReviser.
   PooC4LazyCausalCutResolver.
   CausalExperienceAdmissionGate.
   MultiTierResidencyAllocator.
@@ -104,6 +109,10 @@
   plan-hardware-exclude-search: ics-plan-uncompressed-kv-hardware-exclude-search
   enrich-persister: OrgSymbioticEnrichPersister.
   persist-calibrated-enrichments: ics-persist-calibrated-enrichments-to-org
+  org-workflow-base: OrgStandardWorkflowPolicy.
+  dsl-convergence-interface: EpistemicDslConvergenceInterface.
+  memory-belief-reviser: EpistemicMemoryBeliefReviser.
+  compute-memory-dred-revision: epistemic-memory-compute-dred-revision
   poo-c4-lazy-cut-resolver: PooC4LazyCausalCutResolver.
   resolve-poo-c4-lazy-cut: epistemic-poo-c4-resolve-lazy-cut
   causal-admission-gate: CausalExperienceAdmissionGate.

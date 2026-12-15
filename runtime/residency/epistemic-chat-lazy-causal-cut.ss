@@ -96,6 +96,7 @@
   (struct-out lazy-c4-mcone-report)
   epistemic-chat-lazy-c4-open-corpus!
   epistemic-chat-lazy-c4-open-graph!
+  epistemic-chat-lazy-c4-reload-corpus!
   epistemic-chat-lazy-c4-query!
   epistemic-chat-lazy-c4-commit-turn-output!
   epistemic-chat-lazy-c4-execute-mcone!
@@ -286,7 +287,9 @@
             (when (and pool (fx>= ls.gdn-tip-slot-id 0))
               (gdn-pool-release-slot! pool ls.gdn-tip-slot-id)
               (set! ls.gdn-tip-slot-id -1))
-            (model-session-reset! sess)
+            ;; Full canonical turn reset (`epistemic-chat-reset!`): resets GPU KV +
+            ;; `emuu-kv-prefix-epoch` + `HolographicMoeCoRouter` SLC ring + `pb-session` cursor!
+            (epistemic-chat-reset! drv)
             (when (fx> clen 0)
               (with-six-law-oopp-context
                 (lambda () (model-session-prefill-delta! sess (%list->s32 toks-acc) clen))
@@ -350,6 +353,9 @@
               (lambda () (model-session-prefill-delta! sess (%list->s32 q-pfx) tot-p))
               verify-track: +six-law-track-flat-strict-zero-ulp+
               capturing-emmu-slab?: #t)
+            (let ((bk (%active-super32-bank drv)))
+              (when (and bk (certified-super32-bank? bk) (fx> tot-p 32))
+                (certified-super32-bank-sync-full! (:- bk certified-super32-bank) tot-p)))
             (let* ((qpf-ms   (flmax 0.0 (fl- (%now-ms) tp0)))
                    (last-tok (list-ref q-toks q-pf-n))
                    (ftape    (append ls.active-cut-tokens q-toks)))
@@ -498,6 +504,24 @@
               (thought-mcone-report-nan-count rep)
               log-t ls.active-cut-len (poo-c4-lazy-cut-plan-skipped-logical-pct cplan)
               pf-base 0 (thought-mcone-report-hole-outputs rep))))))))
+
+;; Reload an updated immutable `.org` SSOT string into an open lazy C4 session
+;; (`0` sidecars, invalidates cached GPU cut digest so the next query mounts the
+;; freshly revised POO C4 cut with `0` stale memory leakage!).
+(def (epistemic-chat-lazy-c4-reload-corpus!
+       (lsess : lazy-c4-logical-session)
+       (org-text : :string)
+       source-id: (source-id : :string := "session/law10-lazy.org")) => :void
+  (using (ls lsess :- lazy-c4-logical-session)
+    (let* ((t0  (%now-ms))
+           (scn (org-scan-projection-document org-text))
+           (ext (ics-extract-org-epistemic-graph-from-scanned scn source-id))
+           (idx (epistemic-build-org-graph-index (ics-org-sexpr-extracted-doc-epistemic-graph ext))))
+      (set! ls.graph-index idx)
+      (set! ls.raw-text-by-id (ics-org-sexpr-extracted-doc-raw-text-by-id ext))
+      (set! ls.index-build-ms (flmax 0.0 (fl- (%now-ms) t0)))
+      (set! ls.active-cut-digest 0)))
+  (void))
 
 (def (epistemic-chat-lazy-c4-release! (lsess : lazy-c4-logical-session)) => :void
   (using (ls lsess :- lazy-c4-logical-session)

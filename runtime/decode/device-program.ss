@@ -557,6 +557,7 @@
   (set! (gpu-program-pos prog) 0)
   (gpu-prog-bump-emuu-kv-write-epoch! prog)
   (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
+  (gpu-prog-bump-emuu-kv-prefix-epoch! prog)
   (set! (gpu-program-stage-slot prog) 0)
   (let ((lkv (gpu-program-layer-emuu-kv-pos prog)))
     (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv))) (u32vector-set! lkv i 0)))

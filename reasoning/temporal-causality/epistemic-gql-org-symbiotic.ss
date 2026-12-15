@@ -247,7 +247,7 @@
                       ghosts cal-sexpr gql-ast gql-txt mids pstats)))))))))))
 
 (def (%causal-rel? (r : :symbol)) => :boolean
-  (and (memq r '(causes supports depends-on after babel-var babel-noweb babel-call)) #t))
+  (and (memq r '(causes supports mitigates depends-on after babel-var babel-noweb babel-call)) #t))
 
 (without-observation
   (lambda ()

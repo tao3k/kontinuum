@@ -147,7 +147,7 @@
     (else #f)))
 
 (def (epistemic-rel-requires-verbatim-l3? (rel : :symbol)) => :boolean
-  (and (memq rel '(contradicts supersedes babel-noweb)) #t))
+  (and (memq rel '(contradicts supersedes resolves rectifies invalidates babel-noweb)) #t))
 
 (def (epistemic-mvcc-node-visible?
        (node : epistemic-org-node)
@@ -204,7 +204,7 @@
     (for-each
       (lambda (e)
         (using (ed e :- epistemic-lateral-edge)
-          (when (memq ed.rel '(causes supports depends-on after babel-var babel-noweb babel-call))
+          (when (memq ed.rel '(causes supports mitigates depends-on after babel-var babel-noweb babel-call))
             (add-edge! ed.src-id ed.dst-id))))
       (epistemic-org-graph-edges graph))
     (let ((visited (make-hash-table)) (queue '()) (out '()))

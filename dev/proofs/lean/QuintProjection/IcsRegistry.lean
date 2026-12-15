@@ -21,12 +21,13 @@ import QuintProjection.IcsOrgSexprLateralMvccMconeSpec
 import QuintProjection.IcsFoldedTreeIndexSymbioticKvSpec
 import QuintProjection.IcsHardwareExcludeMconeOrgEnrichSpec
 import QuintProjection.IcsC4LazyCausalCutAdmissionSpec
+import QuintProjection.IcsTemporalEntropyMemoryEvolutionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (22/22 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (23/23 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -121,6 +122,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_c4_lazy_causal_cut_admission_spec.qnt"
       "ics_c4_lazy_causal_cut_admission_spec"
-      (fun _ => IcsC4LazyCausalCutAdmission.artifact) ]
+      (fun _ => IcsC4LazyCausalCutAdmission.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_temporal_entropy_memory_evolution_spec.qnt"
+      "ics_temporal_entropy_memory_evolution_spec"
+      (fun _ => IcsTemporalEntropyMemoryEvolution.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

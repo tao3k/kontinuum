@@ -80,6 +80,10 @@
       (case sym
         ((contradict contradicts contradicting) 'contradicts)
         ((supersede supersedes superseded-by)   'supersedes)
+        ((resolve resolves fixed-by fixes)      'resolves)
+        ((rectify rectifies corrects)           'rectifies)
+        ((invalidate invalidates)               'invalidates)
+        ((mitigate mitigates workaround-for)    'mitigates)
         ((cause causes)                         'causes)
         ((support supports)                     'supports)
         ((depends depends-on depend-on)         'depends-on)

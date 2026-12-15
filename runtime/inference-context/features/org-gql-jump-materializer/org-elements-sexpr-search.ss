@@ -44,7 +44,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge
         "./org-contract-bridge.ss"
         "./org-babel-graph.ss"
-        "./org-babel-gql-compressor.ss")
+        "./org-babel-gql-compressor.ss"
+        "./org-temporal-memory-dsl.ss")
 
 (export
   (import: :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock)
@@ -150,6 +151,69 @@
     default
     (let ((n (string->number (string-trim raw))))
       (if (fixnum? n) n default))))
+
+;; Extract native Org-mode `OrgPlanning` timestamps (`SCHEDULED`, `DEADLINE`, `CLOSED`
+;; plus `<start>--<end>` active ranges) into exact chronological `YYYYMMDDHHMM` fixnums!
+(def (%ts-obj->start-and-end ts-obj)
+  (if (not ts-obj)
+    (values #f #f)
+    (let* ((ys (.ref ts-obj 'years))
+           (ms (.ref ts-obj 'months))
+           (ds (.ref ts-obj 'days))
+           (hs (.ref ts-obj 'hours))
+           (ns (.ref ts-obj 'minutes))
+           (rng? (.ref ts-obj 'has-range?))
+           (y0 (and (pair? ys) (string->number (car ys))))
+           (m0 (and (pair? ms) (string->number (car ms))))
+           (d0 (and (pair? ds) (string->number (car ds))))
+           (h0 (if (pair? hs) (or (string->number (car hs)) 0) 0))
+           (n0 (if (pair? ns) (or (string->number (car ns)) 0) 0))
+           (t0 (and (fixnum? y0) (fixnum? m0) (fixnum? d0)
+                    (epistemic-org-timestamp-parts->vt y0 m0 d0 h0 n0)))
+           (t1 (if (and rng? (pair? ys) (pair? (cdr ys)) (pair? ms) (pair? (cdr ms)) (pair? ds) (pair? (cdr ds)))
+                 (let ((y1 (string->number (cadr ys)))
+                       (m1 (string->number (cadr ms)))
+                       (d1 (string->number (cadr ds)))
+                       (h1 (if (and (pair? hs) (pair? (cdr hs))) (or (string->number (cadr hs)) 0) 0))
+                       (n1 (if (and (pair? ns) (pair? (cdr ns))) (or (string->number (cadr ns)) 0) 0)))
+                   (and (fixnum? y1) (fixnum? m1) (fixnum? d1)
+                        (epistemic-org-timestamp-parts->vt y1 m1 d1 h1 n1)))
+                 #f)))
+      (values t0 t1))))
+
+(def (%extract-org-planning-coords planning-obj)
+  (if (not planning-obj)
+    (values #f #f #f #f)
+    (let ((keys (.ref planning-obj 'keys))
+          (tss  (.ref planning-obj 'timestamps))
+          (sched-s #f) (sched-e #f) (dead-e #f) (closed-t #f))
+      (let lp ((ks keys) (ts tss))
+        (when (and (pair? ks) (pair? ts))
+          (let ((k (car ks)))
+            (let-values (((t0 t1) (%ts-obj->start-and-end (car ts))))
+              (when (and (string? k) t0)
+                (cond
+                  ((string-ci=? k "SCHEDULED")
+                   (set! sched-s t0)
+                   (when t1 (set! sched-e t1)))
+                  ((string-ci=? k "DEADLINE")
+                   (set! dead-e t0))
+                  ((string-ci=? k "CLOSED")
+                   (set! closed-t t0))))))
+          (lp (cdr ks) (cdr ts))))
+      (values sched-s sched-e dead-e closed-t))))
+
+;; Derive tenant from native Org hierarchical `:tenant_<name>:` tag (`Theorem ME-5c`).
+(def (%extract-tenant-from-tags (tags : :list))
+  (let lp ((xs tags))
+    (if (null? xs)
+      #f
+      (let ((t (car xs)))
+        (if (and (string? t)
+                 (fx> (string-length t) 7)
+                 (string-ci=? (substring t 0 7) "tenant_"))
+          (substring t 7 (string-length t))
+          (lp (cdr xs)))))))
 
 (def (%parse-epistemic-mode (raw : :t) (default : :symbol)) => :symbol
   (if (not (string? raw))
@@ -311,81 +375,141 @@
                             ((and (fx= idx 0) (fx= lv 1)) 0)
                             (else 1)))
                  (c4-rk  (%parse-int (%prop-ci props "C4_RANK") stratum))
-                 ;; Inherit retraction/whatif/branch/tenant from parent unless explicitly overridden
+                 ;; Native Org-mode headline Status (`todo-keyword`/`todo-type`),
+                 ;; Priority Cookie (`[#A]`/`[#B]`/`[#C]`), Planning Timestamps
+                 ;; (`SCHEDULED`/`DEADLINE`/`CLOSED`), and Hierarchical Tag Inheritance!
+                 (todo-kw (.ref h 'todo-keyword))
+                 (todo-tp (.ref h 'todo-type))
+                 (prio    (.ref h 'priority))
+                 (plan    (.ref h 'planning))
                  (p-mode (if pnode (epistemic-org-node-epistemic-mode pnode) +EPISTEMIC-MODE-COMMITTED+))
                  (p-br   (if pnode (epistemic-org-node-branch-id pnode) 0))
                  (p-ten  (if pnode (epistemic-org-node-tenant pnode) #f))
-                 (mode   (let ((m-raw (%prop-ci props "EPISTEMIC_MODE")))
-                           (if m-raw
-                             (%parse-epistemic-mode m-raw p-mode)
-                             p-mode)))
+                 (p-tags (if pnode (epistemic-org-node-tags pnode) '()))
+                 (own-tags (let* ((ts (.ref h 'tags))
+                                  (base (if (list? ts) ts '()))
+                                  (enr  (%split-ids (%prop-ci props "ENRICHED_TAGS"))))
+                             (if (null? enr) base (ics-babel-dedup-strings (append base enr)))))
+                 ;; Theorem ME-5c: Native Org hierarchical tag inheritance (`parentTags ++ ownTags`)!
+                 (tags   (ics-babel-dedup-strings (append p-tags own-tags)))
+                 (done?  (and (string? todo-tp) (string-ci=? todo-tp "done")))
+                 (has-defeat-out? (or (%prop-ci props "RESOLVES") (%prop-ci props "RECTIFIES")))
                  (br-id  (let ((b-raw (%prop-ci props "MVCC_BRANCH")))
                            (if b-raw (%parse-int b-raw p-br) p-br)))
-                 (v-from (%parse-int (%prop-ci props "VALID_FROM")
-                                     (if pnode (epistemic-org-node-valid-start pnode) 0)))
-                 (v-to   (%parse-int (%prop-ci props "VALID_TO")
-                                     (if pnode (epistemic-org-node-valid-end pnode) 1000000000)))
-                 (tx-t   (%parse-int (%prop-ci props "TX_TIME")
-                                     (if pnode (epistemic-org-node-tx-time pnode) 0)))
-                 (auth   (%parse-authority (%prop-ci props "AUTHORITY")
-                                           (if (eq? mode +EPISTEMIC-MODE-EPHEMERAL-WHATIF+)
-                                             +AUTHORITY-NL-LIFTER+
-                                             +AUTHORITY-SIGNED-POLICY+)))
-                 (tenant (or (%prop-ci props "TENANT_DOMAIN") p-ten))
-                 (tags   (let* ((ts (.ref h 'tags))
-                                (base (if (list? ts) ts '()))
-                                (enr  (%split-ids (%prop-ci props "ENRICHED_TAGS"))))
-                           (if (null? enr) base (ics-babel-dedup-strings (append base enr)))))
-                 (metas  (filter (lambda (pr) (and (pair? pr) (ics-org-emmu-meta-key? (car pr)))) props))
-                 (own-blks (filter (lambda (b)
-                                     (let ((bs (ics-org-babel-block-byte-start b)))
-                                       (and (fx>= bs hs) (fx< bs own-e))))
-                                   bblocks))
-                 (blangs (ics-babel-dedup-strings (map ics-org-babel-block-language own-blks)))
-                 (bnames (ics-babel-dedup-strings (map ics-org-babel-block-name own-blks)))
-                 (all-mat? (let check ((bs own-blks))
-                             (or (null? bs)
-                                 (and (ics-org-babel-block-has-results? (car bs))
-                                      (check (cdr bs))))))
-                 (l2-b   (if (and (pair? own-blks) all-mat?)
-                           (fxmax l1-b (fxquotient raw-b 2))
-                           raw-b))
-                 (facts  (%parse-fact-bindings props))
-                 (rdg    (number->string (c4-fnv1a-64-string tx)))
-                 (node   (make-epistemic-org-node
-                           sid pid subid lv stratum title tags props metas
-                           blangs bnames all-mat? mode br-id v-from v-to tx-t auth tenant
-                           raw-b (fxmin raw-b l2-b) l1-b facts)))
-            (hash-put! own-span-ht sid (cons hs own-e))
-            (hash-put! raw-text-ht sid tx)
-            (hash-put! raw-dig-ht sid rdg)
-            (hash-put! c4-rank-ht sid c4-rk)
-            (hash-put! node-ht sid node)
-            (set! nodes-rev (cons node nodes-rev))
-            ;; Collect lateral edges declared on this headline's `:PROPERTIES:`
-            (let ((emit-edges!
-                   (lambda (prop-key rel reverse-dir?)
-                     (for-each
-                       (lambda (other-id)
-                         (let ((src (if reverse-dir? other-id sid))
-                               (dst (if reverse-dir? sid other-id)))
-                           (set! edges-rev
-                             (cons (make-epistemic-lateral-edge
-                                     src dst rel mode br-id v-from v-to tx-t)
-                                   edges-rev))))
-                       (%split-ids (%prop-ci props prop-key))))))
-              ;; `sid :CONTRADICTS: target`, `sid :SUPERSEDES: target`, `sid :CAUSES: target`, `sid :SUPPORTS: target`
-              (emit-edges! "CONTRADICTS" 'contradicts #f)
-              (emit-edges! "CONTRADICTING_EVIDENCE" 'contradicts #t)
-              (emit-edges! "ACTIVE_DEFEATERS" 'contradicts #t)
-              (emit-edges! "SUPERSEDES" 'supersedes #f)
-              (emit-edges! "CAUSES" 'causes #f)
-              (emit-edges! "SUPPORTS" 'supports #f)
-              ;; `sid :AFTER: dep` / `:DEPENDS_ON: dep` / `:PREMISE_IDS: dep` => causal flow `dep -> sid`!
-              (emit-edges! "AFTER" 'after #t)
-              (emit-edges! "DEPENDS_ON" 'depends-on #t)
-              (emit-edges! "PREMISE_IDS" 'depends-on #t))
-            (lp (cdr xs) (fx+ idx 1)))))
+                 (tenant (or (%prop-ci props "TENANT_DOMAIN")
+                             (%extract-tenant-from-tags tags)
+                             p-ten))
+                 (eff-props
+                  (let ((ep props))
+                    (when (string? todo-kw)
+                      (set! ep (cons (cons "ORG_TODO_KEYWORD" todo-kw) ep)))
+                    (when (string? todo-tp)
+                      (set! ep (cons (cons "ORG_TODO_TYPE" todo-tp) ep)))
+                    (when (string? prio)
+                      (set! ep (cons (cons "ORG_PRIORITY" prio) ep)))
+                    ep)))
+            (let-values (((sched-s sched-e dead-e closed-t) (%extract-org-planning-coords plan)))
+              (let* ((max-vt 999912312359)
+                     (mode   (let ((m-raw (%prop-ci props "EPISTEMIC_MODE")))
+                               (cond
+                                 (m-raw (%parse-epistemic-mode m-raw p-mode))
+                                 ;; Native Org `DONE`/`OBSOLETE`/`CANCELLED` without a `CLOSED:` timestamp
+                                 ;; (and not an active `:RESOLVES:`/`:RECTIFIES:` record) is immediately retired!
+                                 ((and done? (not closed-t) (not has-defeat-out?))
+                                  +EPISTEMIC-MODE-RETRACTED-SUPERSEDED+)
+                                 (else p-mode))))
+                     (vf-raw (%prop-ci props "VALID_FROM"))
+                     (vt-raw (%prop-ci props "VALID_TO"))
+                     (tx-raw (%prop-ci props "TX_TIME"))
+                     (v-from (cond
+                               (vf-raw (%parse-int vf-raw 0))
+                               (sched-s sched-s)
+                               (pnode (epistemic-org-node-valid-start pnode))
+                               (else 0)))
+                     (v-to0  (cond
+                               (vt-raw (%parse-int vt-raw max-vt))
+                               (pnode (epistemic-org-node-valid-end pnode))
+                               (else max-vt)))
+                     (v-to1  (if sched-e (fxmin v-to0 sched-e) v-to0))
+                     ;; Theorem ME-5b: Native Org `DEADLINE` auto-expires temporary memory at `vt >= deadline`!
+                     (v-to2  (if dead-e (fxmin v-to1 dead-e) v-to1))
+                     ;; Theorem ME-5b: Native Org `DONE` + `CLOSED: [t_c]` keeps `vt < t_c` verbatim for
+                     ;; bitemporal time-travel and retires headline at `vt >= t_c`!
+                     (v-to   (if (and done? closed-t (not has-defeat-out?))
+                               (fxmin v-to2 closed-t)
+                               v-to2))
+                     (tx-t   (cond
+                               (tx-raw (%parse-int tx-raw 0))
+                               ((and (not done?) closed-t) closed-t)
+                               (sched-s sched-s)
+                               (pnode (epistemic-org-node-tx-time pnode))
+                               (else 0)))
+                     ;; Theorem ME-5a: Native Org Priority Cookie `[#A/#B/#C/#D]` -> Authority Lattice!
+                     (auth-raw (%prop-ci props "AUTHORITY"))
+                     (auth   (cond
+                               (auth-raw (%parse-authority auth-raw +AUTHORITY-SIGNED-POLICY+))
+                               ((string? prio) (epistemic-org-priority->authority prio))
+                               ((eq? mode +EPISTEMIC-MODE-EPHEMERAL-WHATIF+) +AUTHORITY-NL-LIFTER+)
+                               (else +AUTHORITY-SIGNED-POLICY+)))
+                     (metas  (filter (lambda (pr) (and (pair? pr) (ics-org-emmu-meta-key? (car pr)))) props))
+                     (own-blks (filter (lambda (b)
+                                         (let ((bs (ics-org-babel-block-byte-start b)))
+                                           (and (fx>= bs hs) (fx< bs own-e))))
+                                       bblocks))
+                     (blangs (ics-babel-dedup-strings (map ics-org-babel-block-language own-blks)))
+                     (bnames (ics-babel-dedup-strings (map ics-org-babel-block-name own-blks)))
+                     (all-mat? (let check ((bs own-blks))
+                                 (or (null? bs)
+                                     (and (ics-org-babel-block-has-results? (car bs))
+                                          (check (cdr bs))))))
+                     (l2-b   (if (and (pair? own-blks) all-mat?)
+                               (fxmax l1-b (fxquotient raw-b 2))
+                               raw-b))
+                     (facts  (%parse-fact-bindings props))
+                     (rdg    (number->string (c4-fnv1a-64-string tx)))
+                     (node   (make-epistemic-org-node
+                               sid pid subid lv stratum title tags eff-props metas
+                               blangs bnames all-mat? mode br-id v-from v-to tx-t auth tenant
+                               raw-b (fxmin raw-b l2-b) l1-b facts)))
+                (hash-put! own-span-ht sid (cons hs own-e))
+                (hash-put! raw-text-ht sid tx)
+                (hash-put! raw-dig-ht sid rdg)
+                (hash-put! c4-rank-ht sid c4-rk)
+                (hash-put! node-ht sid node)
+                (set! nodes-rev (cons node nodes-rev))
+                ;; Collect lateral edges declared on this headline's `:PROPERTIES:`
+                (let ((emit-edges!
+                       (lambda (prop-key rel reverse-dir?)
+                         (for-each
+                           (lambda (other-id)
+                             (let ((src (if reverse-dir? other-id sid))
+                                   (dst (if reverse-dir? sid other-id)))
+                               (set! edges-rev
+                                 (cons (make-epistemic-lateral-edge
+                                         src dst rel mode br-id v-from v-to tx-t)
+                                       edges-rev))))
+                           (%split-ids (%prop-ci props prop-key))))))
+                  ;; `sid :CONTRADICTS: target`, `sid :SUPERSEDES: target`, `sid :CAUSES: target`, `sid :SUPPORTS: target`
+                  ;; plus Law 11 temporal-entropy memory edges (`:RECTIFIES:`, `:RESOLVES:`, `:FIXED_BY:`,
+                  ;; `:INVALIDATES:`, `:MITIGATES:`, `:WORKAROUND_FOR:`)!
+                  (emit-edges! "CONTRADICTS" 'contradicts #f)
+                  (emit-edges! "CONTRADICTING_EVIDENCE" 'contradicts #t)
+                  (emit-edges! "ACTIVE_DEFEATERS" 'contradicts #t)
+                  (emit-edges! "SUPERSEDES" 'supersedes #f)
+                  (emit-edges! "RECTIFIES" 'rectifies #f)
+                  (emit-edges! "RESOLVES" 'resolves #f)
+                  (emit-edges! "FIXED_BY" 'resolves #t)
+                  (emit-edges! "INVALIDATES" 'invalidates #f)
+                  (emit-edges! "CAUSES" 'causes #f)
+                  (emit-edges! "SUPPORTS" 'supports #f)
+                  ;; `sid :MITIGATES: bug` / `:WORKAROUND_FOR: bug` => causal support `bug --mitigates--> sid`!
+                  (emit-edges! "MITIGATES" 'mitigates #t)
+                  (emit-edges! "WORKAROUND_FOR" 'mitigates #t)
+                  ;; `sid :AFTER: dep` / `:DEPENDS_ON: dep` / `:PREMISE_IDS: dep` => causal flow `dep -> sid`!
+                  (emit-edges! "AFTER" 'after #t)
+                  (emit-edges! "DEPENDS_ON" 'depends-on #t)
+                  (emit-edges! "PREMISE_IDS" 'depends-on #t))
+                (lp (cdr xs) (fx+ idx 1)))))))
       ;; Pass 3: merge Org-Babel edges (`BABEL_VAR`, `BABEL_NOWEB`, `BABEL_CALL`) into lateral graph
       (for-each
         (lambda (be)
@@ -427,7 +551,7 @@
        (extracted : ics-org-sexpr-extracted-doc)
        (ctx : epistemic-mvcc-query-ctx)
        (focal-sexpr : :t)
-       lateral-rels: (lateral-rels : :list := '(contradicts supersedes causes supports depends-on after babel-var babel-noweb babel-call))
+       lateral-rels: (lateral-rels : :list := '(contradicts supersedes resolves rectifies invalidates mitigates causes supports depends-on after babel-var babel-noweb babel-call))
        max-hops: (max-hops : :fixnum := 2)
        causal-world-opt: (causal-world-opt #f)
        retract-excised?: (retract-excised? #f)

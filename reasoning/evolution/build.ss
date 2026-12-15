@@ -16,6 +16,7 @@
         "reasoning-sync-governor"
         "regime-markov-predictor"
         "self-evolution-loop"
+        "epistemic-memory-evolution"
         "federated-strategy-gossip"
         "regime-champion-memory"
         "transport-interface"
