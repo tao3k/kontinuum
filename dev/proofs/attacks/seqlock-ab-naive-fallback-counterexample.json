@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "seqlock-ab-naive-single-candidate-fallback",
+  "witness": {
+    "newestGenId": 2,
+    "newestSidecarOk": false,
+    "olderGenId": 1,
+    "olderSidecarOk": true
+  },
+  "expected": {
+    "selectedGen": 1
+  },
+  "actual": {
+    "selectedGen": 0
+  },
+  "notes": "Lean refuteOptimization_disproves proves naive single-candidate A/B hydrate returns gen 0 (total cold-start loss) when newest sidecar is corrupt despite an intact alternate generation."
+}

@@ -1,6 +1,11 @@
 {
   "name": "margin-certified-depth-exit",
   "extends": "native-gxtest",
+  "domains": [
+    "theoretical-bound",
+    "optimization-refinement",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/margin_certified_depth_adaptive_exit_spec.qnt",
   "main": "margin_certified_depth_adaptive_exit_spec",
   "sources": [
@@ -23,6 +28,17 @@
       "mode": "refute",
       "maxSamples": 500,
       "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "mcde-naive-uncertified-early-exit",
+      "traceFile": "dev/proofs/attacks/mcde-uncertified-early-exit-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
     }
   ]
 }

@@ -15,6 +15,7 @@
     - Inductive multi-step safety invariant across all state transitions.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 
@@ -412,10 +413,55 @@ theorem trace_preserves_system_safe_closed (stA stB : EngineState)
     systemSafe stB :=
   trace_preserves_system_safe hSafe hTrace
 
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+structure GraphDiffPairProbe where
+  nodeA : Nat
+  nodeB : Nat
+  coneA : Nat
+  coneB : Nat
+  deriving DecidableEq, Repr
+
+def graphDiffStrictDisjoint (p : GraphDiffPairProbe) : Bool :=
+  decide (p.nodeA != p.nodeB) && decide ((p.coneA &&& p.coneB) == 0)
+
+def graphDiffNaiveConeOnly (p : GraphDiffPairProbe) : Bool :=
+  decide ((p.coneA &&& p.coneB) == 0)
+
+def graphDiffOverlapProbe : GraphDiffPairProbe :=
+  { nodeA := 7, nodeB := 7, coneA := 1, coneB := 2 }
+
+theorem graph_diff_overlapping_write_refuted_constructively :
+    ¬ (∀ p : GraphDiffPairProbe, (graphDiffStrictDisjoint p == graphDiffNaiveConeOnly p) = true) :=
+  refuteOptimization_disproves [graphDiffOverlapProbe]
+    graphDiffStrictDisjoint graphDiffNaiveConeOnly (fun _ a b => a == b)
+    graphDiffOverlapProbe rfl
+
+def graphDiffOverlapWitness : CounterexampleWitness :=
+  { exportOptimizationCounterexample
+      "graph-diff-overlapping-write-conflict"
+      graphDiffOverlapProbe
+      graphDiffStrictDisjoint graphDiffNaiveConeOnly
+      (fun p => Lean.Json.mkObj
+        [ ("nodeA", Lean.Json.num p.nodeA),
+          ("nodeB", Lean.Json.num p.nodeB),
+          ("coneA", Lean.Json.num p.coneA),
+          ("coneB", Lean.Json.num p.coneB) ])
+      (fun b => Lean.Json.mkObj [("admitted", Lean.Json.bool b)])
+      "Lean refuteOptimization_disproves proves checking cones alone admits conflicting parallel writes to node 7."
+    with kind := .algebraicLaw }
+
+#guard detectWitnessProbeKind graphDiffOverlapWitness.toJson == .algebraicLaw
+#guard (CounterexampleWitness.fromJson? graphDiffOverlapWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
 bind_code_contract realCodeContract
   entry:  graphDiffMorphismEntry
-  proves: [trace_preserves_system_safe_closed]
+  proves: [trace_preserves_system_safe_closed, graph_diff_overlapping_write_refuted_constructively]
 
 end Kontinuum.GraphDiffMorphismStillSlabSafety

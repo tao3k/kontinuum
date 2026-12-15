@@ -1,6 +1,11 @@
 {
   "name": "graph-diff-morphism",
   "extends": "native-gxtest",
+  "domains": [
+    "algebraic-law",
+    "optimization-refinement",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt",
   "main": "non_autoregressive_graph_diff_morphism_spec",
   "sources": [
@@ -23,6 +28,17 @@
       "mode": "refute",
       "maxSamples": 500,
       "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "graph-diff-overlapping-write-conflict",
+      "traceFile": "dev/proofs/attacks/graph-diff-overlapping-write-conflict-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
     }
   ]
 }

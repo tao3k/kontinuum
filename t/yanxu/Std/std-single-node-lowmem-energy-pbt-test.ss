@@ -8,6 +8,9 @@
 
 (import :std/test
         :tao3k/kontinuum/std/testing/macros
+        :tao3k/kontinuum/std/protocols/types
+        :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
+        :tao3k/kontinuum/std/algorithms/epistemic-silicon-synthesis
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine)
 
 (export std-single-node-lowmem-energy-pbt-test)
@@ -144,7 +147,39 @@
       (trials: 64) (seed: 4009)
       ((fp16-bytes (gen-fixnum-range 1024 65536)))
       (and (fx= (pingpong-fused-dequant-spill-bytes #t fp16-bytes) 0)
-           (fx= (pingpong-fused-dequant-spill-bytes #f fp16-bytes) fp16-bytes))))
+           (fx= (pingpong-fused-dequant-spill-bytes #f fp16-bytes) fp16-bytes)))
+
+    ;; Unified Engine Bridge & EpistemicStage: verifies stream fence, ESJS tile fuse, & stage ok? polarity
+    (property "unified-engine-stream-bridge-and-epistemic-stage-gates" (spec)
+      (trials: 16) (seed: 4010)
+      ((k-ops (gen-fixnum-range 16 128)))
+      (let* ((st     (lowmem-store-create))
+             (mcde   (mcde-store-create 32 16 50))
+             (esjs   (esjs-store-create 16))
+             (scales (s64vector 2 3))
+             (biases (s64vector 1 4))
+             (tbuf   (make-s64vector 64 2))
+             (stg    (make-lowmem-stage st)))
+        (let-values (((ok1? tag1 _l1 _b1)
+                      (lowmem-stream-with-mcde-exit! st mcde 16 1050 1000 10 100 65536 120 220))
+                     ((ok2? tag2 _l2 _b2)
+                      (lowmem-stream-with-mcde-exit! st mcde 16 1050 1000 10 100 65536 400 220))
+                     ((fs fb) (esjs-fuse-stage-slabs scales biases 2)))
+          (let-values (((adm? _ast slot)
+                        (esjs-admit-kernel! esjs scales biases 2 fs fb 64 0 16 32 16 745 16 #f #t #f)))
+            (let-values (((f-ok? f-tag _fisl rlen)
+                          (lowmem-route-and-fuse-tile! st esjs slot 500 0 1 128 tbuf))
+                         ((f-bad? f-btag _bisl _brlen)
+                          (lowmem-route-and-fuse-tile! st esjs 99 500 0 1 128 tbuf)))
+              (let* ((es      (EpistemicStage stg))
+                     (res-ok  (EpistemicStage-stage-run es `((k-ops . ,k-ops))))
+                     (res-bad (EpistemicStage-stage-run es `((k-ops . ,k-ops) (cube-rb . 0) (vec-wb . 0)))))
+                (and ok1? (eq? tag1 'streamed-next-layer-fenced)
+                     (not ok2?) (eq? tag2 'rejected-lowmem-stream-fence)
+                     adm? f-ok? (eq? f-tag 'fused-energy-optimal-tile) (fx> rlen 0)
+                     (not f-bad?) (eq? f-btag 'rejected-esjs-kernel)
+                     (eq? (cdr (assq 'ok? res-ok)) #t)
+                     (eq? (cdr (assq 'ok? res-bad)) #f)))))))))
 
   (complexity
     (complexity-law "asymmetric-silicon-router-and-m4-fence-const-time" (spec)

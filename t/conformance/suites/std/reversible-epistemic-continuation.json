@@ -1,6 +1,11 @@
 {
   "name": "reversible-epistemic-continuation",
   "extends": "native-gxtest",
+  "domains": [
+    "algebraic-law",
+    "theoretical-bound",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/reversible_epistemic_continuation_spec.qnt",
   "main": "reversible_epistemic_continuation_spec",
   "sources": [
@@ -31,6 +36,17 @@
       "tier": "exploratory",
       "maxSamples": 800,
       "maxSteps": 30
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "reversible-cone-rewind-vs-full-recompute-cost",
+      "traceFile": "dev/proofs/attacks/reversible-cone-rewind-cost-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
     }
   ]
 }

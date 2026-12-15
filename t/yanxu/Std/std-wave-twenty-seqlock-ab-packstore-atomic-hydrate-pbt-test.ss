@@ -16,6 +16,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector)
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
@@ -370,4 +371,52 @@
                       #t)
                  => #t)
           (check (cdr (assq 'strategy spec-pb)) => 'cold-start-zero-gpu-ab-hydrate)
-          (check (cdr (assq 'strategy spec-cn)) => 'bypass-hydration-on-cold-novelty))))))
+          (check (cdr (assq 'strategy spec-cn)) => 'bypass-hydration-on-cold-novelty))))
+    (test-case "60-bit unboxed-word invariant enforced in RAM validator and on-disk hydrate"
+        (let* ((slab  (epistemic-tlb-slab-create 4))
+               (pad   (epistemic-tlb-slab-pad-words slab))
+               (words (epistemic-tlb-slab-words slab)))
+          (check (epistemic-slab-validate-words-unboxed? slab) => #t)
+          ;; Poison a word above 2^60 so validate-words-unboxed? MUST scan all words and reject.
+          (u64vector-set! words (fx+ pad 1) #x1000000000000000)
+          (check (epistemic-slab-validate-words-unboxed? slab) => #f))
+        ;; Poison an on-disk pack word >= 2^60 with valid recomputed CRC32C headers so only
+        ;; hydrate-time 60-bit unboxed word scan rejects it.
+        (let* ((dir   (%make-temp-pack-dir "unboxed-61b"))
+               (seal  (epistemic-provenance-seal-create 11 22 33 1))
+               (clean (make-u64vector (fx* 4 16) 0))
+               (put64 (lambda (bv off v)
+                        (let lp ((b 0) (rem v))
+                          (when (fx< b 8)
+                            (u8vector-set! bv (fx+ off b) (bitwise-and rem 255))
+                            (lp (fx+ b 1) (arithmetic-shift rem -8))))))
+               (rd-u8 (lambda (p)
+                        (call-with-input-file p
+                          (lambda (port)
+                            (let* ((sz (file-info-size (file-info p)))
+                                   (bv (make-u8vector sz 0)))
+                              (read-subu8vector bv 0 sz port)
+                              bv)))))
+               (wr-u8 (lambda (p bv)
+                        (call-with-output-file [path: p create: 'maybe truncate: #t]
+                          (lambda (port) (write-subu8vector bv 0 (u8vector-length bv) port))))))
+          (try
+            (let ((crec (epistemic-slab-store-commit-raw! dir 4 clean 0 seal 'none 1)))
+              (check (slab-commit-result-committed? crec) => #t)
+              (let* ((ppath (epistemic-slab-pack-path dir 1))
+                     (spath (epistemic-slab-superblock-path dir 1))
+                     (pbuf  (rd-u8 ppath))
+                     (sbuf  (rd-u8 spath)))
+                (u8vector-set! pbuf (fx+ +slab-pack-header-bytes+ 7) #x10)
+                (let ((new-crc (crc32c-subu8vector pbuf +slab-pack-header-bytes+ (u8vector-length pbuf))))
+                  (put64 pbuf 80 new-crc)
+                  (put64 pbuf 120 (crc32c-subu8vector pbuf 0 120))
+                  (put64 sbuf 80 new-crc)
+                  (put64 sbuf 120 (crc32c-subu8vector sbuf 0 120))
+                  (wr-u8 ppath pbuf)
+                  (wr-u8 spath sbuf)
+                  (let-values (((cands _stale corrupt)
+                                (epistemic-slab-store-hydrate-raw-candidates dir seal)))
+                    (check (null? cands) => #t)
+                    (check (fx>= corrupt 1) => #t)))))
+            (finally (%rm-dir-recursive! dir)))))))

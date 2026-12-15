@@ -1,6 +1,11 @@
 {
   "name": "cold-boot-and-mmap-prefill",
   "extends": "quint-itf-conformance",
+  "domains": [
+    "optimization-refinement",
+    "theoretical-bound",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/cold_boot_and_mmap_prefill_spec.qnt",
   "main": "cold_boot_and_mmap_prefill_spec",
   "sources": [

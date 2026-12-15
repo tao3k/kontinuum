@@ -12,6 +12,8 @@
 -/
 
 import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace KontinuumAsymmetricSiliconEnergyOptimalLowering
 
@@ -277,5 +279,11 @@ def asymmetricSiliconEnergyWitness : CounterexampleWitness :=
 #guard (CounterexampleWitness.fromJson? asymmetricSiliconEnergyWitness.toJson).isSome
 
 end AlgorithmicRefutation
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  singleNodeLowmemEnergyEngineEntry
+  proves: [naive_always_wake_cube_refuted_constructively]
 
 end KontinuumAsymmetricSiliconEnergyOptimalLowering

@@ -11,6 +11,7 @@
   strictly alphanumeric-clean Lean identifiers (no digit-bearing names).
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 
@@ -527,12 +528,54 @@ theorem srt_bridge_bijective_residual_roundtrip (rawVal predVal : Int) :
   unfold residualDecode residualEncode
   omega
 
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+structure McdeExitProbe where
+  topLogit : Nat
+  runnerUpLogit : Nat
+  remBound : Nat
+  deriving DecidableEq, Repr
+
+def mcdeCertifiedAdmits (p : McdeExitProbe) : Bool :=
+  decide (p.topLogit > p.runnerUpLogit + 2 * p.remBound)
+
+def mcdeNaiveGreedyAdmits (p : McdeExitProbe) : Bool :=
+  decide (p.topLogit > p.runnerUpLogit)
+
+def mcdeUncertifiedProbe : McdeExitProbe :=
+  { topLogit := 1050, runnerUpLogit := 1000, remBound := 800 }
+
+theorem mcde_naive_early_exit_refuted_constructively :
+    ¬ (∀ p : McdeExitProbe, (mcdeCertifiedAdmits p == mcdeNaiveGreedyAdmits p) = true) :=
+  refuteOptimization_disproves [mcdeUncertifiedProbe]
+    mcdeCertifiedAdmits mcdeNaiveGreedyAdmits (fun _ a b => a == b)
+    mcdeUncertifiedProbe rfl
+
+def mcdeUncertifiedExitWitness : CounterexampleWitness :=
+  exportOptimizationCounterexample
+    "mcde-naive-uncertified-early-exit"
+    mcdeUncertifiedProbe
+    mcdeCertifiedAdmits mcdeNaiveGreedyAdmits
+    (fun p => Lean.Json.mkObj
+      [ ("z1", Lean.Json.num p.topLogit),
+        ("z2", Lean.Json.num p.runnerUpLogit),
+        ("remBound", Lean.Json.num p.remBound) ])
+    (fun b => Lean.Json.mkObj [("certifiedExit", Lean.Json.bool b)])
+    "Lean refuteOptimization_disproves proves naive greedy early-exit admits exit at margin 50 <= 2 * 800."
+
+#guard detectWitnessProbeKind mcdeUncertifiedExitWitness.toJson == .optimizationRefinement
+#guard (CounterexampleWitness.fromJson? mcdeUncertifiedExitWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
 open LeanPoo.Object.CodeContractSyntax in
 open Kontinuum.LiveRefutationReceipts in
 bind_code_contract realCodeContract
   entry:  marginCertifiedDepthExitEntry
   proves: [certified_margin_preserves_argmax, tight_margin_blocks_early_exit,
            recurrent_barrier_monotone_in_depth, commit_full_depth_preserves_safety,
-           sev_bridge_blocks_unverified_profile]
+           sev_bridge_blocks_unverified_profile, mcde_naive_early_exit_refuted_constructively]
 
 end MarginCertifiedDepthExitStillSlab

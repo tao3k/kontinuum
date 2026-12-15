@@ -148,7 +148,8 @@ def_code_protocol_suite (Nat × Nat, Bool)
   bind: graphDiffMorphismProtocol       entry: graphDiffMorphismEntry
     require_probes: [conformanceProbe "graph-diff-morphism:quint-loader-check",
                      goalAttackProbe "graph-diff-morphism:goal:committed-morphism-corner",
-                     goalAttackProbe "graph-diff-morphism:goal:graph-morphism-safety"]
+                     goalAttackProbe "graph-diff-morphism:goal:graph-morphism-safety",
+                     algebraicLawRefuteProbe "graph-diff-morphism:attack:graph-diff-overlapping-write-conflict"]
   bind: epistemicSiliconSynthesisProtocol entry: epistemicSiliconSynthesisEntry
     require_probes: [conformanceProbe "epistemic-silicon-synthesis:quint-loader-check",
                      goalAttackProbe "epistemic-silicon-synthesis:goal:unsafe-kernel-rejection-corner",
@@ -159,7 +160,8 @@ def_code_protocol_suite (Nat × Nat, Bool)
   bind: marginCertifiedDepthExitProtocol  entry: marginCertifiedDepthExitEntry
     require_probes: [conformanceProbe "margin-certified-depth-exit:quint-loader-check",
                      goalAttackProbe "margin-certified-depth-exit:goal:early-exit-savings-corner",
-                     goalAttackProbe "margin-certified-depth-exit:goal:zero-argmax-flip-safety"]
+                     goalAttackProbe "margin-certified-depth-exit:goal:zero-argmax-flip-safety",
+                     optimizationRefuteProbe "margin-certified-depth-exit:attack:mcde-naive-uncertified-early-exit"]
   bind: lowmemEnergyStillSlabProtocol     entry: lowmemEnergyStillSlabEntry
     require_probes: [conformanceProbe "lowmem-energy-still-slab:quint-loader-check",
                      goalAttackProbe "lowmem-energy-still-slab:goal:lowmem-closure-safety",
@@ -175,7 +177,8 @@ def_code_protocol_suite (Nat × Nat, Bool)
   bind: reversibleEpistemicContinuationProtocol entry: reversibleEpistemicContinuationEntry
     require_probes: [conformanceProbe "reversible-epistemic-continuation:quint-loader-check",
                      goalAttackProbe "reversible-epistemic-continuation:goal:cone-rewind-corner",
-                     goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety"]
+                     goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety",
+                     theoreticalBoundRefuteProbe "reversible-epistemic-continuation:attack:reversible-cone-rewind-vs-full-recompute-cost"]
   bind: concurrencyPoolActorTeardownProtocol entry: concurrencyPoolActorTeardownEntry
     require_probes: [conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check",
                      goalAttackProbe "concurrency-pool-actor-teardown:goal:closed-handle-and-fiber-rollback-corner",
@@ -248,9 +251,19 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "breaker-birth-and-sse-framing:attack:premature-200-on-prefill-error",
                      backwardRefuteProbe "breaker-birth-and-sse-framing:attack:genuine-low-ram-or-swap-at-birth",
                      backwardReachProbe "breaker-birth-and-sse-framing:attack:defensive-healthy-cold-boot-sse-stream"]
+  bind: seqlockConsistentAbPackstoreAtomicHydrateProtocol entry: seqlockConsistentAbPackstoreAtomicHydrateEntry
+    require_probes: [conformanceProbe "seqlock-consistent-ab-packstore-atomic-hydrate:quint-loader-check",
+                     goalAttackProbe "seqlock-consistent-ab-packstore-atomic-hydrate:goal:ab-sidecar-fallback-corner",
+                     goalAttackProbe "seqlock-consistent-ab-packstore-atomic-hydrate:goal:seqlock-ab-packstore-safety",
+                     optimizationRefuteProbe "seqlock-consistent-ab-packstore-atomic-hydrate:attack:seqlock-ab-naive-fallback"]
+  bind: singleNodeLowmemEnergyEngineProtocol entry: singleNodeLowmemEnergyEngineEntry
+    require_probes: [conformanceProbe "single-node-lowmem-energy-engine:quint-loader-check",
+                     goalAttackProbe "single-node-lowmem-energy-engine:goal:asymmetric-cube-vector-routing-corner",
+                     goalAttackProbe "single-node-lowmem-energy-engine:goal:asymmetric-silicon-energy-safety",
+                     theoreticalBoundRefuteProbe "single-node-lowmem-energy-engine:attack:asymmetric-silicon-naive-cube-energy-dominance"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Two Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Four Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

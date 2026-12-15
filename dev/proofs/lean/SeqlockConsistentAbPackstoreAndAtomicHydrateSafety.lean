@@ -11,6 +11,10 @@
   public identifiers.
 -/
 
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace SeqlockConsistentAbPackstoreAndAtomicHydrate
 
 /-- A single logical decision slot snapshot word-tuple paired with its text ID. -/
@@ -373,6 +377,48 @@ theorem blue_inductive_safety_preserved
     · exact hL
     · dsimp only
       split <;> exact hL
+
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+def abPairWitness : AbDiskGen × AbDiskGen :=
+  ( { genId := 2, packValid := true, sealMatch := true, sidecarOk := false, hashMatch := false, boundsOk := true },
+    { genId := 1, packValid := true, sealMatch := true, sidecarOk := true, hashMatch := true, boundsOk := true } )
+
+theorem naive_ab_single_candidate_refuted_constructively :
+    ¬ (∀ p : AbDiskGen × AbDiskGen,
+      (blueAbSelectGen p.1 p.2 == naiveAbSelectGen p.1 p.2) = true) :=
+  refuteOptimization_disproves [abPairWitness]
+    (fun p => blueAbSelectGen p.1 p.2)
+    (fun p => naiveAbSelectGen p.1 p.2)
+    (fun _ a b => a == b)
+    abPairWitness rfl
+
+def seqlockAbFallbackWitness : CounterexampleWitness :=
+  exportOptimizationCounterexample
+    "seqlock-ab-naive-single-candidate-fallback"
+    abPairWitness
+    (fun p => blueAbSelectGen p.1 p.2)
+    (fun p => naiveAbSelectGen p.1 p.2)
+    (fun p => Lean.Json.mkObj
+      [ ("newestGenId", Lean.Json.num p.1.genId),
+        ("newestSidecarOk", Lean.Json.bool p.1.sidecarOk),
+        ("olderGenId", Lean.Json.num p.2.genId),
+        ("olderSidecarOk", Lean.Json.bool p.2.sidecarOk) ])
+    (fun g => Lean.Json.mkObj [("selectedGen", Lean.Json.num g)])
+    "Lean refuteOptimization_disproves proves naive single-candidate A/B hydrate loses gen 1 when gen 2 sidecar is corrupt."
+
+#guard detectWitnessProbeKind seqlockAbFallbackWitness.toJson == .optimizationRefinement
+#guard (CounterexampleWitness.fromJson? seqlockAbFallbackWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  seqlockConsistentAbPackstoreAtomicHydrateEntry
+  proves: [blue_inductive_safety_preserved, naive_ab_single_candidate_refuted_constructively]
 
 end SeqlockConsistentAbPackstoreAndAtomicHydrate
 

@@ -1,6 +1,11 @@
 {
   "name": "epistemic-silicon-synthesis",
   "extends": "native-gxtest",
+  "domains": [
+    "optimization-refinement",
+    "theoretical-bound",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt",
   "main": "epistemic_to_silicon_joint_synthesis_spec",
   "sources": [

@@ -1,6 +1,11 @@
 {
   "name": "semantic-residual-transport",
   "extends": "native-gxtest",
+  "domains": [
+    "theoretical-bound",
+    "algebraic-law",
+    "safety"
+  ],
   "spec": "dev/proofs/quint/semantic_residual_compression_transport_spec.qnt",
   "main": "semantic_residual_compression_transport_spec",
   "sources": [

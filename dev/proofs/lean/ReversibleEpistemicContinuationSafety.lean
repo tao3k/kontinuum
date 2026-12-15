@@ -1,3 +1,4 @@
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
 
@@ -188,6 +189,46 @@ theorem blueteam_surgical_cone_rewind_dominates_full_recompute
     coneSize * stepUs < fullTraceLen * stepUs := by
   exact Nat.mul_lt_mul_of_pos_right hcone hstep
 
+section AlgorithmicRefutation
+
+open LeanPoo.Verification
+
+structure RewindCostSample where
+  coneSteps : Nat
+  fullTraceLen : Nat
+  stepUs : Nat
+  deriving DecidableEq, Repr
+
+def reversibleCostSample : RewindCostSample :=
+  { coneSteps := 2, fullTraceLen := 64, stepUs := 10 }
+
+theorem reversible_full_recompute_refuted_constructively :
+    ¬ (∀ s : RewindCostSample,
+      decide (s.coneSteps < s.fullTraceLen && s.stepUs > 0) = true →
+      s.fullTraceLen * s.stepUs ≤ s.coneSteps * s.stepUs) :=
+  refuteCostDomination_disproves [reversibleCostSample]
+    (fun s => decide (s.coneSteps < s.fullTraceLen && s.stepUs > 0))
+    (fun s => s.fullTraceLen * s.stepUs)
+    (fun s => s.coneSteps * s.stepUs)
+    reversibleCostSample rfl
+
+def reversibleConeRewindWitness : CounterexampleWitness :=
+  exportCostDominationCounterexample
+    "reversible-cone-rewind-vs-full-recompute-cost"
+    reversibleCostSample
+    (fun s => s.fullTraceLen * s.stepUs)
+    (fun s => s.coneSteps * s.stepUs)
+    (fun s => Lean.Json.mkObj
+      [ ("coneSteps", Lean.Json.num s.coneSteps),
+        ("fullTraceLen", Lean.Json.num s.fullTraceLen),
+        ("stepUs", Lean.Json.num s.stepUs) ])
+    "Lean refuteCostDomination_disproves proves full-prefix recomputation (640 us) violates the O(coneSize) bound (20 us)."
+
+#guard detectWitnessProbeKind reversibleConeRewindWitness.toJson == .theoreticalBound
+#guard (CounterexampleWitness.fromJson? reversibleConeRewindWitness.toJson).isSome
+
+end AlgorithmicRefutation
+
 /-! ## Code-Bound Empirical Contract Binding -/
 
 open LeanPoo.Object.CodeContractSyntax in
@@ -202,7 +243,8 @@ bind_code_contract realCodeContract
     blueteam_disjoint_cone_survives_rewind_zero_recompute,
     blueteam_multishot_continuation_isolation,
     blueteam_rewind_preserves_monotonic_epoch_and_zero_leaks,
-    blueteam_surgical_cone_rewind_dominates_full_recompute
+    blueteam_surgical_cone_rewind_dominates_full_recompute,
+    reversible_full_recompute_refuted_constructively
   ]
 
 end ReversibleEpistemicContinuationSafety
