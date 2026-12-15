@@ -17,8 +17,10 @@
 
 (import :std/test
         :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/contracts/capability-mop
+        :tao3k/kontinuum/std/lease/execution-residency-governor
         :tao3k/kontinuum/std/testing/macros
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
@@ -127,7 +129,32 @@
                (obj (worker-decode-acceleration-json u8)))
           (and (<= (u8vector-length u8) 4096)
                (hash-table? obj)
-               (hash-table? (hash-get obj "weight_wiring"))))))))
+               (hash-table? (hash-get obj "weight_wiring"))))))
+    (benchmark "capability-mop registered fast-path dispatch < 100 us/op" (spec)
+      (iters: 500) (warmup: 50) (samples: 5)
+      (max-us-per-op: 100.0)
+      (setup: ()
+        (let ((slice (.o (:: @ CapabilitySliceBase.)
+                       slice-name: 'perf-guard-bench-slice
+                       provider-id: 'perf-guard-bench-provider
+                       registered?: #t
+                       ping: (lambda (x) (+ x 1))
+                       ok?:  (lambda (x) (fixnum? x)))))
+          (register-capability-slice! 'perf-guard-bench-slice slice)
+          slice))
+      (op: (_fx)
+        (and (= (invoke-capability-slice/fallback 'perf-guard-bench-slice #f 'ping 41) 42)
+             (predicate-capability-slice? 'perf-guard-bench-slice 'ok? 42))))
+    (benchmark "execution-residency-governor hot-path gates < 100 us/op" (spec)
+      (iters: 500) (warmup: 50) (samples: 5)
+      (max-us-per-op: 100.0)
+      (setup: () #f)
+      (op: (_fx)
+        (and (exec-residency-current-decode-wave-admit?)
+             (>= (exec-residency-current-decode-gamma 8) 0)
+             (exec-residency-current-ticket-wait-continue? 1 4096)
+             (>= (exec-residency-current-mcone-stratum-width 8) 0)
+             (>= (exec-residency-current-think-step-budget 64) 0))))))
 
 (def (%build-synth-moe-prog (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum))
   (let ((prog (gpu-prog-create #f 256)))
@@ -274,4 +301,18 @@
         (trace-jit-bridge-record-hit! tjb 'lo4)
         (let ((st (trace-jit-bridge-stats tjb)))
           (check (cdr (assq 'live-hits st)) => 2)
-          (check (cdr (assq 'lo-hits st)) => 1))))))
+          (check (cdr (assq 'lo-hits st)) => 1))))
+
+    (test-case "7. Generation-guarded fast-paths preserve unregistered fail-closed and custom policy dispatch"
+      (unregister-capability-slice! 'perf-guard-bench-slice)
+      ;; Unregistered slice MUST fail closed on predicate and reject invoke
+      (check (predicate-capability-slice? 'perf-guard-bench-slice 'ok? 42) => #f)
+      (check (with-catch (lambda (_) 'caught)
+               (lambda () (invoke-capability-slice/fallback 'perf-guard-bench-slice #f 'ping 41)))
+             => 'caught)
+      ;; Custom ExecutionResidencyPolicy prototype bypasses default fast-path and honors custom slot
+      (let ((custom-pol (.o (:: @ ExecutionResidencyPolicy.)
+                          l1-gamma-cap: 3
+                          max-coop-yields: 7)))
+        (check (exec-residency-current-ticket-wait-continue? 6 0 custom-pol) => #t)
+        (check (exec-residency-current-ticket-wait-continue? 7 0 custom-pol) => #f)))))

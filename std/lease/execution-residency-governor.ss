@@ -220,8 +220,34 @@
     ok?))
 
 ;; ============================================================================
-;; 3. Live Residency State Adapter & Hot-Path Helpers
+;; 3. Live Residency State Adapter & Generation-Guarded O(1) Hot-Path Helpers
 ;; ============================================================================
+
+;; Baseline CLOS-MOP generic generations & default policy slot values captured
+;; after initial `defmethod/tracked` registration: any custom policy OR any
+;; dynamic `.defmethod` extension bumps `generation` and transparently falls
+;; back to full CLOS-MOP dispatch.
+(def %er-gen-decode-admit  (:- (.@ (.@ exec-residency-decode-wave-admit?$clos-generic current) generation) :fixnum))
+(def %er-gen-decode-gamma  (:- (.@ (.@ exec-residency-decode-gamma$clos-generic current) generation) :fixnum))
+(def %er-gen-prewarm-admit (:- (.@ (.@ exec-residency-prewarm-admit?$clos-generic current) generation) :fixnum))
+(def %er-gen-engine-admit  (:- (.@ (.@ exec-residency-engine-batch-admit?$clos-generic current) generation) :fixnum))
+(def %er-gen-restore-admit (:- (.@ (.@ exec-residency-dram-restore-admit?$clos-generic current) generation) :fixnum))
+(def %er-gen-mcone-width   (:- (.@ (.@ exec-residency-mcone-stratum-width$clos-generic current) generation) :fixnum))
+(def %er-gen-think-budget  (:- (.@ (.@ exec-residency-think-step-budget$clos-generic current) generation) :fixnum))
+(def %er-gen-wait-continue (:- (.@ (.@ exec-residency-ticket-wait-continue?$clos-generic current) generation) :fixnum))
+
+(def %er-l1-gamma-cap      (:- (.@ DefaultExecutionResidencyPolicy. l1-gamma-cap) :fixnum))
+(def %er-l2-gamma-cap      (:- (.@ DefaultExecutionResidencyPolicy. l2-gamma-cap) :fixnum))
+(def %er-l1-mcone-cap      (:- (.@ DefaultExecutionResidencyPolicy. l1-mcone-width-cap) :fixnum))
+(def %er-l2-mcone-cap      (:- (.@ DefaultExecutionResidencyPolicy. l2-mcone-width-cap) :fixnum))
+(def %er-l3-mcone-cap      (:- (.@ DefaultExecutionResidencyPolicy. l3-mcone-width-cap) :fixnum))
+(def %er-l2-think-floor    (:- (.@ DefaultExecutionResidencyPolicy. l2-think-floor) :fixnum))
+(def %er-l3-think-cap      (:- (.@ DefaultExecutionResidencyPolicy. l3-think-cap) :fixnum))
+(def %er-max-coop-yields   (:- (.@ DefaultExecutionResidencyPolicy. max-coop-yields) :fixnum))
+
+(def (%er-default-fast? pol gf (base-gen : :fixnum)) => :boolean
+  (and (eq? pol DefaultExecutionResidencyPolicy.)
+       (fx= (:- (.@ (.@ gf current) generation) :fixnum) base-gen)))
 
 ;; Adapts `slice-residency-state` (`(values admit-gpu? plvl mem-admit?)`)
 ;; into canonical `(values admit-gpu? mem-admit? plvl)`.
@@ -231,7 +257,7 @@
 
 (def (exec-residency-current-decode-wave-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+    (let ((ok? (if (%er-default-fast? pol exec-residency-decode-wave-admit?$clos-generic %er-gen-decode-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-decode-wave-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-decode-denials-b*))
@@ -240,11 +266,21 @@
 (def (exec-residency-current-decode-gamma (req-gamma : :fixnum)
                                        (pol DefaultExecutionResidencyPolicy.)) => :fixnum
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (:- (exec-residency-decode-gamma pol req-gamma ag? ma? plvl) :fixnum)))
+    (if (%er-default-fast? pol exec-residency-decode-gamma$clos-generic %er-gen-decode-gamma)
+      (let* ((rg   (fxmax 0 req-gamma))
+             (pg   (platform-max-gamma-cap))
+             (base (fxmin rg pg))
+             (lvl  (%clamp-lvl plvl)))
+        (cond
+          ((or (not ag?) (not ma?) (fx>= lvl 3)) 0)
+          ((fx= lvl 2) (fxmin base %er-l2-gamma-cap))
+          ((fx= lvl 1) (fxmin base %er-l1-gamma-cap))
+          (else base)))
+      (:- (exec-residency-decode-gamma pol req-gamma ag? ma? plvl) :fixnum))))
 
 (def (exec-residency-current-prewarm-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+    (let ((ok? (if (%er-default-fast? pol exec-residency-prewarm-admit?$clos-generic %er-gen-prewarm-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 2))
                  (if (exec-residency-prewarm-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-prewarm-skips-b*))
@@ -252,7 +288,7 @@
 
 (def (exec-residency-current-engine-batch-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+    (let ((ok? (if (%er-default-fast? pol exec-residency-engine-batch-admit?$clos-generic %er-gen-engine-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-engine-batch-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-engine-denials-b*))
@@ -260,7 +296,7 @@
 
 (def (exec-residency-current-dram-restore-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+    (let ((ok? (if (%er-default-fast? pol exec-residency-dram-restore-admit?$clos-generic %er-gen-restore-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-dram-restore-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-restore-denials-b*))
@@ -269,7 +305,16 @@
 (def (exec-residency-current-mcone-stratum-width (req-width : :fixnum)
                                               (pol DefaultExecutionResidencyPolicy.)) => :fixnum
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((w (:- (exec-residency-mcone-stratum-width pol req-width ag? ma? plvl) :fixnum)))
+    (let ((w (if (%er-default-fast? pol exec-residency-mcone-stratum-width$clos-generic %er-gen-mcone-width)
+               (let ((rw  (fxmax 0 req-width))
+                     (lvl (%clamp-lvl plvl)))
+                 (cond
+                   ((or (not ag?) (not ma?)) 0)
+                   ((fx>= lvl 3) (fxmin rw %er-l3-mcone-cap))
+                   ((fx= lvl 2)  (fxmin rw %er-l2-mcone-cap))
+                   ((fx= lvl 1)  (fxmin rw %er-l1-mcone-cap))
+                   (else rw)))
+               (:- (exec-residency-mcone-stratum-width pol req-width ag? ma? plvl) :fixnum))))
       (when (and (fx> req-width 0) (fx= w 0))
         (%inc! *exec-res-mcone-denials-b*))
       w)))
@@ -277,7 +322,15 @@
 (def (exec-residency-current-think-step-budget (req-steps : :fixnum)
                                             (pol DefaultExecutionResidencyPolicy.)) => :fixnum
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((b (:- (exec-residency-think-step-budget pol req-steps ag? ma? plvl) :fixnum)))
+    (let ((b (if (%er-default-fast? pol exec-residency-think-step-budget$clos-generic %er-gen-think-budget)
+               (let ((rs  (fxmax 0 req-steps))
+                     (lvl (%clamp-lvl plvl)))
+                 (cond
+                   ((or (not ag?) (not ma?)) 0)
+                   ((fx>= lvl 3) (fxmin rs %er-l3-think-cap))
+                   ((fx= lvl 2)  (fxmin rs (fxmax %er-l2-think-floor (fxquotient rs 2))))
+                   (else rs)))
+               (:- (exec-residency-think-step-budget pol req-steps ag? ma? plvl) :fixnum))))
       (when (fx< b req-steps)
         (%inc! *exec-res-think-clamps-b*))
       b)))
@@ -286,7 +339,12 @@
                                                 (max-yields : :fixnum := 0)
                                                 (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (exec-residency-ticket-wait-continue? pol ag? ma? plvl yield-count max-yields) #t #f)))
+    (let ((ok? (if (%er-default-fast? pol exec-residency-ticket-wait-continue?$clos-generic %er-gen-wait-continue)
+                 (let ((cap (if (and (fixnum? max-yields) (fx> max-yields 0))
+                              max-yields
+                              %er-max-coop-yields)))
+                   (and ag? ma? (fx< (%clamp-lvl plvl) 3) (fx< yield-count cap)))
+                 (if (exec-residency-ticket-wait-continue? pol ag? ma? plvl yield-count max-yields) #t #f))))
       (unless ok? (%inc! *exec-res-wait-aborts-b*))
       ok?)))
 

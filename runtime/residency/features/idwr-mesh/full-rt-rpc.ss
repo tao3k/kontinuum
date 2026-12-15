@@ -197,6 +197,33 @@
             (let ((tt (vector-ref wd i)))
               (lp (fx+ i 1) (if (memv tt acc) acc (cons tt acc))))))))))
 
+(def (%prewarm-slot-tapes! prog tenc)
+  (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+    (when (fx> nops 0)
+      (let ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+            (old-save (gpu-program-wave-save-recur-in? prog))
+            (old-ro   (gpu-program-wave-gdn-readonly? prog)))
+        (with-catch
+          (lambda (e)
+            (display "[full-rt-worker] warm PSO pre-resolve warning: " (host-console-error-port))
+            (display-exception e (host-console-error-port)))
+          (lambda ()
+            (dynamic-wind
+              void
+              (lambda ()
+                (let ((warm! (lambda (b lm? sv? ro)
+                               (set! (gpu-program-wave-save-recur-in? prog) sv?)
+                               (set! (gpu-program-wave-gdn-readonly? prog) ro)
+                               (graph-tape-compile-or-patch-range! tenc 0 nops b 0 lm? 0))))
+                  (warm! 1 #t #f 0)
+                  (warm! 16 #f #f 0)
+                  (for-each (lambda (b) (warm! b #t has-rec? (if has-rec? 1 0))) '(2 4 8))
+                  (when has-rec?
+                    (for-each (lambda (b) (warm! b #t #t 2)) '(2 4 8)))))
+              (lambda ()
+                (set! (gpu-program-wave-save-recur-in? prog) old-save)
+                (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))))))
+
 (def (%ensure-slot-backend-locked! (st : full-rt-worker-ctx) strat (use-span? : :boolean)
                                    (allow-sync-pack? : :boolean := #f))
   (or (full-rt-worker-ctx-backend st)
@@ -212,6 +239,7 @@
                        (c4-rewriter-stack-attach-live-four-dim!
                          c4 prog tenc (%live-avail-ram-mb) 8192
                          allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
+               (_pw  (%prewarm-slot-tapes! prog tenc))
                (act  (make-metal-wave-actuator prog))
                (b    (make-actuator-decode-backend
                        act
@@ -275,32 +303,8 @@
                 (let-values (((swp prs) (%live-swap-pressure)))
                   (full-rt-worker-upgrade-arena-locked!
                     st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192 swp prs))
-                ;; Minimal-lock pure-CPU PSO pre-resolution (`B=1` decode + `B=16` prefill):
-                ;; cuts warm FIFO lock hold time so Turn 1 never stalls behind `B=2/4/8`.
                 (unless was-warm?
-                  (set! prefetch-gguf gguf)
-                  (let* ((rt       (full-rt-worker-ctx-rt st))
-                         (prog     (model-session-graph rt))
-                         (nops     (:- (gpu-prog-op-count prog) :fixnum))
-                         (tenc     (make-metal-tape-encoder prog))
-                         (old-save (gpu-program-wave-save-recur-in? prog))
-                         (old-ro   (gpu-program-wave-gdn-readonly? prog)))
-                    (when (fx> nops 0)
-                      (with-catch
-                        (lambda (e)
-                          (display "[full-rt-worker] warm PSO pre-resolve warning: " (host-console-error-port))
-                          (display-exception e (host-console-error-port)))
-                        (lambda ()
-                          (dynamic-wind
-                            void
-                            (lambda ()
-                              (set! (gpu-program-wave-save-recur-in? prog) #f)
-                              (set! (gpu-program-wave-gdn-readonly? prog) 0)
-                              (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
-                              (graph-tape-compile-or-patch-range! tenc 0 nops 16 0 #f 0))
-                            (lambda ()
-                              (set! (gpu-program-wave-save-recur-in? prog) old-save)
-                              (set! (gpu-program-wave-gdn-readonly? prog) old-ro))))))))
+                  (set! prefetch-gguf gguf))
                 (let* ((rt  (full-rt-worker-ctx-rt st))
                        (vs  (model-session-vocab-size rt))
                        (dt  (max 1 (- (%now-us) t0)))
