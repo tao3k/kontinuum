@@ -251,7 +251,7 @@
                         ("execution_order" order-json)
                         ("executed_tasks" (length exec-log))
                         ("execution_results" exec-log)
-                        ("max_active_big" (unbox (.@ (.@ gw plane) max-active-big-box)))
+                        ("max_active_big" (atomic-box-ref (.@ (.@ gw plane) max-active-big-box)))
                         ("coord_gpu_mb" 0)))))))))))
 
 (def (handle-http-session-verified-workflow! gw conn body with-admission!)
@@ -307,14 +307,14 @@
                         ("max_active_big" (cdr (assq 'max-active-big res)))
                         ("coord_gpu_mb" 0)))
                 (if stream?
-                  (let ((disconn? (box #f)))
+                  (let ((disconn? (make-atomic-box #f)))
                     (def (send-sse! obj)
-                      (unless (unbox disconn?)
+                      (unless (atomic-box-ref disconn?)
                         (with-catch
-                          (lambda (_e) (%http-proof-routes-record-fault! _e) (set-box! disconn? #t))
+                          (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                           (lambda () (http-send-sse-json! conn obj)))))
                     (with-catch
-                      (lambda (_e) (%http-proof-routes-record-fault! _e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                       (lambda ()
                         (display (string-append "HTTP/1.1 200 OK\r\n"
                                                 "Content-Type: text/event-stream\r\n"
@@ -322,7 +322,7 @@
                                                 "Connection: close\r\n\r\n")
                                  conn)
                         (force-output conn)))
-                    (unless (unbox disconn?)
+                    (unless (atomic-box-ref disconn?)
                       (let ((res (execute-verified-epistemic-workflow!
                                    store plane eng pcache sid specs max-toks req-vt?
                                    (lambda (kind ev)
@@ -369,7 +369,7 @@
                           (let ((h (wf->json-hash res)))
                             (hash-put! h "object" "workflow.complete")
                             (send-sse! h)))
-                        (unless (unbox disconn?)
+                        (unless (atomic-box-ref disconn?)
                           (with-catch %http-proof-routes-record-fault!
                             (lambda ()
                               (display "data: [DONE]\n\n" conn)
@@ -479,14 +479,14 @@
                         ("max_active_big" (cdr (assq 'max-active-big res)))
                         ("coord_gpu_mb" 0)))
                 (if stream?
-                  (let ((disconn? (box #f)))
+                  (let ((disconn? (make-atomic-box #f)))
                     (def (send-sse! obj)
-                      (unless (unbox disconn?)
+                      (unless (atomic-box-ref disconn?)
                         (with-catch
-                          (lambda (_e) (%http-proof-routes-record-fault! _e) (set-box! disconn? #t))
+                          (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                           (lambda () (http-send-sse-json! conn obj)))))
                     (with-catch
-                      (lambda (_e) (%http-proof-routes-record-fault! _e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                       (lambda ()
                         (display (string-append "HTTP/1.1 200 OK\r\n"
                                                 "Content-Type: text/event-stream\r\n"
@@ -494,7 +494,7 @@
                                                 "Connection: close\r\n\r\n")
                                  conn)
                         (force-output conn)))
-                    (unless (unbox disconn?)
+                    (unless (atomic-box-ref disconn?)
                       (let ((res (timeline-reverify-dirty-cone!
                                    store plane eng pcache sid seeds prompt max-toks exec?
                                    (lambda (kind ev)
@@ -520,7 +520,7 @@
                           (let ((h (irev->json-hash res)))
                             (hash-put! h "object" "reverify.complete")
                             (send-sse! h)))
-                        (unless (unbox disconn?)
+                        (unless (atomic-box-ref disconn?)
                           (with-catch %http-proof-routes-record-fault!
                             (lambda ()
                               (display "data: [DONE]\n\n" conn)

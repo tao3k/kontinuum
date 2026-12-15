@@ -34,7 +34,7 @@
 
 (def (%make-mock-gw (port 19688) (node-id "mock-handoff-node-a"))
   (let ((lc (make-gateway-lifecycle-state "/tmp/mock_handoff_pack.kpack" -1)))
-    (set-box! (.@ lc node-id-box) node-id)
+    (atomic-box-set! (.@ lc node-id-box) node-id)
     (.o port:       port
         lifecycle:  lc
         emmu-cache: #f)))
@@ -102,7 +102,7 @@
              (r2    (state-handoff-try-http-route! gw #f "POST /v1/cluster/state/import HTTP/1.1"
                                                    "/v1/cluster/state/import" (%import-body env-b)))
              (snap  (state-handoff-telemetry-snapshot gw))
-             (store (unbox (.@ (.@ gw lifecycle) responses-store-box)))
+             (store (atomic-box-ref (.@ (.@ gw lifecycle) responses-store-box)))
              (rec   (hash-get store "resp_shared_ten")))
         (and (string=? (car r1) "200 OK")
              (string=? (car r2) "409 Conflict")
@@ -138,7 +138,7 @@
                    (env (%make-sealed-env rid 1001 "p" "o"))
                    (res (state-handoff-try-http-route! gw #f "POST /v1/cluster/state/import HTTP/1.1"
                                                        "/v1/cluster/state/import" (%import-body env)))
-                   (cnt (hash-length (unbox (.@ (.@ gw lifecycle) responses-store-box)))))
+                   (cnt (hash-length (atomic-box-ref (.@ (.@ gw lifecycle) responses-store-box)))))
               (lp (+ i 1)
                   (and ok?
                        (string=? (car res) "200 OK")

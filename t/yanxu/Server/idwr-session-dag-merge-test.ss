@@ -21,7 +21,7 @@
 ;;;          and persists/reloads the merged DAG via v2 disk snapshot with
 ;;;          `GET /v1/sessions/tree` reporting `merge_parent == "qwen-40l-alt"`!
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -185,8 +185,8 @@
             (error "Phase 47 DAG compare/merge test failed"))
 
           (stop-openai-sse-gateway! gw)
-          (let* ((max-ab  (unbox (.@ plane max-active-big-box)))
-                 (nan     (unbox (.@ plane total-nan-box)))
+          (let* ((max-ab  (atomic-box-ref (.@ plane max-active-big-box)))
+                 (nan     (atomic-box-ref (.@ plane total-nan-box)))
                  (exit-st (session-close! sess))
                  (sum     (session-summary sess))
                  (req44   (idwr-session-dag-merge-admitted?

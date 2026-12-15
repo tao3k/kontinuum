@@ -20,7 +20,7 @@
 ;;;          `"main"` (`merge_turn == 2`, `8/8` toks + `8x` Cold PLE) + `data: [DONE]`.
 ;;;     4. Verifies `GET /v1/sessions/tree?session_id=tau` records `merge_parent == "pm-qwen40l"`!
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -182,7 +182,7 @@
                     (error "Phase 49 pruned SSE auto-merge failed" sse-st events))
 
                   (stop-openai-sse-gateway! gw)
-                  (let* ((nan     (unbox (.@ plane total-nan-box)))
+                  (let* ((nan     (atomic-box-ref (.@ plane total-nan-box)))
                          (exit-st (session-close! sess))
                          (sum     (session-summary sess))
                          (req46   (idwr-pruned-dag-automerge-admitted?

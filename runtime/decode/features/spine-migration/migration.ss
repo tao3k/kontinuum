@@ -5,7 +5,7 @@
 ;;; Single-authority Datalog-Driven Zero-Copy Hot-Spine Migration Engine
 ;;; (`runtime/decode/features/spine-migration/migration.ss`).
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -71,7 +71,7 @@
                                          (emergency? #f))
   (let* ((t0       (%now-ms))
          (sw       (.@ mig spine-wavefront))
-         (h        (unbox (.@ sw handle-box)))
+         (h        (atomic-box-ref (.@ sw handle-box)))
          (n-layers (.@ mig n-layers))
          (n-slots  (.@ mig slots-per-layer))
          (cool     (.@ mig cooldown-epochs))

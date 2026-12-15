@@ -175,11 +175,11 @@
         (check (gateway-lifecycle-begin-drain! lc) => 2)
         (check (gateway-lifecycle-draining? lc) => #t)
         (check (gateway-lifecycle-enter-request! lc) => #f)
-        (check (unbox (.@ lc drain-503-box)) => 1)
+        (check (atomic-box-ref (.@ lc drain-503-box)) => 1)
         (gateway-lifecycle-leave-request! lc)
         (gateway-lifecycle-leave-request! lc)
-        (check (unbox (.@ lc inflight-box)) => 0)
-        (check (unbox (.@ lc drained-total-box)) => 2)))
+        (check (atomic-box-ref (.@ lc inflight-box)) => 0)
+        (check (atomic-box-ref (.@ lc drained-total-box)) => 2)))
 
     (test-case "tenant-auth-policy-load-file! strictly advances omitted auto-versions under lock"
       (let* ((gw    (%make-mock-gw "auth-autover"))

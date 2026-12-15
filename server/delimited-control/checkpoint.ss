@@ -186,7 +186,7 @@
                (post-toks (cdr (assq 'total-tokens post)))
                (post-ple  (cdr (assq 'total-ple-lookups post)))
                (post-nan  (cdr (assq 'total-nan-inf post)))
-               (max-ab    (unbox (.@ plane max-active-big-box)))
+               (max-ab    (atomic-box-ref (.@ plane max-active-big-box)))
                (exit-st   (session-close! sess))
                (sum       (session-summary sess))
                (new-pid-ok (if (and (> new-pid 0) (not (= new-pid old-pid))) 1 0))

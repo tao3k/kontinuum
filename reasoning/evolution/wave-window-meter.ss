@@ -33,11 +33,11 @@
    (total-waves-b       : :t)       ;; atomic-fxbox: cumulative waves observed
    (total-harvests-b    : :t)       ;; atomic-fxbox: cumulative windows harvested
    (last-tok-s-b        : :t)       ;; atomic-fxbox: last measured tok/s
-   (prev-hits-b         :~ box?)
-   (prev-evictions-b    :~ box?)
-   (prev-lazy-loads-b   :~ box?)
-   (prev-hyst-skips-b   :~ box?)
-   (prev-shed-events-b  :~ box?))
+   (prev-hits-b         :~ atomic-box?)
+   (prev-evictions-b    :~ atomic-box?)
+   (prev-lazy-loads-b   :~ atomic-box?)
+   (prev-hyst-skips-b   :~ atomic-box?)
+   (prev-shed-events-b  :~ atomic-box?))
   final: #t)
 
 (def (new-wave-window-meter) => wave-window-meter
@@ -49,7 +49,7 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
-    (box 0) (box 0) (box 0) (box 0) (box 0)))
+    (make-atomic-box 0) (make-atomic-box 0) (make-atomic-box 0) (make-atomic-box 0) (make-atomic-box 0)))
 
 ;; Zero-div-safe integer throughput calculation (Lean 4 Theorem 27).
 (def (compute-measured-tok-s (tokens : :integer) (elapsed-us : :integer)) => :integer
@@ -75,10 +75,10 @@
     (if (and (integer? v) (> v 0)) (:- v :integer) 0)))
 
 (def (%delta-update! b (cur : :integer)) => :integer
-  (let* ((prev (:- (unbox b) :integer))
+  (let* ((prev (:- (atomic-box-ref b) :integer))
          (diff (:- (- cur prev) :integer))
          (d    (if (> diff 0) diff 0)))
-    (set-box! b cur)
+    (atomic-box-set! b cur)
     d))
 
 ;; Harvest real measured `tok/s` + exact C11 counter deltas into a Slow-Cadence

@@ -6,7 +6,7 @@
 ;;; Proof-Gated Epistemic Workflow with Streaming SSE, SCC Cycle-Breaking,
 ;;; Zero-RAM-Park Dual Formal Oracle & Dirty-Cone Auto-Healing Rollback.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -167,7 +167,7 @@
                               (= (or (hash-get wf2 "proof_cache_hits") 0) 2)
                               (eq? (hash-get wf2 "auto_rollback") #t)
                               (equal? (hash-get wf2 "final_proof_cert") "sysml+cbmc:ok")))
-               (max-ab-a (unbox (.@ plane max-active-big-box))))
+               (max-ab-a (atomic-box-ref (.@ plane max-active-big-box))))
 
           (displayln "  [HTTP SSE Workflow] evts=" (length evts) " plan=" has-plan
                      " ver=" has-ver " rb=" has-rb " done=" has-done

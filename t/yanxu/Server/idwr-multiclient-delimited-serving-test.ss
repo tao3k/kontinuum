@@ -7,7 +7,7 @@
 ;;;   + OpenAI `stream: false` JSON + Native `:std/control` Delimited REST Surface
 ;;;   (`/v1/fork`, `/v1/hibernate`, `/v1/resume`) in the 0-MB-GPU Coordinator.
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -162,8 +162,8 @@
 
             ;; 4. Final C11 REQ-IDWR-37 gate + clean shutdown!
             (stop-openai-sse-gateway! gw)
-            (let* ((max-ab (unbox (.@ plane max-active-big-box)))
-                   (nan    (unbox (.@ plane total-nan-box)))
+            (let* ((max-ab (atomic-box-ref (.@ plane max-active-big-box)))
+                   (nan    (atomic-box-ref (.@ plane total-nan-box)))
                    (exit-st (session-close! sess))
                    (sum    (session-summary sess))
                    (req37  (idwr-multiclient-serving-admitted?

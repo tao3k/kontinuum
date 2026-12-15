@@ -9,7 +9,7 @@
 ;;;   4. `(decode +dense-router)`
 ;;;   5. `(decode +expert-planner)`
 
-(import :std/test
+(import :std/sync/atomic :std/test
         :std/vector/u8vector
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/types
@@ -105,7 +105,7 @@
           (check (= (.@ sb-obj hidden-dim) H) => #t)
           (check (< err 1e-4) => #t)
           (SpectralBasisIface-close! iface sb-obj)
-          (check (unbox (.@ sb-obj handle-box)) => #f))))
+          (check (atomic-box-ref (.@ sb-obj handle-box)) => #f))))
 
     (test-case "emmu-kv +tensor-abi feature contract, platform catalog, config wire and safetensors header"
       (check (equal? (.@ tabi.Feature requires) '()) => #t)

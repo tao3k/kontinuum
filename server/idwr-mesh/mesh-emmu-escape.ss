@@ -17,7 +17,7 @@
         emmu-escape-try-http-route!
         mesh-emmu-escape-contract-admitted?)
 
-(import (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
+(import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@)
@@ -74,8 +74,8 @@
 (def (%run-escape-raw arena slab ent dom)
   (let* ((slot  (.@ ent slot-idx))
          (hdim  (.@ ent hidden-dim))
-         (heads (unbox (.@ ent heads-box)))
-         (gh16  (unbox (.@ ent ghost-box)))
+         (heads (atomic-box-ref (.@ ent heads-box)))
+         (gh16  (atomic-box-ref (.@ ent ghost-box)))
          (qvec  (%populate-s32-for-escape! slab heads hdim dom))
          ;; Ensure slot milestone is verified on Plane B before Escape Velocity attempt
          (_     (emmu-verify-milestone-direct! arena slot))
@@ -133,7 +133,7 @@
 (def (open-mesh-emmu-escape! p-gemma-gguf)
   (.o (:: @ UnifiedMeshEmmuEscape.)
       gemma-gguf: p-gemma-gguf
-      bp-box:     (box #f)
+      bp-box:     (make-atomic-box #f)
       stats:      (vector
                    0 ;; 0: esc-admitted
                    0 ;; 1: esc-velocity-met
@@ -153,13 +153,13 @@
                    )))
 
 (def (close-mesh-emmu-escape! esc)
-  (let ((bp (unbox (.@ esc bp-box))))
-    (when bp (close-bitplane-pager! bp) (set-box! (.@ esc bp-box) #f))))
+  (let ((bp (atomic-box-ref (.@ esc bp-box))))
+    (when bp (close-bitplane-pager! bp) (atomic-box-set! (.@ esc bp-box) #f))))
 
 ;; 1. Live EMMU Escape Velocity Turn Execution
 (def (emmu-escape-execute-session! ec fb esc session-id tenant-domain)
-  (let* ((arena (unbox (.@ ec arena-box)))
-         (slab  (unbox (.@ fb s32-box)))
+  (let* ((arena (atomic-box-ref (.@ ec arena-box)))
+         (slab  (atomic-box-ref (.@ fb s32-box)))
          (st    (.@ esc stats))
          (dom   (if (> tenant-domain 0) tenant-domain 1001))
          (ent   (emmu-cache-get-session ec session-id)))
@@ -168,7 +168,7 @@
      ((not (= (.@ ent domain) dom))
       (emmu-cache-record-tenant-reject! ec)
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
-     ((not (unbox (.@ ent heads-box)))
+     ((not (atomic-box-ref (.@ ent heads-box)))
       `((ok . #f) (status . 409) (error . "session_not_liquid")))
      (else
       (let ((r (%run-escape-raw arena slab ent dom)))
@@ -185,8 +185,8 @@
 
 ;; 2. Causal Firewall Anti-Trap Quarantine Trip -> Fail-Closed Exact0ULP -> Authorized Reset Recovery
 (def (emmu-escape-firewall-drill! ec fb esc session-id tenant-domain)
-  (let* ((arena (unbox (.@ ec arena-box)))
-         (slab  (unbox (.@ fb s32-box)))
+  (let* ((arena (atomic-box-ref (.@ ec arena-box)))
+         (slab  (atomic-box-ref (.@ fb s32-box)))
          (st    (.@ esc stats))
          (dom   (if (> tenant-domain 0) tenant-domain 1001))
          (ent   (emmu-cache-get-session ec session-id)))
@@ -238,17 +238,17 @@
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
      (else
       (let* ((gguf (.@ esc gemma-gguf))
-             (bp   (or (unbox (.@ esc bp-box))
+             (bp   (or (atomic-box-ref (.@ esc bp-box))
                        (begin
                          (bitplane-split-gguf-tensor! gguf E75-BP-TENSOR E75-BP-KBP)
                          (let ((h (open-bitplane-pager! E75-BP-KBP)))
-                           (set-box! (.@ esc bp-box) h)
+                           (atomic-box-set! (.@ esc bp-box) h)
                            h))))
              (hdim 2816)
              (wave E75-BP-WAVE)
              (rows E75-BP-ROWS)
              ;; Build deterministic non-zero activation wave [wave x 2816] seeded from live session heads
-             (hds  (unbox (.@ ent heads-box)))
+             (hds  (atomic-box-ref (.@ ent heads-box)))
              (ehd  (.@ ent hidden-dim))
              (xwav (make-f32vector (* wave hdim) 0.0)))
         (let lp-t ((t 0))

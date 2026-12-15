@@ -15,7 +15,7 @@
 ;;;          AND `cbmc --z3` (`VERIFICATION SUCCESSFUL`) -> `oracle_exit_zero_passed == 1`,
 ;;;          auto-merged as `dual-qwen40l -> main` under `active_big <= 1` and `0 MB GPU`!
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -130,8 +130,8 @@
             (error "Phase 53 HTTP dual formal oracle merge failed" sdu jdu))
 
           (stop-openai-sse-gateway! gw)
-          (let* ((max-ab  (unbox (.@ plane max-active-big-box)))
-                 (nan     (unbox (.@ plane total-nan-box)))
+          (let* ((max-ab  (atomic-box-ref (.@ plane max-active-big-box)))
+                 (nan     (atomic-box-ref (.@ plane total-nan-box)))
                  (exit-st (session-close! sess))
                  (sum     (session-summary sess))
                  (req50   (idwr-dual-formal-oracle-admitted?

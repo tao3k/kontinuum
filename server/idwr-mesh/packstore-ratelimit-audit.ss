@@ -113,11 +113,11 @@
          (ehash        (and (hash-table? obj) (hash-get obj "entry_hash"))))
     (if (and (integer? seq) (> seq 0) (string? ehash) (= (string-length ehash) 64))
       (begin
-        (set-box! (.@ lc audit-seq-box) seq)
-        (set-box! (.@ lc audit-last-hash-box) ehash))
+        (atomic-box-set! (.@ lc audit-seq-box) seq)
+        (atomic-box-set! (.@ lc audit-last-hash-box) ehash))
       (begin
-        (set-box! (.@ lc audit-seq-box) 0)
-        (set-box! (.@ lc audit-last-hash-box) AUDIT-GENESIS-HASH)))))
+        (atomic-box-set! (.@ lc audit-seq-box) 0)
+        (atomic-box-set! (.@ lc audit-last-hash-box) AUDIT-GENESIS-HASH)))))
 
 (def (audit-trail-configure! gw path max-bytes: (p-max-bytes 0))
   (let* ((lc   (.@ gw lifecycle))
@@ -125,13 +125,13 @@
          (maxb (if (and (integer? p-max-bytes) (> p-max-bytes 0)) p-max-bytes 0)))
     (mesh-with-owned-lock (.@ lc mtx)
       (lambda ()
-        (set-box! (.@ lc audit-log-path-box) p)
-        (set-box! (.@ lc audit-max-bytes-box) maxb)
+        (atomic-box-set! (.@ lc audit-log-path-box) p)
+        (atomic-box-set! (.@ lc audit-max-bytes-box) maxb)
         (%resume-chain-state-locked! lc p)))
     #t))
 
 (def (%maybe-rotate-locked! lc path)
-  (let ((maxb (unbox (.@ lc audit-max-bytes-box))))
+  (let ((maxb (atomic-box-ref (.@ lc audit-max-bytes-box))))
     (when (and (> maxb 0) (host-storage-file-exists? path))
       (let ((sz (with-exception-catcher %packstore-ratelimit-audit-record-fault-zero!
                   (lambda () (host-file-info-size (host-storage-file-info path))))))
@@ -139,8 +139,8 @@
           (let ((rot (%audit-rotated-path path)))
             (when (host-storage-file-exists? rot) (host-storage-delete-file rot))
             (host-storage-rename-file path rot)
-            (set-box! (.@ lc audit-rotations-box)
-                      (+ (unbox (.@ lc audit-rotations-box)) 1))))))))
+            (atomic-box-set! (.@ lc audit-rotations-box)
+                      (+ (atomic-box-ref (.@ lc audit-rotations-box)) 1))))))))
 
 ;; Thread-safe append-only SHA-256 hash-chained JSONL writer (100% `:std/encoding/json`).
 (def (audit-trail-record-event! gw event status rl bearer-tok dom detail)
@@ -153,20 +153,20 @@
          (engine-s "emmu-cache"))
     (mesh-with-owned-lock mtx
       (lambda ()
-        (let ((path (unbox (.@ lc audit-log-path-box))))
+        (let ((path (atomic-box-ref (.@ lc audit-log-path-box))))
           (if (not path)
             #f
             (let ((ts  (inexact->exact (floor (* 1000.0 (host-clock-now-s)))))
-                  (ver (unbox (.@ lc auth-policy-version-box))))
+                  (ver (atomic-box-ref (.@ lc auth-policy-version-box))))
               (with-exception-catcher
                 (lambda (_e)
-                  (set-box! (.@ lc audit-errors-box)
-                            (+ (unbox (.@ lc audit-errors-box)) 1))
+                  (atomic-box-set! (.@ lc audit-errors-box)
+                            (+ (atomic-box-ref (.@ lc audit-errors-box)) 1))
                   #f)
                 (lambda ()
                   (%maybe-rotate-locked! lc path)
-                  (let* ((seq   (+ (unbox (.@ lc audit-seq-box)) 1))
-                         (prev  (unbox (.@ lc audit-last-hash-box)))
+                  (let* ((seq   (+ (atomic-box-ref (.@ lc audit-seq-box)) 1))
+                         (prev  (atomic-box-ref (.@ lc audit-last-hash-box)))
                          (canon (%audit-canonical-payload
                                   seq prev ts event status route-s mask-s dom-i det-s ver engine-s))
                          (ehash (audit-sha256-hex canon))
@@ -191,10 +191,10 @@
                           (newline p)
                           (force-output p))
                         (host-port-close! p)))
-                    (set-box! (.@ lc audit-seq-box) seq)
-                    (set-box! (.@ lc audit-last-hash-box) ehash)
-                    (set-box! (.@ lc audit-events-box)
-                              (+ (unbox (.@ lc audit-events-box)) 1))
+                    (atomic-box-set! (.@ lc audit-seq-box) seq)
+                    (atomic-box-set! (.@ lc audit-last-hash-box) ehash)
+                    (atomic-box-set! (.@ lc audit-events-box)
+                              (+ (atomic-box-ref (.@ lc audit-events-box)) 1))
                     #t))))))))))
 
 (def (%take-tail xs n)
@@ -216,7 +216,7 @@
          (lim   (min 100 (max 1 (if (integer? limit) limit 20))))
          (lines (mesh-with-owned-lock (.@ lc mtx)
                   (lambda ()
-                    (let ((path (unbox (.@ lc audit-log-path-box))))
+                    (let ((path (atomic-box-ref (.@ lc audit-log-path-box))))
                       (if path
                         (%take-tail
                           (append (%read-all-lines (%audit-rotated-path path))
@@ -287,7 +287,7 @@
          (mtx  (.@ lc mtx))
          (snap (mesh-with-owned-lock mtx
                  (lambda ()
-                   (let ((path (unbox (.@ lc audit-log-path-box))))
+                   (let ((path (atomic-box-ref (.@ lc audit-log-path-box))))
                      (if (not path)
                        #f
                        (let* ((rot    (%audit-rotated-path path))
@@ -296,7 +296,7 @@
                               (rlines (if has-r (map (lambda (l) (cons rot l)) (%read-all-lines rot)) '()))
                               (alines (if has-a (map (lambda (l) (cons path l)) (%read-all-lines path)) '())))
                          (list (+ (if has-r 1 0) (if has-a 1 0))
-                               (unbox (.@ lc audit-rotations-box))
+                               (atomic-box-ref (.@ lc audit-rotations-box))
                                (append rlines alines)))))))))
     (if (not snap)
       `((ok . #t) (verified . #t) (status . 200) (files-checked . 0) (total-entries . 0)
@@ -308,7 +308,7 @@
         (unless (cdr (assoc 'verified res))
           (mesh-with-owned-lock mtx
             (lambda ()
-              (set-box! (.@ lc audit-tamper-box) (+ (unbox (.@ lc audit-tamper-box)) 1)))))
+              (atomic-box-set! (.@ lc audit-tamper-box) (+ (atomic-box-ref (.@ lc audit-tamper-box)) 1)))))
         (append res `((files-checked . ,fchk) (rotations . ,rots)))))))
 
 ;; Owned-mutex per-token token-bucket rate limiter with hot-reload burst credit.
@@ -323,7 +323,7 @@
            (rate-s (/ (exact->inexact rpm) 60.0)))
       (mesh-with-owned-lock mtx
         (lambda ()
-          (let* ((buckets  (unbox (.@ lc rate-buckets-box)))
+          (let* ((buckets  (atomic-box-ref (.@ lc rate-buckets-box)))
                  (now      (host-clock-now-s))
                  (st       (hash-get buckets tok))
                  (eff-now  (if st (max now (vector-ref st 1)) now))
@@ -344,7 +344,7 @@
                   (rate-limit-burst . ,(inexact->exact (round cap)))))
               (let ((retry-sec (max 1 (inexact->exact (ceiling (/ (- 1.0 cur-toks) rate-s))))))
                 (hash-put! buckets tok (vector cur-toks eff-now cap))
-                (set-box! (.@ lc rate-429-box) (+ (unbox (.@ lc rate-429-box)) 1))
+                (atomic-box-set! (.@ lc rate-429-box) (+ (atomic-box-ref (.@ lc rate-429-box)) 1))
                 `((ok               . #f)
                   (status           . 429)
                   (error            . "tenant_rate_limit_exceeded")
@@ -360,7 +360,7 @@
            (lim  (http-rl-query-param-int rl "limit" 20 1 100))
            (snap (mesh-with-owned-lock (.@ lc mtx)
                    (lambda ()
-                     (let* ((path  (unbox (.@ lc audit-log-path-box)))
+                     (let* ((path  (atomic-box-ref (.@ lc audit-log-path-box)))
                             (lines (if path
                                      (%take-tail
                                        (append (%read-all-lines (%audit-rotated-path path))
@@ -368,9 +368,9 @@
                                        lim)
                                      '())))
                        (list (or path "")
-                             (unbox (.@ lc audit-events-box))
-                             (unbox (.@ lc audit-rotations-box))
-                             (unbox (.@ lc audit-seq-box))
+                             (atomic-box-ref (.@ lc audit-events-box))
+                             (atomic-box-ref (.@ lc audit-rotations-box))
+                             (atomic-box-ref (.@ lc audit-seq-box))
                              lines)))))
            (path   (car snap))
            (ev-cnt (cadr snap))

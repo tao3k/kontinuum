@@ -38,7 +38,7 @@
         cross-model-transfer-try-http-route!
         cross-model-emmu-transfer-contract-admitted?)
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import :std/sync/atomic :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-prefix)
@@ -176,7 +176,7 @@
 (def (%encode-embed-wave slot prompt-text)
   (let* ((wave  (.@ slot wave))
          (H     (.@ slot hidden-dim))
-         (tok   (unbox (.@ slot tok-box)))
+         (tok   (atomic-box-ref (.@ slot tok-box)))
          (tbuf  (make-s32vector 128 0))
          (ntok  (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
          (wtids (make-u32vector wave 0))
@@ -190,14 +190,14 @@
 
 ;; Persist current live heads of an EMMU session as a verified Tier-3 PackStore milestone.
 (def (%checkpoint-verified-session! ec ent dom)
-  (let* ((arena (unbox (.@ ec arena-box)))
-         (pack  (unbox (.@ ec pack-box)))
+  (let* ((arena (atomic-box-ref (.@ ec arena-box)))
+         (pack  (atomic-box-ref (.@ ec pack-box)))
          (slot  (.@ ent slot-idx))
          (hdim  (.@ ent hidden-dim))
-         (hsp   (unbox (.@ ent h-spine-box)))
-         (gh    (unbox (.@ ent ghost-box)))
-         (hds   (unbox (.@ ent heads-box)))
-         (seam  (unbox (.@ ent seam-box)))
+         (hsp   (atomic-box-ref (.@ ent h-spine-box)))
+         (gh    (atomic-box-ref (.@ ent ghost-box)))
+         (hds   (atomic-box-ref (.@ ent heads-box)))
+         (seam  (atomic-box-ref (.@ ent seam-box)))
          (vok   (emmu-verify-milestone-direct! arena slot))
          (tiers (make-u8vector CM-BASIS-RANK CM-TIER-SLOW-FP16))
          (pstat (make-u64vector 10 0))
@@ -207,19 +207,19 @@
                   0)))
     (unless (= pok 1)
       (error "cross-model-emmu-transfer: verified checkpoint failed" (.@ ent session-id)))
-    (set-box! (.@ ent verified-hsp-box) hsp)
-    (set-box! (.@ ent verified-hds-box) (%copy-f32 hds))
+    (atomic-box-set! (.@ ent verified-hsp-box) hsp)
+    (atomic-box-set! (.@ ent verified-hds-box) (%copy-f32 hds))
     (%u8->hex hsp 8)))
 
 ;; Apply cross-model merged V_24 strictly in RAM (0 disk GGUF reads!) to a target session.
 ;; When `commit-verified?` is #t, also updates verified PackStore milestone; when #f, leaves
 ;; `verified-hsp-box` untouched so verifier-reject DRed rollback restores the pre-transfer anchor.
 (def (%warm-start-session-manifold! ec ent dom merged hdim lineage-tag commit-verified?)
-  (let* ((arena  (unbox (.@ ec arena-box)))
-         (pack   (unbox (.@ ec pack-box)))
+  (let* ((arena  (atomic-box-ref (.@ ec arena-box)))
+         (pack   (atomic-box-ref (.@ ec pack-box)))
          (slot   (.@ ent slot-idx))
          (seam   (%extract-seam merged hdim))
-         (old-sb (unbox (.@ ent sb-box)))
+         (old-sb (atomic-box-ref (.@ ent sb-box)))
          (new-sb (build-spectral-basis-only! merged CM-BASIS-RANK hdim CM-BASIS-RANK))
          (sig    (%str->u8 (string-append (.@ ent session-id) ":xmodel:" lineage-tag)))
          (bdy    (%str->u8 (string-append "u24-transfer-lineage:" lineage-tag)))
@@ -227,8 +227,8 @@
          (hdr    (make-u8vector 32 0))
          (_      (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                            bdy (u8vector-length bdy)
-                                           (unbox (.@ ent h-spine-box)) 1 hsp hdr))
-         (gen    (emmu-publish-direct! arena slot hsp (unbox (.@ ent ghost-box))
+                                           (atomic-box-ref (.@ ent h-spine-box)) 1 hsp hdr))
+         (gen    (emmu-publish-direct! arena slot hsp (atomic-box-ref (.@ ent ghost-box))
                                       dom 64 2500 (if commit-verified? 1 0) (+ slot 1) (+ slot 100)))
          (_      (emmu-pricing-sweep-direct! arena slot 128 600 (* CM-BASIS-RANK hdim 2) 1.0 0.85))
          (pok    (if commit-verified?
@@ -236,8 +236,8 @@
                          (tiers (make-u8vector CM-BASIS-RANK CM-TIER-SLOW-FP16))
                          (pstat (make-u64vector 10 0)))
                      (if (= vok 1)
-                       (packstore-put! pack dom hsp (unbox (.@ ent h-spine-box))
-                                             (unbox (.@ ent ghost-box)) tiers
+                       (packstore-put! pack dom hsp (atomic-box-ref (.@ ent h-spine-box))
+                                             (atomic-box-ref (.@ ent ghost-box)) tiers
                                              merged CM-BASIS-RANK hdim seam CM-SEAM-ELEMS pstat)
                        0))
                    1)))
@@ -245,14 +245,14 @@
       (close-spectral-bank! new-sb)
       (error "cross-model-emmu-transfer: manifold warm-start failed" (.@ ent session-id)))
     (when old-sb (close-spectral-bank! old-sb))
-    (set-box! (.@ ent sb-box) new-sb)
-    (set-box! (.@ ent heads-box) merged)
-    (set-box! (.@ ent seam-box) seam)
-    (set-box! (.@ ent h-spine-box) hsp)
-    (set-box! (.@ ent epoch-box) gen)
+    (atomic-box-set! (.@ ent sb-box) new-sb)
+    (atomic-box-set! (.@ ent heads-box) merged)
+    (atomic-box-set! (.@ ent seam-box) seam)
+    (atomic-box-set! (.@ ent h-spine-box) hsp)
+    (atomic-box-set! (.@ ent epoch-box) gen)
     (when commit-verified?
-      (set-box! (.@ ent verified-hsp-box) hsp)
-      (set-box! (.@ ent verified-hds-box) (%copy-f32 merged)))
+      (atomic-box-set! (.@ ent verified-hsp-box) hsp)
+      (atomic-box-set! (.@ ent verified-hds-box) (%copy-f32 merged)))
     (vector-set! (.@ ec stats) 2 (+ (vector-ref (.@ ec stats) 2) 1))
     (values new-sb (%u8->hex hsp 8) gen)))
 
@@ -262,7 +262,7 @@
 
 (def (open-cross-model-emmu-transfer!)
   (.o (:: @ CrossModelEmmuTransfer.)
-      u24-box: (box #f)
+      u24-box: (make-atomic-box #f)
       stats:   (vector
                 0 ;; 0: transfer-runs
                 0 ;; 1: last-gemma-ood-before
@@ -277,8 +277,8 @@
                 )))
 
 (def (close-cross-model-emmu-transfer! cm)
-  (let ((b (unbox (.@ cm u24-box))))
-    (when b (close-spectral-bank! b) (set-box! (.@ cm u24-box) #f))))
+  (let ((b (atomic-box-ref (.@ cm u24-box))))
+    (when b (close-spectral-bank! b) (atomic-box-set! (.@ cm u24-box) #f))))
 
 (def (cross-model-emmu-transfer-run! gw domain-a-prompt domain-b-prompt target-sid tenant-dom verify-rollback?)
   (mesh-with-owned-lock (.@ gw gpu-mutex)
@@ -300,7 +300,7 @@
                                                             gemb-a gw-n gh domain-a-prompt))
                           (gent   (emmu-cache-get-session ec target-sid))
                           (hsp-a  (%checkpoint-verified-session! ec gent dom))
-                          (sb-a   (unbox (.@ gent sb-box)))
+                          (sb-a   (atomic-box-ref (.@ gent sb-box)))
                           (eg-a0  (endogenous-self-gate! sb-a gemb-a gwts gw-n (.@ gslot k-max)
                                     escape-thresh-milli: 500 risk-thresh-milli: 600 exit-conf-thresh-milli: 500))
                           (eg-b0  (endogenous-self-gate! sb-a gemb-b gwts gw-n (.@ gslot k-max)
@@ -316,12 +316,12 @@
                           (qfold  (%fold-to-universal qemb-b qw-n qh CM-UNIVERSAL-DIM 0))
                           (gfold  (%fold-to-universal gemb-b gw-n gh CM-UNIVERSAL-DIM 1)))
                      (let-values (((joint _nqh _ngh) (%blend-heads qfold qw-n gfold gw-n CM-UNIVERSAL-DIM))
-                                  ((merged-ab n-anc n-tr) (%blend-heads (unbox (.@ gent verified-hds-box))
+                                  ((merged-ab n-anc n-tr) (%blend-heads (atomic-box-ref (.@ gent verified-hds-box))
                                                                         CM-BASIS-RANK gemb-b gw-n gh)))
-                       (let* ((old-u  (unbox (.@ cm u24-box)))
+                       (let* ((old-u  (atomic-box-ref (.@ cm u24-box)))
                               (_      (when old-u (close-spectral-bank! old-u)))
                               (u24    (build-spectral-basis-only! joint CM-BASIS-RANK CM-UNIVERSAL-DIM CM-BASIS-RANK))
-                              (_      (set-box! (.@ cm u24-box) u24))
+                              (_      (atomic-box-set! (.@ cm u24-box) u24))
                               (eg-uq  (endogenous-self-gate! u24 qfold uwts qw-n 4
                                         escape-thresh-milli: 450 risk-thresh-milli: 650 exit-conf-thresh-milli: 500))
                               (eg-ug  (endogenous-self-gate! u24 gfold uwts gw-n 4
@@ -355,7 +355,7 @@
                                                       (%warm-start-session-manifold! ec pent dom (%copy-f32 merged-ab) gh
                                                                                      (string-append hsp-q ":spec") #f)))
                                           (let* ((rr    (emmu-feedback-reject-rollback! ec fb psid dom))
-                                                 (rsb   (unbox (.@ pent sb-box)))
+                                                 (rsb   (atomic-box-ref (.@ pent sb-box)))
                                                  (eg-rb (endogenous-self-gate! rsb gemb-b gwts gw-n (.@ gslot k-max)
                                                           escape-thresh-milli: 500 risk-thresh-milli: 600 exit-conf-thresh-milli: 500))
                                                  (eg-ra (endogenous-self-gate! rsb gemb-a gwts gw-n (.@ gslot k-max)
@@ -365,7 +365,7 @@
                                                  (roodb (.@ eg-rb n-dirty-flagged))
                                                  (rooda (.@ eg-ra n-dirty-flagged))
                                                  ;; Keep gateway firewall clean after controlled rollback drill
-                                                 (_rst  (emmu-firewall-reset-direct! (unbox (.@ ec arena-box))))
+                                                 (_rst  (emmu-firewall-reset-direct! (atomic-box-ref (.@ ec arena-box))))
                                                  (rb-ok (if (and (%alist-ref rr 'ok)
                                                                  (string=? rhsp phsp-a)
                                                                  (= rsys 0)

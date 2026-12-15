@@ -18,7 +18,7 @@
 ;;;          across OS PIDs.
 ;;;     4. Unified CLI `/dual-verify-merge` + `/tree` end-to-end under `active_big <= 1`.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -194,8 +194,8 @@
               (set! dual-sealed (if (and (equal? pcert "sysml+cbmc:ok")
                                          (equal? tree-pc "sysml+cbmc:ok")
                                          (equal? save-pc "sysml+cbmc:ok")) 1 0))
-              (set! max-ab (max max-ab (unbox (.@ planeA max-active-big-box))))
-              (set! nan-sum (+ nan-sum (unbox (.@ planeA total-nan-box))))
+              (set! max-ab (max max-ab (atomic-box-ref (.@ planeA max-active-big-box))))
+              (set! nan-sum (+ nan-sum (atomic-box-ref (.@ planeA total-nan-box))))
               (displayln "[1-sse-dual-pcc] http_200=" (%has? ssse "200 OK")
                          " sse_events=" sse-n " done=" done?
                          " sysml=" sy-n " cbmc=" cb-n
@@ -244,8 +244,8 @@
                                         (eq? (hash-get jok "seal_verified") #t)
                                         (equal? load-pc "sysml+cbmc:ok")
                                         (equal? tree-pc "sysml+cbmc:ok")) 1 0))
-              (set! max-ab (max max-ab (unbox (.@ planeB max-active-big-box))))
-              (set! nan-sum (+ nan-sum (unbox (.@ planeB total-nan-box))))
+              (set! max-ab (max max-ab (atomic-box-ref (.@ planeB max-active-big-box))))
+              (set! nan-sum (+ nan-sum (atomic-box-ref (.@ planeB total-nan-box))))
               (displayln "[2-cross-pid-pcc] tamper_400=" (= tamper-rej 1)
                          " reload_200=" (= reload-ok 1)
                          " load_cert=" load-pc " tree_cert_pidB=" tree-pc)

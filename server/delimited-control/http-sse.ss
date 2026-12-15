@@ -291,23 +291,23 @@
   ;; from `kill -9`, reaps it and cold-boots a fresh Worker OS PID transparently!
   (let* ((sess   (.@ gw session))
          (eng    (.@ gw search-eng))
-         (client (unbox (.@ sess client-box)))
+         (client (atomic-box-ref (.@ sess client-box)))
          (alive? (and client
                       (with-catch %http-sse-record-fault-false!
                         (lambda () (pair? (remote-moe-stats client)))))))
     (unless alive?
-      (let ((old-proc (unbox (.@ sess proc-box)))
-            (new-port (unbox (.@ eng next-port-box))))
-        (set-box! (.@ eng next-port-box) (+ new-port 1))
+      (let ((old-proc (atomic-box-ref (.@ sess proc-box)))
+            (new-port (atomic-box-ref (.@ eng next-port-box))))
+        (atomic-box-set! (.@ eng next-port-box) (+ new-port 1))
         (when old-proc
           (with-catch %http-sse-record-fault! (lambda () (host-process-handle-status old-proc)))
           (with-catch %http-sse-record-fault! (lambda () (host-port-close! old-proc))))
-        (set-box! (.@ sess proc-box) #f)
-        (set-box! (.@ sess client-box) #f)
+        (atomic-box-set! (.@ sess proc-box) #f)
+        (atomic-box-set! (.@ sess client-box) #f)
         (session-open-worker! sess (car (host-process-command-line)) new-port)
-        (set-box! (.@ eng crashes-recovered-box)
-                  (+ (unbox (.@ eng crashes-recovered-box)) 1))
-        (set-box! (.@ eng resumed-ok-box) 1)))))
+        (atomic-box-set! (.@ eng crashes-recovered-box)
+                  (+ (atomic-box-ref (.@ eng crashes-recovered-box)) 1))
+        (atomic-box-set! (.@ eng resumed-ok-box) 1)))))
 
 (def (%extract-chat-turns-wire req fallback-body)
   ;; Serialize OpenAI `messages` array into `\x01<role>\x02<content>` wire format
@@ -332,23 +332,23 @@
 (def (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy enable-thinking?)
   (let* ((plane  (.@ gw plane))
          (strm   (.@ gw streamer))
-         (pieces (box '()))
+         (pieces (make-atomic-box '()))
          (_res
            (with-token-stream-handler
              strm
              (lambda (_step _tid piece)
-               (set-box! pieces (cons piece (unbox pieces))))
+               (atomic-box-set! pieces (cons piece (atomic-box-ref pieces))))
              (lambda (_step _tid _piece) #f)
              (lambda ()
                (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy enable-thinking?))))
-         (text   (apply string-append (reverse (unbox pieces))))
-         (ntoks  (length (unbox pieces)))
+         (text   (apply string-append (reverse (atomic-box-ref pieces))))
+         (ntoks  (length (atomic-box-ref pieces)))
          (val    (let ((p (assq 'value _res))) (and p (cdr p))))
          (gv     (lambda (k d) (let ((p (and (list? val) (assq k val)))) (if p (cdr p) d))))
          (fr     (if (or (eq? (gv 'finish-reason 'stop) 'length) (>= ntoks max-toks))
                    "length"
                    "stop"))
-         (max-ab (unbox (.@ plane max-active-big-box))))
+         (max-ab (atomic-box-ref (.@ plane max-active-big-box))))
     (http-send-json! conn "200 OK"
       (hash ("id" "chatcmpl-kont")
             ("object" "chat.completion")
@@ -420,15 +420,15 @@
                   (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy think?)
                   (let* ((plane         (.@ gw plane))
                          (strm          (.@ gw streamer))
-                         (disconn?      (box #f))
-                         (headers-sent? (box #f))
-                         (sent-cnt      (box 0))
-                         (fin-rsn       (box "stop"))
+                         (disconn?      (make-atomic-box #f))
+                         (headers-sent? (make-atomic-box #f))
+                         (sent-cnt      (make-atomic-box 0))
+                         (fin-rsn       (make-atomic-box "stop"))
                          (send-sse-headers!
                            (lambda ()
-                             (unless (or (unbox headers-sent?) (unbox disconn?))
+                             (unless (or (atomic-box-ref headers-sent?) (atomic-box-ref disconn?))
                                (with-catch
-                                 (lambda (_e) (%http-sse-record-fault! _e) (set-box! disconn? #t))
+                                 (lambda (_e) (%http-sse-record-fault! _e) (atomic-box-set! disconn? #t))
                                  (lambda ()
                                    (let ((hdr (string->utf8
                                                 (string-append "HTTP/1.1 200 OK\r\n"
@@ -437,19 +437,19 @@
                                                                "Connection: close\r\n\r\n"))))
                                      (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
                                      (force-output conn)
-                                     (set-box! headers-sent? #t))))))))
-                    (unless (eq? (sse-stream-header-action (unbox headers-sent?) 'pre-open) 'defer-headers)
+                                     (atomic-box-set! headers-sent? #t))))))))
+                    (unless (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'pre-open) 'defer-headers)
                       (send-sse-headers!))
                     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
-                    (unless (unbox disconn?)
+                    (unless (atomic-box-ref disconn?)
                       (let ((sres
                               (with-catch
                                 (lambda (e)
-                                  (if (eq? (sse-stream-header-action (unbox headers-sent?) 'error) 'send-http-500-json)
+                                  (if (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'error) 'send-http-500-json)
                                     (raise e)
                                     (begin
                                       (%http-sse-record-fault! e)
-                                      (unless (unbox disconn?)
+                                      (unless (atomic-box-ref disconn?)
                                         (with-catch %http-sse-record-fault!
                                           (lambda ()
                                             (http-send-sse-json! conn
@@ -457,7 +457,7 @@
                                             (let ((done (string->utf8 "data: [DONE]\n\n")))
                                               (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
                                               (force-output conn)))))
-                                      (set-box! disconn? #t)
+                                      (atomic-box-set! disconn? #t)
                                       #f)))
                                 (lambda ()
                                   (with-idwr-commit-barrier
@@ -465,13 +465,13 @@
                                       (with-token-stream-handler
                                         strm
                                         (lambda (step _tid piece)
-                                          (when (eq? (sse-stream-header-action (unbox headers-sent?) 'token) 'send-200-and-chunk)
+                                          (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'token) 'send-200-and-chunk)
                                             (send-sse-headers!))
-                                          (unless (unbox disconn?)
-                                            (set-box! sent-cnt (+ (unbox sent-cnt) 1))
+                                          (unless (atomic-box-ref disconn?)
+                                            (atomic-box-set! sent-cnt (+ (atomic-box-ref sent-cnt) 1))
                                             (with-catch
                                               (lambda (_e)
-                                                (set-box! disconn? #t)
+                                                (atomic-box-set! disconn? #t)
                                                 (let ((sent-n (max 1 step))
                                                       (delta  (max 0 (- max-toks (+ step 1)))))
                                                   (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
@@ -485,17 +485,17 @@
                                                         ("choices" (list (hash ("index" 0)
                                                                                ("delta" (hash ("content" piece)))
                                                                                ("finish_reason" #!void))))))))))
-                                        (lambda (_step _tid _piece) (unbox disconn?))
+                                        (lambda (_step _tid _piece) (atomic-box-ref disconn?))
                                         (lambda ()
                                           (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy think?)))))))))
                         (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
                                (wfr (and (list? val) (let ((p (assq 'finish-reason val))) (and p (cdr p))))))
-                          (when (or (eq? wfr 'length) (>= (unbox sent-cnt) max-toks))
-                            (set-box! fin-rsn "length")))))
-                  (unless (unbox disconn?)
-                    (when (eq? (sse-stream-header-action (unbox headers-sent?) 'done) 'send-200-empty-done)
+                          (when (or (eq? wfr 'length) (>= (atomic-box-ref sent-cnt) max-toks))
+                            (atomic-box-set! fin-rsn "length")))))
+                  (unless (atomic-box-ref disconn?)
+                    (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'done) 'send-200-empty-done)
                       (send-sse-headers!))
-                    (unless (unbox disconn?)
+                    (unless (atomic-box-ref disconn?)
                       (with-catch %http-sse-record-fault!
                         (lambda ()
                           (http-send-sse-json! conn
@@ -504,7 +504,7 @@
                                   ("model" model-id)
                                   ("choices" (list (hash ("index" 0)
                                                          ("delta" (hash))
-                                                         ("finish_reason" (unbox fin-rsn)))))))
+                                                         ("finish_reason" (atomic-box-ref fin-rsn)))))))
                           (let ((done (string->utf8 "data: [DONE]\n\n")))
                             (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
                             (force-output conn))))))))))))))))))
@@ -550,7 +550,7 @@
                       (%with-serialized-big-admission! gw
                         (lambda ()
                           (%ensure-worker-alive! gw)
-                          (let* ((client (unbox (.@ (.@ gw session) client-box)))
+                          (let* ((client (atomic-box-ref (.@ (.@ gw session) client-box)))
                                  (res    (remote-moe-full-warm! client slot)))
                             (http-send-json! conn "200 OK"
                               (hash ("status" "warm")
@@ -642,7 +642,7 @@
                       (http-send-json! conn "200 OK"
                         (hash ("parked" #t)
                               ("active_big" 0)
-                              ("worker_rss_mb" (unbox (.@ pl tool-park-rss-box)))))))))
+                              ("worker_rss_mb" (atomic-box-ref (.@ pl tool-park-rss-box)))))))))
                (else
                 (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))))
     (finally (with-catch %http-sse-record-fault! (lambda () (host-port-close! conn))))))

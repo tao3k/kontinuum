@@ -24,7 +24,7 @@
         wormhole-try-http-route!
         unified-8d-wormhole-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -100,7 +100,7 @@
                       (layers    (.@ slot layers))
                       (early-l   (if is-gemma? 16 24))
                       (loop-s    (if is-gemma? 8 16))
-                      (tok       (unbox (.@ slot tok-box)))
+                      (tok       (atomic-box-ref (.@ slot tok-box)))
                       ;; 1. Native GGUF BPE Encode + 1D Zero-Copy Embedding + Dense Router
                       (tbuf      (make-s32vector 128 0))
                       (ntok      (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
@@ -115,13 +115,13 @@
                       (drr       (run-zerocopy-dense-router-all! (.@ slot dense-router) wemb wave k-max hout))
                       (eids      (%alist-ref drr 'eids-u32))
                       (wts       (%alist-ref drr 'wts-f32))
-                      (_         (unless (unbox (.@ slot pinned-box))
+                      (_         (unless (atomic-box-ref (.@ slot pinned-box))
                                    (let ((top2 (%extract-top2-per-layer eids layers wave k-max (%alist-ref drr 'n-experts))))
                                      (let lp ((L 0))
                                        (when (< L layers)
                                          (pin-layer-spine! (.@ slot spine-wf) L (vector-ref top2 L))
                                          (lp (+ L 1))))
-                                     (set-box! (.@ slot pinned-box) #t))))
+                                     (atomic-box-set! (.@ slot pinned-box) #t))))
                       ;; 2. Native EMMU Cache Turn Publish + 8D Endogenous Spectral Self-Gate
                       (ec-res    (emmu-cache-publish-turn! (.@ gw emmu-cache) session-id tenant-dom
                                                            (.@ slot id) wemb wave H prompt-text))

@@ -218,7 +218,7 @@
   (let* ((bx   (.@ bp handle-box))
          (hdr  (.@ bp hdr-u64))
          (kbp  (.@ bp kbp-path)))
-    (unless (and bx (unbox bx) hdr (f32vector? x-f32)
+    (unless (and bx (atomic-box-ref bx) hdr (f32vector? x-f32)
                  (> wave-tokens 0) (<= wave-tokens 32)
                  (>= row-start 0) (> row-count 0)
                  (<= (+ row-start row-count) (u64vector-ref hdr 0))

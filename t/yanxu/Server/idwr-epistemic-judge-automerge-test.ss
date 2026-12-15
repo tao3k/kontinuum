@@ -15,7 +15,7 @@
 ;;;          (selecting `Gemma-4-26B` when custom rubric rewards low-latency 30L!) with
 ;;;          zero edits to the delimited control plane!
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -163,8 +163,8 @@
                 (error "Phase 50 Part 2 pluggable custom judge failed" cres))
 
               (stop-openai-sse-gateway! gw)
-              (let* ((final-ab (unbox (.@ plane max-active-big-box)))
-                     (nan      (unbox (.@ plane total-nan-box)))
+              (let* ((final-ab (atomic-box-ref (.@ plane max-active-big-box)))
+                     (nan      (atomic-box-ref (.@ plane total-nan-box)))
                      (exit-st  (session-close! sess))
                      (sum      (session-summary sess))
                      (req47    (idwr-epistemic-judge-admitted?

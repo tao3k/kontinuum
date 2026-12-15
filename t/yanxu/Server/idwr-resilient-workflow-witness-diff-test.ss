@@ -21,7 +21,7 @@
 ;;;      - Tampered 1-byte-flipped snapshot -> fail-closed `400 Bad Request`
 ;;;   3. Unified Desktop CLI `/verified-workflow sigkill`, `/save`, `/diff-snapshots`.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -97,7 +97,7 @@
          (sess   (make-worker-session-controller wport))
          (plane  (make-idwr-delimited-control-plane sess))
          (gw     (make-openai-sse-gateway hport sess plane tok-g tok-q))
-         (http-500-cnt (box 0))
+         (http-500-cnt (make-atomic-box 0))
          (wf-tasks
            (list
              (hash ("id" "draft") ("model" "gemma-4-26b-a4b") ("weight" 6)
@@ -108,7 +108,7 @@
                    ("deps" (list "draft" "prove")) ("prompt" "Phase 58 speculative tail") ("verified_merge" #f)))))
     (def (check-500! st)
       (when (%str-contains? st " 500 ")
-        (set-box! http-500-cnt (+ (unbox http-500-cnt) 1))))
+        (atomic-box-set! http-500-cnt (+ (atomic-box-ref http-500-cnt) 1))))
     (try
       (session-open-worker! sess)
       (start-openai-sse-gateway! gw)
@@ -261,9 +261,9 @@
                                              (cli-ok? (and (= (cdr (assq 'worker-exit cli-res)) 0)
                                                            (<= (cdr (assq 'max-active-big cli-res)) 1)
                                                            (= (cdr (assq 'total-nan-inf cli-res)) 0)))
-                                             (max-ab  (max (unbox (.@ plane max-active-big-box))
+                                             (max-ab  (max (atomic-box-ref (.@ plane max-active-big-box))
                                                            (cdr (assq 'max-active-big cli-res))))
-                                             (z500    (if (= (unbox http-500-cnt) 0) 1 0))
+                                             (z500    (if (= (atomic-box-ref http-500-cnt) 0) 1 0))
                                              (req55   (idwr-resilient-wf-diff-admitted?
                                                         sk-rec
                                                         (if wf-ok? 1 0)
@@ -273,7 +273,7 @@
                                                         z500
                                                         max-ab 0 0)))
                                         (displayln "  [5] CLI /verified-workflow sigkill + /diff-snapshots: gw_exit=" gw-exit
-                                                   " cli_ok=" cli-ok? " max_ab=" max-ab " http500=" (unbox http-500-cnt)
+                                                   " cli_ok=" cli-ok? " max_ab=" max-ab " http500=" (atomic-box-ref http-500-cnt)
                                                    " req55=" req55)
                                         (unless (and wf-ok? id-ok? div-ok? tamper-rej? (= gw-exit 0) cli-ok? (= z500 1) req55)
                                           (error "Phase 58 (REQ-IDWR-55) live verification failed!"))

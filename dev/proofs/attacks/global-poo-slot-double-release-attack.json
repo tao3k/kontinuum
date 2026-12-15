@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "depth": 2,
+  "init": {
+    "fdOpen": 1,
+    "fdReleases": 0
+  },
+  "steps": [
+    {
+      "action": "fd-release-first",
+      "state": {
+        "fdOpen": 0,
+        "fdReleases": 1
+      }
+    },
+    {
+      "action": "raw-box-double-release-race",
+      "state": {
+        "fdOpen": 0,
+        "fdReleases": 2
+      }
+    }
+  ]
+}

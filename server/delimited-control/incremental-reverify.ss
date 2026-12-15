@@ -20,7 +20,7 @@
 ;;;        proves `(witness-tree-diff wt-pre wt-patched)` equals the exact
 ;;;        sorted dirty-cone ordinals!
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :std/algorithm/graph
         :std/algorithm/witness
@@ -118,11 +118,11 @@
                            (clean-preserved-count . ,(length clean-keys))
                            (pre-merkle-root . ,pre-root))))
             ;; Selective active-branch dirty-cone re-verification (clean prefix untouched!)
-            (let* ((sy-tot    (box 0))
-                   (cb-tot    (box 0))
-                   (ch-tot    (box 0))
-                   (recl-max  (box 0))
-                   (rev-steps (box 0))
+            (let* ((sy-tot    (make-atomic-box 0))
+                   (cb-tot    (make-atomic-box 0))
+                   (ch-tot    (make-atomic-box 0))
+                   (recl-max  (make-atomic-box 0))
+                   (rev-steps (make-atomic-box 0))
                    (exec-ok?  #t))
               (when (and execute? (pair? dirty-active-turns))
                 (let* ((min-t (car dirty-active-turns))
@@ -155,11 +155,11 @@
                                 (if (not mres)
                                   (set! exec-ok? #f)
                                   (begin
-                                    (set-box! rev-steps (+ (unbox rev-steps) 1))
-                                    (set-box! sy-tot (+ (unbox sy-tot) (cdr (assq 'sysml-subprocs-run mres))))
-                                    (set-box! cb-tot (+ (unbox cb-tot) (cdr (assq 'cbmc-subprocs-run mres))))
-                                    (set-box! ch-tot (+ (unbox ch-tot) (cdr (assq 'proof-cache-hits mres))))
-                                    (set-box! recl-max (max (unbox recl-max) (cdr (assq 'parked-reclaimed-mb mres))))
+                                    (atomic-box-set! rev-steps (+ (atomic-box-ref rev-steps) 1))
+                                    (atomic-box-set! sy-tot (+ (atomic-box-ref sy-tot) (cdr (assq 'sysml-subprocs-run mres))))
+                                    (atomic-box-set! cb-tot (+ (atomic-box-ref cb-tot) (cdr (assq 'cbmc-subprocs-run mres))))
+                                    (atomic-box-set! ch-tot (+ (atomic-box-ref ch-tot) (cdr (assq 'proof-cache-hits mres))))
+                                    (atomic-box-set! recl-max (max (atomic-box-ref recl-max) (cdr (assq 'parked-reclaimed-mb mres))))
                                     (when on-event!
                                       (on-event! 'step-reverified
                                                  `((node-key . ,(%irev-node-key act tidx))
@@ -202,11 +202,11 @@
                     (dirty-cone-count      . ,(length dirty-keys))
                     (clean-preserved-keys  . ,clean-keys)
                     (clean-preserved-count . ,(length clean-keys))
-                    (reverified-steps      . ,(unbox rev-steps))
-                    (sysml-subprocs-run    . ,(unbox sy-tot))
-                    (cbmc-subprocs-run     . ,(unbox cb-tot))
-                    (proof-cache-hits      . ,(unbox ch-tot))
-                    (parked-reclaimed-mb   . ,(unbox recl-max))
+                    (reverified-steps      . ,(atomic-box-ref rev-steps))
+                    (sysml-subprocs-run    . ,(atomic-box-ref sy-tot))
+                    (cbmc-subprocs-run     . ,(atomic-box-ref cb-tot))
+                    (proof-cache-hits      . ,(atomic-box-ref ch-tot))
+                    (parked-reclaimed-mb   . ,(atomic-box-ref recl-max))
                     (pre-merkle-root       . ,pre-root)
                     (patched-merkle-root   . ,patched-root)
                     (post-merkle-root      . ,post-root)
@@ -215,4 +215,4 @@
                     (final-proof-cert      . ,post-cert)
                     (final-chain-valid     . ,(and post-aud (cdr (assq 'chain-valid post-aud))))
                     (final-scc-acyclic     . ,(and post-aud (cdr (assq 'scc-acyclic post-aud))))
-                    (max-active-big        . ,(unbox (.@ plane max-active-big-box)))))))))))))
+                    (max-active-big        . ,(atomic-box-ref (.@ plane max-active-big-box)))))))))))))

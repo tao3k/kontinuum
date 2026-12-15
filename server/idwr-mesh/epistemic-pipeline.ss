@@ -14,7 +14,7 @@
 ;;;   Stage 5: Fused ARM64 NEON `vdotq_s32` 16 MiB Tiled LM-Head + `V_short=4096`
 ;;;   Stage 6: GGUF Native BPE Decode -> UTF-8 output pieces + 4-Metric Darwin Audit.
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
@@ -58,22 +58,22 @@
         k-max:     p-k-max
         wave-toks: p-wave
         min-exit:  p-min-exit
-        tok-box:   (box tok)
-        pager-box: (box pager)
-        zh-box:    (box zh)
-        sw-box:    (box sw)
-        ctrl-box:  (box ctrl))))
+        tok-box:   (make-atomic-box tok)
+        pager-box: (make-atomic-box pager)
+        zh-box:    (make-atomic-box zh)
+        sw-box:    (make-atomic-box sw)
+        ctrl-box:  (make-atomic-box ctrl))))
 
 (def (close-epistemic-pipeline! pipe)
   (when pipe
-    (let ((sw (unbox (.@ pipe sw-box))))
-      (when sw (close-spine-lda-wavefront! sw) (set-box! (.@ pipe sw-box) #f)))
-    (let ((zh (unbox (.@ pipe zh-box))))
-      (when zh (close-zerocopy-embd-head! zh) (set-box! (.@ pipe zh-box) #f)))
-    (let ((pg (unbox (.@ pipe pager-box))))
-      (when pg (idwr-pager-close! pg) (set-box! (.@ pipe pager-box) #f)))
-    (let ((tk (unbox (.@ pipe tok-box))))
-      (when tk (gguf-tok-close! tk) (set-box! (.@ pipe tok-box) #f)))))
+    (let ((sw (atomic-box-ref (.@ pipe sw-box))))
+      (when sw (close-spine-lda-wavefront! sw) (atomic-box-set! (.@ pipe sw-box) #f)))
+    (let ((zh (atomic-box-ref (.@ pipe zh-box))))
+      (when zh (close-zerocopy-embd-head! zh) (atomic-box-set! (.@ pipe zh-box) #f)))
+    (let ((pg (atomic-box-ref (.@ pipe pager-box))))
+      (when pg (idwr-pager-close! pg) (atomic-box-set! (.@ pipe pager-box) #f)))
+    (let ((tk (atomic-box-ref (.@ pipe tok-box))))
+      (when tk (gguf-tok-close! tk) (atomic-box-set! (.@ pipe tok-box) #f)))))
 
 (def (%rms-norm-wave! act-f32 wave-toks H)
   ;; Standard transformer final RMSNorm (`output_norm`) per token row -> unit RMS!
@@ -112,10 +112,10 @@
 
 ;; Executes the complete 6-stage real-text-to-real-text 4D Zero-Copy Pipeline!
 (def (run-epistemic-4d-prompt-wave! pipe prompt-str)
-  (let* ((tok      (unbox (.@ pipe tok-box)))
-         (zh       (unbox (.@ pipe zh-box)))
-         (sw       (unbox (.@ pipe sw-box)))
-         (ctrl     (unbox (.@ pipe ctrl-box)))
+  (let* ((tok      (atomic-box-ref (.@ pipe tok-box)))
+         (zh       (atomic-box-ref (.@ pipe zh-box)))
+         (sw       (atomic-box-ref (.@ pipe sw-box)))
+         (ctrl     (atomic-box-ref (.@ pipe ctrl-box)))
          (n-layers (.@ pipe n-layers))
          (n-exp    (.@ pipe n-experts))
          (k-max    (.@ pipe k-max))

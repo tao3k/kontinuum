@@ -26,7 +26,7 @@
         l2-drift-milli
         idwr-spine-lda-admitted?)
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -53,7 +53,7 @@
     (unless h
       (error "Failed to open Spine+L2-LDA Wavefront MoE" p-model-id p-layers p-wave))
     (.o (:: @ SpineLdaWavefront.)
-        handle-box:     (box h)
+        handle-box:     (make-atomic-box h)
         model-id:       p-model-id
         layers:         p-layers
         wave:           p-wave
@@ -62,7 +62,7 @@
         spine-eids-vec: (make-vector p-layers (make-u32vector 0 0)))))
 
 (def (pin-layer-spine! sw layer-idx eids-u32)
-  (let ((h   (unbox (.@ sw handle-box)))
+  (let ((h   (atomic-box-ref (.@ sw handle-box)))
         (n   (u32vector-length eids-u32))
         (u4  (make-u64vector 4 0)))
     (unless (and h (= 1 (slda-hw-slot-ctrl! h 0 layer-idx n 0 0 0 eids-u32 0 u4)))
@@ -81,7 +81,7 @@
 ;; Returns `(values rc qsbr-guards)` where rc: 1=migrated, 2=hysteresis-skip, 0=err.
 (def (migrate-layer-spine-slot! sw layer-idx slot-idx new-eid
                                 (cooldown-epochs 0) (emergency? #t))
-  (let* ((h  (unbox (.@ sw handle-box)))
+  (let* ((h  (atomic-box-ref (.@ sw handle-box)))
          (u4 (make-u64vector 4 0))
          (dum (make-u32vector 1 0))
          (rc (if h
@@ -98,10 +98,10 @@
 
 (def (close-spine-lda-wavefront! sw)
   (when sw
-    (let ((h (unbox (.@ sw handle-box))))
+    (let ((h (atomic-box-ref (.@ sw handle-box))))
       (when h
         (idwr-spine-lda-close! h)
-        (set-box! (.@ sw handle-box) #f)))))
+        (atomic-box-set! (.@ sw handle-box) #f)))))
 
 ;; runtime feature contract: BOTH entrypoints execute 100% through AOT Scheme Wavefront Runtime
 ;; over the razor-thin atomic Metal 3 AMX hardware primitives (ZERO C planner, ZERO C loop!).

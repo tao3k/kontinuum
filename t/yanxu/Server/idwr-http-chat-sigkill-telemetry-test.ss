@@ -7,7 +7,7 @@
 ;;;   Self-Healing + Lock-Free Unified `GET /v1/telemetry` & Modular
 ;;;   `http-agent-routes.ss` Verification.
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -136,8 +136,8 @@
 
             ;; 4. Final C11 REQ-IDWR-40 gate + clean shutdown!
             (stop-openai-sse-gateway! gw)
-            (let* ((max-ab  (unbox (.@ plane max-active-big-box)))
-                   (nan     (unbox (.@ plane total-nan-box)))
+            (let* ((max-ab  (atomic-box-ref (.@ plane max-active-big-box)))
+                   (nan     (atomic-box-ref (.@ plane total-nan-box)))
                    (exit-st (session-close! sess))
                    (sum     (session-summary sess))
                    (req40   (idwr-http-chat-resilience-admitted?

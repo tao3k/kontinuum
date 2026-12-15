@@ -418,7 +418,7 @@
          (hdim      (.@ slot hidden-dim))
          (sw        (.@ slot spine-wf))
          (eh        (.@ slot embd-head))
-         (tok       (unbox (.@ slot tok-box)))
+         (tok       (atomic-box-ref (.@ slot tok-box)))
          (n-experts (if (http-str-find-sub (string-downcase model-id) "gemma" 0) 128 256))
          (n-waves   (quotient n-actors wave-size))
          (d-cnt     (min n-actors (max 4 decode-count)))

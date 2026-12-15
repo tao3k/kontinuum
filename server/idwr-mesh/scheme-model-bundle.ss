@@ -34,7 +34,7 @@
         bundle-metrics-record
         scheme-bundle-serving-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -155,26 +155,26 @@
         gguf-index:       gidx
         scheme-parse-ms:  parse-ms
         total-open-ms:    open-ms
-        tok-box:          (box tok)
+        tok-box:          (make-atomic-box tok)
         embd-head:        eh
         dense-router:     dr
-        pager-box:        (box pgr)
+        pager-box:        (make-atomic-box pgr)
         spine-wf:         sw
         dw-ctrl:          ctr
-        pinned-box:       (box #f)
-        spine-ring-box:   (box #f)
+        pinned-box:       (make-atomic-box #f)
+        spine-ring-box:   (make-atomic-box #f)
         stats-vec:        (vector 0 0 0 0)))) ;; 0:migs 1:hysk 2:wf-calls 3:hds-calls
 
 (def (close-scheme-model-bundle! b)
   (when b
     (close-spine-lda-wavefront! (.@ b spine-wf))
-    (let ((p (unbox (.@ b pager-box))))
-      (when p (idwr-pager-close! p) (set-box! (.@ b pager-box) #f)))
+    (let ((p (atomic-box-ref (.@ b pager-box))))
+      (when p (idwr-pager-close! p) (atomic-box-set! (.@ b pager-box) #f)))
     (close-zerocopy-dense-router! (.@ b dense-router))
     (close-zerocopy-embd-head! (.@ b embd-head))
-    (let ((t (unbox (.@ b tok-box))))
-      (when t (gguf-tok-close! t) (set-box! (.@ b tok-box) #f)))
-    (set-box! (.@ b spine-ring-box) #f)))
+    (let ((t (atomic-box-ref (.@ b tok-box))))
+      (when t (gguf-tok-close! t) (atomic-box-set! (.@ b tok-box) #f)))
+    (atomic-box-set! (.@ b spine-ring-box) #f)))
 
 ;; Pin initial Tier-0 Hot-Spine per layer AND initialize Scheme's AnchorFloor+Hysteresis ring.
 (def (bundle-pin-initial-spine! b init-top-vec)
@@ -188,8 +188,8 @@
       (when (< L layers)
         (pin-layer-spine! sw L (vector-ref init-top-vec L))
         (lp (+ L 1))))
-    (set-box! (.@ b spine-ring-box) (make-scheme-spine-ring layers init-top-vec pol))
-    (set-box! (.@ b pinned-box) #t)
+    (atomic-box-set! (.@ b spine-ring-box) (make-scheme-spine-ring layers init-top-vec pol))
+    (atomic-box-set! (.@ b pinned-box) #t)
     #t))
 
 ;; Observe one wave's routed expert IDs in Scheme's LFU ring, enforce AnchorFloor +
@@ -197,7 +197,7 @@
 ;; migrations straight into `migrate-layer-spine-slot!`.
 (def (bundle-observe-and-migrate-spine! b layer-idx observed-eids-u32 candidate-eid
                                         (emergency? #f))
-  (let ((sr (unbox (.@ b spine-ring-box)))
+  (let ((sr (atomic-box-ref (.@ b spine-ring-box)))
         (st (.@ b stats-vec)))
     (unless sr (error "scheme-model-bundle: spine-ring not initialized; call bundle-pin-initial-spine! first"))
     (scheme-spine-ring-record-wave! sr layer-idx observed-eids-u32 (u32vector-length observed-eids-u32))

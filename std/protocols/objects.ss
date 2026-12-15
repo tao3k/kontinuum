@@ -128,16 +128,16 @@
 
 ;; Memoized Plane-2 -> Plane-3 snapshot cache mixin.
 (.def (LoweredSnapshotMixin. self [ProtocolComponentBase.])
-  %snap-box: (box #f)
+  %snap-box: (make-atomic-box #f)
   .lowered: (lambda ()
-              (let ((cur (unbox (.@ self %snap-box))))
+              (let ((cur (atomic-box-ref (.@ self %snap-box))))
                 (if cur
                   cur
                   (let ((s (.call self .lower)))
-                    (set-box! (.@ self %snap-box) s)
+                    (atomic-box-set! (.@ self %snap-box) s)
                     s))))
   .invalidate-snapshot!: (lambda ()
-                           (set-box! (.@ self %snap-box) #f)
+                           (atomic-box-set! (.@ self %snap-box) #f)
                            (void)))
 
 ;; Open-recursive composable epistemic pipeline stage prototype.

@@ -246,7 +246,7 @@
               (cluster-router-record-owner! r "t" k 0)
               (cluster-router-forget-owner! r "t" k))
             (lp (fx+ i 1))))
-        (let ((q (unbox (.@ r owner-fifo-box))))
+        (let ((q (atomic-box-ref (.@ r owner-fifo-box))))
           (check (cluster-router-owner-count r) => 0)
           (check (fx<= (fx+ (length (car q)) (length (cdr q))) 4) => #t))))
 

@@ -6,7 +6,7 @@
 ;;; Zero-Recompute Continuation Escalation (`server/idwr-mesh/depth-width-wavefront.ss`,
 ;;; `REQ-IDWR-62`).
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
@@ -67,7 +67,7 @@
                                  align-mode openjev-conf-milli
                                  (release-cold? #t) (out-act-f32 #f))
   (let* ((sw ( .@ ctrl spine-wavefront))
-         (h  (unbox (.@ sw handle-box))))
+         (h  (atomic-box-ref (.@ sw handle-box))))
     (%wavefront-upload-act! h (.@ sw wave) emb-f32)
     (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
                  0 (.@ ctrl total-layers) (.@ ctrl min-exit-layer)

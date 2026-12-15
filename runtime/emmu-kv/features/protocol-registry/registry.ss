@@ -42,7 +42,7 @@
         (struct-out runtime-protocol-registry-adapter)
         make-protocol-registry-iface)
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         (only-in :clan/poo/object .def .o .@ .ref .slot?)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate)
@@ -184,12 +184,12 @@
            (reg       (.o (:: @ MeshProtocolRegistry.)
                           mtx:               (make-completion-fifo-gate 'idwr-protocol-registry)
                           snap-cell:         cow-cell
-                          protos-box:        (box tbl)
-                          order-box:         (box ord)
-                          version-box:       (box 1)
-                          runtime-loads-box: (box 0)
+                          protos-box:        (make-atomic-box tbl)
+                          order-box:         (make-atomic-box ord)
+                          version-box:       (make-atomic-box 1)
+                          runtime-loads-box: (make-atomic-box 0)
                           load-errors-seq:   (create-mesh-atomic-seq 'idwr-protocol-registry-errors 0)
-                          load-errors-box:   (box 0))))
+                          load-errors-box:   (make-atomic-box 0))))
       (for-each
         (lambda (slot) (.ref reg slot))
         '(mtx snap-cell contract-version protos-box order-box version-box
@@ -239,7 +239,7 @@
 
 (def (%record-load-error! reg)
   (let ((n (mesh-atomic-seq-next! (.@ reg load-errors-seq))))
-    (set-box! (.@ reg load-errors-box) n)
+    (atomic-box-set! (.@ reg load-errors-box) n)
     n))
 
 (def (%protocol-registry-commit-layer! reg layer pid ext-id)
@@ -266,10 +266,10 @@
                         (new-rld   (+ rld 1)))
                    (hash-put! next-tbl pid composed)
                    (hash-put! next-jtbl pid pjson)
-                   (set-box! (.@ reg protos-box) next-tbl)
-                   (set-box! (.@ reg order-box) new-ord)
-                   (set-box! (.@ reg version-box) new-ver)
-                   (set-box! (.@ reg runtime-loads-box) new-rld)
+                   (atomic-box-set! (.@ reg protos-box) next-tbl)
+                   (atomic-box-set! (.@ reg order-box) new-ord)
+                   (atomic-box-set! (.@ reg version-box) new-ver)
+                   (atomic-box-set! (.@ reg runtime-loads-box) new-rld)
                    (values #t
                            (list next-tbl new-ord new-ver new-rld next-jtbl)
                            `((ok . #t)

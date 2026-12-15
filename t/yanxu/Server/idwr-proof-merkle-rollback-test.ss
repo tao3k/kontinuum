@@ -6,7 +6,7 @@
 ;;; `:std/algorithm/{graph,scc,witness}` Proof-Carrying Merkle DAG Audit +
 ;;; Content-Addressed Formal Proof Cache + Dirty-Cone Verified-Cut Rollback.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         :std/algorithm/witness
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -184,7 +184,7 @@
                (a2-vcuts       (or (hash-get a2 "verified_cuts") 0))
                (a2-lcert       (or (hash-get a2 "latest_proof_cert") ""))
                (a2-valid       (eq? (hash-get a2 "chain_valid") #t))
-               (max-ab         (unbox (.@ plane max-active-big-box))))
+               (max-ab         (atomic-box-ref (.@ plane max-active-big-box))))
 
           (displayln "  [HTTP] fail_closed_400=" fail-closed-ok
                      " m1(sysml=" m1-sysml " cbmc=" m1-cbmc " misses=" m1-misses

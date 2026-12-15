@@ -76,14 +76,14 @@
     make-protocol-registry))
 
 (def (gateway-node-id gw)
-  (let ((nid (unbox (.@ (.@ gw lifecycle) node-id-box))))
+  (let ((nid (atomic-box-ref (.@ (.@ gw lifecycle) node-id-box))))
     (if (and (string? nid) (> (string-length nid) 0))
       nid
       (string-append "kontinuum-node-" (number->string (.@ gw port))))))
 
 (def (gateway-set-node-id! gw nid)
   (when (and (string? nid) (> (string-length nid) 0))
-    (set-box! (.@ (.@ gw lifecycle) node-id-box) nid)))
+    (atomic-box-set! (.@ (.@ gw lifecycle) node-id-box) nid)))
 
 (def (%cluster-fingerprint gw dom sid)
   (let* ((ps  (emmu-cache-pack-stats-alist (.@ gw emmu-cache)))
@@ -128,10 +128,10 @@
          (done-mark  (.ref proto 'sse-done-sentinel))
          (lc         (.@ gw lifecycle))
          (mtx        (.@ lc mtx))
-         (hdr-sent   (box #f))
+         (hdr-sent   (make-atomic-box #f))
          (ensure-hdr!
            (lambda ()
-             (unless (unbox hdr-sent)
+             (unless (atomic-box-ref hdr-sent)
                (let ((extra-str
                        (let lp ((xs hdrs) (acc ""))
                          (if (null? xs) acc
@@ -144,7 +144,7 @@
                                          "Connection: close\r\n\r\n")
                           conn)
                  (force-output conn)
-                 (set-box! hdr-sent #t)
+                 (atomic-box-set! hdr-sent #t)
                  (let ((init-resp
                          (list->hash-table
                            (append `(("id"         . ,rid)
@@ -173,7 +173,7 @@
                         ("delta"          . ,piece))))))))
     (if (let ((okp (assoc 'ok res))) (and okp (not (cdr okp))))
       (let ((code (%aref res 'status 500)))
-        (if (unbox hdr-sent)
+        (if (atomic-box-ref hdr-sent)
           (begin
             (display (string-append "data: " done-mark "\n\n") conn)
             (force-output conn)
@@ -191,8 +191,8 @@
         (ensure-hdr!)
         (mesh-with-owned-lock mtx
           (lambda ()
-            (set-box! (.@ lc responses-sse-count-box)
-                      (+ (unbox (.@ lc responses-sse-count-box)) 1))))
+            (atomic-box-set! (.@ lc responses-sse-count-box)
+                      (+ (atomic-box-ref (.@ lc responses-sse-count-box)) 1))))
         (%write-sse-event! conn ev-done
           (list->hash-table
             `(("type"     . ,ev-done)
@@ -204,7 +204,7 @@
 (def (%find-tenant-affinity-record lc dom is-admin? prev-id cache-key)
   (mesh-with-owned-lock (.@ lc mtx)
     (lambda ()
-      (let ((store (unbox (.@ lc responses-store-box))))
+      (let ((store (atomic-box-ref (.@ lc responses-store-box))))
         (cond
          ((> (string-length prev-id) 0)
           (let ((rec (hash-get store prev-id)))
@@ -239,10 +239,10 @@
       (let* ((rec       (%find-tenant-affinity-record lc dom is-admin? prev-id cache-key))
              (ps        (emmu-cache-pack-stats-alist (.@ gw emmu-cache)))
              (sleeping? (fx> (atomic-fxbox-ref (.@ lc sleep-word-atomic) 'acquire) 0))
-             (inflight  (unbox (.@ lc inflight-box))))
+             (inflight  (atomic-box-ref (.@ lc inflight-box))))
         (mesh-with-owned-lock mtx
           (lambda ()
-            (set-box! (.@ lc affinity-probes-box) (+ (unbox (.@ lc affinity-probes-box)) 1))))
+            (atomic-box-set! (.@ lc affinity-probes-box) (+ (atomic-box-ref (.@ lc affinity-probes-box)) 1))))
         (let* ((same-fam? (and rec (string=? (%model-family (%aref rec 'model "")) (%model-family model))))
                (xm?       (and rec (not same-fam?)))
                (resident? (if rec #t #f))

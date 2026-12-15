@@ -65,7 +65,7 @@
 
 (def (make-mock-gw (port 19788) (node-id "conformance-handoff-node"))
   (let ((lc (make-gateway-lifecycle-state "/tmp/conformance_handoff.kpack" -1)))
-    (set-box! (.@ lc node-id-box) node-id)
+    (atomic-box-set! (.@ lc node-id-box) node-id)
     (.o port:       port
         lifecycle:  lc
         emmu-cache: #f)))
@@ -221,10 +221,10 @@
                     (assert-eq! 'import-fresh-200 (car res) "200 OK")
                     ;; Note: if FIFO evicted the tracked slot while Quint kept it, re-sync
                     ;; is checked below via exact storedCount and evictions parity.
-                    (when (and q-occ (not (hash-get (unbox (.@ (.@ gw lifecycle) responses-store-box)) +TRACKED-RID+)))
+                    (when (and q-occ (not (hash-get (atomic-box-ref (.@ (.@ gw lifecycle) responses-store-box)) +TRACKED-RID+)))
                       ;; Keep tracked slot pinned only in case FIFO rotated past MAX_ENTRIES
                       ;; while Quint models tracked slot separately from fresh keys.
-                      (let ((store (unbox (.@ (.@ gw lifecycle) responses-store-box))))
+                      (let ((store (atomic-box-ref (.@ (.@ gw lifecycle) responses-store-box))))
                         (hash-remove! store rid)
                         (hash-put! store +TRACKED-RID+
                                    `((id . ,+TRACKED-RID+) (tenant-domain . ,q-ten)
@@ -340,14 +340,14 @@
     (assert-eq! 'import-r2 (state-handoff-store-import! gw "R2" 1001 '((id . "R2") (tenant-domain . 1001))) 'imported)
     (assert-eq! 'reinsert-r1 (state-handoff-store-import! gw "R1" 1001 '((id . "R1") (tenant-domain . 1001))) 'imported)
     (assert-eq! 'import-r3 (state-handoff-store-import! gw "R3" 1001 '((id . "R3") (tenant-domain . 1001))) 'imported)
-    (let ((store (unbox (.@ (.@ gw lifecycle) responses-store-box))))
+    (let ((store (atomic-box-ref (.@ (.@ gw lifecycle) responses-store-box))))
       (assert-eq! 'aba-store-len (hash-length store) 2)
       (assert-eq! 'aba-r2-evicted (hash-key? store "R2") #f)
       (assert-eq! 'aba-r1-survived (hash-key? store "R1") #t)
       (assert-eq! 'aba-r3-present (hash-key? store "R3") #t))
     ;; 4. Capacity shrink immediately trims resident store to new cap
     (assert-eq! 'shrink-cap-1 (state-handoff-configure-max-entries! gw 1) 1)
-    (assert-eq! 'shrink-len-1 (hash-length (unbox (.@ (.@ gw lifecycle) responses-store-box))) 1)
+    (assert-eq! 'shrink-len-1 (hash-length (atomic-box-ref (.@ (.@ gw lifecycle) responses-store-box))) 1)
     (assert-eq! 'shrink-tel-1 (state-handoff-alist-ref (state-handoff-telemetry-snapshot gw) 'stored-count -1) 1)
     ;; 5. Codec firewall checks (kills codec boundary mutations)
     (assert-eq! 'ct-eq-true (state-handoff-constant-time-equal? "abcd" "abcd") #t)
@@ -422,7 +422,13 @@
       (thread-join! t2))
     (assert-eq! 'concurrent-zero-violations (atomic-fxbox-ref bad 'acquire) 0)
     (assert-eq! 'concurrent-final-bounded
-      (fx<= (state-handoff-alist-ref (state-handoff-telemetry-snapshot gw) 'stored-count 99) 6) #t))
+      (fx<= (state-handoff-alist-ref (state-handoff-telemetry-snapshot gw) 'stored-count 99) 6) #t)
+    ;; Deterministic inventory truncation assertion (kills `fx> total taken` flip)
+    (state-handoff-configure-max-inventory! gw-pin 1)
+    (let-values (((items _slp total trunc?) (state-handoff-store-inventory-snapshot gw-pin 1)))
+      (assert-eq! 'det-inv-taken (length items) 1)
+      (assert-eq! 'det-inv-total-gt-1 (fx> total 1) #t)
+      (assert-eq! 'det-inv-truncated trunc? #t)))
   (displayln "[REFUTE-PROBE] kind=concurrency id=state-handoff:concurrent-import-evict-and-telemetry-stress"))
 
 (def (main . args)

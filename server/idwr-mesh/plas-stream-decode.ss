@@ -38,7 +38,7 @@
         plas-stream-decode-admitted?
         plas-stream-decode-metrics->json)
 
-(import (only-in :clan/poo/object .def .o .@ .ref)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@ .ref)
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-unit-f32! rmsnorm-unit-rows-f32!)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -386,7 +386,7 @@
          (hdim       (.@ slot hidden-dim))
          (sw         (.@ slot spine-wf))
          (eh         (.@ slot embd-head))
-         (tok        (unbox (.@ slot tok-box)))
+         (tok        (atomic-box-ref (.@ slot tok-box)))
          (gguf-path  (.@ eh gguf-path))
          (vocab-size (u64vector-ref (.@ eh head-desc) 2))
          (dr         (open-zerocopy-dense-router! gguf-path model-id moe-layers)))

@@ -141,17 +141,17 @@
             ("macOS_avail_mb" avail)
             ("hibernated" hib?)
             ("worker_pid" (if hib? 0 (session-worker-pid sess)))
-            ("max_active_big" (unbox (.@ plane max-active-big-box)))
+            ("max_active_big" (atomic-box-ref (.@ plane max-active-big-box)))
             ("max_in_flight_big" (delimited-gateway-counter-ref (.@ gw max-in-flight-atomic)))
             ("serialized_ops" (delimited-gateway-counter-ref (.@ gw serialized-count-atomic)))
-            ("sigkill_recovered" (unbox (.@ eng crashes-recovered-box)))
+            ("sigkill_recovered" (atomic-box-ref (.@ eng crashes-recovered-box)))
             ("disconnect_aborts" (delimited-gateway-counter-ref (.@ gw disconnect-aborts-atomic)))
             ("disconnect_tokens_saved" (delimited-gateway-counter-ref (.@ gw tokens-saved-atomic)))
-            ("tool_park_reclaimed_mb" (unbox (.@ plane tool-park-reclaim-box)))
-            ("search_branches_pruned" (unbox (.@ eng branches-pruned-box)))
-            ("search_tokens_saved" (unbox (.@ eng tokens-saved-box)))
+            ("tool_park_reclaimed_mb" (atomic-box-ref (.@ plane tool-park-reclaim-box)))
+            ("search_branches_pruned" (atomic-box-ref (.@ eng branches-pruned-box)))
+            ("search_tokens_saved" (atomic-box-ref (.@ eng tokens-saved-box)))
             ("named_sessions" (timeline-session-count (.@ gw timeline-store)))
-            ("total_nan_inf" (unbox (.@ plane total-nan-box)))
+            ("total_nan_inf" (atomic-box-ref (.@ plane total-nan-box)))
             ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
 
 (def (handle-http-fork! gw conn body with-admission!)
@@ -176,7 +176,7 @@
                      (q-res  (cdr (assq 2 branches)))
                      (g-toks (cdr (assq 'total-tokens g-res)))
                      (q-toks (cdr (assq 'total-tokens q-res)))
-                     (max-ab (unbox (.@ plane max-active-big-box))))
+                     (max-ab (atomic-box-ref (.@ plane max-active-big-box))))
                 (http-send-json! conn "200 OK"
                   (hash ("forked" #t)
                         ("multishot_promoted" #t)
@@ -246,7 +246,7 @@
                        (post    (with-idwr-control-plane plane
                                   (lambda () (idwr-eff-decode! plane "HTTP cold-boot resume" slot rem-toks 6144 0 cursor))))
                        (ptoks   (cdr (assq 'total-tokens post)))
-                       (max-ab  (unbox (.@ plane max-active-big-box))))
+                       (max-ab  (atomic-box-ref (.@ plane max-active-big-box))))
                   (%gw-write-hibernated! gw #f)
                   (http-send-json! conn "200 OK"
                     (hash ("resumed" #t)
@@ -287,14 +287,14 @@
                        (post-n      (max 2 (min 32 raw-post-n)))
                        (plane       (.@ gw plane))
                        (strm        (.@ gw streamer))
-                       (disconn?    (box #f)))
+                       (disconn?    (make-atomic-box #f)))
                 (def (send-sse! obj)
-                  (unless (unbox disconn?)
+                  (unless (atomic-box-ref disconn?)
                     (with-catch
-                      (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (def (stream-phase! slot model-id tok prompt-text ntoks)
-                  (unless (unbox disconn?)
+                  (unless (atomic-box-ref disconn?)
                     (with-token-stream-handler
                       strm
                       (lambda (_step _tid piece)
@@ -305,11 +305,11 @@
                                 ("choices" (list (hash ("index" 0)
                                                        ("delta" (hash ("content" piece)))
                                                        ("finish_reason" #!void)))))))
-                      (lambda (_step _tid _piece) (unbox disconn?))
+                      (lambda (_step _tid _piece) (atomic-box-ref disconn?))
                       (lambda ()
                         (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 6144)))))
                 (with-catch
-                  (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                   (lambda ()
                     (display (string-append "HTTP/1.1 200 OK\r\n"
                                             "Content-Type: text/event-stream\r\n"
@@ -318,21 +318,21 @@
                              conn)
                     (force-output conn)))
                 (%gw-arm-barrier! gw)
-                (unless (unbox disconn?)
+                (unless (atomic-box-ref disconn?)
                   (with-idwr-commit-barrier
                     (lambda ()
                       (with-idwr-control-plane plane
                         (lambda ()
                           (stream-phase! pre-slot pre-model pre-tok body pre-n)
-                          (unless (unbox disconn?)
+                          (unless (atomic-box-ref disconn?)
                             (let ((tool-obs
                                     (idwr-eff-tool-suspend! plane
                                       (lambda ()
                                         (let* ((vm      (darwin-vm-pressure-probe 6144))
                                                (avail   (cdr (assq 'avail-ram-mb vm)))
-                                               (park-ab (unbox (.@ plane tool-park-active-box)))
-                                               (recl-mb (unbox (.@ plane tool-park-reclaim-box)))
-                                               (prss-mb (unbox (.@ plane tool-park-rss-box))))
+                                               (park-ab (atomic-box-ref (.@ plane tool-park-active-box)))
+                                               (recl-mb (atomic-box-ref (.@ plane tool-park-reclaim-box)))
+                                               (prss-mb (atomic-box-ref (.@ plane tool-park-rss-box))))
                                           (list avail park-ab recl-mb prss-mb))))))
                               (send-sse!
                                 (hash ("id" "chatcmpl-kont-agent")
@@ -345,7 +345,7 @@
                               (stream-phase! post-slot post-model post-tok
                                              (string-append "Tool result avail=" (number->string (list-ref tool-obs 0)))
                                              post-n)))))))
-                  (unless (unbox disconn?)
+                  (unless (atomic-box-ref disconn?)
                     (with-catch %http-agent-routes-record-fault!
                       (lambda ()
                         (display "data: [DONE]\n\n" conn)
@@ -367,14 +367,14 @@
                      (probe-n  (max 2 (min 8 raw-probe)))
                      (full-n   (max 6 (min 24 raw-full)))
                      (prune-sv (max 4 (- (+ full-n probe-n) probe-n)))
-                     (disconn? (box #f)))
+                     (disconn? (make-atomic-box #f)))
                 (def (send-sse! obj)
-                  (unless (unbox disconn?)
+                  (unless (atomic-box-ref disconn?)
                     (with-catch
-                      (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
+                      (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
-                  (lambda (_e) (%http-agent-routes-record-fault! _e) (set-box! disconn? #t))
+                  (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                   (lambda ()
                     (display (string-append "HTTP/1.1 200 OK\r\n"
                                             "Content-Type: text/event-stream\r\n"
@@ -383,7 +383,7 @@
                              conn)
                     (force-output conn)))
                 (%gw-arm-barrier! gw)
-                (unless (unbox disconn?)
+                (unless (atomic-box-ref disconn?)
                   (let* ((candidates (list (list 'gemma-30l 1 full-n #f)
                                            (list 'low-conf-pruned 1 (+ full-n probe-n) #t)
                                            (list 'qwen-40l 2 full-n #f)))
@@ -413,11 +413,11 @@
                                                  ("tokens" (cdr (assq 'total-tokens res)))
                                                  ("ple_lookups" (cdr (assq 'total-ple-lookups res)))))
                                          res))))))))
-                         (explored (unbox (.@ eng branches-explored-box)))
-                         (pruned   (unbox (.@ eng branches-pruned-box)))
-                         (saved    (unbox (.@ eng tokens-saved-box)))
-                         (healed   (unbox (.@ eng crashes-recovered-box)))
-                         (max-ab   (unbox (.@ plane max-active-big-box)))
+                         (explored (atomic-box-ref (.@ eng branches-explored-box)))
+                         (pruned   (atomic-box-ref (.@ eng branches-pruned-box)))
+                         (saved    (atomic-box-ref (.@ eng tokens-saved-box)))
+                         (healed   (atomic-box-ref (.@ eng crashes-recovered-box)))
+                         (max-ab   (atomic-box-ref (.@ plane max-active-big-box)))
                          (cur-pid  (session-worker-pid sess)))
                     (send-sse!
                       (hash ("object" "search.summary")
@@ -428,7 +428,7 @@
                             ("worker_pid" cur-pid)
                             ("max_active_big" max-ab)
                             ("coord_gpu_mb" 0)))
-                    (unless (unbox disconn?)
+                    (unless (atomic-box-ref disconn?)
                       (with-catch %http-agent-routes-record-fault!
                         (lambda ()
                           (display "data: [DONE]\n\n" conn)

@@ -166,12 +166,12 @@
 (def (cluster-traffic-governance-handle-interface! r conn bearer)
   (let* ((psnap   (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire))
          (policy  (car psnap))
-         (hproto  (unbox (.@ r handoff-proto-box)))
-         (mproto  (unbox (.@ r membership-proto-box)))
-         (hrproto (unbox (.@ (.@ r health-rebalance-state) proto-box)))
+         (hproto  (atomic-box-ref (.@ r handoff-proto-box)))
+         (mproto  (atomic-box-ref (.@ r membership-proto-box)))
+         (hrproto (atomic-box-ref (.@ (.@ r health-rebalance-state) proto-box)))
          (tgproto (traffic-governance-current-proto r))
          (ver     (cdr psnap))
-         (pver    (unbox (.@ r pool-version-box)))
+         (pver    (atomic-box-ref (.@ r pool-version-box)))
          (bproto  (let lp ((xs (cluster-router-backends r)))
                     (if (null? xs) #f
                       (let ((res (router-backend-http-request (car xs) "GET" "/v1/protocols" ""

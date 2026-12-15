@@ -184,7 +184,7 @@
           (cluster-router-record-owner! r "t" k 0)
           (cluster-router-forget-owner! r "t" k))
         (lp (fx+ i 1))))
-    (let* ((q    (unbox (.@ r owner-fifo-box)))
+    (let* ((q    (atomic-box-ref (.@ r owner-fifo-box)))
            (qlen (fx+ (length (car q)) (length (cdr q)))))
       (assert-eq! 'churn-live-zero (cluster-router-owner-count r) 0)
       (unless (fx<= qlen 4)
@@ -196,13 +196,13 @@
     (cluster-router-forget-owner! r "t" "k1")
     (cluster-router-record-owner! r "t" "k1" 0)
     ;; 2 live + 1 tombstone = 3 <= 2*cap(4): must NOT prematurely compact on every write
-    (assert-eq! 'fifo-lazy-len (unbox (.@ r owner-fifo-len-box)) 3)
+    (assert-eq! 'fifo-lazy-len (atomic-box-ref (.@ r owner-fifo-len-box)) 3)
     (cluster-router-forget-owner! r "t" "k1")
     (cluster-router-record-owner! r "t" "k1" 0)
     (cluster-router-forget-owner! r "t" "k1")
     (cluster-router-record-owner! r "t" "k1" 0)
     ;; 5 > 2*cap(4): must compact tombstones back down to 2 live entries
-    (assert-eq! 'fifo-compacted-len (unbox (.@ r owner-fifo-len-box)) 2)
+    (assert-eq! 'fifo-compacted-len (atomic-box-ref (.@ r owner-fifo-len-box)) 2)
     ;; 5. Floor-at-zero CAS handler leave & tear-free health snapshot consistency
     (assert-eq! 'leave-floor-zero-empty (cluster-router-leave-handler! r) 0)
     (cluster-router-enter-handler! r)

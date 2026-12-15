@@ -205,9 +205,9 @@
                          qwen-slot:       qslot
                          gemma-slot:      gslot
                          gpu-mutex:       (make-completion-fifo-gate 'unified-8d-gpu)
-                         server-box:      (box #f)
-                         thread-box:      (box #f)
-                         running-box:     (box #f))))
+                         server-box:      (make-atomic-box #f)
+                         thread-box:      (make-atomic-box #f)
+                         running-box:     (make-atomic-box #f))))
             (%materialize-gateway-slots! gw)))))))
 
 ;; Open a serving gateway directly from `Runtime.config`'s unified `models` domain
@@ -260,11 +260,11 @@
   (let ((ctrl (.@ gw ctrl)))
     ;; Exact-once atomic terminal close: subsequent calls are safe no-ops.
     (when (mesh-gateway-try-begin-close! ctrl)
-      (set-box! (.@ gw running-box) #f)
-      (let ((srv (unbox (.@ gw server-box))))
+      (atomic-box-set! (.@ gw running-box) #f)
+      (let ((srv (atomic-box-ref (.@ gw server-box))))
         (when srv
           (with-exception-catcher %mesh-gateway-exec-record-fault-false! (lambda () (host-port-close! srv)))
-          (set-box! (.@ gw server-box) #f)))
+          (atomic-box-set! (.@ gw server-box) #f)))
       (mesh-gateway-wait-drain! ctrl 200)
       (let* ((slot-closes
                (if (.has? gw model-slots)
@@ -345,7 +345,7 @@
                                    (k-max  (.@ slot k-max))
                                    (H      (.@ slot hidden-dim))
                                    (layers (.@ slot layers))
-                                   (tok    (unbox (.@ slot tok-box)))
+                                   (tok    (atomic-box-ref (.@ slot tok-box)))
                                    (tbuf   (make-s32vector 128 0))
                                    (ntok   (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
                                    (wtids  (make-u32vector wave 0))
@@ -359,7 +359,7 @@
                                    (drr    (run-zerocopy-dense-router-all! (.@ slot dense-router) wemb wave k-max hout))
                                    (eids   (%req-key drr 'eids-u32))
                                    (wts    (%req-key drr 'wts-f32))
-                                   (_      (if (not (unbox (.@ slot pinned-box)))
+                                   (_      (if (not (atomic-box-ref (.@ slot pinned-box)))
                                              (let ((top-exp (mesh-gateway-extract-top-experts
                                                               eids layers wave k-max (%req-key drr 'n-experts))))
                                                (bundle-pin-initial-spine! slot top-exp))
@@ -376,14 +376,14 @@
                                                session-id tenant-dom (.@ slot id)
                                                wemb wts wave k-max H prompt-text p-kcap
                                                max-clusters-per-tenant:
-                                                 (or p-max-cl (unbox (.@ (.@ gw lifecycle) max-clusters-per-tenant-box))))
+                                                 (or p-max-cl (atomic-box-ref (.@ (.@ gw lifecycle) max-clusters-per-tenant-box))))
                                              #f)))
                               (if (and p-paged? (let ((okp (assoc 'ok pb-res))) (and okp (not (cdr okp)))))
                                 (begin
                                   (when (= (%req-key pb-res 'status) 429)
                                     (let ((lc (.@ gw lifecycle)))
-                                      (set-box! (.@ lc tenant-quota-rejects-box)
-                                                (+ (unbox (.@ lc tenant-quota-rejects-box)) 1))))
+                                      (atomic-box-set! (.@ lc tenant-quota-rejects-box)
+                                                (+ (atomic-box-ref (.@ lc tenant-quota-rejects-box)) 1))))
                                   (values pb-res '()))
                                 (let* ((ec-res (if p-paged?
                                                  #f

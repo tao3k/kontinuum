@@ -14,7 +14,7 @@
 ;;;   - Open-world `:clan/poo/object` (`EpochBurstDecoder.` inherits
 ;;;     `EpistemicEngine.`) — ZERO hardcoded model names.
 
-(import (only-in :clan/poo/object .def .o .@ force-object)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
@@ -64,7 +64,7 @@
          (mid-hr (if (>= hr-hi 4096) hr-hi hr))
          (skip-route? (not (= 0 (bitwise-and pressure-arg 256))))
          (pmode-arg   (bitwise-and pressure-arg 3))
-         (cur-slot0   (unbox (.@ host active-slot-box)))
+         (cur-slot0   (atomic-box-ref (.@ host active-slot-box)))
          (reg0        (.@ host profile-registry))
          (can-reuse?  (and skip-route? (assv task-kind reg0) (= cur-slot0 task-kind)))
          ;; Stage 1: Initial live Darwin Mach/sysctl kernel pressure telemetry
@@ -98,8 +98,8 @@
              (chosen-mode (if (= pressure-high 1) 0 1))
              (chosen-slab (if (= pressure-high 1) lean-slab full-slab))
              ;; Stage 3: Instant mmap(MAP_ANON)/munmap hot-swap (only when needed)
-             (cur-slot (unbox (.@ host active-slot-box)))
-             (cur-spec (unbox (.@ host active-spec-box)))
+             (cur-slot (atomic-box-ref (.@ host active-slot-box)))
+             (cur-spec (atomic-box-ref (.@ host active-spec-box)))
              (cur-slab (if cur-spec (list-ref cur-spec 2) 0))
              (need-swap? (or (not (= cur-slot target-slot)) (not (= cur-slab chosen-slab))))
              (rss-now (quotient (c-kont-idwr-phys-footprint-kb) 1024))
@@ -109,7 +109,7 @@
              (reclaimed (max 0 (- (cdr (assq 'rss-before-mb sw))
                                   (cdr (assq 'rss-unload-mb sw)))))
              (burst-rss0 (cdr (assq 'rss-after-mb sw)))
-             (pp (unbox (.@ host ple-pager-box)))
+             (pp (atomic-box-ref (.@ host ple-pager-box)))
              (ple-req (if pp 1 0)))
         ;; Stage 4 & 5: Tight Inner Autoregressive Multi-Token Loop (0 TCP RTT!)
         (let loop ((i 0)

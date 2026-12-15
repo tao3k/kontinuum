@@ -17,7 +17,7 @@
         run-zerocopy-dense-router-all!
         idwr-zc-dense-router-admitted?)
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -66,7 +66,7 @@
                    (= (%tloc-dt lw 0) +zdr-dtype-f32+))
         (error "open-zerocopy-dense-router-from-index!: invalid router geometry" p-model-id H E))
       (.o (:: @ ZeroCopyDenseRouter.)
-          handle-box:        (box #t)
+          handle-box:        (make-atomic-box #t)
           gguf-path:         (gguf-index-path gidx)
           model-id:          p-model-id
           layers:            p-layers
@@ -85,7 +85,7 @@
 (def (close-zerocopy-dense-router! dr)
   (when dr
     (let ((bx (.@ dr handle-box)))
-      (when bx (set-box! bx #f)))))
+      (when bx (atomic-box-set! bx #f)))))
 
 (def (run-zerocopy-dense-router-all! dr emb-wave-f32 wave-tokens k-max
                                      (out-hidden-f32 #f))
@@ -97,7 +97,7 @@
          (F      (.@ dr sh-ffn-dim))
          (tot-b  (.@ dr total-dense-bytes))
          (lw     (.@ dr layers-wire-u64)))
-    (unless (and bx (unbox bx) lw (> wave-tokens 0) (> k-max 0) (<= k-max E))
+    (unless (and bx (atomic-box-ref bx) lw (> wave-tokens 0) (> k-max 0) (<= k-max E))
       (error "ZeroCopyDenseRouter closed or invalid" (.@ dr model-id) wave-tokens k-max))
     (let* ((act-n    (* wave-tokens H))
            (cur-h    (make-f32vector act-n 0.0))

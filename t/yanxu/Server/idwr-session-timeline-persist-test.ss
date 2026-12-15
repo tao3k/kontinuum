@@ -21,7 +21,7 @@
 ;;;          (`restored_cursor == t1_cursor`), `pid_b != pid_a`, `max_active_big == 1`,
 ;;;          Coordinator `0 MB GPU`, `REQ-IDWR-42`!
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -196,8 +196,8 @@
                   (error "Phase 45 Step 2/3 cold-load rewind failed" sbad sok srw))
 
                 (stop-openai-sse-gateway! gw-b)
-                (let* ((max-ab  (unbox (.@ plane-b max-active-big-box)))
-                       (nan     (unbox (.@ plane-b total-nan-box)))
+                (let* ((max-ab  (atomic-box-ref (.@ plane-b max-active-big-box)))
+                       (nan     (atomic-box-ref (.@ plane-b total-nan-box)))
                        (exit-b  (session-close! sess-b))
                        (sum-b   (session-summary sess-b))
                        (req42   (idwr-session-persist-admitted?

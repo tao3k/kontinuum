@@ -12,7 +12,7 @@
 ;;;   - `:tao3k/kontinuum/reasoning/evolution/self-evolution-loop` (Pluggable Self-Evolution)
 ;;; ZERO HTTP/SSE/server coupling and ZERO hardcoded lane-count limits!
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import :std/sync/atomic :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
@@ -108,14 +108,14 @@
       (append base extras))))
 
 (def (%resolve-or-bind-c11-lane! reg-box (lane-id : :symbol))
-  (let* ((al   (:- (unbox reg-box) :list))
+  (let* ((al   (:- (atomic-box-ref reg-box) :list))
          (hit  (assq lane-id al)))
     (if hit
       (cdr hit)
       (let ((next-slot (length al)))
         (if (fx< next-slot +oc-max-lanes+)
           (begin
-            (set-box! reg-box (append al (list (cons lane-id next-slot))))
+            (atomic-box-set! reg-box (append al (list (cons lane-id next-slot))))
             next-slot)
           #f)))))
 
@@ -132,13 +132,13 @@
   .register-lane-actuator!:
     (lambda (actuator)
       (let ((ab (.@ self lane-actuators-box)))
-        (when (box? ab)
-          (set-box! ab (append (unbox ab) (list actuator))))
+        (when (atomic-box? ab)
+          (atomic-box-set! ab (append (atomic-box-ref ab) (list actuator))))
         actuator))
   .current-host-reserve:
     (lambda ()
       (let ((rb (.@ self host-reserve-box)))
-        (if (box? rb) (:- (unbox rb) :integer) (:- (.@ self host-reserve-bytes) :integer))))
+        (if (atomic-box? rb) (:- (atomic-box-ref rb) :integer) (:- (.@ self host-reserve-bytes) :integer))))
   .probe-host:
     (lambda ()
       (let ((p (.@ self host-probe)))
@@ -176,9 +176,9 @@
              (new-lw  (strategy-lane-weights strat)))
         (c4-lazy-handle-set-cooldown-epochs! h new-cd)
         (let ((rb (.@ self host-reserve-box)))
-          (when (box? rb) (set-box! rb new-res)))
+          (when (atomic-box? rb) (atomic-box-set! rb new-res)))
         (let ((lb (.@ self lane-bias-box)))
-          (when (box? lb) (set-box! lb new-lw)))
+          (when (atomic-box? lb) (atomic-box-set! lb new-lw)))
         (hash ("applied_name"       (:- (.@ strat name) :symbol))
               ("cooldown_epochs"    (c4-lazy-handle-cooldown-epochs h))
               ("host_reserve_bytes" new-res)
@@ -216,7 +216,7 @@
       (let* ((ctrl (:- (.@ self evo-controller) self-evolution-controller))
              (h    (.@ self handle))
              (lb   (.@ self lane-bias-box))
-             (lw   (and (box? lb) (unbox lb)))
+             (lw   (and (atomic-box? lb) (atomic-box-ref lb)))
              (snap (self-evolution-controller-snapshot ctrl)))
         (hash-put! snap "live_c11_cooldown_epochs" (c4-lazy-handle-cooldown-epochs h))
         (hash-put! snap "live_host_reserve_bytes"  (.call self .current-host-reserve))
@@ -239,15 +239,15 @@
                (reserve-b   (.call self .current-host-reserve))
                (lb-box      (.@ self lane-bias-box))
                (named-in    (%workload->named-scores workload-scores))
-               (eff-scores  (if (and (box? lb-box) (pair? (unbox lb-box)))
-                              (%blend-named-scores named-in (unbox lb-box))
+               (eff-scores  (if (and (atomic-box? lb-box) (pair? (atomic-box-ref lb-box)))
+                              (%blend-named-scores named-in (atomic-box-ref lb-box))
                               named-in))
                (h-safe      (compute-host-safe-headroom-bytes
                               usable floor-b host-avail reserve-b host-pressure))
                (lane-alist  (rebalance-named-lanes eff-scores 5))
                (lane-pcts   (map cdr lane-alist))
                (reg-box     (or (.@ self lane-c11-registry-box)
-                                (box (:- (.@ self lane-c11-bindings) :list))))
+                                (make-atomic-box (:- (.@ self lane-c11-bindings) :list))))
                (trig        (.call self .analyze-causal-triggers
                                    pinned-ids causal-edges active-seeds retracted-seeds stable-hot-ids))
                (prefetched  '())
@@ -316,19 +316,19 @@
                                (lambda (b)
                                  (hash-put! m (symbol->string (car b))
                                             (c4-lazy-handle-oc-lane-bytes h (cdr b))))
-                               (unbox reg-box))
+                               (atomic-box-ref reg-box))
                              m))
                  (act-map  (let ((am (make-hash-table))
                                  (ab (.@ self lane-actuators-box)))
-                             (when (box? ab)
+                             (when (atomic-box? ab)
                                (for-each
                                  (lambda (act)
                                    (let* ((lid  (:- (.@ act lane-id) :symbol))
-                                          (bind (assq lid (unbox reg-box)))
+                                          (bind (assq lid (atomic-box-ref reg-box)))
                                           (lb   (if bind (c4-lazy-handle-oc-lane-bytes h (cdr bind)) 0))
                                           (res  (.call act .actuate! lb host-pressure)))
                                      (hash-put! am (symbol->string lid) res)))
-                                 (unbox ab)))
+                                 (atomic-box-ref ab)))
                              am)))
             (hash ("action"                 action)
                   ("host_avail_bytes"       host-avail)
@@ -375,10 +375,10 @@
                             predicted-host-avail-bytes: (max reserve-bytes usable-bytes))
                         OverclockStrategyCandidate.))
          (ctrl    (new-self-evolution-controller init reserve-bytes 1 mutators guards))
-         (rbox    (box reserve-bytes))
-         (lbbox   (box #f))
-         (regbox  (box default-c11-lane-bindings))
-         (actbox  (box '())))
+         (rbox    (make-atomic-box reserve-bytes))
+         (lbbox   (make-atomic-box #f))
+         (regbox  (make-atomic-box default-c11-lane-bindings))
+         (actbox  (make-atomic-box '())))
     (.mix (.o stratum: stratum-proto
               handle: h
               host-reserve-bytes: reserve-bytes

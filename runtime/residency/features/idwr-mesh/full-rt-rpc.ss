@@ -208,8 +208,8 @@
         (set! (full-rt-worker-ctx-rt st) new-rt)
         (set! (full-rt-worker-ctx-active-slot st) slot)
         (set! (full-rt-worker-ctx-backend st) #f)
-        (set-box! (.@ host active-slot-box) slot)
-        (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))))))
+        (atomic-box-set! (.@ host active-slot-box) slot)
+        (atomic-box-set! (.@ host swap-cnt-box) (+ (atomic-box-ref (.@ host swap-cnt-box)) 1))))))
 
 (def (%prog-unique-weight-dtypes prog)
   (let ((nw (:- (gpu-program-n-weights prog) :fixnum))
@@ -417,7 +417,7 @@
                         (cons in-tok (full-rt-worker-ctx-live-kv-rev st)))
                   (set! (full-rt-worker-ctx-live-kv-len st)
                         (fx+ (full-rt-worker-ctx-live-kv-len st) 1))
-                  (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
+                  (atomic-box-set! (.@ host step-cnt-box) (+ (atomic-box-ref (.@ host step-cnt-box)) 1))
                   (%write-frame+payload! conn hdr out-u8 plen)
                   (force-output conn))))))))))
 
@@ -484,20 +484,20 @@
                            (max-toks     (fxmax 1 (fxmin req-max kv-rem)))
                            (pos-before   (full-rt-worker-ctx-live-kv-len st))
                            (first-in-tok (:- (model-session-next-input-tok rt) :fixnum))
-                           (emitted-rev  (box '()))
+                           (emitted-rev  (make-atomic-box '()))
                            (out-u8   (make-u8vector 256 0))
                            (wave-buf (make-u8vector 24576 0))
-                           (wave-pos (box 0))
-                           (wave-rss (box rss0))
-                           (step-box (box 0))
-                           (broken?  (box #f))
+                           (wave-pos (make-atomic-box 0))
+                           (wave-rss (make-atomic-box rss0))
+                           (step-box (make-atomic-box 0))
+                           (broken?  (make-atomic-box #f))
                            (flush-wave!
                              (lambda ()
-                               (let ((wlen (unbox wave-pos)))
-                                 (when (and (> wlen 0) (not (unbox broken?)))
-                                   (set-box! wave-pos 0)
+                               (let ((wlen (atomic-box-ref wave-pos)))
+                                 (when (and (> wlen 0) (not (atomic-box-ref broken?)))
+                                   (atomic-box-set! wave-pos 0)
                                    (with-catch
-                                     (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (set-box! broken? #t))
+                                     (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t))
                                      (lambda ()
                                        (host-port-write-subu8vector! wave-buf 0 wlen conn)
                                        (force-output conn))))))))
@@ -509,23 +509,23 @@
                       ;; 2. Stream tokens via Span-First, Epistemic, or modular decode engine
                       (let* ((emit-token!
                               (lambda (tok-id)
-                                (set-box! emitted-rev (cons tok-id (unbox emitted-rev)))
-                                (unless (unbox broken?)
-                                  (let* ((st-i (unbox step-box))
+                                (atomic-box-set! emitted-rev (cons tok-id (atomic-box-ref emitted-rev)))
+                                (unless (atomic-box-ref broken?)
+                                  (let* ((st-i (atomic-box-ref step-box))
                                          (plen (model-session-decode-token->utf8! rt tok-id #f out-u8))
                                          (need (+ 64 plen))
                                          (hdr  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
-                                                 (list tok-id st-i plen (unbox wave-rss)))))
-                                    (set-box! step-box (+ st-i 1))
-                                    (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
-                                    (when (> (+ (unbox wave-pos) need) 24576)
+                                                 (list tok-id st-i plen (atomic-box-ref wave-rss)))))
+                                    (atomic-box-set! step-box (+ st-i 1))
+                                    (atomic-box-set! (.@ host step-cnt-box) (+ (atomic-box-ref (.@ host step-cnt-box)) 1))
+                                    (when (> (+ (atomic-box-ref wave-pos) need) 24576)
                                       (flush-wave!))
-                                    (unless (unbox broken?)
-                                      (let ((off (unbox wave-pos)))
+                                    (unless (atomic-box-ref broken?)
+                                      (let ((off (atomic-box-ref wave-pos)))
                                         (subu8vector-move! hdr 0 64 wave-buf off)
                                         (when (> plen 0)
                                           (subu8vector-move! out-u8 0 plen wave-buf (+ off 64)))
-                                        (set-box! wave-pos (+ off need))))))))
+                                        (atomic-box-set! wave-pos (+ off need))))))))
                              (use-pb? (or (string=? strat-nm "epistemic")
                                           (string=? strat-nm "forced-first")))
                              (tel-summary
@@ -537,7 +537,7 @@
                                                  %enc-frame %write-frame+payload!
                                                  wave-buf out-u8 rss0 (.@ host step-cnt-box)
                                                  max-toks temp seed)))
-                                   (when sp-brk? (set-box! broken? #t))
+                                   (when sp-brk? (atomic-box-set! broken? #t))
                                    tsum))
                                 (use-pb?
                                  (let* ((prog  (model-session-graph rt))
@@ -582,23 +582,23 @@
                              ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
                              (_kv-sync (unless use-span?
                                          (%sync-stream-live-kv-locked!
-                                           st pos-before first-in-tok (unbox emitted-rev))))
-                             (eos-len (if (unbox broken?) 0
+                                           st pos-before first-in-tok (atomic-box-ref emitted-rev))))
+                             (eos-len (if (atomic-box-ref broken?) 0
                                           (model-session-decode-token->utf8! rt 0 #t out-u8)))
                              (rss-end (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
                         (full-rt-worker-drain-evict-locked! st)
                         (flush-wave!)
-                        (unless (unbox broken?)
+                        (unless (atomic-box-ref broken?)
                           (when (> eos-len 0)
                             (with-catch
-                              (lambda (_e) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (set-box! broken? #t) (void))
+                              (lambda (_e) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t) (void))
                               (lambda ()
                                 (%write-frame+payload! conn
                                   (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
-                                    (list 0 (unbox step-box) eos-len rss-end))
+                                    (list 0 (atomic-box-ref step-box) eos-len rss-end))
                                   out-u8 eos-len))))
                           (let* ((emitted-n (vector-ref tel-summary 0))
-                                 (em-rev    (unbox emitted-rev))
+                                 (em-rev    (atomic-box-ref emitted-rev))
                                  (eos-hit?  (and (pair? em-rev)
                                                  (memv (car em-rev) (model-session-eos-ids rt))))
                                  (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0)))

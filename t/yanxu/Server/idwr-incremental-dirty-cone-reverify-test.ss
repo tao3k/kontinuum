@@ -29,7 +29,7 @@
 ;;;          and `GET /v1/sessions/audit` confirms `alt` branch preserved & `chain_valid=#t`!
 ;;;   5. Unified Desktop CLI `/turn` + `/turn` + `/reverify-cone main:2` + `/audit`.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -216,7 +216,7 @@
                                          (cli-ok? (and (= (cdr (assq 'worker-exit cli-res)) 0)
                                                        (<= (cdr (assq 'max-active-big cli-res)) 1)
                                                        (= (cdr (assq 'total-nan-inf cli-res)) 0)))
-                                         (max-ab  (max (unbox (.@ plane max-active-big-box))
+                                         (max-ab  (max (atomic-box-ref (.@ plane max-active-big-box))
                                                        (cdr (assq 'max-active-big cli-res))))
                                          (req56   (idwr-incremental-reverify-admitted?
                                                     dirty-n clean-n

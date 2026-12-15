@@ -15,7 +15,7 @@
 ;;;     4. Honors early stop-condition abort via delimited continuation (`stopped-early=#t`
 ;;;        at piece 6/16 on `Gemma-4-26B` 30L, saving 10 full-30L Metal AMX token steps!).
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -93,7 +93,7 @@
                  (aborted? (cdr (assq 'stopped-early s2)))
                  (em2 (cdr (assq 'pieces-emitted s2)))
                  (ne2 (cdr (assq 'nonempty-pieces s2)))
-                 (max-ab (unbox (.@ plane max-active-big-box)))
+                 (max-ab (atomic-box-ref (.@ plane max-active-big-box)))
                  (st (session-close! sess))
                  (sum (session-summary sess))
                  (req34 (idwr-streaming-emit-admitted?

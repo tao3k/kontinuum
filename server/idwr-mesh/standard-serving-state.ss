@@ -100,7 +100,7 @@
 (def (%state-for-lc lc)
   (with-completion-fifo-gate %lc-state-mu
     (or (hash-get %lc-state-tbl lc)
-        (let* ((store (unbox (.@ lc responses-store-box)))
+        (let* ((store (atomic-box-ref (.@ lc responses-store-box)))
                (st (make-standard-protocol-state
                      (.@ lc sleep-word-atomic)
                      (make-atomic-fxbox 0)
@@ -146,7 +146,7 @@
   (let* ((lc  (.@ gw lifecycle))
          (mtx (.@ lc mtx))
          (pol-active? (with-completion-fifo-gate mtx
-                        (and (unbox (.@ lc auth-policy-box)) #t)))
+                        (and (atomic-box-ref (.@ lc auth-policy-box)) #t)))
          (is-admin?   (and (standard-alist-ref auth 'is-admin #f) #t)))
     (or (not pol-active?) is-admin?)))
 
@@ -161,7 +161,7 @@
              (st  (%state-for-lc lc))
              (mtx (.@ lc mtx))
              (res (with-completion-fifo-gate mtx
-                    (let* ((tbl (unbox (.@ lc tenant-inflight-box)))
+                    (let* ((tbl (atomic-box-ref (.@ lc tenant-inflight-box)))
                            (cur (or (hash-get tbl tok) 0)))
                       (if (fx>= cur cap)
                         (begin
@@ -196,7 +196,7 @@
             (let* ((lc  (.@ gw lifecycle))
                    (mtx (.@ lc mtx)))
               (with-completion-fifo-gate mtx
-                (let* ((tbl (unbox (.@ lc tenant-inflight-box)))
+                (let* ((tbl (atomic-box-ref (.@ lc tenant-inflight-box)))
                        (cur (or (hash-get tbl tok) 0)))
                   (if (fx<= cur 1)
                     (hash-remove! tbl tok)
@@ -272,15 +272,15 @@
   (let* ((lc  (.@ gw lifecycle))
          (mtx (.@ lc mtx)))
     (with-completion-fifo-gate mtx
-      (hash-get (unbox (.@ lc responses-store-box)) rid))))
+      (hash-get (atomic-box-ref (.@ lc responses-store-box)) rid))))
 
 (def (standard-responses-increment-branch! gw parent)
   (let* ((lc  (.@ gw lifecycle))
          (mtx (.@ lc mtx)))
     (with-completion-fifo-gate mtx
       (let* ((cb (standard-alist-ref parent 'children-box #f))
-             (n  (if cb (unbox cb) 0)))
-        (when cb (set-box! cb (fx+ n 1)))
+             (n  (if cb (atomic-box-ref cb) 0)))
+        (when cb (atomic-box-set! cb (fx+ n 1)))
         n))))
 
 ;; Bounded FIFO response-store persistence + wait-free telemetry counters.
@@ -291,7 +291,7 @@
          (cap (max 1 (atomic-fxbox-ref (standard-protocol-state-max-responses-atom st)))))
     (with-completion-fifo-gate mtx
       (when store?
-        (let ((store (unbox (.@ lc responses-store-box))))
+        (let ((store (atomic-box-ref (.@ lc responses-store-box))))
           (unless (hash-key? store rid)
             (let lp ()
               (when (fx>= (hash-length store) cap)
@@ -317,7 +317,7 @@
          (st  (%state-for-lc lc))
          (mtx (.@ lc mtx)))
     (with-completion-fifo-gate mtx
-      (let ((store (unbox (.@ lc responses-store-box))))
+      (let ((store (atomic-box-ref (.@ lc responses-store-box))))
         (hash-remove! store rid)
         (atomic-fxbox-set! (standard-protocol-state-responses-stored-atom st)
                            (hash-length store))))))
@@ -327,8 +327,8 @@
          (mtx (.@ lc mtx))
          (tcs (paged-multiturn-all-tenant-counts (.@ gw paged-bank))))
     (with-completion-fifo-gate mtx
-      (let* ((pol  (unbox (.@ lc auth-policy-box)))
-             (itbl (unbox (.@ lc tenant-inflight-box)))
+      (let* ((pol  (atomic-box-ref (.@ lc auth-policy-box)))
+             (itbl (atomic-box-ref (.@ lc tenant-inflight-box)))
              (rows '()))
         (when pol
           (hash-for-each
@@ -352,7 +352,7 @@
                     rows))))
             (cdr (assoc 'tokens pol))))
         `((policy-active . ,(if pol 1 0))
-          (policy-ver    . ,(unbox (.@ lc auth-policy-version-box)))
+          (policy-ver    . ,(atomic-box-ref (.@ lc auth-policy-version-box)))
           (c503          . ,(atomic-fxbox-ref (.@ lc tenant-inflight-503-atomic) 'acquire))
           (tenants       . ,rows))))))
 

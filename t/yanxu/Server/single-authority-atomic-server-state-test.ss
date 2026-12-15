@@ -36,9 +36,9 @@
   (test-suite "Single-Authority Atomic Server State Closure"
 
     (test-case "IdwrOpenAiSseGateway has zero duplicated shadow *-box slots"
-      (let* ((plane (.o max-active-big-box: (box 0)
-                        tool-park-reclaim-box: (box 0)
-                        total-nan-box: (box 0)))
+      (let* ((plane (.o max-active-big-box: (make-atomic-box 0)
+                        tool-park-reclaim-box: (make-atomic-box 0)
+                        total-nan-box: (make-atomic-box 0)))
              (gw    (make-openai-sse-gateway 19791 #f plane #f #f)))
         (for-each
           (lambda (s) (check (.slot? gw s) => #f))

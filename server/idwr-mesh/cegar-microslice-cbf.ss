@@ -18,7 +18,7 @@
         cbf-admit-or-breathe!
         cegar-cbf-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
@@ -29,7 +29,7 @@
   role:      'pure-aot-scheme-cegar-microslice-lyapunov-and-cbf-coresidency)
 
 (def (%sw-handle sw)
-  (let ((h (unbox (.@ sw handle-box))))
+  (let ((h (atomic-box-ref (.@ sw handle-box))))
     (unless h (error "SpineLdaWavefront closed" (.@ sw model-id)))
     h))
 

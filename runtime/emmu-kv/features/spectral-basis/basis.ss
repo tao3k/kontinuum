@@ -20,7 +20,7 @@
         spectral-orthogonal-upgrade!
         spectral-8d-contract-admitted?)
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -88,7 +88,7 @@
         (let-values (((coeffs v-et-off R-exp v-et-dt H proj-ms fp16-kb q4-kb comp-x)
                       (%build-coeffs-neon! (gguf-index-path gidx) meta vr-vec r-k n-experts rpe)))
           (.o (:: @ SpectralBank.)
-              handle-box:           (box #t)
+              handle-box:           (make-atomic-box #t)
               vr-f32:               vr-vec
               coeffs-f32:           coeffs
               rank-r:               r-k
@@ -123,7 +123,7 @@
       (let-values (((coeffs v-et-off R-exp v-et-dt H proj-ms fp16-kb q4-kb comp-x)
                     (%build-coeffs-neon! (gguf-index-path gidx) meta vr-vec r-k n-experts rpe)))
         (.o (:: @ SpectralBank.)
-            handle-box:           (box #t)
+            handle-box:           (make-atomic-box #t)
             vr-f32:               vr-vec
             coeffs-f32:           coeffs
             rank-r:               r-k
@@ -145,7 +145,7 @@
   (let-values (((vr-vec oerr epct pca-ms)
                 (scheme-jacobi-orthonormal-basis ctx-x-f32 n-ctx-tokens h-dim r-k)))
     (.o (:: @ SpectralBank.)
-        handle-box:           (box #f)
+        handle-box:           (make-atomic-box #f)
         vr-f32:               vr-vec
         coeffs-f32:           #f
         rank-r:               r-k
@@ -164,7 +164,7 @@
 
 (def (close-spectral-bank! sb)
   (let ((bx (and sb (.@ sb handle-box))))
-    (when bx (set-box! bx #f))))
+    (when bx (atomic-box-set! bx #f))))
 
 (def (spectral-manifold-forward! sb expert-idx x-f32 wave-tokens)
   (let* ((bx     (.@ sb handle-box))
@@ -174,7 +174,7 @@
          (R      (.@ sb rank-r))
          (H      (.@ sb hidden-dim))
          (n-exp  (.@ sb n-experts-built)))
-    (unless (and bx (unbox bx) vr coeffs (< expert-idx n-exp) (> wave-tokens 0))
+    (unless (and bx (atomic-box-ref bx) vr coeffs (< expert-idx n-exp) (> wave-tokens 0))
       (error "SpectralBank closed or invalid expert-idx" expert-idx))
     (let* ((t0  (%now-ms))
            (z   (make-f32vector (* wave-tokens R) 0.0))
@@ -224,7 +224,7 @@
          (R-exp  (.@ sb full-rows-per-expert))
          (n-exp  (.@ sb n-experts-built))
          (et-off (.@ sb et-file-off)))
-    (unless (and bx (unbox bx) vr (< expert-idx n-exp) (> wave-tokens 0) (<= wave-tokens 32))
+    (unless (and bx (atomic-box-ref bx) vr (< expert-idx n-exp) (> wave-tokens 0) (<= wave-tokens 32))
       (error "spectral-orthogonal-upgrade!: SpectralBank closed or invalid" expert-idx))
     (let ((dlist (let lp ((b 0) (acc '()))
                    (if (fx< b wave-tokens)

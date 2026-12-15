@@ -267,13 +267,13 @@
                  (paged?  (%req-key val 'paged?))
                  (k-cap   (%req-key val 'k-cap)))
             (if stream?
-              (let* ((hdr-sent (box #f))
+              (let* ((hdr-sent (make-atomic-box #f))
                      (ensure-sse-hdr!
                        (lambda ()
-                         (unless (unbox hdr-sent)
+                         (unless (atomic-box-ref hdr-sent)
                            (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" conn)
                            (force-output conn)
-                           (set-box! hdr-sent #t))))
+                           (atomic-box-set! hdr-sent #t))))
                      (res (mesh-gateway-execute-inference!
                             gw model prompt max-tok sess req-dom
                             (lambda (piece idx)
@@ -296,7 +296,7 @@
                   (let ((code (%req-key res 'status)))
                     (when (= code 429)
                       (audit-trail-record-event! gw "quota_429" 429 rl bearer req-dom (%req-key res 'error)))
-                    (unless (unbox hdr-sent)
+                    (unless (atomic-box-ref hdr-sent)
                       (http-write-json-response conn (observability-status-line code) (observability-error-hash res))))
                   (begin
                     (ensure-sse-hdr!)
@@ -477,12 +477,12 @@
         (lambda ()
           (let* ((port (.@ gw port))
                  (srv  (host-transport-open-tcp-server (list port-number: port reuse-address: #t char-encoding: 'UTF-8))))
-            (set-box! (.@ gw server-box) srv)
-            (set-box! (.@ gw running-box) #t)
+            (atomic-box-set! (.@ gw server-box) srv)
+            (atomic-box-set! (.@ gw running-box) #t)
             (if (not (mesh-gateway-finish-start! ctrl))
               (begin
-                (set-box! (.@ gw running-box) #f)
-                (set-box! (.@ gw server-box) #f)
+                (atomic-box-set! (.@ gw running-box) #f)
+                (atomic-box-set! (.@ gw server-box) #f)
                 (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (host-port-close! srv)))
                 gw)
               (let ((th (host-thread-start!
@@ -507,16 +507,16 @@
                                               extra-headers: '(("Retry-After" . "1")))
                                             (host-port-close! conn))))
                                       (lp))))))))))
-                (set-box! (.@ gw thread-box) th)
+                (atomic-box-set! (.@ gw thread-box) th)
                 gw))))))))
 
 (def (stop-mesh-gateway-http! gw)
   (let ((ctrl (.@ gw ctrl)))
     (when (mesh-gateway-try-begin-stop! ctrl)
-      (set-box! (.@ gw running-box) #f)
-      (let ((srv (unbox (.@ gw server-box))))
+      (atomic-box-set! (.@ gw running-box) #f)
+      (let ((srv (atomic-box-ref (.@ gw server-box))))
         (when srv
           (with-exception-catcher %mesh-gateway-routes-record-fault-false! (lambda () (host-port-close! srv)))
-          (set-box! (.@ gw server-box) #f)))
+          (atomic-box-set! (.@ gw server-box) #f)))
       (mesh-gateway-wait-drain! ctrl 200)
       (mesh-gateway-finish-stop! ctrl))))

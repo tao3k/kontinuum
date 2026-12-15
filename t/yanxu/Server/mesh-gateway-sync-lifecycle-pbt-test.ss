@@ -14,7 +14,7 @@
 ;;; partial-init unwind, fail-closed input/verdict firewalls, CLOS-MOP engines,
 ;;; and `Std.Pipelines` composition.
 
-(import :std/test
+(import :std/sync/atomic :std/test
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
         (only-in :clan/poo/object .o .@ .call)
@@ -44,9 +44,9 @@
                     init-resident-mb: 190))
          (gw      (.o ctrl: gw-ctrl
                       gpu-mutex: (make-completion-fifo-gate 'mock-gateway-gpu)
-                      server-box: (box #f)
-                      thread-box: (box #f)
-                      running-box: (box #f))))
+                      server-box: (make-atomic-box #f)
+                      thread-box: (make-atomic-box #f)
+                      running-box: (make-atomic-box #f))))
     (for-each (lambda (_v) (void))
       (list (.@ gw ctrl) (.@ gw gpu-mutex) (.@ gw server-box)
             (.@ gw thread-box) (.@ gw running-box)))

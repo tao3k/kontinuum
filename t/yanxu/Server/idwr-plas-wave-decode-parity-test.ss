@@ -17,7 +17,7 @@
 ;;;      HTTP `POST /v1/plas/wavefront/decode` (`100%` exact token parity, `<= 100 ppm`
 ;;;      logit drift, `0` reloads, `<= 512 MiB` physical RAM & Metal, `0` NaN/Inf).
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
@@ -67,7 +67,7 @@
       ;; 1. Verify Wave-3 Scheme-Foundation Gerbil-Actor Ping-Pong + Bounded LFU Cache
       ;;    directly on live co-resident Qwen4 pager (`idwr_expert_ring_lfu.c` DELETED!).
       (let* ((qslot (.@ gw qwen-slot))
-             (qpgr  (unbox (.@ qslot pager-box)))
+             (qpgr  (atomic-box-ref (.@ qslot pager-box)))
              (eids  (u32vector 0 3 7 15 31 63 95 127))
              (r-fit (scheme-pingpong-lfu-bench! qpgr 'cbmc-overflow eids
                                                 n-layers: 8 l1-cap-mb: 128 sim-compute-us: 2500 prewarm-regime?: #t))

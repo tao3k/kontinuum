@@ -69,7 +69,7 @@
         (let ((sig (c-kont-idwr-signal-stop-requested)))
           (cond
             ((> sig 0) (set! res-sig sig) #t)
-            ((not (unbox (.@ gw running-box))) (set! res-sig 0) #t)
+            ((not (atomic-box-ref (.@ gw running-box))) (set! res-sig 0) #t)
             (else #f))))
       max-s
       0.05)
@@ -80,8 +80,8 @@
 (def (cloud-daemon-healthz-response gw)
   (let* ((lc   (.@ gw lifecycle))
          (dr?  (gateway-lifecycle-draining? lc))
-         (lck  (if (>= (unbox (.@ lc lock-fd-box)) 0) 1 0))
-         (inf  (unbox (.@ lc inflight-box))))
+         (lck  (if (>= (atomic-box-ref (.@ lc lock-fd-box)) 0) 1 0))
+         (inf  (atomic-box-ref (.@ lc inflight-box))))
     (cons "200 OK"
           (list->hash-table
             `(("status"            . "alive")
@@ -96,8 +96,8 @@
 (def (cloud-daemon-readyz-response gw telemetry: (t #f))
   (let* ((lc   (.@ gw lifecycle))
          (dr?  (gateway-lifecycle-draining? lc))
-         (lck  (if (>= (unbox (.@ lc lock-fd-box)) 0) 1 0))
-         (inf  (unbox (.@ lc inflight-box)))
+         (lck  (if (>= (atomic-box-ref (.@ lc lock-fd-box)) 0) 1 0))
+         (inf  (atomic-box-ref (.@ lc inflight-box)))
          (p-n  (and (list? t) (assoc 'co-resident-models t)))
          (p-gb (and (list? t) (assoc 'co-resident-gb t)))
          (p-ms (and (list? t) (assoc 'configured-models t)))
@@ -137,8 +137,8 @@
                             (if (string=? (.@ (car xs) csid) csid)
                               acc
                               (cons (car xs) acc))))))))
-        (set-box! (.@ sbk hot-box) (keep (unbox (.@ sbk hot-box))))
-        (set-box! (.@ sbk cold-box) (keep (unbox (.@ sbk cold-box))))))
+        (atomic-box-set! (.@ sbk hot-box) (keep (atomic-box-ref (.@ sbk hot-box))))
+        (atomic-box-set! (.@ sbk cold-box) (keep (atomic-box-ref (.@ sbk cold-box))))))
     (.@ pb sessions)))
 
 ;; Lazy DRed retraction (without immediate compaction) so tombstones accumulate
@@ -163,8 +163,8 @@
       (let ((cr (emmu-cache-compact-pack-now! ec)))
         (if (cdr (assoc 'ok cr))
           (begin
-            (set-box! (.@ lc auto-compactions-box)
-                      (+ (unbox (.@ lc auto-compactions-box)) 1))
+            (atomic-box-set! (.@ lc auto-compactions-box)
+                      (+ (atomic-box-ref (.@ lc auto-compactions-box)) 1))
             `((ok               . #t)
               (compacted        . #t)
               (threshold        . ,threshold)
@@ -172,13 +172,13 @@
               (retracted-after  . ,(cdr (assoc 'retracted-entries cr)))
               (generation       . ,(cdr (assoc 'generation cr)))
               (live-entries     . ,(cdr (assoc 'live-entries cr)))
-              (auto-compactions . ,(unbox (.@ lc auto-compactions-box)))))
+              (auto-compactions . ,(atomic-box-ref (.@ lc auto-compactions-box)))))
           `((ok               . #f)
             (compacted        . #f)
             (error            . "auto_compact_failed")
             (retracted-before . ,ret0)
             (generation       . ,gen0)
-            (auto-compactions . ,(unbox (.@ lc auto-compactions-box))))))
+            (auto-compactions . ,(atomic-box-ref (.@ lc auto-compactions-box))))))
       `((ok               . #t)
         (compacted        . #f)
         (threshold        . ,threshold)
@@ -186,7 +186,7 @@
         (retracted-after  . ,ret0)
         (generation       . ,gen0)
         (live-entries     . ,(cdr (assoc 'live-entries ps0)))
-        (auto-compactions . ,(unbox (.@ lc auto-compactions-box)))))))
+        (auto-compactions . ,(atomic-box-ref (.@ lc auto-compactions-box)))))))
 
 (def (cloud-daemon-try-http-route! gw rl body)
   (cond
@@ -217,7 +217,7 @@
                       ("error" . ,(cdr (assoc 'error res)))))))))))
    ((http-rl-match? rl "POST" "/v1/8d/packstore/auto-compact")
     (let* ((obj (http-json-parse body))
-           (def-t (unbox (.@ (.@ gw lifecycle) auto-compact-thresh-box)))
+           (def-t (atomic-box-ref (.@ (.@ gw lifecycle) auto-compact-thresh-box)))
            (th  (http-json-extract-int obj "threshold" (if (> def-t 0) def-t 1)))
            (res (mesh-with-owned-lock (.@ gw gpu-mutex)
                   (lambda () (cloud-daemon-maybe-auto-compact! gw th)))))

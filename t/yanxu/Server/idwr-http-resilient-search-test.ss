@@ -14,7 +14,7 @@
 ;;;        low-confidence branch via `abort-current-continuation` (saving 12 full-depth
 ;;;        AMX token steps!) while strictly enforcing `max_active_big == 1` & `0 MB GPU`!
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -127,8 +127,8 @@
 
           ;; 3. Final C11 REQ-IDWR-39 gate + clean shutdown!
           (stop-openai-sse-gateway! gw)
-          (let* ((max-ab  (unbox (.@ plane max-active-big-box)))
-                 (nan     (unbox (.@ plane total-nan-box)))
+          (let* ((max-ab  (atomic-box-ref (.@ plane max-active-big-box)))
+                 (nan     (atomic-box-ref (.@ plane total-nan-box)))
                  (exit-st (session-close! sess))
                  (sum     (session-summary sess))
                  (req39   (idwr-http-resilient-search-admitted?

@@ -39,7 +39,7 @@
         spectral-cluster-try-http-route!
         spectral-cluster-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -183,7 +183,7 @@
 (def (%encode-embed-wave slot prompt-text)
   (let* ((wave  (.@ slot wave))
          (H     (.@ slot hidden-dim))
-         (tok   (unbox (.@ slot tok-box)))
+         (tok   (atomic-box-ref (.@ slot tok-box)))
          (tbuf  (make-s32vector 128 0))
          (ntok  (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
          (wtids (make-u32vector wave 0))
@@ -206,7 +206,7 @@
     (for-each
       (lambda (csid)
         (let* ((ent (emmu-cache-get-session ec csid))
-               (sb  (and ent (unbox (.@ ent sb-box)))))
+               (sb  (and ent (atomic-box-ref (.@ ent sb-box)))))
           (when sb
             (let* ((eg  (endogenous-self-gate! sb wemb wts wave k-max
                           escape-thresh-milli: 500 risk-thresh-milli: 600 exit-conf-thresh-milli: 500))
@@ -237,11 +237,11 @@
 (def (%publish-cluster-slot! ec csid dom model-id mat hdim label)
   (let* ((pub (emmu-cache-publish-turn! ec csid dom model-id mat MC-CLUSTER-RANK hdim label))
          (ent (emmu-cache-get-session ec csid))
-         (old (unbox (.@ ent sb-box)))
+         (old (atomic-box-ref (.@ ent sb-box)))
          (nsb (build-spectral-basis-only! mat MC-CLUSTER-RANK hdim MC-CLUSTER-RANK)))
     (when old (close-spectral-bank! old))
-    (set-box! (.@ ent sb-box) nsb)
-    (set-box! (.@ ent heads-box) mat)
+    (atomic-box-set! (.@ ent sb-box) nsb)
+    (atomic-box-set! (.@ ent heads-box) mat)
     (%alist-ref pub 'h-spine-hex)))
 
 ;; Partition a deduplicated embedding pool (`n-unique` rows) into `K = ceil(n-unique / 24)`
@@ -267,10 +267,10 @@
   (let* ((qfold (%fold-to-universal qemb qw qh MC-UNIVERSAL-DIM 0))
          (gfold (%fold-to-universal gemb gw gh MC-UNIVERSAL-DIM 1))
          (joint (%blend-universal qfold qw gfold gw MC-UNIVERSAL-DIM))
-         (old-u (unbox (.@ router u24-box)))
+         (old-u (atomic-box-ref (.@ router u24-box)))
          (_     (when old-u (close-spectral-bank! old-u)))
          (u24   (build-spectral-basis-only! joint MC-CLUSTER-RANK MC-UNIVERSAL-DIM MC-CLUSTER-RANK))
-         (_     (set-box! (.@ router u24-box) u24))
+         (_     (atomic-box-set! (.@ router u24-box) u24))
          (uwts  (%make-uniform-wts qw 4))
          (eg-q  (endogenous-self-gate! u24 qfold uwts qw 4
                   escape-thresh-milli: 450 risk-thresh-milli: 650 exit-conf-thresh-milli: 500))
@@ -289,7 +289,7 @@
 
 (def (open-spectral-cluster-router!)
   (.o (:: @ MeshSpectralClusterRouter.)
-      u24-box: (box #f)
+      u24-box: (make-atomic-box #f)
       stats:   (vector
                 0 ;; 0: cluster-transfer-runs
                 0 ;; 1: last-total-unique-subwords
@@ -307,8 +307,8 @@
                 )))
 
 (def (close-spectral-cluster-router! cr)
-  (let ((b (unbox (.@ cr u24-box))))
-    (when b (close-spectral-bank! b) (set-box! (.@ cr u24-box) #f))))
+  (let ((b (atomic-box-ref (.@ cr u24-box))))
+    (when b (close-spectral-bank! b) (atomic-box-set! (.@ cr u24-box) #f))))
 
 (def (spectral-cluster-bidirectional-transfer! gw dom-a-prompt dom-b-prompt dom-c-prompt
                                                session-prefix tenant-dom)

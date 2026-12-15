@@ -14,7 +14,7 @@
         predictive-try-http-route!
         mesh-predictive-stress-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -55,7 +55,7 @@
                       (k-max     (.@ slot k-max))
                       (H         (.@ slot hidden-dim))
                       (layers    (.@ slot layers))
-                      (tok       (unbox (.@ slot tok-box)))
+                      (tok       (atomic-box-ref (.@ slot tok-box)))
                       (tbuf      (make-s32vector 128 0))
                       (ntok      (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
                       (wtids     (make-u32vector wave 0))
@@ -69,7 +69,7 @@
                       (drr       (run-zerocopy-dense-router-all! (.@ slot dense-router) wemb wave k-max hout))
                       (eids      (%alist-ref drr 'eids-u32))
                       ;; 7D Kernel-Whitebox Predictive Pager: F_RDADVISE / MADV_WILLNEED + mincore() + MADV_FREE!
-                      (pp        (predictive-pager-benchmark! (unbox (.@ slot pager-box)) eids layers wave k-max
+                      (pp        (predictive-pager-benchmark! (atomic-box-ref (.@ slot pager-box)) eids layers wave k-max
                                    lookahead-layers: 2 max-cold-per-layer: 3))
                       (exps      (.@ pp experts-prefetched))
                       (mc-pct    (inexact->exact (round (.@ pp mincore-after-prefetch-pct))))

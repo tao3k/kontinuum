@@ -17,7 +17,7 @@
         cluster-traffic-governance-extra-unit-test
         ClusterTrafficGovernanceSyncSpec.)
 
-(import :std/test
+(import :std/sync/atomic :std/test
         :std/encoding/json
         (only-in :clan/poo/object .o .@ .ref .call)
         :tao3k/kontinuum/std/contracts/objects
@@ -34,10 +34,10 @@
   (let* ((b0 `((idx . 0) (node-id . "node-0") (url . "http://127.0.0.1:18100")))
          (b1 `((idx . 1) (node-id . "node-1") (url . "http://127.0.0.1:18101"))))
     (.o mtx:                    (make-mutex 'ctg-pbt-mock-router)
-        backends-box:           (box (list b0 b1))
+        backends-box:           (make-atomic-box (list b0 b1))
         draining-map:           (make-hash-table)
         drained-map:            (make-hash-table)
-        membership-proto-box:   (box (cluster-membership-proto-default))
+        membership-proto-box:   (make-atomic-box (cluster-membership-proto-default))
         health-rebalance-state: (make-cluster-health-rebalance-state)
         traffic-gov-state:      (make-cluster-traffic-governance-state max-buckets: max-buckets))))
 

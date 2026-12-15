@@ -14,7 +14,7 @@
 ;;;     3. Runtime Online Diagnostics (`GET /v1/8d/diagnostics`, 100% `:std/encoding/json`)
 ;;;        with exact per-tenant cluster map, 4-metric Darwin audit, PackStore & signal state.
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
@@ -102,7 +102,7 @@
                  QWEN-GGUF QWEN-KIDX GEMMA-GGUF GEMMA-KIDX
                  port: TEST-PORT wave: 32 k-max: 4
                  pack-path: TEST-PACK fresh-pack?: #t)))
-      (set-box! (.@ (.@ gw lifecycle) max-clusters-per-tenant-box) 3)
+      (atomic-box-set! (.@ (.@ gw lifecycle) max-clusters-per-tenant-box) 3)
       (start-mesh-gateway-http! gw)
       (thread-sleep! 0.1)
       (let* (;; Distinct multi-domain prompts (14..22 unique subwords -> exactly 1 V_24 cluster per domain!)

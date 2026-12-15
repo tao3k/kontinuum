@@ -13,7 +13,7 @@
 ;;;   - `BiTemporalIncrementalLatticeAscent.lean` (DRed cycle-safe `lfp`)
 ;;;   - `ArchitecturalGainBounds.lean` (Thm 5 `2*|A| + c < |E|` DRed crossover)
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         "./continuation-core.ss"
         "./continuation-watch-index.ss")
@@ -90,7 +90,7 @@
    next-id
    kt-clock
    (log-mu            : :t)
-   (retract-log-box   : :box)      ;; list of `(kt . retracted-keys-list)` newest-first
+   (retract-log-box   : :t)      ;; list of `(kt . retracted-keys-list)` newest-first
    stat-live
    stat-pinned
    stat-watch-only
@@ -119,7 +119,7 @@
         (lp (fx+ i 1))))
     (make-continuation-registry
       mus tbls eps (new-fact-watch-index)
-      (make-fx-counter 1) (make-fx-counter 0) (make-completion-fifo-gate 'kont-cont-reg-log) (box '())
+      (make-fx-counter 1) (make-fx-counter 0) (make-completion-fifo-gate 'kont-cont-reg-log) (make-atomic-box '())
       (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
       (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
       (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
@@ -147,9 +147,9 @@
     (:-
       (with-completion-fifo-gate rg.log-mu
         (let* ((next-kt (fx+ (fx-counter-ref rg.kt-clock) 1))
-               (cur     (:- (unbox rg.retract-log-box) :list))
+               (cur     (:- (atomic-box-ref rg.retract-log-box) :list))
                (upd     (cons (cons next-kt keys) cur)))
-          (set-box! rg.retract-log-box
+          (atomic-box-set! rg.retract-log-box
             (if (fx> (length upd) +RETRACT-LOG-CAP+)
               (let take-lp ((xs upd :- :list) (n +RETRACT-LOG-CAP+ :- :fixnum) (acc '() :- :list))
                 => :list
@@ -182,7 +182,7 @@
         (let-values (((cur-kt log)
                       (with-completion-fifo-gate rg.log-mu
                         (values (fx-counter-ref rg.kt-clock)
-                                (:- (unbox rg.retract-log-box) :list)))))
+                                (:- (atomic-box-ref rg.retract-log-box) :list)))))
           (let* ((log-len    (length log))
                  (overflowed? (fx> (fx- cur-kt since-kt) log-len))
                  (raw-keys

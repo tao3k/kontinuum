@@ -328,21 +328,21 @@
 (def +bitplane-trace-max-events+ 4096)
 
 (def (make-bitplane-trace-recorder-empty) => bitplane-trace-recorder
-  (make-bitplane-trace-recorder (make-completion-fifo-gate 'bitplane-trace) 0 (box '())))
+  (make-bitplane-trace-recorder (make-completion-fifo-gate 'bitplane-trace) 0 (make-atomic-box '())))
 
 (def (record-bitplane-trace-event! (rec : bitplane-trace-recorder)
                                    (ev : bitplane-trace-event)) => :void
   (using (r rec :- bitplane-trace-recorder)
     (with-completion-fifo-gate r.mu
       (when (fx< r.event-count +bitplane-trace-max-events+)
-        (set-box! r.events-b (cons ev (unbox r.events-b)))
+        (atomic-box-set! r.events-b (cons ev (atomic-box-ref r.events-b)))
         (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 
 (def (bitplane-trace-recorder-events (rec : bitplane-trace-recorder)) => :list
   (using (r rec :- bitplane-trace-recorder)
     (:- (with-completion-fifo-gate r.mu
-          (reverse (unbox r.events-b)))
+          (reverse (atomic-box-ref r.events-b)))
         :list)))
 
 (def (verify-bitplane-refinement-trace (rec : bitplane-trace-recorder)

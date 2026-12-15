@@ -176,8 +176,8 @@
     (let ((hit (with-completion-fifo-gate c.mu
                  (let ((cell (hash-get c.entries-ht key)))
                    (if cell
-                     (let ((p (unbox cell)))
-                       (set-box! cell (cons (fx+ (car p) 1) (cdr p)))
+                     (let ((p (atomic-box-ref cell)))
+                       (atomic-box-set! cell (cons (fx+ (car p) 1) (cdr p)))
                        (atomic-fxbox-fetch-add! c.hits-box 1 (memory-order relaxed))
                        (cdr p))
                      #f)))))
@@ -188,12 +188,12 @@
             (with-completion-fifo-gate c.mu
               (let ((existing (hash-get c.entries-ht key)))
                 (if existing
-                  (let ((p (unbox existing)))
-                    (set-box! existing (cons (fx+ (car p) 1) (cdr p)))
+                  (let ((p (atomic-box-ref existing)))
+                    (atomic-box-set! existing (cons (fx+ (car p) 1) (cdr p)))
                     (atomic-fxbox-fetch-add! c.hits-box 1 (memory-order relaxed))
                     (cdr p))
                   (begin
-                    (hash-put! c.entries-ht key (box (cons 1 loaded)))
+                    (hash-put! c.entries-ht key (make-atomic-box (cons 1 loaded)))
                     (atomic-fxbox-fetch-add! c.loads-box 1 (memory-order relaxed))
                     (atomic-fxbox-set! c.entries-box (hash-length c.entries-ht)
                                        (memory-order release))
@@ -206,17 +206,17 @@
            (with-completion-fifo-gate c.mu
              (let ((cell (hash-get c.entries-ht key)))
                (if cell
-                 (let* ((p (unbox cell))
+                 (let* ((p (atomic-box-ref cell))
                         (rc (fx- (car p) 1)))
                    (if (fx<= rc 0)
                      (begin
-                       (set-box! cell (cons 0 #f))
+                       (atomic-box-set! cell (cons 0 #f))
                        (hash-remove! c.entries-ht key)
                        (atomic-fxbox-set! c.entries-box (hash-length c.entries-ht)
                                           (memory-order release))
                        #t)
                      (begin
-                       (set-box! cell (cons rc (cdr p)))
+                       (atomic-box-set! cell (cons rc (cdr p)))
                        #f)))
                  #f)))))
       (when (and evicted? (procedure? on-evict-fn))
@@ -279,7 +279,7 @@
 (def (mesh-monotonic-policy-commit! mtx version-box candidate-ver on-commit-fn on-reject-fn
                                     auto-advance?: (auto-advance? #f))
   (%mesh-lock mtx
-    (let ((cur-ver (unbox version-box)))
+    (let ((cur-ver (atomic-box-ref version-box)))
       (if (or auto-advance? (and (integer? candidate-ver) (> candidate-ver cur-ver)))
         (on-commit-fn cur-ver)
         (on-reject-fn cur-ver)))))
@@ -294,11 +294,9 @@
 (def (mesh-daemon-fd-release-once! mtx fd-box release-fd-fn) => :boolean
   (let ((fd-to-close
          (%mesh-lock mtx
-           (let ((fd (unbox fd-box)))
+           (let ((fd (atomic-box-swap! fd-box -1 'acquire-release)))
              (if (and (integer? fd) (>= fd 0))
-               (begin
-                 (set-box! fd-box -1)
-                 fd)
+               fd
                #f)))))
     (if fd-to-close
       (begin
@@ -313,10 +311,10 @@
     #f
     (let ((claimed?
            (%mesh-lock mtx
-             (if (unbox running-box)
+             (if (atomic-box-ref running-box)
                #f
                (begin
-                 (set-box! running-box #t)
+                 (atomic-box-set! running-box #t)
                  #t)))))
       (if (not claimed?)
         #f
@@ -324,23 +322,21 @@
           (:- (unwind-protect
                 (let ((th (spawn-fn)))
                   (%mesh-lock mtx
-                    (set-box! thread-box th))
+                    (atomic-box-set! thread-box th))
                   (set! ok? #t)
                   #t)
                 (unless ok?
                   (%mesh-lock mtx
-                    (set-box! running-box #f)
-                    (set-box! thread-box #f))))
+                    (atomic-box-set! running-box #f)
+                    (atomic-box-set! thread-box #f))))
               :boolean))))))
 
 ;; Signals stop and detaches thread handle under `mtx`, then joins strictly
 ;; off-lock so background ticks trying to inspect lifecycle state cannot deadlock.
 (def (mesh-daemon-scheduler-stop-and-join! mtx running-box thread-box timeout-sec) => :boolean
   (let ((th (%mesh-lock mtx
-              (set-box! running-box #f)
-              (let ((cur (unbox thread-box)))
-                (set-box! thread-box #f)
-                cur))))
+              (atomic-box-set! running-box #f 'release)
+              (atomic-box-swap! thread-box #f 'acquire-release))))
     (if th
       (begin
         (with-exception-catcher %mesh-serving-sync-governor-record-fault-false!
@@ -350,36 +346,36 @@
 
 (def (mesh-drain-enter! mtx draining-box inflight-box drain-rejects-box) => :boolean
   (:- (%mesh-lock mtx
-        (if (unbox draining-box)
+        (if (atomic-box-ref draining-box)
           (begin
-            (set-box! drain-rejects-box (+ (unbox drain-rejects-box) 1))
+            (atomic-box-set! drain-rejects-box (+ (atomic-box-ref drain-rejects-box) 1))
             #f)
           (begin
-            (set-box! inflight-box (+ (unbox inflight-box) 1))
+            (atomic-box-set! inflight-box (+ (atomic-box-ref inflight-box) 1))
             #t)))
       :boolean))
 
 (def (mesh-drain-leave! mtx draining-box inflight-box drained-total-box)
   (%mesh-lock mtx
-    (let ((cur (unbox inflight-box)))
-      (set-box! inflight-box (max 0 (- cur 1)))
-      (when (unbox draining-box)
-        (set-box! drained-total-box (+ (unbox drained-total-box) 1))))))
+    (let ((cur (atomic-box-ref inflight-box)))
+      (atomic-box-set! inflight-box (max 0 (- cur 1)))
+      (when (atomic-box-ref draining-box)
+        (atomic-box-set! drained-total-box (+ (atomic-box-ref drained-total-box) 1))))))
 
 (def (mesh-drain-begin! mtx draining-box inflight-box
                         draining-gate: (draining-gate #f))
   (%mesh-lock mtx
-    (set-box! draining-box #t)
+    (atomic-box-set! draining-box #t)
     (when (mesh-oneshot-gate? draining-gate)
       (mesh-oneshot-gate-try-close! draining-gate))
-    (unbox inflight-box)))
+    (atomic-box-ref inflight-box)))
 
 (def (mesh-drain-snapshot mtx draining-box inflight-box drained-total-box drain-rejects-box)
   (%mesh-lock mtx
-    (values (unbox draining-box)
-            (unbox inflight-box)
-            (unbox drained-total-box)
-            (unbox drain-rejects-box))))
+    (values (atomic-box-ref draining-box)
+            (atomic-box-ref inflight-box)
+            (atomic-box-ref drained-total-box)
+            (atomic-box-ref drain-rejects-box))))
 
 ;; ============================================================================
 ;; 7. Sealed Zero-`Any` POO Contract & Single-Authority Coordinator

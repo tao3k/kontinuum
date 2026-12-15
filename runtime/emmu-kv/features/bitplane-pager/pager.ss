@@ -107,7 +107,7 @@
                      (<= (+ p1-off p1-b) fsz))
           (error "open-bitplane-pager!: invalid .kbp header" p-kbp-path magic ver))
         (.o (:: @ BitplanePager.)
-            handle-box:    (box #t)
+            handle-box:    (make-atomic-box #t)
             closed-box:    (make-atomic-fxbox 0)
             inflight-box:  (make-atomic-fxbox 0)
             upgrade-mu:    (make-completion-fifo-gate 'kont-bitplane-upgrade-masks)
@@ -120,7 +120,7 @@
   (let ((cb (and bp (.@ bp closed-box)))
         (ib (and bp (.@ bp inflight-box)))
         (bx (and bp (.@ bp handle-box))))
-    (if (not (and cb ib bx (unbox bx)))
+    (if (not (and cb ib bx (atomic-box-ref bx)))
       #f
       (begin
         (atomic-fxbox-fetch-add! ib 1 (memory-order acquire-release))
@@ -144,7 +144,7 @@
           (mu (and bp (.@ bp upgrade-mu)))
           (ht (and bp (.@ bp upgrade-masks))))
       (when cb (atomic-fxbox-swap! cb 1 (memory-order acquire-release)))
-      (when bx (set-box! bx #f))
+      (when bx (atomic-box-set! bx #f))
       (when ib
         (let lp ((spins 0))
           (when (and (fx> (atomic-fxbox-ref ib (memory-order acquire)) 0)

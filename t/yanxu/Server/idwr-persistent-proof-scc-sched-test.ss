@@ -6,7 +6,7 @@
 ;;; Cross-PID Tamper-Evident Persistent Proof Ledger (`ProofOracleCache.`) +
 ;;; `:std/algorithm/scc` Cycle-Breaking Critical-Path Subgraph Scheduler.
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -75,7 +75,7 @@
          (tamper-path "/tmp/kont_p56_proofs_tampered.ledger")
          (tok-g  (open-gguf-bpe-tokenizer ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
          (tok-q  (open-gguf-bpe-tokenizer ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
-         (max-ab-b (box 0)))
+         (max-ab-b (make-atomic-box 0)))
     (try
       ;; Part 1: Gateway A proves dual oracle (sysml+cbmc) & saves FNV-1a-sealed proof ledger
       (let* ((sess-a  (make-worker-session-controller 19612))
@@ -99,7 +99,7 @@
              ((st-sv sv)
               (%http-json-req 19611 "POST" "/v1/proof-cache/save"
                 (hash ("path" ledger-path)))))
-            (set-box! max-ab-b (max (unbox max-ab-b) (unbox (.@ plane-a max-active-big-box))))
+            (atomic-box-set! max-ab-b (max (atomic-box-ref max-ab-b) (atomic-box-ref (.@ plane-a max-active-big-box))))
             (displayln "  [Gateway A] turn=" (%str-contains? st-t1 "200")
                        " m1(sysml=" (hash-get m1 "sysml_subprocs_run")
                        " cbmc=" (hash-get m1 "cbmc_subprocs_run")
@@ -170,7 +170,7 @@
                                     ("deps" (list "draft" "verify")) ("prompt" "Synthesize final answer")))))))
              ((st-aud aud)
               (%http-json-req 19613 "GET" "/v1/sessions/audit?session_id=p56-sched" #f)))
-            (set-box! max-ab-b (max (unbox max-ab-b) (unbox (.@ plane-b max-active-big-box))))
+            (atomic-box-set! max-ab-b (max (atomic-box-ref max-ab-b) (atomic-box-ref (.@ plane-b max-active-big-box))))
             (let* ((tamp-ok   (and (%str-contains? st-tamp "400")
                                    (eq? (hash-get tamp "loaded") #f)
                                    (eq? (hash-get tamp "seal_verified") #f)))
@@ -208,7 +208,7 @@
                                      (= (cdr (assq 'worker-exit cli-rep)) 0)
                                      (<= (cdr (assq 'max-active-big cli-rep)) 1)
                                      (= (cdr (assq 'total-nan-inf cli-rep)) 0)))
-                       (max-ab  (max (unbox max-ab-b) (cdr (assq 'max-active-big cli-rep))))
+                       (max-ab  (max (atomic-box-ref max-ab-b) (cdr (assq 'max-active-big cli-rep))))
                        (req53   (idwr-persistent-proof-scc-sched-admitted?
                                   (if ld-ok 1 0)
                                   (if tamp-ok 1 0)

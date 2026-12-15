@@ -22,7 +22,7 @@
         run-idwr-mesh-serve-self-check!
         main)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-exit!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
@@ -279,8 +279,8 @@
                    port: (.@ cfg port) wave: 32 k-max: 4
                    pack-path: (.@ cfg pack-path)
                    fresh-pack?: (not auto-reh?))))
-        (set-box! (.@ (.@ gw lifecycle) auto-compact-thresh-box) ac-thresh)
-        (set-box! (.@ (.@ gw lifecycle) max-clusters-per-tenant-box) (.@ cfg max-clusters-per-tenant))
+        (atomic-box-set! (.@ (.@ gw lifecycle) auto-compact-thresh-box) ac-thresh)
+        (atomic-box-set! (.@ (.@ gw lifecycle) max-clusters-per-tenant-box) (.@ cfg max-clusters-per-tenant))
         (when (.@ cfg node-id)
           (gateway-set-node-id! gw (.@ cfg node-id)))
         (when (.@ cfg protocol-spec-file)

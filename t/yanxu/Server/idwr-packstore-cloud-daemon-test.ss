@@ -11,7 +11,7 @@
 ;;;   Co-Residency (`Qwen4-35B-A3B` 29.23 GiB + `Gemma-4-26B-A4B` 13.43 GiB,
 ;;;   Pure Native EMMU Cache, 100% `:std/encoding/json`, explicit CLI args only).
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
@@ -120,7 +120,7 @@
                    QWEN-GGUF QWEN-KIDX GEMMA-GGUF GEMMA-KIDX
                    port: PORT-1 wave: 32 k-max: 4
                    pack-path: PACK-PATH fresh-pack?: #t)))
-        (set-box! (.@ (.@ gw1 lifecycle) auto-compact-thresh-box) 2)
+        (atomic-box-set! (.@ (.@ gw1 lifecycle) auto-compact-thresh-box) 2)
         (start-periodic-checkpoint-scheduler!
           gw1 0.35
           manifest-path: MANIFEST-P
@@ -191,13 +191,13 @@
               (error "Lazy retract threshold setup mismatch" r-ret1 r-ac1 r-ret2))
             ;; Wait for periodic background tick to fire automatic compaction (<= 1.2s)
             (let lp ((n 0))
-              (when (and (< n 40) (= (unbox (.@ (.@ gw1 lifecycle) auto-compactions-box)) 0))
+              (when (and (< n 40) (= (atomic-box-ref (.@ (.@ gw1 lifecycle) auto-compactions-box)) 0))
                 (thread-sleep! 0.05)
                 (lp (+ n 1))))
             (let* ((ps-post   (emmu-cache-pack-stats-alist (.@ gw1 emmu-cache)))
                    (gen1      (%alist-ref ps-post 'generation))
                    (ret-after (%alist-ref ps-post 'retracted-entries))
-                   (ac-cnt    (unbox (.@ (.@ gw1 lifecycle) auto-compactions-box)))
+                   (ac-cnt    (atomic-box-ref (.@ (.@ gw1 lifecycle) auto-compactions-box)))
                    (gen-adv   (if (> gen1 gen0) 1 0)))
               (displayln "CD-AUTOCOMPACT | gen0=" gen0 " | gen1=" gen1
                          " | retracted_after=" ret-after " | auto_compactions=" ac-cnt)
@@ -205,31 +205,31 @@
                 (error "Auto-compaction threshold did not trigger cleanly" gen0 gen1 ret-after ac-cnt))
 
               ;; 7. Real OS SIGTERM during active in-flight SSE chat -> Zero-drop drain + /healthz 200 vs /readyz 503
-              (let* ((sig-box     (box 0))
+              (let* ((sig-box     (make-atomic-box 0))
                      (watch-th    (thread-start!
                                     (make-thread
                                       (lambda ()
-                                        (set-box! sig-box (cloud-daemon-wait-until-signal! gw1 max-seconds: 10)))
+                                        (atomic-box-set! sig-box (cloud-daemon-wait-until-signal! gw1 max-seconds: 10)))
                                       'cd-sig-watcher)))
-                     (worker-code (box 0))
+                     (worker-code (make-atomic-box 0))
                      (worker-th   (thread-start!
                                     (make-thread
                                       (lambda ()
-                                        (set-box! worker-code
+                                        (atomic-box-set! worker-code
                                                   (%post-chat PORT-1 "qwen4-35b-a3b"
                                                               "Streaming SSE response during live OS SIGTERM graceful drain verification."
                                                               "cd-sess-a" 8801 16 #t)))
                                       'cd-inflight-sse))))
                 ;; Wait until SSE request enters gw1
                 (let lp ((n 0))
-                  (when (and (< n 200) (= (unbox (.@ (.@ gw1 lifecycle) inflight-box)) 0))
+                  (when (and (< n 200) (= (atomic-box-ref (.@ (.@ gw1 lifecycle) inflight-box)) 0))
                     (thread-sleep! 0.005)
                     (lp (+ n 1))))
                 ;; Deliver genuine OS SIGTERM (15) to self via POSIX kill(getpid(), SIGTERM)!
                 (unless (cloud-daemon-raise-signal! 15)
                   (error "Failed to raise OS SIGTERM"))
                 (thread-join! watch-th)
-                (let* ((caught-sig (unbox sig-box))
+                (let* ((caught-sig (atomic-box-ref sig-box))
                        (sigterm-ok (if (= caught-sig 15) 1 0))
                        ;; Immediately begin drain (0ms latency) BEFORE joining scheduler!
                        (in-at-dr   (gateway-lifecycle-begin-drain! (.@ gw1 lifecycle)))
@@ -247,7 +247,7 @@
                                             (equal? (hash-get j-rz-dr "draining") #t)) 1 0))
                        (dr-res     (gateway-lifecycle-wait-drain! (.@ gw1 lifecycle) timeout-sec: 30.0))
                        (_          (thread-join! worker-th))
-                       (w-http     (unbox worker-code))
+                       (w-http     (atomic-box-ref worker-code))
                        (inf-dr     (%alist-ref dr-res 'inflight-drained))
                        (inf-rem    (%alist-ref dr-res 'inflight-remaining))
                        (ck-exit    (let ((mtx (.@ gw1 gpu-mutex)))

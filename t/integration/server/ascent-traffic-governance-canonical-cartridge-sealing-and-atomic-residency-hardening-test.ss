@@ -9,7 +9,7 @@
 ;;;   4. REQ-JPROTO-109: Complete Atomic Persistent Writer Closure across Server & Residency
 ;;;   5. REQ-JPROTO-110: Repo-Wide Layering (`rt_srv == 0`) & Direct Overwrite Closure Audit
 
-(import :std/test
+(import :std/sync/atomic :std/test
         :std/misc/ports
         :std/encoding/json
         (only-in :clan/poo/object .o .@ .ref)
@@ -63,10 +63,10 @@
 
 (def (%make-mock-traffic-router backends)
   (.o mtx:                  (make-completion-fifo-gate 'p107-mock-traffic-router)
-      backends-box:         (box backends)
+      backends-box:         (make-atomic-box backends)
       draining-map:         (make-hash-table)
       drained-map:          (make-hash-table)
-      membership-proto-box: (box (cluster-membership-proto-default))
+      membership-proto-box: (make-atomic-box (cluster-membership-proto-default))
       health-rebalance-state: (make-cluster-health-rebalance-state)
       traffic-gov-state:    (make-cluster-traffic-governance-state)))
 

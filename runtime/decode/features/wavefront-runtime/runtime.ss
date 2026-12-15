@@ -20,7 +20,7 @@
  SchemeWavefrontRuntime.
         scheme-run-wavefront-range!)
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -74,7 +74,7 @@
                                   in-parity:      (in-parity 0)
                                   release-cold?:  (release-cold? #t)
                                   out-act-f32:    (out-act-f32 #f))
-  (let* ((h       (unbox (.@ sw handle-box)))
+  (let* ((h       (atomic-box-ref (.@ sw handle-box)))
          (_       (unless h (error "SchemeWavefrontRuntime: closed wavefront handle" (.@ sw model-id))))
          (layers  (.@ sw layers))
          (active  (or p-active (.@ sw wave)))

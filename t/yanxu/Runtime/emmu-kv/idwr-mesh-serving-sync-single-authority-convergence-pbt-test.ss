@@ -107,16 +107,16 @@
       ((v1 (gen-fixnum-range 1 10))
        (v2 (gen-fixnum-range 1 20)))
       (let ((mu (make-completion-fifo-gate 'pbt-pol-mu))
-            (vbox (box 0)))
+            (vbox (make-atomic-box 0)))
         (mesh-monotonic-policy-commit! mu vbox v1
-          (lambda (_cur) (set-box! vbox v1) #t)
+          (lambda (_cur) (atomic-box-set! vbox v1) #t)
           (lambda (_cur) #f))
         (let ((accepted2?
                (mesh-monotonic-policy-commit! mu vbox v2
-                 (lambda (_cur) (set-box! vbox v2) #t)
+                 (lambda (_cur) (atomic-box-set! vbox v2) #t)
                  (lambda (_cur) #f))))
           (and (equal? accepted2? (fx> v2 v1))
-               (fx= (unbox vbox) (max v1 v2)))))))
+               (fx= (atomic-box-ref vbox) (max v1 v2)))))))
 
   (complexity
     (law "wait-free-cow-snapshot-read-o-const"
@@ -374,11 +374,11 @@
         (check (atomic-fxbox-ref err-b (memory-order acquire)) => 0)
         (check (fx= (protocol-registry-version reg) 21) => #t)
         (check (fx= (length (protocol-registry-ids reg)) 31) => #t)
-        (check (unbox (.@ reg load-errors-box)) => 20)))
+        (check (atomic-box-ref (.@ reg load-errors-box)) => 20)))
 
     (test-case "6. 6-Actor monotonic security policy commit blocks version-rollback TOCTOU"
       (let* ((mu        (make-completion-fifo-gate 'policy-toctou-mu))
-             (ver-box   (box 0))
+             (ver-box   (make-atomic-box 0))
              (hw-box    (make-atomic-fxbox 0))
              (rb-b      (make-atomic-fxbox 0))
              (rej-b     (make-atomic-fxbox 0))
@@ -402,7 +402,7 @@
                                     (lambda (prev)
                                       (when (fx<= cand prev)
                                         (atomic-fxbox-fetch-add! rb-b 1 (memory-order release)))
-                                      (set-box! ver-box cand)
+                                      (atomic-box-set! ver-box cand)
                                       (atomic-fxbox-set! hw-box cand (memory-order release))
                                       (atomic-fxbox-fetch-add! commit-b 1 (memory-order relaxed))
                                       #t)
@@ -413,7 +413,7 @@
                         acc))))))
         (for-each thread-join! actors)
         (check (atomic-fxbox-ref rb-b (memory-order acquire)) => 0)
-        (check (fx> (unbox ver-box) 200) => #t)
+        (check (fx> (atomic-box-ref ver-box) 200) => #t)
         (check (fx> (atomic-fxbox-ref rej-b (memory-order acquire)) 0) => #t)
         (check (fx= (fx+ (atomic-fxbox-ref commit-b (memory-order acquire))
                          (atomic-fxbox-ref rej-b (memory-order acquire))) 240) => #t)))
@@ -421,7 +421,7 @@
     (test-case "7. 6-Actor daemon lifecycle: at-most-once fd release, single scheduler & drain"
       ;; 7a. At-most-once FD release even if OS release raises an error!
       (let* ((mu      (make-completion-fifo-gate 'fd-once-mu))
-             (fd-box  (box 99))
+             (fd-box  (make-atomic-box 99))
              (calls-b (make-atomic-fxbox 0))
              (actors
               (let lp ((tid 0) (acc '()))
@@ -441,12 +441,12 @@
                                     (when (fx= fd 99) (error "simulated-os-unlock-fault"))))))))
                         acc))))))
         (for-each thread-join! actors)
-        (check (unbox fd-box) => -1)
+        (check (atomic-box-ref fd-box) => -1)
         (check (atomic-fxbox-ref calls-b (memory-order acquire)) => 1))
       ;; 7b. Single-thread periodic scheduler start/stop race (zero double-spawn leak!)
       (let* ((mu       (make-completion-fifo-gate 'sched-race-mu))
-             (run-box  (box #f))
-             (th-box   (box #f))
+             (run-box  (make-atomic-box #f))
+             (th-box   (make-atomic-box #f))
              (spawns-b (make-atomic-fxbox 0))
              (wins-b   (make-atomic-fxbox 0))
              (actors
@@ -464,7 +464,7 @@
                                       (spawn
                                         (lambda ()
                                           (let lp-w ()
-                                            (when (unbox run-box)
+                                            (when (atomic-box-ref run-box)
                                               (thread-sleep! 0.005)
                                               (lp-w)))))))
                               (atomic-fxbox-fetch-add! wins-b 1 (memory-order acquire-release)))))
@@ -473,8 +473,8 @@
         (check (atomic-fxbox-ref spawns-b (memory-order acquire)) => 1)
         (check (atomic-fxbox-ref wins-b (memory-order acquire)) => 1)
         (check (mesh-daemon-scheduler-stop-and-join! mu run-box th-box 5.0) => #t)
-        (check (unbox run-box) => #f)
-        (check (unbox th-box) => #f))
+        (check (atomic-box-ref run-box) => #f)
+        (check (atomic-box-ref th-box) => #f))
       ;; 7c. Graceful drain under 6 concurrent request actors
       (let* ((lc (make-gateway-lifecycle-state "/tmp/kont-drain-pbt.kpack" -1))
              (post-drain-admit-b (make-atomic-fxbox 0))

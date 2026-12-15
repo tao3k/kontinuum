@@ -5,7 +5,7 @@
 ;;; Single-authority Epistemic Elastic Wavefront MoE Engine
 ;;; (`runtime/decode/features/elastic-wavefront-moe/moe.ss`).
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -45,17 +45,17 @@
       total-layers: p-layers
       wave-tokens:  p-wave
       max-top-k:    p-max-k
-      sw-box:       (box sw))))
+      sw-box:       (make-atomic-box sw))))
 
 (def (close-elastic-wavefront! ew)
-  (let ((sw (unbox (.@ ew sw-box))))
+  (let ((sw (atomic-box-ref (.@ ew sw-box))))
     (when sw
       (close-spine-lda-wavefront! sw)
-      (set-box! (.@ ew sw-box) #f))))
+      (atomic-box-set! (.@ ew sw-box) #f))))
 
 (def (run-elastic-wavefront! ew eids-u32 wts-f32 k-max k-min tau-milli
                              (release-pages? #t) (out-act-f32 #f))
-  (let* ((sw  (unbox (.@ ew sw-box)))
+  (let* ((sw  (atomic-box-ref (.@ ew sw-box)))
          (_   (unless sw (error "EpistemicElasticWavefront already closed" (.@ ew model-label))))
          (res (scheme-run-wavefront-range!
                 sw eids-u32 wts-f32

@@ -2242,6 +2242,29 @@ def main() -> int:
                 (fp, "timeout-callback-raw-box")
             )
 
+    # Global POO-slot, struct dot-field, and mesh-serving governor atomic cell gate
+    global_prod_poo_slot_atomic_cell_violations = []
+    _rx_poo_dot_box = re.compile(r"\((?:unbox|set-box!)\s+\(\.@\b")
+    _rx_poo_slot_init_box = re.compile(r"[A-Za-z0-9_?!*+<>=/-]+:\s*\(box(?=[\s)])")
+    _rx_router_aref_box = re.compile(r"\((?:unbox|set-box!)\s+\(router-aref\b")
+    _rx_struct_dot_box = re.compile(r"\((?:unbox|set-box!)\s+[A-Za-z0-9_-]+\.[A-Za-z0-9_?!*+<>=/-]+")
+    _rx_raw_box_any = re.compile(r"\((?:box|unbox|set-box!)(?=[\s)])")
+    for fp, full_code in _c10_code_cache:
+        if _rx_poo_dot_box.search(full_code):
+            global_prod_poo_slot_atomic_cell_violations.append((fp, "poo-slot-raw-box-op"))
+        if _rx_poo_slot_init_box.search(full_code):
+            global_prod_poo_slot_atomic_cell_violations.append((fp, "poo-slot-raw-box-init"))
+        if _rx_router_aref_box.search(full_code):
+            global_prod_poo_slot_atomic_cell_violations.append((fp, "router-aref-raw-box"))
+        if _rx_struct_dot_box.search(full_code):
+            global_prod_poo_slot_atomic_cell_violations.append((fp, "struct-dot-field-raw-box"))
+        if fp in (
+            "runtime/emmu-kv/mesh-serving-sync-governor.ss",
+            "runtime/residency/host-load-balancer.ss",
+            "reasoning/evolution/wave-window-meter.ss",
+        ) and _rx_raw_box_any.search(full_code):
+            global_prod_poo_slot_atomic_cell_violations.append((fp, "governor-or-meter-raw-box"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -2334,6 +2357,7 @@ def main() -> int:
         f"GLOBAL_PROD_RUNTIME_SILENT_FALLBACK_CATCH_VIOLATIONS={len(global_prod_runtime_silent_fallback_catch_violations)} "
         f"GLOBAL_PROD_UNIVERSAL_EXCEPTION_ACCOUNTING_AND_ZERO_CAPABILITY_PROBE_VIOLATIONS={len(global_prod_universal_exc_and_direct_cap_violations)} "
         f"GLOBAL_PROD_DEFSTRUCT_ATOMIC_CELL_AND_SERVING_FIFO_VIOLATIONS={len(global_prod_defstruct_atomic_and_fifo_violations)} "
+        f"GLOBAL_PROD_POO_SLOT_ATOMIC_CELL_VIOLATIONS={len(global_prod_poo_slot_atomic_cell_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -2731,6 +2755,10 @@ def main() -> int:
     if global_prod_defstruct_atomic_and_fifo_violations:
         hard_failures.append(
             f"GLOBAL_PROD_DEFSTRUCT_ATOMIC_CELL_AND_SERVING_FIFO_VIOLATIONS={global_prod_defstruct_atomic_and_fifo_violations[:10]}"
+        )
+    if global_prod_poo_slot_atomic_cell_violations:
+        hard_failures.append(
+            f"GLOBAL_PROD_POO_SLOT_ATOMIC_CELL_VIOLATIONS={global_prod_poo_slot_atomic_cell_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

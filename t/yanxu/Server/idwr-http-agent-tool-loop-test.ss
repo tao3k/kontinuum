@@ -15,7 +15,7 @@
 ;;;        to stream 8 final 262K BPE SSE chunks + `data: [DONE]`, plus verifies OpenAI
 ;;;        `/v1/chat/completions` with `"tools"` auto-dispatches the same zero-park loop!
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -133,8 +133,8 @@
 
           ;; 3. Final C11 REQ-IDWR-38 gate + clean shutdown!
           (stop-openai-sse-gateway! gw)
-          (let* ((max-ab  (unbox (.@ plane max-active-big-box)))
-                 (nan     (unbox (.@ plane total-nan-box)))
+          (let* ((max-ab  (atomic-box-ref (.@ plane max-active-big-box)))
+                 (nan     (atomic-box-ref (.@ plane total-nan-box)))
                  (exit-st (session-close! sess))
                  (sum     (session-summary sess))
                  (req38   (idwr-http-tool-loop-admitted?

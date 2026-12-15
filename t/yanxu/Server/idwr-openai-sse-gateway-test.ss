@@ -12,7 +12,7 @@
 ;;;     4. `POST /v1/chat/completions` (`gemma-4-26b-a4b`, `max_tokens=8`) -> live hot-swap, 8 SSE chunks + `[DONE]`
 ;;;     5. `POST /v1/park` -> 0 big MoEs (`~275 MiB` RSS), clean shutdown (`worker_exit=0`).
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -97,8 +97,8 @@
              (sse200?  (and (%has? r-qwen "text/event-stream") (%has? r-gemma "text/event-stream")))
              (park-ok? (and (%has? r-park "200 OK") (%has? r-park "\"active_big\":0")))
              (bar-arm  (delimited-gateway-counter-ref (.@ gw barrier-armed-atomic)))
-             (max-ab   (unbox (.@ plane max-active-big-box)))
-             (nan-tot  (unbox (.@ plane total-nan-box)))
+             (max-ab   (atomic-box-ref (.@ plane max-active-big-box)))
+             (nan-tot  (atomic-box-ref (.@ plane total-nan-box)))
              (_        (stop-openai-sse-gateway! gw))
              (st       (session-close! sess))
              (sum      (session-summary sess))

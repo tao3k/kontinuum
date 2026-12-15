@@ -8,7 +8,7 @@
 ;;; ZERO opaque `kont_idwr_zc_embd_head_t` C struct — pure-Scheme tensor descriptors
 ;;; over stateless `c-kont-idwr-neon-lm-head-op` + `c-kont-slda-hw-slot-ctrl`!).
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-footprint-kb
                  host-os-port-memory-headroom-mb
@@ -49,7 +49,7 @@
   (let* ((pair (gguf-index->embd-head-open gidx))
          (gp   (gguf-index-path gidx)))
     (.o (:: @ ZeroCopyEmbdHead.)
-        handle-box: (box #t)
+        handle-box: (make-atomic-box #t)
         embd-desc:  (car pair)
         head-desc:  (cdr pair)
         gguf-path:  gp)))
@@ -63,13 +63,13 @@
 (def (close-zerocopy-embd-head! zh)
   (when zh
     (let ((bx (.@ zh handle-box)))
-      (when bx (set-box! bx #f)))))
+      (when bx (atomic-box-set! bx #f)))))
 
 (def (zerocopy-embd-lookup-wave! zh tids-u32 (out-f32 #f))
   (let* ((bx  (.@ zh handle-box))
          (gp  (.@ zh gguf-path))
          (ed  (.@ zh embd-desc))
-         (_   (unless (and bx (unbox bx) ed) (error "ZeroCopyEmbdHead closed" gp)))
+         (_   (unless (and bx (atomic-box-ref bx) ed) (error "ZeroCopyEmbdHead closed" gp)))
          (n   (u32vector-length tids-u32))
          (f4  (make-f64vector 4 0.0))
          (u8  (make-u64vector 8 0))
@@ -124,7 +124,7 @@
         (external-file-mb   . ,ext)))))
 
 (def (spine-breathe-slots! sw target-slots (expand-eids-u32 #f) (expand-stride 0))
-  (let* ((h   (unbox (.@ sw handle-box)))
+  (let* ((h   (atomic-box-ref (.@ sw handle-box)))
          (u4  (make-u64vector 4 0))
          (ev  (or expand-eids-u32 +lm-dum-u32+))
          (ok  (slda-hw-slot-ctrl! h 2 target-slots expand-stride 0 0 0 ev 0 u4)))
@@ -161,7 +161,7 @@
   (let* ((bx   (.@ zh handle-box))
          (gp   (.@ zh gguf-path))
          (hd   (.@ zh head-desc))
-         (_    (unless (and bx (unbox bx) hd) (error "ZeroCopyEmbdHead closed" gp)))
+         (_    (unless (and bx (atomic-box-ref bx) hd) (error "ZeroCopyEmbdHead closed" gp)))
          (ids  (make-u32vector wave-tokens 0))
          (lgs  (make-f32vector wave-tokens 0.0))
          (f4   (make-f64vector 4 0.0))
@@ -189,7 +189,7 @@
   (let* ((bx   (.@ zh handle-box))
          (gp   (.@ zh gguf-path))
          (hd   (.@ zh head-desc))
-         (_    (unless (and bx (unbox bx) hd) (error "ZeroCopyEmbdHead closed" gp)))
+         (_    (unless (and bx (atomic-box-ref bx) hd) (error "ZeroCopyEmbdHead closed" gp)))
          (ids  (make-u32vector wave-tokens 0))
          (lgs  (make-f32vector wave-tokens 0.0))
          (f4   (make-f64vector 4 0.0))

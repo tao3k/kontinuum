@@ -261,9 +261,15 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "single-node-lowmem-energy-engine:goal:asymmetric-cube-vector-routing-corner",
                      goalAttackProbe "single-node-lowmem-energy-engine:goal:asymmetric-silicon-energy-safety",
                      theoreticalBoundRefuteProbe "single-node-lowmem-energy-engine:attack:asymmetric-silicon-naive-cube-energy-dominance"]
+  bind: globalPooSlotAtomicCellProtocol entry: globalPooSlotAtomicCellEntry
+    require_probes: [boundaryKillProbe "global-poo-slot-atomic-cell:governor-refcount-seq-gate-and-poo-slots",
+                     concurrencyKillProbe "global-poo-slot-atomic-cell:concurrent-fd-swap-policy-and-drain-storm",
+                     goalAttackProbe "global-poo-slot-atomic-cell:goal:drain-reject-and-dup-fd-corner",
+                     goalAttackProbe "global-poo-slot-atomic-cell:goal:zero-double-release-or-policy-regression",
+                     backwardRefuteProbe "global-poo-slot-atomic-cell:attack:raw-box-double-release-race"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Four Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Five Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

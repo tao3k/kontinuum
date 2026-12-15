@@ -269,7 +269,7 @@
                          (ordered   (car can-pair))
                          (lane-hdrs (cdr can-pair))
                          (_         (when (string=? top-loc "cold_miss") (cluster-router-next-rr-cursor! r)))
-                         (hproto    (unbox (.@ r handoff-proto-box)))
+                         (hproto    (atomic-box-ref (.@ r handoff-proto-box)))
                          (any-h-res (let lp ((xs healthy))
                                       (cond ((null? xs) #f)
                                             ((router-aref (car xs) 'resident #f) #t)
@@ -389,7 +389,7 @@
                 ("cache_engine"         . "emmu-cache")
                 ("policy_id"            . ,(.ref policy 'policy-id))
                 ("policy_version"       . ,pver)
-                ("pool_version"         . ,(unbox (.@ r pool-version-box)))
+                ("pool_version"         . ,(atomic-box-ref (.@ r pool-version-box)))
                 ("healthy_backends"     . ,healthy)
                 ("sleeping_backends"    . ,sleeping)
                 ("draining_backends"    . ,(cluster-router-draining-count r))
@@ -557,13 +557,13 @@
 (def (cluster-router-start! r)
   (if (not (cluster-router-try-begin-start! r))
     r
-    (let ((srv-box (box #f)))
+    (let ((srv-box (make-atomic-box #f)))
       (with-exception-catcher
         (lambda (e)
-          (let ((srv (unbox srv-box)))
+          (let ((srv (atomic-box-ref srv-box)))
             (when srv
               (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))))
-          (set-box! (.@ r srv-port-box) #f)
+          (atomic-box-set! (.@ r srv-port-box) #f)
           (atomic-box-set! (.@ r running-box) #f (memory-order release))
           (cluster-router-abort-start! r)
           (raise e))
@@ -572,7 +572,7 @@
                                              server-address: (.@ r host)
                                              reuse-address: #t
                                              char-encoding: 'UTF-8)))
-                 (_   (set-box! srv-box srv))
+                 (_   (atomic-box-set! srv-box srv))
                  (th  (host-thread-make
                         (lambda ()
                           (let lp ()
@@ -583,7 +583,7 @@
                                   (host-thread-start! (host-thread-make (lambda () (cluster-router-handle-client! r c))))
                                   (lp)))))))))
             (cluster-state-snapshot-on-start! r)
-            (set-box! (.@ r srv-port-box) srv)
+            (atomic-box-set! (.@ r srv-port-box) srv)
             (atomic-box-set! (.@ r running-box) #t (memory-order release))
             (atomic-box-set! (.@ r srv-thread-box) th (memory-order release))
             (cluster-router-finish-start! r)
@@ -601,10 +601,10 @@
         (atomic-box-set! (.@ r running-box) #f (memory-order release))
         (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-health-watch-stop! r)))
         (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-state-snapshot-on-stop! r)))
-        (let ((srv (unbox (.@ r srv-port-box))))
+        (let ((srv (atomic-box-ref (.@ r srv-port-box))))
           (when srv
             (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))
-            (set-box! (.@ r srv-port-box) #f)))
+            (atomic-box-set! (.@ r srv-port-box) #f)))
         (let ((th (atomic-box-ref (.@ r srv-thread-box) (memory-order acquire))))
           (when th
             (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-thread-join! th 1.0)))

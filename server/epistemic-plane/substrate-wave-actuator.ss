@@ -516,21 +516,21 @@
   final: #t)
 
 (def (make-serving-convergence-trace-recorder-empty) => serving-convergence-trace-recorder
-  (make-serving-convergence-trace-recorder (make-completion-fifo-gate 'serving-conv-trace) 0 (box '())))
+  (make-serving-convergence-trace-recorder (make-completion-fifo-gate 'serving-conv-trace) 0 (make-atomic-box '())))
 
 (def (record-serving-convergence-trace-event! (rec : serving-convergence-trace-recorder)
                                            (ev : serving-convergence-trace-event)) => :void
   (using (r rec :- serving-convergence-trace-recorder)
     (with-completion-fifo-gate r.mu
       (when (fx< r.event-count +serving-convergence-trace-max-events+)
-        (set-box! r.events-b (cons ev (unbox r.events-b)))
+        (atomic-box-set! r.events-b (cons ev (atomic-box-ref r.events-b)))
         (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 
 (def (serving-convergence-trace-recorder-events (rec : serving-convergence-trace-recorder)) => :list
   (using (r rec :- serving-convergence-trace-recorder)
     (:- (with-completion-fifo-gate r.mu
-          (reverse (unbox r.events-b)))
+          (reverse (atomic-box-ref r.events-b)))
         :list)))
 
 (def (%trace-fail (rsn : :symbol))

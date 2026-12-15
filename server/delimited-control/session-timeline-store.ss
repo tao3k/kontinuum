@@ -226,7 +226,7 @@
               (tokens         . ,nt)
               (ple-lookups    . ,ple)
               (seal           . ,(cdr (assq 'seal entry)))
-              (max-active-big . ,(unbox (.@ plane max-active-big-box))))))))))
+              (max-active-big . ,(atomic-box-ref (.@ plane max-active-big-box))))))))))
 
 (def (timeline-rewind! store plane session-id target-turn new-slot new-model prompt max-toks)
   (if (timeline-store-closed? store)
@@ -298,7 +298,7 @@
                       (branch-ple        . ,bple)
                       (branch-cursor     . ,bcur)
                       (branch-seal       . ,(cdr (assq 'seal bentry)))
-                      (max-active-big    . ,(unbox (.@ plane max-active-big-box))))))))))))))
+                      (max-active-big    . ,(atomic-box-ref (.@ plane max-active-big-box))))))))))))))
 
 (def (timeline-branch! store plane session-id source-branch target-turn
                        new-branch new-slot new-model prompt max-toks)
@@ -351,7 +351,7 @@
                       (branch-cursor          . ,bcur)
                       (branch-seal            . ,(cdr (assq 'seal bentry)))
                       (branch-count           . ,bcnt)
-                      (max-active-big         . ,(unbox (.@ plane max-active-big-box))))))))))))))
+                      (max-active-big         . ,(atomic-box-ref (.@ plane max-active-big-box))))))))))))))
 
 (def (timeline-checkout! store session-id branch-name)
   (if (timeline-store-closed? store)
@@ -538,7 +538,7 @@
                       (merge-cursor        . ,mcur)
                       (merge-seal          . ,(cdr (assq 'seal mentry)))
                       (proof-cert          . ,(timeline-entry-proof-cert mentry))
-                      (max-active-big      . ,(unbox (.@ plane max-active-big-box))))))))))))))
+                      (max-active-big      . ,(atomic-box-ref (.@ plane max-active-big-box))))))))))))))
 
 (def (timeline-fork-prefix store session-id source-branch target-turn new-branch-names)
   (let* ((tbl (.@ store timelines-tbl))

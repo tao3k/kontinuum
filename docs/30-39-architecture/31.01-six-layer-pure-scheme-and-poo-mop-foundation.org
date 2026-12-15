@@ -173,3 +173,4 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/proofs/lean/GlobalDefstructAtomicCellAndFifoSafety.lean][GlobalDefstructAtomicCellAndFifoSafety.lean]]
 - [[file:../../dev/proofs/quint/global_defstruct_atomic_cell_and_fifo_safety_negative_mutants.qnt][global_defstruct_atomic_cell_and_fifo_safety_negative_mutants.qnt]]
 - [[file:../../dev/sysml/runtime/global-defstruct-atomic-cell-and-fifo-safety.sysml][global-defstruct-atomic-cell-and-fifo-safety.sysml]]
+- [[file:../../dev/sysml/runtime/global-poo-slot-atomic-cell-safety.sysml][global-poo-slot-atomic-cell-safety.sysml]]

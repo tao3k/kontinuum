@@ -10,7 +10,7 @@
 ;;;   so Gambit's copying GC heap never bloats (+0 MiB movable heap, ~15–22 MiB per
 ;;;   model reclaimed cleanly on close). ZERO C tokenizer FFI!
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         (only-in :clan/poo/object .def .o .@ .ref)
         :tao3k/kontinuum/std/ops/byte-codec-ops
@@ -371,7 +371,7 @@
   (let* ((tbl (acquire-gguf-bpe-tables p-path))
          (tok (.o (:: @ GgufBpeTokenizer.)
                 source-path: p-path
-                tok-box:     (box tbl)
+                tok-box:     (make-atomic-box tbl)
                 closed-gate: (create-mesh-oneshot-gate)
                 vocab-size:  (vector-ref tbl 0)
                 eos-id:      (vector-ref tbl 1))))
@@ -383,7 +383,7 @@
 (def (gguf-tok-eos-id tok) (.@ tok eos-id))
 
 (def (gguf-tok-encode-into! tok text out-s32 max-ids)
-  (let ((tbl (unbox (.@ tok tok-box))))
+  (let ((tbl (atomic-box-ref (.@ tok tok-box))))
     (unless tbl (error "gguf-tok-encode-into!: tokenizer closed"))
     (bpe-encode-into! tbl text out-s32 max-ids)))
 
@@ -394,7 +394,7 @@
       (if (>= i n) (reverse acc) (lp (+ i 1) (cons (s32vector-ref buf i) acc))))))
 
 (def (gguf-tok-decode-piece tok tid)
-  (let ((tbl (unbox (.@ tok tok-box))))
+  (let ((tbl (atomic-box-ref (.@ tok tok-box))))
     (unless tbl (error "gguf-tok-decode-piece: tokenizer closed"))
     (let* ((vs (.@ tok vocab-size))
            (safe-id (if (> vs 0) (modulo (max 0 tid) vs) 0))
@@ -407,8 +407,8 @@
   (let ((gate (.@ tok closed-gate)))
     (when (if (mesh-oneshot-gate? gate)
             (mesh-oneshot-gate-try-close! gate)
-            (and (unbox (.@ tok tok-box)) #t))
-      (set-box! (.@ tok tok-box) #f)
+            (and (atomic-box-ref (.@ tok tok-box)) #t))
+      (atomic-box-set! (.@ tok tok-box) #f)
       (release-gguf-bpe-tables! (.@ tok source-path)))))
 
 ;; Canonical `:std/interface` adapter for `(decode +gguf-tokenizer)`.

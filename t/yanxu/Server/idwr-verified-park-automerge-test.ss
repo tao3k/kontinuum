@@ -19,7 +19,7 @@
 ;;;          auto-merges ONLY the verified winner `vp-qwen40l` into `"main"` (`merge_turn == 2`,
 ;;;          `tree` shows `merge_parent == "vp-qwen40l"`, `max_active_big == 1`, `0 MB GPU`)!
 
-(import :std/encoding/json
+(import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -159,8 +159,8 @@
             (error "Phase 51 zero-park verified merge failed" sfa svm jvm))
 
           (stop-openai-sse-gateway! gw)
-          (let* ((max-ab  (unbox (.@ plane max-active-big-box)))
-                 (nan     (unbox (.@ plane total-nan-box)))
+          (let* ((max-ab  (atomic-box-ref (.@ plane max-active-big-box)))
+                 (nan     (atomic-box-ref (.@ plane total-nan-box)))
                  (exit-st (session-close! sess))
                  (sum     (session-summary sess))
                  (req48   (idwr-verified-park-merge-admitted?

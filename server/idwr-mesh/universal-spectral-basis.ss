@@ -23,7 +23,7 @@
         universal-basis-try-http-route!
         universal-spectral-serve-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -137,7 +137,7 @@
 (def (%encode-embed-wave slot prompt-text)
   (let* ((wave  (.@ slot wave))
          (H     (.@ slot hidden-dim))
-         (tok   (unbox (.@ slot tok-box)))
+         (tok   (atomic-box-ref (.@ slot tok-box)))
          (tbuf  (make-s32vector 128 0))
          (ntok  (max 1 (gguf-tok-encode-into! tok prompt-text tbuf 128)))
          (wtids (make-u32vector wave 0))
@@ -155,7 +155,7 @@
 
 (def (open-universal-spectral-basis!)
   (.o (:: @ MeshUniversalSpectralBasis.)
-      basis-box: (box #f)
+      basis-box: (make-atomic-box #f)
       stats:     (vector
                   0 ;; 0: transfer-calls
                   0 ;; 1: last-qwen-capture-bps
@@ -167,10 +167,10 @@
                   )))
 
 (def (close-universal-spectral-basis! ub)
-  (let ((b (unbox (.@ ub basis-box))))
+  (let ((b (atomic-box-ref (.@ ub basis-box))))
     (when b
       (close-spectral-bank! b)
-      (set-box! (.@ ub basis-box) #f))))
+      (atomic-box-set! (.@ ub basis-box) #f))))
 
 (def (universal-basis-transfer! gw qwen-prompt gemma-prompt session-id tenant-dom)
   (mesh-with-owned-lock (.@ gw gpu-mutex)
@@ -182,10 +182,10 @@
                     ((gfold) (%fold-wave-to-universal gemb gw-n gh UB-DIM 1))
                     ((joint nq ng) (%build-joint-24-heads qfold qw gfold gw-n UB-DIM)))
                  (let* ((ub     (.@ gw universal-basis))
-                        (old-sb (unbox (.@ ub basis-box)))
+                        (old-sb (atomic-box-ref (.@ ub basis-box)))
                         (_      (when old-sb (close-spectral-bank! old-sb)))
                         (u24    (build-spectral-basis-only! joint UB-RANK UB-DIM UB-RANK))
-                        (_      (set-box! (.@ ub basis-box) u24))
+                        (_      (atomic-box-set! (.@ ub basis-box) u24))
                         (uwts   (%make-uniform-wts qw 4))
                         (eg-q   (endogenous-self-gate! u24 qfold uwts qw 4
                                   escape-thresh-milli: 450 risk-thresh-milli: 650 exit-conf-thresh-milli: 500))

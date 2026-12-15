@@ -13,7 +13,7 @@
 ;;;      (`gemma-4-26b-a4b`, `max_tokens=8` -> `8/8` chunks + `[DONE]`), proving
 ;;;      `server_healthy_after_disconnect == 1`, `max_active_big == 1`, `Coordinator = 0 MB GPU`!
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -121,8 +121,8 @@
              (saved    (delimited-gateway-counter-ref (.@ gw tokens-saved-atomic)))
              (g-chunks (%count-substr r-gemma "\"chat.completion.chunk\""))
              (healthy? (and (%has? r-health "200 OK") (= g-chunks 8) (%has? r-gemma "data: [DONE]")))
-             (max-ab   (unbox (.@ plane max-active-big-box)))
-             (nan-tot  (unbox (.@ plane total-nan-box)))
+             (max-ab   (atomic-box-ref (.@ plane max-active-big-box)))
+             (nan-tot  (atomic-box-ref (.@ plane total-nan-box)))
              (_        (stop-openai-sse-gateway! gw))
              (st       (session-close! sess))
              (sum      (session-summary sess))

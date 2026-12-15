@@ -12,7 +12,7 @@
 (export standard-serving-protocol-spec-test
         standard-serving-protocol-sync-lifecycle-pbt-test)
 
-(import :std/test
+(import :std/sync/atomic :std/test
         (only-in :clan/poo/object .o .@ .call .ref)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
@@ -27,11 +27,11 @@
 
 (def (%make-test-gw (policy-active? #f))
   (let* ((lc (make-gateway-lifecycle-state #f #f))
-         (ec (.o pack-box: (box #f)))
+         (ec (.o pack-box: (make-atomic-box #f)))
          (pb (.o sessions: (make-table))))
-    (set-box! (.@ lc node-id-box) "test-node")
+    (atomic-box-set! (.@ lc node-id-box) "test-node")
     (when policy-active?
-      (set-box! (.@ lc auth-policy-box)
+      (atomic-box-set! (.@ lc auth-policy-box)
                 `((tokens . ,(list->hash-table
                                `(("tok-alpha-secret"
                                   . ((allowed-domains . (1001))
@@ -115,13 +115,13 @@
               (let dup ((k 0) (dups-ok #t))
                 (if (< k extra-leaves)
                   (dup (+ k 1) (and dups-ok (not (standard-concurrency-leave! gw p1))))
-                  (let* ((cur (or (hash-get (unbox (.@ (.@ gw lifecycle) tenant-inflight-box)) "tok-pbt") 0))
+                  (let* ((cur (or (hash-get (atomic-box-ref (.@ (.@ gw lifecycle) tenant-inflight-box)) "tok-pbt") 0))
                          (ok? (and (not (standard-alist-ref over 'ok #t))
                                    r1 dups-ok
                                    (= cur (- cap 1)))))
                     (for-each (lambda (p) (standard-concurrency-leave! gw p)) held)
                     (and ok?
-                         (= (or (hash-get (unbox (.@ (.@ gw lifecycle) tenant-inflight-box)) "tok-pbt") 0) 0))))))))))
+                         (= (or (hash-get (atomic-box-ref (.@ (.@ gw lifecycle) tenant-inflight-box)) "tok-pbt") 0) 0))))))))))
 
     (property "bounded FIFO response store never exceeds configured capacity"
       (spec)
@@ -135,7 +135,7 @@
           (if (< i inserts)
             (let ((rid (string-append "resp_pbt_" (number->string i))))
               (standard-responses-store-put! gw rid `((id . ,rid) (tenant-domain . 1001)) #t "MISS" #f)
-              (let ((sz (hash-length (unbox (.@ (.@ gw lifecycle) responses-store-box)))))
+              (let ((sz (hash-length (atomic-box-ref (.@ (.@ gw lifecycle) responses-store-box)))))
                 (lp (+ i 1) (and ok (<= sz cap)))))
             (let* ((snap (standard-protocol-telemetry-snapshot gw))
                    (expected-ev (max 0 (- inserts cap))))
@@ -270,7 +270,7 @@
                      (lambda (_res) (error "boom")))))
                => 'caught)
         ;; Permit must be cleanly released after exception unwind.
-        (check (or (hash-get (unbox (.@ (.@ gw lifecycle) tenant-inflight-box)) "tok-a") 0) => 0)))
+        (check (or (hash-get (atomic-box-ref (.@ (.@ gw lifecycle) tenant-inflight-box)) "tok-a") 0) => 0)))
 
     (test-case "tracked CLOS-MOP engine, telemetry collector, eager POO & StandardServingPipeline."
       (let* ((gw    (%make-test-gw #f))

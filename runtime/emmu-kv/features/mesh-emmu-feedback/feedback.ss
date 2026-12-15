@@ -17,7 +17,7 @@
         emmu-feedback-telemetry-alist
         mesh-emmu-feedback-contract-admitted?)
 
-(import :std/interface
+(import :std/sync/atomic :std/interface
         "types.ss"
         :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
@@ -123,7 +123,7 @@
   (let ((slab (interval-pruner-create EFB-S32-CAP-BLOCKS EFB-S32-HEAD-DIM)))
     (unless slab (error "EMMU Feedback: Super32 slab create failed"))
     (.o (:: @ UnifiedMeshEmmuFeedback.)
-        s32-box: (box slab)
+        s32-box: (make-atomic-box slab)
         stats:   (vector
                   0 ;; 0: absorbs
                   0 ;; 1: reject-rollbacks
@@ -138,17 +138,17 @@
                   ))))
 
 (def (close-mesh-emmu-feedback! fb)
-  (let ((s (unbox (.@ fb s32-box))))
-    (when s (interval-pruner-close! s) (set-box! (.@ fb s32-box) #f))))
+  (let ((s (atomic-box-ref (.@ fb s32-box))))
+    (when s (interval-pruner-close! s) (atomic-box-set! (.@ fb s32-box) #f))))
 
 ;; 1. Online V_24 Absorption (`verdict = "absorb"`):
 ;;    Absorb CEGAR-escalated OOD wave into session's 24 EMMU spectral heads,
 ;;    rebuild V_24 strictly in RAM (0 disk GGUF reads), publish Split-Merkle
 ;;    H_spine[32], checkpoint to Tier-3 PackStore, and index a Super32 block!
 (def (emmu-feedback-absorb! ec fb session-id tenant-domain)
-  (let* ((arena (unbox (.@ ec arena-box)))
-         (pack  (unbox (.@ ec pack-box)))
-         (slab  (unbox (.@ fb s32-box)))
+  (let* ((arena (atomic-box-ref (.@ ec arena-box)))
+         (pack  (atomic-box-ref (.@ ec pack-box)))
+         (slab  (atomic-box-ref (.@ fb s32-box)))
          (fst   (.@ fb stats))
          (dom   (if (> tenant-domain 0) tenant-domain 1001))
          (ent   (emmu-cache-get-session ec session-id)))
@@ -157,16 +157,16 @@
      ((not (= (.@ ent domain) dom))
       (emmu-cache-record-tenant-reject! ec)
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
-     ((not (eq? (unbox (.@ ent phase-box)) 'liquid))
+     ((not (eq? (atomic-box-ref (.@ ent phase-box)) 'liquid))
       `((ok . #f) (status . 409) (error . "session_not_liquid")))
      (else
       (let* ((slot   (.@ ent slot-idx))
              (hdim   (.@ ent hidden-dim))
-             (anchor (or (unbox (.@ ent verified-hds-box)) (unbox (.@ ent heads-box))))
-             (novel  (unbox (.@ ent heads-box))))
+             (anchor (or (atomic-box-ref (.@ ent verified-hds-box)) (atomic-box-ref (.@ ent heads-box))))
+             (novel  (atomic-box-ref (.@ ent heads-box))))
         (let-values (((merged n-anc n-nov) (%blend-24-heads anchor novel hdim)))
           (let* ((seam  (%extract-seam merged hdim))
-                 (old-sb (unbox (.@ ent sb-box)))
+                 (old-sb (atomic-box-ref (.@ ent sb-box)))
                  (new-sb (build-spectral-basis-only! merged EFB-N-HEADS hdim EFB-SPEC-RANK))
                  (sig   (%str->u8 (string-append session-id ":absorb:n"
                                                  (number->string (+ (vector-ref fst 0) 1)))))
@@ -176,16 +176,16 @@
                  (hdr   (make-u8vector 32 0))
                  (_     (emmu-split-merkle-pure! dom sig (u8vector-length sig)
                                                   bdy (u8vector-length bdy)
-                                                  (unbox (.@ ent h-spine-box)) 1 hsp hdr))
-                 (gen   (emmu-publish-direct! arena slot hsp (unbox (.@ ent ghost-box))
+                                                  (atomic-box-ref (.@ ent h-spine-box)) 1 hsp hdr))
+                 (gen   (emmu-publish-direct! arena slot hsp (atomic-box-ref (.@ ent ghost-box))
                                              dom 64 2500 1 (+ slot 1) (+ slot 100)))
                  (_     (emmu-pricing-sweep-direct! arena slot 128 600 (* EFB-N-HEADS hdim 2) 1.0 0.85))
                  (vok   (emmu-verify-milestone-direct! arena slot))
                  (tiers (make-u8vector EFB-N-HEADS EFB-TIER-SLOW-FP16))
                  (pstat (make-u64vector 10 0))
                  (pok   (if (= vok 1)
-                          (packstore-put! pack dom hsp (unbox (.@ ent h-spine-box))
-                                                (unbox (.@ ent ghost-box)) tiers
+                          (packstore-put! pack dom hsp (atomic-box-ref (.@ ent h-spine-box))
+                                                (atomic-box-ref (.@ ent ghost-box)) tiers
                                                 merged EFB-N-HEADS hdim seam EFB-SEAM-ELEMS pstat)
                           0))
                  (k128  (%slice-unit-128 merged 12 hdim 1.0))
@@ -193,13 +193,13 @@
             (if (and (> gen 0) (= pok 1) (= s32ok 1))
               (begin
                 (when old-sb (close-spectral-bank! old-sb))
-                (set-box! (.@ ent sb-box) new-sb)
-                (set-box! (.@ ent heads-box) merged)
-                (set-box! (.@ ent seam-box) seam)
-                (set-box! (.@ ent h-spine-box) hsp)
-                (set-box! (.@ ent epoch-box) gen)
-                (set-box! (.@ ent verified-hsp-box) hsp)
-                (set-box! (.@ ent verified-hds-box) (%copy-f32 merged))
+                (atomic-box-set! (.@ ent sb-box) new-sb)
+                (atomic-box-set! (.@ ent heads-box) merged)
+                (atomic-box-set! (.@ ent seam-box) seam)
+                (atomic-box-set! (.@ ent h-spine-box) hsp)
+                (atomic-box-set! (.@ ent epoch-box) gen)
+                (atomic-box-set! (.@ ent verified-hsp-box) hsp)
+                (atomic-box-set! (.@ ent verified-hds-box) (%copy-f32 merged))
                 (vector-set! fst 0 (+ (vector-ref fst 0) 1))
                 (vector-set! (.@ ec stats) 2 (+ (vector-ref (.@ ec stats) 2) 1))
                 `((ok . #t) (status . 200) (verdict . "absorb")
@@ -216,9 +216,9 @@
 ;;    E-core 2-phase DRed invalidation + Causal Firewall rollback + 0-syscall
 ;;    Tier-3 PackStore deterministic restore of verified H_spine & V_24!
 (def (emmu-feedback-reject-rollback! ec fb session-id tenant-domain)
-  (let* ((arena (unbox (.@ ec arena-box)))
-         (pack  (unbox (.@ ec pack-box)))
-         (slab  (unbox (.@ fb s32-box)))
+  (let* ((arena (atomic-box-ref (.@ ec arena-box)))
+         (pack  (atomic-box-ref (.@ ec pack-box)))
+         (slab  (atomic-box-ref (.@ fb s32-box)))
          (fst   (.@ fb stats))
          (dom   (if (> tenant-domain 0) tenant-domain 1001))
          (ent   (emmu-cache-get-session ec session-id)))
@@ -227,16 +227,16 @@
      ((not (= (.@ ent domain) dom))
       (emmu-cache-record-tenant-reject! ec)
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
-     ((not (unbox (.@ ent verified-hsp-box)))
+     ((not (atomic-box-ref (.@ ent verified-hsp-box)))
       `((ok . #f) (status . 409) (error . "no_verified_checkpoint")))
      (else
       (let* ((slot  (.@ ent slot-idx))
              (hdim  (.@ ent hidden-dim))
-             (vhsp  (unbox (.@ ent verified-hsp-box)))
+             (vhsp  (atomic-box-ref (.@ ent verified-hsp-box)))
              (ep    (emmu-cache-next-dred-epoch! ec))
              (dok   (emmu-dred-invalidate-direct! arena slot ep))
              (fwq   (emmu-firewall-rollback-direct! arena))
-             (tkey  (%slice-unit-128 (unbox (.@ ent heads-box)) 0 hdim 1.0))
+             (tkey  (%slice-unit-128 (atomic-box-ref (.@ ent heads-box)) 0 hdim 1.0))
              ;; Mark speculative Super32 block #11 DRed-invalidated (`seq_ver = 1`)!
              (_     (interval-pruner-build-block! slab 11 tkey 1 dom 1))
              (ohds  (make-f32vector (* EFB-N-HEADS hdim) 0.0))
@@ -247,20 +247,20 @@
                                               ohds EFB-N-HEADS hdim
                                               oseam EFB-SEAM-ELEMS pstat))
              (gen   (if (= rok 1)
-                      (emmu-publish-direct! arena slot vhsp (unbox (.@ ent ghost-box))
+                      (emmu-publish-direct! arena slot vhsp (atomic-box-ref (.@ ent ghost-box))
                                            dom 64 2500 1 (+ slot 1) (+ slot 100))
                       0)))
         (if (and (= dok 1) (= rok 1) (> gen 0))
-          (let ((old-sb (unbox (.@ ent sb-box)))
+          (let ((old-sb (atomic-box-ref (.@ ent sb-box)))
                 (new-sb (build-spectral-basis-only! ohds EFB-N-HEADS hdim EFB-SPEC-RANK))
                 (rsys   (u64vector-ref pstat 5))
                 (fwcnt  (+ (vector-ref fst 3) 1)))
             (when old-sb (close-spectral-bank! old-sb))
-            (set-box! (.@ ent sb-box) new-sb)
-            (set-box! (.@ ent heads-box) ohds)
-            (set-box! (.@ ent seam-box) oseam)
-            (set-box! (.@ ent h-spine-box) vhsp)
-            (set-box! (.@ ent epoch-box) gen)
+            (atomic-box-set! (.@ ent sb-box) new-sb)
+            (atomic-box-set! (.@ ent heads-box) ohds)
+            (atomic-box-set! (.@ ent seam-box) oseam)
+            (atomic-box-set! (.@ ent h-spine-box) vhsp)
+            (atomic-box-set! (.@ ent epoch-box) gen)
             (vector-set! fst 1 (+ (vector-ref fst 1) 1))
             (vector-set! fst 2 (+ (vector-ref fst 2) 1))
             (vector-set! fst 3 fwcnt)
@@ -278,7 +278,7 @@
 ;;    + 1 DRed-tainted (`seq_ver=1`) + 4 local window -> proves exact NEON == Scalar
 ;;    parity, zero false negatives, `n_pruned >= 4`, `iso_excluded == 2`.
 (def (emmu-feedback-super32-prune! ec fb session-id tenant-domain threshold)
-  (let* ((slab (unbox (.@ fb s32-box)))
+  (let* ((slab (atomic-box-ref (.@ fb s32-box)))
          (fst  (.@ fb stats))
          (dom  (if (> tenant-domain 0) tenant-domain 1001))
          (ent  (emmu-cache-get-session ec session-id)))
@@ -287,11 +287,11 @@
      ((not (= (.@ ent domain) dom))
       (emmu-cache-record-tenant-reject! ec)
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")))
-     ((not (unbox (.@ ent heads-box)))
+     ((not (atomic-box-ref (.@ ent heads-box)))
       `((ok . #f) (status . 409) (error . "session_heads_not_liquid")))
      (else
       (let* ((hdim  (.@ ent hidden-dim))
-             (heads (unbox (.@ ent heads-box)))
+             (heads (atomic-box-ref (.@ ent heads-box)))
              (qvec  (%slice-unit-128 heads 0 hdim 1.0))
              (cold  (%slice-unit-128 heads 0 hdim -2.0))
              (nb    16))

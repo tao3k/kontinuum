@@ -21,7 +21,7 @@
 ;;;        auto-rehydrates persisted clusters, and serves BOTH tenants via
 ;;;        0-syscall PackStore recall + Qwen4-35B SSE under 4-metric Darwin audit.
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation
@@ -96,7 +96,7 @@
                                   port: PORT-1 wave: 32 k-max: 4
                                   pack-path: PACK-PATH fresh-pack?: #t lock-pack?: #t))
          (lc1 (.@ gw1 lifecycle))
-         (lock-acq (if (and (>= (unbox (.@ lc1 lock-fd-box)) 0)
+         (lock-acq (if (and (>= (atomic-box-ref (.@ lc1 lock-fd-box)) 0)
                             (file-exists? LOCK-PATH)) 1 0))
          ;; Competing second writer attempt MUST fail closed BEFORE opening models/PackStore!
          (direct-busy? (not (packstore-writer-lock-acquire! PACK-PATH)))
@@ -143,8 +143,8 @@
     ;; Wait until scheduler completes >= 2 periodic checkpoints & >= 1 A/B rotation
     (let ((deadline (+ (time->seconds (current-time)) 8.0)))
       (let lp ()
-        (unless (or (and (>= (unbox (.@ lc1 periodic-ckpts-box)) 2)
-                         (>= (unbox (.@ lc1 periodic-rots-box)) 1))
+        (unless (or (and (>= (atomic-box-ref (.@ lc1 periodic-ckpts-box)) 2)
+                         (>= (atomic-box-ref (.@ lc1 periodic-rots-box)) 1))
                     (>= (time->seconds (current-time)) deadline))
           (thread-sleep! 0.05)
           (lp))))
@@ -156,7 +156,7 @@
                  " | periodic_ab_rots=" p-rots " | periodic_errs=" p-errs
                  " | prev_exists=" (file-exists? PREV-MAN))
       ;; 4. Graceful-shutdown in-flight HTTP request drain + 503 guard
-      (let* ((inflight-status-box (box 0))
+      (let* ((inflight-status-box (make-atomic-box 0))
              (worker (thread-start!
                        (make-thread
                          (lambda ()
@@ -164,12 +164,12 @@
                                                    PORT-1 "/v1/chat/completions"
                                                    (%chat-body "gemma-4-26b-a4b" "dl-sess-a" 1001
                                                                (car DOM-A) #t))))
-                             (set-box! inflight-status-box st)))
+                             (atomic-box-set! inflight-status-box st)))
                          'req87-inflight-client))))
         ;; Catch worker while actively in flight
         (let ((deadline (+ (time->seconds (current-time)) 3.0)))
           (let lp ()
-            (when (and (= (unbox (.@ lc1 inflight-box)) 0)
+            (when (and (= (atomic-box-ref (.@ lc1 inflight-box)) 0)
                        (< (time->seconds (current-time)) deadline))
               (thread-sleep! 0.005)
               (lp))))
@@ -186,7 +186,7 @@
                              (if (and (= st 503) (equal? (hash-get j "error") "gateway_draining")) 1 0))))
                (dr (gateway-lifecycle-wait-drain! lc1 timeout-sec: 30.0))
                (_  (thread-join! worker 30.0 'timeout))
-               (w-st (unbox inflight-status-box))
+               (w-st (atomic-box-ref inflight-status-box))
                (inflight-dr (%alist-ref dr 'inflight-drained))
                (inflight-rem (%alist-ref dr 'inflight-remaining))
                (drain-503 (%alist-ref dr 'drain-503-rejects))
@@ -206,7 +206,7 @@
                                           port: PORT-2 wave: 32 k-max: 4
                                           pack-path: PACK-PATH fresh-pack?: #f lock-pack?: #t))
                  (lc2 (.@ gw2 lifecycle))
-                 (lock-reacq (if (>= (unbox (.@ lc2 lock-fd-box)) 0) 1 0))
+                 (lock-reacq (if (>= (atomic-box-ref (.@ lc2 lock-fd-box)) 0) 1 0))
                  (ar  (packstore-auto-rehydrate-startup! gw2 manifest-path: MANIFEST))
                  (reh-cl (%alist-ref ar 'rehydrated-clusters)))
             (start-mesh-gateway-http! gw2)

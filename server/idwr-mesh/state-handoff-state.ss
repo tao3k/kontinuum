@@ -131,7 +131,7 @@
   (with-completion-fifo-gate %handoff-lc-mu
     (or (hash-get %handoff-lc-tbl lc)
         (with-completion-fifo-gate (.@ lc mtx)
-          (let* ((store (unbox (.@ lc responses-store-box)))
+          (let* ((store (atomic-box-ref (.@ lc responses-store-box)))
                  (gtbl  (make-hash-table))
                  (ctrl  (make-state-handoff-ctrl
                           (.@ lc state-handoff-proto-atomic)
@@ -194,7 +194,7 @@
 (def (state-handoff-node-id gw)
   (let* ((lc  (.@ gw lifecycle))
          (nid (with-completion-fifo-gate (.@ lc mtx)
-                (unbox (.@ lc node-id-box)))))
+                (atomic-box-ref (.@ lc node-id-box)))))
     (if (and (string? nid) (fx> (string-length nid) 0))
       nid
       (string-append "kontinuum-node-" (number->string (.@ gw port))))))
@@ -217,7 +217,7 @@
          (ctrl (%ctrl-for-lc lc))
          (bounded (if (and (fixnum? cap) (fx>= cap 1)) cap 1)))
     (with-completion-fifo-gate (.@ lc mtx)
-      (let ((store (unbox (.@ lc responses-store-box))))
+      (let ((store (atomic-box-ref (.@ lc responses-store-box))))
         (atomic-fxbox-set! (state-handoff-ctrl-max-entries-atom ctrl) bounded 'release)
         (%evict-fifo-to-cap-locked! ctrl store bounded)
         (atomic-fxbox-set! (state-handoff-ctrl-stored-count-atom ctrl) (hash-length store) 'release)))
@@ -243,7 +243,7 @@
   (let ((lc (.@ gw lifecycle)))
     (with-completion-fifo-gate (.@ lc mtx)
       (values (fx> (atomic-fxbox-ref (.@ lc sleep-word-atomic) 'acquire) 0)
-              (hash-get (unbox (.@ lc responses-store-box)) rid)))))
+              (hash-get (atomic-box-ref (.@ lc responses-store-box)) rid)))))
 
 (def (state-handoff-record-export! gw)
   (let ((ctrl (%ctrl-for-lc (.@ gw lifecycle))))
@@ -259,7 +259,7 @@
         (atomic-fxbox-fetch-add! (state-handoff-ctrl-firewall-rejects-atom ctrl) 1 'acquire-release)
         'invalid-tenant-domain)
       (with-completion-fifo-gate (.@ lc mtx)
-        (let* ((store    (unbox (.@ lc responses-store-box)))
+        (let* ((store    (atomic-box-ref (.@ lc responses-store-box)))
                (existing (hash-get store rid))
                (cap      (fxmax 1 (atomic-fxbox-ref (state-handoff-ctrl-max-entries-atom ctrl) 'acquire))))
           (cond
@@ -291,7 +291,7 @@
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc)))
     (with-completion-fifo-gate (.@ lc mtx)
-      (let* ((store (unbox (.@ lc responses-store-box)))
+      (let* ((store (atomic-box-ref (.@ lc responses-store-box)))
              (rec   (hash-get store rid)))
         (cond
          ((not rec) 'not-found)
@@ -313,7 +313,7 @@
          (ctrl (%ctrl-for-lc lc))
          (cap  (fxmax 1 (atomic-fxbox-ref (state-handoff-ctrl-max-inventory-atom ctrl) 'acquire))))
     (with-completion-fifo-gate (.@ lc mtx)
-      (let* ((store    (unbox (.@ lc responses-store-box)))
+      (let* ((store    (atomic-box-ref (.@ lc responses-store-box)))
              (sleeping (fx> (atomic-fxbox-ref (.@ lc sleep-word-atomic) 'acquire) 0))
              (total    (hash-length store))
              (out      '())
