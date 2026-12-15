@@ -251,7 +251,7 @@
                          opaque-top?: (opaque? : :boolean := #f)
                          deterministic?: (det? : :boolean := #t))
   (if (not (single-flight-eligible? opaque? det?))
-    (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (let-values (((adm? madm? plvl) (mesh-residency-state)))
       (if (not (mesh-residency-sf-leader-admissible? adm? madm? plvl))
         (begin
           (%sf-fx-add! single-flight-forest f breaker-denials-slot 1)
@@ -268,7 +268,7 @@
           (mesh-residency-governor-record-zero-gpu-bypass!)
           (values 'memo-hit mval))
         ;; Elect single leader OR attach as follower via shard CAS (zero mutexes!)
-        (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+        (let-values (((adm? madm? plvl) (mesh-residency-state)))
           (let ((sh (%sf-shard-for f key32))
                 (cand-le #f))
             (let-values (((role entry)
@@ -339,7 +339,7 @@
                                                   (display-exception e (host-console-error-port))
                                                   (values #f #f))
                                       (lambda () (values #t (compute-thunk))))))
-                        (let-values (((cadm? cmadm? cplvl) (mesh-residency-live-state)))
+                        (let-values (((cadm? cmadm? cplvl) (mesh-residency-state)))
                           (let* ((rs1 (:- (struct-atomic-ref single-flight-forest f retract-snap acquire) :vector))
                                  (outcome
                                   (cond
@@ -511,7 +511,7 @@
                  ;; Non-blocking deferred reply queue — mailbox thread stays live!
                  (set! (sf-remote-slot-waiters rs) (cons msg (sf-remote-slot-waiters rs))))))
          (else
-          (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+          (let-values (((adm? madm? plvl) (mesh-residency-state)))
             (if (not (mesh-residency-sf-leader-admissible? adm? madm? plvl))
               (begin
                 (mesh-residency-governor-record-sf-breaker-denial!)
@@ -529,7 +529,7 @@
                              (pois? +sf-wire-poisoned+)
                              (else +sf-wire-hit+))))
           (when (fx= out-st +sf-wire-hit+)
-            (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+            (let-values (((adm? madm? plvl) (mesh-residency-state)))
               (let ((rcap (mesh-residency-effective-memo-cap
                             +mrg-sf-remote-memo-default-cap+ adm? madm? plvl)))
                 (when (fx>= (hash-length a.memo) rcap)

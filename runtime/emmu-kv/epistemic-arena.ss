@@ -15,50 +15,50 @@
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-dram-restore-admit?)
+                 exec-residency-current-dram-restore-admit?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export (struct-out emmu-direct-arena)
         emmu-direct-arena-closed?
-        +emmu-native-phase-free+
-        +emmu-native-phase-plasma+
-        +emmu-native-phase-liquid+
-        +emmu-native-phase-crystalline+
-        +emmu-native-phase-symbolic+
-        +emmu-native-flag-phys-pinned+
-        +emmu-native-flag-dred-alive+
-        +emmu-native-flag-verified+
-        emmu-arena-create-native
-        emmu-arena-free-native!
-        emmu-arena-closed-native?
-        emmu-planes-disjoint-native
-        emmu-publish-native!
-        emmu-evict-slot-native!
-        emmu-pcore-read-native
-        emmu-pricing-sweep-native!
-        emmu-dred-invalidate-native!
-        emmu-verify-milestone-native!
-        emmu-symbolic-escape-native!
-        emmu-deterministic-recall-native!
-        emmu-cap-suspend-native
-        emmu-cap-resume-native
-        emmu-firewall-rollback-native!
-        emmu-firewall-quarantined-native
-        emmu-firewall-reset-native!
-        emmu-ghost-scan-native
-        emmu-escape-execute-native!
-        emmu-vm-record-hit-native!
+        +emmu-direct-phase-free+
+        +emmu-direct-phase-plasma+
+        +emmu-direct-phase-liquid+
+        +emmu-direct-phase-crystalline+
+        +emmu-direct-phase-symbolic+
+        +emmu-direct-flag-phys-pinned+
+        +emmu-direct-flag-dred-alive+
+        +emmu-direct-flag-verified+
+        emmu-arena-create-direct
+        emmu-arena-free-direct!
+        emmu-arena-closed-direct?
+        emmu-planes-disjoint-direct
+        emmu-publish-direct!
+        emmu-evict-slot-direct!
+        emmu-pcore-read-direct
+        emmu-pricing-sweep-direct!
+        emmu-dred-invalidate-direct!
+        emmu-verify-milestone-direct!
+        emmu-symbolic-escape-direct!
+        emmu-deterministic-recall-direct!
+        emmu-cap-suspend-direct
+        emmu-cap-resume-direct
+        emmu-firewall-rollback-direct!
+        emmu-firewall-quarantined-direct
+        emmu-firewall-reset-direct!
+        emmu-ghost-scan-direct
+        emmu-escape-execute-direct!
+        emmu-vm-record-hit-direct!
         emmu-arena-routing-sketch)
 
-(def +emmu-native-phase-free+        0)
-(def +emmu-native-phase-plasma+      1)
-(def +emmu-native-phase-liquid+      2)
-(def +emmu-native-phase-crystalline+ 3)
-(def +emmu-native-phase-symbolic+    4)
+(def +emmu-direct-phase-free+        0)
+(def +emmu-direct-phase-plasma+      1)
+(def +emmu-direct-phase-liquid+      2)
+(def +emmu-direct-phase-crystalline+ 3)
+(def +emmu-direct-phase-symbolic+    4)
 
-(def +emmu-native-flag-phys-pinned+ 1)
-(def +emmu-native-flag-dred-alive+  2)
-(def +emmu-native-flag-verified+    4)
+(def +emmu-direct-flag-phys-pinned+ 1)
+(def +emmu-direct-flag-dred-alive+  2)
+(def +emmu-direct-flag-verified+    4)
 
 (def +emmu-max-capacity+ (arithmetic-shift 1 22))
 (def +emmu-ghost-max-hamming+ 128)
@@ -137,9 +137,9 @@
                      (fl* g (exact->inexact (fxmax 0 verified-work-us))))))
     (fl* (fl/ num denom) d)))
 
-(def (emmu-arena-create-native (capacity : :fixnum))
+(def (emmu-arena-create-direct (capacity : :fixnum))
   (if (or (fx<= capacity 0) (fx> capacity +emmu-max-capacity+)
-          (not (exec-residency-live-dram-restore-admit?)))
+          (not (exec-residency-current-dram-restore-admit?)))
     #f
     (let ((sboxes (make-vector capacity #f)))
       (let lp ((i 0))
@@ -164,7 +164,7 @@
        (make-u32vector capacity 0)
        (make-u32vector capacity 0)
        (make-u8vector capacity 0)
-       (make-u8vector capacity +emmu-native-phase-free+)
+       (make-u8vector capacity +emmu-direct-phase-free+)
        (make-f32vector capacity 0.0)
        (make-u32vector capacity 0)
        (make-u32vector capacity 0)
@@ -172,35 +172,35 @@
        (make-u64vector capacity 1)
        (make-u64vector capacity 0)))))
 
-(def (emmu-arena-free-native! a)
+(def (emmu-arena-free-direct! a)
   (when (emmu-direct-arena? a)
     (when (fx= (atomic-fxbox-swap! (emmu-direct-arena-closed-b a) 1 (memory-order acquire-release)) 0)
       (%with-arena-lock-fast a
         (emmu-direct-arena-quarantined-set! a 1))))
   (void))
 
-(def (emmu-arena-closed-native? a) => :boolean
+(def (emmu-arena-closed-direct? a) => :boolean
   (if (not (emmu-direct-arena? a))
     #t
     (fx= (atomic-fxbox-ref (emmu-direct-arena-closed-b a) (memory-order acquire)) 1)))
 
 (def (emmu-direct-arena-closed? a) => :boolean
-  (emmu-arena-closed-native? a))
+  (emmu-arena-closed-direct? a))
 
 ;; Plane A and Plane B are separate Gambit vector objects (strictly disjoint).
-(def (emmu-planes-disjoint-native a) => :fixnum
+(def (emmu-planes-disjoint-direct a) => :fixnum
   (if (and (emmu-direct-arena? a)
-           (not (emmu-arena-closed-native? a))
+           (not (emmu-arena-closed-direct? a))
            (not (eq? (emmu-direct-arena-seq-ver a) (emmu-direct-arena-flags a))))
     1
     0))
 
-(def (emmu-publish-native! a (slot : :fixnum) h-spine ghost-sig
+(def (emmu-publish-direct! a (slot : :fixnum) h-spine ghost-sig
                            (domain-tag : :fixnum) (token-len : :fixnum)
                            (max-rho-q16 : :fixnum) (segment-role : :fixnum)
                            (phys-slab-id : :fixnum) (scope-ckpt-id : :fixnum))
   (if (or (not (emmu-direct-arena? a))
-          (emmu-arena-closed-native? a)
+          (emmu-arena-closed-direct? a)
           (fx< slot 0)
           (fx>= slot (emmu-direct-arena-capacity a))
           (not (u8vector? h-spine))
@@ -215,7 +215,7 @@
     0
     (%with-arena-lock-fast a
       (let ((ng (emmu-direct-arena-next-gen a)))
-        (if (or (emmu-arena-closed-native? a) (>= ng #xFFFFFFFF))
+        (if (or (emmu-arena-closed-direct? a) (>= ng #xFFFFFFFF))
           0
           (let* ((seq-v (emmu-direct-arena-seq-ver a))
                  (sbox  (vector-ref (emmu-direct-arena-seq-boxes a) slot))
@@ -245,12 +245,12 @@
                 (u32vector-set! (emmu-direct-arena-phys-slab-id a) slot phys-slab-id)
                 (u32vector-set! (emmu-direct-arena-scope-ckpt-id a) slot scope-ckpt-id)
                 (u8vector-set!  (emmu-direct-arena-segment-role a) slot (bitwise-and segment-role #xFF))
-                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-liquid+)
+                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-direct-phase-liquid+)
                 (f32vector-set! (emmu-direct-arena-shadow-price a) slot 1.0)
                 (u32vector-set! (emmu-direct-arena-verified-us a) slot 0)
                 (u32vector-set! (emmu-direct-arena-flags a) slot
-                                (bitwise-ior +emmu-native-flag-phys-pinned+
-                                             +emmu-native-flag-dred-alive+))
+                                (bitwise-ior +emmu-direct-flag-phys-pinned+
+                                             +emmu-direct-flag-dred-alive+))
                 (u64vector-set! (emmu-direct-arena-dred-inval a) slot 0)
                 (u64vector-set! (emmu-direct-arena-routing-sketch a) slot 0)
                 (atomic-fence (memory-order release))
@@ -260,14 +260,14 @@
 
 ;; Atomic seqlock slot eviction: marks Plane-A invalidated (bit1=1) and scrubs
 ;; domain, generation, flags, and thermodynamic phase to FREE.
-(def (emmu-evict-slot-native! a (slot : :fixnum))
+(def (emmu-evict-slot-direct! a (slot : :fixnum))
   (if (or (not (emmu-direct-arena? a))
-          (emmu-arena-closed-native? a)
+          (emmu-arena-closed-direct? a)
           (fx< slot 0)
           (fx>= slot (emmu-direct-arena-capacity a)))
     0
     (%with-arena-lock-fast a
-      (if (emmu-arena-closed-native? a)
+      (if (emmu-arena-closed-direct? a)
         0
         (let* ((seq-v (emmu-direct-arena-seq-ver a))
                (sbox  (vector-ref (emmu-direct-arena-seq-boxes a) slot))
@@ -283,7 +283,7 @@
           (u32vector-set! (emmu-direct-arena-token-len a) slot 0)
           (u32vector-set! (emmu-direct-arena-max-rho-q16 a) slot 0)
           (u32vector-set! (emmu-direct-arena-flags a) slot 0)
-          (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-free+)
+          (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-direct-phase-free+)
           (f32vector-set! (emmu-direct-arena-shadow-price a) slot 0.0)
           (u64vector-set! (emmu-direct-arena-dred-inval a) slot 1)
           (u64vector-set! (emmu-direct-arena-routing-sketch a) slot 0)
@@ -293,10 +293,10 @@
           1)))))
 
 ;; Truly lock-free P-core Plane-A seqlock reader (zero mutex, zero closures).
-(def (emmu-pcore-read-native a (slot : :fixnum) (req-domain : :fixnum)
+(def (emmu-pcore-read-direct a (slot : :fixnum) (req-domain : :fixnum)
                              (max-retries : :fixnum) out-sp out-meta4)
   (if (or (not (emmu-direct-arena? a))
-          (emmu-arena-closed-native? a)
+          (emmu-arena-closed-direct? a)
           (fx< slot 0)
           (fx>= slot (emmu-direct-arena-capacity a))
           (fx<= req-domain 0)
@@ -313,7 +313,7 @@
            (tok-v (emmu-direct-arena-token-len a))
            (rho-v (emmu-direct-arena-max-rho-q16 a)))
       (let retry ((attempt 0))
-        (if (or (fx>= attempt limit) (emmu-arena-closed-native? a))
+        (if (or (fx>= attempt limit) (emmu-arena-closed-direct? a))
           0
           (let ((s1 (atomic-fxbox-ref sbox (memory-order acquire))))
             (cond
@@ -337,7 +337,7 @@
                      (subu8vector-move! hsp (fx* slot 32) (fx+ (fx* slot 32) 32) out-sp 0)
                      (atomic-fence (memory-order acquire))
                      (let ((s2 (atomic-fxbox-ref sbox (memory-order acquire))))
-                       (if (and (fx= s1 s2) (not (emmu-arena-closed-native? a)))
+                       (if (and (fx= s1 s2) (not (emmu-arena-closed-direct? a)))
                          (begin
                            (u32vector-set! out-meta4 0 gen)
                            (u32vector-set! out-meta4 1 dom)
@@ -348,7 +348,7 @@
                            (host-thread-yield!)
                            (retry (fx+ attempt 1))))))))))))))))
 
-(def (emmu-pricing-sweep-native! a (slot : :fixnum) (flops-k : :fixnum)
+(def (emmu-pricing-sweep-direct! a (slot : :fixnum) (flops-k : :fixnum)
                                  (work-us : :fixnum) (bytes : :fixnum)
                                  (decay : :flonum) (gamma : :flonum))
   (if (or (not (emmu-direct-arena? a))
@@ -364,7 +364,7 @@
     (%with-arena-lock a
       (lambda ()
         (if (or (emmu-direct-arena-closed? a)
-                (fx= (u8vector-ref (emmu-direct-arena-thermo-phase a) slot) +emmu-native-phase-free+))
+                (fx= (u8vector-ref (emmu-direct-arena-thermo-phase a) slot) +emmu-direct-phase-free+))
           0
           (begin
             (u32vector-set! (emmu-direct-arena-verified-us a) slot work-us)
@@ -372,9 +372,9 @@
                             (%shadow-price-f32 flops-k work-us bytes decay gamma))
             1))))))
 
-(def (emmu-dred-invalidate-native! a (slot : :fixnum) (dred-epoch : :fixnum))
+(def (emmu-dred-invalidate-direct! a (slot : :fixnum) (dred-epoch : :fixnum))
   (if (or (not (emmu-direct-arena? a))
-          (emmu-arena-closed-native? a)
+          (emmu-arena-closed-direct? a)
           (fx< slot 0)
           (fx>= slot (emmu-direct-arena-capacity a))
           (not (%emmu-u32-exact? dred-epoch)))
@@ -383,7 +383,7 @@
       (let* ((seq-v (emmu-direct-arena-seq-ver a))
              (sbox  (vector-ref (emmu-direct-arena-seq-boxes a) slot))
              (seq0  (atomic-fxbox-ref sbox (memory-order relaxed))))
-        (if (or (emmu-arena-closed-native? a) (not (= (bitwise-and seq0 1) 0)))
+        (if (or (emmu-arena-closed-direct? a) (not (= (bitwise-and seq0 1) 0)))
           0
           (let ((base  (bitwise-and seq0 #xFFFFFFFC))
                 (fl    (u32vector-ref (emmu-direct-arena-flags a) slot)))
@@ -395,16 +395,16 @@
               (u64vector-set! (emmu-direct-arena-dred-inval a) slot 1)
               (u32vector-set! (emmu-direct-arena-flags a) slot
                               (bitwise-and fl (bitwise-not
-                                                (bitwise-ior +emmu-native-flag-dred-alive+
-                                                             +emmu-native-flag-verified+
-                                                             +emmu-native-flag-phys-pinned+))))
+                                                (bitwise-ior +emmu-direct-flag-dred-alive+
+                                                             +emmu-direct-flag-verified+
+                                                             +emmu-direct-flag-phys-pinned+))))
               (u32vector-set! (emmu-direct-arena-dred-epoch a) slot dred-epoch)
               (atomic-fence (memory-order release))
               (u32vector-set! seq-v slot inv-v)
               (atomic-fxbox-set! sbox inv-v (memory-order release))
               1)))))))
 
-(def (emmu-verify-milestone-native! a (slot : :fixnum))
+(def (emmu-verify-milestone-direct! a (slot : :fixnum))
   (if (or (not (emmu-direct-arena? a))
           (emmu-direct-arena-closed? a)
           (fx< slot 0)
@@ -416,15 +416,15 @@
           0
           (let ((ph (u8vector-ref (emmu-direct-arena-thermo-phase a) slot))
                 (fl (u32vector-ref (emmu-direct-arena-flags a) slot)))
-            (if (or (not (fx= ph +emmu-native-phase-liquid+))
-                    (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
+            (if (or (not (fx= ph +emmu-direct-phase-liquid+))
+                    (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0))
               0
               (begin
                 (u32vector-set! (emmu-direct-arena-flags a) slot
-                                (bitwise-ior fl +emmu-native-flag-verified+))
+                                (bitwise-ior fl +emmu-direct-flag-verified+))
                 1))))))))
 
-(def (emmu-symbolic-escape-native! a (slot : :fixnum)
+(def (emmu-symbolic-escape-direct! a (slot : :fixnum)
                                    (idwr-halt-confirmed : :fixnum)
                                    (nvme-block-id : :fixnum))
   (if (or (not (emmu-direct-arena? a))
@@ -440,21 +440,21 @@
           0
           (let* ((ph (u8vector-ref (emmu-direct-arena-thermo-phase a) slot))
                  (fl (u32vector-ref (emmu-direct-arena-flags a) slot))
-                 (alive? (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0)))
-                 (ver?   (not (= (bitwise-and fl +emmu-native-flag-verified+) 0))))
+                 (alive? (not (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0)))
+                 (ver?   (not (= (bitwise-and fl +emmu-direct-flag-verified+) 0))))
             (if (and alive?
                      ver?
-                     (fx= ph +emmu-native-phase-liquid+)
+                     (fx= ph +emmu-direct-phase-liquid+)
                      (not (fx= idwr-halt-confirmed 0)))
               (begin
                 (u32vector-set! (emmu-direct-arena-phys-slab-id a) slot nvme-block-id)
-                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-symbolic+)
+                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-direct-phase-symbolic+)
                 (u32vector-set! (emmu-direct-arena-flags a) slot
-                                (bitwise-and fl (bitwise-not +emmu-native-flag-phys-pinned+)))
+                                (bitwise-and fl (bitwise-not +emmu-direct-flag-phys-pinned+)))
                 1)
               0)))))))
 
-(def (emmu-deterministic-recall-native! a (slot : :fixnum) expected-h-spine
+(def (emmu-deterministic-recall-direct! a (slot : :fixnum) expected-h-spine
                                         (restored-slab-id : :fixnum))
   (if (or (not (emmu-direct-arena? a))
           (emmu-direct-arena-closed? a)
@@ -466,25 +466,25 @@
     0
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-arena-closed-native? a)
+        (if (emmu-arena-closed-direct? a)
           0
           (let ((s0 (u32vector-ref (emmu-direct-arena-seq-ver a) slot))
                 (ph (u8vector-ref (emmu-direct-arena-thermo-phase a) slot))
                 (fl (u32vector-ref (emmu-direct-arena-flags a) slot)))
             (if (and (= (bitwise-and s0 3) 0)
-                     (fx= ph +emmu-native-phase-symbolic+)
-                     (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
+                     (fx= ph +emmu-direct-phase-symbolic+)
+                     (not (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0))
                      (%u8-slice-eq? (emmu-direct-arena-h-spine a) (fx* slot 32)
                                     expected-h-spine 0 32))
               (begin
                 (u32vector-set! (emmu-direct-arena-phys-slab-id a) slot restored-slab-id)
-                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-liquid+)
+                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-direct-phase-liquid+)
                 (u32vector-set! (emmu-direct-arena-flags a) slot
-                                (bitwise-ior fl +emmu-native-flag-phys-pinned+))
+                                (bitwise-ior fl +emmu-direct-flag-phys-pinned+))
                 1)
               0)))))))
 
-(def (emmu-cap-suspend-native a (slot : :fixnum) out-u32-3)
+(def (emmu-cap-suspend-direct a (slot : :fixnum) out-u32-3)
   (if (or (not (emmu-direct-arena? a))
           (emmu-direct-arena-closed? a)
           (fx< slot 0)
@@ -503,7 +503,7 @@
             (if (or (not (= (bitwise-and s0 3) 0))
                     (fx= gen 0)
                     (fx= dom 0)
-                    (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
+                    (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0))
               0
               (begin
                 (u32vector-set! out-u32-3 0 slot)
@@ -511,7 +511,7 @@
                 (u32vector-set! out-u32-3 2 dom)
                 1))))))))
 
-(def (emmu-cap-resume-native a (slot : :fixnum) (cap-gen : :fixnum) (cap-dom : :fixnum))
+(def (emmu-cap-resume-direct a (slot : :fixnum) (cap-gen : :fixnum) (cap-dom : :fixnum))
   (if (or (not (emmu-direct-arena? a))
           (emmu-direct-arena-closed? a)
           (fx< slot 0)
@@ -531,11 +531,11 @@
                      (fx> cap-dom 0)
                      (fx= sgen cap-gen)
                      (fx= sdom cap-dom)
-                     (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0)))
+                     (not (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0)))
               ph
               -1)))))))
 
-(def (emmu-firewall-rollback-native! a)
+(def (emmu-firewall-rollback-direct! a)
   (if (not (emmu-direct-arena? a))
     0
     (%with-arena-lock a
@@ -548,7 +548,7 @@
               (emmu-direct-arena-quarantined-set! a 1))
             (emmu-direct-arena-quarantined a)))))))
 
-(def (emmu-firewall-quarantined-native a)
+(def (emmu-firewall-quarantined-direct a)
   (if (not (emmu-direct-arena? a))
     1
     (%with-arena-lock a
@@ -557,7 +557,7 @@
           1
           (emmu-direct-arena-quarantined a))))))
 
-(def (emmu-firewall-reset-native! a)
+(def (emmu-firewall-reset-direct! a)
   (if (not (emmu-direct-arena? a))
     0
     (%with-arena-lock a
@@ -570,10 +570,10 @@
             1))))))
 
 ;; Truly lock-free P-core Plane-A 128-bit ghost-resonance scan (zero mutex, zero closures).
-(def (emmu-ghost-scan-native a query-sig (req-domain : :fixnum)
+(def (emmu-ghost-scan-direct a query-sig (req-domain : :fixnum)
                              (max-hamming : :fixnum) out5)
   (if (or (not (emmu-direct-arena? a))
-          (emmu-arena-closed-native? a)
+          (emmu-arena-closed-direct? a)
           (not (u8vector? query-sig))
           (fx< (u8vector-length query-sig) 16)
           (fx<= req-domain 0)
@@ -588,7 +588,7 @@
            (gen-v  (emmu-direct-arena-epoch-gen a))
            (gs-v   (emmu-direct-arena-ghost-sig a)))
       (let loop ((i 0) (found 0) (best-slot 0) (best-h 129) (best-gen 0))
-        (if (emmu-arena-closed-native? a)
+        (if (emmu-arena-closed-direct? a)
           0
           (if (fx>= i cap)
             (begin
@@ -607,13 +607,13 @@
                     (let ((d (%hamming128 gs-v (fx* i 16) query-sig 0)))
                       (atomic-fence (memory-order acquire))
                       (let ((s2 (atomic-fxbox-ref sbox (memory-order acquire))))
-                        (if (and (fx= s1 s2) (not (emmu-arena-closed-native? a)) (fx<= d max-hamming) (fx< d best-h))
+                        (if (and (fx= s1 s2) (not (emmu-arena-closed-direct? a)) (fx<= d max-hamming) (fx< d best-h))
                           (loop (fx+ i 1) 1 i d gen)
                           (loop (fx+ i 1) found best-slot best-h best-gen))))
                     (loop (fx+ i 1) found best-slot best-h best-gen)))
                 (loop (fx+ i 1) found best-slot best-h best-gen)))))))))
 
-(def (emmu-vm-record-hit-native! a (slot : :fixnum) (expert-id : :fixnum))
+(def (emmu-vm-record-hit-direct! a (slot : :fixnum) (expert-id : :fixnum))
   (if (or (not (emmu-direct-arena? a))
           (emmu-direct-arena-closed? a)
           (fx< slot 0)
@@ -644,7 +644,7 @@
 ;; Closed-Loop Escape-Velocity Orchestrator (`REQ-EMMU-15..16`):
 ;; Pure Scheme orchestration calling `Std.Algorithms` `interval-pruner-prune!`
 ;; (`IntervalBoundPruner.`) — 0 C FFI!
-(def (emmu-escape-execute-native! a s32-slab qg16 qa-f32 p-u32 p-f64
+(def (emmu-escape-execute-direct! a s32-slab qg16 qa-f32 p-u32 p-f64
                                   out-kept out-u32-14 out-f64-3)
   (if (or (not (emmu-direct-arena? a))
           (emmu-direct-arena-closed? a)
@@ -700,8 +700,8 @@
                                       (ok? (and (= (bitwise-and s0 3) 0)
                                                 (fx> gen 0)
                                                 (fx= dom req-dom)
-                                                (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))))
-                                      (ver (if (and ok? (not (= (bitwise-and fl +emmu-native-flag-verified+) 0))) 1 0)))
+                                                (not (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0))))
+                                      (ver (if (and ok? (not (= (bitwise-and fl +emmu-direct-flag-verified+) 0))) 1 0)))
                                  (vector q (if ok? 1 0) (if ok? 1 0) ver))))))))
                (quar        (vector-ref snap 0))
                (eff-fast    (if (and (not (fx= req-fast 0)) (fx= quar 0)) 1 0))
@@ -713,7 +713,7 @@
                (ghost-hit
                 (if (and (u8vector? qg16) (fx>= (u8vector-length qg16) 16))
                   (let ((gout (make-u32vector 5 0)))
-                    (if (and (fx= (emmu-ghost-scan-native a qg16 req-dom 32 gout) 1)
+                    (if (and (fx= (emmu-ghost-scan-direct a qg16 req-dom 32 gout) 1)
                              (not (fx= (u32vector-ref gout 0) 0)))
                       1 0))
                   0))
@@ -740,7 +740,7 @@
           (if (not s32-ok)
             0
             (let* (;; 5. MoE-bounded CopySpec draft window
-                   (w0 (smt-choose-draft-len req-w +smt-native-max-draft+
+                   (w0 (smt-choose-draft-len req-w +smt-index-max-draft+
                                              (if (fx= is-moe 0) 0 1)
                                              b-shared b-expert moe-uniq moe-k
                                              (if (fx> exp-acc 0) exp-acc 1)))
@@ -756,7 +756,7 @@
                                (fx= dred-clean 1)
                                (fx= tenant-ok 1)
                                (fx>= chosen-w 1)
-                               (fx<= chosen-w +smt-native-max-draft+)))
+                               (fx<= chosen-w +smt-index-max-draft+)))
                    (elided (if can-b cand-elide 0))
                    (jump   (if can-a cand-jump 0))
                    (saved  (fx+ elided jump))

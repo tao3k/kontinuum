@@ -26,7 +26,7 @@
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in "slice-residency-governor.ss"
-                 slice-residency-live-state)
+                 slice-residency-state)
         :tao3k/kontinuum/std/contracts/execution-platform-port-capability)
 
 (export
@@ -46,15 +46,15 @@
   exec-residency-think-step-budget
   exec-residency-ticket-wait-continue?
   ;; Live state adapter & fast-path helpers
-  execution-residency-live-state
-  exec-residency-live-decode-wave-admit?
-  exec-residency-live-decode-gamma
-  exec-residency-live-prewarm-admit?
-  exec-residency-live-engine-batch-admit?
-  exec-residency-live-dram-restore-admit?
-  exec-residency-live-mcone-stratum-width
-  exec-residency-live-think-step-budget
-  exec-residency-live-ticket-wait-continue?
+  execution-residency-state
+  exec-residency-current-decode-wave-admit?
+  exec-residency-current-decode-gamma
+  exec-residency-current-prewarm-admit?
+  exec-residency-current-engine-batch-admit?
+  exec-residency-current-dram-restore-admit?
+  exec-residency-current-mcone-stratum-width
+  exec-residency-current-think-step-budget
+  exec-residency-current-ticket-wait-continue?
   ;; Multi-platform generational device handle pool (pure Scheme, 0 FFI)
   (struct-out device-handle-token)
   (struct-out device-handle-pool)
@@ -223,69 +223,69 @@
 ;; 3. Live Residency State Adapter & Hot-Path Helpers
 ;; ============================================================================
 
-;; Adapts `slice-residency-live-state` (`(values admit-gpu? plvl mem-admit?)`)
+;; Adapts `slice-residency-state` (`(values admit-gpu? plvl mem-admit?)`)
 ;; into canonical `(values admit-gpu? mem-admit? plvl)`.
-(def (execution-residency-live-state)
-  (let-values (((admit-gpu? plvl mem-admit?) (slice-residency-live-state)))
+(def (execution-residency-state)
+  (let-values (((admit-gpu? plvl mem-admit?) (slice-residency-state)))
     (values admit-gpu? mem-admit? plvl)))
 
-(def (exec-residency-live-decode-wave-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+(def (exec-residency-current-decode-wave-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-decode-wave-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-decode-denials-b*))
       ok?)))
 
-(def (exec-residency-live-decode-gamma (req-gamma : :fixnum)
+(def (exec-residency-current-decode-gamma (req-gamma : :fixnum)
                                        (pol DefaultExecutionResidencyPolicy.)) => :fixnum
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (:- (exec-residency-decode-gamma pol req-gamma ag? ma? plvl) :fixnum)))
 
-(def (exec-residency-live-prewarm-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+(def (exec-residency-current-prewarm-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 2))
                  (if (exec-residency-prewarm-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-prewarm-skips-b*))
       ok?)))
 
-(def (exec-residency-live-engine-batch-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+(def (exec-residency-current-engine-batch-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-engine-batch-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-engine-denials-b*))
       ok?)))
 
-(def (exec-residency-live-dram-restore-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+(def (exec-residency-current-dram-restore-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-dram-restore-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-restore-denials-b*))
       ok?)))
 
-(def (exec-residency-live-mcone-stratum-width (req-width : :fixnum)
+(def (exec-residency-current-mcone-stratum-width (req-width : :fixnum)
                                               (pol DefaultExecutionResidencyPolicy.)) => :fixnum
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (let ((w (:- (exec-residency-mcone-stratum-width pol req-width ag? ma? plvl) :fixnum)))
       (when (and (fx> req-width 0) (fx= w 0))
         (%inc! *exec-res-mcone-denials-b*))
       w)))
 
-(def (exec-residency-live-think-step-budget (req-steps : :fixnum)
+(def (exec-residency-current-think-step-budget (req-steps : :fixnum)
                                             (pol DefaultExecutionResidencyPolicy.)) => :fixnum
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (let ((b (:- (exec-residency-think-step-budget pol req-steps ag? ma? plvl) :fixnum)))
       (when (fx< b req-steps)
         (%inc! *exec-res-think-clamps-b*))
       b)))
 
-(def (exec-residency-live-ticket-wait-continue? (yield-count : :fixnum)
+(def (exec-residency-current-ticket-wait-continue? (yield-count : :fixnum)
                                                 (max-yields : :fixnum := 0)
                                                 (pol DefaultExecutionResidencyPolicy.)) => :boolean
-  (let-values (((ag? ma? plvl) (execution-residency-live-state)))
+  (let-values (((ag? ma? plvl) (execution-residency-state)))
     (let ((ok? (if (exec-residency-ticket-wait-continue? pol ag? ma? plvl yield-count max-yields) #t #f)))
       (unless ok? (%inc! *exec-res-wait-aborts-b*))
       ok?)))
@@ -350,7 +350,7 @@
 ;;   - Bounds fresh allocations strictly by `(platform-max-device-bufs plat)`
 ;;   - Updates `free-list`, `live-bufs`, `gen`, and `slot-gens` in ONE atomic CAS.
 (def (device-handle-pool-acquire-buf! (pool : device-handle-pool) (n-bytes : :fixnum))
-  (if (or (fx<= n-bytes 0) (not (exec-residency-live-decode-wave-admit?)))
+  (if (or (fx<= n-bytes 0) (not (exec-residency-current-decode-wave-admit?)))
     (begin (%pool-record-denial! pool) #f)
     (let* ((sb  (device-handle-pool-state-b pool))
            (cap (platform-max-device-bufs (device-handle-pool-platform pool))))
@@ -429,7 +429,7 @@
     (fx= cur (device-handle-token-generation tok))))
 
 (def (device-handle-pool-bind-weight! (pool : device-handle-pool)) => :fixnum
-  (if (not (exec-residency-live-decode-wave-admit?))
+  (if (not (exec-residency-current-decode-wave-admit?))
     (begin (%pool-record-denial! pool) -1)
     (let* ((sb  (device-handle-pool-state-b pool))
            (cap (platform-max-weight-bindings (device-handle-pool-platform pool))))
@@ -446,7 +446,7 @@
                 (lp)))))))))
 
 (def (device-handle-pool-resolve-pso! (pool : device-handle-pool)) => :fixnum
-  (if (not (exec-residency-live-decode-wave-admit?))
+  (if (not (exec-residency-current-decode-wave-admit?))
     (begin (%pool-record-denial! pool) -1)
     (let* ((sb  (device-handle-pool-state-b pool))
            (cap (platform-max-dyn-psos (device-handle-pool-platform pool))))
@@ -480,15 +480,15 @@
 (.def ExecutionResidencyGovernorProto.
   feature-name:        'execution-residency-governor
   policy:              DefaultExecutionResidencyPolicy.
-  live-state:          execution-residency-live-state
+  live-state:          execution-residency-state
   mode:                exec-residency-mode
-  decode-wave-admit?:  exec-residency-live-decode-wave-admit?
-  decode-gamma:        exec-residency-live-decode-gamma
-  prewarm-admit?:      exec-residency-live-prewarm-admit?
-  engine-batch-admit?: exec-residency-live-engine-batch-admit?
-  dram-restore-admit?: exec-residency-live-dram-restore-admit?
-  mcone-stratum-width: exec-residency-live-mcone-stratum-width
-  think-step-budget:   exec-residency-live-think-step-budget
-  ticket-wait-cont?:   exec-residency-live-ticket-wait-continue?
+  decode-wave-admit?:  exec-residency-current-decode-wave-admit?
+  decode-gamma:        exec-residency-current-decode-gamma
+  prewarm-admit?:      exec-residency-current-prewarm-admit?
+  engine-batch-admit?: exec-residency-current-engine-batch-admit?
+  dram-restore-admit?: exec-residency-current-dram-restore-admit?
+  mcone-stratum-width: exec-residency-current-mcone-stratum-width
+  think-step-budget:   exec-residency-current-think-step-budget
+  ticket-wait-cont?:   exec-residency-current-ticket-wait-continue?
   telemetry:           execution-residency-telemetry-snapshot
   reset-telemetry!:    execution-residency-telemetry-reset!)

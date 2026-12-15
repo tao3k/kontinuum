@@ -13,7 +13,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  substrate-slice-default-governor
-                 substrate-slice-live-state
+                 substrate-slice-residency-state
                  substrate-slice-spec-verify-cap
                  substrate-slice-worker-fanout)
         (only-in :clan/poo/object .call)
@@ -69,7 +69,7 @@
                                (out-top-lps : :f64vector)
                                (max-workers : :fixnum := 4))
   => :fixnum
-  (:- (let-values (((srg-adm? srg-lvl srg-madm?) (substrate-slice-live-state)))
+  (:- (let-values (((srg-adm? srg-lvl srg-madm?) (substrate-slice-residency-state)))
     (let* ((num-reqs (vector-length descs-vec))
            (raw-max-w (fxmin (spec-policy-desc-max-w (active-spec-policy))
                              (fxmax 0 (fx- out-stride 1))))
@@ -244,7 +244,7 @@
                       (when exec-ok?
                         ;; Re-verify live residency state right before Metal submit
                         ;; so mid-Pass-1 breaker trips produce 0 post-trip GPU submissions.
-                        (let-values (((adm2? lvl2 madm2?) (substrate-slice-live-state)))
+                        (let-values (((adm2? lvl2 madm2?) (substrate-slice-residency-state)))
                           (if (fx< (substrate-slice-spec-verify-cap 0 adm2? lvl2 madm2?) 0)
                             (begin
                               (fx-counter-add! %spec-verify-pressure-denials 1)

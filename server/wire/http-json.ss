@@ -377,7 +377,7 @@
 ;; guaranteeing zero mid-flight wraparound clobber across concurrent sockets.
 (def (%write-sse-borrowed! writer (encode-into-fn : :procedure) (fallback-fn : :procedure))
   => :void
-  (let-values (((idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
+  (let-values (((idx buf) (still-wire-ring-try-borrow-slot! default-sse-wire-ring)))
     (if (fx>= idx 0)
       (unwind-protect
         (let ((len (:- (encode-into-fn (:- buf :u8vector)) :fixnum)))
@@ -386,7 +386,7 @@
             (let ((fb (:- (fallback-fn) :u8vector)))
               (host-transport-buffered-writer-write writer fb 0 (u8vector-length fb))))
           (host-transport-buffered-writer-flush! writer))
-        (still-wire-ring-release-slot! default-live-sse-wire-ring idx))
+        (still-wire-ring-release-slot! default-sse-wire-ring idx))
       (let ((fb (:- (fallback-fn) :u8vector)))
         (host-transport-buffered-writer-write writer fb 0 (u8vector-length fb))
         (host-transport-buffered-writer-flush! writer)))))
@@ -400,7 +400,7 @@
       (lambda (buf)
         (using (enc default-sse-encoder :- SseEncoderIface)
           (enc.encode-delta-into! buf 0 is-chat? req-id ts model-name choice-idx piece)))
-      (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name choice-idx piece)))))
+      (lambda () (encode-sse-delta-u8 is-chat? req-id ts model-name choice-idx piece)))))
 
 (def (write-sse-tool-call-deltas! writer
                                   (req-id : :string)
@@ -424,7 +424,7 @@
           (lambda (buf-h)
             (using (enc default-sse-encoder :- SseEncoderIface)
               (enc.encode-tool-hdr-into! buf-h 0 req-id ts-h model-name choice-idx idx tc-id fname)))
-          (lambda () (encode-live-sse-tool-hdr-u8 req-id ts-h model-name choice-idx idx tc-id fname)))
+          (lambda () (encode-sse-tool-hdr-u8 req-id ts-h model-name choice-idx idx tc-id fname)))
         (let ((alen (string-length fargs))
               (step 24))
           (let clp ((pos 0))
@@ -437,7 +437,7 @@
                   (lambda (buf-a)
                     (using (enc default-sse-encoder :- SseEncoderIface)
                       (enc.encode-tool-arg-into! buf-a 0 req-id ts-a model-name choice-idx idx seg)))
-                  (lambda () (encode-live-sse-tool-arg-u8 req-id ts-a model-name choice-idx idx seg)))
+                  (lambda () (encode-sse-tool-arg-u8 req-id ts-a model-name choice-idx idx seg)))
                 (clp end))))))
       (lp (cdr xs) (fx+ idx 1))))
   (write-sse-meta-chunk! writer req-id 'tool_calls kont-meta model-name usage-obj choice-idx #t))
@@ -466,7 +466,7 @@
         (lambda (buf)
           (using (enc default-sse-encoder :- SseEncoderIface)
             (enc.encode-meta-simple-into! buf 0 is-chat? req-id ts mstr choice-idx rstr)))
-        (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts mstr choice-idx rstr))))
+        (lambda () (encode-sse-meta-simple-u8 is-chat? req-id ts mstr choice-idx rstr))))
     (let* ((choice-obj
             (if is-chat?
               (hash ("index" choice-idx)

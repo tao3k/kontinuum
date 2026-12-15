@@ -61,7 +61,7 @@
                                 k-exp: (k-exp : :fixnum := 8)
                                 exp-accept: (exp-accept : :fixnum := 4)
                                 out-u32: (out-opt :? :t := #f))
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (let ((eff-req-w (mesh-residency-effective-draft-w
                        (fxmin req-w +smt-max-draft+) adm? madm? plvl)))
       (if (fx<= eff-req-w 0)
@@ -196,7 +196,7 @@
                               model-digest (quant-mode : :fixnum) tail4-u32
                               max-w: (max-w : :fixnum := +smt-max-draft+)
                               actor-name: (aname : :string := "kontinuum-spec/graft"))
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (let ((eff-w (mesh-residency-effective-draft-w
                    (fxmin max-w +smt-max-draft+) adm? madm? plvl)))
       (if (fx<= eff-w 0)

@@ -30,7 +30,7 @@
 
 (export
   epistemic-health-summary
-  epistemic-live-metrics-payload)
+  epistemic-metrics-payload)
 
 ;; Compact `/health` Boot Barrier & Epistemic Convergence readiness payload.
 (def (epistemic-health-summary (br : epistemic-bridge))
@@ -56,7 +56,7 @@
           ("frontier_rewind_epoch" (frontier-rewind-epoch fg)))))
 
 ;; JSON-ready `/metrics` payload exported under `"epistemic_serving_convergence"`.
-(def (epistemic-live-metrics-payload (br : epistemic-bridge))
+(def (epistemic-metrics-payload (br : epistemic-bridge))
   (let* ((ftel (epistemic-scheduler-telemetry (epistemic-bridge-frame-sched br)))
          (fg   (epistemic-bridge-frontier br))
          (gtel (frontier-governance-telemetry fg))
@@ -148,7 +148,7 @@
         ("effect_ledger_safe" (and (.@ spm effect-ledger-safe?) (tool-effect-ledger-safe? el)))
         ("handoff_firewall_safe" (causal-handoff-safe? hf))
         ("config_fence_safe" (turn-config-fence-safe? cf))
-        ("config_live_gen" (turn-config-fence-live-gen cf))
+        ("config_live_gen" (turn-config-fence-active-gen cf))
         ("config_gdn_soft_limit" (turn-config-fence-soft-limit cf))
         ("config_gdn_draining_pinned" (turn-config-fence-draining-pinned-count cf))
         ("config_policy_epoch" cl-pe) ("blocked_dirty_installs" cl-di) ("blocked_config_stale" cl-cs)

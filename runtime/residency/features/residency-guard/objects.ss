@@ -22,7 +22,7 @@
       (admit-model-residency := admit-model-residency)
       (release-model-residency := release-model-residency)
       (select-tdp-paced-qos-tier := select-tdp-paced-qos-tier)
-      (live-available-ram-admit? := live-available-ram-admit?)))
+      (available-ram-admit? := available-ram-admit?)))
 
 (def (EnableResidencyGuard (inherited :~ object?))
   (.o (:: self inherited)

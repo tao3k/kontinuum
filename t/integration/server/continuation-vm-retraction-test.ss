@@ -145,7 +145,7 @@
     ;; ------------------------------------------------------------------------
     (test-case "End-to-end fact-store retraction drains multi-branch VM surgically"
       (reset-continuation-vm-metrics!)
-      (let* ((fs  (make-live-fact-store))
+      (let* ((fs  (create-fact-store))
              (reg (make-parked-continuation-registry))
              (b0  (%mk-test-branch 0 12 0)) ;; affected at earliest pos=6 (also pos=9, prefix=2, suffix=10)
              (b1  (%mk-test-branch 1 12 0)) ;; immune sibling

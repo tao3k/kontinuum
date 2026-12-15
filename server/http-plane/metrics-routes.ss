@@ -122,7 +122,7 @@
           (telemetry-prometheus-lines BitPlaneFastWeightMopCollector.)
           (telemetry-prometheus-lines BitPlaneFastWeightEffectsCollector.)
           (telemetry-prometheus-lines BitPlaneFastWeightActorCollector.)
-          (telemetry-prometheus-lines LiveSubstrateActuatorCollector.)
+          (telemetry-prometheus-lines SubstrateActuatorCollector.)
           (telemetry-prometheus-lines ServingConvergenceActorCollector.)
           (telemetry-prometheus-lines ResidencyWaveGuardCollector.)
           (telemetry-prometheus-lines HttpFiveTierRouterCollector.)
@@ -403,7 +403,7 @@
             ("peak_rss_kb" (host-process-peak-rss-kb))
             ("adr74_overclock" (current-overclock-telemetry-payload))
             ("epistemic_serving_convergence"
-             (epistemic-live-metrics-payload (default-epistemic-bridge)))
+             (epistemic-metrics-payload (default-epistemic-bridge)))
             ("residency_wave_guard" (residency-wave-guard-metrics-hash))
             ("http_five_tier" (http-five-tier-telemetry-hash))
             ("device_span_actuator" (device-span-actuator-telemetry-hash))

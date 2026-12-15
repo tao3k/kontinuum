@@ -18,7 +18,7 @@
     (test-case "CPS SRAM-resident multi-layer Q4_0 FFN megakernel 0-ULP & speedup (B=2*cores, H=256, F=512, L=8)"
       (let* ((cores (crucible-active-gpu-cores))
              (B     (fx* cores 2))
-             (r     (run-cps-megakernel-live-metal-eval B 256 512 8 cores 2 8 3 20)))
+             (r     (run-cps-megakernel-metal-eval B 256 512 8 cores 2 8 3 20)))
         (displayln "CPS_MEGAKERNEL ok=" (hash-ref r 'ok? #f)
                    " zero_ulp=" (hash-ref r 'zero-ulp? #f)
                    " max_diff=" (hash-ref r 'max-diff -1.0)
@@ -37,7 +37,7 @@
     (test-case "Chunked SRAM-tiled large-hidden CPS FFN megakernel 0-ULP + 5x repeatability (H=2048, F=2048, L=2)"
       (let* ((cores (crucible-active-gpu-cores))
              (B     (fx* cores 2))
-             (r     (run-chunked-cps-megakernel-live-metal-eval
+             (r     (run-chunked-cps-megakernel-metal-eval
                       B: B H: 2048 F: 2048 L: 2 chunk-f: 1024 n-warps: 8 iters: 3)))
         (displayln "CHUNKED_CPS_SCALE ok=" (hash-ref r 'ok? #f)
                    " zero_ulp=" (hash-ref r 'zero-ulp? #f)
@@ -54,7 +54,7 @@
         (check (<= (hash-ref r 'sram-bytes 999999) 32768) => #t)
         ;; 2*H SRAM elimination of tg_d_acc unlocks H=2560 (OpenJEV-4B/Gemma-4) inside 32 KiB
         ;; AND dynamic persistent work-stealing (B=12 > active-tgs=4) preserves literal 0-ULP!
-        (let ((r2560 (run-chunked-cps-megakernel-live-metal-eval
+        (let ((r2560 (run-chunked-cps-megakernel-metal-eval
                        B: 12 H: 2560 F: 2048 L: 2 chunk-f: 1024 n-warps: 8 iters: 2 active-tgs: 4)))
           (displayln "CHUNKED_CPS_H2560_STEAL ok=" (hash-ref r2560 'ok? #f)
                      " zero_ulp=" (hash-ref r2560 'zero-ulp? #f)
@@ -70,7 +70,7 @@
         ;; 5x deterministic repeatability verification on live Metal 3
         (let lp ((k 0))
           (when (fx< k 5)
-            (let ((rk (run-cps-megakernel-live-metal-eval B 256 512 4 cores 2 8 1 4)))
+            (let ((rk (run-cps-megakernel-metal-eval B 256 512 4 cores 2 8 1 4)))
               (check (hash-ref rk 'ok? #f) => #t)
               (check (hash-ref rk 'zero-ulp? #f) => #t)
               (check (hash-ref rk 'max-diff 1.0) => 0.0)

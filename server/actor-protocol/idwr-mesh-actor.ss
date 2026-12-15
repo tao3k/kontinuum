@@ -9,7 +9,7 @@
 ;;; Compiler Execution Oracle (`REQ-IDWR-15`, `REQ-NAZAP-5`, ADR-0081):
 ;;;
 ;;;   1. Zero-Mutex Native `:std/actor` Selective Coalescing Core
-;;;      (`spawn-native-selective-coalescing-actor!`, `idwr-mesh-actor-call`,
+;;;      (`spawn-selective-coalescing-actor!`, `idwr-mesh-actor-call`,
 ;;;       `idwr-mesh-actor-call-async`, `stop-idwr-mesh-actor!`):
 ;;;      - Replaces the legacy external mutex/condvar/append-list queue with
 ;;;        Gerbil-Actor's own native `:std/actor` (`LocalActor`, zero-hop
@@ -48,7 +48,7 @@
 
 (export proto:/kontinuum-idwr-mesh
         (struct-out idwr-mesh-actor-handle)
-        spawn-native-selective-coalescing-actor!
+        spawn-selective-coalescing-actor!
         spawn-idwr-mesh-actor!
         idwr-mesh-actor-call
         idwr-mesh-actor-call-async
@@ -110,7 +110,7 @@
 ;;   batch-fn: (lambda (batch) ...) where each item is `#(args envelope)`
 ;;   single-fn: (lambda (op args envelope) -> keep-running?)
 ;;   on-stop!: (lambda ...) cleanup hook invoked once on exit
-(def (spawn-native-selective-coalescing-actor!
+(def (spawn-selective-coalescing-actor!
        (aname : :string)
        (batch-fn : :procedure)
        (single-fn : :procedure)
@@ -394,7 +394,7 @@
                  (%deliver-envelope-reply! env #t `((error . unknown-op) (op . ,op)))))))
           #t)))
 
-    (spawn-native-selective-coalescing-actor!
+    (spawn-selective-coalescing-actor!
       aname
       dispatch-decide-batch!
       handle-single!

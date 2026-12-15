@@ -30,7 +30,7 @@
       (implementation := 'residency-posix-shm-offheap-slab-ring-lane)
       (library := 'tao3k/kontinuum/runtime/residency/features/shm-slab-lane/interface)
       (shm-slab-lane-iface := (make-shm-slab-lane-iface))
-      (NativeDataPlaneLifecyclePolicy. := NativeDataPlaneLifecyclePolicy.)
+      (DataPlaneLifecyclePolicy. := DataPlaneLifecyclePolicy.)
       (open-shm-slab-ring! := open-shm-slab-ring!)
       (close-shm-slab-ring! := close-shm-slab-ring!)
       (shm-par-choose-workers := shm-par-choose-workers)

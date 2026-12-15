@@ -43,7 +43,7 @@
 
 (.def (WaveObserverCap. self [CapabilitySliceBase.])
   feature-name: 'wave-observer-capability
-  slice-name:   'residency.live-wave-observer
+  slice-name:   'residency.wave-observer
   .contract:    WaveObserverContract)
 
 (without-observation
@@ -68,22 +68,22 @@
 (def (register-wave-observer-capability! cap)
   (unless (wave-observer-capability? cap)
     (error "register-wave-observer-capability!: expected WaveObserverCap." cap))
-  (register-capability-slice! 'residency.live-wave-observer cap))
+  (register-capability-slice! 'residency.wave-observer cap))
 
 (def (unregister-wave-observer-capability!)
-  (unregister-capability-slice! 'residency.live-wave-observer))
+  (unregister-capability-slice! 'residency.wave-observer))
 
 (def (active-wave-observer-capability)
-  (active-capability-slice 'residency.live-wave-observer))
+  (active-capability-slice 'residency.wave-observer))
 
 (def (with-wave-observer-capability cap thunk)
   (unless (wave-observer-capability? cap)
     (error "with-wave-observer-capability: expected WaveObserverCap." cap))
-  (with-capability-slice 'residency.live-wave-observer cap thunk))
+  (with-capability-slice 'residency.wave-observer cap thunk))
 
 (def (invoke-wave-observer-cap! (batch-size : :fixnum) (wave-us : :fixnum)) => :void
   (when (and (fx> batch-size 0) (fx>= wave-us 0))
-    (let ((cap (active-capability-slice 'residency.live-wave-observer)))
+    (let ((cap (active-capability-slice 'residency.wave-observer)))
       (when cap
         ((.@ cap observe-wave!) batch-size wave-us))))
   (void))

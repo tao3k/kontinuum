@@ -121,7 +121,7 @@
                     g.siblings)
                   #f))
                ;; Fail closed mid-prefill if ResidencyWaveGuard or MemoryGovernor denied GPU!
-               ((let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
+               ((let-values (((adm? plvl _vs) (residency-wave-guard-horizon-state)))
                   (not (substrate-dispatch-fanout-admissible?
                          adm? plvl (memory-governor-admit-allowed?) g.n)))
                 (atomic-fxbox-fetch-add! *mc-pressure-denials* 1 (memory-order relaxed))
@@ -561,7 +561,7 @@
   (using (s st :- server-state)
     (try
       ;; Fail closed before building/enqueuing multi-choice fanout under breaker OPEN / critical!
-      (let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
+      (let-values (((adm? plvl _vs) (residency-wave-guard-horizon-state)))
         (if (not (substrate-dispatch-fanout-admissible?
                    adm? plvl (memory-governor-admit-allowed?) n-choices))
           (begin

@@ -29,7 +29,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-ticket-wait-continue?)
+                 exec-residency-current-ticket-wait-continue?)
         :tao3k/kontinuum/profiles/platforms/platform-profile
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start! host-thread-yield!))
 
@@ -341,7 +341,7 @@
             (lp (+ s 1) y))
            ((not yield?)
             (lp s y))
-           ((not (exec-residency-live-ticket-wait-continue? y 0))
+           ((not (exec-residency-current-ticket-wait-continue? y 0))
             (wait-fn ticket)) ; residency breaker OPEN or yield budget exhausted — drain cleanly
            (else
             (%sched-state-fiber-yields-set! st (+ (%sched-state-fiber-yields st) 1))

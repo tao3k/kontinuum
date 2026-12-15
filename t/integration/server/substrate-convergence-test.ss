@@ -27,6 +27,7 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
@@ -102,11 +103,11 @@
     (else (string-append "t" (number->string tid)))))
 
 ;; ============================================================================
-;; Declarative `Std.Testing` POO Specification (`LiveSubstrateEngine.`)
+;; Declarative `Std.Testing` POO Specification (`SubstrateEngine.`)
 ;; ============================================================================
 
-(define-algorithm-spec LiveSubstrateConvergenceSpec. [AlgorithmVerificationSpec.]
-  (engine: LiveSubstrateEngine.)
+(define-algorithm-spec SubstrateConvergenceSpec. [AlgorithmVerificationSpec.]
+  (engine: SubstrateEngine.)
   (feature: 'live-substrate-convergence-kernel)
 
   (properties
@@ -168,17 +169,17 @@
       (class: 'O-const)
       (sizes: (16 64 256 1024))
       (setup: (n)
-        (cons (make-live-tier-selection-ctx #f #f #f (fxmodulo n 8) #t #f)
+        (cons (make-tier-selection-ctx #f #f #f (fxmodulo n 8) #t #f)
               (make-dfa-auto-spec-req #t 6 12 16 4)))
       (op: (pair _n)
-        (let ((ctx (:- (car pair) live-tier-selection-ctx))
+        (let ((ctx (:- (car pair) tier-selection-ctx))
               (req (:- (cdr pair) dfa-auto-spec-req)))
           (let lp ((i 0) (acc 0))
             (if (fx>= i 128)
               acc
               (begin
-                (select-live-serving-tier-fast LiveSubstrateEngine. LiveKbpBitPlaneRegime. ctx)
-                (admit-dfa-auto-spec-span?-fast LiveSubstrateEngine. DfaForcedSpanRegime. req)
+                (select-serving-tier-fast SubstrateEngine. KbpBitPlaneRegime. ctx)
+                (admit-dfa-auto-spec-span?-fast SubstrateEngine. DfaForcedSpanRegime. req)
                 (lp (fx+ i 1) (fx+ acc (compute-dfa-auto-spec-cap 10 12 16 4))))))))))
 
   (benchmarks
@@ -187,19 +188,19 @@
       (warmup: 30)
       (samples: 3)
       (setup: ()
-        (make-live-tier-selection-ctx #f #t #f 0 #f #f))
+        (make-tier-selection-ctx #f #t #f 0 #f #f))
       (op: (ctx)
         (let lp ((i 0) (acc 0))
           (if (fx>= i 32)
             acc
             (begin
-              (select-live-serving-tier-fast
-                LiveSubstrateEngine. LiveKbpBitPlaneRegime. (:- ctx live-tier-selection-ctx))
+              (select-serving-tier-fast
+                SubstrateEngine. KbpBitPlaneRegime. (:- ctx tier-selection-ctx))
               (lp (fx+ i 1) (fx+ acc 1)))))))))
 
 (define-algorithm-test-suite live-substrate-convergence-spec-test
   "Live Substrate Actuator, DFA Auto-Spec & 5-Tier Convergence `Std.Testing` Spec"
-  LiveSubstrateConvergenceSpec.)
+  SubstrateConvergenceSpec.)
 
 ;; ============================================================================
 ;; Main Integration & Adversarial Test Suite
@@ -209,7 +210,7 @@
   (test-suite "Live Substrate Actuator, DFA Auto-Spec & 5-Tier Convergence"
 
     (test-case "1. Bilinear KBP Plane-0 / Lazy Plane-1 exact 0-ULP parity (skip & flip recovery)"
-      (reset-live-substrate-telemetry!)
+      (reset-substrate-telemetry!)
       ;; 1a. Separated matrix skips Plane-1 with 0 bytes read
       (let-values (((dec-if dec-raw) (%make-separated-kbp-decoder)))
         (let ((pr (using (d dec-if :- ProgressiveBitPlaneIface)
@@ -275,11 +276,11 @@
             (check (s32vector-ref out 0) => 20))
           ;; Plane-2 lock-free CLOS-MOP fast path checks
           (check (admit-dfa-auto-spec-span?-fast
-                   LiveSubstrateEngine. DfaForcedSpanRegime.
+                   SubstrateEngine. DfaForcedSpanRegime.
                    (make-dfa-auto-spec-req #t 8 12 16 4))
                  => #t)
           (check (admit-dfa-auto-spec-span?-fast
-                   LiveSubstrateEngine. DfaForcedSpanRegime.
+                   SubstrateEngine. DfaForcedSpanRegime.
                    (make-dfa-auto-spec-req #f 8 12 16 4))
                  => #f))))
 
@@ -483,7 +484,7 @@
       (let ((lines (build-std-telemetry-prometheus-metrics)))
         (check (fx> (length lines) 490) => #t)
         (check (pair? (filter (lambda (ln) (string-contains ln "live_substrate_")) lines)) => #t)
-        (check (pair? (filter (lambda (ln) (string-contains ln "live_conv_")) lines)) => #t))
+        (check (pair? (filter (lambda (ln) (string-contains ln "serving_conv_")) lines)) => #t))
       ;; Adversarial refinement mutant rejections
       (let-values (((ok1 r1)
                     (verify-serving-convergence-refinement-trace
@@ -511,7 +512,7 @@
         (check r4 => 'inv-lane-b-zero-stall-violated)))
 
     (test-case "8. Zero-GC 4000-op Plane-2 lock-free hot path verification"
-      (let ((ctx (make-live-tier-selection-ctx #f #t #f 4 #t #f))
+      (let ((ctx (make-tier-selection-ctx #f #t #f 4 #t #f))
             (req (make-dfa-auto-spec-req #t 8 12 16 4)))
         (##gc)
         (let ((gc0 (f64vector-ref (##process-statistics) 6)))
@@ -521,11 +522,11 @@
                 (check hits => 4000)
                 (check (fl= gc1 gc0) => #t))
               (begin
-                (admit-dfa-auto-spec-span?-fast LiveSubstrateEngine. DfaForcedSpanRegime. req)
+                (admit-dfa-auto-spec-span?-fast SubstrateEngine. DfaForcedSpanRegime. req)
                 (compute-dfa-auto-spec-cap 10 12 16 4)
                 (lp (fx+ i 1)
-                    (if (eq? (select-live-serving-tier-fast
-                               LiveSubstrateEngine. LiveKbpBitPlaneRegime. ctx)
+                    (if (eq? (select-serving-tier-fast
+                               SubstrateEngine. KbpBitPlaneRegime. ctx)
                              'tier-1-fastweight-full)
                       (fx+ hits 1) hits))))))))
 
@@ -576,9 +577,10 @@
                             (make-serving-convergence-trace-event 'abort-dred 'tier-4-kbp-progressive 0 16 4 0 5 10 0 0 0 #t 1 0 #t)))))
         (check ok-mut => #f)
         (check r-mut => 'inv-aborted-dred-done-nonzero-violated))
-      ;; 9c. Dynamic hardware-core coordinator sharding (`nshards == ##current-vm-processor-count`)
-      (let ((sup (start-serving-convergence-supervisor!)))
-        (unwind-protect
-          (check (serving-convergence-supervisor-shard-count sup)
-                 => (fxmax 1 (##current-vm-processor-count)))
-          (stop-serving-convergence-supervisor! sup))))))
+      ;; 9c. Dynamic hardware-core coordinator sharding (`nshards == adaptive serving mesh shards`)
+      (let-values (((exp-shards _nlb _hw) (resolve-adaptive-serving-mesh-shards)))
+        (let ((sup (start-serving-convergence-supervisor!)))
+          (unwind-protect
+            (check (serving-convergence-supervisor-shard-count sup)
+                   => exp-shards)
+            (stop-serving-convergence-supervisor! sup)))))))

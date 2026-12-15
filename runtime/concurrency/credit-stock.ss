@@ -19,7 +19,7 @@
         "./continuation-registry.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-send))
 
-(export +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+
+(export +CREDIT-STOCK-CONCURRENT-TABLE+
         +LEASE-ACTIVE+ +LEASE-RELEASED+ +LEASE-HIBERNATED+
         +FLIGHT-ACTIVE+ +FLIGHT-COMPLETED+ +FLIGHT-TAKEN-OVER+
         (struct-out stock-4d) stock-4d-zero stock-4d-fits? stock-4d-add
@@ -39,7 +39,7 @@
         flight-register-waiter! flight-try-complete! flight-try-takeover!
         flight-claim-node-disconnect! takeover-tracker-stats)
 
-(def +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+ 1)
+(def +CREDIT-STOCK-CONCURRENT-TABLE+ 1)
 (def +LEASE-ACTIVE+ 0)
 (def +LEASE-RELEASED+ 1)
 (def +LEASE-HIBERNATED+ 2)
@@ -392,7 +392,7 @@
 (def (credit-ledger-stats (ledger : credit-ledger)) => :list
   (using (lg ledger :- credit-ledger)
     (let ((nids (:- (with-completion-fifo-gate lg.reg-mu (reverse lg.node-ids)) :list)))
-      `((native-concurrent-table . ,+NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+)
+      `((native-concurrent-table . ,+CREDIT-STOCK-CONCURRENT-TABLE+)
         (all-conserved . ,(credit-ledger-all-conserved? ledger))
         (node-count . ,(length nids))
         (total-acquires . ,(fx-counter-ref lg.total-acquires-b))

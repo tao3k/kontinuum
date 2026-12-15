@@ -111,7 +111,7 @@
     ((0) 'hold) ((1) 'activate-cold-tier) ((2) 'restore-full)
     (else 'suspend-host)))
 
-(def (%ssf-probe-live-uma ov-uma? ov-avail ov-press ov-probe-ok?)
+(def (%ssf-probe-uma ov-uma? ov-avail ov-press ov-probe-ok?)
   (if ov-uma?
     (values (%u32-nonneg ov-avail) (%u32-nonneg ov-press) (if ov-probe-ok? #t #f))
     (let ((uma (make-u32vector 4 0)))
@@ -173,7 +173,7 @@
                                    min-reserve-bytes: (min-reserve +ssf-default-min-reserve-bytes+)
                                    fallback-bytes: (fallback-bytes +ssf-default-fallback-bytes+))
   (let-values (((avail-mib press-lvl probe-ok?)
-                (%ssf-probe-live-uma ov-uma? ov-avail ov-press ov-probe-ok?)))
+                (%ssf-probe-uma ov-uma? ov-avail ov-press ov-probe-ok?)))
     (call-with-values
       (lambda ()
         (ssf-plan-stream-start-pure
@@ -219,7 +219,7 @@
                                     min-reserve-bytes: (min-reserve +ssf-default-min-reserve-bytes+)
                                     fallback-bytes: (fallback-bytes +ssf-default-fallback-bytes+))
   (let-values (((avail-mib press-lvl probe-ok?)
-                (%ssf-probe-live-uma ov-uma? ov-avail ov-press ov-probe-ok?)))
+                (%ssf-probe-uma ov-uma? ov-avail ov-press ov-probe-ok?)))
     (call-with-values
       (lambda ()
         (ssf-plan-stream-resume-pure

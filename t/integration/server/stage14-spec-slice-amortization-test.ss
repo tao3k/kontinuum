@@ -188,7 +188,7 @@
           (reset-layer-slice-continuation-metrics!)
           (c-kont-batch-reset bctx)
           (c-kont-batch-push-unmasked bctx sk 0 7)
-          (check (execute-live-sliced-wave! eng bctx 4 '(2) 1 1 'decode) => 1)
+          (check (execute-sliced-wave! eng bctx 4 '(2) 1 1 'decode) => 1)
           (let ((tok-k (c-kont-batch-result-token bctx 0))
                 (h-k   (c-kont-engine-batch-logits-fnv64 eng 0))
                 (sm    (layer-slice-continuation-metrics)))

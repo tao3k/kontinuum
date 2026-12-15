@@ -347,7 +347,7 @@
               raw-cap))
            ;; Live residency sub-wave firewall & antitone batch contraction.
            (batch-cap
-            (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+            (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                   (vm-residency-spec-subwave-cap base-cap ag? ma? lvl))
                 :fixnum))
            (tot-slots (fx* n out-stride))
@@ -450,7 +450,7 @@
                                 (base-off : :fixnum := 0))
   => :list
   ;; Clamp counterfactual top-K fork width under live residency pressure.
-  (let ((eff-k (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+  (let ((eff-k (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                      (vm-residency-counterfactual-fork-cap target-k ag? ma? lvl))
                    :fixnum)))
     (:- (with-certified-effects
@@ -490,8 +490,8 @@
     (let* ((rlen (vector-length rows-vec))
            (max-toks (program-budget-max-tokens sp.budget))
            ;; Contract speculative width under pressure; fail closed on OPEN before alloc.
-           (live-ok? (vm-residency-live-gpu-wave-admissible?))
-           (gov-w (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+           (live-ok? (vm-residency-current-gpu-wave-admissible?))
+           (gov-w (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                         (vm-residency-spec-draft-width sp.speculative-w ag? ma? lvl))
                       :fixnum)))
       (if (not live-ok?)

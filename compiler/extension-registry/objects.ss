@@ -210,7 +210,7 @@
              (all-compliant? #t)
              (total-tokens 0)
              (released? #f))
-        (def (cleanup-native-handles!)
+        (def (cleanup-extension-handles!)
           (unless released?
             (set! released? #t)
             (let free-b ((b 0 :- :fixnum))
@@ -300,7 +300,7 @@
                 (when root
                   (let ((r root)) (set! root #f) (substrate-cap-seq-release-all! r)))
                 (let ((live-after (substrate-cap-arena-live-blocks arena)))
-                  (cleanup-native-handles!)
+                  (cleanup-extension-handles!)
                   (make-approved-plan-report
                     (regime-context-name regime)
                     kernel-name
@@ -311,7 +311,7 @@
                     all-compliant?
                     c-token-us
                     live-after)))))
-          (lambda () (cleanup-native-handles!)))))))
+          (lambda () (cleanup-extension-handles!)))))))
 
 ;;; End-to-End Verification Closed Loop:
 ;;;   Compute Graph IR (POO Incremental Repair)

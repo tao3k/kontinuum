@@ -99,7 +99,7 @@
         (check (run-dynamic-stage-chain pipe slab0 (vector #f #f)) => 4)))
 
     (test-case "Live Chase-Lev Actor-Fanout wave cascade 1W == 8W bit-exact parity & async overlap"
-      (reset-live-spec-memo-index!)
+      (reset-spec-memo-index!)
       (let* ((R 16)
              (stride 65)
              (mdig 9912345)

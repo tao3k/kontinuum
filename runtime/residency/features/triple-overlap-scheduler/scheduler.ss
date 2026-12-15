@@ -125,7 +125,7 @@
                                gpu-thunk pcore-fn ecore-thunk)
   (when (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 1)
     (error "triple-overlap-coordinator already closed"))
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (if (not (mesh-residency-triple-overlap-admissible? adm? madm? plvl))
       (begin
         (atomic-fxbox-fetch-add! c.suppressions-b 1 (memory-order relaxed))

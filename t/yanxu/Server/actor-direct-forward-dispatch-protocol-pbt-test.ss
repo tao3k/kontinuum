@@ -17,7 +17,7 @@
 ;;;     settlement, duplicate suppression, stale-seqno rejection, and end-to-end
 ;;;     `cluster-router` single-hop `LocalActor` forwarding (`cluster-router.ss`).
 
-(export NativeActorDirectForwardDispatchSpec.
+(export ActorDirectForwardDispatchSpec.
         actor-direct-forward-dispatch-protocol-pbt-test
         actor-direct-forward-dispatch-protocol-unit-test)
 
@@ -42,7 +42,7 @@
     (if p (cdr p) defval)))
 
 ;; Pure O(1) engine for `Std.Testing` complexity harness.
-(.def (NativeActorDirectForwardDispatchEngine. @ [AlgorithmEngineBase.])
+(.def (ActorDirectForwardDispatchEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-direct-forward-dispatch-protocol
   execute: (lambda (_input)
              (compute-adaptive-dispatch-workers 8 4 0 32 #f)))
@@ -75,8 +75,8 @@
               '() (list 'mock-eng node-tag) #f)))
     (LocalActor th)))
 
-(define-algorithm-spec NativeActorDirectForwardDispatchSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorDirectForwardDispatchEngine.)
+(define-algorithm-spec ActorDirectForwardDispatchSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorDirectForwardDispatchEngine.)
   (feature: 'actor-direct-forward-dispatch-protocol)
 
   (properties
@@ -217,7 +217,7 @@
 
 (define-algorithm-test-suite actor-direct-forward-dispatch-protocol-pbt-test
   "Native Actor Direct-Forward & Persistent Dispatch Pool PBT, O-const & Microbench"
-  NativeActorDirectForwardDispatchSpec.)
+  ActorDirectForwardDispatchSpec.)
 
 (def actor-direct-forward-dispatch-protocol-unit-test
   (test-suite "ActorDirectForwardDispatchProtocol adversarial unit tests"

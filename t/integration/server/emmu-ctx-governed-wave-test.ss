@@ -57,7 +57,7 @@
 
     (test-case "1. Live native Mach VM UMA headroom probe & fixnum capability mask"
       (let ((caps (ctx-governed-wave-caps))
-            (uma  (probe-live-uma-headroom)))
+            (uma  (probe-uma-headroom)))
         (check (fixnum? caps) => #t)
         (check (= caps +cgw-cap-all+) => #t)
         (check (emmu-has-ctx-governed-wave?) => #t)

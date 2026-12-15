@@ -27,7 +27,7 @@
 
 (export +vpt-megawave-cap-merkle-4096+
         +vpt-megawave-cap-spine-join+
-        +vpt-megawave-cap-metal3-live+
+        +vpt-megawave-cap-metal3+
         +vpt-megawave-cap-online-exfold+
         vpt-megawave-caps
         emmu-has-vpt-megawave?
@@ -67,7 +67,7 @@
 
 (def +vpt-megawave-cap-merkle-4096+   1)
 (def +vpt-megawave-cap-spine-join+    2)
-(def +vpt-megawave-cap-metal3-live+   4)
+(def +vpt-megawave-cap-metal3+   4)
 (def +vpt-megawave-cap-online-exfold+ 8)
 
 (def (vpt-megawave-caps) => :fixnum

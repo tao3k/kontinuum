@@ -37,7 +37,7 @@
   (test-suite "Dual-Node Loopback TCP Epistemic Trace-JIT Byzantine Gossip Mesh E2E"
 
     (test-case "1. Live TCP Red-Team Fail-Closed Gates, Replay 409 & Post-Compaction 5x Repeatability"
-      (reset-live-spec-memo-index!)
+      (reset-spec-memo-index!)
       (reset-trace-jit-gossip-wire-default-replay!)
       (let* ((model-fp #x55AA12345678)
              (other-fp #x99EE87654321)
@@ -207,5 +207,5 @@
           (begin
             (stop-byzantine-gossip-peer-listener! lst-a)
             (stop-byzantine-gossip-peer-listener! lst-b)
-            (reset-live-spec-memo-index!)
+            (reset-spec-memo-index!)
             (reset-trace-jit-gossip-wire-default-replay!)))))))

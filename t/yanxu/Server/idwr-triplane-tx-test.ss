@@ -178,7 +178,7 @@
                            (encode-fast-rpc-idwr-decide
                              "idwr-remote-eval" 42 77 2 slot conf-m 0 seq +frpc-flag-reply+)))))))
                (proposer
-                 (make-native-gpu-proposer-engine
+                 (make-gpu-proposer-engine
                    'openjev-gpu-proposer
                    OpenJev4bDecisionProfile.
                    (s32vector 101 202 303)
@@ -245,7 +245,7 @@
                    (_ (when (file-exists? pack3-path) (delete-file pack3-path)))
                    (pack3 (idwr-packstore-open pack3-path))
                    (fail-prop
-                     (make-native-gpu-proposer-engine
+                     (make-gpu-proposer-engine
                        'fail-gpu-prop OpenJev4bDecisionProfile. (s32vector 101 202)
                        (lambda (_toks _ctx)
                          (list

@@ -231,7 +231,7 @@
                                   (finish-fn : :procedure))
   => :list
   (using (s st :- server-state)
-    (let*-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+    (let*-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-horizon-state)))
       (let* ((spec-ok? (wave-horizon-spec-admissible? rwg-admit? rwg-lvl))
              (_ (unless spec-ok?
                   (.call (default-wave-horizon-governor) record-pressure-collapse!)))

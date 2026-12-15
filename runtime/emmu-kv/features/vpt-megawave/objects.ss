@@ -7,10 +7,10 @@
 (import (only-in :clan/poo/object .o object?)
         :tao3k/kontinuum/runtime/emmu-kv/vpt-megawave)
 
-(export EmmuVptMegawaveLiveExports
-        EnableEmmuVptMegawaveLive)
+(export EmmuVptMegawaveExports
+        EnableEmmuVptMegawave)
 
-(def EmmuVptMegawaveLiveExports
+(def EmmuVptMegawaveExports
   (.o (feature := 'vpt-megawave)
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/vpt-megawave/interface)
       (emmu-has-vpt-megawave? := emmu-has-vpt-megawave?)
@@ -21,6 +21,6 @@
       (refresh-vpt-online-exfold-slc! := refresh-vpt-online-exfold-slc!)
       (execute-vpt-megawave-2bank-overlapped-fanout! := execute-vpt-megawave-2bank-overlapped-fanout!)))
 
-(def (EnableEmmuVptMegawaveLive (inherited :~ object?))
+(def (EnableEmmuVptMegawave (inherited :~ object?))
   (.o (:: self inherited)
-      (vpt-megawave := EmmuVptMegawaveLiveExports)))
+      (vpt-megawave := EmmuVptMegawaveExports)))

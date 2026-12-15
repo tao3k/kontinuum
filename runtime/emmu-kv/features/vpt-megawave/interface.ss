@@ -5,13 +5,13 @@
 ;;; Yuanxu Feature declaration for `(emmu +vpt-megawave)` (ADR-0110).
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EmmuVptMegawaveLiveFeatureContract)
-        (only-in "./objects.ss" EnableEmmuVptMegawaveLive))
+        (only-in "./types.ss" EmmuVptMegawaveFeatureContract)
+        (only-in "./objects.ss" EnableEmmuVptMegawave))
 
 (export Feature)
 
 (.def Feature
   requires: '()
   implied-modules: '()
-  refine: EnableEmmuVptMegawaveLive
-  contract: EmmuVptMegawaveLiveFeatureContract)
+  refine: EnableEmmuVptMegawave
+  contract: EmmuVptMegawaveFeatureContract)

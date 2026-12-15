@@ -7,9 +7,9 @@
 (import (only-in :clan/poo/object .ref .slot? object?)
         (only-in :clan/poo/type define-type Type.))
 
-(export EmmuVptMegawaveLiveFeatureContract)
+(export EmmuVptMegawaveFeatureContract)
 
-(define-type (EmmuVptMegawaveLiveFeatureContract @ Type.)
+(define-type (EmmuVptMegawaveFeatureContract @ Type.)
   identity: 'emmu/vpt-megawave-feature
   .element?: (lambda (scope)
                (and (object? scope)

@@ -48,8 +48,8 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/think-stream
                  ascent-think-stage-forced-drafts!))
 
-(export ensure-live-spec-memo-index!
-        reset-live-spec-memo-index!
+(export ensure-spec-memo-index!
+        reset-spec-memo-index!
         ensure-cascade-slab-pool!
         spec-memo-hits-count
         spec-trace-jit-hits-count
@@ -65,9 +65,9 @@
         spec-cascade-propose-drafts-with-slab!
         spec-cascade-propose-wave-fanout!)
 
-(def *live-smt-slot*       (create-spec-lease-slot 'kont-live-smt))
-(def *live-trace-jit-gate* (make-completion-fifo-gate 'kont-live-trace-jit))
-(def *live-trace-jit-table* (make-hash-table))
+(def *smt-active-slot*       (create-spec-lease-slot 'kont-live-smt))
+(def *trace-jit-gate* (make-completion-fifo-gate 'kont-live-trace-jit))
+(def *trace-jit-table* (make-hash-table))
 (def *cascade-slab-pool-box* (make-atomic-box #f))
 (def *spec-memo-hits* (make-atomic-fxbox 0))
 (def *spec-trace-jit-hits* (make-atomic-fxbox 0))
@@ -79,13 +79,13 @@
 ;; Wait-free Trace-JIT policy check derived from `DynamicConfig` (`epistemic-annihilation` domain).
 ;; When no `DynamicConfig` runtime is mounted (`#f`), standalone callers keep default enabled behavior;
 ;; when mounted, `trace-jit-enabled = #f` strictly gates recording/proposal/gossip (Lean 4 Theorem 58).
-(def (%live-trace-jit-allowed?) => :boolean
+(def (%trace-jit-allowed?) => :boolean
   (let ((d (active-serve-epistemic-annihilation-desc)))
     (if (epistemic-annihilation-desc? d)
       (and (epistemic-annihilation-desc-trace-jit-enabled d) #t)
       #t)))
 
-(def (%live-trace-jit-anchor-window) => :fixnum
+(def (%trace-jit-anchor-window) => :fixnum
   (let ((d (active-serve-epistemic-annihilation-desc)))
     (if (epistemic-annihilation-desc? d)
       (let ((w (epistemic-annihilation-desc-trace-jit-anchor-window d)))
@@ -111,7 +111,7 @@
           (trace-jit-max-entries            := (epistemic-annihilation-desc-trace-jit-max-entries d))
           (trace-jit-max-candidates         := (epistemic-annihilation-desc-trace-jit-max-candidates d))))))
 
-(def (%ensure-live-trace-jit-locked! (model-digest : :integer)) => epistemic-trace-jit
+(def (%ensure-trace-jit-locked! (model-digest : :integer)) => epistemic-trace-jit
   (let* ((d       (active-serve-epistemic-annihilation-desc))
          (aw      (if (epistemic-annihilation-desc? d)
                     (epistemic-annihilation-desc-trace-jit-anchor-window d)
@@ -122,7 +122,7 @@
          (max-ent (if (epistemic-annihilation-desc? d)
                     (epistemic-annihilation-desc-trace-jit-max-entries d)
                     512))
-         (cur     (hash-get *live-trace-jit-table* model-digest)))
+         (cur     (hash-get *trace-jit-table* model-digest)))
     (if (and (epistemic-trace-jit? cur)
              (fx= (epistemic-trace-jit-anchor-window (:- cur epistemic-trace-jit)) aw)
              (fx= (epistemic-trace-jit-promote-hits (:- cur epistemic-trace-jit)) phits)
@@ -133,13 +133,13 @@
                      anchor-window: aw
                      promote-hits: phits
                      max-entries: max-ent)))
-        (hash-put! *live-trace-jit-table* model-digest fresh)
+        (hash-put! *trace-jit-table* model-digest fresh)
         fresh))))
 
-(def (%open-live-smt-index!)
+(def (%open-smt-index!)
   (open-spec-memo-index! cap-traces: 1024 max-trace-len: 512))
 
-(def (%close-live-smt-index! cur) => :void
+(def (%close-smt-index! cur) => :void
   (when (spec-memo-index? cur)
     (close-spec-memo-index! (:- cur spec-memo-index)))
   (void))
@@ -172,14 +172,14 @@
           np
           (:- prev worker-slab-pool))))))
 
-(def (ensure-live-spec-memo-index!) => spec-memo-index
-  (:- (spec-lease-slot-ensure-ref! *live-smt-slot* %open-live-smt-index! %close-live-smt-index!)
+(def (ensure-spec-memo-index!) => spec-memo-index
+  (:- (spec-lease-slot-ensure-ref! *smt-active-slot* %open-smt-index! %close-smt-index!)
       spec-memo-index))
 
-(def (reset-live-spec-memo-index!) => :void
-  (spec-lease-slot-clear! *live-smt-slot*)
-  (with-completion-fifo-gate *live-trace-jit-gate*
-    (hash-clear! *live-trace-jit-table*))
+(def (reset-spec-memo-index!) => :void
+  (spec-lease-slot-clear! *smt-active-slot*)
+  (with-completion-fifo-gate *trace-jit-gate*
+    (hash-clear! *trace-jit-table*))
   (void))
 
 ;; Extract trailing `count` non-negative tokens from `hist[start .. start+count-1]`.
@@ -195,12 +195,12 @@
               (u32vector-set! out i tk)
               (lp (fx+ i 1)))))))))
 
-(def (%live-trace-jit-record! (model-digest : :integer)
+(def (%trace-jit-record! (model-digest : :integer)
                               (hist : :s32vector)
                               (hlen : :fixnum)
                               (session-id #f)) => :void
-  (when (%live-trace-jit-allowed?)
-    (let ((aw (%live-trace-jit-anchor-window)))
+  (when (%trace-jit-allowed?)
+    (let ((aw (%trace-jit-anchor-window)))
       (when (fx>= hlen (fx+ aw 4))
         (let* ((span-len (fxmin 48 (fx- hlen aw)))
                (span-off (fx- hlen span-len))
@@ -208,28 +208,28 @@
                (anc-u32  (%extract-nonneg-u32-slice hist anc-off aw))
                (span-u32 (and anc-u32 (%extract-nonneg-u32-slice hist span-off span-len))))
           (when (and anc-u32 span-u32)
-            (with-completion-fifo-gate *live-trace-jit-gate*
-              (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
+            (with-completion-fifo-gate *trace-jit-gate*
+              (let ((jit (%ensure-trace-jit-locked! model-digest)))
                 (trace-jit-record-verified-span!
                   jit anc-u32 span-u32 session-id: session-id))))))))
   (void))
 
-(def (%live-trace-jit-propose! (model-digest : :integer)
+(def (%trace-jit-propose! (model-digest : :integer)
                                (hist : :s32vector)
                                (hlen : :fixnum)
                                (max-w : :fixnum)
                                (out-drafts : :s32vector)) => :fixnum
-  (if (not (%live-trace-jit-allowed?))
+  (if (not (%trace-jit-allowed?))
     0
-    (let ((aw (%live-trace-jit-anchor-window)))
+    (let ((aw (%trace-jit-anchor-window)))
       (if (or (fx< hlen aw) (fx<= max-w 0))
         0
         (let ((anc-u32 (%extract-nonneg-u32-slice hist (fx- hlen aw) aw)))
           (if (not anc-u32)
             0
             (let ((draft
-                   (with-completion-fifo-gate *live-trace-jit-gate*
-                     (let ((jit (hash-get *live-trace-jit-table* model-digest)))
+                   (with-completion-fifo-gate *trace-jit-gate*
+                     (let ((jit (hash-get *trace-jit-table* model-digest)))
                        (and (epistemic-trace-jit? jit)
                             (trace-jit-propose-macro-draft
                               (:- jit epistemic-trace-jit) anc-u32 max-len: max-w))))))
@@ -247,10 +247,10 @@
 
 ;; Fail-closed Byzantine gossip admission (`<= 256 B`, FNV-63 seal, model-fp isolation, k >= min-k).
 (def (spec-cascade-admit-trace-gossip! (model-digest : :integer) (frame-u8 : :u8vector))
-  (if (not (%live-trace-jit-allowed?))
+  (if (not (%trace-jit-allowed?))
     (values #f 'trace-jit-disabled)
-    (with-completion-fifo-gate *live-trace-jit-gate*
-      (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
+    (with-completion-fifo-gate *trace-jit-gate*
+      (let ((jit (%ensure-trace-jit-locked! model-digest)))
         (let-values (((ok? reason) (trace-jit-admit-gossip-frame! jit frame-u8)))
           (when ok?
             (atomic-fxbox-fetch-add! *spec-trace-jit-gossip-admitted* 1 (memory-order relaxed)))
@@ -258,8 +258,8 @@
 
 ;; Export a promoted local relocatable macro-draft cartridge as a `< 256 B` gossip wire frame.
 (def (spec-cascade-export-trace-gossip (model-digest : :integer) (anchor-tokens : :u32vector))
-  (with-completion-fifo-gate *live-trace-jit-gate*
-    (let ((jit (hash-get *live-trace-jit-table* model-digest)))
+  (with-completion-fifo-gate *trace-jit-gate*
+    (let ((jit (hash-get *trace-jit-table* model-digest)))
       (if (not (epistemic-trace-jit? jit))
         #f
         (let* ((j  (:- jit epistemic-trace-jit))
@@ -275,8 +275,8 @@
 ;; as `< 256 B` gossip wire frames (zero raw prompt text).
 (def (spec-cascade-export-all-trace-gossip (model-digest : :integer) (max-frames : :fixnum := 64)) => :list
   (let ((cap (fxmax 1 (fxmin 256 max-frames))))
-    (with-completion-fifo-gate *live-trace-jit-gate*
-      (let ((jit (hash-get *live-trace-jit-table* model-digest)))
+    (with-completion-fifo-gate *trace-jit-gate*
+      (let ((jit (hash-get *trace-jit-table* model-digest)))
         (if (not (epistemic-trace-jit? jit))
           '()
           (let ((j (:- jit epistemic-trace-jit))
@@ -327,9 +327,9 @@
     (let ((smt-ok?
            (:-
              (spec-lease-slot-ensure-borrow!
-               *live-smt-slot*
-               %open-live-smt-index!
-               %close-live-smt-index!
+               *smt-active-slot*
+               %open-smt-index!
+               %close-smt-index!
                (lambda (idx)
                  (let* ((take (fxmin hlen 20))
                         (trace-u32 (make-u32vector take 0))
@@ -345,7 +345,7 @@
                              (lp (fx+ i 1)))))))))
                (lambda () #f))
              :boolean)))
-      (%live-trace-jit-record! model-digest hist hlen session-id)
+      (%trace-jit-record! model-digest hist hlen session-id)
       smt-ok?)))
 
 ;; Thread-safe per-worker continuation chainer using disjoint `cascade-worker-slab`.
@@ -365,9 +365,9 @@
                 (if (%fill-virtual-tail4! sb.tail4 hist hlen out-drafts flen)
                   (:-
                     (spec-lease-slot-ensure-borrow!
-                      *live-smt-slot*
-                      %open-live-smt-index!
-                      %close-live-smt-index!
+                      *smt-active-slot*
+                      %open-smt-index!
+                      %close-smt-index!
                       (lambda (idx)
                         (let ((gn (spec-memo-graft-into!
                                     (:- idx spec-memo-index) model-digest quant-mode sb.tail4
@@ -465,9 +465,9 @@
                              (if (%fill-virtual-tail4! sb.tail4 hist hlen out-drafts 0)
                                (:-
                                  (spec-lease-slot-ensure-borrow!
-                                   *live-smt-slot*
-                                   %open-live-smt-index!
-                                   %close-live-smt-index!
+                                   *smt-active-slot*
+                                   %open-smt-index!
+                                   %close-smt-index!
                                    (lambda (idx)
                                      (let ((gn (spec-memo-graft-into!
                                                  (:- idx spec-memo-index)
@@ -485,7 +485,7 @@
                                0)))
                         (if (fx> memo-nw 0)
                           memo-nw
-                          (let ((jit-nw (%live-trace-jit-propose! model-digest hist hlen max-w out-drafts)))
+                          (let ((jit-nw (%trace-jit-propose! model-digest hist hlen max-w out-drafts)))
                             (if (fx> jit-nw 0)
                               jit-nw
                               (spec-propose-ngram! hist hlen max-w 2 out-drafts))))))))))))))))

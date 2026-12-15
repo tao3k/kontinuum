@@ -15,7 +15,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export superwave-unify-caps-pure
-        tdp-live-ram-admit-pure
+        tdp-ram-admit-pure
         tdp-select-qos-tier-pure
         superwave-plan-valid-pure
         async-cb-overlap-valid-pure
@@ -71,7 +71,7 @@
 (def (superwave-unify-caps-pure) => :fixnum
   15)
 
-(def (tdp-live-ram-admit-pure model-bytes live-avail-bytes min-headroom-bytes os-pressure-level) => :fixnum
+(def (tdp-ram-admit-pure model-bytes live-avail-bytes min-headroom-bytes os-pressure-level) => :fixnum
   (if (or (not (%sw-u64? model-bytes)) (not (%sw-u64? live-avail-bytes))
           (not (%sw-u64? min-headroom-bytes)) (not (%sw-u32? os-pressure-level))
           (>= os-pressure-level 2)

@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/actor
         :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers)
 
-(export NativeActorFullServerConvergenceSpec.
+(export ActorFullServerConvergenceSpec.
         actor-full-server-convergence-protocol-pbt-test
         native-actor-full-server-convergence-unit-test)
 
@@ -55,13 +55,13 @@
 ;; 1. Declarative `Std.Testing` Spec (PBT + Complexity + Microbenches)
 ;; ============================================================================
 
-(.def (NativeActorFullServerConvergenceEngine. @ [AlgorithmEngineBase.])
+(.def (ActorFullServerConvergenceEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-full-server-convergence-protocol
   execute: (lambda (_input)
              (compute-adaptive-nursery-workers 8 4 12 0 16)))
 
-(define-algorithm-spec NativeActorFullServerConvergenceSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorFullServerConvergenceEngine.)
+(define-algorithm-spec ActorFullServerConvergenceSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorFullServerConvergenceEngine.)
   (feature: 'actor-full-server-convergence-protocol)
 
   (properties
@@ -193,7 +193,7 @@
 (define-algorithm-test-suite
   actor-full-server-convergence-protocol-pbt-test
   "Native Actor Full-Server Convergence PBT Suite"
-  NativeActorFullServerConvergenceSpec.)
+  ActorFullServerConvergenceSpec.)
 
 ;; ============================================================================
 ;; 2. Live Multi-Actor Adversarial Tests

@@ -65,7 +65,7 @@
                   name m m '#() arena eng bctx bctx radix
                   8 256 blocks bpb 16 64
                   (make-hash-table) (make-hash-table)
-                  (make-live-fact-store) (create-graph-kv-store) #f
+                  (create-fact-store) (create-graph-kv-store) #f
                   (make-completion-fifo-gate 'hfed-q) #f '()
                   (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -150,7 +150,7 @@
                                       (completion-try-post! rx-slow-c #t)))))
                      (_c1       (ensemble-host-connect! host-slow did-fast (list addr-fast)))
                      (_c2       (ensemble-host-connect! host-fast did-slow (list addr-slow)))
-                     (base-lw   default-live-server-lane-weights)
+                     (base-lw   default-server-lane-weights)
                      (fast-base (.mix (.o name: 'fast-base lane-weights: base-lw cooldown-epochs: 2
                                           host-reserve-bytes: min-r predicted-tok-s: 400
                                           predicted-host-avail-bytes: (* 8 mib))
@@ -226,7 +226,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 2
                               actuator-every: 1
@@ -330,7 +330,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 2
                               adaptive-max-waves: 16
@@ -347,7 +347,7 @@
                     ;; Waves 1..2 with no candidates -> fires at wave 2 ('fail-closed-rollback -> non-steady),
                     ;; let's supply a candidate equal to incumbent so it returns 'keep-incumbent and dilates 2 -> 4!
                     (let ((same-c (.mix (.o name: 'same-speed-cand
-                                            lane-weights: default-live-server-lane-weights
+                                            lane-weights: default-server-lane-weights
                                             cooldown-epochs: 2
                                             host-reserve-bytes: (* 4 mib)
                                             predicted-tok-s: 100
@@ -441,7 +441,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 4
                               actuator-every: 1
@@ -488,7 +488,7 @@
                                      (error "simulated-third-party-mutator-crash"))))
                            EvolutionMutatorProto.))
              (base   (.mix (.o name: 'daemon-resil-base
-                               lane-weights: default-live-server-lane-weights
+                               lane-weights: default-server-lane-weights
                                cooldown-epochs: 2
                                host-reserve-bytes: min-r
                                predicted-tok-s: 100
@@ -528,7 +528,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 2
                               actuator-every: 1
@@ -573,7 +573,7 @@
     (test-case "10. Content-Addressed Local Taboo & Empirical Utility Isolation (Lean 4 Thm 9)"
       (let* ((mib   1048576)
              (min-r (* 4 mib))
-             (base  (.mix (.o name: 'p39-base lane-weights: default-live-server-lane-weights
+             (base  (.mix (.o name: 'p39-base lane-weights: default-server-lane-weights
                               cooldown-epochs: 2 host-reserve-bytes: min-r
                               predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
                           OverclockStrategyCandidate.))
@@ -661,7 +661,7 @@
                                 cooldown-epochs: 2 host-reserve-bytes: min-r ulp0-clean?: #f
                                 predicted-tok-s: 200 predicted-host-avail-bytes: (* 8 mib))
                             OverclockStrategyCandidate.))
-               (inc   (.mix (.o name: 'base lane-weights: default-live-server-lane-weights
+               (inc   (.mix (.o name: 'base lane-weights: default-server-lane-weights
                                 cooldown-epochs: 2 host-reserve-bytes: min-r ulp0-clean?: #t
                                 predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
                             OverclockStrategyCandidate.))
@@ -692,7 +692,7 @@
             (lambda ()
               (set-adaptive-prefill-chunk-cap! 0)
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves:      1
                               actuator-every:     1

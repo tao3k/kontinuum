@@ -182,7 +182,7 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+    (let-values (((adm? madm? plvl) (fabric-residency-state)))
       (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
              (gpu-ok? (fabric-residency-gpu-dispatch-admissible? adm? madm? plvl))
              (pin-ok? (fabric-residency-pin-admissible? adm? madm? plvl)))
@@ -420,7 +420,7 @@
                            (if rseq
                              (k rseq)
                              ;; Fail-closed before GPU replay when residency breaker is OPEN.
-                             (if (not (fabric-residency-live-gpu-dispatch-admissible?))
+                             (if (not (fabric-residency-current-gpu-dispatch-admissible?))
                                (begin
                                  (atomic-fxbox-fetch-add! *rb-replay-pressure-denials* 1 (memory-order relaxed))
                                  (fabric-residency-governor-record-rollback-replay-denial!)

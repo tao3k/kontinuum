@@ -236,7 +236,7 @@
       (f64vector-set! pf 0 s32-threshold)
       (f64vector-set! pf 1 calibrated-raw-tok-s)
       (f64vector-set! pf 2 (emmu-escape-budget-target-effective-tok-s bud))
-      (if (not (= 1 (emmu-escape-execute-native!
+      (if (not (= 1 (emmu-escape-execute-direct!
                      (emmu-arena-ptr (emmu-coordinator-arena coord))
                      (emmu-super32-slab-ptr (emmu-coordinator-super32 coord))
                      qg qa pu pf kept ou of)))

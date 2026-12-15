@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host)
 
-(export NativeDataPlaneLifecyclePolicy. adaptive-data-plane-max-workers
+(export DataPlaneLifecyclePolicy. adaptive-data-plane-max-workers
         +shm-state-free+ +shm-state-writing+ +shm-state-sealed+ +shm-state-retired+
         +shm-unpin-only+ +shm-unpin-retire+ +shm-unpin-recycle+
         shm-slab-ring shm-slab-ring? shm-slab-ring-ptr shm-slab-ring-path
@@ -51,7 +51,7 @@
 (def %shm-active-mask #x3FFFFFFF)
 
 ;; POO policy prototype for hardware-adaptive data-plane worker sizing (`REQ-NADPLP-5`).
-(.def (NativeDataPlaneLifecyclePolicy. self)
+(.def (DataPlaneLifecyclePolicy. self)
   namespace:           'runtime/residency
   feature:             'actor-data-plane-lifecycle-protocol
   min-workers:         1
@@ -61,7 +61,7 @@
   pressure-stop-pct:   80)
 
 (def (adaptive-data-plane-max-workers
-       policy: (pol : :t := NativeDataPlaneLifecyclePolicy.)
+       policy: (pol : :t := DataPlaneLifecyclePolicy.)
        hardware-sample: (hw-opt :? adaptive-hardware-sample := #f))
   => :fixnum
   (let* ((hw     (or hw-opt (probe-adaptive-actor-hardware)))

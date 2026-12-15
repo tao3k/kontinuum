@@ -150,7 +150,7 @@
     (test-case "REQ-DLTS-5: Sealed StdTestingScopeType, LiveTestingSuiteEngine & Benchmarks.temporal-causality"
       (check (element? StdTestingScopeType (.@ Testing core exports)) => #t)
       (check (element? ScenarioTestingSuiteEngineContract ScenarioTestingSuiteEngine.) => #t)
-      (check (element? TemporalCausalitySuiteContract TemporalCausalityLiveSuite.) => #t)
+      (check (element? TemporalCausalitySuiteContract TemporalCausalityScenarioSuite.) => #t)
       ;; Negative sealed: #t check
       (let ((rogue (.cc (.@ Testing core exports) forbidden-slot: 'nope)))
         (check (element? StdTestingScopeType rogue) => #f))

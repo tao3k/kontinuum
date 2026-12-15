@@ -75,7 +75,7 @@
     *naolp-cleanup*)
   (set! *naolp-cleanup* '()))
 
-(define-algorithm-spec NativeActorOffheapLanePipelineSpec. [AlgorithmVerificationSpec.]
+(define-algorithm-spec ActorOffheapLanePipelineSpec. [AlgorithmVerificationSpec.]
   (engine: OffheapTcpLaneEngine.)
   (feature: 'emmu-kv-offheap-tcp-lane)
   (properties
@@ -252,7 +252,7 @@
 
 (define-algorithm-test-suite actor-offheap-lane-pipeline-protocol-spec-pbt-test
   "Native Actor Off-Heap Lane & Serving-Plane Pipeline PBT/Complexity/Bench Suite"
-  NativeActorOffheapLanePipelineSpec.)
+  ActorOffheapLanePipelineSpec.)
 
 (def actor-offheap-lane-pipeline-protocol-adversarial-test
   (test-suite "Native Actor Off-Heap Lane & Serving-Plane Adversarial Multi-Actor Suite"

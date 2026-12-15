@@ -23,7 +23,7 @@
         (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  make-cow-registry cow-registry-get cow-registry-put! cow-registry-keys platform-max-batch-cap)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-decode-wave-admit? exec-residency-live-decode-gamma)
+                 exec-residency-current-decode-wave-admit? exec-residency-current-decode-gamma)
         "types.ss"
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "causal-spec.ss"
@@ -598,7 +598,7 @@
              (rollbacks 0))
       (let* ((pos (pos-fn))
              (mseq (mseq-fn)))
-        (if (or (>= emitted max-tokens) (>= (+ pos 1) mseq) (not (exec-residency-live-decode-wave-admit?)))
+        (if (or (>= emitted max-tokens) (>= (+ pos 1) mseq) (not (exec-residency-current-decode-wave-admit?)))
           (let* ((dt (max 0.001 (- (%now-ms) t0)))
                  (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
                  (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
@@ -606,7 +606,7 @@
              (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
              full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
           (let* ((rem-gen (- max-tokens emitted))
-                 (eff-mg  (exec-residency-live-decode-gamma max-g))
+                 (eff-mg  (exec-residency-current-decode-gamma max-g))
                  (sal-en? (and (*salvage-graft-enabled*) #t))
                  (sal-len (if sal-en? (length (hot-suffix-record-tokens (%decode-engine-hot-suffix eng))) 0))
                  (req-g   (max (%decode-engine-gamma eng) (min 4 sal-len)))

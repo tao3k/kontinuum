@@ -38,15 +38,15 @@
         +zc-mode-async-micro-ring+
         os-avail-pct->emmu-pressure
         hw-memory-sample->emmu-pressure
-        sample-live-host-os-vm-pressure
+        sample-host-os-vm-pressure
         sample-process-rss-oom-budget
-        evaluate-live-ram-adapter-admission
+        evaluate-ram-adapter-admission
         evaluate-adapter-oom-rss-admission
         select-policy-wave-tdp-qos-tier
         select-zerocopy-moe-pressure-mode
         make-pressure-adaptive-kv-backend-handler
         make-os-vm-pressure-kv-tier-handler
-        make-live-host-vm-pressure-kv-tier-handler
+        make-host-vm-pressure-kv-tier-handler
         make-tdp-paced-qos-effect-handler
         make-zerocopy-moe-pressure-effect-handler
         make-fixed-kv-backend-handler
@@ -150,7 +150,7 @@
         (else       'extreme)))
 
 ;; Zero-C live host hardware OS memory & VM pressure probe via `csrc/ffi-arena`.
-(def (sample-live-host-os-vm-pressure extreme-pct: (ext-pct 8))
+(def (sample-host-os-vm-pressure extreme-pct: (ext-pct 8))
   (let* ((tot-mb    (host-hw-ram-mb))
          (avail-b   (host-hw-available-ram-bytes))
          (kern-lvl  (host-hw-vm-pressure-level))
@@ -201,7 +201,7 @@
           ("headroom_mib"     (quotient head +mib-bytes+)))))
 
 ;; Live hardware-backed algebraic effect handler for `'emmu/select-kv-tier`.
-(def (make-live-host-vm-pressure-kv-tier-handler
+(def (make-host-vm-pressure-kv-tier-handler
        extreme-pct: (ext-pct 8)
        recovery-delta-ids-fp16: (rec-fp16 '())
        recovery-delta-ids-int8: (rec-int8 '())
@@ -210,15 +210,15 @@
   (cons +emmu-effect-select-kv-tier+
         (lambda (payload ek)
           (let* ((avail  (list-ref payload 1))
-                 (sample (sample-live-host-os-vm-pressure extreme-pct: ext-pct))
+                 (sample (sample-host-os-vm-pressure extreme-pct: ext-pct))
                  (p      (hash-get sample "emmu_pressure")))
             (when (procedure? hook) (hook sample))
             (resume-effect-k! ek (%pick-emmu-kv-tier p avail rec-fp16 rec-int8 rec-mq4))))))
 
-;; Multi-session live available-RAM admission gate (`formal contract` `live-available-ram-admit?`)
+;; Multi-session live available-RAM admission gate (`formal contract` `available-ram-admit?`)
 ;; joined with conservative `hw-memory-sample->emmu-pressure`.
 ;; Fails closed (`400` on invalid bounds, `503` on critical/extreme pressure or low headroom).
-(def (evaluate-live-ram-adapter-admission (adapter-mib : :integer)
+(def (evaluate-ram-adapter-admission (adapter-mib : :integer)
                                           (min-headroom-mib : :integer)
                                           extreme-pct: (ext-pct 8)
                                           sample: (sample-in #f))
@@ -227,14 +227,14 @@
                          ("error"    "invalid-ram-admission-bounds")))
     (let* ((s         (if (hash-table? sample-in)
                         sample-in
-                        (sample-live-host-os-vm-pressure extreme-pct: ext-pct)))
+                        (sample-host-os-vm-pressure extreme-pct: ext-pct)))
            (avail-b   (or (hash-get s "avail_ram_bytes") 0))
            (avail-mib (if (< avail-b 0) 0 (quotient avail-b +mib-bytes+)))
            (emmu-p    (or (hash-get s "emmu_pressure") 3))
            (guard-lvl (cond ((<= emmu-p 0) 'nominal)
                             ((= emmu-p 1)  'warn)
                             (else          'critical)))
-           (ok?       (live-available-ram-admit? adapter-mib avail-mib min-headroom-mib guard-lvl))
+           (ok?       (available-ram-admit? adapter-mib avail-mib min-headroom-mib guard-lvl))
            (rep       (hash ("admitted"         ok?)
                             ("adapter_mib"      adapter-mib)
                             ("min_headroom_mib" min-headroom-mib)
@@ -254,7 +254,7 @@
 
 ;; Dual-gate adapter OOM admission (`formal contract` host RAM + `architectural contract` self-process RSS cap):
 ;; Admits IFF BOTH:
-;;   1. Host-wide `evaluate-live-ram-adapter-admission` returns `#t` (pressure < 2 and
+;;   1. Host-wide `evaluate-ram-adapter-admission` returns `#t` (pressure < 2 and
 ;;      `live_avail_mib >= adapter_mib + min_headroom_mib`), AND
 ;;   2. Process-local `rss_bytes >= 0`, `host_total_bytes > 0`, and
 ;;      `rss_bytes + adapter_mib * 1 MiB <= floor(host_total_bytes * rss_limit_pct / 100)`.
@@ -272,7 +272,7 @@
     (values #f 400 (hash ("admitted" #f)
                          ("error"    "invalid-oom-rss-admission-bounds")))
     (let-values (((hok? hcode hrep)
-                  (evaluate-live-ram-adapter-admission
+                  (evaluate-ram-adapter-admission
                     adapter-mib min-headroom-mib
                     extreme-pct: ext-pct sample: sample-in)))
       (let* ((rsamp (sample-process-rss-oom-budget
@@ -346,7 +346,7 @@
                          ((>= (length payload) 3) (list-ref payload 2))
                          ((procedure? p-src)      (p-src))
                          ((integer? p-src)        p-src)
-                         (else (hash-get (sample-live-host-os-vm-pressure) "emmu_pressure")))))
+                         (else (hash-get (sample-host-os-vm-pressure) "emmu_pressure")))))
             (let-values (((ok? code rep)
                           (select-policy-wave-tdp-qos-tier
                             cus gus policy: pol emmu-pressure: ep
@@ -384,7 +384,7 @@
    (else
     (let* ((s         (if (hash-table? sample-in)
                         sample-in
-                        (sample-live-host-os-vm-pressure extreme-pct: ext-pct)))
+                        (sample-host-os-vm-pressure extreme-pct: ext-pct)))
            (avail-b   (or (hash-get s "avail_ram_bytes") 0))
            (avail-mib (if (< avail-b 0) 0 (quotient avail-b +mib-bytes+)))
            (emmu-p    (or (hash-get s "emmu_pressure") 3))
@@ -442,12 +442,12 @@
   (lambda (_self total-mb avail-bytes vm-level)
     (hw-memory-sample->emmu-pressure total-mb avail-bytes vm-level)))
 (defmethod {sample-host-vm-pressure runtime-pressure-policy-adapter}
-  (lambda (_self) (sample-live-host-os-vm-pressure)))
+  (lambda (_self) (sample-host-os-vm-pressure)))
 (defmethod {sample-rss-oom-budget runtime-pressure-policy-adapter}
   (lambda (_self) (sample-process-rss-oom-budget)))
 (defmethod {evaluate-ram-admission runtime-pressure-policy-adapter}
   (lambda (_self adapter-mib min-headroom-mib)
-    (evaluate-live-ram-adapter-admission adapter-mib min-headroom-mib)))
+    (evaluate-ram-adapter-admission adapter-mib min-headroom-mib)))
 (defmethod {evaluate-oom-rss-admission runtime-pressure-policy-adapter}
   (lambda (_self adapter-mib min-headroom-mib)
     (evaluate-adapter-oom-rss-admission adapter-mib min-headroom-mib)))

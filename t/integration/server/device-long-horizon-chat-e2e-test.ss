@@ -10,8 +10,8 @@
 ;;;        `dead_override`, `pic_eligible`, `invalidated`)
 ;;;     2. `runtime/emmu-kv/epistemic-arena.ss` + `runtime/emmu-kv/delc-graph-session.ss`
 ;;;        (Disjoint Plane-A/B arena, Split-Merkle `H_spine`, Verification-Work shadow
-;;;        pricing, Phase-4 Symbolic Escape at 0 GPU FLOPs, surgical `emmu-dred-invalidate-native!`,
-;;;        128-bit `emmu-ghost-scan-native` resonance recall, O(1) Minimal Causal Frontier)
+;;;        pricing, Phase-4 Symbolic Escape at 0 GPU FLOPs, surgical `emmu-dred-invalidate-direct!`,
+;;;        128-bit `emmu-ghost-scan-direct` resonance recall, O(1) Minimal Causal Frontier)
 ;;;     3. `reasoning/temporal-causality/context-ledger.ss` + `decision-head-adapter.ss`
 ;;;        (Bi-temporal speech-act gate, ephemeral `TEMP_CAUSES` lease overlay,
 ;;;        bilingual gaslighting guard, Phase-4 Zero-GPU CNL closure).
@@ -90,7 +90,7 @@
             (%rm-rf! tmp-root)
             (create-directory* cfg-dir)
             (bootstrap-serve-dynamic-config! cfg-dir)
-            (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 4096)))
+            (let-values (((httpd rt) (start-decision-head-http-server! model-dir port "q4_0" 4096)))
               (unwind-protect
                 (let* ((target (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir))
                        (jcfg   (make-default-semantic-judge-config

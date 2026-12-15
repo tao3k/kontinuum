@@ -29,7 +29,7 @@
   ;; Slice #17: HostEndpointsAndPathsCap. (`host.endpoints-paths`)
   HostEndpointsAndPathsContract
   HostEndpointsAndPathsCap.
-  NativeHostEndpointsAndPathsCap.
+  DefaultHostEndpointsAndPathsCap.
   make-host-endpoints-and-paths-capability
   make-hermetic-host-endpoints-and-paths-capability
   host-endpoints-and-paths-capability?
@@ -77,36 +77,36 @@
       (else
        (string-append root "/" rel)))))
 
-(def (%native-default-loopback) => :string
+(def (%host-default-loopback) => :string
   "127.0.0.1")
 
-(def (%native-loopback-address? addr) => :boolean
+(def (%host-loopback-address? addr) => :boolean
   (and (string? addr)
        (or (string=? addr "127.0.0.1")
            (string=? addr "localhost")
            (string=? addr "::1"))))
 
-(def (%native-cache-root) => :string
+(def (%host-cache-root) => :string
   ".cache")
 
-(def (%native-build-runtime-root) => :string
+(def (%host-build-runtime-root) => :string
   ".gerbil")
 
-(def (%native-models-root) => :string
+(def (%host-models-root) => :string
   (let ((env (host-env-get "KONTINUUM_MODELS_ROOT" #f)))
     (if (and (string? env) (fx> (string-length env) 0))
       (:- env :string)
-      (%join-rel-path (%native-cache-root) "models"))))
+      (%join-rel-path (%host-cache-root) "models"))))
 
-(def (%native-default-c-compiler) => :string
+(def (%host-default-c-compiler) => :string
   (let ((p (host-process-resolve-executable "clang")))
     (if (string? p) (:- p :string) "clang")))
 
-(def (%native-default-shell-executable) => :string
+(def (%host-default-shell-executable) => :string
   (let ((p (host-process-resolve-executable "sh")))
     (if (string? p) (:- p :string) "sh")))
 
-(def (%native-default-ps-executable) => :string
+(def (%host-default-ps-executable) => :string
   (let ((p (host-process-resolve-executable "ps")))
     (if (string? p) (:- p :string) "ps")))
 
@@ -126,17 +126,17 @@
   slice-name:   'host.endpoints-paths
   .contract:    HostEndpointsAndPathsContract)
 
-(.def (NativeHostEndpointsAndPathsCap. self [HostEndpointsAndPathsCap.])
+(.def (DefaultHostEndpointsAndPathsCap. self [HostEndpointsAndPathsCap.])
   provider-id:              'native-host-endpoints-and-paths
   registered?:              #t
-  default-loopback-address: %native-default-loopback
-  loopback-address?:        %native-loopback-address?
-  cache-root:               %native-cache-root
-  build-runtime-root:       %native-build-runtime-root
-  models-root:              %native-models-root
-  default-c-compiler:       %native-default-c-compiler
-  default-shell-executable: %native-default-shell-executable
-  default-ps-executable:    %native-default-ps-executable)
+  default-loopback-address: %host-default-loopback
+  loopback-address?:        %host-loopback-address?
+  cache-root:               %host-cache-root
+  build-runtime-root:       %host-build-runtime-root
+  models-root:              %host-models-root
+  default-c-compiler:       %host-default-c-compiler
+  default-shell-executable: %host-default-shell-executable
+  default-ps-executable:    %host-default-ps-executable)
 
 (def (make-host-endpoints-and-paths-capability
        (id : :symbol)
@@ -150,14 +150,14 @@
        default-ps-executable:    (%ps #f))
   (.mix (.o provider-id:              id
             registered?:              #t
-            default-loopback-address: (or %loopback %native-default-loopback)
-            loopback-address?:        (or %loopback? %native-loopback-address?)
-            cache-root:               (or %cache-root %native-cache-root)
-            build-runtime-root:       (or %build-root %native-build-runtime-root)
-            models-root:              (or %models-root %native-models-root)
-            default-c-compiler:       (or %cc %native-default-c-compiler)
-            default-shell-executable: (or %sh %native-default-shell-executable)
-            default-ps-executable:    (or %ps %native-default-ps-executable))
+            default-loopback-address: (or %loopback %host-default-loopback)
+            loopback-address?:        (or %loopback? %host-loopback-address?)
+            cache-root:               (or %cache-root %host-cache-root)
+            build-runtime-root:       (or %build-root %host-build-runtime-root)
+            models-root:              (or %models-root %host-models-root)
+            default-c-compiler:       (or %cc %host-default-c-compiler)
+            default-shell-executable: (or %sh %host-default-shell-executable)
+            default-ps-executable:    (or %ps %host-default-ps-executable))
         HostEndpointsAndPathsCap.))
 
 (def (make-hermetic-host-endpoints-and-paths-capability
@@ -222,7 +222,7 @@
 
 (def (active-host-endpoints-and-paths-capability)
   (or (active-capability-slice 'host.endpoints-paths)
-      NativeHostEndpointsAndPathsCap.))
+      DefaultHostEndpointsAndPathsCap.))
 
 (def (with-host-endpoints-and-paths-capability cap thunk)
   (with-capability-slice 'host.endpoints-paths cap thunk))
@@ -358,4 +358,4 @@
               (lp))))))
     (:- (write-subu8vector buf start end port) :fixnum)))
 
-(for-each materialize-capability-slice! (list HostEndpointsAndPathsCap. NativeHostEndpointsAndPathsCap.))
+(for-each materialize-capability-slice! (list HostEndpointsAndPathsCap. DefaultHostEndpointsAndPathsCap.))

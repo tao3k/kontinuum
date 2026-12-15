@@ -164,7 +164,7 @@
              (pool (model-session-attach-gdn-pool! sess 4))
              (H    (model-session-hidden-size sess)))
         (set-ascent-think-effect-dispatcher! (lambda (_t _p d) (d)))
-        (install-live-ascent-think-coprocessor!)
+        (install-ascent-think-coprocessor!)
         (unwind-protect
           (let* ((tl0  (now-ms))
                  (head (decision-head-load-dir model-dir))
@@ -470,7 +470,7 @@
                 (error "Expected smooth Pareto winner active with Metal decision head preserved"))))
           (begin
             (model-session-close! sess)
-            (shutdown-live-ascent-think-coprocessor!)
+            (shutdown-ascent-think-coprocessor!)
             (set-ascent-think-effect-dispatcher! #f)))))
     (displayln "\nTotal Ceiling XXIX Unified Bench Wall-Clock: " (fmt-num (- (now-ms) t-start)) " ms")
     (displayln "ALL_CEILING29_METAL_DECISION_HEAD_EVO_OPENJEV_OK")))

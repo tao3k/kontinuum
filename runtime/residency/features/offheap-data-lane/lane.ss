@@ -326,19 +326,19 @@
 
 (def (open-spec-memo-index! cap-traces: (cap : :fixnum := 256)
                             max-trace-len: (mlen : :fixnum := 512)) => spec-memo-index
-  (let ((p (smt-create-native cap mlen)))
-    (unless p (error "smt-create-native failed" cap mlen))
+  (let ((p (smt-index-create cap mlen)))
+    (unless p (error "smt-index-create failed" cap mlen))
     (make-spec-memo-index p (make-atomic-fxbox 0))))
 
 (def (close-spec-memo-index! (x : spec-memo-index)) => :void
   (when (fx= (atomic-fxbox-swap! x.closed-b 1 (memory-order acquire-release)) 0)
-    (smt-destroy-native! x.ptr))
+    (smt-index-destroy! x.ptr))
   (void))
 
 (def (spec-memo-record! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
                         zone-mask fact-kt toks-u32 (len : :fixnum := -1)) => :boolean
   (let ((n (if (fx< len 0) (u32vector-length toks-u32) len)))
-    (fx= (smt-record-native! (%assert-open-smt x) model-digest quant-mode zone-mask fact-kt toks-u32 n) 1)))
+    (fx= (smt-index-record! (%assert-open-smt x) model-digest quant-mode zone-mask fact-kt toks-u32 n) 1)))
 
 (def (spec-memo-graft! (x : spec-memo-index) model-digest (quant-mode : :fixnum)
                        tail4-u32 (max-w : :fixnum := +smt-max-draft+)
@@ -346,7 +346,7 @@
   (let* ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+))
          (ov (or out-u32 (make-u32vector (fxmax 1 mw))))
          (got (if (fx= mw 0) 0
-                (:- (smt-graft-native! (%assert-open-smt x) model-digest quant-mode tail4-u32 mw ov)
+                (:- (smt-index-graft! (%assert-open-smt x) model-digest quant-mode tail4-u32 mw ov)
                     :fixnum))))
     (values got ov)))
 
@@ -355,7 +355,7 @@
                             tail4-u32 (max-w : :fixnum) out-u32) => :fixnum
   (let ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+)))
     (if (fx= mw 0) 0
-      (:- (smt-graft-native! (%assert-open-smt x) model-digest quant-mode tail4-u32 mw out-u32)
+      (:- (smt-index-graft! (%assert-open-smt x) model-digest quant-mode tail4-u32 mw out-u32)
           :fixnum))))
 
 ;; M9a: Batched graft (`1..256` concurrent 4-token anchors). Returns total tokens.
@@ -363,18 +363,18 @@
                              tails-4b-u32 (batch-size : :fixnum) (max-w : :fixnum)
                              out-toks-u32 out-lens-u32) => :fixnum
   (if (or (fx<= batch-size 0) (fx<= max-w 0)) 0
-    (:- (smt-graft-batch-native! (%assert-open-smt x) model-digest quant-mode
+    (:- (smt-index-graft-batch! (%assert-open-smt x) model-digest quant-mode
                                  tails-4b-u32 batch-size (fxmin max-w +smt-max-draft+)
                                  out-toks-u32 out-lens-u32)
         :fixnum)))
 
 (def (spec-memo-retract! (x : spec-memo-index) dirty-mask
                          (max-valid-kt #xffffffffffffffff)) => :fixnum
-  (:- (smt-retract-native! (%assert-open-smt x) dirty-mask max-valid-kt) :fixnum))
+  (:- (smt-index-retract! (%assert-open-smt x) dirty-mask max-valid-kt) :fixnum))
 
 (def (spec-memo-stats (x : spec-memo-index)) => :list
   (let ((out (make-u64vector 6)))
-    (smt-stats-native (%assert-open-smt x) out)
+    (smt-index-stats (%assert-open-smt x) out)
     `((live-traces . ,(u64vector-ref out 0))
       (recorded-total . ,(u64vector-ref out 1))
       (lookups . ,(u64vector-ref out 2))

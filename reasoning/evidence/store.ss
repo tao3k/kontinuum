@@ -48,7 +48,7 @@
         producer-digest->hash
         producer-digest->string
         hash->producer-digest
-        make-live-evidence-store
+        create-evidence-store
         evidence-store-close!
         evidence-store-closed?
         evidence-store-count
@@ -213,7 +213,7 @@
 (def (%evidence-key (qdig : :fixnum) (cdig : :string))
   (cons qdig cdig))
 
-(def (make-live-evidence-store)
+(def (create-evidence-store)
   => evidence-store
   (make-evidence-store (make-hash-table) (make-completion-fifo-gate 'kont-evidence-store) (make-atomic-fxbox 0)))
 

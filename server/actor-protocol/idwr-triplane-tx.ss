@@ -8,7 +8,7 @@
 ;;;   1. Multi-File Atomic Workspace Transaction (`make-tx-workspace`, `tx-workspace-write!`,
 ;;;      `tx-workspace-rollback!`, `tx-workspace-commit!`) with 64-bit FNV-1a digest checks.
 ;;;   2. Universal Profile-Parameterized Live GPU Native Proposer (`GpuModelProposerEngine.`,
-;;;      `make-native-gpu-proposer-engine`): invokes `idwr-emmu-scope-generate-tokens!`
+;;;      `make-gpu-proposer-engine`): invokes `idwr-emmu-scope-generate-tokens!`
 ;;;      directly on the live EMMU Scope (CoW fork, 0 re-prefill, parent bit-intact) for ANY
 ;;;      `ModelProfile.` (`OpenJev4bDecisionProfile.`, `Qwen4MoeModelProfile.`, `Gemma4Moe26BModelProfile.`).
 ;;;   3. Distributed Remote TCP `fast-rpc` Evaluator (`RemoteFastRpcEvaluatorEngine.`,
@@ -49,7 +49,7 @@
         tx-workspace-rollback!
         tx-workspace-commit!
         GpuModelProposerEngine.
-        make-native-gpu-proposer-engine
+        make-gpu-proposer-engine
         RemoteFastRpcEvaluatorEngine.
         make-remote-fastrpc-evaluator-engine
         make-workspace-clang-oracle
@@ -260,7 +260,7 @@
                                  (cons 'gpu-generated-tokens gen))))
                raw)))))
 
-(def (make-native-gpu-proposer-engine eid prof ptoks mapper
+(def (make-gpu-proposer-engine eid prof ptoks mapper
                                       max-new-tokens: (max-new 4)
                                       eos-token-id: (eos -1))
   (.o (:: @ GpuModelProposerEngine.)

@@ -351,10 +351,10 @@
 ;; Gerbil 0.19 optimizer annotates `string-contains` as `=> :boolean` even though
 ;; it returns a fixnum match index or `#f`; indirecting through a `:t` binding
 ;; preserves native speed while allowing index arithmetic and `substring` calls.
-(def %native-string-contains string-contains)
+(def %string-contains-exact string-contains)
 
 (def (str-find-sub (hay : :string) (needle : :string) (start : :fixnum := 0))
-  (%native-string-contains hay needle start))
+  (%string-contains-exact hay needle start))
 
 (def (str-prefix? (pfx : :string) (s : :string)) => :boolean
   (if (and (fx<= (string-length pfx) (string-length s)) (string-prefix? pfx s)) #t #f))

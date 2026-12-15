@@ -135,7 +135,7 @@
     (cons (%rewrite-poo-sexp (car expr))
           (%rewrite-poo-sexp (cdr expr))))))
 
-(def (%eval-native-scheme expr)
+(def (%eval-scheme-form expr)
   (let* ((rewritten (%rewrite-poo-sexp expr))
          (fn (eval (list 'lambda
                          '(%poo-ref .ref .slot? .all-slots .+ make-object
@@ -155,17 +155,17 @@
                      (cond
                       ((and (pair? clause) (eq? (car clause) '$computed)
                             (pair? (cdr clause)) (symbol? (cadr clause)) (pair? (cddr clause)))
-                       (let ((fn (%eval-native-scheme (caddr clause))))
+                       (let ((fn (%eval-scheme-form (caddr clause))))
                          (unless (procedure? fn)
                            (error "Runtime.config: $computed requires (lambda (self super) ...)" (cadr clause)))
                          (cons (cadr clause) ($computed-slot-spec fn))))
                       ((and (pair? clause) (symbol? (car clause)) (pair? (cdr clause)))
-                       (cons (car clause) ($constant-slot-spec (%eval-native-scheme (cadr clause)))))
+                       (cons (car clause) ($constant-slot-spec (%eval-scheme-form (cadr clause)))))
                       (else (error "Runtime.config: invalid overlay clause" clause))))
                    (cdr form))))
         (make-object slots: specs supers: '() defaults: '())))
      (else
-      (let ((val (%eval-native-scheme form)))
+      (let ((val (%eval-scheme-form form)))
         (cond
          ((object? val) val)
          ((and (list? val) (pair? val) (pair? (car val)))

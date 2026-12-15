@@ -5,9 +5,9 @@
 ;;; Live Silicon Crucible for CPS Persistent Multi-Layer `Q4_0` FFN Megakernels
 ;;; and In-Process Ordered-Spine `0-ULP` E-Graph Self-Evolution
 ;;; (`kernel/tile-crucible/cps-egraph-silicon-crucible.ss`):
-;;;   - `run-cps-megakernel-live-metal-eval`: full SRAM-resident multi-layer FFN
+;;;   - `run-cps-megakernel-metal-eval`: full SRAM-resident multi-layer FFN
 ;;;     megakernel vs `3*L` sequential reference, sized from `KernelHardwareEnvelope.`.
-;;;   - `run-chunked-cps-megakernel-live-metal-eval`: chunked `F`-streaming
+;;;   - `run-chunked-cps-megakernel-metal-eval`: chunked `F`-streaming
 ;;;     SRAM-resident megakernel for large hidden/FFN dimensions within hardware
 ;;;     SRAM budget.
 ;;;   - `evolve-cps-megakernel-on-device!`: in-process ordered-spine `0-ULP`
@@ -39,8 +39,8 @@
         "./silicon-crucible-helpers.ss")
 
 (export
-  run-cps-megakernel-live-metal-eval
-  run-chunked-cps-megakernel-live-metal-eval
+  run-cps-megakernel-metal-eval
+  run-chunked-cps-megakernel-metal-eval
   evolve-cps-megakernel-on-device!
   CpsEgraphSiliconCrucible.)
 
@@ -58,7 +58,7 @@
 
 ;; ── 1. Full SRAM-Resident CPS Persistent `Q4_0` FFN Megakernel ──────────────
 
-(def (run-cps-megakernel-live-metal-eval
+(def (run-cps-megakernel-metal-eval
        (B : :fixnum := (fx* (crucible-active-gpu-cores) 2))
        (H : :fixnum := 256)
        (F : :fixnum := 512)
@@ -191,7 +191,7 @@
 
 ;; ── 2. Chunked SRAM-Tiled Large-Hidden CPS Persistent FFN Megakernel ────────
 
-(def (run-chunked-cps-megakernel-live-metal-eval
+(def (run-chunked-cps-megakernel-metal-eval
        B: (B (fx* (crucible-active-gpu-cores) 2)) H: (H 2048) F: (F 2048) L: (L 2)
        chunk-f: (chunk-f 1024) n-warps: (n-warps 8) iters: (iters 3)
        active-tgs: (active-tgs #f))
@@ -318,7 +318,7 @@
                        '((2 . 4) (2 . 8) (2 . 16))
                        '()))
          (evals      (map (lambda (cfg)
-                            (run-cps-megakernel-live-metal-eval
+                            (run-cps-megakernel-metal-eval
                               B H F L gpu-cores (car cfg) (cdr cfg) 3 16))
                           frontier))
          (certified  (filter (lambda (r)
@@ -355,6 +355,6 @@
 
 (.def CpsEgraphSiliconCrucible.
   identity:               'kernel/tile-crucible/cps-egraph-silicon-crucible
-  run-cps-megakernel:     run-cps-megakernel-live-metal-eval
-  run-chunked-megakernel: run-chunked-cps-megakernel-live-metal-eval
+  run-cps-megakernel:     run-cps-megakernel-metal-eval
+  run-chunked-megakernel: run-chunked-cps-megakernel-metal-eval
   evolve-on-device!:      evolve-cps-megakernel-on-device!)

@@ -19,7 +19,7 @@
       (library := 'tao3k/kontinuum/runtime/inference-engine/features/execution-residency/interface)
       (governor := ExecutionResidencyGovernorProto.)
       (platform-max-batch := platform-max-batch-cap)
-      (engine-batch-admit? := exec-residency-live-engine-batch-admit?)
+      (engine-batch-admit? := exec-residency-current-engine-batch-admit?)
       (batch-exec! := engine-batch-exec!)
       (batch-submit-async! := engine-batch-submit-async!)
       (batch-await! := engine-batch-await!)

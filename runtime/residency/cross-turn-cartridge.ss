@@ -43,7 +43,7 @@
   cross-turn-capture-checkpoint!
   cross-turn-restore-checkpoint!
   cross-turn-record-committed-span!
-  cross-turn-set-live-trajectory!
+  cross-turn-set-trajectory!
   cross-turn-record-prefill-stats!
   cross-turn-cartridge-stats
   CrossTurnCartridgeManager.)
@@ -218,7 +218,7 @@
               (lp (fx+ i 1) (fnv64-tok-step h tk)))))))
     m.live-len))
 
-(def (cross-turn-set-live-trajectory! (mgr : cross-turn-cartridge-manager)
+(def (cross-turn-set-trajectory! (mgr : cross-turn-cartridge-manager)
                                       (toks : :s32vector)
                                       (len : :fixnum)) => :fixnum
   (using (m mgr :- cross-turn-cartridge-manager)
@@ -360,7 +360,7 @@
                     #t)
                    (else #t))))
       (when ok?
-        (cross-turn-set-live-trajectory! m (cartridge-checkpoint-prefix-toks ckpt) cpos))
+        (cross-turn-set-trajectory! m (cartridge-checkpoint-prefix-toks ckpt) cpos))
       ok?)))
 
 (def (cross-turn-record-prefill-stats! (mgr : cross-turn-cartridge-manager)

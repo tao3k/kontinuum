@@ -53,7 +53,7 @@
   classify-slice-residency-mode
   slice-residency-register-horizon-probe!
   slice-residency-horizon-probe
-  slice-residency-live-state
+  slice-residency-state
   slice-residency-set-active-footprint-bytes!
   slice-residency-active-footprint-bytes
   slice-residency-segment-admissible?
@@ -107,7 +107,7 @@
 (def (slice-residency-horizon-probe)
   (atomic-box-ref %srg-horizon-probe-box (memory-order acquire)))
 
-(def (slice-residency-live-state)
+(def (slice-residency-state)
   (let ((fn (atomic-box-ref %srg-horizon-probe-box (memory-order acquire))))
     (if (not (procedure? fn))
       (values #t 0 #t)
@@ -464,7 +464,7 @@
   (make-slice-residency-port-capability
     'native-slice-residency-port
     default-slice-residency-governor
-    slice-residency-live-state
+    slice-residency-state
     slice-residency-avoided-dram-bytes
     slice-residency-distill-admissible?
     slice-residency-spec-verify-cap

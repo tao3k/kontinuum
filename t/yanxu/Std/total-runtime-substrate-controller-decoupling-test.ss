@@ -27,7 +27,7 @@
         (rename-in :tao3k/kontinuum/std/lease/memory-floor-governor
                    (make-memory-floor-governor ls-mfg-make))
         (rename-in :tao3k/kontinuum/std/lease/slice-residency-governor
-                   (slice-residency-live-state ls-slc-live-state))
+                   (slice-residency-state ls-slc-live-state))
         (rename-in :tao3k/kontinuum/std/lease/dispatch-residency-governor
                    (default-dispatch-residency-governor ls-dsp-default-gov))
         (rename-in :tao3k/kontinuum/std/lease/execution-residency-governor

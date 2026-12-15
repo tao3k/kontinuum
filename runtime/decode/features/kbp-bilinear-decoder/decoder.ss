@@ -20,19 +20,19 @@
 
 (export
   default-substrate-telemetry-sink
-  LiveSubstrateActuatorCollector.
-  live-substrate-telemetry-snapshot
-  reset-live-substrate-telemetry!
+  SubstrateActuatorCollector.
+  substrate-telemetry-snapshot
+  reset-substrate-telemetry!
   kbp-reference-full-argmax
   kbp-bilinear-eval-plane0
   kbp-bilinear-upgrade-plane1
   (struct-out kbp-progressive-bitplane-decoder)
-  live-kbp-decoder-record-plane1-skip!
-  live-kbp-decoder-attach-hybrid-router!
-  live-kbp-decoder-demote-plane1!
-  live-kbp-decoder-cached-count
-  live-kbp-decoder-stats
-  make-live-kbp-progressive-decoder-iface
+  kbp-decoder-record-plane1-skip!
+  kbp-decoder-attach-hybrid-router!
+  kbp-decoder-demote-plane1!
+  kbp-decoder-cached-count
+  kbp-decoder-stats
+  make-kbp-progressive-decoder-iface
   make-bilinear-kbp-progressive-decoder-iface
   make-kbp-bilinear-decoder-factory-iface)
 
@@ -60,17 +60,17 @@
       live-substrate-refinement-traces-ok
       live-substrate-refinement-traces-fail)))
 
-(.def (LiveSubstrateActuatorCollector. self [ServingPlaneTelemetryMixin.])
+(.def (SubstrateActuatorCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'live-substrate-actuator-telemetry
   implementation-name: 'still-slab-backed-live-substrate-actuator-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-substrate-telemetry-sink)
 
-(def (reset-live-substrate-telemetry!) => :void
+(def (reset-substrate-telemetry!) => :void
   (telemetry-sink-reset! default-substrate-telemetry-sink)
   (void))
 
-(def (live-substrate-telemetry-snapshot) => :list
+(def (substrate-telemetry-snapshot) => :list
   (let ((rd (lambda (idx)
               (let-values (((_c s _mx _lv)
                             (telemetry-sink-read-slot default-substrate-telemetry-sink idx)))
@@ -217,7 +217,7 @@
           (set-box! ob (%y0-cache-remove-key (:- (unbox ob) :list) key)))
         hit))))
 
-(def (live-kbp-decoder-record-plane1-skip! (d : kbp-progressive-bitplane-decoder)
+(def (kbp-decoder-record-plane1-skip! (d : kbp-progressive-bitplane-decoder)
                                            (n : :fixnum := 1)) => :void
   (when (fx> n 0)
     (atomic-fxbox-fetch-add!
@@ -225,11 +225,11 @@
     (telemetry-sink-record-slot! default-substrate-telemetry-sink 3 n))
   (void))
 
-(def (live-kbp-decoder-cached-count (d : kbp-progressive-bitplane-decoder)) => :fixnum
+(def (kbp-decoder-cached-count (d : kbp-progressive-bitplane-decoder)) => :fixnum
   (with-completion-fifo-gate (kbp-progressive-bitplane-decoder-y0-cache-mu d)
     (hash-length (kbp-progressive-bitplane-decoder-y0-cache-map d))))
 
-(def (live-kbp-decoder-attach-hybrid-router! (d : kbp-progressive-bitplane-decoder)
+(def (kbp-decoder-attach-hybrid-router! (d : kbp-progressive-bitplane-decoder)
                                              router
                                              (layer : :fixnum := 0)
                                              (expert : :fixnum := 0)) => :void
@@ -238,7 +238,7 @@
   (atomic-fxbox-set! (kbp-progressive-bitplane-decoder-slot-expert-b d) (fxmax 0 expert) (memory-order release))
   (void))
 
-(def (live-kbp-decoder-demote-plane1! (d : kbp-progressive-bitplane-decoder)) => :integer
+(def (kbp-decoder-demote-plane1! (d : kbp-progressive-bitplane-decoder)) => :integer
   (let ((hr (atomic-box-ref (kbp-progressive-bitplane-decoder-hybrid-router-b d) (memory-order acquire))))
     (if (not hr)
       0
@@ -247,14 +247,14 @@
         (atomic-fxbox-ref (kbp-progressive-bitplane-decoder-slot-layer-b d) (memory-order acquire))
         (atomic-fxbox-ref (kbp-progressive-bitplane-decoder-slot-expert-b d) (memory-order acquire))))))
 
-(def (live-kbp-decoder-stats (d : kbp-progressive-bitplane-decoder)) => :list
+(def (kbp-decoder-stats (d : kbp-progressive-bitplane-decoder)) => :list
   `((plane0-evals          . ,(atomic-fxbox-ref (kbp-progressive-bitplane-decoder-plane0-evals-b d) (memory-order acquire)))
     (plane1-skips          . ,(atomic-fxbox-ref (kbp-progressive-bitplane-decoder-plane1-skips-b d) (memory-order acquire)))
     (plane1-upgrades       . ,(atomic-fxbox-ref (kbp-progressive-bitplane-decoder-plane1-upgrades-b d) (memory-order acquire)))
     (plane0-recompute-ops  . ,(atomic-fxbox-ref (kbp-progressive-bitplane-decoder-plane0-recomp-b d) (memory-order acquire)))
     (plane1-budget-denials . ,(atomic-fxbox-ref (kbp-progressive-bitplane-decoder-p1-denied-b d) (memory-order acquire)))
     (cache-misses          . ,(atomic-fxbox-ref (kbp-progressive-bitplane-decoder-cache-miss-b d) (memory-order acquire)))
-    (cached-residuals      . ,(live-kbp-decoder-cached-count d))
+    (cached-residuals      . ,(kbp-decoder-cached-count d))
     (cache-cap             . ,(kbp-progressive-bitplane-decoder-y0-cache-cap d))
     (cache-evictions       . ,(atomic-fxbox-ref (kbp-progressive-bitplane-decoder-y0-cache-evict-b d) (memory-order acquire)))
     (worker-threads        . ,(default-bitplane-worker-threads))))
@@ -400,7 +400,7 @@
                                 (%build-one-lsb-result lr bi bm rm d.token-vocab d.plane1-bytes)))))))
                     reqs))))))))))
 
-(def (make-live-kbp-progressive-decoder-iface kbp-pager (x-f32 : :f32vector)
+(def (make-kbp-progressive-decoder-iface kbp-pager (x-f32 : :f32vector)
                                               (n-rows : :fixnum) (n-cols : :fixnum)
                                               (token-vocab : :vector)
                                               (row-start : :fixnum := 0)
@@ -446,7 +446,7 @@
 
 (defmethod {make-pager-decoder kbp-bilinear-decoder-factory-adapter}
   (lambda (_self kbp-pager x-f32 n-rows n-cols token-vocab row-start plane0-bytes plane1-bytes cache-cap)
-    (make-live-kbp-progressive-decoder-iface
+    (make-kbp-progressive-decoder-iface
       kbp-pager x-f32 n-rows n-cols token-vocab row-start plane0-bytes plane1-bytes
       cache-cap: cache-cap)))
 
@@ -458,11 +458,11 @@
 
 (defmethod {telemetry-snapshot kbp-bilinear-decoder-factory-adapter}
   (lambda (_self)
-    (live-substrate-telemetry-snapshot)))
+    (substrate-telemetry-snapshot)))
 
 (defmethod {reset-telemetry! kbp-bilinear-decoder-factory-adapter}
   (lambda (_self)
-    (reset-live-substrate-telemetry!)))
+    (reset-substrate-telemetry!)))
 
 (def (make-kbp-bilinear-decoder-factory-iface)
   (KbpBilinearDecoderFactoryIface (make-kbp-bilinear-decoder-factory-adapter)))

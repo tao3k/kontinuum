@@ -29,10 +29,10 @@
   ics-f16-bits->flonum
   ics-u32-bits->f32
   ics-discover-gpu-topology
-  ics-extract-live-layer-keys-f32
-  ics-extract-live-layer-query-f32
-  ics-extract-live-layer-gqa-queries-f32
-  ics-build-live-layer-pyramid
+  ics-extract-layer-keys-f32
+  ics-extract-layer-query-f32
+  ics-extract-layer-gqa-queries-f32
+  ics-build-layer-pyramid
   ics-layer-emmu-kv-slab-byte-size
   ics-topology-emmu-kv-slab-byte-size
   ics-emmu-kv-slab-mount-admissible?
@@ -232,7 +232,7 @@
 
 ;; Extract live `[n-toks * head-dim]` FP32 Key tensor for one `kv-head` from a
 ;; real Metal GPU buffer (`'f16` token-major `[t][h_kv][d]` or `'f32` head-major `[h_kv][cap][d]`).
-(def (ics-extract-live-layer-keys-f32
+(def (ics-extract-layer-keys-f32
        prog
        (layer : ics-gpu-attn-layer-info)
        (n-toks : :fixnum)
@@ -265,7 +265,7 @@
 
 ;; Extract live FP32 Query vector `[head-dim]` for one `q-head` from `q-bid`.
 ;; Handles both normal Q (`[h_q][d]`) and gated Q (`[h_q][2*d]`, Q in first `d`).
-(def (ics-extract-live-layer-query-f32
+(def (ics-extract-layer-query-f32
        prog
        (layer : ics-gpu-attn-layer-info)
        q-head: (q-head 0)) => :f32vector
@@ -279,7 +279,7 @@
 
 ;; Extract ALL `G = max(1, h_q / h_kv)` live FP32 Query head vectors sharing
 ;; `kv-head` in one model-blind GQA group (zero hardcoded `G`!).
-(def (ics-extract-live-layer-gqa-queries-f32
+(def (ics-extract-layer-gqa-queries-f32
        prog
        (layer : ics-gpu-attn-layer-info)
        kv-head: (kv-head 0)) => :list
@@ -291,12 +291,12 @@
           acc
           (let ((qh (fxmin (fx- l.h-q 1) (fx+ q0 k))))
             (loop (fx- k 1)
-                  (cons (ics-extract-live-layer-query-f32 prog layer q-head: qh)
+                  (cons (ics-extract-layer-query-f32 prog layer q-head: qh)
                         acc))))))))
 
 ;; Build a live Hybrid Frequency-Split 3-Level Pyramidal Index directly from a
 ;; compiled Metal `gpu-program` layer!
-(def (ics-build-live-layer-pyramid
+(def (ics-build-layer-pyramid
        prog
        (layer : ics-gpu-attn-layer-info)
        (n-toks : :fixnum)
@@ -307,7 +307,7 @@
        mid-fanout: (mid-fanout +ics-default-mid-fanout+)
        top-fanout: (top-fanout +ics-default-top-fanout+)
        subspace-dim: (subspace-dim +ics-default-subspace-dim+))
-  (let* ((keys-f32 (ics-extract-live-layer-keys-f32 prog layer n-toks kv-head: kv-head))
+  (let* ((keys-f32 (ics-extract-layer-keys-f32 prog layer n-toks kv-head: kv-head))
          (idx (ics-build-pyramidal-index
                 keys-f32 n-toks (ics-gpu-attn-layer-info-head-dim layer)
                 rotary-dim: rotary-dim

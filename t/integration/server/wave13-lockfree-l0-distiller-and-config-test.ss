@@ -99,7 +99,7 @@
           (check (atomic-fxbox-ref hits-box (memory-order acquire)) => (* n-threads iters))
           (check (atomic-fxbox-ref miss-box (memory-order acquire)) => 0)
           ;; Check striped counters conserved every single hit.
-          (let* ((met  (epistemic-live-metrics-payload br))
+          (let* ((met  (epistemic-metrics-payload br))
                  (hh   (hash-ref met "http_short_circuit_hits"))
                  (slab-st (gambit-emmu-slab-stats slab))
                  (sl-hits (cdr (assq 'l0-hits slab-st))))
@@ -176,7 +176,7 @@
           (check va3 => 'promoted)
           (check ca3 => 3)
           (check (fx>= sa3 0) => #t))
-        (let ((met (epistemic-live-metrics-payload br)))
+        (let ((met (epistemic-metrics-payload br)))
           (check (hash-ref met "l2_auto_promotions") => 2)
           (check (fx>= (hash-ref met "probation_cone_purges") 1) => #t)
           (check (hash-ref met "probation_drift_resets") => 1))))
@@ -206,7 +206,7 @@
         ;; M18 tool-effect staging & guarded commit/rewind forwarded cleanly.
         (check (epistemic-stage-tool! br 1 #f) => #t)
         (check (epistemic-commit-tools! br 1 #t 1) => #t)
-        (let ((met (epistemic-live-metrics-payload br)))
+        (let ((met (epistemic-metrics-payload br)))
           (check (hash-ref met "perm_dfa_mounted") => #t)
           (check (hash-ref met "effect_ledger_safe") => #t)
           (check (hash-ref met "handoff_safe") => #t))))
@@ -260,7 +260,7 @@
           (check ans => "CACHED_CFG_OK"))
         ;; Verify `/health` & `/metrics` telemetry + sealed 5-route contract remain intact.
         (let ((h   (epistemic-health-summary br))
-              (met (epistemic-live-metrics-payload br)))
+              (met (epistemic-metrics-payload br)))
           (check (hash-ref h "short_circuit_enabled") => #t)
           (check (fx>= (hash-ref h "dynamic_config_gen") 2) => #t)
           (check (hash-ref met "dynamic_config_syncs") => 3)

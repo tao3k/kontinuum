@@ -64,7 +64,7 @@
     "test-drg-model" #f #f '#() #f #f #f #f (radix-create 'mock-arena 8)
     8 256 64 (* 2 1024 1024) 16 64
     (make-hash-table) (make-hash-table)
-    (make-live-fact-store) (create-graph-kv-store) #f
+    (create-fact-store) (create-graph-kv-store) #f
     (make-completion-fifo-gate 'drg-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

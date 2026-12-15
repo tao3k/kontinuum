@@ -40,7 +40,7 @@
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-engine-batch-admit?)
+                 exec-residency-current-engine-batch-admit?)
         (only-in :tao3k/kontinuum/std/lease/sparse-expert-residency
                  execute-sparse-expert-routed-waves!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/objects
@@ -595,7 +595,7 @@
 (def (engine-batch-exec! eng bc _det compute-logits)
   (let ((est (%try-eng-st eng)))
     (if (or (not est) (not (batch-context? bc))
-            (not (exec-residency-live-engine-batch-admit?)))
+            (not (exec-residency-current-engine-batch-admit?)))
       -1
       (engine-with-pinned-plan!
         eng
@@ -606,7 +606,7 @@
 (def (engine-batch-submit-async! eng bc _det compute-logits)
   (let ((est (%try-eng-st eng)))
     (if (or (not est) (not (batch-context? bc))
-            (not (exec-residency-live-engine-batch-admit?)))
+            (not (exec-residency-current-engine-batch-admit?)))
       #f
       (let ((plan (%acquire-active-plan-for-async-ticket! est)))
         (if (not plan)

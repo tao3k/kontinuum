@@ -149,7 +149,7 @@
 (def trace-jit-canonical-quotient-live-serving-bench-test
   (test-suite "Live Multi-Turn Trace-JIT + Canonical-Quotient-0-ULP Serving E2E Benchmark"
     (test-case "post-compaction multi-turn dual-syscall amplification, red-team guards, Byzantine consensus & 5x repeatability"
-      (reset-live-spec-memo-index!)
+      (reset-spec-memo-index!)
       (let* ((t0          (%now-ms))
              (V           (vector-length +serving-vocab-pieces+))
              (mdig-local  #x4B4F4E54494E5555)
@@ -210,7 +210,7 @@
 
             ;; 3. Cold Peer B resets all prefix/memo state (`0%` prefix overlap), runs fail-closed
             ;;    Byzantine red-team checks, then admits Peer A's `< 256 B` gossip frame.
-            (reset-live-spec-memo-index!)
+            (reset-spec-memo-index!)
             ;; Red-Team (a): alien model fingerprint rejected
             (let-values (((ok? rsn) (spec-cascade-admit-trace-gossip! mdig-alien peer-a-gossip)))
               (check ok? => #f)
@@ -332,4 +332,4 @@
                   " byzantine_digest_match=#t"
                   " idempotent_table=#t"
                   " wall_ms=" wall-ms)))))
-        (reset-live-spec-memo-index!)))))
+        (reset-spec-memo-index!)))))

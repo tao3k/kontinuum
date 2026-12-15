@@ -31,20 +31,20 @@
   ;; Native `:std/interface` Unboxed Live Streaming SSE Encoder (`0 B/op`, `0 GC`)
   (interface-out SseEncoderIface)
   (struct-out staged-sse-encoder)
-  LiveSseWireCodecEngine.
-  default-live-sse-wire-ring
+  SseWireCodecEngine.
+  default-sse-wire-ring
   default-sse-encoder
-  encode-live-sse-delta-batch!
+  encode-sse-delta-batch!
   +sse-done-still-u8+
   +sse-keepalive-still-u8+
-  encode-live-sse-delta-into!
-  encode-live-sse-delta-u8
-  encode-live-sse-tool-hdr-into!
-  encode-live-sse-tool-hdr-u8
-  encode-live-sse-tool-arg-into!
-  encode-live-sse-tool-arg-u8
-  encode-live-sse-meta-simple-into!
-  encode-live-sse-meta-simple-u8
+  encode-sse-delta-into!
+  encode-sse-delta-u8
+  encode-sse-tool-hdr-into!
+  encode-sse-tool-hdr-u8
+  encode-sse-tool-arg-into!
+  encode-sse-tool-arg-u8
+  encode-sse-meta-simple-into!
+  encode-sse-meta-simple-u8
   ;; Extensible POO Codec Prototypes & Plane-3 `StagedWireCodec` Plans (from `defstaged-json-codec`)
   openai-chat-jsonProto.
   openai-text-jsonProto.
@@ -669,10 +669,10 @@
                                 (cons "text"          "")
                                 (cons "finish_reason" (s 'reason)))))))))))
 
-(def default-live-sse-wire-ring
+(def default-sse-wire-ring
   (still-wire-ring-create 32 8192))
 
-(def (encode-live-sse-delta-into! (dst : :u8vector) (off : :fixnum)
+(def (encode-sse-delta-into! (dst : :u8vector) (off : :fixnum)
                                   (is-chat? : :boolean) (req-id : :string)
                                   (created-s : :fixnum) model-name
                                   (choice-idx : :fixnum) (piece : :string)) => :fixnum
@@ -684,7 +684,7 @@
       (live-chat-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece)
       (live-text-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece))))
 
-(def (encode-live-sse-delta-u8 (is-chat? : :boolean) (req-id : :string)
+(def (encode-sse-delta-u8 (is-chat? : :boolean) (req-id : :string)
                                (created-s : :fixnum) model-name
                                (choice-idx : :fixnum) (piece : :string)) => :u8vector
   (if (string? model-name)
@@ -695,7 +695,7 @@
       (live-chat-sse-delta-nomodel-encode-u8 req-id created-s choice-idx piece)
       (live-text-sse-delta-nomodel-encode-u8 req-id created-s choice-idx piece))))
 
-(def (encode-live-sse-tool-hdr-into! (dst : :u8vector) (off : :fixnum)
+(def (encode-sse-tool-hdr-into! (dst : :u8vector) (off : :fixnum)
                                      (req-id : :string) (created-s : :fixnum)
                                      (model-name : :string) (choice-idx : :fixnum)
                                      (tool-idx : :fixnum) (tool-id : :string)
@@ -704,7 +704,7 @@
     (live-tool-hdr-first-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)
     (live-tool-hdr-next-sse-encode-into!  dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
 
-(def (encode-live-sse-tool-hdr-u8 (req-id : :string) (created-s : :fixnum)
+(def (encode-sse-tool-hdr-u8 (req-id : :string) (created-s : :fixnum)
                                   (model-name : :string) (choice-idx : :fixnum)
                                   (tool-idx : :fixnum) (tool-id : :string)
                                   (fn-name : :string)) => :u8vector
@@ -712,18 +712,18 @@
     (live-tool-hdr-first-sse-encode-u8 req-id created-s model-name choice-idx tool-idx tool-id fn-name)
     (live-tool-hdr-next-sse-encode-u8  req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
 
-(def (encode-live-sse-tool-arg-into! (dst : :u8vector) (off : :fixnum)
+(def (encode-sse-tool-arg-into! (dst : :u8vector) (off : :fixnum)
                                      (req-id : :string) (created-s : :fixnum)
                                      (model-name : :string) (choice-idx : :fixnum)
                                      (tool-idx : :fixnum) (arg-seg : :string)) => :fixnum
   (live-tool-arg-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg))
 
-(def (encode-live-sse-tool-arg-u8 (req-id : :string) (created-s : :fixnum)
+(def (encode-sse-tool-arg-u8 (req-id : :string) (created-s : :fixnum)
                                   (model-name : :string) (choice-idx : :fixnum)
                                   (tool-idx : :fixnum) (arg-seg : :string)) => :u8vector
   (live-tool-arg-sse-encode-u8 req-id created-s model-name choice-idx tool-idx arg-seg))
 
-(def (encode-live-sse-meta-simple-into! (dst : :u8vector) (off : :fixnum)
+(def (encode-sse-meta-simple-into! (dst : :u8vector) (off : :fixnum)
                                         (is-chat? : :boolean) (req-id : :string)
                                         (created-s : :fixnum) (model-name : :string)
                                         (choice-idx : :fixnum) (reason : :string)) => :fixnum
@@ -731,7 +731,7 @@
     (live-chat-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason)
     (live-text-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason)))
 
-(def (encode-live-sse-meta-simple-u8 (is-chat? : :boolean) (req-id : :string)
+(def (encode-sse-meta-simple-u8 (is-chat? : :boolean) (req-id : :string)
                                      (created-s : :fixnum) (model-name : :string)
                                      (choice-idx : :fixnum) (reason : :string)) => :u8vector
   (if is-chat?
@@ -754,25 +754,25 @@
 (implement SseEncoderIface staged-sse-encoder
   (encode-delta-into!
     (lambda (self dst off is-chat? req-id created-s model-name choice-idx piece)
-      (encode-live-sse-delta-into! dst off is-chat? req-id created-s model-name choice-idx piece)))
+      (encode-sse-delta-into! dst off is-chat? req-id created-s model-name choice-idx piece)))
   (encode-tool-hdr-into!
     (lambda (self dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)
-      (encode-live-sse-tool-hdr-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
+      (encode-sse-tool-hdr-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
   (encode-tool-arg-into!
     (lambda (self dst off req-id created-s model-name choice-idx tool-idx arg-seg)
-      (encode-live-sse-tool-arg-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg)))
+      (encode-sse-tool-arg-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg)))
   (encode-meta-simple-into!
     (lambda (self dst off is-chat? req-id created-s model-name choice-idx reason)
-      (encode-live-sse-meta-simple-into! dst off is-chat? req-id created-s model-name choice-idx reason)))
+      (encode-sse-meta-simple-into! dst off is-chat? req-id created-s model-name choice-idx reason)))
   (done-bytes
     (lambda (_self) (:- +sse-done-still-u8+ :u8vector)))
   (keepalive-bytes
     (lambda (_self) (:- +sse-keepalive-still-u8+ :u8vector))))
 
 (def default-sse-encoder
-  (SseEncoderIface (make-staged-sse-encoder default-live-sse-wire-ring)))
+  (SseEncoderIface (make-staged-sse-encoder default-sse-wire-ring)))
 
-(def (encode-live-sse-delta-batch! (buf : :u8vector) (iters : :fixnum)
+(def (encode-sse-delta-batch! (buf : :u8vector) (iters : :fixnum)
                                    (is-chat? : :boolean) (req-id : :string)
                                    (created-s : :fixnum) model-name
                                    (choice-idx : :fixnum) (piece : :string)) => :fixnum
@@ -783,9 +783,9 @@
         (lp (fx+ i 1)
             (fx+ acc (enc.encode-delta-into! buf 0 is-chat? req-id created-s model-name choice-idx piece)))))))
 
-(.def (LiveSseWireCodecEngine. self [AlgorithmEngineBase.])
+(.def (SseWireCodecEngine. self [AlgorithmEngineBase.])
   feature-name:        'live-sse-zero-alloc-wire-codec
   implementation-name: 'staged-still-wire-ring-sse-encoder
   zero-ulp-exact?:     #t
   encoder:             default-sse-encoder
-  wire-ring:           default-live-sse-wire-ring)
+  wire-ring:           default-sse-wire-ring)

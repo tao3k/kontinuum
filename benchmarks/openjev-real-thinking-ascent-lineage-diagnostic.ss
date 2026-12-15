@@ -247,7 +247,7 @@
          (t-dec0 (now-ms)))
     ;; Prime ascent-think stream into `<think>` state since prompt ended with `<think>\n`.
     (when st-at
-      (ascent-think-observe-live-piece! req-id "<think>\n" enc-fn))
+      (ascent-think-observe-piece! req-id "<think>\n" enc-fn))
     (unwind-protect
       (begin
         (let lp ((step 0))
@@ -270,7 +270,7 @@
                   ;; Observe token in live Ascent-Think coprocessor
                   (when (and st-at (not is-eos?) in-think?)
                     (let* ((ta0 (now-ms))
-                           (act (ascent-think-observe-live-piece! req-id piece enc-fn))
+                           (act (ascent-think-observe-piece! req-id piece enc-fn))
                            (act2 (if (eq? act 'probe-dispatched)
                                    (ascent-think-await-pending! req-id enc-fn)
                                    act)))
@@ -327,7 +327,7 @@
       (lambda (tag vd thunk)
         (displayln "  [ALGEBRAIC EFFECT FIRED] tag=" tag " action=" (ascent-think-verdict-action vd))
         (thunk)))
-    (install-live-ascent-think-coprocessor!)
+    (install-ascent-think-coprocessor!)
     (let* ((tb0  (now-ms))
            (sess (open-model-session gguf 2048 tokg))
            (boot-ms (- (now-ms) tb0)))
@@ -442,7 +442,7 @@
           ;; EXPERIMENT 2: Mid-Think Bi-Temporal World Flip + Real Metal GDN Snapshot/Restore Rewind
           ;; =====================================================================
           (displayln "\n=== EXPERIMENT 2: Bi-Temporal Retraction + Real Metal GDN Snapshot/Restore Rewind ===")
-          (let* ((fs  (make-live-fact-store))
+          (let* ((fs  (create-fact-store))
                  (_   (fact-store-upsert! fs "DB_PRIMARY" #t 1.0 "healthy" 10 10))
                  (_   (fact-store-upsert! fs "CACHE_NODE" #t 1.0 "healthy" 10 10))
                  (_   (fact-store-register-derivation! fs "ROUTE_PRIMARY" '("DB_PRIMARY")))
@@ -591,7 +591,7 @@
           (let* ((cfg-dir ".data/config")
                  (cfg-rt (bootstrap-serve-dynamic-config! cfg-dir))
                  (evo-drv (make-config-evolution-driver cfg-rt))
-                 (fs3 (make-live-fact-store))
+                 (fs3 (create-fact-store))
                  (sys3 "You are an incident reliability engineer. Reason inside <think>...</think>, then output a crisp 1-sentence conclusion.")
                  (tasks
                   (list
@@ -707,7 +707,7 @@
             (displayln "  [Arm 3B Turn-5 Answer]: " (trim-preview exc-last-ans 220))))
         (begin
           (model-session-close! sess)
-          (shutdown-live-ascent-think-coprocessor!)
+          (shutdown-ascent-think-coprocessor!)
           (set-ascent-think-effect-dispatcher! #f)))))
   (displayln "\nREAL_OPENJEV_THINKING_ASCENT_LINEAGE_DIAGNOSTIC_DONE"))
 

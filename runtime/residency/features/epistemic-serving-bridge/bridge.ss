@@ -58,7 +58,7 @@
   epistemic-register-fact-observer! epistemic-unregister-fact-observer!
   epistemic-register-bridge-observer! epistemic-unregister-bridge-observer!
   epistemic-dispatch-request! epistemic-health-summary
-  epistemic-hot-reload-config! epistemic-live-metrics-payload)
+  epistemic-hot-reload-config! epistemic-metrics-payload)
 
 ;; Cold-Start Boot Barrier: hydrates A/B PackStore & synchronizes seqlock slot slab.
 (def (epistemic-boot-serving-plane! (br : epistemic-bridge)

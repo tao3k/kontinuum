@@ -109,7 +109,7 @@
               (check cuts => '(52))
               (c-kont-batch-reset bctx)
               (c-kont-batch-push bctx seq 0 5 #f)
-              (let ((ran (execute-live-sliced-wave! eng bctx 64 cuts 1 1 'decode)))
+              (let ((ran (execute-sliced-wave! eng bctx 64 cuts 1 1 'decode)))
                 (check ran => 1)
                 ;; Verified MADV_DONTNEED byte span was automatically recorded in governor!
                 (let ((m (layer-slice-continuation-metrics)))
@@ -142,7 +142,7 @@
                           "warm-startup-64l" mq mq '#() arena eng bctx bctx radix
                           4 64 64 bpb 16 64
                           (make-hash-table) (make-hash-table)
-                          (make-live-fact-store) (create-graph-kv-store) #f
+                          (create-fact-store) (create-graph-kv-store) #f
                           (make-completion-fifo-gate 's14-q) #f '()
                           (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -200,7 +200,7 @@
                           "auto-rolling-64l" mq mq '#() arena eng bctx bctx radix
                           4 64 64 bpb 16 64
                           (make-hash-table) (make-hash-table)
-                          (make-live-fact-store) (create-graph-kv-store) #f
+                          (create-fact-store) (create-graph-kv-store) #f
                           (make-completion-fifo-gate 's15-q) #f '()
                           (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -245,7 +245,7 @@
                 (check (pair? cuts) => #t)
                 (c-kont-batch-reset bctx)
                 (c-kont-batch-push bctx seq 0 5 #f)
-                (check (execute-live-sliced-wave! eng bctx 64 cuts 1 1 'decode) => 1)
+                (check (execute-sliced-wave! eng bctx 64 cuts 1 1 'decode) => 1)
                 (check (> (hash-ref (layer-slice-continuation-metrics) "slice_lookahead_overlaps") 0) => #t)))
             (emmu-seq-release-all! seq)
             (check (emmu-arena-live-blocks arena) => 0)
@@ -309,7 +309,7 @@
       "mock-27b" m m '#() arena eng bctx bctx radix
       8 256 arena-blks bpb 16 64
       (make-hash-table) (make-hash-table)
-      (make-live-fact-store) (create-graph-kv-store) #f
+      (create-fact-store) (create-graph-kv-store) #f
       (make-completion-fifo-gate 's13-q) #f '()
       (make-atomic-fxbox 0) (make-atomic-fxbox 1)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

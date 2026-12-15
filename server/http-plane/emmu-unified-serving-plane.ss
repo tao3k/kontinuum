@@ -318,7 +318,7 @@
    ;; ADR-0116: Live Native Mach VM UMA Headroom & OS Pressure Probe
    ((and (equal? method "GET")
          (equal? path "/v1/emmu/host/uma-headroom"))
-    (let ((uma (probe-live-uma-headroom)))
+    (let ((uma (probe-uma-headroom)))
       (%asg-json-resp
        #t 200
        (hash ("live_avail_mib" (cdr (assq 'live-avail-mib uma)))
@@ -332,7 +332,7 @@
     (let ((j (tl-parse-json body)))
       (if (not j)
           (%asg-json-resp #f 400 (hash ("error" "invalid-json-body")))
-          (let* ((uma      (probe-live-uma-headroom))
+          (let* ((uma      (probe-uma-headroom))
                  (live-mb  (cdr (assq 'live-avail-mib uma)))
                  (live-pl  (cdr (assq 'os-pressure-level uma)))
                  (tenant   (%parse-nonneg-int j "tenant_domain" 0))
@@ -501,7 +501,7 @@
     (let ((j (tl-parse-json body)))
       (if (not j)
           (%asg-json-resp #f 400 (hash ("error" "invalid-json-body")))
-          (let* ((uma       (probe-live-uma-headroom))
+          (let* ((uma       (probe-uma-headroom))
                  (live-mb   (cdr (assq 'live-avail-mib uma)))
                  (live-pl   (cdr (assq 'os-pressure-level uma)))
                  (tenant    (%parse-nonneg-int j "tenant_domain" 0))

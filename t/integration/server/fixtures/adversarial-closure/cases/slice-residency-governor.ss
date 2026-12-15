@@ -44,7 +44,7 @@
     "test-srg-model" #f #f '#() #f #f #f #f (radix-create 'mock-arena 8)
     8 256 64 (* 2 1024 1024) 16 64
     (make-hash-table) (make-hash-table)
-    (make-live-fact-store) (create-graph-kv-store) #f
+    (create-fact-store) (create-graph-kv-store) #f
     (make-completion-fifo-gate 'srg-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -104,7 +104,7 @@
       (check (slice-residency-lookahead-prefetch-admissible? #t 1 #t) => #t)
       (check (slice-residency-lookahead-prefetch-admissible? #t 2 #t) => #f)
       (check (slice-residency-lookahead-prefetch-admissible? #f 0 #t) => #f)
-      ;; Under breaker OPEN, `execute-live-sliced-wave!` fails closed (`-1`)
+      ;; Under breaker OPEN, `execute-sliced-wave!` fails closed (`-1`)
       ;; BEFORE invoking any fiber or GPU actuator (even with dummy `#f` eng/bctx!).
       (%with-horizon-probe
         (lambda () (values #f 3 #f))

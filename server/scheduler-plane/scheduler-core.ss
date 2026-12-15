@@ -264,8 +264,8 @@
                                                       (values '() 0 #f #f active))))
                                         (set! active act-pf)
                                         (when pf-ticket
-                                          (dual-slot-live-begin! ds-pipe 0)
-                                          (dual-slot-live-exec! ds-pipe 0 #f)
+                                          (dual-slot-begin! ds-pipe 0)
+                                          (dual-slot-exec! ds-pipe 0 #f)
                                           (set! pf-slot-active? #t))
                                         (when (and pf-ticket
                                                    (or (fixnum? pf-ticket)
@@ -277,7 +277,7 @@
                                                     finish-req! maybe-pin-radix-ttl!))
                                             (set! step-pf-ms (+ step-pf-ms (* (- (now-s) t-pf0) 1000.0))))
                                           (when pf-slot-active?
-                                            (dual-slot-live-retire! ds-pipe 0)
+                                            (dual-slot-retire! ds-pipe 0)
                                             (set! pf-slot-active? #f))
                                           (resolve-single-flight-waiters! s active)
                                           (when has-fanout?
@@ -345,7 +345,7 @@
                                                         (set! regime-stable (fx+ regime-stable 1))
                                                         (begin (set! prev-regime wave-regime) (set! regime-stable 1)))))))
                                               (when (pair? ready)
-                                                (dual-slot-live-begin! ds-pipe 1)
+                                                (dual-slot-begin! ds-pipe 1)
                                                 (set! dec-slot-active? #t))
                                               (set! active
                                                     (dispatch-decode-wave!
@@ -353,10 +353,10 @@
                                                       active eos finish-req! stage-decode!))
                                               (when (and dec-slot-active? (not dec-slot-exec?))
                                                 (if stage-decode-called?
-                                                  (dual-slot-live-abort! ds-pipe 1)
+                                                  (dual-slot-abort! ds-pipe 1)
                                                   (begin
-                                                    (dual-slot-live-exec! ds-pipe 1 (and pf-ticket #t))
-                                                    (dual-slot-live-retire! ds-pipe 1)))
+                                                    (dual-slot-exec! ds-pipe 1 (and pf-ticket #t))
+                                                    (dual-slot-retire! ds-pipe 1)))
                                                 (set! dec-slot-active? #f))
                                               (when (and pf-ticket pf-fin-logits? dec-async-overlap?)
                                                 (record-dual-slot-logits-overlap!)))
@@ -368,7 +368,7 @@
                                                         finish-req! maybe-pin-radix-ttl!))
                                                 (set! step-pf-ms (+ step-pf-ms (* (- (now-s) t-pf0) 1000.0))))
                                               (when pf-slot-active?
-                                                (dual-slot-live-retire! ds-pipe 0)
+                                                (dual-slot-retire! ds-pipe 0)
                                                 (set! pf-slot-active? #f))
                                               (resolve-single-flight-waiters! s active)
                                               (when has-fanout?
@@ -409,10 +409,10 @@
                                       (not moe-completed?))
                                     (set! moe-pinned-ev #f))
                                   (when pf-slot-active?
-                                    (dual-slot-live-abort! ds-pipe 0)
+                                    (dual-slot-abort! ds-pipe 0)
                                     (set! pf-slot-active? #f))
                                   (when dec-slot-active?
-                                    (dual-slot-live-abort! ds-pipe 1)
+                                    (dual-slot-abort! ds-pipe 1)
                                     (set! dec-slot-active? #f)
                                     (set! dec-slot-exec? #f)))))))))
                             (if (fx> n-act 0)

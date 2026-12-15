@@ -65,7 +65,7 @@
                  floor-admission-verdict-reclaimed-mib
                  floor-admission-verdict-reclaim-trace
                  make-memory-floor-governor
-                 floor-governor-update-live-telemetry!
+                 floor-governor-update-telemetry!
                  floor-governor-register-delc-slab!
                  floor-governor-register-overclock-pool!
                  floor-governor-admit-model!
@@ -96,7 +96,7 @@
                  evaluate-memory-pressure-level
                  memory-governor-hard-headroom-mb)
         (only-in :tao3k/kontinuum/server/http-plane/decision-head-adapter
-                 start-live-decision-head-http-server!
+                 start-decision-head-http-server!
                  decision-head-runtime-shutdown!))
 
 (export live-metal-memory-floor-residency-redteam-e2e-test)
@@ -268,7 +268,7 @@
           (check (floor-admission-verdict-admitted? v1) => #f) ;; 12000 - 2328 < 10159 OS reserve!
           (check (floor-admission-verdict-reason v1) => 'live-ram-headroom-breached))
         ;; Once host frees RAM to 22 GiB available, safe streaming co-residency is admitted!
-        (floor-governor-update-live-telemetry! cgov 22000)
+        (floor-governor-update-telemetry! cgov 22000)
         (let ((v-a (floor-governor-admit-model!
                      cgov (make-floor-model-spec 'openjev-4b 'aux-decision 1800 400 128 2500)))
               (v-p (floor-governor-admit-model!
@@ -290,7 +290,7 @@
           (displayln "SKIP_LIVE_METAL_NO_MODEL_DIR")
           (let* ((port     (fx+ 19940 (fxmodulo (getpid) 20)))
                  (base-url (format "http://127.0.0.1:%a" port)))
-            (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 2048)))
+            (let-values (((httpd rt) (start-decision-head-http-server! model-dir port "q4_0" 2048)))
               (unwind-protect
                 (let ((target (make-default-scenario-server-target base-url: base-url)))
                   (let-values (((st body _ms)

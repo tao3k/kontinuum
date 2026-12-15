@@ -88,7 +88,7 @@
 
     ;; ------------------------------------------------------------------------
     (test-case "1. 4D Stock conservation, overdraft reject & idempotent double-release"
-      (check +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+ => 1)
+      (check +CREDIT-STOCK-CONCURRENT-TABLE+ => 1)
       (let ((lg (new-credit-ledger 32))
             (cap (make-stock-4d 4096 16384 32 1024)))
         (check (credit-ledger-set-capacity! lg "n1" cap) => #t)

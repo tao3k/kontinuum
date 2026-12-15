@@ -25,9 +25,9 @@
                  floor-governor-release-wave-borrow!
                  delc-session-residency-floor-telemetry)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-                 +emmu-native-phase-liquid+
-                 +emmu-native-phase-symbolic+
-                 +emmu-native-flag-dred-alive+
+                 +emmu-direct-phase-liquid+
+                 +emmu-direct-phase-symbolic+
+                 +emmu-direct-flag-dred-alive+
                  emmu-direct-arena-capacity
                  emmu-direct-arena-seq-ver
                  emmu-direct-arena-domain-tag
@@ -36,17 +36,17 @@
                  emmu-direct-arena-thermo-phase
                  emmu-direct-arena-shadow-price
                  emmu-direct-arena-flags
-                 emmu-arena-create-native
-                 emmu-planes-disjoint-native
-                 emmu-publish-native!
-                 emmu-pcore-read-native
-                 emmu-pricing-sweep-native!
-                 emmu-dred-invalidate-native!
-                 emmu-verify-milestone-native!
-                 emmu-symbolic-escape-native!
-                 emmu-deterministic-recall-native!
-                 emmu-firewall-quarantined-native
-                 emmu-ghost-scan-native)
+                 emmu-arena-create-direct
+                 emmu-planes-disjoint-direct
+                 emmu-publish-direct!
+                 emmu-pcore-read-direct
+                 emmu-pricing-sweep-direct!
+                 emmu-dred-invalidate-direct!
+                 emmu-verify-milestone-direct!
+                 emmu-symbolic-escape-direct!
+                 emmu-deterministic-recall-direct!
+                 emmu-firewall-quarantined-direct
+                 emmu-ghost-scan-direct)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/objects
                  DelcGraphKvBase. DelcSplitMerkleHybridPolicy. DelcSymbolicEscapePolicy.)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
@@ -71,7 +71,7 @@
                  context-ledger-msg-content)
         (only-in :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
                  semantic-open-ledger-create
-                 semantic-build-certified-frame-live!
+                 semantic-build-certified-frame!
                  semantic-route-decision-margin-bp
                  semantic-route-decision-failed-closed?)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/delc-jtms-superposition
@@ -205,7 +205,7 @@
                                         (domain-tag : :fixnum := +delc-default-domain+))
   (let ((cap (fxmax 4 capacity)))
     (make-delc-graph-session
-      (make-completion-fifo-gate 'delc-session) (emmu-arena-create-native cap) cap domain-tag 1 0
+      (make-completion-fifo-gate 'delc-session) (emmu-arena-create-direct cap) cap domain-tag 1 0
       (make-hash-table) (make-hash-table-eqv) '() 0
       (semantic-open-ledger-create) (delc-jtms-store-create) 0 0 0 0 0 0 0 0 0 0)))
 
@@ -305,7 +305,7 @@
               (let lp ((i 0))
                 (cond
                   ((fx>= i cap) #f)
-                  ((= (bitwise-and (u32vector-ref fl-v i) +emmu-native-flag-dred-alive+) 0) i)
+                  ((= (bitwise-and (u32vector-ref fl-v i) +emmu-direct-flag-dred-alive+) 0) i)
                   (else (lp (fx+ i 1)))))))
         (if (fixnum? dead-victim)
           (begin
@@ -356,15 +356,15 @@
                    (toks (fxmax 4 (fxquotient (string-length text) 3)))
                    (bytes (fxmax 64 (fx* toks 16)))
                    (flops (fx* toks 4)))
-              (emmu-publish-native! s.arena slot hsp gsig s.domain-tag toks 32768 role (fx+ 100 slot) stratum)
-              (emmu-pricing-sweep-native! s.arena slot flops verified-us bytes
+              (emmu-publish-direct! s.arena slot hsp gsig s.domain-tag toks 32768 role (fx+ 100 slot) stratum)
+              (emmu-pricing-sweep-direct! s.arena slot flops verified-us bytes
                                           (if (fx<= stratum 3) 0.95 0.35)
                                           10.0)
               (when escape-symbolic?
-                (when (fx= (emmu-verify-milestone-native! s.arena slot) 1)
-                  (if (fx= (emmu-symbolic-escape-native! s.arena slot 1 (fx+ 9000 slot)) 1)
+                (when (fx= (emmu-verify-milestone-direct! s.arena slot) 1)
+                  (if (fx= (emmu-symbolic-escape-direct! s.arena slot 1 (fx+ 9000 slot)) 1)
                     (set! s.symbolic-escapes (fx+ s.symbolic-escapes 1))
-                    (when (fx= (emmu-firewall-quarantined-native s.arena) 1)
+                    (when (fx= (emmu-firewall-quarantined-direct s.arena) 1)
                       (set! s.quarantine-blocked-escapes (fx+ s.quarantine-blocked-escapes 1))))))
               (let* ((price (f32vector-ref (emmu-direct-arena-shadow-price s.arena) slot))
                      (nd (make-delc-graph-node id stratum suffix? parents deps supersedes
@@ -395,10 +395,10 @@
                (nid (hash-get s.slot->node-id i))
                (nd  (and (string? nid) (hash-get s.nodes nid))))
           (if (and (= (bitwise-and s0 3) 0)
-                   (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
+                   (not (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0))
                    (fx= dom s.domain-tag)
                    (fx> gen 0)
-                   (fx= ph +emmu-native-phase-symbolic+)
+                   (fx= ph +emmu-direct-phase-symbolic+)
                    (delc-graph-node? nd)
                    (fx= (delc-graph-node-stratum nd) 3))
             (let ((d (%hamming128-u8 gs-v (fx* i 16) query-sig)))
@@ -541,13 +541,13 @@
               (when (and ghit? (delc-graph-node? gnd))
                 (set! s.ghost-hits (fx+ s.ghost-hits 1))
                 (when (not (eq? sa 'read-audit))
-                  (when (fx= (emmu-deterministic-recall-native!
+                  (when (fx= (emmu-deterministic-recall-direct!
                                s.arena gslot (delc-graph-node-h-spine-u8 gnd) (fx+ 500 gslot)) 1)
                     (set! s.ghost-recalls (fx+ s.ghost-recalls 1))
                     (set! recalled-id (delc-graph-node-id gnd))
                     ;; Re-condense immediately back to Phase-4 Symbolic Escape; log quarantine explicitly!
-                    (unless (fx= (emmu-symbolic-escape-native! s.arena gslot 1 (fx+ 9000 gslot)) 1)
-                      (when (fx= (emmu-firewall-quarantined-native s.arena) 1)
+                    (unless (fx= (emmu-symbolic-escape-direct! s.arena gslot 1 (fx+ 9000 gslot)) 1)
+                      (when (fx= (emmu-firewall-quarantined-direct s.arena) 1)
                         (set! s.quarantine-blocked-escapes (fx+ s.quarantine-blocked-escapes 1)))))))
               ;; 4. Now publish off-topic noise turn with LOW verification work (`0 us`) & tail stratum (`4`)
               (when (eq? sa 'noise)
@@ -579,8 +579,8 @@
                         (when (delc-graph-node? nd)
                           (let* ((sl (delc-graph-node-arena-slot nd))
                                  (fl (u32vector-ref (emmu-direct-arena-flags s.arena) sl)))
-                            (when (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
-                              (when (fx= (emmu-dred-invalidate-native! s.arena sl s.dred-epoch) 1)
+                            (when (not (= (bitwise-and fl +emmu-direct-flag-dred-alive+) 0))
+                              (when (fx= (emmu-dred-invalidate-direct! s.arena sl s.dred-epoch) 1)
                                 (set! dred-now (fx+ dred-now 1))
                                 (set! s.dred-invalidations (fx+ s.dred-invalidations 1)))
                               (jtms-propagate-invalidation! DelcJtmsSuperpositionEngine. s.jtms-store did))))))
@@ -605,7 +605,7 @@
                           (let* ((sl (delc-graph-node-arena-slot nd))
                                  (ph (u8vector-ref (emmu-direct-arena-thermo-phase s.arena) sl))
                                  (pr (f32vector-ref (emmu-direct-arena-shadow-price s.arena) sl)))
-                            (when (fx= ph +emmu-native-phase-symbolic+)
+                            (when (fx= ph +emmu-direct-phase-symbolic+)
                               (set! sym-tot (fx+ sym-tot 1)))
                             (if (fx<= (delc-graph-node-stratum nd) 3)
                               (when (fl> pr v-pmax) (set! v-pmax pr))
@@ -720,7 +720,7 @@
         (using (s sess :- delc-graph-session)
           (with-completion-fifo-gate s.mu
             (let-values (((frame route)
-                          (semantic-build-certified-frame-live!
+                          (semantic-build-certified-frame!
                             s.open-ledger head model-sess last-tx ep-delts hy-delts)))
               (%delc-compile-with-frame-locked!
                 sess msgs DelcSplitMerkleHybridPolicy. frame ref-ctx
@@ -735,7 +735,7 @@
           (s pr.session :- delc-graph-session))
     (let-values (((disj? n-nodes tot-st dred-tot ghits grecalls sev evfc qblk tc-len tc-ev sil-st j-pres j-inv j-conf j-drf)
                   (with-completion-fifo-gate s.mu
-                    (values (fx= (emmu-planes-disjoint-native s.arena) 1) (hash-length s.nodes)
+                    (values (fx= (emmu-planes-disjoint-direct s.arena) 1) (hash-length s.nodes)
                             s.total-steps s.dred-invalidations s.ghost-hits s.ghost-recalls
                             s.shadow-evictions s.eviction-fail-closed s.quarantine-blocked-escapes
                             (length s.active-temp-causes) s.temp-causes-evaped s.silent-steps

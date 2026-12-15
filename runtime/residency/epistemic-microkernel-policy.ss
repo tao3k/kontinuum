@@ -33,7 +33,7 @@
         +microkernel-pressure-degrade-lvl+
         +microkernel-default-cbf-floor-mb+
         microkernel-effects-disjoint?
-        probe-live-tiered-pyramid-ring-caps
+        probe-tiered-pyramid-ring-caps
         verify-microkernel-wave-identity
         kbp-aligned-16k-pages
         plan-microkernel-co-governance
@@ -77,7 +77,7 @@
 ;; Live read-only capability query into upstream `ADR-0111` (`kont_substrate_tpr_caps`).
 ;; Imports `csrc/ffi-tiered-pyramid-ring` directly to avoid sibling type-signature bug F7
 ;; in `runtime/emmu-kv/tiered-pyramid-ring.ss:64-65` without touching `runtime/emmu-kv/*`.
-(def (probe-live-tiered-pyramid-ring-caps)
+(def (probe-tiered-pyramid-ring-caps)
   (let* ((raw    (with-catch (lambda (_) 0) (lambda () (tpr-cap-mask))))
          (mask   (if (integer? raw) raw 0))
          (avail? (> mask 0)))
@@ -142,7 +142,7 @@
         (not (integer? slack-us)) (< slack-us 0))
     (values #f 400 "invalid-co-governance-params"))
    (else
-    (let* ((live-tpr   (or tpr-caps (probe-live-tiered-pyramid-ring-caps)))
+    (let* ((live-tpr   (or tpr-caps (probe-tiered-pyramid-ring-caps)))
            (press-hi?  (>= plvl +microkernel-pressure-degrade-lvl+))
            (cbf-low?   (< cbf-mb cbf-floor))
            (slack-ok?  (<= req-spec-us slack-us))

@@ -517,7 +517,7 @@
       (run-multi-actor-spec-batch! st elig active eos finish-fn))
      (else
       (using (s st :- server-state)
-        (let*-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+        (let*-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-horizon-state)))
           (let* ((is-ssm?        (fx= (c-kont-model-state-kind s.model) 2))
                  (ssm-decoupled? (fx= (c-kont-model-ssm-decoupled s.model) 1))
                  (ssm-cap        (if ssm-decoupled? (emmu-arena-ssm-capacity s.arena) 0))

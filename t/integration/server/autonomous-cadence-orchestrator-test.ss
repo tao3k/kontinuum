@@ -18,7 +18,7 @@
 ;;;      - Dynamically registers a 3rd periodic stage & a 4th predicate-triggered stage
 ;;;        (`federated-shadow-observer`) alongside wave-meter and self-evolution.
 ;;;      - Drives real Apple Silicon CPU & Metal `B=1 == B=4` 0-ULP MoE waves through
-;;;        `live-pareto-kdt-observe-wave!`, auto-evolves & updates `/metrics`, warm-starts
+;;;        `pareto-kdt-observe-wave!`, auto-evolves & updates `/metrics`, warm-starts
 ;;;        on same host, and rejects fail-closed across stricter machines (Lean Thm 28).
 
 (import
@@ -332,7 +332,7 @@
                                        .on-fire!: (lambda (_ctx) (set-box! s4-cnt (+ 1 (unbox s4-cnt))) (unbox s4-cnt))
                                        .snapshot: (lambda () (hash ("shadow_events" (unbox s4-cnt)))))
                                    CadenceStageProto.)))
-              (install-live-pareto-kdt-governor! "metal" #f)
+              (install-pareto-kdt-governor! "metal" #f)
               (dynamic-wind
                 void
                 (lambda ()
@@ -340,7 +340,7 @@
                   (.call orch1 .register-stage! stage4)
                   (check (length (.call orch1 .stage-names)) => 4)
                   (check (.call gov1 .bootstrap-floor!) => 1)
-                  (register-live-wave-observer!
+                  (register-wave-observer!
                     (lambda (bs us) (.call orch1 .observe-wave! bs us)))
                   ;; Register open physical `kv-paged` DRAM KV Pool Lane Actuator onto `gov1`!
                   (let* ((kv-blk-b (c-kont-model-kv-block-bytes model1))
@@ -369,9 +369,9 @@
                       (check (compute-safe-kv-dram-cap-blocks 0 kv-blk-b 4 512 12) => 12)
                       (check (compute-safe-kv-dram-cap-blocks 0 0 4 512 2) => 4))
                     (emmu-arena-destroy! kv-arena))
-                  ;; Drive REAL CPU & Metal B=1/B=4 0-ULP waves through `live-pareto-kdt-observe-wave!`
+                  ;; Drive REAL CPU & Metal B=1/B=4 0-ULP waves through `pareto-kdt-observe-wave!`
                   (let ((ref-cpu (%run-b1-and-b4 "cpu" model1 3
-                                   (lambda (bs us) (live-pareto-kdt-observe-wave! bs us))))
+                                   (lambda (bs us) (pareto-kdt-observe-wave! bs us))))
                         (ref-mtl (and (fx= (c-kont-metal-available) 1)
                                       (%run-b1-and-b4 "metal" model1 3))))
                     (check (unbox s3-cnt) => 2) ;; 6 waves / every 3 = 2 fires
@@ -411,7 +411,7 @@
                              (r-c    (cdr (assq 'self-evolution fired2))))
                         (check (self-evolution-step-result-action r-c) => 'promotion-confirmed)))
                     (.call orch1 .shutdown!)
-                    (register-live-wave-observer! #f)
+                    (register-wave-observer! #f)
 
                     ;; Same-host warm-start recovers 5-lane strategy & `cooldown == 6`
                     (let* ((model2 (c-kont-model-load gguf "gguf" "auto" 16))
@@ -454,8 +454,8 @@
                           (c4-lazy-handle-destroy! h3)
                           (c-kont-model-destroy model3))))))
                 (lambda ()
-                  (register-live-wave-observer! #f)
-                  (shutdown-live-pareto-kdt-governor!)
+                  (register-wave-observer! #f)
+                  (shutdown-pareto-kdt-governor!)
                   (.call orch1 .shutdown!)
                   (c4-lazy-handle-destroy! h1)
                   (c-kont-model-destroy model1)))))

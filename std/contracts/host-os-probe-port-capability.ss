@@ -43,8 +43,8 @@
         host-os-set-detailed-probe-override!
         host-os-detailed-memory-telemetry
         host-os-memory-headroom-snapshot
-        host-live-avail-ram
-        host-live-os-pressure!
+        host-avail-ram
+        host-os-pressure!
         host-apply-tdp-qos-self!
         host-probe-uma-headroom!
         host-backend-kind
@@ -357,10 +357,10 @@
 (def (host-process-peak-rss-kb)    (%host-probe-tel 10))
 (def (host-process-majflt)         (%host-probe-tel 11))
 
-(def (host-live-avail-ram)
+(def (host-avail-ram)
   (%host-probe-tel 5))
 
-(def (host-live-os-pressure! (out-u32-2 : :u32vector))
+(def (host-os-pressure! (out-u32-2 : :u32vector))
   (let ((buf (make-u64vector 12 0)))
     (host-os-telemetry-u64! buf)
     (let* ((total-b (* (u64vector-ref buf 4) 1048576))

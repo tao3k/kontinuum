@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-think-step-budget))
+                 exec-residency-current-think-step-budget))
 
 (export
         (interface-out ThinkContinuationTrapIface)
@@ -177,7 +177,7 @@
             (reverse s.injected-facts)
             (reverse s.audit-trail))))
       (lambda ()
-        (let ((eff-max-steps (exec-residency-live-think-step-budget max-steps)))
+        (let ((eff-max-steps (exec-residency-current-think-step-budget max-steps)))
           (let lp ((iter 0))
             (if (fx>= iter eff-max-steps)
               (using (s sess :- think-trap-session)

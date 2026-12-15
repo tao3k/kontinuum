@@ -32,7 +32,7 @@
     "test-27b-gov" m m '#() arena eng bctx bctx radix
     8 256 arena-blocks kv-bytes 16 64
     (make-hash-table) (make-hash-table)
-    (make-live-fact-store) (create-graph-kv-store) #f
+    (create-fact-store) (create-graph-kv-store) #f
     (make-completion-fifo-gate 'gov-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

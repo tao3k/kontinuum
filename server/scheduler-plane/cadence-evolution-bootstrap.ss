@@ -9,7 +9,7 @@
 ;;;
 ;;; Unifies on EVERY running `kontinuum-serve` instance (dense OR MoE):
 ;;;   1. Lock-free `wave-meter` receiving every decode wave from `scheduler-core.ss`
-;;;      via `register-live-wave-observer!`.
+;;;      via `register-wave-observer!`.
 ;;;   2. Autonomous `self-evolution` stage (`make-controller-evolution-stage`) with
 ;;;      optional cross-restart fail-closed JSON lineage recovery
 ;;;      (`KONTINUUM_EVOLUTION_LINEAGE_PATH`).
@@ -59,22 +59,22 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
-(export default-live-server-lane-weights
+(export default-server-lane-weights
         compute-dynamic-host-reserve-bytes
-        build-live-server-cadence-orchestrator
-        start-live-server-cadence-evolution!
-        live-server-evolution-controller
-        shutdown-live-server-cadence-evolution!)
+        build-server-cadence-orchestrator
+        start-server-cadence-evolution!
+        server-evolution-controller
+        shutdown-server-cadence-evolution!)
 
 ;; Open baseline 5-lane allocation including physical `'kv-paged` lane (sums to 100).
-(def default-live-server-lane-weights
+(def default-server-lane-weights
   '((amx-pretrans   . 35)
     (spec-tree      . 15)
     (cow-prefix     . 20)
     (lookahead-ring . 10)
     (kv-paged       . 20)))
 
-(def (live-server-evolution-controller)
+(def (server-evolution-controller)
   (active-evolution-controller-handle))
 
 (def *cadence-evolution-enabled* (make-parameter #t))
@@ -107,7 +107,7 @@
 ;; Construct an autonomous, zero-hardcode `CadenceOrchestratorProto.` +
 ;; `self-evolution-controller` bound to a live `server-state` (or explicit arena
 ;; + probes for isolated multi-instance tests). Returns `(values orch ctrl)`.
-(def (build-live-server-cadence-orchestrator
+(def (build-server-cadence-orchestrator
        (st : server-state)
        (ens-hdl #f)
        cadence-waves:    (cadence-waves #f)
@@ -237,7 +237,7 @@
                                      (lookahead-ring . 15)
                                      (kv-paged       . 15)
                                      (emmu-vm        . 15)))
-                          (else default-live-server-lane-weights)))
+                          (else default-server-lane-weights)))
            (active-lw-b  (box init-lw))
            (active-res-b (box min-res))
            (init-strat   (.mix (.o name: 'live-server-baseline
@@ -488,8 +488,8 @@
 
 ;; Production `bin/kontinuum-serve.ss` startup hook: installs live wave-meter +
 ;; self-evolution + KV DRAM physical lane actuator + optional mTLS federation,
-;; and binds `register-live-wave-observer!` + `/metrics` atomically.
-(def (start-live-server-cadence-evolution! (st : server-state) (ens-hdl #f))
+;; and binds `register-wave-observer!` + `/metrics` atomically.
+(def (start-server-cadence-evolution! (st : server-state) (ens-hdl #f))
   (if (not (*cadence-evolution-enabled*))
     #f
     (let* ((act-raw   (*evolution-actuator-every*))
@@ -497,19 +497,19 @@
            (async?    (if (*cadence-async-enabled*) #t #f))
            (cruc-en?  (if (*crucible-cadence-enabled*) #t #f)))
       (let-values (((orch ctrl)
-                    (build-live-server-cadence-orchestrator
+                    (build-server-cadence-orchestrator
                       st ens-hdl
                       actuator-every:           act-every
                       enable-crucible-cadence?: cruc-en?
                       wire-metrics?:            #t)))
         (register-evolution-controller-capability!
           (make-evolution-controller-capability 'server.cadence-evolution ctrl))
-        (install-live-cadence-orchestrator! orch register-live-wave-observer! async?: async?)
+        (install-cadence-orchestrator! orch register-wave-observer! async?: async?)
         orch))))
 
 ;; Strictly idempotent zero-leak teardown called BEFORE `c-kont-arena-destroy`.
-(def (shutdown-live-server-cadence-evolution!) => :void
+(def (shutdown-server-cadence-evolution!) => :void
   (unregister-evolution-controller-capability!)
   (reset-het-spillover-signal!)
-  (shutdown-live-cadence-orchestrator!)
+  (shutdown-cadence-orchestrator!)
   (void))

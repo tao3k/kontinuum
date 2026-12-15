@@ -42,7 +42,7 @@
   c-kont-idwr-scheme-cutover-admitted
   c-kont-idwr-scheme-bundle-serving-admitted
   c-kont-idwr-plas-epistemic-wavefront-admitted
-  c-kont-idwr-plas-live-metal-serving-admitted
+  c-kont-idwr-plas-metal-serving-admitted
   c-kont-idwr-plas-wave3-decode-admitted)
 
 (def (c-kont-idwr-unified-8d-runtime-admitted v)
@@ -255,7 +255,7 @@
     (let ((emmu-cache-native-only (u32vector-ref v 0)) (c-ast-codegen-drift-free (u32vector-ref v 1)) (c-lines-deleted-net (u32vector-ref v 2)) (scheme-hw-only-wavefront-layers (u32vector-ref v 3)) (scheme-cegar-clean-freeze-ppm (u32vector-ref v 4)) (scheme-lyapunov-and-cbf-ok (u32vector-ref v 5)) (epistemic-fork-zero-lookup-ok (u32vector-ref v 6)) (gdn-wy-working-set-mib (u32vector-ref v 7)) (gdn-wy-exact-parity-ppm (u32vector-ref v 8)) (merkle-reorder-hit-pct (u32vector-ref v 9)) (radix-reorder-hit-pct (u32vector-ref v 10)) (merkle-monoid-parity-ppm (u32vector-ref v 11)) (spatial-coalesce-unique-red-pct (u32vector-ref v 12)) (gray-code-hamming-red-pct (u32vector-ref v 13)) (uct-freerider-promoted-cnt (u32vector-ref v 14)) (gateway-dual-models-served (u32vector-ref v 15)) (peak-phys-mb (u32vector-ref v 16)) (peak-mtl-mb (u32vector-ref v 17)) (nan-inf-count (u32vector-ref v 18)))
       (if (or (not (= emmu-cache-native-only 1)) (not (= c-ast-codegen-drift-free 1)) (< c-lines-deleted-net 1000) (< scheme-hw-only-wavefront-layers 70) (not (= scheme-cegar-clean-freeze-ppm 0)) (not (= scheme-lyapunov-and-cbf-ok 1)) (not (= epistemic-fork-zero-lookup-ok 1)) (< gdn-wy-working-set-mib 15) (> gdn-wy-working-set-mib 24) (> gdn-wy-exact-parity-ppm 10) (not (= merkle-reorder-hit-pct 100)) (not (= radix-reorder-hit-pct 0)) (> merkle-monoid-parity-ppm 10) (< spatial-coalesce-unique-red-pct 20) (< gray-code-hamming-red-pct 15) (< uct-freerider-promoted-cnt 1) (< gateway-dual-models-served 2) (= peak-phys-mb 0) (> peak-phys-mb 512) (> peak-mtl-mb 512) (not (= nan-inf-count 0))) 0 1))))
 
-(def (c-kont-idwr-plas-live-metal-serving-admitted v)
+(def (c-kont-idwr-plas-metal-serving-admitted v)
   (if (< (u32vector-length v) 17)
     0
     (let ((emmu-cache-native-only (u32vector-ref v 0)) (c-ast-codegen-drift-free (u32vector-ref v 1)) (c-lines-deleted-wave2 (u32vector-ref v 2)) (elastic-scheme-parity-ok (u32vector-ref v 3)) (hw-models-proved (u32vector-ref v 4)) (qwen-hw-cold-red-pct (u32vector-ref v 5)) (gemma-hw-cold-red-pct (u32vector-ref v 6)) (min-hw-speedup-milli (u32vector-ref v 7)) (http-coalesce-200 (u32vector-ref v 8)) (http-merkle-200 (u32vector-ref v 9)) (http-epistemic-200 (u32vector-ref v 10)) (http-merkle-hit-pct (u32vector-ref v 11)) (http-epistemic-rb-bytes (u32vector-ref v 12)) (gw-reloads (u32vector-ref v 13)) (peak-phys-mb (u32vector-ref v 14)) (peak-mtl-mb (u32vector-ref v 15)) (nan-inf-count (u32vector-ref v 16)))

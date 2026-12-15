@@ -68,7 +68,7 @@
         (let* ((r-st       (turn-config-fence-apply-reload! f #f new-proj new-lim))
                (mid-pin-ok (and (eq? r-st 'deferred)
                                 (fx= (turn-config-fence-pinned-gen f) 1)
-                                (fx= (turn-config-fence-live-gen f) 1)
+                                (fx= (turn-config-fence-active-gen f) 1)
                                 (turn-config-fence-pinned-thinking? f)
                                 (turn-config-fence-pending? f)))
                ;; Closing turn while `<think>` still open MUST fail-closed
@@ -78,9 +78,9 @@
           (and mid-pin-ok
                early-blk?
                closed?
-               (fx= (turn-config-fence-live-gen f) 2)
-               (not (turn-config-fence-live-thinking? f))
-               (fx= (turn-config-fence-live-proj-mode f) new-proj)
+               (fx= (turn-config-fence-active-gen f) 2)
+               (not (turn-config-fence-active-thinking? f))
+               (fx= (turn-config-fence-active-proj-mode f) new-proj)
                (fx= (turn-config-fence-soft-limit f) new-lim)
                (not (turn-config-fence-pending? f))
                (turn-config-fence-safe? f)))))
@@ -97,20 +97,20 @@
              (_bg   (turn-config-fence-begin-shadow! f ver? jit #t)))
         (when race?
           (turn-config-fence-apply-reload! f #t +TQCE-PROJ-TOOL-BOUNDARY+ 6))
-        (let* ((gen-before (turn-config-fence-live-gen f))
+        (let* ((gen-before (turn-config-fence-active-gen f))
                (res        (turn-config-fence-finalize-shadow! f #f +TQCE-PROJ-DECISION-HEAD+ 3)))
           (cond
             (race?
              (and (eq? res 'stale-base-gen-conflict)
-                  (fx= (turn-config-fence-live-gen f) gen-before)
+                  (fx= (turn-config-fence-active-gen f) gen-before)
                   (turn-config-fence-safe? f)))
             ((or (not ver?) (fx> jit +TQCE-MAX-HOST-JITTER-PCT+))
              (and (eq? res 'rejected-unsafe)
-                  (fx= (turn-config-fence-live-gen f) gen-before)
+                  (fx= (turn-config-fence-active-gen f) gen-before)
                   (turn-config-fence-safe? f)))
             (else
              (and (eq? res 'applied)
-                  (fx= (turn-config-fence-live-gen f) (fx+ gen-before 1))
+                  (fx= (turn-config-fence-active-gen f) (fx+ gen-before 1))
                   (fx= (turn-config-fence-soft-limit f) 3)
                   (turn-config-fence-safe? f)))))))
 
@@ -134,9 +134,9 @@
                (fx= eff-after-op 2)
                (eq? sh-res 'stale-base-gen-conflict)
                closed?
-               (fx= (turn-config-fence-live-gen f) 2)
-               (not (turn-config-fence-live-thinking? f))
-               (fx= (turn-config-fence-live-proj-mode f) op-proj)
+               (fx= (turn-config-fence-active-gen f) 2)
+               (not (turn-config-fence-active-thinking? f))
+               (fx= (turn-config-fence-active-proj-mode f) op-proj)
                (fx= (turn-config-fence-soft-limit f) op-lim)
                (turn-config-fence-safe? f))))))
   (complexity

@@ -105,12 +105,12 @@
         ;; Any new CIR or DH GPU wave borrow MUST fail closed while hibernated!
         (check (floor-governor-acquire-wave-borrow! gov 'model 'aux-decision) => #f)
         ;; Rehydration under 'warn fails closed (no physical mount!)
-        (floor-governor-update-live-telemetry! gov 20000 'warn)
+        (floor-governor-update-telemetry! gov 20000 'warn)
         (check (floor-governor-rehydrate-aux! gov 'aux-decision) => #f)
         (check phys-live? => #f)
         (check reh-calls => 0)
         ;; Rehydration under 'nominal succeeds and physically remounts!
-        (floor-governor-update-live-telemetry! gov 20000 'nominal)
+        (floor-governor-update-telemetry! gov 20000 'nominal)
         (check (floor-governor-rehydrate-aux! gov 'aux-decision) => #t)
         (check phys-live? => #t)
         (check reh-calls => 1)
@@ -139,7 +139,7 @@
             (check (fx>= (hash-get snap "actuator_failures") 2) => #t)))
         ;; Critical pressure / probe failure MUST NOT receive synthetic live-avail credit on dry-run hibernate
         (floor-governor-register-model-actuator! gov 'aux-fail hibernate-fn: #f)
-        (floor-governor-update-live-telemetry! gov 0 'critical)
+        (floor-governor-update-telemetry! gov 0 'critical)
         (check (floor-governor-request-aux-hibernate! gov 'aux-fail) => #t)
         (check (hash-get (floor-governor-snapshot gov) "live_avail_mib") => 0)
         (check (hash-get (floor-governor-snapshot gov) "pressure_level") => 'critical)

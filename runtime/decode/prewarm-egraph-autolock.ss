@@ -49,7 +49,7 @@
   +prewarm-autolock-kernel-sram-bytes+
   persistent-megakernel-egraph-plan
   persistent-megakernel-canonicalize-candidates
-  persistent-megakernel-live-autotune!)
+  persistent-megakernel-autotune!)
 
 (def +prewarm-autolock-default-budget-ms+   3000.0)
 (def +prewarm-autolock-max-candidates+      3)
@@ -319,7 +319,7 @@
 ;;   - Strict `0-ULP` bit-for-bit verification against baseline on every candidate.
 ;;   - Strict speedup gate (`winner-us < base-us`); fails closed to baseline otherwise.
 ;;   - Wall-clock budget cutoff (`budget-ms`, default 3000 ms).
-(def (persistent-megakernel-live-autotune!
+(def (persistent-megakernel-autotune!
        (prog : gpu-program)
        (tenc : graph-tape-encoder)
        (bank : persistent-megakernel-bank)

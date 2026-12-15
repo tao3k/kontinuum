@@ -326,7 +326,7 @@
                          "synth-bundle-test" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                          16 16 16 bpb 4 64
                          (make-hash-table) (make-hash-table)
-                         (make-live-fact-store) (create-graph-kv-store) #f
+                         (create-fact-store) (create-graph-kv-store) #f
                          (make-completion-fifo-gate 'kont-bun-q) #f '()
                          (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

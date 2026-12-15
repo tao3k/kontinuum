@@ -36,10 +36,10 @@
 
 (export
   emit-mimo-and-fused-rmsnorm-msl
-  run-mimo-dark-slot-live-metal-eval
-  run-fused-rmsnorm-q4gpu-live-metal-eval
-  run-super-affine-annihilation-live-metal-eval
-  run-gqa-super-affine-annihilation-live-metal-eval
+  run-mimo-dark-slot-metal-eval
+  run-fused-rmsnorm-q4gpu-metal-eval
+  run-super-affine-annihilation-metal-eval
+  run-gqa-super-affine-annihilation-metal-eval
   MimoAnnihilationSiliconCrucible.)
 
 ;; ── Pure-AST MSL Unit: Q4_0_GPU Pack + MIMO Dark-Slot + Fused RMSNorm ────────
@@ -84,7 +84,7 @@
 
 ;; ── 1. Live Metal 3 MIMO 8x8 Dark-Slot + MoE Subset Gate + Ticket Handoff ──
 
-(def (run-mimo-dark-slot-live-metal-eval
+(def (run-mimo-dark-slot-metal-eval
        N: (N 2048) K: (K 2048) B-pri: (B-pri 2) B-tot: (B-tot 8)
        iters: (iters 25))
   (if (not (gpu-cap-healthy?))
@@ -222,7 +222,7 @@
 
 ;; ── 2. Ordered-Spine Fused `RMSNorm + Q4_0_GPU` Zero-ULP Parity & Speedup ──
 
-(def (run-fused-rmsnorm-q4gpu-live-metal-eval
+(def (run-fused-rmsnorm-q4gpu-metal-eval
        N: (N 2048) K: (K 2048) B: (B 8) iters: (iters 25))
   (if (not (gpu-cap-healthy?))
     (hash (ok? #f) (reason 'metal-device-unavailable))
@@ -284,7 +284,7 @@
 
 ;; ── 3. Single-Head / Batched Super32 Directed-Affine IEEE-754 Annihilation ──
 
-(def (run-super-affine-annihilation-live-metal-eval
+(def (run-super-affine-annihilation-metal-eval
        (B : :fixnum := 4)
        (N-kv : :fixnum := 4096)
        (D : :fixnum := 128)
@@ -399,7 +399,7 @@
 
 ;; ── 4. Long-Context Multi-Head GQA Super32 IEEE-754 Annihilation ────────────
 
-(def (run-gqa-super-affine-annihilation-live-metal-eval
+(def (run-gqa-super-affine-annihilation-metal-eval
        H-q: (H-q 16) H-kv: (H-kv 2) N-kv: (N-kv 16384) D: (D 128)
        sink-blocks: (sink-blocks 2) local-blocks: (local-blocks 2) iters: (iters 3))
   (if (not (gpu-cap-healthy?))
@@ -500,7 +500,7 @@
 (.def MimoAnnihilationSiliconCrucible.
   identity:               'kernel/tile-crucible/mimo-annihilation-silicon-crucible
   emit-mimo-fused-msl:    emit-mimo-and-fused-rmsnorm-msl
-  run-mimo-dark-slot:     run-mimo-dark-slot-live-metal-eval
-  run-fused-rmsnorm-q4:   run-fused-rmsnorm-q4gpu-live-metal-eval
-  run-super-annihilation: run-super-affine-annihilation-live-metal-eval
-  run-gqa-annihilation:   run-gqa-super-affine-annihilation-live-metal-eval)
+  run-mimo-dark-slot:     run-mimo-dark-slot-metal-eval
+  run-fused-rmsnorm-q4:   run-fused-rmsnorm-q4gpu-metal-eval
+  run-super-annihilation: run-super-affine-annihilation-metal-eval
+  run-gqa-annihilation:   run-gqa-super-affine-annihilation-metal-eval)

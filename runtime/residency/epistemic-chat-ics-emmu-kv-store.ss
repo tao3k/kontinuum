@@ -7,7 +7,7 @@
 ;;; Native `EMUU-KV` Plane-A/Plane-B Store & Algebraic Gates connecting
 ;;; `Runtime.InferenceContext` directly onto Kontinuum's real `Runtime.EmmuKv`
 ;;; (`emmu-direct-arena` still-pinned wait-free seqlock + hardware `domain-tag`
-;;; tenant fence + `DRed` causal invalidation + `emmu-evict-slot-native!`).
+;;; tenant fence + `DRed` causal invalidation + `emmu-evict-slot-direct!`).
 ;;;
 ;;; Formal Proofs: `SiliconEmmuKvSlabReuseSafety.lean` (Theorems 1..6 &
 ;;; `[RED-NEG 96..101]`) + `ics_silicon_emmu_kv_slab_spec.qnt`.
@@ -275,7 +275,7 @@
 ;; ============================================================================
 
 ;; Double defense-in-depth (`Theorem 4` & `[RED-NEG 98]`):
-;;   1. Executes REAL lock-free `emmu-pcore-read-native` on `emmu-direct-arena`
+;;   1. Executes REAL lock-free `emmu-pcore-read-direct` on `emmu-direct-arena`
 ;;      Plane-A (seqlock evenness, `DRed` bit-1 == 0, u32 `domain-tag` fence,
 ;;      and 32-byte `h-spine` equality).
 ;;   2. Confirms full `(domain, principal, restriction, anchor)` isolation via
@@ -302,7 +302,7 @@
             (using (bn b :- ics-emmu-kv-slot-binding)
               (if (not (string=? bn.content-digest content-dig))
                 (lp (cdr xs) trejs drejs)
-                (let ((rc (emmu-pcore-read-native arena bn.slot-id req-dom 8 out-sp out-m4)))
+                (let ((rc (emmu-pcore-read-direct arena bn.slot-id req-dom 8 out-sp out-m4)))
                   (cond
                     ((fx= rc 0)
                      (let ((dred? (not (= (u64vector-ref (emmu-direct-arena-dred-inval arena) bn.slot-id) 0))))
@@ -327,9 +327,9 @@
        verify-track:   (verify-track 'strict-bit-zero-ulp)
        max-slab-bytes: (max-slab-bytes (* 512 1024 1024))
        topology-opt:   (topo-override #f)) => epistemic-chat-ics-emmu-kv
-  (let* ((arena (emmu-arena-create-native arena-cap))
+  (let* ((arena (emmu-arena-create-direct arena-cap))
          (_chk  (unless (and (emmu-direct-arena? arena)
-                             (fx= (emmu-planes-disjoint-native arena) 1))
+                             (fx= (emmu-planes-disjoint-direct arena) 1))
                   (error "open-epistemic-chat-emmu-kv: emmu-direct-arena init/disjointness failed")))
          (topo  (or topo-override
                     (and (epistemic-chat-ics-bridge? bridge-opt)
@@ -397,7 +397,7 @@
                  (slot (%allocate-free-slot bs e.arena-cap hint)))
             (if (or (fx< slot 0) (> (+ used slab-bytes) e.max-slab-bytes))
               (begin (set! out-b #f) st)
-              (let ((gen (emmu-publish-native!
+              (let ((gen (emmu-publish-direct!
                            e.arena slot hsp gsig dtag token-len 0 segment-role slot 0)))
                 (if (= gen 0)
                   (begin (set! out-b #f) st)
@@ -445,7 +445,7 @@
               (ics-emmu-kv-slot-binding-pinned? hit)
               (not (= (u64vector-ref (emmu-direct-arena-dred-inval e.arena) slot-id) 0)))
         #f
-        (let ((rc (emmu-dred-invalidate-native! e.arena slot-id dred-epoch)))
+        (let ((rc (emmu-dred-invalidate-direct! e.arena slot-id dred-epoch)))
           (if (fx= rc 1)
             (begin
               (epistemic-chat-emmu-kv-bump-counter! ekv 6 1)
@@ -476,7 +476,7 @@
                         (vector-ref st 3) (vector-ref st 4)
                         (vector-ref st 5) (vector-ref st 6) (vector-ref st 7)))))))
       (when (and ok? evicted)
-        (emmu-evict-slot-native! e.arena slot-id)
+        (emmu-evict-slot-direct! e.arena slot-id)
         (when (epistemic-chat-ics-bridge? e.bridge-opt)
           (let* ((drv  (epistemic-chat-ics-bridge-chat-drv-opt (:- e.bridge-opt epistemic-chat-ics-bridge)))
                  (prog (and (epistemic-chat-driver? drv)
@@ -502,7 +502,7 @@
         (when (epistemic-chat-emmu-kv-evict-slot! ekv sid)
           (set! freed (fx+ freed 1))))
       sids)
-    (emmu-arena-free-native! (epistemic-chat-ics-emmu-kv-arena ekv))
+    (emmu-arena-free-direct! (epistemic-chat-ics-emmu-kv-arena ekv))
     freed))
 
 (def (epistemic-chat-emmu-kv-stats (ekv : epistemic-chat-ics-emmu-kv)) => :list
@@ -511,8 +511,8 @@
     `((live-emmu-slots    . ,(length (vector-ref st 0)))
       (used-slab-bytes    . ,(vector-ref st 1))
       (max-slab-bytes     . ,(epistemic-chat-ics-emmu-kv-max-slab-bytes ekv))
-      (arena-closed?      . ,(emmu-arena-closed-native? ar))
-      (planes-disjoint?   . ,(fx= (emmu-planes-disjoint-native ar) 1))
+      (arena-closed?      . ,(emmu-arena-closed-direct? ar))
+      (planes-disjoint?   . ,(fx= (emmu-planes-disjoint-direct ar) 1))
       (emmu-hits          . ,(vector-ref st 3))
       (emmu-misses        . ,(vector-ref st 4))
       (tenant-rejects     . ,(vector-ref st 5))

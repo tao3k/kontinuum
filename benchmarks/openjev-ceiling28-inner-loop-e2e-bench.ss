@@ -145,7 +145,7 @@
       (lambda (tag vd thunk)
         (displayln "  [ALGEBRAIC EFFECT] tag=" tag " action=" (ascent-think-verdict-action vd))
         (thunk)))
-    (install-live-ascent-think-coprocessor!)
+    (install-ascent-think-coprocessor!)
     (let* ((th0   (now-ms))
            (dhead (decision-head-load-dir (path-directory head-path)))
            (hload-ms (- (now-ms) th0))
@@ -258,7 +258,7 @@
           ;; =====================================================================
           (displayln "\n=== PART 2 (M15 + M14 + M17): 4-Slot Metal GDN Pool + Role-Clean Surgical Rewind ===")
           (let* ((pool (model-session-gdn-pool sess))
-                 (fs   (make-live-fact-store))
+                 (fs   (create-fact-store))
                  (_    (fact-store-upsert! fs "DB_PRIMARY" #t 1.0 "healthy" 10 10))
                  (_    (fact-store-upsert! fs "CACHE_NODE" #t 1.0 "healthy" 10 10))
                  (_    (fact-store-register-derivation! fs "ROUTE_PRIMARY" '("DB_PRIMARY")))
@@ -468,6 +468,6 @@
                 (displayln "  [Arm 3B Turn-5 Answer]: " (trim-preview exc-last 220))))))
         (begin
           (model-session-close! sess)
-          (shutdown-live-ascent-think-coprocessor!)
+          (shutdown-ascent-think-coprocessor!)
           (set-ascent-think-effect-dispatcher! #f)))))
   (displayln "\nALL_CEILING28_INNER_LOOP_CLOSURE_OPENJEV_E2E_OK"))

@@ -342,7 +342,7 @@
     #f))
 
 (def (moe-strata-wave-step! (layer : :fixnum) (active-count : :fixnum)) => :boolean
-  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+  (let-values (((adm? madm? plvl) (fabric-residency-state)))
     (if (not (fabric-residency-moe-prefetch-admissible? adm? madm? plvl))
       (begin
         (atomic-fxbox-fetch-add! *moe-strata-prefetch-suppressions* 1 (memory-order relaxed))
@@ -392,7 +392,7 @@
              (peer    (%moe-strata-snap-peer sn))
              (mp      (%moe-strata-snap-mp-pool sn))
              (hr      (%moe-strata-snap-hybrid-rtr sn)))
-        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+        (let-values (((adm? madm? plvl) (fabric-residency-state)))
           (let* ((eff-p      (fabric-residency-moe-effective-pressure phase adm? madm? plvl))
                  (prefetch?  (fabric-residency-moe-prefetch-admissible? adm? madm? plvl))
                  (tk-raw     (fxmax 1 (fxmin ne (if (fx> cur-tk 0) cur-tk 1))))

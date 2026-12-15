@@ -204,10 +204,10 @@
       (seed: 20261224)
       ((ft-len (gen-fixnum-range 0 6))
        (req-f  (gen-fixnum-range 1 12)))
-      (let ((idx  (smt-create-native 16 16))
+      (let ((idx  (smt-index-create 16 16))
             (ring (epoch-ring-create 16)))
         (let* ((toks (u32vector 10 20 30 40 50 60 70 80))
-               (rec  (smt-record-native! idx 999 1 0 1 toks 8))
+               (rec  (smt-index-record! idx 999 1 0 1 toks 8))
                (tails (u32vector 10 20 30 40  10 20 30 40))
                (ftoks (make-u32vector ft-len 77))
                (flens (u32vector req-f req-f))
@@ -215,13 +215,13 @@
                (olens (make-u32vector 2 0))
                (omsks (make-u64vector 2 0))
                ;; Deliberately pass stride=8 larger than ft-len to verify zero OOB crash!
-               (comp  (smt-h21-compact-batch-native!
+               (comp  (smt-index-h21-compact-batch!
                         idx 999 1 tails ftoks flens 8 2 8 otoks olens omsks)))
-          (smt-destroy-native! idx)
-          (smt-destroy-native! idx)
+          (smt-index-destroy! idx)
+          (smt-index-destroy! idx)
           (epoch-ring-destroy! ring)
           (epoch-ring-destroy! ring)
-          (let* ((slots (smt-native-index-slots idx))
+          (let* ((slots (smt-direct-index-slots idx))
                  (all-cleared?
                    (let lp ((i 0))
                      (cond ((fx>= i (vector-length slots)) #t)
@@ -229,8 +229,8 @@
                            (else (lp (fx+ i 1)))))))
             (and (fx= rec 1)
                  (fx>= comp 0)
-                 (smt-closed-native? idx)
-                 (fx= (smt-native-index-live-traces idx) 0)
+                 (smt-index-closed-check? idx)
+                 (fx= (smt-direct-index-live-traces idx) 0)
                  all-cleared?
                  (epoch-ring-destroyed? ring)))))))
 
@@ -239,13 +239,13 @@
       (class: 'O-const)
       (sizes: (16 64 256 1024))
       (setup: (n)
-        (let ((idx  (smt-create-native (fxmin n 1024) 16))
+        (let ((idx  (smt-index-create (fxmin n 1024) 16))
               (ring (epoch-ring-create n)))
           (cons idx ring)))
       (op: (state _n)
         (let ((idx  (car state))
               (ring (cdr state)))
-          (and (not (smt-closed-native? idx))
+          (and (not (smt-index-closed-check? idx))
                (not (epoch-ring-destroyed? ring)))))))
 
   (benchmarks
@@ -255,9 +255,9 @@
       (samples: 3)
       (max-us-per-op: 20.0)
       (setup: ()
-        (cons (smt-create-native 64 16) (epoch-ring-create 64)))
+        (cons (smt-index-create 64 16) (epoch-ring-create 64)))
       (op: (state)
-        (and (not (smt-closed-native? (car state)))
+        (and (not (smt-index-closed-check? (car state)))
              (not (epoch-ring-destroyed? (cdr state))))))))
 
 (def fabric-session-single-authority-convergence-pbt-test
@@ -274,13 +274,13 @@
         (check (fabric-session-regime-owned-guards? 'cold-novelty) => #t)
         (check (fabric-session-regime-owned-guards? 'recurrent-barrier) => #t)
         (check (fabric-session-regime-owned-guards? 'unknown-regime) => #f)
-        (let ((idx  (smt-create-native 16 16))
+        (let ((idx  (smt-index-create 16 16))
               (ring (epoch-ring-create 16)))
           (check (engine-contract-admissible?
                    EmmuKvFabricSessionCoordinator.
                    (list (cons 'memo-index idx) (cons 'epoch-ring ring)))
                  => #t)
-          (smt-destroy-native! idx)
+          (smt-index-destroy! idx)
           (check (engine-contract-admissible?
                    EmmuKvFabricSessionCoordinator.
                    (list (cons 'memo-index idx) (cons 'epoch-ring ring)))

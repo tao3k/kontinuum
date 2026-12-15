@@ -14,7 +14,9 @@
 (import :std/test
         :clan/poo/object
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/init
+        (only-in :tao3k/kontinuum/compiler/evolution/interface
+                 CompilerEvolution)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         (only-in :tao3k/kontinuum/compiler/evolution/types
                  CanonicalClientRouteType
                  AdmittedServerRouteType
@@ -23,13 +25,13 @@
                  make-oneshot-cell
                  oneshot-cell-state
                  oneshot-cell-promote!))
-(export live-evolution-test)
+(export evolution-test)
 
-(def live-evolution-test
-  (test-suite "Compiler.live-evolution"
+(def evolution-test
+  (test-suite "Compiler.evolution"
 
     (test-case "ASCENT Dusa enforces Trust Domains, ProducerDigest KV reuse, Peer-B budget & Fail-Closed latch"
-      (let* ((le (.get Compiler live-evolution))
+      (let* ((le (.get (.get CompilerEvolution core) exports))
              (p100 ((.get le make-producer-digest) 1 0 1 16))
              (p200 ((.get le make-producer-digest) 1 12 1 16))
              (root100 ((.get le make-kv-root-descriptor) 10 p100 4096 #t))
@@ -68,7 +70,7 @@
                => '(decline))))
 
     (test-case "SRFI-230 Epoch Store, Marlin CandidateEnvelope admission & SRFI-226 Actor safe-point handoff"
-      (let* ((le (.get Compiler live-evolution))
+      (let* ((le (.get (.get CompilerEvolution core) exports))
              (p100 ((.get le make-producer-digest) 1 0 1 16))
              (root100 ((.get le make-kv-root-descriptor) 10 p100 4096 #t))
              ;; total=6 cells -> 5 free after genesis, peer-B reserve=3
@@ -133,7 +135,7 @@
                  => '(adopted . new-val)))))
 
     (test-case "Marlin Bi-Temporal Zero-Thinking Causal Evidence Bypass & Track-C 0-ULP Gate"
-      (let* ((le (.get Compiler live-evolution))
+      (let* ((le (.get (.get CompilerEvolution core) exports))
              (p0ulp ((.get le make-producer-digest) 1 0 1 16))
              (sealed ((.get le make-bitemporal-cut) 10 5))
              (query-same ((.get le make-bitemporal-cut) 10 6))
@@ -185,7 +187,7 @@
         (check ((.get le may-promote-causal-evidence?) #t #f #t) => #f)))
 
     (test-case "Live Apple Metal GPU Candidate PSO Hot-Compile, 0-ULP Diff & Weight-Mutation Fail-Closed Latch"
-      (let* ((le (.get Compiler live-evolution))
+      (let* ((le (.get (.get CompilerEvolution core) exports))
              (qualify (.get le qualify-metal-rmsnorm-candidate!))
              (reset!  (.get le reset-metal-eval-worker!))
              (valid-msl
@@ -273,7 +275,7 @@
               (check ((.get le metal-qualification-result-status) r-after) => 'qualified-0ulp))))))
 
     (test-case "Context-Graph Anti-Hallucination Calibration, ASCENT Dusa Provenance & Divergence-Preserving Weighted Ranking"
-      (let* ((le (.get Compiler live-evolution))
+      (let* ((le (.get (.get CompilerEvolution core) exports))
              (p100 ((.get le make-producer-digest) 1 0 1 16))
              (p200 ((.get le make-producer-digest) 1 12 1 16))
              (w-tok ((.get le make-evidence-weights) 10 2 5 3))
@@ -422,7 +424,7 @@
           (check py-under-t => '()))))
 
     (test-case "Upstream ai-agentic-context Quarantine-Before-Recall, KV-Prefix & graph-engine Marlin Fencing-Epoch"
-      (let* ((le (.get Compiler live-evolution))
+      (let* ((le (.get (.get CompilerEvolution core) exports))
              (p100 ((.get le make-producer-digest) 1 0 1 16))
              (p200 ((.get le make-producer-digest) 1 12 1 16))
              (promote! (.get le admit-quarantined-evidence-promotion))

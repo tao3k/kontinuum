@@ -6,7 +6,7 @@
 ;;;   1. Live C11 `kont_emmu_vm_set_budget`: real `mmap` + `MADV_DONTNEED` + `mincore()`
 ;;;      hot budget resize, CRIT collapse (`new_budget = 0`), pinned-backbone preservation,
 ;;;      and tri-domain QSBR GPU fence race guard (`gpu_fence <= retire_epoch` refuses evict).
-;;;   2. Full 6/6 Production `build-live-server-cadence-orchestrator` wired directly to a
+;;;   2. Full 6/6 Production `build-server-cadence-orchestrator` wired directly to a
 ;;;      live C11 `kont_emmu_expert_vm_t*` handle: normal-pressure residency scaling ->
 ;;;      CRIT host pressure (`>= 2`) immediate physical C11 cold-slab reclamation &
 ;;;      pinned-backbone non-truncation -> recovery + live Prometheus exposition.
@@ -68,7 +68,7 @@
                   name m m '#() arena eng bctx bctx radix
                   8 256 arena-blocks kv-bytes 16 64
                   (make-hash-table) (make-hash-table)
-                  (make-live-fact-store) (create-graph-kv-store) #f
+                  (create-fact-store) (create-graph-kv-store) #f
                   (make-completion-fifo-gate 'p53-q) #f '()
                   (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -181,7 +181,7 @@
                         '(1 2 3 4))
               (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 4
                               actuator-every: 1
@@ -269,7 +269,7 @@
           (check (%substr? prom "kontinuum_self_evolution_regime_drift_ttl_expirations_total 1") => #t))))
 
     (test-case "4. Phase 54: pressure-adaptive open strata Q4/IQ4_XS -> Q2 demotion & pinned invariance"
-      (let* ((mesh (compose-strata-mesh (list NativeZeroCopyStratum. ImportanceQuantZeroCopyStratum. CompactLowbitStratum.)))
+      (let* ((mesh (compose-strata-mesh (list ZeroCopyStratum. ImportanceQuantZeroCopyStratum. CompactLowbitStratum.)))
              (bps0 (compute-pressure-adaptive-stratum-bps 2000 0 80))
              (bps-tight (compute-pressure-adaptive-stratum-bps 2000 0 25))
              (bps1 (compute-pressure-adaptive-stratum-bps 2000 1 80))
@@ -284,10 +284,10 @@
         ;;   - WARN pressure (`1`, hr=80: Q4 thresh=4000, IQ4_XS thresh=3000) -> steps down to IQ4_XS (`2`, 4.25 bpw)!
         ;;   - WARN + tight headroom (`1`, hr=25: IQ4_XS thresh=4500) -> steps down to on-chip `CompactLowbitStratum.` (`1`, 1.80x smaller!)
         ;;   - Pinned hot expert (`#t`) -> ALWAYS stays in Native Q4 (`0`) even under CRIT pressure (`2`)!
-        (check (mesh-classify-expert-under-pressure mesh 3000 #f 0 80) => +stratum-native-zero-copy+)
-        (check (mesh-classify-expert-under-pressure mesh 3000 #f 1 80) => +stratum-native-iq4-xs+)
+        (check (mesh-classify-expert-under-pressure mesh 3000 #f 0 80) => +stratum-zero-copy+)
+        (check (mesh-classify-expert-under-pressure mesh 3000 #f 1 80) => +stratum-iq4-xs+)
         (check (mesh-classify-expert-under-pressure mesh 3000 #f 1 25) => +stratum-compact-q2+)
-        (check (mesh-classify-expert-under-pressure mesh 3000 #t 2 10) => +stratum-native-zero-copy+)
+        (check (mesh-classify-expert-under-pressure mesh 3000 #t 2 10) => +stratum-zero-copy+)
         ;; Actuator integration: `adaptive_stratum_min_bps` updates live + exports to Prometheus!
         (let* ((gib 1073741824)
                (seen '())
@@ -346,10 +346,10 @@
              (vm         #f)
              (pressure-b (box 0))
              ;; Two live experts: expert 0 = pinned hot (stratum 0), expert 1 = warm 3000 bps (stratum 0)
-             (exp1-sid-b (box +stratum-native-zero-copy+))
+             (exp1-sid-b (box +stratum-zero-copy+))
              (staged-log '())
              (bank-cnt-b (box 0))
-             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactLowbitStratum.)))
+             (mesh       (compose-strata-mesh (list ZeroCopyStratum. CompactLowbitStratum.)))
              (port       (.mix (.o vpt-stage-pte-fn:
                                      (lambda (_h cmd layer exp _pte _ep)
                                        (set! staged-log
@@ -364,7 +364,7 @@
              (vpt-stage  (make-pressure-adaptive-vpt-migration-stage
                            mesh port
                            (lambda ()
-                             (list (list 0 0 1500 #t 'pte-pin +stratum-native-zero-copy+)
+                             (list (list 0 0 1500 #t 'pte-pin +stratum-zero-copy+)
                                    (list 0 1 3000 #f 'pte-warm (unbox exp1-sid-b)
                                          (lambda (nsid) (set-box! exp1-sid-b nsid)))))
                            migrate-cooldown-runs: 0)))
@@ -379,7 +379,7 @@
               (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
               (check (residency-vm-admit-slot! vm 1 1 1 #t) => 1)
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 8
                               actuator-every: 1
@@ -412,7 +412,7 @@
                 (set-box! pressure-b 0)
                 (.call orch .observe-wave! 4 8000)
                 (let ((vs2 (.call vpt-stage .snapshot)))
-                  (check (unbox exp1-sid-b) => +stratum-native-zero-copy+)
+                  (check (unbox exp1-sid-b) => +stratum-zero-copy+)
                   (check (hash-get vs2 "promotions_to_hot_total") => 1)
                   (check (hash-get vs2 "migrations_total") => 2)
                   (check (hash-get vs2 "active_bank") => 2))))
@@ -429,9 +429,9 @@
              (vm         #f)
              (pressure-b (box 0))
              (hit-bps-b  (box 2200))
-             (exp1-sid-b (box +stratum-native-zero-copy+))
+             (exp1-sid-b (box +stratum-zero-copy+))
              (bank-cnt-b (box 0))
-             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactLowbitStratum.)))
+             (mesh       (compose-strata-mesh (list ZeroCopyStratum. CompactLowbitStratum.)))
              (port       (.mix (.o vpt-stage-pte-fn: (lambda (_h _cmd _l _e _pte _ep) 0)
                                    vpt-publish-bank-fn:
                                      (lambda (_h _cmd _ep)
@@ -443,7 +443,7 @@
              (vpt-stage  (make-pressure-adaptive-vpt-migration-stage
                            mesh port
                            (lambda ()
-                             (list (list 0 0 1200 #t 'pte-pin +stratum-native-zero-copy+)
+                             (list (list 0 0 1200 #t 'pte-pin +stratum-zero-copy+)
                                    (list 0 1 (unbox hit-bps-b) #f 'pte-warm (unbox exp1-sid-b)
                                          (lambda (nsid) (set-box! exp1-sid-b nsid)))))
                            promo-hyst-bps: 500
@@ -460,7 +460,7 @@
               (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
               (check (residency-vm-admit-slot! vm 1 1 1 #t) => 1)
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 8
                               actuator-every: 1
@@ -502,7 +502,7 @@
                 (set-box! hit-bps-b 2600)
                 (.call orch .observe-wave! 4 8000)
                 (let ((s5 (.call vpt-stage .snapshot)))
-                  (check (unbox exp1-sid-b) => +stratum-native-zero-copy+)
+                  (check (unbox exp1-sid-b) => +stratum-zero-copy+)
                   (check (hash-get s5 "promotions_to_hot_total") => 1)
                   (check (hash-get s5 "migrations_total") => 2)
                   (check (hash-get s5 "active_bank") => 2))
@@ -623,8 +623,8 @@
                                       tmp-dir))
              (vm         #f)
              (pressure-b (box 0))
-             (exp1-sid-b (box +stratum-native-zero-copy+))
-             (mesh       (compose-strata-mesh (list NativeZeroCopyStratum. CompactLowbitStratum.)))
+             (exp1-sid-b (box +stratum-zero-copy+))
+             (mesh       (compose-strata-mesh (list ZeroCopyStratum. CompactLowbitStratum.)))
              (port       (.mix (.o vpt-stage-pte-fn: (lambda (_h _cmd _l _e _pte _ep) 0)
                                    vpt-publish-bank-fn: (lambda (_h _cmd _ep) 1))
                                ActuatorPortProto.))
@@ -643,7 +643,7 @@
               (check (residency-vm-register-slot! vm 0 0 slot-bytes 0 0 #t) => 0)
               (check (residency-vm-admit-slot! vm 0 1 1 #t) => 1)
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 8
                               actuator-every: 1

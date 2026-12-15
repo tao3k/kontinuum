@@ -184,7 +184,7 @@
           rt 'serving
           "{\"gdn-snapshot-slots\": 4, \"enable-thinking\": true, \"fact-projection-mode\": \"dfa-constrained\"}")
         (check (epistemic-sync-dynamic-config! br) => #t)
-        (let ((m1 (epistemic-live-metrics-payload br)))
+        (let ((m1 (epistemic-metrics-payload br)))
           (check (hash-ref m1 "config_policy_epoch") => 1)
           (check (hash-ref m1 "config_gdn_soft_limit") => 4)
           (check (hash-ref m1 "probation_candidates") => 1))
@@ -198,7 +198,7 @@
           rt 'serving
           "{\"gdn-snapshot-slots\": 4, \"enable-thinking\": false, \"fact-projection-mode\": \"decision-head\"}")
         (check (epistemic-sync-dynamic-config! br) => #t)
-        (let ((m2 (epistemic-live-metrics-payload br)))
+        (let ((m2 (epistemic-metrics-payload br)))
           (check (hash-ref m2 "config_policy_epoch") => 2)
           (check (hash-ref m2 "probation_candidates") => 0))
         (let-values (((hit2? st2 _p2 _m2)

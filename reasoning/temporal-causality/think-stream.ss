@@ -26,8 +26,8 @@
         spawn-ascent-think-coprocessor!
         stop-ascent-think-coprocessor!
         ascent-think-probe-async
-        install-live-ascent-think-coprocessor!
-        shutdown-live-ascent-think-coprocessor!
+        install-ascent-think-coprocessor!
+        shutdown-ascent-think-coprocessor!
         ascent-extract-clause-facts
         attach-req-ascent-think-stream!
         detach-req-ascent-think-stream!
@@ -45,19 +45,19 @@
         temporal-causality-retract-and-rewind-think!
         ascent-think-observe-certified-fact!
         ascent-think-observe-conformal-fact!
-        ascent-think-observe-live-piece!
-        ascent-think-observe-live-token!
+        ascent-think-observe-piece!
+        ascent-think-observe-token!
         ascent-think-stage-forced-drafts!
         ascent-think-await-pending!
         ascent-think-coprocessor-telemetry
         reset-ascent-think-coprocessor-metrics!)
 
-(def *at-live-clauses*    (make-fx-counter 0))
-(def *at-live-injects*    (make-fx-counter 0))
-(def *at-live-rewinds*    (make-fx-counter 0))
+(def *at-stream-clauses*    (make-fx-counter 0))
+(def *at-stream-injects*    (make-fx-counter 0))
+(def *at-stream-rewinds*    (make-fx-counter 0))
 (def *at-rewinds-consumed* (make-fx-counter 0))
-(def *at-live-mu*         (make-completion-fifo-gate 'kont-ascent-think-live))
-(def *at-live-actor-box*  (make-atomic-box #f))
+(def *at-stream-mu*         (make-completion-fifo-gate 'kont-ascent-think-live))
+(def *at-stream-actor-box*  (make-atomic-box #f))
 (def *at-streams-mu*      (make-completion-fifo-gate 'kont-ascent-think-streams))
 (def *at-streams*         (make-hash-table))
 (def *at-streams-count*   (make-fx-counter 0))
@@ -92,9 +92,9 @@
 
 (def (reset-ascent-think-coprocessor-metrics!) => :void
   (reset-ascent-think-deduction-metrics!)
-  (fx-counter-set! *at-live-clauses* 0)
-  (fx-counter-set! *at-live-injects* 0)
-  (fx-counter-set! *at-live-rewinds* 0)
+  (fx-counter-set! *at-stream-clauses* 0)
+  (fx-counter-set! *at-stream-injects* 0)
+  (fx-counter-set! *at-stream-rewinds* 0)
   (fx-counter-set! *at-rewinds-consumed* 0)
   (void))
 
@@ -210,20 +210,20 @@
                              frontier-closed? opaque-frame? rewinds-used max-rewinds]
                      proto:/kontinuum-ascent-think timeout: 5.0))
 
-(def (install-live-ascent-think-coprocessor!) => :boolean
-  (if (atomic-box-ref *at-live-actor-box* (memory-order acquire))
+(def (install-ascent-think-coprocessor!) => :boolean
+  (if (atomic-box-ref *at-stream-actor-box* (memory-order acquire))
     #t
-    (:- (with-completion-fifo-gate *at-live-mu*
-          (unless (atomic-box-ref *at-live-actor-box* (memory-order acquire))
-            (atomic-box-set! *at-live-actor-box*
+    (:- (with-completion-fifo-gate *at-stream-mu*
+          (unless (atomic-box-ref *at-stream-actor-box* (memory-order acquire))
+            (atomic-box-set! *at-stream-actor-box*
                              (spawn-ascent-think-coprocessor!)
                              (memory-order release)))
           #t)
         :boolean)))
 
-(def (shutdown-live-ascent-think-coprocessor!) => :symbol
-  (let ((a (with-completion-fifo-gate *at-live-mu*
-             (atomic-box-swap! *at-live-actor-box* #f (memory-order acquire-release)))))
+(def (shutdown-ascent-think-coprocessor!) => :symbol
+  (let ((a (with-completion-fifo-gate *at-stream-mu*
+             (atomic-box-swap! *at-stream-actor-box* #f (memory-order acquire-release)))))
     (stop-ascent-think-coprocessor! a)))
 
 ;;; =========================================================================
@@ -366,7 +366,7 @@
                  (else
                   (set! s.rewinds-used (fx+ s.rewinds-used 1))
                   (set! s.rewind-requested? #t)
-                  (fx-counter-add! *at-live-rewinds* 1)
+                  (fx-counter-add! *at-stream-rewinds* 1)
                   'rewind-admitted))))
             :symbol)))))
 
@@ -415,7 +415,7 @@
                    (else
                     (set! s.rewinds-used (fx+ s.rewinds-used 1))
                     (set! s.rewind-requested? #t)
-                    (fx-counter-add! *at-live-rewinds* 1)
+                    (fx-counter-add! *at-stream-rewinds* 1)
                     'rewind-admitted)))))
             :symbol)))))
 
@@ -496,7 +496,7 @@
                           (begin
                             (when (not s.in-think?) (set! s.in-think? #t))
                             (set! s.extracted-facts (append s.extracted-facts (list fact-triple)))
-                            (fx-counter-add! *at-live-clauses* 1)
+                            (fx-counter-add! *at-stream-clauses* 1)
                             (values #f s.extracted-facts s.frontier-closed? s.opaque-frame?
                                     s.rewinds-used s.max-rewinds))))))
           (if closed?
@@ -549,7 +549,7 @@
                           (begin
                             (when (not s.in-think?) (set! s.in-think? #t))
                             (set! s.extracted-facts (append s.extracted-facts (list fact-tuple)))
-                            (fx-counter-add! *at-live-clauses* 1)
+                            (fx-counter-add! *at-stream-clauses* 1)
                             (values #f s.extracted-facts s.frontier-closed? s.opaque-frame?
                                     s.rewinds-used s.max-rewinds s.lineage-epoch
                                     (fxmax s.sse-flushed-pos s.committed-tool-pos)))))))
@@ -606,7 +606,7 @@
                         (begin
                           (set! s.closed? #t)
                           (set! s.in-think? #f)
-                          (fx-counter-add! *at-live-injects* 1)
+                          (fx-counter-add! *at-stream-injects* 1)
                           (when (and (procedure? encode-fn) (fx> (string-length v.conclusion-text) 0))
                             (let ((tvec (encode-fn v.conclusion-text)))
                               (when (and (vector? tvec) (fx> (vector-length tvec) 0))
@@ -618,7 +618,7 @@
                         (begin
                           (set! s.rewinds-used (fx+ s.rewinds-used 1))
                           (set! s.rewind-requested? #t)
-                          (fx-counter-add! *at-live-rewinds* 1)
+                          (fx-counter-add! *at-stream-rewinds* 1)
                           (values 'early-rewind-contradiction 'ascent-contradiction))))
                      (else (values v.action #f))))))
       ;; Dispatch effect strictly OUTSIDE `s.mu` so handlers cannot deadlock!
@@ -657,7 +657,7 @@
           (%harvest-ready-stream-verdict! s encode-fn))))))
 
 ;;; Feed one decoded text piece into request `req-id`'s live `<think>` stream.
-(def (ascent-think-observe-live-piece! (req-id : :string) (piece : :string) (encode-fn #f)) => :symbol
+(def (ascent-think-observe-piece! (req-id : :string) (piece : :string) (encode-fn #f)) => :symbol
   (let ((st (lookup-req-ascent-think-stream req-id)))
     (if (not (ascent-think-stream? st))
       'none
@@ -682,7 +682,7 @@
                                     (begin
                                       (set! s.buf "")
                                       (set! s.extracted-facts (append s.extracted-facts facts))
-                                      (fx-counter-add! *at-live-clauses* (length facts))
+                                      (fx-counter-add! *at-stream-clauses* (length facts))
                                       (values 'probe s.extracted-facts s.frontier-closed? s.opaque-frame?
                                               s.rewinds-used s.max-rewinds))
                                     (begin
@@ -693,7 +693,7 @@
                ((eq? tag 'closed) 'closed)
                ((eq? tag 'continue) 'continue)
                (else
-                (let ((actor (atomic-box-ref *at-live-actor-box* (memory-order acquire))))
+                (let ((actor (atomic-box-ref *at-stream-actor-box* (memory-order acquire))))
                   (if (and actor
                            (fx= (fx-counter-cas! s.pending-state 0 1) 0))
                     (let ((comp (with-catch
@@ -717,14 +717,14 @@
                       (%apply-stream-verdict! s vd encode-fn))))))))))))))
 
 ;;; Serving-agnostic decode-loop adapter: accepts `(decode-piece-fn tok-id)` and `(encode-text-fn txt)`.
-(def (ascent-think-observe-live-token! (req-id : :string) (tok-id : :fixnum)
+(def (ascent-think-observe-token! (req-id : :string) (tok-id : :fixnum)
                                        (decode-piece-fn : :procedure)
                                        (encode-text-fn : :procedure)) => :symbol
   (if (or (fx<= (fx-counter-ref *at-streams-count*) 0)
           (fx< tok-id 0))
     'none
     (let ((piece (decode-piece-fn tok-id)))
-      (ascent-think-observe-live-piece!
+      (ascent-think-observe-piece!
         req-id
         (if (string? piece) piece "")
         encode-text-fn))))
@@ -754,14 +754,14 @@
               :fixnum))))))
 
 (def (ascent-think-coprocessor-telemetry)
-  (let ((live? (not (not (atomic-box-ref *at-live-actor-box* (memory-order acquire))))))
+  (let ((live? (not (not (atomic-box-ref *at-stream-actor-box* (memory-order acquire))))))
     (hash ("domain"           "reasoning/temporal-causality")
           ("hot_path_wired"   #t)
           ("live_actor"       live?)
           ("active_streams"   (fx-counter-ref *at-streams-count*))
-          ("live_clauses"     (fx-counter-ref *at-live-clauses*))
-          ("live_injects"     (fx-counter-ref *at-live-injects*))
-          ("live_rewinds"     (fx-counter-ref *at-live-rewinds*))
+          ("live_clauses"     (fx-counter-ref *at-stream-clauses*))
+          ("live_injects"     (fx-counter-ref *at-stream-injects*))
+          ("live_rewinds"     (fx-counter-ref *at-stream-rewinds*))
           ("rewinds_consumed" (fx-counter-ref *at-rewinds-consumed*))
           ("probes"           (fx-counter-ref *at-probes*))
           ("short_circuits"   (fx-counter-ref *at-short-circuits*))

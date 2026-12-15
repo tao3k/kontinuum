@@ -15,7 +15,7 @@
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/ctx-governed-wave/interface)
       (ctx-governed-wave-caps := ctx-governed-wave-caps)
       (emmu-has-ctx-governed-wave? := emmu-has-ctx-governed-wave?)
-      (probe-live-uma-headroom := probe-live-uma-headroom)
+      (probe-uma-headroom := probe-uma-headroom)
       (valid-tenant-domain? := valid-tenant-domain?)
       (compose-effective-k-min := compose-effective-k-min)
       (make-ctx-governed-wave-policy := make-ctx-governed-wave-policy)

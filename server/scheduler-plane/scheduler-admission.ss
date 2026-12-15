@@ -435,10 +435,10 @@
                 (host-thread-yield!)
                 (values valid-active 0.0))
               (begin
-                (dual-slot-live-begin! ds-pipe 1)
-                (dual-slot-live-exec! ds-pipe 1 #f)
+                (dual-slot-begin! ds-pipe 1)
+                (dual-slot-exec! ds-pipe 1 #f)
                 (with-catch
-                  (lambda (e) (dual-slot-live-abort! ds-pipe 1) (raise e))
+                  (lambda (e) (dual-slot-abort! ds-pipe 1) (raise e))
                   (lambda ()
                     (let* ((t-sub (now-s))
                            (ticket (c-kont-engine-batch-submit-async
@@ -451,8 +451,8 @@
                       (let* ((ran (if ticket (await-engine-ticket-coop! s ticket s.bctx) 0))
                              (dc-ms (* (- (now-s) t-sub) 1000.0))
                              (next-act valid-active))
-                        (dual-slot-live-retire! ds-pipe 1)
-                        (live-pareto-kdt-observe-wave! valid-n (inexact->exact (round (* dc-ms 1000.0))))
+                        (dual-slot-retire! ds-pipe 1)
+                        (pareto-kdt-observe-wave! valid-n (inexact->exact (round (* dc-ms 1000.0))))
                         (if (not (fx= ran valid-n))
                           (for-each
                             (lambda ((r :- gen-req))

@@ -11,7 +11,7 @@
 ;;;        `engine-sparse-expert-controller`)
 ;;;   3. `WaveObserverCap.` (`std/contracts/wave-observer-capability.ss`)
 ;;;      + `runtime/residency/features/pareto-kdt-governor/governor.ss`
-;;;        (`register-live-wave-observer!`, `live-pareto-kdt-observe-wave!`)
+;;;        (`register-wave-observer!`, `pareto-kdt-observe-wave!`)
 ;;;   4. 100% repo-wide declarative Yuanxu `build.ss` coverage across all 14 `runtime/*` packages.
 
 (import :std/test
@@ -29,8 +29,8 @@
                  create-sparse-expert-controller
                  sparse-expert-controller?)
         (only-in :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-                 register-live-wave-observer!
-                 live-pareto-kdt-observe-wave!))
+                 register-wave-observer!
+                 pareto-kdt-observe-wave!))
 
 (export runtime-completion-mop-and-full-build-spec-test)
 
@@ -123,7 +123,7 @@
         (unwind-protect
           (begin
             (check (%raises? (lambda () (make-wave-observer-capability 'bad 'not-a-proc))) => #t)
-            (check (%raises? (lambda () (register-live-wave-observer! "bad-obs"))) => #t)
+            (check (%raises? (lambda () (register-wave-observer! "bad-obs"))) => #t)
             (let ((cap (make-wave-observer-capability
                          'test-live-obs
                          (lambda (b w)
@@ -131,14 +131,14 @@
                            (atomic-fxbox-fetch-add! obs-batch-sum (fx+ b w) (memory-order relaxed))))))
               (check (wave-observer-capability? cap) => #t)
               (check (pair? (memq 'clos-mop-live-wave-observer (engine-capabilities cap))) => #t)
-              (register-live-wave-observer!
+              (register-wave-observer!
                 (lambda (b w)
                   (atomic-fxbox-fetch-add! obs-count 1 (memory-order relaxed))
                   (atomic-fxbox-fetch-add! obs-batch-sum (fx+ b w) (memory-order relaxed))))
               ;; Domain guard: non-positive batch or negative wave_us MUST NOT invoke observer
-              (live-pareto-kdt-observe-wave! 0 10)
-              (live-pareto-kdt-observe-wave! -2 10)
-              (live-pareto-kdt-observe-wave! 4 -1)
+              (pareto-kdt-observe-wave! 0 10)
+              (pareto-kdt-observe-wave! -2 10)
+              (pareto-kdt-observe-wave! 4 -1)
               (check (atomic-fxbox-ref obs-count (memory-order acquire)) => 0)
               ;; Concurrent valid observations from 4 threads
               (let ((ths
@@ -147,14 +147,14 @@
                               (lambda ()
                                 (let lp ((k 0))
                                   (when (fx< k 16)
-                                    (live-pareto-kdt-observe-wave! 2 3)
+                                    (pareto-kdt-observe-wave! 2 3)
                                     (lp (fx+ k 1)))))))
                           '(0 1 2 3))))
                 (for-each thread-join! ths))
               (check (atomic-fxbox-ref obs-count (memory-order acquire)) => 64)
               (check (atomic-fxbox-ref obs-batch-sum (memory-order acquire)) => 320)
               ;; Explicit #f unregistration
-              (register-live-wave-observer! #f)
+              (register-wave-observer! #f)
               (check (active-wave-observer-capability) => #f)))
           (if prev
             (register-wave-observer-capability! prev)

@@ -43,7 +43,7 @@
         normalize-temporal-modality
         make-temporal-axes
         temporal-axes->hash
-        make-live-fact-store
+        create-fact-store
         canon-fact-id
         canon-dep-key
         fact-store-register-derivation!
@@ -54,7 +54,7 @@
         fact-store-bind-req-dep!
         fact-store-unbind-req!
         fact-store-check-snapshot!
-        fact-store-live-valid-quotes
+        fact-store-valid-quotes
         fact-store-commit-write!
         fact-store-list-facts
         fact-store-retracted-ids
@@ -182,7 +182,7 @@
    ((integer? k) (number->string k))
    (else "")))
 
-(def (make-live-fact-store)
+(def (create-fact-store)
   => fact-store
   (make-fact-store
     (make-completion-fifo-gate 'kont-fact-store)
@@ -383,7 +383,7 @@
             (hash-remove! s.req-deps req-id))))
     (void)))
 
-(def (live-valid-quotes-locked (s : fact-store) (max-budget :? :real))
+(def (valid-quotes-locked (s : fact-store) (max-budget :? :real))
   => :list
   (using (st s :- fact-store)
     (if (%nonfinite-real? max-budget)
@@ -399,12 +399,12 @@
           st.facts)
         (reverse out)))))
 
-(def (fact-store-live-valid-quotes (fs : fact-store) (max-budget :? :real))
+(def (fact-store-valid-quotes (fs : fact-store) (max-budget :? :real))
   => :list
   (using (s fs :- fact-store)
     (with-completion-fifo-gate s.mu
       
-        (live-valid-quotes-locked s max-budget))))
+        (valid-quotes-locked s max-budget))))
 
 ;;; Seed or mutate a live bi-temporal fact.
 ;;; Directly delegates transitive reverse-dependency invalidation to upstream
@@ -526,7 +526,7 @@
                                      (set! affected-ids (cons rid affected-ids))
                                      (set! s.selective-invalidations (fx+ s.selective-invalidations 1))
                                      (set! pending-cbs
-                                           (cons (list cb conc-id new-ver #f #f (live-valid-quotes-locked s max-b))
+                                           (cons (list cb conc-id new-ver #f #f (valid-quotes-locked s max-b))
                                                  pending-cbs)))))
                                cdeps)))
                          affected-conclusions)
@@ -546,7 +546,7 @@
                                      (set! s.selective-invalidations (fx+ s.selective-invalidations 1))
                                      (set! pending-cbs
                                            (cons (list cb subj-k new-ver subj-valid? subj-price
-                                                       (live-valid-quotes-locked s max-b))
+                                                       (valid-quotes-locked s max-b))
                                                  pending-cbs)))))
                                deps)))
                          changed-subjects)
@@ -615,17 +615,17 @@
                         (cons #f `((rule . "live_fact_invalidated")
                                    (offending . ,fe.id)
                                    (bans . ,(list fe.id))
-                                   (valid-quotes . ,(live-valid-quotes-locked s max-budget)))))
+                                   (valid-quotes . ,(valid-quotes-locked s max-budget)))))
                        ((%nonfinite-real? fe.price)
                         (cons #f `((rule . "live_fact_budget_exceeded")
                                    (offending . ,fe.id)
                                    (bans . ,(list fe.id))
-                                   (valid-quotes . ,(live-valid-quotes-locked s max-budget)))))
+                                   (valid-quotes . ,(valid-quotes-locked s max-budget)))))
                        ((and fe.price max-budget (> fe.price max-budget))
                         (cons #f `((rule . "live_fact_budget_exceeded")
                                    (offending . ,fe.id)
                                    (bans . ,(list fe.id))
-                                   (valid-quotes . ,(live-valid-quotes-locked s max-budget)))))
+                                   (valid-quotes . ,(valid-quotes-locked s max-budget)))))
                        (else
                         (check (cdr ks)))))))))))))))
 
@@ -732,7 +732,7 @@
   => :boolean
   (let* ((s-ax (make-temporal-axes "sealed" sealed-vt sealed-kt))
          (q-ax (make-temporal-axes "query" query-vt query-kt))
-         (dummy (make-live-fact-store))
+         (dummy (create-fact-store))
          (rcpt (fact-store-assess-bitemporal-cone dummy "cone-pure" dep-keys s-ax q-ax events)))
     (eq? (hash-get rcpt "cone_dirty") #t)))
 

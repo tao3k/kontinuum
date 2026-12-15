@@ -8,7 +8,7 @@
 ;;;   2. Zero-`dynamic-wind` `with-cleanup-fast` exact-once cleanup on normal
 ;;;      return & exception unwind + `with-commit-barrier` shift/abort fencing.
 ;;;   3. Zero-alloc `verify-serving-convergence-turn-inline` &
-;;;      `select-live-serving-tier-inline` exact algebraic equivalence against
+;;;      `select-serving-tier-inline` exact algebraic equivalence against
 ;;;      the full event-list verifier across all valid & violation classes.
 ;;;   4. Full 5-tier HTTP `/v1/chat/completions` routing (`Tier 0..4`) with
 ;;;      zero-hop SSE streaming, monotonic flushed watermarks, M-Cone hole fill,
@@ -133,7 +133,7 @@
 ;; ============================================================================
 
 (define-algorithm-spec ZeroWindFastConservationAndInlineVerifierSpec. [AlgorithmVerificationSpec.]
-  (engine: LiveSubstrateEngine.)
+  (engine: SubstrateEngine.)
   (feature: 'live-substrate-convergence-kernel)
 
   (properties
@@ -191,8 +191,8 @@
           (if (##fx>= i 64)
             acc
             (let ((c? (lease-ledger-conserved-fast? (:- lg resource-lease-ledger)))
-                  (t  (select-live-serving-tier-inline
-                        LiveSubstrateEngine. LiveKbpBitPlaneRegime. #t #f #f 0 #f #f)))
+                  (t  (select-serving-tier-inline
+                        SubstrateEngine. KbpBitPlaneRegime. #t #f #f 0 #f #f)))
               (verify-serving-convergence-turn-inline 'serve-tier t 0 16 4 0 0 0 0 0 0 1 0 c?)
               (lp (##fx+ i 1) (##fx+ acc 1)))))))))
 
@@ -374,7 +374,7 @@
             (let-values (((t0 wm0)
                           (emit-openai-direct-response!
                             bw0 #t #t "http-t0" "qwen-435b" "exact tier 0 answer payload"
-                            make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                            make-sse-span-emitter-iface sse-emitter-flushed-watermark
                             #f (lambda (w) w))))
               (record-http-five-tier-metrics! 0 t0 0 0 20000000 wm0 #f)
               (let ((wire0 (mem-wire-sink->string raw0)))
@@ -391,7 +391,7 @@
             (let-values (((bw1 raw1) (make-mem-sse-sink)))
               (let ((rc1 (serve-openai-five-tier-http-direct!
                            conv-sup bw1 #t #t "http-t1" "qwen-435b" p1 'coding-edit 1 16 #f
-                           make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                           make-sse-span-emitter-iface sse-emitter-flushed-watermark
                            #f #f #f #f #f piece-fn 20000000 (lambda (w) w))))
                 (check (serving-convergence-turn-receipt-tier-served rc1) => 'tier-1-fastweight-full)
                 (check (serving-convergence-turn-receipt-gpu-waves rc1) => 0)
@@ -402,7 +402,7 @@
                          bw2 #t #t "http-t2" "qwen-435b" "fill typed hole" 'coding-edit 1
                          "fn solve() -> {{HOLE:ret:ident:1}} { return 1; }"
                          mcone-sup conv-sup
-                         make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                         make-sse-span-emitter-iface sse-emitter-flushed-watermark
                          batched-act piece-fn (lambda (w) w))))
               (check ok2 => #t)
               (check (count-substr (mem-wire-sink->string raw2) "data: [DONE]") => 1)))
@@ -420,7 +420,7 @@
                   (let ((ok3 (try-serve-openai-tier3-dfa-span!
                                bw3 #t #t "http-t3" "qwen-435b" "dfa forced edit" plan3
                                span-sup conv-sup
-                               make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                               make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                wave-act piece-fn 16 20000000 (lambda (w) w))))
                     (check ok3 => #t)
                     (let ((wire3 (mem-wire-sink->string raw3)))
@@ -441,7 +441,7 @@
                 (let ((rc4 (serve-openai-five-tier-http-direct!
                              conv-sup bw4 #t #t "http-t4" "qwen-435b" "cold-tier4-prompt"
                              'cold-novelty 1 2 #t
-                             make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                             make-sse-span-emitter-iface sse-emitter-flushed-watermark
                              #f #f #f batched-act dec-if piece-fn 20000000 (lambda (w) w))))
                   (check (serving-convergence-turn-receipt-tier-served rc4) => 'tier-4-kbp-progressive)
                   (check (serving-convergence-turn-receipt-refinement-ok? rc4) => #t)

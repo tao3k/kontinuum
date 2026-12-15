@@ -326,7 +326,7 @@
 (def (build-spec-tree-parallel! (pool : :vector) (root-tok : :fixnum)
                                 (branches : :list) (max-nodes : :fixnum := 16))
   ;; Clamp speculative tree frontier capacity & suppress actor fanout under pressure/OPEN.
-  (let* ((eff-max (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+  (let* ((eff-max (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                         (vm-residency-spec-tree-node-cap max-nodes ag? ma? lvl))
                       :fixnum))
          (f  (create-spec-tree-frontier root-tok eff-max))
@@ -394,7 +394,7 @@
                                  (det : :fixnum)
                                  out-acc-s32)
   ;; Fail-closed residency firewall before C11/Metal spec-tree verification.
-  (if (not (vm-residency-live-gpu-wave-admissible?))
+  (if (not (vm-residency-current-gpu-wave-admissible?))
     (begin
       (atomic-fxbox-fetch-add! *st-pressure-denials* 1 (memory-order relaxed))
       (vm-residency-governor-record-spec-tree-denial!)

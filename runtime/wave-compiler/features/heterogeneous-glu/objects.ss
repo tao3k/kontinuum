@@ -13,7 +13,7 @@
 (def WaveCompilerHeterogeneousGluExports
   (.o (feature := 'heterogeneous-glu)
       (library := 'tao3k/kontinuum/runtime/wave-compiler/features/heterogeneous-glu/interface)
-      (compile-heterogeneous-split-plan/live := compile-heterogeneous-split-plan/live)))
+      (compile-heterogeneous-split-plan/runtime := compile-heterogeneous-split-plan/runtime)))
 
 (def (EnableWaveCompilerHeterogeneousGlu (inherited :~ object?))
   (.o (:: self inherited)

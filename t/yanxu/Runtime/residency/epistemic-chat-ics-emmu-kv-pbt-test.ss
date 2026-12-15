@@ -79,7 +79,7 @@
              (plan-ba (epistemic-chat-emmu-kv-plan-org-turn pure-attn-ekv doc-ba))
              (plan-gdn (epistemic-chat-emmu-kv-plan-org-turn gdn-ekv doc-ba)))
         ;; Verify REAL `emmu-direct-arena` Plane-A/Plane-B disjointness!
-        (check (emmu-planes-disjoint-native (epistemic-chat-emmu-kv-arena pure-attn-ekv)) => 1)
+        (check (emmu-planes-disjoint-direct (epistemic-chat-emmu-kv-arena pure-attn-ekv)) => 1)
         ;; Orgize single-pass scanner parses exactly 2 orthogonal sibling sections (ignores `*` in `#+begin_src`!)
         (check (length (ics-emmu-kv-turn-plan-canonical-sections plan-ab)) => 2)
         ;; Theorem 3: `[Anchor, A, B]` and `[Anchor, B, A]` yield IDENTICAL canonical C4 mount order AND identical content digests across EOF swap!
@@ -115,7 +115,7 @@
              (secs (ics-parse-org-sections-lossless (epistemic-chat-ics-emmu-kv-plugin-reg ekv) doc))
              (anc-dig (ics-org-section-slice-content-digest (car secs)))
              (sec-dig (ics-org-section-slice-content-digest (cadr secs))))
-        ;; Publish directly into `emmu-direct-arena` via `emmu-publish-native!` (500 B <= 1000 B cap)
+        ;; Publish directly into `emmu-direct-arena` via `emmu-publish-direct!` (500 B <= 1000 B cap)
         (let ((bn-a (epistemic-chat-emmu-kv-publish-slot!
                       ekv t-a "sec-p" anc-dig sec-dig 1 '(1 2 3) 3 #f -1 500 pinned?: #t)))
           (check (ics-emmu-kv-slot-binding? bn-a) => #t)
@@ -123,7 +123,7 @@
           (check (epistemic-chat-emmu-kv-publish-slot!
                    ekv t-a "sec-over" anc-dig "dig-over" 1 '(4 5) 2 #f -1 600)
                  => #f)
-          ;; Tenant A passes lock-free `emmu-pcore-read-native` + `kv-structural-admit` -> `mode-1a-star`!
+          ;; Tenant A passes lock-free `emmu-pcore-read-direct` + `kv-structural-admit` -> `mode-1a-star`!
           (let ((pa (epistemic-chat-emmu-kv-plan-org-turn ekv doc tenant: t-a)))
             (check (ics-emmu-kv-turn-plan-mode pa) => 'mode-1a-star)
             (check (ics-emmu-kv-turn-plan-hit-section-ids pa) => '("sec-p")))
@@ -135,7 +135,7 @@
           (let ((sid (ics-emmu-kv-slot-binding-slot-id bn-a)))
             (check (epistemic-chat-emmu-kv-evict-slot! ekv sid) => #f)
             (check (epistemic-chat-emmu-kv-dred-invalidate! ekv sid 1) => #f))
-          ;; Publish an unpinned slot -> `emmu-dred-invalidate-native!` flips Plane-A bit-1 -> 0 ghost hits!
+          ;; Publish an unpinned slot -> `emmu-dred-invalidate-direct!` flips Plane-A bit-1 -> 0 ghost hits!
           (let ((bn-u (epistemic-chat-emmu-kv-publish-slot!
                         ekv t-a "sec-p" anc-dig sec-dig 1 '(1 2 3) 3 #f -1 200 pinned?: #f)))
             (check (epistemic-chat-emmu-kv-dred-invalidate! ekv (ics-emmu-kv-slot-binding-slot-id bn-u) 2) => #t))

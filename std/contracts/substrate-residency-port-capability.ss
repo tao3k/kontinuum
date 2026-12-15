@@ -70,7 +70,7 @@
   active-slice-residency-port-capability
   with-slice-residency-port-capability
   substrate-slice-default-governor
-  substrate-slice-live-state
+  substrate-slice-residency-state
   substrate-slice-avoided-dram-bytes
   substrate-slice-distill-admissible?
   substrate-slice-spec-verify-cap
@@ -385,7 +385,7 @@
 
 (def (substrate-slice-default-governor)
   ((.@ (active-slice-residency-port-capability) default-governor)))
-(def (substrate-slice-live-state)
+(def (substrate-slice-residency-state)
   ((.@ (active-slice-residency-port-capability) live-state)))
 (def (substrate-slice-avoided-dram-bytes (model-b : :fixnum) (prompt-b : :fixnum)) => :fixnum
   (let ((r ((.@ (active-slice-residency-port-capability) avoided-dram-bytes) model-b prompt-b)))

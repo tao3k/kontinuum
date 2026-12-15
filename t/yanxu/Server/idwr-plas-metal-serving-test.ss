@@ -79,8 +79,8 @@
                    ((sc-e body-e)
                     (%http-post-json port "/v1/plas/epistemic/search"
                       (list->hash-table '(("branches" . 16))))))
-        (let* ((dq   (json-proto-decode PlasLiveMetalMetrics body-q))
-               (dg   (json-proto-decode PlasLiveMetalMetrics body-g))
+        (let* ((dq   (json-proto-decode PlasMetalMetrics body-q))
+               (dg   (json-proto-decode PlasMetalMetrics body-g))
                (dm   (json-proto-decode PlasMerkleEvalResponse body-m))
                (de   (json-proto-decode PlasEpistemicSearchResponse body-e))
                (tel  (mesh-gateway-telemetry-alist gw))
@@ -89,7 +89,7 @@
                (pm   (max (.@ dq peak_mtl_mb)  (.@ dg peak_mtl_mb)  (%alist-ref tel 'peak-mtl-mb)))
                (nf   (+ (.@ dq nan_inf) (.@ dg nan_inf) (%alist-ref tel 'total-nan-inf)))
                (mspd (min (.@ dq hw_speedup_milli) (.@ dg hw_speedup_milli)))
-               (ok   (plas-live-metal-serving-contract-admitted?
+               (ok   (plas-metal-serving-contract-admitted?
                        1 1 807 1 2
                        (.@ dq hw_cold_red_pct) (.@ dg hw_cold_red_pct) mspd
                        (if (and (= sc-q 200) (= sc-g 200)) 1 0)

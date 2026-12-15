@@ -157,7 +157,7 @@
                           (propose-lineage-tree-frontier-scratch! lp 555 miss-q 2 4 4 f br)))
               (check nb => 0)
               (check added => 0))))
-        (let ((met0 (epistemic-live-metrics-payload br)))
+        (let ((met0 (epistemic-metrics-payload br)))
           (check (hash-ref met0 "spec_branches_active") => 0)
           (check (fx>= (hash-ref met0 "cold_miss_branch_releases") 25) => #t)
           (check (hash-ref met0 "defect_m8_cross_branch_leaks") => 0))
@@ -167,8 +167,8 @@
                (ep2 (epistemic-spec-branch-fork! br 3))
                (_st (epistemic-spec-branch-finish! br ep1 3 #f 1)))
           (check (fx> ep2 ep1) => #t)
-          (check (hash-ref (epistemic-live-metrics-payload br) "spec_branches_active") => 3)
-          (check (hash-ref (epistemic-live-metrics-payload br) "stale_epoch_branch_noops") => 1)
+          (check (hash-ref (epistemic-metrics-payload br) "spec_branches_active") => 3)
+          (check (hash-ref (epistemic-metrics-payload br) "stale_epoch_branch_noops") => 1)
           (check (epistemic-spec-branch-finish! br ep2 3 #t 2) => #t))
         ;; Now install warm history and verify drafting succeeds immediately!
         (lineage-pool-append! lp 555 warm-h 6)
@@ -177,7 +177,7 @@
                         (propose-lineage-tree-frontier-scratch! lp 555 warm-q 2 4 4 f br)))
             (check (fx>= nb 1) => #t)
             (check (fx>= added 2) => #t)))
-        (check (hash-ref (epistemic-live-metrics-payload br) "spec_branches_active") => 0)))
+        (check (hash-ref (epistemic-metrics-payload br) "spec_branches_active") => 0)))
 
     (test-case "M23b: Dirty-cone/stale-epoch installs rejected & zero-mask serve catches dirty slot"
       (let* ((dir (w14-tmp-dir "kont-w14-m23b"))
@@ -216,7 +216,7 @@
                           br "req-y-dirty-zero-mask" "m" #t p2 #f 0.0 1 #f #f)))
             (check hit2? => #f)
             (check st2 => 'dirty-cone-reverify-required)))
-        (let ((met (epistemic-live-metrics-payload br)))
+        (let ((met (epistemic-metrics-payload br)))
           (check (hash-ref met "blocked_dirty_installs") => 2)
           (check (hash-ref met "coherent_lease_safe") => #t))))
 
@@ -272,7 +272,7 @@
           (check s-v2 => 'l0-short-circuit)
           (check (hash-ref (hash-ref (car (hash-ref pay-v2 "choices")) "message") "content")
                  => "VAT_Z_V2"))
-        (let ((met (epistemic-live-metrics-payload br)))
+        (let ((met (epistemic-metrics-payload br)))
           (check (hash-ref met "config_policy_epoch") => 2)
           (check (hash-ref met "blocked_config_stale") => 1)
           (check (hash-ref met "blocked_constraint_mismatches") => 3)

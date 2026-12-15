@@ -92,13 +92,13 @@
 
 ;; Wait-free exact-once close speculative memo index & epoch continuation ring.
 (def (fabric-session-memo-create (cap-traces : :fixnum) (max-trace-len : :fixnum))
-  (smt-create-native cap-traces max-trace-len))
+  (smt-index-create cap-traces max-trace-len))
 
 (def (fabric-session-memo-destroy! idx) => :void
-  (smt-destroy-native! idx))
+  (smt-index-destroy! idx))
 
 (def (fabric-session-memo-closed? idx) => :boolean
-  (smt-closed-native? idx))
+  (smt-index-closed-check? idx))
 
 (def (fabric-session-ring-create (capacity-pow2 : :fixnum))
   (epoch-ring-create capacity-pow2))
@@ -133,8 +133,8 @@
   memo-create:                   fabric-session-memo-create
   memo-destroy!:                 fabric-session-memo-destroy!
   memo-closed?:                  fabric-session-memo-closed?
-  memo-record!:                  smt-record-native!
-  memo-compact-batch!:           smt-h21-compact-batch-native!
+  memo-record!:                  smt-index-record!
+  memo-compact-batch!:           smt-index-h21-compact-batch!
   ring-create:                   fabric-session-ring-create
   ring-destroy!:                 fabric-session-ring-destroy!
   ring-destroyed?:               fabric-session-ring-destroyed?
@@ -144,7 +144,7 @@
   connect-tcp-client!:           connect-tcp-data-client!
   close-tcp-client!:             close-tcp-data-client!
   lease-create:                  delc-lease-create
-  epistemic-arena-create:        emmu-arena-create-native
+  epistemic-arena-create:        emmu-arena-create-direct
   slab-arena-create:             emmu-arena-create
   disk-store-create:             emmu-disk-store-create
   branch-steal-create:           bs-table-create)
@@ -157,7 +157,7 @@
          (ring-pair (and (list? ctx) (assq 'epoch-ring ctx)))
          (memo      (and memo-pair (cdr memo-pair)))
          (ring      (and ring-pair (cdr ring-pair))))
-    (and (or (not memo) (and (smt-native-index? memo) (not (smt-closed-native? memo))))
+    (and (or (not memo) (and (smt-direct-index? memo) (not (smt-index-closed-check? memo))))
          (or (not ring) (and (epoch-ring? ring) (not (epoch-ring-destroyed? ring)))))))
 
 (defmethod/tracked (engine-capabilities (coord (prototype EmmuKvFabricSessionCoordinator.)))

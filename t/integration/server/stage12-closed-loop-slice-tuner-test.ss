@@ -10,7 +10,7 @@
 ;;;     2. Adaptive multi-window rolling cold cuts (`compute-adaptive-rolling-cuts`):
 ;;;        single cut at `soft`, dual rolling cold window `(48 56)` at `hard` on
 ;;;        64L 27B (halving peak cold resident RAM while streaming `[48..56)` then `[56..64)`).
-;;;     3. Live Apple Silicon Metal 0-ULP invariance of `execute-live-sliced-wave!`
+;;;     3. Live Apple Silicon Metal 0-ULP invariance of `execute-sliced-wave!`
 ;;;        across `compute_logits = 0, 1, 2, 3`, dynamic POO hot-swap activation
 ;;;        (`rolling-cold-layers: 0 -> 4 -> 0`), and `layer-slice-continuation-metrics`
 ;;;        telemetry accounting (`live_sliced_waves`, `slice_segments_executed`,
@@ -64,7 +64,7 @@
                "synth-s12" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                8 64 64 bpb 4 32
                (make-hash-table) (make-hash-table)
-               (make-live-fact-store) (create-graph-kv-store) #f
+               (create-fact-store) (create-graph-kv-store) #f
                (make-completion-fifo-gate 'kont-s12-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -179,7 +179,7 @@
                         (when (fx< i 4)
                           (c-kont-batch-push-unmasked-ex bctx-pf s-slc i (vector-ref prompt i) (if (fx= i 3) 1 0))
                           (lp (fx+ i 1))))
-                      (check (execute-live-sliced-wave! eng bctx-pf 12 cuts 1 2 'prefill) => 4)
+                      (check (execute-sliced-wave! eng bctx-pf 12 cuts 1 2 'prefill) => 4)
                       (let ((tok-slc-pf (c-kont-batch-result-token bctx-pf 3))
                             (h-slc-pf   (c-kont-engine-batch-logits-fnv64 eng 3)))
                         ;; Literal 0-ULP prefill token & FNV-64 logits match!
@@ -187,7 +187,7 @@
                         (check (= h-slc-pf h-ref-pf) => #t)
                         (c-kont-batch-reset bctx)
                         (c-kont-batch-push-unmasked bctx s-slc 4 tok-slc-pf)
-                        (check (execute-live-sliced-wave! eng bctx 12 cuts 1 3 'decode) => 1)
+                        (check (execute-sliced-wave! eng bctx 12 cuts 1 3 'decode) => 1)
                         (let ((tok-slc-dec (c-kont-batch-result-token bctx 0))
                               (h-slc-dec   (c-kont-engine-batch-logits-fnv64 eng 0))
                               (met         (layer-slice-continuation-metrics)))

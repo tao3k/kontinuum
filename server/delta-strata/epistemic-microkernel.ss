@@ -426,7 +426,7 @@
   (let ((cart-t (bank-telemetry-snapshot env.cartridge-bank))
         (la-t   (lookahead-coordinator-telemetry env.lookahead-coord))
         (trap-t (trap-table-telemetry env.trap-table))
-        (tpr    (probe-live-tiered-pyramid-ring-caps)))
+        (tpr    (probe-tiered-pyramid-ring-caps)))
     (%with-mk-lock env
       (lambda ()
         (let ((cons-h (verify-microkernel-conservation

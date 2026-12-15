@@ -23,17 +23,17 @@
 ;;;      `shift-to-control-prompt`, `abort-to-control-prompt`, `with-control-mark`)
 ;;;      over shared `15 MiB` SLC GDN base + Rank-k WY Delta-Log (`0-byte` rollback!).
 
-(export PlasLiveMetalMetrics
+(export PlasMetalMetrics
         PlasWaveDecodeParityMetrics
         PlasMerkleEvalResponse
         PlasEpistemicSearchResponse
         PlasServingRouter.
         open-plas-serving-state!
         close-plas-serving-state!
-        plas-run-live-metal-coalesce-ab!
-        plas-run-live-metal-decode-parity!
+        plas-run-metal-coalesce-ab!
+        plas-run-metal-decode-parity!
         plas-try-http-route!
-        plas-live-metal-serving-contract-admitted?
+        plas-metal-serving-contract-admitted?
         plas-wave3-decode-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
@@ -53,7 +53,7 @@
         :tao3k/kontinuum/server/idwr-mesh/plas-policy-evolution)
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` 3-in-1 roundtrip capable).
-(def PlasLiveMetalMetrics
+(def PlasMetalMetrics
   (Record
     model_id:             [String]
     n_actors:             [Integer]
@@ -332,8 +332,8 @@
 ;; Head-to-head REAL Metal 3 AMX Hardware A/B Proof:
 ;;   Path A: Naive 1D-Radix Arrival Order (interleaved hypothesis frontier)
 ;;   Path B: `PLAS Actor-Native` Persistent Gerbil Actor Spatial Coalescing + Gray-Code!
-;; Returns validated `PlasLiveMetalMetrics` POO `Record`!
-(def (plas-run-live-metal-coalesce-ab! ps sw model-id n-layers n-experts
+;; Returns validated `PlasMetalMetrics` POO `Record`!
+(def (plas-run-metal-coalesce-ab! ps sw model-id n-layers n-experts
                                        n-actors: (n-actors 64)
                                        wave-size: (wave-size 16)
                                        k-max: (k-max 4))
@@ -379,7 +379,7 @@
                      (v-pp     (max n-pp c-pp))
                      (v-pm     (max n-pm c-pm))
                      (v-nf     (+ n-nf c-nf)))
-                (validate PlasLiveMetalMetrics
+                (validate PlasMetalMetrics
                           (.o model_id:         model-id
                               n_actors:         n-actors
                               wave_size:        wave-size
@@ -401,7 +401,7 @@
 ;; (Spatial Coalescing + Gray-Code Sequencing + UCT Free-Rider Promotion)
 ;; + REAL GGUF `token_embd` -> Metal 3 AMX 40L/30L -> ARM64 NEON 16 MiB LM-Head
 ;; -> Real GGUF BPE Detokenizer Token-ID Parity Proof (`100%` exact match!).
-(def (plas-run-live-metal-decode-parity! ps slot prompt
+(def (plas-run-metal-decode-parity! ps slot prompt
                                          n-actors: (n-actors 64)
                                          wave-size: (wave-size 8)
                                          decode-count: (decode-count 16)
@@ -580,7 +580,7 @@
              (mtx    (.@ gw gpu-mutex))
              (rec    (mesh-with-owned-lock mtx
                        (lambda ()
-                         (plas-run-live-metal-decode-parity!
+                         (plas-run-metal-decode-parity!
                            ps slot prompt
                            n-actors: nact wave-size: wsz decode-count: dcnt k-max: 4)))))
         (cons "200 OK" (proto->json-hash PlasWaveDecodeParityMetrics rec))))
@@ -597,10 +597,10 @@
              (rec   (mesh-with-owned-lock mtx
                       (lambda ()
                         (let ((nexp (if (http-str-find-sub (string-downcase (.@ slot id)) "gemma" 0) 128 256)))
-                          (plas-run-live-metal-coalesce-ab!
+                          (plas-run-metal-coalesce-ab!
                             ps (.@ slot spine-wf) (.@ slot id) (.@ slot layers)
                             nexp n-actors: nact wave-size: wsz k-max: 4))))))
-        (cons "200 OK" (proto->json-hash PlasLiveMetalMetrics rec))))
+        (cons "200 OK" (proto->json-hash PlasMetalMetrics rec))))
 
      ((http-rl-match? rl "POST" "/v1/plas/merkle/eval")
       (let* ((mtx (.@ ps state-mtx))
@@ -700,16 +700,16 @@
              (rec    (mesh-with-owned-lock mtx
                        (lambda ()
                          (plas-run-stream-decode! slot prompt policy: active policy-override: pol-ov)))))
-        (plas-observe-live-decode-telemetry! (.@ slot id) rec)
+        (plas-observe-decode-telemetry! (.@ slot id) rec)
         (cons "200 OK" (proto->json-hash PlasStreamDecodeMetrics rec))))
 
      (else (plas-try-policy-http-route! gw ps rl body)))))
 
-(def (plas-live-metal-serving-contract-admitted?
+(def (plas-metal-serving-contract-admitted?
        native-only c-ast-ok c-del-w2 elastic-ok hw-models
        qwen-cold-red gemma-cold-red min-spd-m
        h-coal h-merk h-epis mk-hit rb-bytes reloads peak-phys peak-mtl nan-inf)
-  (= 1 (c-kont-idwr-plas-live-metal-serving-admitted
+  (= 1 (c-kont-idwr-plas-metal-serving-admitted
          (u32vector native-only c-ast-ok c-del-w2 elastic-ok hw-models
                     qwen-cold-red gemma-cold-red min-spd-m
                     h-coal h-merk h-epis mk-hit rb-bytes reloads peak-phys peak-mtl nan-inf))))

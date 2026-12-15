@@ -121,7 +121,7 @@
   (let ((caps (query-substrate-caps)))
     (unless (substrate-framework-boundary-admissible?)
       (error "SUBSTRATE_BOUNDARY_FAIL"))
-    (reset-live-spec-memo-index!)
+    (reset-spec-memo-index!)
     (let ((seed-hist (make-bench-hist 7 32 16)))
       (spec-cascade-record-committed! 9912345 1 seed-hist 32))
     (let ((w (substrate-caps-pool-threads caps)))

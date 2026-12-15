@@ -680,7 +680,7 @@
         (effect-ledger-safe? := (tool-effect-ledger-safe? sp.effect-ledger))
         (handoff-safe?       := (causal-handoff-safe? sp.handoff-firewall))
         (config-fence-safe?  := (turn-config-fence-safe? sp.config-fence))
-        (config-live-gen     := (turn-config-fence-live-gen sp.config-fence))
+        (config-live-gen     := (turn-config-fence-active-gen sp.config-fence))
         (config-soft-limit   := (turn-config-fence-soft-limit sp.config-fence))
         (emmu-stats          := (.call sp.emmu stats)))))
 

@@ -61,7 +61,7 @@
         publish-het-spillover-signal!
         reset-het-spillover-signal!
         current-het-spillover-signal
-        compile-heterogeneous-split-plan/live
+        compile-heterogeneous-split-plan/runtime
         make-scoped-het-spillover-slot
         publish-scoped-het-spillover!
         reset-scoped-het-spillover!
@@ -323,7 +323,7 @@
 ;; Lock-free, zero-allocation SRFI-230 atomic fixnum spillover signal (`Thm #112`):
 ;; Low 4 bits = clamped `host-pressure` (`0..15`), bits 4..17 = clamped `vpt-demote-bps` (`0..10000`).
 ;; Word `0` encodes the healthy fast-path identity (`host-pressure = 0, vpt-demote-bps = 0`).
-(def *live-het-spillover-word* (make-atomic-fxbox 0))
+(def *het-spillover-word* (make-atomic-fxbox 0))
 
 (def (pack-het-spillover-signal (host-pressure : :fixnum)
                                 (vpt-demote-bps : :fixnum := 0)) => :fixnum
@@ -340,19 +340,19 @@
 (def (publish-het-spillover-signal! (host-pressure : :fixnum)
                                     (vpt-demote-bps : :fixnum := 0)) => :fixnum
   (let ((w (pack-het-spillover-signal host-pressure vpt-demote-bps)))
-    (atomic-fxbox-set! *live-het-spillover-word* w (memory-order release))
+    (atomic-fxbox-set! *het-spillover-word* w (memory-order release))
     w))
 
 (def (reset-het-spillover-signal!) => :void
-  (atomic-fxbox-set! *live-het-spillover-word* 0 (memory-order release))
+  (atomic-fxbox-set! *het-spillover-word* 0 (memory-order release))
   (void))
 
 (def (current-het-spillover-signal) => :fixnum
-  (atomic-fxbox-ref *live-het-spillover-word* (memory-order acquire)))
+  (atomic-fxbox-ref *het-spillover-word* (memory-order acquire)))
 
 ;; Live zero-lock hot-path heterogeneous split compiler wired into `server/spec-batch.ss`:
 ;; Single atomic acquire load; when word == 0 (healthy), takes exact zero-overhead baseline path.
-(def (compile-heterogeneous-split-plan/live (total-rows : :fixnum)
+(def (compile-heterogeneous-split-plan/runtime (total-rows : :fixnum)
                                             (gpu-gops : :flonum)
                                             (cpu-gops : :flonum)
                                             (align : :fixnum := 8)

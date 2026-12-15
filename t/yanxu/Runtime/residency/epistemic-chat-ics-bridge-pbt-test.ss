@@ -172,7 +172,7 @@
               (check (org-snapshot-scc-zero? snap) => #t)
               (check (cdr (assq 'retracted-atoms st3)) => 4))
             ;; Headless audit + SuperTopM attach/detach fail-closed idempotency
-            (let ((ha (epistemic-chat-ics-live-pyramidal-audit! br 0)))
+            (let ((ha (epistemic-chat-ics-pyramidal-audit! br 0)))
               (check (epistemic-chat-ics-silicon-audit-audited-layers ha) => 0)
               (check (epistemic-chat-ics-silicon-audit-mean-box-slack ha) => 0.0)
               (check (epistemic-chat-ics-silicon-audit-mean-hybrid-slack ha) => 0.0))

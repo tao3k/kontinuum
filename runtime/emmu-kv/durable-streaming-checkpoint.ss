@@ -43,7 +43,7 @@
   (with-completion-fifo-gate (DurableCheckpointStore-mu store)
     (thunk)))
 
-(def (%dsc-put-live-session-monotonic! (store : DurableCheckpointStore)
+(def (%dsc-put-active-session-monotonic! (store : DurableCheckpointStore)
                                        sid
                                        (rec : DurableCheckpointRecord)
                                        geom esc)
@@ -232,7 +232,7 @@
 
 ;; Execute one real Dual-Substrate Metal 3 + ARM64 I8MM wave chunk and return
 ;; strict RFC SSE payload + telemetry alist.
-(def (%run-live-silicon-chunk! bank tenant geom-alist eff-audit? eff-q?
+(def (%run-silicon-chunk! bank tenant geom-alist eff-audit? eff-q?
                                sid epoch-gen emit-s emit-e total-toks done?
                                rehydrated? origin fb? healed? seal-hex)
   (let* ((nl    (cdr (assq 'n-layers geom-alist)))
@@ -358,7 +358,7 @@
           (values #f p-code p-res)
           (let ((shex (cdr (assq 'seal-sha256 p-res))))
             (let-values (((run-ok? run-code run-res)
-                          (%run-live-silicon-chunk!
+                          (%run-silicon-chunk!
                             bank tenant geom eff-a? eff-q?
                             sid 1 0 emit-e tot done? #f 'primary #f #f shex)))
               (if (not run-ok?)
@@ -366,7 +366,7 @@
                 (begin
                   (%with-dsc-lock store
                     (lambda ()
-                      (%dsc-put-live-session-monotonic!
+                      (%dsc-put-active-session-monotonic!
                         store sid
                         (make-DurableCheckpointRecord
                           sid tenant skh 1 tot emit-e ctok slotb now ttl
@@ -431,7 +431,7 @@
               (let ((shex (cdr (assq 'seal-sha256 p-res)))
                     (rot? (cdr (assq 'rotated-to-prev? p-res))))
                 (let-values (((run-ok? run-code run-res)
-                              (%run-live-silicon-chunk!
+                              (%run-silicon-chunk!
                                 bank tenant geom eff-a? eff-q?
                                 sid nxt-ep emit-s emit-e tot done?
                                 rehydrated? origin fb? healed? shex)))
@@ -440,7 +440,7 @@
                     (begin
                       (%with-dsc-lock store
                         (lambda ()
-                          (%dsc-put-live-session-monotonic!
+                          (%dsc-put-active-session-monotonic!
                             store sid
                             (make-DurableCheckpointRecord
                               sid tenant skh nxt-ep tot emit-e ctok slotb cms tms

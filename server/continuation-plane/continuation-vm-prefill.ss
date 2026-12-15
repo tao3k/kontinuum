@@ -77,7 +77,7 @@
      (else
       ;; Per-chunk live residency firewall & antitone chunk contraction.
       (let ((chunk
-             (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+             (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                    (vm-residency-prefill-chunk-cap
                      (fxmax 1 (fxmin 64 s.prefill-chunk)) ag? ma? lvl))
                  :fixnum)))
@@ -115,7 +115,7 @@
                          (producer-key : :string) (scope : kv-scope)
                          (ttl-ms : :fixnum) (now : :integer))
   => :fixnum
-  (let ((pin-ok? (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+  (let ((pin-ok? (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                        (vm-residency-spine-pin-admissible? ag? ma? lvl))
                      :boolean)))
     (if (or (not pin-ok?) (<= phash 0) (fx<= tok-len 0) (fx<= ttl-ms 0))
@@ -250,7 +250,7 @@
                    0))
          (p-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
          (has-c4? (or (and (> s-hash 0) (fx> s-tlen 0)) (pair? p-entries)))
-         (ttl-ms (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+         (ttl-ms (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                        (vm-residency-spine-ttl-ms +vrg-spine-ttl-normal-ms+ ag? ma? lvl))
                      :fixnum))
          (end-pos (fx- plen 1))
@@ -451,7 +451,7 @@
                   => :fixnum
                   (if (null? xs) mx
                     (lp (cdr xs) (fxmax mx (:- (vector-ref (car xs) 3) :fixnum))))))
-         (bcap (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+         (bcap (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                      (vm-residency-coalesced-batch-cap (fxmax 1 s.max-batch) ag? ma? lvl))
                    :fixnum))
          (waves 0)
@@ -462,7 +462,7 @@
       (vm-residency-governor-record-prefill-denial!))
     (let col-lp ((j 0 :- :fixnum))
       (when (and ok? (fx< j max-n) (or direct? (not (server-shutting-down?))))
-        (let ((col-cap (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+        (let ((col-cap (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                              (vm-residency-coalesced-batch-cap (fxmax 1 s.max-batch) ag? ma? lvl))
                            :fixnum)))
           (if (fx<= col-cap 0)

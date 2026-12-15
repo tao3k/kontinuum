@@ -94,7 +94,7 @@
 ;; ============================================================================
 
 (define-algorithm-spec SingleMachineResidencyWaveGuardSpec. [AlgorithmVerificationSpec.]
-  (engine: LiveSubstrateEngine.)
+  (engine: SubstrateEngine.)
   (feature: 'live-substrate-convergence-kernel)
 
   (properties
@@ -238,7 +238,7 @@
                              2 1 2 1 1 0 (make-atomic-fxbox 0))))
                   (bitplane-fw-supervisor-distill-rule! wf-sup r1 1 2 #t)
                   ;; Trigger CRITICAL macOS host memory drop (2 GiB avail < 8+ GiB OS reserve!)
-                  (floor-governor-update-live-telemetry! fg 2048 'critical)
+                  (floor-governor-update-telemetry! fg 2048 'critical)
                   (check (memory-governor-admit-allowed?) => #f)
                   ;; Guarded WaveActuator & BatchedWaveActuator MUST NOT touch inner GPU!
                   (let ((v1 (using (a g-wave-act :- WaveActuatorIface)
@@ -283,14 +283,14 @@
                       (check (serve-openai-zero-gpu-under-pressure-core!
                                hit-obj bw-ok #t "qwen-435b"
                                (lambda (ps) (bitplane-fw-supervisor-match-fastweight wf-sup ps 'any))
-                               make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                               make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                (lambda (w) w))
                              => #t)
                       (check (string-contains? (rwg-mem-sink->string raw-ok) "def safe(): return 1") => #t)
                       (check (serve-openai-zero-gpu-under-pressure-core!
                                miss-obj bw-ok #t "qwen-435b"
                                (lambda (ps) (bitplane-fw-supervisor-match-fastweight wf-sup ps 'any))
-                               make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                               make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                (lambda (w) w))
                              => #f)))
                   (let ((m (residency-wave-guard-metrics)))
@@ -311,7 +311,7 @@
             (floor-governor-close! fg))
           (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
           (memory-governor-attach-floor-governor! fg)
-          (floor-governor-update-live-telemetry! fg 12000 'warn)
+          (floor-governor-update-telemetry! fg 12000 'warn)
           (let ((b (residency-wave-guard-snapshot-budget 8 8 12000)))
             (check (residency-wave-budget-pressure b) => 'warn)
             (check (residency-wave-budget-max-holes b) => 2)
@@ -355,16 +355,16 @@
                  (chaos-thread
                   (spawn
                     (lambda ()
-                      (floor-governor-update-live-telemetry! fg 2048 'critical)
+                      (floor-governor-update-telemetry! fg 2048 'critical)
                       (atomic-fxbox-set! chaos-started-b 1 (memory-order release))
                       (let loop ((k 0))
                         (when (or (fx< k 120)
                                   (fx< (atomic-fxbox-ref done-workers-b (memory-order acquire)) ncpu))
                           (case (fxmodulo k 4)
-                            ((0) (floor-governor-update-live-telemetry! fg 22000 'nominal))
-                            ((1) (floor-governor-update-live-telemetry! fg 12000 'warn))
-                            ((2) (floor-governor-update-live-telemetry! fg 2048  'critical))
-                            (else (floor-governor-update-live-telemetry! fg 22000 'nominal)))
+                            ((0) (floor-governor-update-telemetry! fg 22000 'nominal))
+                            ((1) (floor-governor-update-telemetry! fg 12000 'warn))
+                            ((2) (floor-governor-update-telemetry! fg 2048  'critical))
+                            (else (floor-governor-update-telemetry! fg 22000 'nominal)))
                           (thread-yield!)
                           (when (fx< k 4000)
                             (loop (fx+ k 1))))))))
@@ -402,7 +402,7 @@
             (for-each thread-join! gpu-workers)
             (thread-join! chaos-thread)
             ;; Restore nominal & verify ZERO use-after-hibernate and EXACT borrow conservation!
-            (floor-governor-update-live-telemetry! fg 22000 'nominal)
+            (floor-governor-update-telemetry! fg 22000 'nominal)
             (let ((m (residency-wave-guard-metrics)))
               (check (atomic-fxbox-ref use-after-hib-b (memory-order acquire)) => 0)
               (check (floor-governor-model-borrows fg 'primary-gen) => 0)

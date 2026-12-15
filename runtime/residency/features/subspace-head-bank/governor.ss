@@ -52,7 +52,7 @@
     (lambda (_)
       (list (cons 'ok? #f) (cons 'live-avail-mib 0)
             (cons 'total-ram-mib 0) (cons 'os-pressure-level 2)))
-    (lambda () (probe-live-uma-headroom))))
+    (lambda () (probe-uma-headroom))))
 
 ;; Create a byte-budgeted, live-Mach-UMA-clamped governor over `bank`.
 ;; If `bank` is `#f`, allocates a fresh `i8mm-head-bank` with `max-slots:`.

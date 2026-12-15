@@ -345,7 +345,7 @@
                                (spec-cascade-propose-drafts-with-slab!
                                  slab "fanout-c" #f #f 0 #f -1 40 2 4 0 hist 4 #f 991234 0 out)
                                (when (= (modulo i 17) 0)
-                                 (reset-live-spec-memo-index!))
+                                 (reset-spec-memo-index!))
                                (lp (+ i 1)))))))))
                  ;; Thread 5: concurrent spec-wave-cascade fan-out wave (pool slabs 0..W-1) + draft-provider telemetry parity
                  (spawn
@@ -369,7 +369,7 @@
                                (lp (+ i 1))))))))))))
           (for-each thread-join! threads))
         (spec-lease-slot-close! slot)
-        (reset-live-spec-memo-index!)
+        (reset-spec-memo-index!)
         (let chk ((i 0))
           (when (< i 6)
             (check (vector-ref errs i) => #f)

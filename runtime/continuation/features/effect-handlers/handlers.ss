@@ -51,7 +51,7 @@
         effect-continuation-gen
         effect-continuation-epoch
         effect-continuation-live-cont
-        effect-continuation-live-promote
+        effect-continuation-active-promote
         current-continuation-epoch
         with-continuation-epoch
         current-continuation-registry
@@ -262,7 +262,7 @@
 (def (effect-continuation-live-cont (ek : effect-continuation))
   (struct-atomic-ref effect-continuation ek cont acquire))
 
-(def (effect-continuation-live-promote (ek : effect-continuation))
+(def (effect-continuation-active-promote (ek : effect-continuation))
   (struct-atomic-ref effect-continuation ek promote acquire))
 
 (def (%detach-reg-link! (ek : effect-continuation)) => :void

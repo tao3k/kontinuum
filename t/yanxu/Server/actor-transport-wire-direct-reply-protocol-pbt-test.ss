@@ -38,7 +38,7 @@
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/cluster-race-quorum-dispatch)
 
-(export NativeActorTransportWireDirectReplySpec.
+(export ActorTransportWireDirectReplySpec.
         actor-transport-wire-direct-reply-protocol-pbt-test
         native-actor-transport-wire-direct-reply-unit-test)
 
@@ -78,13 +78,13 @@
 ;; 1. Declarative `Std.Testing` Specification (PBT + O-const + Microbenches)
 ;; ============================================================================
 
-(.def (NativeActorTransportWireDirectReplyEngine. @ [AlgorithmEngineBase.])
+(.def (ActorTransportWireDirectReplyEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-transport-wire-direct-reply-protocol
   execute: (lambda (_input)
              (compute-adaptive-disconnect-workers 12 12 0)))
 
-(define-algorithm-spec NativeActorTransportWireDirectReplySpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorTransportWireDirectReplyEngine.)
+(define-algorithm-spec ActorTransportWireDirectReplySpec. [AlgorithmVerificationSpec.]
+  (engine: ActorTransportWireDirectReplyEngine.)
   (feature: 'actor-transport-wire-direct-reply-protocol)
 
   (properties
@@ -257,7 +257,7 @@
 (define-algorithm-test-suite
   actor-transport-wire-direct-reply-protocol-pbt-test
   "Native Actor Transport Wire DirectReplyPeer & Zero-Raw-Spawn PBT Suite"
-  NativeActorTransportWireDirectReplySpec.)
+  ActorTransportWireDirectReplySpec.)
 
 ;; ============================================================================
 ;; 2. Live Multi-Host mTLS Adversarial Unit Tests (`REQ-NATWDRP-2..6`)

@@ -67,41 +67,41 @@
           (check (length cycs) => 4)))
 
       ;; A2 (RT-2): Epistemic Arena routing-sketch zeroing on recycle, quarantined recall block, DRed flag clear
-      (let ((ar (emmu-arena-create-native 8))
+      (let ((ar (emmu-arena-create-direct 8))
             (sp (make-u8vector 32 7))
             (gs (make-u8vector 16 3))
             (cap3 (make-u32vector 3 0)))
         (try
-          (check (> (emmu-publish-native! ar 0 sp gs 1001 32 512 2 10 1) 0) => #t)
-          (check (emmu-vm-record-hit-native! ar 0 7) => 1)
+          (check (> (emmu-publish-direct! ar 0 sp gs 1001 32 512 2 10 1) 0) => #t)
+          (check (emmu-vm-record-hit-direct! ar 0 7) => 1)
           (check (emmu-arena-routing-sketch ar 0) => 128)
           ;; Recycle slot 0 for Tenant B (2002) -> routing-sketch MUST be 0 (zero cross-tenant leak!)
-          (check (> (emmu-publish-native! ar 0 sp gs 2002 32 512 2 11 1) 0) => #t)
+          (check (> (emmu-publish-direct! ar 0 sp gs 2002 32 512 2 11 1) 0) => #t)
           (check (emmu-arena-routing-sketch ar 0) => 0)
           ;; Verify + Symbolic escape -> trigger 2 rollbacks (quarantined=1):
           ;; safe deterministic recall restores exact liquid baseline (=> 1),
           ;; while further speculative symbolic escape MUST fail closed (=> 0)!
-          (check (emmu-verify-milestone-native! ar 0) => 1)
-          (check (emmu-symbolic-escape-native! ar 0 1 9001) => 1)
-          (emmu-firewall-rollback-native! ar)
-          (check (emmu-firewall-rollback-native! ar) => 1)
-          (check (emmu-deterministic-recall-native! ar 0 sp 500) => 1)
-          (check (emmu-symbolic-escape-native! ar 0 1 9002) => 0)
+          (check (emmu-verify-milestone-direct! ar 0) => 1)
+          (check (emmu-symbolic-escape-direct! ar 0 1 9001) => 1)
+          (emmu-firewall-rollback-direct! ar)
+          (check (emmu-firewall-rollback-direct! ar) => 1)
+          (check (emmu-deterministic-recall-direct! ar 0 sp 500) => 1)
+          (check (emmu-symbolic-escape-direct! ar 0 1 9002) => 0)
           ;; Reset firewall -> DRed invalidate MUST clear verified & phys-pinned, block recall & cap-resume!
-          (check (emmu-firewall-reset-native! ar) => 1)
-          (let ((gen1 (emmu-publish-native! ar 1 sp gs 2002 32 512 2 12 1)))
+          (check (emmu-firewall-reset-direct! ar) => 1)
+          (let ((gen1 (emmu-publish-direct! ar 1 sp gs 2002 32 512 2 12 1)))
             (check (> gen1 0) => #t)
-            (check (emmu-verify-milestone-native! ar 1) => 1)
-            (check (emmu-symbolic-escape-native! ar 1 1 9003) => 1)
-            (check (emmu-cap-suspend-native ar 1 cap3) => 1)
-            (check (emmu-dred-invalidate-native! ar 1 99) => 1)
-            (check (emmu-deterministic-recall-native! ar 1 sp 501) => 0)
+            (check (emmu-verify-milestone-direct! ar 1) => 1)
+            (check (emmu-symbolic-escape-direct! ar 1 1 9003) => 1)
+            (check (emmu-cap-suspend-direct ar 1 cap3) => 1)
+            (check (emmu-dred-invalidate-direct! ar 1 99) => 1)
+            (check (emmu-deterministic-recall-direct! ar 1 sp 501) => 0)
             (let ((fl (u32vector-ref (emmu-direct-arena-flags ar) 1)))
-              (check (fxand fl +emmu-native-flag-dred-alive+) => 0)
-              (check (fxand fl +emmu-native-flag-verified+) => 0)
-              (check (fxand fl +emmu-native-flag-phys-pinned+) => 0))
-            (check (emmu-cap-resume-native ar 1 (u32vector-ref cap3 1) (u32vector-ref cap3 2)) => -1))
-          (finally (emmu-arena-free-native! ar))))
+              (check (fxand fl +emmu-direct-flag-dred-alive+) => 0)
+              (check (fxand fl +emmu-direct-flag-verified+) => 0)
+              (check (fxand fl +emmu-direct-flag-phys-pinned+) => 0))
+            (check (emmu-cap-resume-direct ar 1 (u32vector-ref cap3 1) (u32vector-ref cap3 2)) => -1))
+          (finally (emmu-arena-free-direct! ar))))
 
       ;; A3 (RT-4): Post-Bandwidth Tier-0 IntentOpen firewall & honest NaN zero-ulp-verified=#f
       (let* ((bk (make-decode-backend
@@ -175,7 +175,7 @@
                  (cfg-dir  (path-expand "cfg" tmp-root))
                  (fix-dir  (path-expand "fixture" tmp-root)))
             (create-directory* cfg-dir)
-            (let-values (((httpd rt) (start-live-decision-head-http-server! mdir port "q4_0" 2048)))
+            (let-values (((httpd rt) (start-decision-head-http-server! mdir port "q4_0" 2048)))
               (unwind-protect
                 (begin
                   ;; RT-3 live test on real Metal GDN Lineage Pool: atomic soft-limit + ABA expected-epoch guard!

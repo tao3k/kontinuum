@@ -38,8 +38,8 @@
   (import: :tao3k/kontinuum/server/http-plane/decision-head-runtime)
   (import: :tao3k/kontinuum/server/http-plane/decision-head-eval)
   try-serve-decision-head-request!
-  make-live-decision-head-http-mux
-  start-live-decision-head-http-server!
+  make-decision-head-http-mux
+  start-decision-head-http-server!
   DecisionHeadAdapterEngine.
   DecisionHeadTelemetryCollector.
   DecisionHeadValidationStage.
@@ -124,7 +124,7 @@
                     "invalid_request_error"
                     "invalid_decision_request")
                   #t))
-              (let ((l0-payload (try-evaluate-live-decision-head-zero-gpu!
+              (let ((l0-payload (try-evaluate-decision-head-zero-gpu!
                                   rt req-id model-name is-chat? dreq req-session-id)))
                 (cond
                   (l0-payload
@@ -145,7 +145,7 @@
                    #t)
                   (else
                    (let* ((writer  (and stream? (begin-sse-stream! resp)))
-                          (payload (evaluate-live-decision-head-request!
+                          (payload (evaluate-decision-head-request!
                                      rt req-id model-name is-chat? dreq req-session-id writer)))
                      (%emit-decision-head-payload! resp is-chat? stream? req-id model-name payload writer)
                      #t)))))))))))
@@ -153,7 +153,7 @@
 ;; Sealed 5-Route OpenAI Live HTTP Server Mux over `decision-head-runtime`.
 ;; HTTP 400 validation failures increment `rejected-count` atomically without
 ;; acquiring `rt.mu` so invalid requests never stall behind GPU execution.
-(def (make-live-decision-head-http-mux (rt : decision-head-runtime))
+(def (make-decision-head-http-mux (rt : decision-head-runtime))
   (let ((seq (make-atomic-fxbox 0))
         (mname (decision-head-runtime-model-name rt)))
     (def (handle-health _req resp)
@@ -212,7 +212,7 @@
             (cons (assert-admitted-server-route! "/v1/completions") (handle-gen #f))))))
 
 ;; Start an HTTP server bound to `127.0.0.1:<port>` via Tier-1 `HostHttpServerCap.`.
-(def (start-live-decision-head-http-server! (model-dir : :string)
+(def (start-decision-head-http-server! (model-dir : :string)
                                             (port-num : :fixnum)
                                             (dtype-req : :string := "q4_0")
                                             (max-seq : :fixnum := 4096))
@@ -221,7 +221,7 @@
       (error "start-live-decision-head-http-server!: failed to mount DecisionHead runtime" model-dir))
     (set-default-decision-head-runtime! rt)
     (let ((httpd (host-http-server-start!
-                   mux: (make-live-decision-head-http-mux rt)
+                   mux: (make-decision-head-http-mux rt)
                    log: (make-quiet-http-log-sink)
                    listen: (list (string-append "inet4:" (host-default-loopback-address) ":" (number->string port-num)))
                    max-connections: 128

@@ -29,7 +29,7 @@
   tool-effect-ledger-irreversible-mask
   tool-effect-ledger-compensated-mask
   tool-effect-ledger-irreversible-floor
-  tool-effect-ledger-live-watermark
+  tool-effect-ledger-current-watermark
   tool-effect-ledger-double-executions
   tool-effect-ledger-orphaned-effects
   tool-effect-ledger-uncompensated-breaches
@@ -136,7 +136,7 @@
 (def (tool-effect-ledger-uncompensated-breaches slab) (ledger-ref slab 8))
 (def (tool-effect-ledger-blocked-replays slab)      (ledger-ref slab 9))
 (def (tool-effect-ledger-irreversible-floor slab)   (ledger-ref slab 10))
-(def (tool-effect-ledger-live-watermark slab)       (ledger-ref slab 11))
+(def (tool-effect-ledger-current-watermark slab)       (ledger-ref slab 11))
 (def (tool-effect-ledger-commits-count slab)        (ledger-ref slab 12))
 (def (tool-effect-ledger-compensations-count slab)  (ledger-ref slab 13))
 (def (tool-effect-ledger-crashes-recovered slab)    (ledger-ref slab 14))

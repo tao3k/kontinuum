@@ -44,7 +44,7 @@
         floor-governor-closed?
         floor-governor-admit-spec
         make-memory-floor-governor
-        floor-governor-update-live-telemetry!
+        floor-governor-update-telemetry!
         floor-governor-register-delc-slab!
         floor-governor-register-overclock-pool!
         floor-governor-register-model-actuator!
@@ -164,7 +164,7 @@
         (box 0) (box 0) (box 0)
         (make-atomic-fxbox 0) (box 0)))))
 
-(def (floor-governor-update-live-telemetry! (gov : memory-floor-gov)
+(def (floor-governor-update-telemetry! (gov : memory-floor-gov)
                                             (live-avail-mib : :fixnum)
                                             (pressure-override #f))
   => :symbol
@@ -253,7 +253,7 @@
                         (os-rsv  (memory-floor-gov-os-reserve-mib gov))
                         (pres    (unbox (memory-floor-gov-pressure-box gov)))
                         (req     (list 0 0 resident-mib 0 0 resident-mib 0)))
-                   (if (not (live-available-ram-admit? resident-mib live-av os-rsv pres))
+                   (if (not (available-ram-admit? resident-mib live-av os-rsv pres))
                      #f
                      (let ((dec (lease-ledger-acquire! (memory-floor-gov-ledger gov)
                                                        slab-id req #f (%floor-ctx gov 'delc-kv))))
@@ -285,7 +285,7 @@
                   (pres    (unbox (memory-floor-gov-pressure-box gov))))
               (if (or (floor-governor-closed? gov)
                       (hash-key? ocs pool-id) (fx<= resident-mib 0)
-                      (not (live-available-ram-admit? resident-mib live-av os-rsv pres)))
+                      (not (available-ram-admit? resident-mib live-av os-rsv pres)))
                 #f
                 (let* ((req (list 0 0 resident-mib 0 resident-mib 0 0))
                        (dec (lease-ledger-acquire! (memory-floor-gov-ledger gov)
@@ -435,7 +435,7 @@
                      (%deny-verdict! gov mid smib rec-mib rtrace 'pinning-deadlock-reserve-breached (fx> ecnt 0)))
                     ((fx> smib free-after)
                      (%deny-verdict! gov mid smib rec-mib rtrace 'memory-floor-exceeded-after-reclaim (fx> ecnt 0)))
-                    ((not (live-available-ram-admit? smib lav-after os-rsv pres))
+                    ((not (available-ram-admit? smib lav-after os-rsv pres))
                      (%deny-verdict! gov mid smib rec-mib rtrace 'live-ram-headroom-breached (fx> ecnt 0)))
                     (else
                      (let* ((lg (memory-floor-gov-ledger gov))
@@ -526,7 +526,7 @@
                               (cond
                                 ((or (fx> (fx+ cur-pin e.weight-spine-mib) max-pin)
                                      (fx> rehy-mib (%free-floor-mib gov))
-                                     (not (live-available-ram-admit? rehy-mib lav os-rsv pres)))
+                                     (not (available-ram-admit? rehy-mib lav os-rsv pres)))
                                  (values 'deny #f #f #f))
                                 ((procedure? e.rehydrate-fn)
                                  (set! (%model-entry-state ent) 'rehydrating)
@@ -571,7 +571,7 @@
                            (if (and (eq? pres 'nominal)
                                     (fx<= (fx+ cur-pin e.weight-spine-mib) max-pin)
                                     (fx<= rehy-mib (%free-floor-mib gov))
-                                    (live-available-ram-admit? rehy-mib lav os-rsv pres)
+                                    (available-ram-admit? rehy-mib lav os-rsv pres)
                                     (lease-ledger-rehydrate! (memory-floor-gov-ledger gov)
                                                              e.base-handle (%floor-ctx gov)))
                              (begin

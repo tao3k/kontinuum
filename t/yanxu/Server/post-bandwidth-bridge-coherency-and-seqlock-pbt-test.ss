@@ -173,7 +173,7 @@
             (check (epistemic-close-think! br) => #t)
             (check (epistemic-close-turn! br) => #t)
             (check (epistemic-hot-reload-config! br #f 2 4) => 'applied)
-            (let ((met (epistemic-live-metrics-payload br))
+            (let ((met (epistemic-metrics-payload br))
                   (spm (epistemic-serving-plane-metrics sp 1.0)))
               (check (hash-ref met "unified_slabs_coherent") => #t)
               (check (hash-ref met "config_live_gen") => (.@ spm config-live-gen))

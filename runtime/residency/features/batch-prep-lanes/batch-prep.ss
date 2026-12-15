@@ -155,7 +155,7 @@
 ;; across `N` requests. Each entry in `masks-spec-vec` is `(cons allow-list ban-list)`.
 ;; Returns vector of exact allowed-token popcounts (after `allow ∩ ~ban`).
 (def (%bp-governed-workers (req-w : :fixnum)) => :fixnum
-  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+  (let-values (((adm? madm? plvl) (fabric-residency-state)))
     (let ((w (fabric-residency-effective-workers req-w adm? madm? plvl)))
       (when (and (fx> req-w 1) (fx< w req-w))
         (fabric-residency-governor-record-worker-throttle!))

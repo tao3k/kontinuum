@@ -22,15 +22,15 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file))
 
 (export +plane-2-scheme-policy+
-        +plane-3-native-actuator+
+        +plane-3-metal-actuator+
         +residency-contract-version+
         +residency-max-open-strata+
-        +stratum-native-zero-copy+
+        +stratum-zero-copy+
         +stratum-compact-q2+
-        +stratum-native-iq4-xs+
-        +stratum-native-q4-k+
+        +stratum-iq4-xs+
+        +stratum-q4-k+
         StratumSpecProto.
-        NativeZeroCopyStratum.
+        ZeroCopyStratum.
         CompactLowbitStratum.
         ImportanceQuantZeroCopyStratum.
         BlockQuantZeroCopyStratum.
@@ -63,13 +63,13 @@
         make-super32-unified-layer-stage)
 
 (def +plane-2-scheme-policy+      2)
-(def +plane-3-native-actuator+    3)
+(def +plane-3-metal-actuator+    3)
 (def +residency-contract-version+ 1)
 (def +residency-max-open-strata+  16)
-(def +stratum-native-zero-copy+   0)
+(def +stratum-zero-copy+   0)
 (def +stratum-compact-q2+         1)
-(def +stratum-native-iq4-xs+      2)
-(def +stratum-native-q4-k+        3)
+(def +stratum-iq4-xs+      2)
+(def +stratum-q4-k+        3)
 
 ;;; =========================================================================
 ;;; 1. Open Composable Strata Prototypes (`N >= 1`, Zero Closed Cardinality)
@@ -89,9 +89,9 @@
           (or is-pinned-hot?
               (>= hit-ratio-bps min-hit-ratio-bps)))))
 
-(.def (NativeZeroCopyStratum. @ StratumSpecProto.)
+(.def (ZeroCopyStratum. @ StratumSpecProto.)
   name: 'native-zero-copy
-  stratum-id: +stratum-native-zero-copy+
+  stratum-id: +stratum-zero-copy+
   bits-per-weight-x100: 450
   zero-copy-direct?: #t
   min-hit-ratio-bps: 2000
@@ -114,7 +114,7 @@
 ;; Native 256-weight super-block zero-copy strata (`REQ-EMMU-32`):
 (.def (ImportanceQuantZeroCopyStratum. @ StratumSpecProto.)
   name: 'native-iq4-xs-zero-copy
-  stratum-id: +stratum-native-iq4-xs+
+  stratum-id: +stratum-iq4-xs+
   gpu-dtype-code: 2 ;; Native GGML IQ4_XS (136 B / 256 weights = 4.25 bpw)
   bits-per-weight-x100: 425
   zero-copy-direct?: #t
@@ -123,7 +123,7 @@
 
 (.def (BlockQuantZeroCopyStratum. @ StratumSpecProto.)
   name: 'native-q4-k-zero-copy
-  stratum-id: +stratum-native-q4-k+
+  stratum-id: +stratum-q4-k+
   gpu-dtype-code: 3 ;; Native GGML Q4_K (144 B / 256 weights = 4.50 bpw)
   bits-per-weight-x100: 450
   zero-copy-direct?: #t
@@ -132,7 +132,7 @@
 
 (def ComposedStrataMesh.
   (.o (:: @ [])
-      strata: (list NativeZeroCopyStratum. CompactLowbitStratum.)
+      strata: (list ZeroCopyStratum. CompactLowbitStratum.)
       lookahead-depth: 2
       ring-capacity: 64
       async-worker-enabled?: #t
@@ -143,7 +143,7 @@
           (when (null? strata)
             (error "ComposedStrataMesh requires at least 1 stratum"))
           (if is-pinned-hot?
-            +stratum-native-zero-copy+
+            +stratum-zero-copy+
             (let lp ((xs strata))
               (cond
                 ((null? xs) (.@ (car strata) stratum-id))
@@ -294,7 +294,7 @@
         (lambda (bundle-path)
           (let* ((fn  (.@ actuator-port materialize-fn))
                  (cmd (make-plane2-residency-cmd strata-mesh
-                                                 +stratum-native-zero-copy+
+                                                 +stratum-zero-copy+
                                                  cooldown-epochs)))
             (.call boundary-contract .validate-command! cmd)
             (unless (and model-ref (procedure? fn))
@@ -304,7 +304,7 @@
         (lambda (bundle-path)
           (let* ((fn  (.@ actuator-port attach-fn))
                  (cmd (make-plane2-residency-cmd strata-mesh
-                                                 +stratum-native-zero-copy+
+                                                 +stratum-zero-copy+
                                                  cooldown-epochs)))
             (.call boundary-contract .validate-command! cmd)
             (unless (and model-ref (procedure? fn))
@@ -355,7 +355,7 @@
           (and (> every-n 0) (= (modulo event-seq every-n) 0)))
       .run!:
         (lambda (ctx event-seq)
-          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-zero-copy+ 2)))
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (hash ("stage"             'composed-residency-mesh-stage)
                   ("event_seq"         event-seq)
@@ -366,7 +366,7 @@
 ;; Plane-2 Adaptive Promotion Stage (`REQ-EMMU-26`):
 ;; Reads heating-up compact-stratum candidates surfaced by Plane-3 Ephemeral Arena
 ;; via IoC `candidates-fn` and decides which experts deserve promotion to
-;; `+stratum-native-zero-copy+` under the open `ComposedStrataMesh.` policy.
+;; `+stratum-zero-copy+` under the open `ComposedStrataMesh.` policy.
 (def (make-ephemeral-promotion-stage mesh-obj
                                      min-burst-hits: (min-hits 4)
                                      trigger-every: (every-n 8))
@@ -380,7 +380,7 @@
       .decide-promotions:
         (lambda (candidates)
           ;; Each candidate is `(list layer expert burst-hits)`; returns promoted `(layer . expert)` pairs.
-          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-zero-copy+ 2)))
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (let lp ((cs candidates) (acc '()))
               (if (null? cs)
@@ -398,7 +398,7 @@
 ;; optional drained-stratum retirement solely through `ActuatorPortProto.` (IoC).
 (def (make-vpt-migration-stage mesh-obj port-obj
                                vpt-ref: (vpt-handle #f)
-                               target-stratum-id: (dst-sid +stratum-native-zero-copy+)
+                               target-stratum-id: (dst-sid +stratum-zero-copy+)
                                trigger-every: (every-n 4))
   (.o name: 'gpu-vpt-migration-stage
       trigger-every: every-n
@@ -501,7 +501,7 @@
                                   delta-pageins delta-majflt))
                  (dst-sid  (if (hash-get decision "demote_cold_q2")
                              +stratum-compact-q2+
-                             +stratum-native-zero-copy+))
+                             +stratum-zero-copy+))
                  (cmd      (make-plane2-residency-cmd mesh-obj dst-sid 2)))
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (when (and (hash-get decision "reclaim_inactive")
@@ -605,7 +605,7 @@
       .pack!:
         (lambda (pending-reqs)
           (let ((plan (.call packer .pack-wave pending-reqs))
-                (cmd  (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+                (cmd  (make-plane2-residency-cmd mesh-obj +stratum-zero-copy+ 2)))
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (hash-put! plan "contract_verified" #t)
             plan))))
@@ -658,7 +658,7 @@
       .decide!:
         (lambda (sorted-weights-bps)
           (let ((dec (.call pol .select-k-eff sorted-weights-bps))
-                (cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+                (cmd (make-plane2-residency-cmd mesh-obj +stratum-zero-copy+ 2)))
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (hash-put! dec "contract_verified" #t)
             dec))))
@@ -710,7 +710,7 @@
         (lambda (batch-tokens n-q-heads n-kv-heads n-blocks head-dim wave-domain)
           (unless (.call apol .plan-ok? batch-tokens n-q-heads n-kv-heads n-blocks head-dim wave-domain)
             (error "Invalid Super32 GPU Attention plan bounds"))
-          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-native-zero-copy+ 2)))
+          (let ((cmd (make-plane2-residency-cmd mesh-obj +stratum-zero-copy+ 2)))
             (.call ResidencyBoundaryContract. .validate-command! cmd)
             (hash ("super32_plan_ok" #t)
                   ("fp16_xnorm_direct" (.@ apol fp16-xnorm-direct?))

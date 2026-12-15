@@ -32,7 +32,7 @@
   compiler-sync-fifo-size-after-insert
   compiler-sync-oracle-read-tear-free?
   compiler-sync-graph-node-admitted?
-  compiler-sync-native-plan-admitted?
+  compiler-sync-plan-admitted?
   compiler-sync-policy-snapshot
   CompilerSyncAlistType
   CompilerEpistemicSyncContract
@@ -89,7 +89,7 @@
        (not self-supersedes?)))
 
 ;; Native plan execution admission requiring positive batch size and Quint verification.
-(def (compiler-sync-native-plan-admitted? (batch-size : :fixnum)
+(def (compiler-sync-plan-admitted? (batch-size : :fixnum)
                                           (quint-verified? : :boolean)) => :boolean
   (and (fx> batch-size 0) quint-verified?))
 
@@ -153,7 +153,7 @@
   graph-node-admitted?: (lambda (ver st self?)
                           (compiler-sync-graph-node-admitted? ver st self?))
   native-plan-admitted?: (lambda (bs qok?)
-                           (compiler-sync-native-plan-admitted? bs qok?))
+                           (compiler-sync-plan-admitted? bs qok?))
   policy-snapshot: (lambda () (compiler-sync-policy-snapshot)))
 
 (def (derive-compiler-sync-governor (overrides :~ (lambda (x) (element? Object x))))

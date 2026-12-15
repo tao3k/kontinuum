@@ -48,7 +48,7 @@
     name #f #f (vector) #f #f #f #f (radix-create 'naspp-arena 8)
     8 4096 32 4096 16 128
     (make-hash-table) (make-hash-table)
-    (make-live-fact-store) (create-graph-kv-store) #f
+    (create-fact-store) (create-graph-kv-store) #f
     (make-completion-fifo-gate 'naspp-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -82,14 +82,14 @@
     n 4 "naspp-leader" '() #f 0 0 #f #f (make-atomic-fxbox 0)
     (make-completion-fifo-gate 'naspp-mux) #f '()))
 
-(.def (NativeActorServingPlaneEngine. self [AlgorithmEngineBase.])
+(.def (ActorServingPlaneEngine. self [AlgorithmEngineBase.])
   feature-name:        'actor-serving-plane-protocol
   namespace-name:      'server/scheduler-plane
   zero-ffi?:           #t
   zero-condvar?:       #t)
 
-(define-algorithm-spec NativeActorServingPlaneSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorServingPlaneEngine.)
+(define-algorithm-spec ActorServingPlaneSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorServingPlaneEngine.)
   (feature: 'actor-serving-plane-protocol)
 
   (properties
@@ -320,4 +320,4 @@
 
 (define-algorithm-test-suite actor-serving-plane-protocol-pbt-test
   "Native Actor Serving-Plane Zero-Condvar PBT, O-const & Microbench"
-  NativeActorServingPlaneSpec.)
+  ActorServingPlaneSpec.)

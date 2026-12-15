@@ -158,10 +158,10 @@
                (map (lambda (li)
                       (let ((linfo (:- li ics-gpu-attn-layer-info)))
                         (let-values (((idx k-f32)
-                                      (ics-build-live-layer-pyramid prog linfo live-pos kv-head: 0)))
+                                      (ics-build-layer-pyramid prog linfo live-pos kv-head: 0)))
                           (let* ((tapped (routed-attn-bank-read-layer-gqa-queries!
                                            r.bank (ics-gpu-attn-layer-info-op-idx linfo) kv-head: 0))
-                                 (qs-f32 (or tapped (ics-extract-live-layer-gqa-queries-f32 prog linfo kv-head: 0)))
+                                 (qs-f32 (or tapped (ics-extract-layer-gqa-queries-f32 prog linfo kv-head: 0)))
                                  (scale  (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 linfo)))
                                  (g-sc   (ics-gqa-group-max-leaf-scores
                                            idx qs-f32 scale score-mode: score-mode ucb-beta: ucb-beta)))

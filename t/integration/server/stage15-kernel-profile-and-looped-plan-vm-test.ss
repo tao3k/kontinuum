@@ -134,7 +134,7 @@
       "synth-tree-model" model tok (make-vector 10 -1) arena eng bctx bctx-pf radix
       max-batch max-seq 256 bpb tpb 32
       (make-hash-table) (make-hash-table)
-      (make-live-fact-store) (create-graph-kv-store) #f
+      (create-fact-store) (create-graph-kv-store) #f
       (make-completion-fifo-gate 'kont-tree-q) #f '()
       (make-atomic-fxbox 0) (make-atomic-fxbox 1)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -304,7 +304,7 @@
                       ;; Semantic 3-Stage Sliced [0..3) PINNED HOT + [3..4), [4..5), [5..6) Coda
                       (c-kont-batch-reset bc-slc)
                       (c-kont-batch-push-unmasked bc-slc sq-slc pos tok)
-                      (let ((ran (execute-live-sliced-wave! eng bc-slc 6 '(3 4 5) 1 1)))
+                      (let ((ran (execute-sliced-wave! eng bc-slc 6 '(3 4 5) 1 1)))
                         (check ran => 1)
                         (check (c-kont-batch-result-token bc-slc 0) => ref-tok)
                         (check (c-kont-engine-batch-logits-fnv64 eng 0) => ref-fnv)))))

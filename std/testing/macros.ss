@@ -27,7 +27,7 @@
   (import: "org-syntax.ss")
   define-algorithm-spec
   define-algorithm-test-suite
-  define-live-testing-suite
+  define-scenario-testing-suite
   check-property
   check-complexity
   check-benchmark)
@@ -230,7 +230,7 @@
 ;; Declarative live-server fixture test-suite wrapper (`REQ-DLTS-1..5`):
 ;; communicates directly with an already-running OpenAI-compatible server with
 ;; zero server restarts when modifying fixture JSON or dynamic-config.json.
-(defsyntax (define-live-testing-suite stx)
+(defsyntax (define-scenario-testing-suite stx)
   (syntax-case stx ()
     ((_ suite-name title (target: target-expr) (fixture-dir: dir-expr))
      #'(def suite-name

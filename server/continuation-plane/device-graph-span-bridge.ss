@@ -208,7 +208,7 @@
       (set! m.prefix-wire "") (set! m.prefix-think? #f) (set! m.mt-slot-id -1) (set! m.mt-pf-toks '())
       (when count-evict?
         (hash-clear! m.mcone-holes)
-        (when (cegar-live-session? m.cegar-ctx) (cegar-live-reset! m.cegar-ctx))
+        (when (cegar-exit-session? m.cegar-ctx) (cegar-exit-reset! m.cegar-ctx))
         (set! m.live-kv-rev '()) (set! m.live-kv-len 0)
         (when m.sess (with-catch void (lambda () (model-session-reset! m.sess)))))
       (when (and had? count-evict?)
@@ -328,7 +328,7 @@
                            (create-epistemic-wave-governor 'device-graph-wave-governor)
                            pw
                            (make-hash-table)
-                           (create-cegar-live-session prog tenc)))))
+                           (create-cegar-exit-session prog tenc)))))
             (with-catch
               (lambda (e)
                 (display (string-append "[device-graph-span] dyadic prewarm fault: "
@@ -488,7 +488,7 @@
                                       (set! dh.prompt-toks (if (list? out-pids) out-pids '()))
                                       (set! dh.pending-tok ftok) (set! dh.step-seed 1)
                                       (hash-clear! dh.mcone-holes)
-                                      (when (cegar-live-session? dh.cegar-ctx) (cegar-live-reset! dh.cegar-ctx))
+                                      (when (cegar-exit-session? dh.cegar-ctx) (cegar-exit-reset! dh.cegar-ctx))
                                       (if (fx> op-len 1)
                                         (begin (set! dh.live-kv-rev (%dg-list-take-rev out-pids (fx- op-len 1)))
                                                (set! dh.live-kv-len (fx- op-len 1)))
@@ -578,8 +578,8 @@
                                       (wbox     (box (if (fx<= pf-cnt 0) 0 (length (plan-optimal-prefill-chunks pf-cnt)))))
                                       (rok?     (residency-wave-guard-execute!
                                                   (lambda ()
-                                                    (when (cegar-live-session? dh.cegar-ctx)
-                                                      (cegar-live-flush-tail! dh.cegar-ctx))
+                                                    (when (cegar-exit-session? dh.cegar-ctx)
+                                                      (cegar-exit-flush-tail! dh.cegar-ctx))
                                                     (when (fx> pf-cnt 0) (model-session-forward-hidden! dh.sess pf-delta 64)) #t)
                                                   (lambda (_d) (%dg-trec! 7 1) #f) dh.fg-opt dh.track-id #f wbox))
                                       (beg-ms   (* (- (host-clock-now-s) t0) 1000.0)))
@@ -663,15 +663,15 @@
 
 (def (device-graph-span-cegar-stats (h : device-graph-span-handle)) => :list
   (let ((c (device-graph-span-handle-cegar-ctx h)))
-    (if (cegar-live-session? c) (cegar-live-stats c) '())))
+    (if (cegar-exit-session? c) (cegar-exit-stats c) '())))
 
 (def (device-graph-span-flush-cegar-tail! (h : device-graph-span-handle)) => :fixnum
   (using (dh h :- device-graph-span-handle)
     (if (not (fx= (atomic-fxbox-ref dh.closed-b (memory-order acquire)) 0))
       0
       (:- (%with-dg-turn-gate dh
-            (if (and (%dg-live-locked? dh) (cegar-live-session? dh.cegar-ctx))
-              (cegar-live-flush-tail! dh.cegar-ctx)
+            (if (and (%dg-live-locked? dh) (cegar-exit-session? dh.cegar-ctx))
+              (cegar-exit-flush-tail! dh.cegar-ctx)
               0))
           :fixnum))))
 
@@ -714,8 +714,8 @@
                         (if (not (%dg-live-locked? dh))
                           (values #f (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0))
                           (let* ((ev-d? (%dg-drain-pending-evict-locked! dh))
-                                 (_fl   (when (cegar-live-session? dh.cegar-ctx)
-                                          (cegar-live-flush-tail! dh.cegar-ctx)))
+                                 (_fl   (when (cegar-exit-session? dh.cegar-ctx)
+                                          (cegar-exit-flush-tail! dh.cegar-ctx)))
                                  (mres  (device-exec-single-wave-mcone!
                                           dh.prog dh.tenc dh.pending-tok dh.wave-bytes dh.fg-opt dh.track-id
                                           dh.mcone-holes hole-ids bn)))

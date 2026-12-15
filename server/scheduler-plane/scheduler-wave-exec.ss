@@ -213,15 +213,15 @@
                   (let* ((sub-s (now-s))
                          (slot-act? (if dec-slot-active?
                                       #t
-                                      (begin (dual-slot-live-begin! ds-pipe 1) #t)))
-                         (_exec (dual-slot-live-exec! ds-pipe 1 pf-active?))
+                                      (begin (dual-slot-begin! ds-pipe 1) #t)))
+                         (_exec (dual-slot-exec! ds-pipe 1 pf-active?))
                          (want-l (if need-dense? 3 1))
                          (slice-cuts (and (not pf-active?)
                                           (or (fx> loop-passes 1)
                                               (fx> (memory-governor-rolling-cold-layers) 0))
                                           (active-layer-slice-cuts s.model s.engine))))
                     (if (and (list? slice-cuts) (pair? slice-cuts))
-                      (let ((sran (execute-live-sliced-wave!
+                      (let ((sran (execute-sliced-wave!
                                     s.engine s.bctx n-layers
                                     slice-cuts s.deterministic-gemm want-l 'decode)))
                         (values cur-active ow wl
@@ -263,8 +263,8 @@
              (dc-ms (* (- (now-s) t-dc0) 1000.0))
              (cur-active active))
         (when dec-slot-active?
-          (dual-slot-live-retire! ds-pipe 1))
-        (live-pareto-kdt-observe-wave! wlen (inexact->exact (round (* dc-ms 1000.0))))
+          (dual-slot-retire! ds-pipe 1))
+        (pareto-kdt-observe-wave! wlen (inexact->exact (round (* dc-ms 1000.0))))
         (if (not (fx= ran wlen))
           (for-each
             (lambda (wv)

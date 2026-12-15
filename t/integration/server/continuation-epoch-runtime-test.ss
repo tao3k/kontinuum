@@ -266,7 +266,7 @@
           (check (length (cont-ascent-demand-report-opaque-cont-ids rep)) => 1))
 
         ;; Live `fact-store` retraction propagates through upstream TMS & atomically invalidates!
-        (let ((fs (make-live-fact-store)))
+        (let ((fs (create-fact-store)))
           (fact-store-upsert! fs "Q-BASE" #t 100 "base")
           (fact-store-upsert! fs "Q-1" #t 100 "derived" #f #f #f #f #f #f #f '("Q-BASE"))
           (let-values (((_resp decs immune _mode)
@@ -751,7 +751,7 @@
     ;; Case 11: Live HTTP fact_updates -> `invalidate-continuations-from-fact-response!`
     ;; ------------------------------------------------------------------------
     (test-case "Live fact_updates retraction & supersedes DRed JSON bridge"
-      (let* ((fs  (make-live-fact-store))
+      (let* ((fs  (create-fact-store))
              (reg (make-parked-continuation-registry))
              (k-dep #f) (k-imm #f) (k-sup #f)
              (park! (lambda (bid fk pos)

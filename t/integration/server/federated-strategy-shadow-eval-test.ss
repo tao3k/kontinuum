@@ -20,9 +20,9 @@
 ;;;      - Poisoned high-tok/s peer strategy breaching Node B's custom `p99-sla-guard`
 ;;;        after shadow promotion -> automatic fail-closed rollback + taboo!
 ;;;   3. Idempotent `kontinuum-serve` Lifecycle Hosting (`FederatedEvolutionShadowSafety.lean` Thm 4):
-;;;      - `install-live-cadence-orchestrator!` wires `register-live-wave-observer!` & `/metrics`,
-;;;        counts live `live-pareto-kdt-observe-wave!` waves, and double
-;;;        `shutdown-live-cadence-orchestrator!` clears all hooks idempotently with zero leaks.
+;;;      - `install-cadence-orchestrator!` wires `register-wave-observer!` & `/metrics`,
+;;;        counts live `pareto-kdt-observe-wave!` waves, and double
+;;;        `shutdown-cadence-orchestrator!` clears all hooks idempotently with zero leaks.
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
@@ -394,25 +394,25 @@
             (with-catch void (lambda () (delete-directory tmp-dir)))))))
 
     (test-case "3. Idempotent Serve Lifecycle Hosting & Zero-Leak Teardown (Lean 4 Thm 4)"
-      (install-live-pareto-kdt-governor! "metal" #f)
+      (install-pareto-kdt-governor! "metal" #f)
       (dynamic-wind
         void
         (lambda ()
           (let ((orch (make-cadence-orchestrator #f (list (make-wave-meter-stage 'wave-meter)) #t)))
-            (install-live-cadence-orchestrator! orch register-live-wave-observer!)
-            (check (eq? (live-cadence-orchestrator) orch) => #t)
-            (live-pareto-kdt-observe-wave! 4 8000)
-            (live-pareto-kdt-observe-wave! 4 8000)
+            (install-cadence-orchestrator! orch register-wave-observer!)
+            (check (eq? (current-cadence-orchestrator) orch) => #t)
+            (pareto-kdt-observe-wave! 4 8000)
+            (pareto-kdt-observe-wave! 4 8000)
             (let* ((snap (current-overclock-telemetry-payload))
                    (wm   (hash-get (hash-get snap "stages") "wave-meter")))
               (check (hash-get snap "enabled") => #t)
               (check (hash-get snap "stage_count") => 1)
               (check (hash-get wm "total_waves") => 2))
             ;; Double idempotent teardown leaves zero dangling hooks!
-            (shutdown-live-cadence-orchestrator!)
-            (shutdown-live-cadence-orchestrator!)
-            (check (live-cadence-orchestrator) => #f)
+            (shutdown-cadence-orchestrator!)
+            (shutdown-cadence-orchestrator!)
+            (check (current-cadence-orchestrator) => #f)
             (check (hash-get (current-overclock-telemetry-payload) "enabled") => #f)))
         (lambda ()
-          (shutdown-live-cadence-orchestrator!)
-          (shutdown-live-pareto-kdt-governor!))))))
+          (shutdown-cadence-orchestrator!)
+          (shutdown-pareto-kdt-governor!))))))

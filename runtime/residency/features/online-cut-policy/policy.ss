@@ -101,7 +101,7 @@
                      (inexact->exact (max 1 (round (/ (* r.decode-ms 1000.0) r.decode-step))))
                      0))
            (eff-chunk
-            (let-values (((admitted? plvl vsync-us) (residency-wave-guard-live-horizon-state)))
+            (let-values (((admitted? plvl vsync-us) (residency-wave-guard-horizon-state)))
               (wave-horizon-prefill-chunk-cap s.prefill-chunk admitted? plvl vsync-us)))
            (plan (solve-online-cut-plan
                    (%req-cut-mode req)
@@ -136,7 +136,7 @@
   => :boolean
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let-values (((admitted? plvl vsync-us) (residency-wave-guard-live-horizon-state)))
+    (let-values (((admitted? plvl vsync-us) (residency-wave-guard-horizon-state)))
       ;; Fail closed before allocating replay KV slabs or submitting GPU
       ;; recompute waves when ResidencyWaveGuard or MemoryGovernor denies GPU!
       (if (not (dispatch-residency-replay-admissible?
@@ -193,7 +193,7 @@
                                   (set! r.recompute-toks (fx+ r.recompute-toks replay-end))
                                   #t)
                                 ;; Re-verify GPU admission at each replay chunk boundary!
-                                (let-values (((adm2 pl2 _vs2) (residency-wave-guard-live-horizon-state)))
+                                (let-values (((adm2 pl2 _vs2) (residency-wave-guard-horizon-state)))
                                   (if (not (dispatch-residency-replay-admissible?
                                              adm2 pl2 (memory-governor-admit-allowed?)))
                                     (begin

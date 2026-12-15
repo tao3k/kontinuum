@@ -111,8 +111,8 @@
                             (spawn-federated-strategy-gossip-actor!
                               ehost "fed-strategy-gossip" sinbox)))
                (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact)))
-          (when (and sinbox (live-cadence-orchestrator))
-            (.call (live-cadence-orchestrator) .register-stage!
+          (when (and sinbox (current-cadence-orchestrator))
+            (.call (current-cadence-orchestrator) .register-stage!
                    (.mix (.o name: 'federated-inbox-observer
                              trigger-every: 0
                              .snapshot: (lambda () (inbox-stats sinbox)))
@@ -139,9 +139,9 @@
   (register-ensemble-health-provider! #f)
   (when (serve-ensemble-handle? hdl)
     (using (h hdl :- serve-ensemble-handle)
-      (when (live-cadence-orchestrator)
+      (when (current-cadence-orchestrator)
         (with-catch void
-          (lambda () (.call (live-cadence-orchestrator) .unregister-stage! 'federated-inbox-observer))))
+          (lambda () (.call (current-cadence-orchestrator) .unregister-stage! 'federated-inbox-observer))))
       (when h.gossip-actor
         (with-catch void (lambda () (stop-federated-strategy-gossip-actor! h.gossip-actor))))
       (with-catch void
@@ -199,7 +199,7 @@
       (let ((ctrl (if (self-evolution-controller? gov-or-ctrl)
                     gov-or-ctrl
                     (:- (.@ gov-or-ctrl evo-controller) self-evolution-controller)))
-            (eff-orch (or orch (live-cadence-orchestrator)))
+            (eff-orch (or orch (current-cadence-orchestrator)))
             (static-peers (if (pair? peer-dids) peer-dids (parse-ensemble-federated-peers-env)))
             (reg-fn (and regime-mem
                          (lambda () (hash-get (.call regime-mem .snapshot) "last_regime")))))

@@ -42,9 +42,9 @@
         make-controller-evolution-stage
         make-host-lane-actuator-stage
         make-default-cadence-orchestrator
-        install-live-cadence-orchestrator!
-        live-cadence-orchestrator
-        shutdown-live-cadence-orchestrator!)
+        install-cadence-orchestrator!
+        current-cadence-orchestrator
+        shutdown-cadence-orchestrator!)
 
 ;;; =========================================================================
 ;;; 1. Open N-Stage Multi-Cadence Orchestrator (`CadenceOrchestratorProto.`)
@@ -552,12 +552,12 @@
 
 (defstruct cadence-teardown-hooks (unreg stop!) final: #t)
 
-(def *live-cadence-lifecycle-mu* (make-completion-fifo-gate 'kont-cadence-lifecycle))
-(def *live-cadence-orchestrator* (make-atomic-box #f))
-(def *live-cadence-teardown-ab*  (make-atomic-box #f))
+(def *cadence-lifecycle-mu* (make-completion-fifo-gate 'kont-cadence-lifecycle))
+(def *cadence-orchestrator* (make-atomic-box #f))
+(def *cadence-teardown-ab*  (make-atomic-box #f))
 
-(def (live-cadence-orchestrator)
-  (atomic-box-ref *live-cadence-orchestrator* (memory-order acquire)))
+(def (current-cadence-orchestrator)
+  (atomic-box-ref *cadence-orchestrator* (memory-order acquire)))
 
 ;; Spawn a dedicated off-hot-path control-plane fiber (`INV-ZERO-HOTPATH-CONTROL-STALL`)
 ;; over bounded `:std/sync/channel` (ZERO raw mutexes) so GPU decode waves enqueue
@@ -594,35 +594,35 @@
 
 ;; Atomically install an autonomous `CadenceOrchestratorProto.` for the current
 ;; server process, optionally binding a wave-observer installer (e.g.
-;; `register-live-wave-observer!`) while preserving `RUNTIME_IMPORTS_SERVER=0`.
-(def (install-live-cadence-orchestrator! orch (register-wave-obs! #f)
+;; `register-wave-observer!`) while preserving `RUNTIME_IMPORTS_SERVER=0`.
+(def (install-cadence-orchestrator! orch (register-wave-obs! #f)
                                          async?: (async? : :boolean := #f))
-  (with-completion-fifo-gate *live-cadence-lifecycle-mu*
-    (%shutdown-live-cadence-locked!)
-    (atomic-box-set! *live-cadence-orchestrator* orch (memory-order release))
+  (with-completion-fifo-gate *cadence-lifecycle-mu*
+    (%shutdown-cadence-locked!)
+    (atomic-box-set! *cadence-orchestrator* orch (memory-order release))
     (register-overclock-telemetry-provider! (lambda () (.call orch .telemetry-snapshot)))
     (when (procedure? register-wave-obs!)
       (if async?
         (let-values (((enqueue! stop!) (%spawn-async-wave-observer orch)))
-          (atomic-box-set! *live-cadence-teardown-ab*
+          (atomic-box-set! *cadence-teardown-ab*
                            (make-cadence-teardown-hooks #f stop!)
                            (memory-order release))
           (register-wave-obs! enqueue!)
-          (atomic-box-set! *live-cadence-teardown-ab*
+          (atomic-box-set! *cadence-teardown-ab*
                            (make-cadence-teardown-hooks (lambda () (register-wave-obs! #f)) stop!)
                            (memory-order release)))
         (begin
           (register-wave-obs! (lambda (bs us) (.call orch .observe-wave! bs us)))
-          (atomic-box-set! *live-cadence-teardown-ab*
+          (atomic-box-set! *cadence-teardown-ab*
                            (make-cadence-teardown-hooks (lambda () (register-wave-obs! #f)) #f)
                            (memory-order release)))))
     orch))
 
-(def (%shutdown-live-cadence-locked!) => :void
-  (let* ((hooks (atomic-box-swap! *live-cadence-teardown-ab* #f (memory-order acquire-release)))
+(def (%shutdown-cadence-locked!) => :void
+  (let* ((hooks (atomic-box-swap! *cadence-teardown-ab* #f (memory-order acquire-release)))
          (unreg (and hooks (cadence-teardown-hooks-unreg hooks)))
          (stop! (and hooks (cadence-teardown-hooks-stop! hooks)))
-         (orch  (atomic-box-swap! *live-cadence-orchestrator* #f (memory-order acquire-release))))
+         (orch  (atomic-box-swap! *cadence-orchestrator* #f (memory-order acquire-release))))
     (when (procedure? unreg) (with-catch void unreg))
     (when (procedure? stop!) (with-catch void stop!))
     (when orch (with-catch void (lambda () (.call orch .shutdown!))))
@@ -632,6 +632,6 @@
 ;; Strictly idempotent zero-leak teardown (Lean 4 Theorem 4): unregisters wave
 ;; observer, stops async control-plane fiber, shuts down all stages in reverse
 ;; order, and clears `/metrics` provider.
-(def (shutdown-live-cadence-orchestrator!) => :void
-  (with-completion-fifo-gate *live-cadence-lifecycle-mu*
-    (%shutdown-live-cadence-locked!)))
+(def (shutdown-cadence-orchestrator!) => :void
+  (with-completion-fifo-gate *cadence-lifecycle-mu*
+    (%shutdown-cadence-locked!)))

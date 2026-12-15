@@ -114,7 +114,7 @@
   (lambda (_self mpath)
     (packstore-ab-prev-path mpath)))
 
-(defmethod {read-file-string runtime-packstore-ab-rotation-adapter}
+(defmethod {read-manifest-string runtime-packstore-ab-rotation-adapter}
   (lambda (_self path)
     (packstore-ab-read-file-string path)))
 

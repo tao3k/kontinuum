@@ -46,16 +46,16 @@
         +zc-mode-async-micro-ring+
         os-avail-pct->emmu-pressure
         hw-memory-sample->emmu-pressure
-        sample-live-host-os-vm-pressure
+        sample-host-os-vm-pressure
         sample-process-rss-oom-budget
-        evaluate-live-ram-adapter-admission
+        evaluate-ram-adapter-admission
         evaluate-adapter-oom-rss-admission
         select-policy-wave-tdp-qos-tier
         select-zerocopy-moe-pressure-mode
         make-sse-disconnect-abort-handler
         make-pressure-adaptive-kv-backend-handler
         make-os-vm-pressure-kv-tier-handler
-        make-live-host-vm-pressure-kv-tier-handler
+        make-host-vm-pressure-kv-tier-handler
         make-tdp-paced-qos-effect-handler
         make-zerocopy-moe-pressure-effect-handler
         make-fixed-kv-backend-handler

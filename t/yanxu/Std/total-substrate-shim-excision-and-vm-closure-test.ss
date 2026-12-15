@@ -69,7 +69,7 @@
       (check (procedure? host-os-telemetry-u64!) => #t)
       (check (procedure? host-os-process-rss-bytes) => #t)
       (check (procedure? host-os-silicon-lane-qos) => #t)
-      (check (procedure? dock-native-host-os-probe-port-capability!) => #t)
+      (check (procedure? dock-host-os-probe-port-capability!) => #t)
       (let ((w (make-total-hermetic-world 'hermetic-probe-check)))
         (with-total-hermetic-world w
           (lambda ()

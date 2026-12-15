@@ -11,8 +11,8 @@
 (def evidence-test
   (test-suite "Runtime.evidence causal bypass and anti-hallucination calibration"
     (test-case "0-ULP seal + Tier-0 bypass + late knowledge_time invalidation"
-      (let* ((fs (make-live-fact-store))
-             (es (make-live-evidence-store))
+      (let* ((fs (create-fact-store))
+             (es (create-evidence-store))
              (p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
              (cc1 (hash ("query_digest" 9001) ("producer_digest" p200)
                         ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
@@ -47,8 +47,8 @@
           (check decode-calls => 2))))
 
     (test-case "ProducerDigest mismatch, taint, and unauthorized requests fail closed without bypass"
-      (let* ((fs (make-live-fact-store))
-             (es (make-live-evidence-store))
+      (let* ((fs (create-fact-store))
+             (es (create-evidence-store))
              (p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
              (p201 (hash ("weights_id" 100) ("prefix_layer" 201) ("numeric_mode" 1) ("kv_layout" 1)))
              (decode-calls 0)
@@ -87,7 +87,7 @@
           (check (hash-get r-unauth "gpu_executed") => #f)
           (check decode-calls => 1))
         ;; 4. Unverified/rejected decode (3rd return value = #f or 0 tokens) NEVER poisons evidence store
-        (let* ((es2 (make-live-evidence-store))
+        (let* ((es2 (create-evidence-store))
                (bad-decode (lambda (_p _m) (values "Rejected partial output" 6 #f)))
                (r-rej (evidence-store-execute-or-bypass!
                         es2 fs
@@ -100,8 +100,8 @@
           (check (evidence-store-count es2) => 0))))
 
     (test-case "Axis-5 contract_digest isolates distinct response_format/tools contracts on same query_digest"
-      (let* ((fs (make-live-fact-store))
-             (es (make-live-evidence-store))
+      (let* ((fs (create-fact-store))
+             (es (create-evidence-store))
              (p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
              (decode-calls 0)
              (cc-a (hash ("query_digest" 5555) ("contract_digest" "rf:schema-A") ("producer_digest" p200)
@@ -138,8 +138,8 @@
           (check decode-calls => 2))))
 
     (test-case "Upstream Slice 51 Quarantine-Before-Recall blocks untrusted bypass until independent endorsement"
-      (let* ((fs (make-live-fact-store))
-             (es (make-live-evidence-store))
+      (let* ((fs (create-fact-store))
+             (es (create-evidence-store))
              (p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
              (decode-calls 0)
              (mock-decode (lambda (_p _m)
@@ -181,8 +181,8 @@
           (check (hash-get (hash-get r3 "quarantine") "reason") => "promoted-to-recallable"))))
 
     (test-case "Upstream ASCENT Dusa anti-hallucination calibration catches broken edges fail-closed"
-      (let* ((fs (make-live-fact-store))
-             (es (make-live-evidence-store))
+      (let* ((fs (create-fact-store))
+             (es (create-evidence-store))
              (p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
              (decode-calls 0)
              (mock-decode (lambda (_p _m)

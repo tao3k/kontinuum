@@ -23,7 +23,7 @@
       scope-contract: TemporalCausalityScopeType
       exports:
       (export-impl-slots impl.
-        make-live-fact-store
+        create-fact-store
         fact-store-upsert!
         fact-store-get
         fact-store-cone-dirty?

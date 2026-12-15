@@ -53,7 +53,7 @@
         with-affine-kv-slab
         make-sliced-step-fiber-thunk
         run-sliced-fiber-step!
-        execute-live-sliced-wave!
+        execute-sliced-wave!
         make-wave-exec-handler-table
         perform-wave-exec!
         run-cooperative-hot-cold-wave!
@@ -492,7 +492,7 @@
                   (using (s seg :- layer-slice-segment)
                     ;; Fail closed at every segment boundary if ResidencyWaveGuard
                     ;; breaker tripped OPEN or MemoryGovernor denied GPU admission!
-                    (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-live-state)))
+                    (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-state)))
                       (unless (slice-residency-segment-admissible? srg-adm? srg-lvl srg-madm?)
                         (fx-counter-add! %slice-pressure-denials 1)
                         (.call (default-slice-residency-governor) record-slice-deny!)
@@ -597,7 +597,7 @@
 
 ;;; Execute one live server wave via declarative SRFI-226 layer-slice algebraic
 ;;; effect handlers (`priority = 1`). Always resets `bctx` slice plan on exit.
-(def (execute-live-sliced-wave! eng
+(def (execute-sliced-wave! eng
                                 bctx
                                 (n-layers : :fixnum)
                                 (cuts : :list)
@@ -605,7 +605,7 @@
                                 (want-logits : :fixnum)
                                 (wave-kind : :symbol := 'decode))
   => :fixnum
-  (:- (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+  (:- (let-values (((adm? plvl madm?) (slice-residency-state)))
         (if (not (slice-residency-segment-admissible? adm? plvl madm?))
           (begin
             (fx-counter-add! %slice-pressure-denials 1)
@@ -619,7 +619,7 @@
             (let* ((err-tok (make-prompt-token 'kont-live-sliced-wave-err))
                    (live-probe
                     (lambda ()
-                      (let-values (((a? l m?) (slice-residency-live-state)))
+                      (let-values (((a? l m?) (slice-residency-state)))
                         (if (or (not a?) (not m?))
                           3
                           (fxmax l (memory-governor-pressure-code))))))
@@ -655,7 +655,7 @@
              (let ((nl (c-kont-model-n-layers model)))
                (actor-exec-tail-handler
                  (lambda (payload)
-                   (execute-live-sliced-wave!
+                   (execute-sliced-wave!
                      (vector-ref payload 0)
                      (vector-ref payload 1)
                      nl

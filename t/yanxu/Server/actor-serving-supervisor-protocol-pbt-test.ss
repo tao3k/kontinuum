@@ -19,7 +19,7 @@
 ;;;     `serving-convergence-actor`) lifecycle, persistent dispatch pool
 ;;;     reporting, and Drain-Before-Stop race safety.
 
-(export NativeActorServingSupervisorSpec.
+(export ActorServingSupervisorSpec.
         actor-serving-supervisor-protocol-pbt-test
         actor-serving-supervisor-protocol-unit-test)
 
@@ -44,15 +44,15 @@
     (if p (cdr p) defval)))
 
 ;; Pure O(1) engine for `Std.Testing` complexity harness.
-(.def (NativeActorServingSupervisorEngine. @ [AlgorithmEngineBase.])
+(.def (ActorServingSupervisorEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-serving-supervisor-protocol
   execute: (lambda (_input)
              (let* ((c (compute-adaptive-coordinator-shards 12 16384 0 64))
                     (d (compute-adaptive-distiller-shards 12 16384 0 64)))
                (fx+ c d))))
 
-(define-algorithm-spec NativeActorServingSupervisorSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorServingSupervisorEngine.)
+(define-algorithm-spec ActorServingSupervisorSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorServingSupervisorEngine.)
   (feature: 'actor-serving-supervisor-protocol)
 
   (properties
@@ -166,7 +166,7 @@
 (define-algorithm-test-suite
   actor-serving-supervisor-protocol-pbt-test
   "ActorServingSupervisorProtocol PBT, O-const Complexity & Benchmarks"
-  NativeActorServingSupervisorSpec.)
+  ActorServingSupervisorSpec.)
 
 (def actor-serving-supervisor-protocol-unit-test
   (test-suite "ActorServingSupervisorProtocol adversarial multi-Actor unit tests"

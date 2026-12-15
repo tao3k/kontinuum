@@ -159,8 +159,8 @@
     ""
     "{\"nested\": [1, 2, true]}"))
 
-(define-algorithm-spec LiveSseZeroAllocSpec. [AlgorithmVerificationSpec.]
-  (engine: LiveSseWireCodecEngine.)
+(define-algorithm-spec SseZeroAllocSpec. [AlgorithmVerificationSpec.]
+  (engine: SseWireCodecEngine.)
   (feature: 'live-sse-zero-alloc-wire-codec)
 
   (properties
@@ -177,7 +177,7 @@
              (piece     (vector-ref %pbt-pieces piece-idx))
              (model  (if with-mod? "qwen3-coder-30b" #f))
              (req-id (string-append "chatcmpl-pbt-" (number->string choice-idx))))
-        (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
+        (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! default-sse-wire-ring)))
           (unwind-protect
             (let* ((len    (using (enc default-sse-encoder :- SseEncoderIface)
                              (enc.encode-delta-into! buf 0 is-chat? req-id ts model choice-idx piece)))
@@ -202,7 +202,7 @@
                                     (hash-get (hash-get c0 "delta") "content")
                                     (hash-get c0 "text"))
                                   piece)))))
-            (still-wire-ring-release-slot! default-live-sse-wire-ring slot-idx)))))
+            (still-wire-ring-release-slot! default-sse-wire-ring slot-idx)))))
 
     (property "still-wire-ring-handles-arbitrary-ring-wraps-without-overflow" (spec)
       (trials: 16)
@@ -210,12 +210,12 @@
       ((n-writes (gen-fixnum-range 32 96)))
       (let lp ((i 0) (ok? #t))
         (if (or (fx>= i n-writes) (not ok?))
-          (and ok? (fx= (still-wire-ring-active-borrows default-live-sse-wire-ring) 0))
-          (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
+          (and ok? (fx= (still-wire-ring-active-borrows default-sse-wire-ring) 0))
+          (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! default-sse-wire-ring)))
             (let ((len (unwind-protect
-                         (encode-live-sse-delta-into!
+                         (encode-sse-delta-into!
                            buf 0 #t "req-wrap" 1770000001 "qwen" (fxmodulo i 4) "tok")
-                         (still-wire-ring-release-slot! default-live-sse-wire-ring slot-idx))))
+                         (still-wire-ring-release-slot! default-sse-wire-ring slot-idx))))
               (lp (fx+ i 1) (and (fx>= slot-idx 0) (fx> len 40) (fx< len 8192)))))))))
 
   (complexity
@@ -231,7 +231,7 @@
               (if (fx>= i 128)
                 acc
                 (lp (fx+ i 1)
-                    (fx+ acc (encode-live-sse-delta-into!
+                    (fx+ acc (encode-sse-delta-into!
                                buf 0 #t "chatcmpl-o1" 1770000002 "qwen-coder" 0 "token")))))
             (still-wire-ring-release-slot! ring slot-idx))))))
 
@@ -245,13 +245,13 @@
       (op: (ring)
         (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! ring)))
           (unwind-protect
-            (encode-live-sse-delta-batch!
+            (encode-sse-delta-batch!
               buf 20 #t "chatcmpl-bench" 1770000003 "qwen-coder" 0 "hello")
             (still-wire-ring-release-slot! ring slot-idx)))))))
 
 (define-algorithm-test-suite wave-a-live-sse-spec-test
   "Live OpenAI SSE Zero-Alloc Codec PBT, O(1) & Benchmark Spec"
-  LiveSseZeroAllocSpec.)
+  SseZeroAllocSpec.)
 
 (def wave-a-zero-object-contract-live-sse-and-telemetry-test
   (test-suite "Full-Repo Record Contract Closure, Zero-Alloc Live SSE & 128B Telemetry"
@@ -330,25 +330,25 @@
                => 9500)))
 
     (test-case "3. Zero heap allocation (`0 B/op`, `0 GC`) verified for compiled live SSE encoder"
-      (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
+      (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! default-sse-wire-ring)))
         (check (fx>= slot-idx 0) => #t)
         (unwind-protect
           (begin
             ;; Warmup before measuring compiled allocation delta.
-            (encode-live-sse-delta-batch! buf 200 #t "req-alloc" 1770000010 "qwen" 0 "delta")
+            (encode-sse-delta-batch! buf 200 #t "req-alloc" 1770000010 "qwen" 0 "delta")
             (let* ((_gc (##gc))
                    (st0 (##process-statistics))
                    (a0  (f64vector-ref st0 7))
                    (g0  (f64vector-ref st0 6))
-                   (tot (encode-live-sse-delta-batch! buf 10000 #t "req-alloc" 1770000010 "qwen" 0 "delta"))
+                   (tot (encode-sse-delta-batch! buf 10000 #t "req-alloc" 1770000010 "qwen" 0 "delta"))
                    (st1 (##process-statistics))
                    (bytes-per-op (/ (- (f64vector-ref st1 7) a0) 10000.0))
                    (gcs (- (f64vector-ref st1 6) g0)))
               (check (fx> tot 1000000) => #t)
               (check (< bytes-per-op 1.0) => #t)
               (check (= gcs 0.0) => #t)))
-          (still-wire-ring-release-slot! default-live-sse-wire-ring slot-idx))
-        (check (still-wire-ring-active-borrows default-live-sse-wire-ring) => 0)))
+          (still-wire-ring-release-slot! default-sse-wire-ring slot-idx))
+        (check (still-wire-ring-active-borrows default-sse-wire-ring) => 0)))
 
     (test-case "4. Native Record contracts enforce structural + invariant rejection"
       (check (element? SpeculationProfileConfigType GqaCodeEditSpecProfile.) => #t)

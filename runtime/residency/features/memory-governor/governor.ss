@@ -596,7 +596,7 @@
                                          0))
                              (os-def   (fxmax 0 (fx- os-rsv real-av)))
                              (def-mb   (fxmax bud-def os-def)))
-                        (floor-governor-update-live-telemetry! fg real-av p-sym)
+                        (floor-governor-update-telemetry! fg real-av p-sym)
                         (when (or (fx>= lvl 2) (not (eq? p-sym 'nominal)))
                           (when (fx> def-mb 0)
                             (floor-governor-run-reclaim-ladder!

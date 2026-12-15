@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 30 Production Integration Suite (`serve-federated-evolution-e2e-test.ss`):
-;;;   1. Production `build-live-server-cadence-orchestrator` + Real C11 KV Arena:
+;;;   1. Production `build-server-cadence-orchestrator` + Real C11 KV Arena:
 ;;;      - Dynamic `'kv-paged` DRAM cap scaling (`c-kont-arena-set-dram-pool-config`)
 ;;;        and idle trim (`c-kont-arena-trim-dram-pool`) from live host headroom.
 ;;;      - Immediate fail-closed emergency yield under `host-pressure = 2` and
@@ -17,7 +17,7 @@
 ;;;      - Node B shadow-evaluates & promotes Node A's strategy, automatically
 ;;;        doubling Node B's live C11 KV Arena DRAM cap (`51 -> 102` blocks)!
 ;;;      - Node A restart warm-starts cleanly from persisted JSON lineage.
-;;;   3. Production `start-live-server-cadence-evolution!` + `live-pareto-kdt-observe-wave!`
+;;;   3. Production `start-server-cadence-evolution!` + `pareto-kdt-observe-wave!`
 ;;;      + `/metrics` JSON exposition + idempotent zero-leak teardown (`Lean 4 Thm 4`).
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
@@ -70,7 +70,7 @@
                   name m m '#() arena eng bctx bctx radix
                   8 256 arena-blocks kv-bytes 16 64
                   (make-hash-table) (make-hash-table)
-                  (make-live-fact-store) (create-graph-kv-store) #f
+                  (create-fact-store) (create-graph-kv-store) #f
                   (make-completion-fifo-gate 'p30-q) #f '()
                   (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -145,7 +145,7 @@
             ;; Live production bootstrap wired to ALL 3 real physical subsystems
             ;; (`kv-paged` C11 KV DRAM + `cow-prefix` C11 Radix LRU + `spec-tree` live window!)
             (let-values (((orch _ctrl)
-                          (build-live-server-cadence-orchestrator
+                          (build-server-cadence-orchestrator
                             st #f
                             cadence-waves: 4
                             actuator-every: 1
@@ -250,7 +250,7 @@
                        (ens-a    (make-serve-ensemble-handle did-a "local-a" "engine-a" ks-a cap-a host-a peer-d inbox-a #f))
                        (ens-b    (make-serve-ensemble-handle did-b (address->string addr-b) "engine-b" ks-b cap-b host-b peer-d inbox-b act-b)))
                 (let-values (((orch-a _ctrl-a)
-                              (build-live-server-cadence-orchestrator
+                              (build-server-cadence-orchestrator
                                 st-a ens-a
                                 cadence-waves: 2
                                 actuator-every: 1
@@ -266,7 +266,7 @@
                                 epoch-fn:        (lambda () ep-now)
                                 gossip-every:    1))
                              ((orch-b _ctrl-b)
-                              (build-live-server-cadence-orchestrator
+                              (build-server-cadence-orchestrator
                                 st-b ens-b
                                 cadence-waves: 2
                                 actuator-every: 1
@@ -349,7 +349,7 @@
 
                       ;; Simulate Node A restart: warm-start from `lin-a` restores `kv-boost-40pct` immediately!
                       (let-values (((orch-a2 _ctrl-a2)
-                                    (build-live-server-cadence-orchestrator
+                                    (build-server-cadence-orchestrator
                                       st-a #f
                                       cadence-waves: 2
                                       lineage-path: lin-a
@@ -377,18 +377,18 @@
               (with-catch void (lambda () (when (file-exists? lin-a) (delete-file lin-a))))
               (with-catch void (lambda () (delete-directory tmp-dir))))))))
 
-    (test-case "3. Production `start-live-server-cadence-evolution!` + Live `/metrics` + Idempotent Teardown"
+    (test-case "3. Production `start-server-cadence-evolution!` + Live `/metrics` + Idempotent Teardown"
       (let-values (((st arena eng bctx radix m) (%make-live-test-state "serve-live-metrics" 64 4096)))
-        (install-live-pareto-kdt-governor! "metal" #f)
+        (install-pareto-kdt-governor! "metal" #f)
         (dynamic-wind
           void
           (lambda ()
-            (let ((orch (start-live-server-cadence-evolution! st #f)))
+            (let ((orch (start-server-cadence-evolution! st #f)))
               (check (not (not orch)) => #t)
-              (check (self-evolution-controller? (live-server-evolution-controller)) => #t)
+              (check (self-evolution-controller? (server-evolution-controller)) => #t)
               ;; Live decode wave ticks through `Pareto-KDT` -> `CadenceOrchestratorProto.` -> HTTP `/metrics`!
-              (live-pareto-kdt-observe-wave! 4 8000)
-              (live-pareto-kdt-observe-wave! 4 8000)
+              (pareto-kdt-observe-wave! 4 8000)
+              (pareto-kdt-observe-wave! 4 8000)
               (let* ((http-metrics (build-metrics-payload st))
                      (payload      (hash-get http-metrics "adr74_overclock"))
                      (stages       (hash-get payload "stages"))
@@ -408,14 +408,14 @@
                 (check (>= (hash-get rx-act "actuate_count") 2) => #t)
                 (check (>= (hash-get sp-act "actuate_count") 2) => #t)))
             ;; Double idempotent teardown leaves zero dangling hooks or controllers (Lean Thm 4)!
-            (shutdown-live-server-cadence-evolution!)
-            (shutdown-live-server-cadence-evolution!)
-            (check (live-cadence-orchestrator) => #f)
-            (check (live-server-evolution-controller) => #f)
+            (shutdown-server-cadence-evolution!)
+            (shutdown-server-cadence-evolution!)
+            (check (current-cadence-orchestrator) => #f)
+            (check (server-evolution-controller) => #f)
             (check (hash-get (hash-get (build-metrics-payload st) "adr74_overclock") "enabled") => #f))
           (lambda ()
-            (shutdown-live-server-cadence-evolution!)
-            (shutdown-live-pareto-kdt-governor!)
+            (shutdown-server-cadence-evolution!)
+            (shutdown-pareto-kdt-governor!)
             (%destroy-live-test-state! arena eng bctx radix m)))))
 
     (test-case "4. Workload-Adaptive Closed-Loop Tri-Subsystem Feedback Mutator (Lean 4 Thm 40)"
@@ -444,7 +444,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 2
                               actuator-every: 1
@@ -529,7 +529,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 2
                               actuator-every: 1
@@ -588,7 +588,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 2
                               actuator-every: 1
@@ -648,7 +648,7 @@
       (let* ((mib   1048576)
              (min-r (* 4 mib))
              (base  (.mix (.o name: 'base-p35
-                              lane-weights: default-live-server-lane-weights
+                              lane-weights: default-server-lane-weights
                               cooldown-epochs: 2
                               host-reserve-bytes: min-r
                               predicted-tok-s: 100
@@ -713,14 +713,14 @@
                     (check (hash-get um2 "cand-flaky") => 88))))
               (lambda () (when (file-exists? lpath) (delete-file lpath)))))))
 
-      ;; 3. Gov-less production `build-live-server-cadence-orchestrator` unified `/metrics` + Prometheus text!
+      ;; 3. Gov-less production `build-server-cadence-orchestrator` unified `/metrics` + Prometheus text!
       (let-values (((st arena eng bctx radix m) (%make-live-test-state "serve-p35-prom" 64 4096)))
         (let ((mib 1048576))
           (dynamic-wind
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves: 2
                               actuator-every: 1

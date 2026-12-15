@@ -22,7 +22,7 @@
   (.o admissions: (.o)
       scope-contract: t.TemporalCausalityBenchmarksScopeType
       exports:
-      (.o suite: impl.TemporalCausalityLiveSuite.
+      (.o suite: impl.TemporalCausalityScenarioSuite.
           fixture-dir: impl.+temporal-causality-fixture-dir+
           case-ids: (impl.list-temporal-causality-case-ids)))
   features: '())

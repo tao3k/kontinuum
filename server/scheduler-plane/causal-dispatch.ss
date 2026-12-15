@@ -96,7 +96,7 @@
             (lambda ((p-str : :string) (m-toks : :fixnum))
               ;; Enforce unified MemoryGovernor + ResidencyWaveGuard breaker firewall
               ;; BEFORE allocating/enqueuing GPU work on Tier-0 bypass miss!
-              (let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+              (let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-horizon-state)))
                 (if (not (wave-arbiter-gpu-admissible?
                            (memory-governor-admit-allowed?) rwg-admit? (fx>= rwg-lvl 3)))
                   (begin

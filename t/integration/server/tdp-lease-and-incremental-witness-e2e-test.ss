@@ -4,7 +4,7 @@
 ;;;
 ;;; Phase 70 End-to-End Adversarial Suite (`tdp-lease-and-incremental-witness-e2e-test.ss`):
 ;;;   1. `REQ-EMMU-60` multi-session live available-RAM admission gate
-;;;      (`evaluate-live-ram-adapter-admission`) & SoC TDP E-Core pacing QoS selector
+;;;      (`evaluate-ram-adapter-admission`) & SoC TDP E-Core pacing QoS selector
 ;;;      (`select-policy-wave-tdp-qos-tier` + `+emmu-effect-select-tdp-qos+` SRFI-226
 ;;;       effect handler, incl. `.cc` unsafe envelope `422` and pressure clamping).
 ;;;   2. Per-slot 64-bit async Metal UMA lease table (`make-metal-async-slot-lease-table`):
@@ -134,8 +134,8 @@
 
     (test-case "1. REQ-EMMU-60 live-RAM adapter admission & TDP E-Core pacing effect handler"
       ;; Invalid zero/negative bounds -> 400
-      (let-values (((o1 c1 _r1) (evaluate-live-ram-adapter-admission 0 1024))
-                   ((o2 c2 _r2) (evaluate-live-ram-adapter-admission 128 0)))
+      (let-values (((o1 c1 _r1) (evaluate-ram-adapter-admission 0 1024))
+                   ((o2 c2 _r2) (evaluate-ram-adapter-admission 128 0)))
         (check (list o1 c1 o2 c2) => '(#f 400 #f 400)))
       ;; Deterministic injected hardware samples (10 GiB free = 10240 MiB)
       (let* ((mib 1048576)
@@ -144,24 +144,24 @@
              (s-crit (hash ("avail_ram_bytes" (* 16384 mib)) ("emmu_pressure" 2) ("avail_pct" 50)))
              (s-ext  (hash ("avail_ram_bytes" (* 16384 mib)) ("emmu_pressure" 3) ("avail_pct" 5))))
         ;; Nominal 10240 MiB: admits 2048 + 4096 = 6144, rejects 7000 + 4096 = 11096
-        (let-values (((ok c r) (evaluate-live-ram-adapter-admission 2048 4096 sample: s-nom)))
+        (let-values (((ok c r) (evaluate-ram-adapter-admission 2048 4096 sample: s-nom)))
           (check (list ok c) => '(#t 200))
           (check (hash-get r "guard_level") => 'nominal))
-        (let-values (((ok c r) (evaluate-live-ram-adapter-admission 7000 4096 sample: s-nom)))
+        (let-values (((ok c r) (evaluate-ram-adapter-admission 7000 4096 sample: s-nom)))
           (check (list ok c) => '(#f 503))
           (check (hash-get r "error") => "insufficient-live-available-ram"))
         ;; Warn 6144 MiB: admits exact boundary 2048 + 4096 = 6144
-        (let-values (((ok c r) (evaluate-live-ram-adapter-admission 2048 4096 sample: s-warn)))
+        (let-values (((ok c r) (evaluate-ram-adapter-admission 2048 4096 sample: s-warn)))
           (check (list ok c) => '(#t 200))
           (check (hash-get r "guard_level") => 'warn))
         ;; Critical / Extreme: fail-closed 503 even with 16 GiB free!
-        (let-values (((ok2 c2 r2) (evaluate-live-ram-adapter-admission 64 1024 sample: s-crit))
-                     ((ok3 c3 r3) (evaluate-live-ram-adapter-admission 64 1024 sample: s-ext)))
+        (let-values (((ok2 c2 r2) (evaluate-ram-adapter-admission 64 1024 sample: s-crit))
+                     ((ok3 c3 r3) (evaluate-ram-adapter-admission 64 1024 sample: s-ext)))
           (check (list ok2 c2 ok3 c3) => '(#f 503 #f 503))
           (check (hash-get r2 "error") => "os-pressure-critical-circuit-open")
           (check (hash-get r3 "guard_level") => 'critical)))
       ;; Real live hardware admission check matches conservative invariant
-      (let-values (((lok lcode lrep) (evaluate-live-ram-adapter-admission 1 1)))
+      (let-values (((lok lcode lrep) (evaluate-ram-adapter-admission 1 1)))
         (check (memv lcode '(200 503)) => (memv lcode '(200 503)))
         (when lok
           (check (<= (hash-get lrep "emmu_pressure") 1) => #t)

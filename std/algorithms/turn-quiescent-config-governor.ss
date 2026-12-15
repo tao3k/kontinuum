@@ -38,7 +38,7 @@
   TurnConfigCellSchema.
   turn-config-fence-create
   turn-config-fence?
-  turn-config-fence-live-gen
+  turn-config-fence-active-gen
   turn-config-fence-effective-gen
   turn-config-fence-pinned-gen
   turn-config-fence-soft-limit
@@ -50,9 +50,9 @@
   turn-config-fence-staged-tools
   turn-config-fence-pending?
   turn-config-fence-pending-from-operator?
-  turn-config-fence-live-thinking?
+  turn-config-fence-active-thinking?
   turn-config-fence-pinned-thinking?
-  turn-config-fence-live-proj-mode
+  turn-config-fence-active-proj-mode
   turn-config-fence-pinned-proj-mode
   turn-config-fence-open-turn!
   turn-config-fence-stage-tool!
@@ -175,7 +175,7 @@
       (:- (turn-config-cell-pending-gen-ref v b) :fixnum)
       (:- (turn-config-cell-live-gen-ref v b) :fixnum))))
 
-(def (turn-config-fence-live-gen s) => :fixnum (%tq-get s turn-config-cell-live-gen-ref))
+(def (turn-config-fence-active-gen s) => :fixnum (%tq-get s turn-config-cell-live-gen-ref))
 (def (turn-config-fence-effective-gen s) => :fixnum
   (%tq-effective-gen (turn-config-cell-slab-vec s) (turn-config-cell-slab-pad s)))
 (def (turn-config-fence-pinned-gen s) => :fixnum (%tq-get s turn-config-cell-pinned-turn-gen-ref))
@@ -184,7 +184,7 @@
 (def (turn-config-fence-pinned-mask s) => :fixnum (%tq-get s turn-config-cell-pinned-gdn-mask-ref))
 (def (turn-config-fence-staged-tools s) => :fixnum (%tq-get s turn-config-cell-staged-tools-mask-ref))
 
-(def (turn-config-fence-live-thinking? s) => :boolean
+(def (turn-config-fence-active-thinking? s) => :boolean
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 0))
 (def (turn-config-fence-pinned-thinking? s) => :boolean
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 1))
@@ -198,7 +198,7 @@
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 5))
 (def (turn-config-fence-pending-from-operator? s) => :boolean
   (%tq-bit? (%tq-get s turn-config-cell-packed-flags-ref) 9))
-(def (turn-config-fence-live-proj-mode s) => :fixnum
+(def (turn-config-fence-active-proj-mode s) => :fixnum
   (%tq-get-nibble (%tq-get s turn-config-cell-packed-flags-ref) 12))
 (def (turn-config-fence-pinned-proj-mode s) => :fixnum
   (%tq-get-nibble (%tq-get s turn-config-cell-packed-flags-ref) 16))
@@ -519,7 +519,7 @@
           (turn-config-fence-close-think! v)
           (turn-config-fence-close-turn! v)
           (and mid-ok?
-               (##fx= (turn-config-fence-live-gen v) 2)
+               (##fx= (turn-config-fence-active-gen v) 2)
                (##fx= (turn-config-fence-soft-limit v) 4)
                (##fx= (turn-config-fence-draining-pinned-count v) 1)
                (turn-config-fence-release-gdn-slot! v 5)

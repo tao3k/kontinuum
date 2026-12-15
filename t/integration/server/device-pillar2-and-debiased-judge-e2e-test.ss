@@ -173,7 +173,7 @@
                  (cfg-dir    (format "/tmp/kont-p2-cfg-%a" (getpid)))
                  (j-calls    0))
             (create-directory* cfg-dir)
-            (let-values (((httpd-sut rt) (start-live-decision-head-http-server! mdir port-sut "q4_0" 2048)))
+            (let-values (((httpd-sut rt) (start-decision-head-http-server! mdir port-sut "q4_0" 2048)))
               ;; Independent HTTP Judge Server on a DISTINCT TCP port (`port-judge != port-sut`):
               ;; serves BOTH Kontinuum `decision_request` AND standard OpenAI JSON judge payloads
               ;; without ever incrementing SUT `/metrics`!

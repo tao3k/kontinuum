@@ -104,11 +104,11 @@
                  CadenceStageProto.))
          (orch (make-cadence-orchestrator #f (list slow-stage) #f)))
     (try
-      (install-live-cadence-orchestrator! orch register-live-wave-observer! async?: #t)
+      (install-cadence-orchestrator! orch register-wave-observer! async?: #t)
       (let ((t0 (%now-ms)))
         (let lp ((i 0))
           (when (< i 8)
-            (live-pareto-kdt-observe-wave! 1 16000)
+            (pareto-kdt-observe-wave! 1 16000)
             (lp (+ i 1))))
         (let ((hot-ms (- (%now-ms) t0)))
           (displayln "  [INV-1 async-cadence] 8 hot-path waves wall=" hot-ms " ms")
@@ -122,7 +122,7 @@
         (displayln "  [INV-1 async-cadence] background fires=" n-fired)
         (must (>= n-fired 1) "async background cadence fiber must execute stages" n-fired))
       (finally
-        (shutdown-live-cadence-orchestrator!))))
+        (shutdown-cadence-orchestrator!))))
   (displayln "INV_1_ZERO_HOTPATH_CONTROL_STALL_OK"))
 
 ;;; ----------------------------------------------------------------------------

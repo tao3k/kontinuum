@@ -63,7 +63,7 @@
     "test-wh-model" #f #f '#() #f #f #f #f (radix-create 'mock-arena 8)
     8 256 64 (* 2 1024 1024) 16 64
     (make-hash-table) (make-hash-table)
-    (make-live-fact-store) (create-graph-kv-store) #f
+    (create-fact-store) (create-graph-kv-store) #f
     (make-completion-fifo-gate 'wh-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -183,7 +183,7 @@
         (try
           (begin
             (residency-wave-guard-attach-circuit-breaker! tripped)
-            (let-values (((admit? lvl _vcap) (residency-wave-guard-live-horizon-state)))
+            (let-values (((admit? lvl _vcap) (residency-wave-guard-horizon-state)))
               (check admit? => #f)
               (check (>= lvl 2) => #t))
             ;; RT-151: dispatch-decode-wave! collapses directly to `stage-decode-fn` under breaker OPEN!
@@ -200,7 +200,7 @@
             ;;   1. NEVER calls begin! (pre-SSE 503 firewall)
             ;;   2. Returns HTTP 503 via write!
             ;;   3. NEVER mutates caller's causal-ctx hash table!
-            (let* ((ev-store (make-live-evidence-store))
+            (let* ((ev-store (create-evidence-store))
                    (st (%make-wh-server-state))
                    (mock (make-wh-mock-resp #f #f 0 #f))
                    (resp (ResponseHandler mock))

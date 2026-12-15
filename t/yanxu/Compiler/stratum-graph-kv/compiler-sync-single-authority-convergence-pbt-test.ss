@@ -132,7 +132,7 @@
       (and (eq? (compiler-sync-oracle-read-tear-free? built? pub?) (or (not pub?) built?))
            (eq? (compiler-sync-graph-node-admitted? ver st self?)
                 (and (fx>= ver 0) (fx>= st 0) (not self?)))
-           (eq? (compiler-sync-native-plan-admitted? bs qok?)
+           (eq? (compiler-sync-plan-admitted? bs qok?)
                 (and (fx> bs 0) qok?)))))
 
   (complexity

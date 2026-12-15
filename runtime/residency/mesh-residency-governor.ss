@@ -42,7 +42,7 @@
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/std/lease/slice-residency-governor
-                 slice-residency-live-state))
+                 slice-residency-state))
 
 (export
   +mrg-draft-warn-cap+
@@ -54,7 +54,7 @@
   DefaultMeshResidencyPolicy.
   classify-mesh-residency-mode
   mesh-residency-mode-rank
-  mesh-residency-live-state
+  mesh-residency-state
   mesh-residency-dispatch-admissible?
   mesh-residency-branch-lease-ms
   mesh-residency-branch-steal-admissible?
@@ -95,10 +95,10 @@
         (else lvl)))
 
 ;; Single-authority live residency adapter:
-;; `(slice-residency-live-state)` yields `(values admit-gpu? pressure-level mem-admit?)`;
+;; `(slice-residency-state)` yields `(values admit-gpu? pressure-level mem-admit?)`;
 ;; normalized to `(values admit-gpu? mem-admit? pressure-level)`.
-(def (mesh-residency-live-state)
-  (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+(def (mesh-residency-state)
+  (let-values (((adm? plvl madm?) (slice-residency-state)))
     (values (if adm? #t #f) (if madm? #t #f) (%clamp-lvl plvl))))
 
 ;; Pure integer mode classification (matches Lean 4 `classifyMeshMode` 1:1).

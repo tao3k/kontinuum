@@ -74,7 +74,7 @@
             (check (substrate-dispatch-adaptive-spec-cap 8 #t 2) => 0)
             (.call (substrate-dispatch-default-governor) record-fanout-deny!)
             (check (.call (substrate-dispatch-default-governor) fanout-denies-count) => 1)
-            (let-values (((adm? plvl madm?) (substrate-slice-live-state)))
+            (let-values (((adm? plvl madm?) (substrate-slice-residency-state)))
               (check adm? => #t)
               (check plvl => 0)
               (check madm? => #t))

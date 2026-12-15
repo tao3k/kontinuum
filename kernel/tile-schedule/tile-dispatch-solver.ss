@@ -56,7 +56,7 @@
   UnifiedTileEngine.
   solve-tile-dispatch-plan
   solve-tile-dispatch-plan-for-catalog
-  solve-q4-gpu-native-dispatch-plan
+  solve-q4-gpu-dispatch-plan
   solve-cake-verified-tile-plan
   solve-moe-hot-tile-name
   select-recurrent-commit-policy
@@ -659,18 +659,18 @@
                         (+ 1.0 (* 2.5 (max 0.0 (- rho 0.012)))))))
       (* gpr-pen alu-pen))))
 
-(def (solve-q4-gpu-native-dispatch-plan profile (op-kind : :symbol)
+(def (solve-q4-gpu-dispatch-plan profile (op-kind : :symbol)
                                         (B : :fixnum) (N : :fixnum) (K : :fixnum)
                                         (sxhalf? #t) (require-0ulp-body? #t))
   (solve-tile-dispatch-plan-for-catalog
-    profile 'q4-gpu-native-1152b +q4-gpu-native-tile-descriptors+
+    profile 'q4-gpu-native-1152b +q4-gpu-tile-descriptors+
     +default-tile-solver-calibration+
     op-kind 'q4_0 B N K sxhalf? require-0ulp-body?))
 
 (def (solve-cake-verified-tile-plan profile (op-kind : :symbol) dtype-or-id
                                     (B : :fixnum) (N : :fixnum) (K : :fixnum)
                                     candidates:
-                                    (candidates (append +q4-gpu-native-compute-ops+
+                                    (candidates (append +q4-gpu-compute-ops+
                                                         +cbn-verify-op-catalog+
                                                         +paired-k-verify-op-catalog+
                                                         +zshift-hoisted-op-catalog+))

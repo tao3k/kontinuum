@@ -29,7 +29,7 @@
 (export
   HostThreadContract
   HostThreadCap.
-  NativeHostThreadCap.
+  DefaultHostThreadCap.
   make-host-thread-capability
   make-hermetic-host-thread-capability
   host-thread-capability?
@@ -84,73 +84,73 @@
 
 ;; ── Native Gambit/OS VM Fast-Path Implementations ──────────────────────────
 
-(def (%native-make-thread thunk rest)
+(def (%host-make-thread thunk rest)
   (cond
     ((null? rest)       (make-thread thunk))
     ((null? (cdr rest)) (make-thread thunk (car rest)))
     (else               (make-thread thunk (car rest) (cadr rest)))))
 
-(def (%native-start-thread! th) (thread-start! th))
+(def (%host-start-thread! th) (thread-start! th))
 
-(def (%native-join-thread! th rest)
+(def (%host-join-thread! th rest)
   (cond
     ((null? rest)       (thread-join! th))
     ((null? (cdr rest)) (thread-join! th (car rest)))
     (else               (thread-join! th (car rest) (cadr rest)))))
 
-(def (%native-terminate-thread! th) (thread-terminate! th))
-(def (%native-yield!) => :void (thread-yield!) (void))
-(def (%native-current-thread) (current-thread))
+(def (%host-terminate-thread! th) (thread-terminate! th))
+(def (%host-yield!) => :void (thread-yield!) (void))
+(def (%host-current-thread) (current-thread))
 
-(def (%native-current-thread-id) => :fixnum
+(def (%host-current-thread-id) => :fixnum
   (fxmax 1 (fxand (##object->serial-number (current-thread)) #x3FFFFFFF)))
 
-(def (%native-thread-state th) (thread-state th))
+(def (%host-thread-state th) (thread-state th))
 
-(def (%native-thread-terminated? th) => :boolean
+(def (%host-thread-terminated? th) => :boolean
   (let ((st (thread-state th)))
     (or (thread-state-normally-terminated? st)
         (thread-state-abnormally-terminated? st))))
 
 (def (%native-thread-alive? th) => :boolean
-  (not (%native-thread-terminated? th)))
+  (not (%host-thread-terminated? th)))
 
-(def (%native-spawn fn args)
+(def (%host-spawn fn args)
   (apply spawn fn args))
 
-(def (%native-spawn/name name fn args)
+(def (%host-spawn/name name fn args)
   (apply spawn/name name fn args))
 
-(def (%native-thread-send th msg)
+(def (%host-thread-send th msg)
   (thread-send th msg))
 
-(def (%native-thread-receive rest)
+(def (%host-thread-receive rest)
   (cond
     ((null? rest)       (thread-receive))
     ((null? (cdr rest)) (thread-receive (car rest)))
     (else               (thread-receive (car rest) (cadr rest)))))
 
-(.def (NativeHostThreadCap. self [HostThreadCap.])
+(.def (DefaultHostThreadCap. self [HostThreadCap.])
   provider-id:        'native-host-thread
   registered?:        #t
-  make-thread:        %native-make-thread
-  start-thread!:      %native-start-thread!
-  join-thread!:       %native-join-thread!
-  terminate-thread!:  %native-terminate-thread!
-  yield!:             %native-yield!
-  current-thread:     %native-current-thread
-  current-thread-id:  %native-current-thread-id
-  thread-state:       %native-thread-state
-  thread-terminated?: %native-thread-terminated?
+  make-thread:        %host-make-thread
+  start-thread!:      %host-start-thread!
+  join-thread!:       %host-join-thread!
+  terminate-thread!:  %host-terminate-thread!
+  yield!:             %host-yield!
+  current-thread:     %host-current-thread
+  current-thread-id:  %host-current-thread-id
+  thread-state:       %host-thread-state
+  thread-terminated?: %host-thread-terminated?
   thread-alive?:      %native-thread-alive?
-  spawn:              %native-spawn
-  spawn/name:         %native-spawn/name
-  thread-send:        %native-thread-send
-  thread-receive:     %native-thread-receive)
+  spawn:              %host-spawn
+  spawn/name:         %host-spawn/name
+  thread-send:        %host-thread-send
+  thread-receive:     %host-thread-receive)
 
 (def (make-host-thread-capability (id : :symbol) overrides)
   (.mix (.mix (.o provider-id: id registered?: #t) overrides)
-        NativeHostThreadCap.))
+        DefaultHostThreadCap.))
 
 ;; ── Pure-Scheme Deterministic Hermetic Virtual Thread Engine ───────────────
 ;; Zero OS threads spawned; lock-free atomic CAS mailboxes and state transitions.
@@ -268,7 +268,7 @@
                             (cadr rest)
                             (raise (atomic-box-ref (%hermetic-virtual-thread-result-box th) (memory-order acquire))))
                           (atomic-box-ref (%hermetic-virtual-thread-result-box th) (memory-order acquire)))))
-                    (%native-join-thread! th rest)))
+                    (%host-join-thread! th rest)))
               terminate-thread!:
                 (lambda (th)
                   (if (%hermetic-virtual-thread? th)
@@ -294,14 +294,14 @@
                 (lambda (th)
                   (if (%hermetic-virtual-thread? th)
                     (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))
-                    (%native-thread-state th)))
+                    (%host-thread-state th)))
               thread-terminated?:
                 (lambda (th)
                   (if (%hermetic-virtual-thread? th)
                     (let ((st (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))))
                       (or (eq? st 'normally-terminated)
                           (eq? st 'abnormally-terminated)))
-                    (%native-thread-terminated? th)))
+                    (%host-thread-terminated? th)))
               thread-alive?:
                 (lambda (th)
                   (if (%hermetic-virtual-thread? th)
@@ -321,7 +321,7 @@
                 (lambda (th msg)
                   (if (%hermetic-virtual-thread? th)
                     (%vth-mailbox-push! th msg)
-                    (%native-thread-send th msg)))
+                    (%host-thread-send th msg)))
               thread-receive:
                 (lambda (rest)
                   (let ((cur (atomic-box-ref %cur-box (memory-order acquire))))
@@ -329,7 +329,7 @@
                       (%vth-mailbox-pop! cur
                                          (and (pair? rest) (pair? (cdr rest)))
                                          (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) #f))
-                      (%native-thread-receive rest)))))
+                      (%host-thread-receive rest)))))
           HostThreadCap.)))
 
 (def (hermetic-host-thread-spawn-count cap) => :fixnum
@@ -343,7 +343,7 @@
 
 (def (register-host-thread-capability! cap)  (register-capability-slice! 'host.thread cap))
 (def (unregister-host-thread-capability!)    (unregister-capability-slice! 'host.thread))
-(def (active-host-thread-capability)         (or (active-capability-slice 'host.thread) NativeHostThreadCap.))
+(def (active-host-thread-capability)         (or (active-capability-slice 'host.thread) DefaultHostThreadCap.))
 (def (with-host-thread-capability cap thunk) (with-capability-slice 'host.thread cap thunk))
 
 ;; ── Canonical Zero-Overhead Fast-Path Port Wrappers ────────────────────────
@@ -351,7 +351,7 @@
 (def (host-thread-make thunk . rest)
   (let ((cap (active-capability-slice 'host.thread)))
     (if (not cap)
-      (%native-make-thread thunk rest)
+      (%host-make-thread thunk rest)
       ((.@ cap make-thread) thunk rest))))
 
 (def (host-thread-start! th)
@@ -363,7 +363,7 @@
 (def (host-thread-join! th . rest)
   (let ((cap (active-capability-slice 'host.thread)))
     (if (not cap)
-      (%native-join-thread! th rest)
+      (%host-join-thread! th rest)
       ((.@ cap join-thread!) th rest))))
 
 (def (host-thread-terminate! th)
@@ -387,7 +387,7 @@
 (def (host-thread-current-id) => :fixnum
   (let ((cap (active-capability-slice 'host.thread)))
     (if (not cap)
-      (%native-current-thread-id)
+      (%host-current-thread-id)
       (let ((id ((.@ cap current-thread-id))))
         (if (and (fixnum? id) (fx> id 0)) (:- id :fixnum) 1)))))
 
@@ -400,7 +400,7 @@
 (def (host-thread-terminated? th) => :boolean
   (let ((cap (active-capability-slice 'host.thread)))
     (if (not cap)
-      (%native-thread-terminated? th)
+      (%host-thread-terminated? th)
       (if ((.@ cap thread-terminated?) th) #t #f))))
 
 (def (host-thread-alive? th) => :boolean
@@ -430,10 +430,10 @@
 (def (host-thread-receive . rest)
   (let ((cap (active-capability-slice 'host.thread)))
     (if (not cap)
-      (%native-thread-receive rest)
+      (%host-thread-receive rest)
       ((.@ cap thread-receive) rest))))
 
 ;; Dock Tier-1 yield port downward into Tier-0 `std/types/still-slab` hook.
 (still-slab-set-yield-hook! host-thread-yield!)
 
-(for-each materialize-capability-slice! (list HostThreadCap. NativeHostThreadCap.))
+(for-each materialize-capability-slice! (list HostThreadCap. DefaultHostThreadCap.))

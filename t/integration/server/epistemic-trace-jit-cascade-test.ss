@@ -22,7 +22,7 @@
 (def epistemic-trace-jit-live-cascade-test
   (test-suite "Live Speculative Cascade Non-Prefix Epistemic Trace-JIT & Gossip E2E"
     (test-case "live cascade serves relocatable gossip cartridge after context compaction (zero prefix, 1W == 8W fanout)"
-      (reset-live-spec-memo-index!)
+      (reset-spec-memo-index!)
       (let* ((mdig-local  #x5157454E34303031)
              (mdig-alien  #x47454D4D41343039)
              (anchor      (u32vector 501 502 503 504 505 506))
@@ -127,4 +127,4 @@
             (let ((exported (spec-cascade-export-trace-gossip mdig-local loc-anc)))
               (check (u8vector? exported) => #t)
               (check (<= (u8vector-length exported) 256) => #t))))
-        (reset-live-spec-memo-index!)))))
+        (reset-spec-memo-index!)))))

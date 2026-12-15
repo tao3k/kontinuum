@@ -16,9 +16,9 @@
 
 (defstruct epistemic-serving-bridge-adapter () final: #t)
 (defmethod {online? epistemic-serving-bridge-adapter} (lambda (_self br) (epistemic-serving-online? br)))
-(defmethod {still-slabs-audit epistemic-serving-bridge-adapter} (lambda (_self br) (live-bridge-still-slabs-audit br)))
-(defmethod {telemetry-snapshot epistemic-serving-bridge-adapter} (lambda (_self) (live-pipeline-telemetry-snapshot)))
-(defmethod {semantic-cone-affected? epistemic-serving-bridge-adapter} (lambda (_self keys) (live-config-semantic-cone-affected? keys)))
+(defmethod {still-slabs-audit epistemic-serving-bridge-adapter} (lambda (_self br) (bridge-still-slabs-audit br)))
+(defmethod {telemetry-snapshot epistemic-serving-bridge-adapter} (lambda (_self) (pipeline-telemetry-snapshot)))
+(defmethod {semantic-cone-affected? epistemic-serving-bridge-adapter} (lambda (_self keys) (config-semantic-cone-affected? keys)))
 
 (def (make-epistemic-serving-bridge-iface)
   (EpistemicServingBridgeIface (make-epistemic-serving-bridge-adapter)))

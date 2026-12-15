@@ -288,6 +288,17 @@ def main() -> int:
     digit_filenames = []
     live_native_prod_filenames = []
     rx_live_native_path = re.compile(r"(^|[/_.-])(live|native)([/_.-]|$)", re.I)
+    redundant_live_native_defs = []
+    rx_top_def_ident = re.compile(
+        r"^\s*\((?:def|defstruct|defclass|define-type|defsyntax|defrules|defrule|defproto|defconst|defgeneric|\.def)\s+\(?\s*([A-Za-z0-9_!?\-+*/.<>=:@$%^&~]+)"
+    )
+    rx_pascal_live_native = re.compile(
+        r"(?:^[A-Z][A-Za-z0-9_.\-]*?(?:Live|Native)|^(?:Live|Native))[A-Za-z0-9_.\-]*"
+    )
+    rx_allowed_live_native_words = re.compile(
+        r"(?:alive|deliver|alternative|nominative|imaginative|declarative|combinative|relative|liveness|livelock|u8vector-[us](?:16|32|64)-native-|native-endian|native-order)",
+        re.I,
+    )
     std_imports_higher = []
     compiler_imports_higher = []
     profiles_imports_higher = []
@@ -392,7 +403,7 @@ def main() -> int:
     rx_atomic_lifecycle_cluster_timeline_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
         r"emmu-direct-arena-closed\?-set!|"
-        r"smt-native-index-closed\?-set!|"
+        r"smt-direct-index-closed\?-set!|"
         r"epoch-ring-closed\?-set!|"
         r"dram-offload-seq-committed\?-set!|"
         r"dram-offload-seq-destroyed\?-set!|"
@@ -917,6 +928,12 @@ def main() -> int:
                                 blind_gpu_adapter_caller_violations.append((p, idx))
                     if rx_obsolete_sidecar.search(raw):
                         obsolete_sidecar_refs.append((p, idx))
+                    m_tdef = rx_top_def_ident.match(code)
+                    if m_tdef:
+                        tdef_sym = m_tdef.group(1)
+                        if not rx_allowed_live_native_words.search(tdef_sym):
+                            if "native" in tdef_sym.lower() or rx_pascal_live_native.search(tdef_sym):
+                                redundant_live_native_defs.append((p, idx, tdef_sym))
                     if "with-catch" in code:
                         pair = " ".join(
                             strip_comments(x).strip()
@@ -1258,7 +1275,7 @@ def main() -> int:
 
     for req_rel, req_tokens in (
         ("runtime/emmu-kv/epistemic-arena.ss", ("emmu-direct-arena-closed?",)),
-        ("runtime/emmu-kv/spec-memo-index.ss", ("smt-native-index-closed?",)),
+        ("runtime/emmu-kv/spec-memo-index.ss", ("smt-direct-index-closed?",)),
         ("runtime/emmu-kv/epoch-continuation-ring.ss", ("epoch-ring-closed-b",)),
         ("runtime/emmu-kv/tier-dram-bank.ss", ("dram-offload-seq-destroyed?", "dram-offload-seq-committed?")),
         ("server/delimited-control/session-timeline-persistence.ss", ("kont-idwr-session-dag-v2",)),
@@ -1575,7 +1592,8 @@ def main() -> int:
         f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
         f"MILESTONE_CODE={milestone_code_hits} MILESTONE_COMMENTS={milestone_comment_hits} "
         f"STALE_MUTEX_COMMENTS={stale_mutex_comment_hits} DIGIT_FILENAMES={len(digit_filenames)} "
-        f"PROD_LIVE_NATIVE_FILENAMES={len(live_native_prod_filenames)}"
+        f"PROD_LIVE_NATIVE_FILENAMES={len(live_native_prod_filenames)} "
+        f"PROD_REDUNDANT_LIVE_NATIVE_DEFS={len(redundant_live_native_defs)}"
     )
 
     hard_failures = []
@@ -1932,6 +1950,10 @@ def main() -> int:
     if live_native_prod_filenames:
         hard_failures.append(
             f"PROD_LIVE_NATIVE_FILENAMES={live_native_prod_filenames[:10]}"
+        )
+    if redundant_live_native_defs:
+        hard_failures.append(
+            f"PROD_REDUNDANT_LIVE_NATIVE_DEFS={redundant_live_native_defs[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

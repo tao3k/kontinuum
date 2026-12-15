@@ -16,7 +16,7 @@
 ;;;     mailbox wakeup, and zero-condvar `inflight-done` completion teardown
 ;;;     (`server/actor-protocol/ensemble-peer-tx.ss`).
 
-(export NativeActorTransportStageSpec.
+(export ActorTransportStageSpec.
         actor-transport-stage-protocol-pbt-test
         actor-transport-stage-protocol-unit-test)
 
@@ -85,13 +85,13 @@
 (def %bench-frame-u8 (make-u8vector 64 7))
 (def %bench-slab-u8 (make-u8vector 32 9))
 
-(.def (NativeActorTransportStageEngine. @ [AlgorithmEngineBase.])
+(.def (ActorTransportStageEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-transport-stage-protocol
   execute: (lambda (_input)
              (not (peer-channel-closed? %bench-peer-ch))))
 
-(define-algorithm-spec NativeActorTransportStageSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorTransportStageEngine.)
+(define-algorithm-spec ActorTransportStageSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorTransportStageEngine.)
   (feature: 'actor-transport-stage-protocol)
 
   (properties
@@ -206,7 +206,7 @@
 
 (define-algorithm-test-suite actor-transport-stage-protocol-pbt-test
   "Native Actor Transport & Staging Zero-Condvar PBT, O-const Complexity & Microbench"
-  NativeActorTransportStageSpec.)
+  ActorTransportStageSpec.)
 
 (def actor-transport-stage-protocol-unit-test
   (test-suite "Native Actor Transport & Staging Adversarial Multi-Actor Interleaving Suite"

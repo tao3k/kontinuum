@@ -87,7 +87,7 @@
 
     (test-case "RT-53: Think-stream frontier propagation into async probe, post-close rewind rejection & unwind safety"
       (reset-ascent-think-coprocessor-metrics!)
-      (install-live-ascent-think-coprocessor!)
+      (install-ascent-think-coprocessor!)
       (unwind-protect
         (let* ((rid "rt53-stream")
                ;; Non-monotone spec (with neg-rules) so frontier-closed?=#f MUST defer!
@@ -95,7 +95,7 @@
           (attach-req-ascent-think-stream! rid spec #f 2)
           (ascent-think-set-frontier! rid #f #f)
           ;; Async probe must snapshot frontier-closed?=#f and NOT short-circuit!
-          (let ((st1 (ascent-think-observe-live-piece! rid "<think> fact(x, a, ok)" #f)))
+          (let ((st1 (ascent-think-observe-piece! rid "<think> fact(x, a, ok)" #f)))
             (check (or (eq? st1 'probe-dispatched)
                        (eq? st1 'await-frontier-closed)
                        (eq? st1 'frontier-open-deferred))
@@ -104,14 +104,14 @@
             (check (not (eq? st2 'short-circuit-think)) => #t))
           ;; Now close frontier and let stream short-circuit cleanly
           (ascent-think-set-frontier! rid #t #f)
-          (ascent-think-observe-live-piece! rid " fact(x, a, ok)" #f)
+          (ascent-think-observe-piece! rid " fact(x, a, ok)" #f)
           (let ((st3 (ascent-think-await-pending! rid #f)))
             (check (or (eq? st3 'short-circuit-think) (eq? st3 'continue)) => #t))
           ;; Explicitly close stream via </think> if still open, then test post-close rewind!
-          (ascent-think-observe-live-piece! rid "</think>" #f)
+          (ascent-think-observe-piece! rid "</think>" #f)
           (check (ascent-think-request-rewind! rid 100) => 'unresolved)
           (detach-req-ascent-think-stream! rid))
-        (shutdown-live-ascent-think-coprocessor!)))
+        (shutdown-ascent-think-coprocessor!)))
 
     (test-case "RT-54: M-Cone hole supervisor rejects duplicate/OOB hole IDs & symmetrically closes ledger+backbone"
       (let* ((sup (start-mcone-hole-supervisor!))
@@ -244,7 +244,7 @@
           (using (em em-iface :- SpanEmitterIface)
             (check (> (em.emit-delta! "req-1" "mock" #t "hello") 0) => #t)
             (check (> (em.emit-done!) 0) => #t)
-            (check (live-sse-emitter-done-count raw) => 1)
+            (check (sse-emitter-done-count raw) => 1)
             (let ((bytes-at-done (%mem-bw-total-bytes cb)))
               ;; Second DONE, late delta, and late final MUST all return 0 and write 0 bytes!
               (check (em.emit-done!) => 0)

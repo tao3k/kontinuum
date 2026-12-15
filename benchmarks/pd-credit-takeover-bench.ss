@@ -163,7 +163,7 @@
 
 (def (main . _args)
   (display (string-append "NATIVE_CREDIT_STOCK_CONCURRENT_TABLE_VERIFIED="
-                          (number->string +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+) "\n"))
+                          (number->string +CREDIT-STOCK-CONCURRENT-TABLE+) "\n"))
   (%bench-delta-kv 64 0 2000)
   (%bench-delta-kv 64 48 2000)
   (%bench-delta-kv 64 60 2000)

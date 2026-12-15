@@ -7,7 +7,7 @@
 ;;;          cross-pillar verification suite for the unified eight-engine Still-Slab
 ;;;          `Server.epistemic-plane` Frontier Governance Coordinator
 ;;;          (`server/epistemic-plane/frontier-governance.ss`) and its live
-;;;          `EpistemicLiveServingPipeline.` stage (`LiveFrontierGovernanceStage.`).
+;;;          `EpistemicBridgeServingPipeline.` stage (`FrontierGovernanceStage.`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
@@ -216,7 +216,7 @@
           (check ev => 'reject-closed))
         (check (frontier-admit-semantic-residual! coord 0 10 0 1 1 4 8 64) => 'reject-closed)))
 
-    (test-case "LiveFrontierGovernanceStage. blocks refuted motifs & closed frontier in EpistemicLiveServingPipeline."
+    (test-case "FrontierGovernanceStage. blocks refuted motifs & closed frontier in EpistemicBridgeServingPipeline."
       (let* ((br (epistemic-bridge-create 16))
              (fg (epistemic-bridge-frontier br))
              (ph 777001)

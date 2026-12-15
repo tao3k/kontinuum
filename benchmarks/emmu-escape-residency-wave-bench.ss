@@ -51,7 +51,7 @@
                      (if (< r 10) (string-append "0" (number->string r)) (number->string r))))))
 
 (def (main . _args)
-  (let ((uma (probe-live-uma-headroom)))
+  (let ((uma (probe-uma-headroom)))
     (displayln "===================================================================================")
     (displayln " ADR-0117 LIVE APPLE SILICON M2 PRO ESCAPE-RESIDENCY-FIREWALL CLOSED-LOOP BENCHMARK")
     (displayln "===================================================================================")

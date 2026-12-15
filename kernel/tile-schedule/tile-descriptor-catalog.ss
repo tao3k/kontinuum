@@ -20,8 +20,8 @@
 (export
   +baseline-fallback-tile-descriptors+
   +unified-tile-descriptors+
-  +q4-gpu-native-compute-ops+
-  +q4-gpu-native-tile-descriptors+)
+  +q4-gpu-compute-ops+
+  +q4-gpu-tile-descriptors+)
 
 (def (%build-compact-mma-family op-kind pso-prefix dtypes tile-n staged-w)
   (apply append
@@ -234,9 +234,9 @@
     (tile-op-catalog-descriptors +zshift-hoisted-op-catalog+)
     +baseline-fallback-tile-descriptors+))
 
-(def +q4-gpu-native-compute-ops+
+(def +q4-gpu-compute-ops+
   (filter (lambda (op) (not (eq? (.@ op op-kind) 'pack)))
           +q4-gpu-op-catalog+))
 
-(def +q4-gpu-native-tile-descriptors+
-  (tile-op-catalog-descriptors +q4-gpu-native-compute-ops+))
+(def +q4-gpu-tile-descriptors+
+  (tile-op-catalog-descriptors +q4-gpu-compute-ops+))

@@ -57,7 +57,7 @@
       "synth-vm-spec-model" model tok (make-vector 10 -1) arena eng bctx bctx-pf radix
       max-batch max-seq 512 bpb tpb pf-chunk
       (make-hash-table) (make-hash-table)
-      (make-live-fact-store) (create-graph-kv-store) #f
+      (create-fact-store) (create-graph-kv-store) #f
       (make-completion-fifo-gate 'kont-vm2-q) #f '()
       (make-atomic-fxbox 0) (make-atomic-fxbox 1)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

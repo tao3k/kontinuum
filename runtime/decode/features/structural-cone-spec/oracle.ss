@@ -161,7 +161,7 @@
 (def (%bank-register-cone! (bank : subturn-causal-cone-bank) (kind : :symbol)
                            (text : :string) encode-text-fn-opt) => subturn-causal-cone
   (using (b bank :- subturn-causal-cone-bank)
-    (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+    (let-values (((adm? madm? plvl) (fabric-residency-state)))
       (let ((h       (%str-fnv1a text))
             (eff-cap (fabric-residency-effective-cone-cap b.cap adm? madm? plvl))
             (ins-ok? (fabric-residency-cone-insert-admissible? adm? madm? plvl)))

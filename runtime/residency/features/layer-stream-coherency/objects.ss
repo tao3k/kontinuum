@@ -10,7 +10,7 @@
         "./coherency.ss"
         (only-in "./layer-slice-continuation.ss"
                  compile-layer-slice-plan
-                 execute-live-sliced-wave!
+                 execute-sliced-wave!
                  run-cooperative-hot-cold-wave!))
 
 (export make-layer-stream-coherency-iface
@@ -36,7 +36,7 @@
       (layer-stream-default-coord := layer-stream-default-coord)
       (layer-stream-coord-create := layer-stream-coord-create)
       (compile-layer-slice-plan := compile-layer-slice-plan)
-      (execute-live-sliced-wave! := execute-live-sliced-wave!)
+      (execute-sliced-wave! := execute-sliced-wave!)
       (run-cooperative-hot-cold-wave! := run-cooperative-hot-cold-wave!)))
 
 (def (EnableResidencyLayerStreamCoherency (inherited :~ object?))

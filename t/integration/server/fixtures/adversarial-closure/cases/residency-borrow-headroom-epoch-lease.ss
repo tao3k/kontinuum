@@ -87,16 +87,16 @@
         (let-values (((rec _tr) (floor-governor-run-reclaim-ladder! gov 1500 #t)))
           (check rec => 1500))
         ;; Under 'warn pressure, rehydrate MUST fail closed!
-        (floor-governor-update-live-telemetry! gov 20000 'warn)
+        (floor-governor-update-telemetry! gov 20000 'warn)
         (check (floor-governor-rehydrate-aux! gov 'aux-r) => #f)
         ;; Under 'critical pressure, rehydrate MUST fail closed!
-        (floor-governor-update-live-telemetry! gov 20000 'critical)
+        (floor-governor-update-telemetry! gov 20000 'critical)
         (check (floor-governor-rehydrate-aux! gov 'aux-r) => #f)
         ;; Under 'nominal with tight live RAM (11000 - 1500 = 9500 < 10159), MUST fail closed!
-        (floor-governor-update-live-telemetry! gov 11000 'nominal)
+        (floor-governor-update-telemetry! gov 11000 'nominal)
         (check (floor-governor-rehydrate-aux! gov 'aux-r) => #f)
         ;; Under 'nominal with ample live RAM (20000), rehydrate succeeds & debits 1500!
-        (floor-governor-update-live-telemetry! gov 20000 'nominal)
+        (floor-governor-update-telemetry! gov 20000 'nominal)
         (check (floor-governor-rehydrate-aux! gov 'aux-r) => #t)
         (check (hash-get (floor-governor-snapshot gov) "live_avail_mib") => 18500)
         (floor-governor-close! gov)))
@@ -109,12 +109,12 @@
         (check (memory-governor-attach-floor-governor! fg) => #t)
         (check (memory-governor-admit-allowed?) => #t)
         ;; Floor governor transitions to 'critical while server governor level is still 0 (normal)
-        (floor-governor-update-live-telemetry! fg 2000 'critical)
+        (floor-governor-update-telemetry! fg 2000 'critical)
         (check (memory-governor-pressure-code) => 0)
         ;; Fail-closed conjunction MUST deny HTTP admission!
         (check (memory-governor-admit-allowed?) => #f)
         ;; Recovering floor governor re-enables admission
-        (floor-governor-update-live-telemetry! fg 20000 'nominal)
+        (floor-governor-update-telemetry! fg 20000 'nominal)
         (check (memory-governor-admit-allowed?) => #t)
         (floor-governor-close! fg)
         (reset-memory-governor!)))

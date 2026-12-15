@@ -51,7 +51,7 @@
   (struct-out residency-wave-budget)
   residency-wave-guard-compute-budget
   residency-wave-guard-snapshot-budget
-  residency-wave-guard-live-horizon-state
+  residency-wave-guard-horizon-state
 
   ;; 2. Single-Authority Floor-Governor, Circuit Breaker & Track-Switcher Binding
   residency-wave-guard-attach-floor-governor!
@@ -324,7 +324,7 @@
 ;; Pure read-only single-authority horizon snapshot (`REQ-DELC-49`):
 ;; returns `(values admitted? pressure-level vsync-cap-us)` with ZERO state mutation.
 ;; `pressure-level`: 0 = nominal, 1 = warn/degraded, 3 = critical/breaker-OPEN/hibernated.
-(def (residency-wave-guard-live-horizon-state)
+(def (residency-wave-guard-horizon-state)
   (let* ((b      (residency-wave-guard-snapshot-budget #f #f #f #f #f))
          (admit? (residency-wave-budget-admit-gpu-wave? b))
          (p      (residency-wave-budget-pressure b))
@@ -662,12 +662,12 @@
 ;; `scheduler-credit`, `layer-slice-continuation`) react to live breaker trips with zero cycles.
 (slice-residency-register-horizon-probe!
   (lambda ()
-    (let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
+    (let-values (((adm? plvl _vs) (residency-wave-guard-horizon-state)))
       (values adm? plvl (memory-governor-admit-allowed?)))))
 
 (defstruct residency-wave-guard-adapter () final: #t)
 (defmethod {snapshot-budget residency-wave-guard-adapter} (lambda (_self) (residency-wave-guard-snapshot-budget)))
-(defmethod {live-horizon-state residency-wave-guard-adapter} (lambda (_self) (residency-wave-guard-live-horizon-state)))
+(defmethod {live-horizon-state residency-wave-guard-adapter} (lambda (_self) (residency-wave-guard-horizon-state)))
 (defmethod {floor-governor residency-wave-guard-adapter} (lambda (_self) (residency-wave-guard-floor-governor)))
 (defmethod {circuit-breaker residency-wave-guard-adapter} (lambda (_self) (residency-wave-guard-circuit-breaker)))
 (defmethod {track-switcher residency-wave-guard-adapter} (lambda (_self) (residency-wave-guard-track-switcher)))

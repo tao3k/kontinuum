@@ -162,7 +162,7 @@
                           (lp (cdr xs) (fxmax cur tl)))
                         (lp (cdr xs) cur)))))))
              (hydrate-ok?
-              (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+              (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                     (vm-residency-prefix-hydration-admissible? ag? ma? lvl))
                   :boolean))
              (want-disk?

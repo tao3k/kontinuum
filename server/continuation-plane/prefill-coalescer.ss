@@ -102,7 +102,7 @@
             (fx>= tl s.tokens-per-block)
             (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))
       #t
-      (let-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+      (let-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-horizon-state)))
         (let* ((hr (memory-governor-hard-headroom-mb))
                (slot-b  (c-kont-model-ssm-pool-slot-bytes s.model))
                (slot-mb (fxmax 1 (quotient (+ slot-b 1048575) 1048576))))
@@ -578,7 +578,7 @@
                      (_ (atomic-box-set! *pf-wave-submit-s* (now-s) (memory-order release)))
                      (ticket
                       (if (pair? slice-cuts)
-                        (let ((sran (execute-live-sliced-wave!
+                        (let ((sran (execute-sliced-wave!
                                       s.engine s.bctx-pf (c-kont-model-n-layers s.model)
                                       slice-cuts s.deterministic-gemm c-flag 'prefill)))
                           (if (fx>= sran 0) sran #f))
@@ -653,7 +653,7 @@
                                  (not rr.verify-logits?)
                                  (fx<= rr.plen s.tokens-per-block)
                                  (fx= (c-kont-model-ssm-decoupled s.model) 1)
-                                 (let-values (((_admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+                                 (let-values (((_admit? rwg-lvl _vcap) (residency-wave-guard-horizon-state)))
                                    (wave-horizon-tight-ssm-pool?
                                      (emmu-arena-ssm-capacity s.arena)
                                      (emmu-arena-ssm-live-slots s.arena)

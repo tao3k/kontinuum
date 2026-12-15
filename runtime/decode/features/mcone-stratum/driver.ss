@@ -25,7 +25,7 @@
 
 (import :std/interface
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-mcone-stratum-width)
+                 exec-residency-current-mcone-stratum-width)
         "types.ss"
         "scheduler.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
@@ -177,7 +177,7 @@
          (act      (:- actuator StratumWaveActuatorIface))
          (raw-pol  (%bind-policy-to-actuator act policy))
          (req-cap  (mcone-policy-effective-cap raw-pol))
-         (gov-cap  (exec-residency-live-mcone-stratum-width req-cap))
+         (gov-cap  (exec-residency-current-mcone-stratum-width req-cap))
          (n-holes  (vector-length tasks))
          (per-hole (make-vector n-holes '())))
     (if (fx<= gov-cap 0)

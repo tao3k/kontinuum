@@ -17,7 +17,7 @@
 ;;;      and `ProtocolBundleRegistry.` idempotent `.defmethod-bundle` activation.
 ;;;   4. `Std.Telemetry` 128B-isolated `still-telemetry-sink` + `telemetry-collect`
 ;;;      / `telemetry-prometheus-lines` integration.
-;;;   5. `Std.Pipelines` `EpistemicLiveServingPipeline.` SRFI-226 short-circuit
+;;;   5. `Std.Pipelines` `EpistemicBridgeServingPipeline.` SRFI-226 short-circuit
 ;;;      escape (`0 B` DRAM), fail-closed guard blocking, and `ColdNoveltyServingRegime.`
 ;;;      zero-probe bypass.
 
@@ -174,20 +174,20 @@
       (check (cdr (assq 'strategy (engine-specialize DecisionHeadUmaLeaseEngine. RecurrentBarrierServingRegime.)))
              => 'watermark-and-aba-fenced-gdn-anchor-reuse)
       ;; Idempotent bundle activation via `ProtocolBundleRegistry.`
-      (activate-epistemic-live-governors-bundle!)
-      (check (activate-epistemic-live-governors-bundle!) => #f)
+      (activate-epistemic-governors-bundle!)
+      (check (activate-epistemic-governors-bundle!) => #f)
       (check (contract-bundle-activated? 'epistemic-live-governors-tags) => #t)
       (check (and (memq 'dual-mask-dirty-fence (engine-extension-tags CoherentServingLeaseEngine.)) #t) => #t)
       (check (and (memq 'watermark-aba-anchor (engine-extension-tags DecisionHeadUmaLeaseEngine.)) #t) => #t))
 
     (test-case "ReactiveConfigLensMixin. isolates semantic vs resource-only config mutations"
-      (check (live-config-semantic-cone-affected? '(gdn-soft-limit)) => #f)
-      (check (live-config-semantic-cone-affected? '(thermal-cap-mw)) => #f)
-      (check (live-config-semantic-cone-affected? '(gdn-soft-limit thermal-cap-mw)) => #f)
-      (check (live-config-semantic-cone-affected? '(enable-thinking?)) => #t)
-      (check (live-config-semantic-cone-affected? '(proj-mode)) => #t))
+      (check (config-semantic-cone-affected? '(gdn-soft-limit)) => #f)
+      (check (config-semantic-cone-affected? '(thermal-cap-mw)) => #f)
+      (check (config-semantic-cone-affected? '(gdn-soft-limit thermal-cap-mw)) => #f)
+      (check (config-semantic-cone-affected? '(enable-thinking?)) => #t)
+      (check (config-semantic-cone-affected? '(proj-mode)) => #t))
 
-    (test-case "EpistemicLiveServingPipeline. SRFI-226 short-circuit, guard block, cold-novelty bypass & Std.Telemetry"
+    (test-case "EpistemicBridgeServingPipeline. SRFI-226 short-circuit, guard block, cold-novelty bypass & Std.Telemetry"
       (let* ((br (epistemic-bridge-create))
              (ul (uma-lease-create))
              (ph 161601)
@@ -196,7 +196,7 @@
         (epistemic-install-short-circuit!
           br ph ch #b0010 (lambda (_ctx) "W16_ZERO_DRAM_OK") 1601 1601)
         ;; 1. Uniform `StillSlabIface` + `:std/iter` audit across all 3 live slabs
-        (let ((audit (live-bridge-still-slabs-audit br ul)))
+        (let ((audit (bridge-still-slabs-audit br ul)))
           (check (length audit) => 3)
           (check (andmap (lambda (e) (cdr (assq 'cacheline-aligned? e))) audit) => #t))
         ;; 2. Clean PostBandwidthServingRegime -> SRFI-226 L0 short-circuit (`0 B` DRAM!)
@@ -257,13 +257,13 @@
           (check (cdr (assq 'short-circuit-status (pipeline-outcome-value out))) => 'cold-novelty-bypass)
           (check (cdr (assq 'uma-anchor-safe? (pipeline-outcome-value out))) => #t))
         ;; 5. `Std.Telemetry` collector records runs + short-circuit hits cleanly
-        (let ((t-rows (telemetry-collect EpistemicLiveTelemetryCollector.))
-              (prom   (telemetry-prometheus-lines EpistemicLiveTelemetryCollector.)))
+        (let ((t-rows (telemetry-collect EpistemicTelemetryCollector.))
+              (prom   (telemetry-prometheus-lines EpistemicTelemetryCollector.)))
           (check (pair? t-rows) => #t)
           (check (pair? prom) => #t)
           (let-values (((c0 _s0 _mx0 _l0)
-                        (telemetry-sink-read-slot default-live-bridge-telemetry-sink 0))
+                        (telemetry-sink-read-slot default-bridge-telemetry-sink 0))
                        ((c3 _s3 _mx3 _l3)
-                        (telemetry-sink-read-slot default-live-bridge-telemetry-sink 3)))
+                        (telemetry-sink-read-slot default-bridge-telemetry-sink 3)))
             (check (fx>= c0 3) => #t)
             (check (fx>= c3 1) => #t)))))))

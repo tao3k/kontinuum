@@ -92,7 +92,7 @@
       ;; Live calls into compiled `agentic-ai-lab@0ce15a63` RFC 169 modules
       (let* ((t1 (agentic-ai-lab-temporal-instant "inst-a" "utc" 10 "prov-1" 'observed))
              (t2 (agentic-ai-lab-temporal-instant "inst-b" "utc" 25 "prov-1" 'observed))
-             (fs (make-live-fact-store)))
+             (fs (create-fact-store)))
         (check (object? t1) => #t)
         (check (eq? (agentic-ai-lab-temporal-compare t1 t2) 'before) => #t)
         (check (fact-store? fs) => #t)

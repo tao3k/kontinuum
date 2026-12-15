@@ -137,7 +137,7 @@
 
 (def (make-http-router (st : server-state) (evo-engine : evolution-engine))
   (using (s st :- server-state)
-    (def ev-store (make-live-evidence-store))
+    (def ev-store (create-evidence-store))
     (def causal-bypass-hits (make-atomic-fxbox 0))
     (def _qcrucible (install-server-quiescent-crucible-coordinator! evo-engine: evo-engine))
     ;; REQ-EZPR-5 Boot Barrier: hydrate durable epistemic slab & open short-circuit plane.
@@ -193,7 +193,7 @@
               ((and (thought-graph-request-enabled? obj)
                     (try-serve-openai-thought-graph-request!
                       resp obj is-chat? stream? rid s.model-name
-                      make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                      make-sse-span-emitter-iface sse-emitter-flushed-watermark
                       zero-gpu-only?: #t))
                (.call arb record-zero-gpu-rescue!)
                #t)
@@ -387,7 +387,7 @@
                                      ((and (thought-graph-request-enabled? eff-obj)
                                            (try-serve-openai-thought-graph-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name
-                                             make-sse-span-emitter-iface live-sse-emitter-flushed-watermark))
+                                             make-sse-span-emitter-iface sse-emitter-flushed-watermark))
                                       (when enable-thinking? (detach-req-ascent-think-stream! req-id))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((or (hash-table? inf-prog-obj) (hash-table? rlvr-obj))
@@ -645,7 +645,7 @@
                  model-name model tok digit-tbl arena engine bctx bctx-pf radix
                  max-batch max-seq-len arena-blocks kv-bytes tpb prefill-chunk
                  (make-hash-table) (make-hash-table)
-                 (make-live-fact-store)
+                 (create-fact-store)
                  (create-graph-kv-store)
                  #f
                  (make-completion-fifo-gate 'kont-q) #f '()
@@ -685,9 +685,9 @@
            (_ (install-server-dag! st))
            (evo-engine (create-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
-           (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
+           (_ (install-pareto-kdt-governor! active-backend (fx= det-flag 1)))
            (_ (set-ascent-think-effect-dispatcher! try-perform!))
-           (_ (install-live-ascent-think-coprocessor!))
+           (_ (install-ascent-think-coprocessor!))
            (decision-head (decision-head-load-dir model-dir))
            (dh-live-rt
             (let-values (((rt _ad _rsn) (admit-and-install-aux-decision-track!
@@ -705,7 +705,7 @@
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
            (_ (init-online-cut-solver! st))
            (ens-hdl (start-serve-ensemble-listener! st))
-           (_ (start-live-server-cadence-evolution! st ens-hdl))
+           (_ (start-server-cadence-evolution! st ens-hdl))
            (_ (reset-server-shutdown!))
            (_ (host-signal-install-handler! 'sigint (lambda () (request-server-shutdown! st))))
            (_ (host-signal-install-handler! 'sigterm (lambda () (request-server-shutdown! st))))
@@ -749,12 +749,12 @@
       (for-each (lambda (f) (f))
                 (list (lambda () (with-catch void (lambda () (host-http-server-stop! httpd))))
                       (lambda () (stop-serve-ensemble-listener! ens-hdl))
-                      shutdown-live-server-cadence-evolution!
+                      shutdown-server-cadence-evolution!
                       (lambda () (shutdown-default-moe-strata! model))
-                      shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
+                      shutdown-default-dual-slot-pipeline! shutdown-ascent-think-coprocessor!
                       shutdown-decision-head-runtime!
                       (lambda () (shutdown-single-machine-residency! residency-bind))
-                      shutdown-live-pareto-kdt-governor! shutdown-spec-actor-pool! actor-exec-shutdown!
+                      shutdown-pareto-kdt-governor! shutdown-spec-actor-pool! actor-exec-shutdown!
                       (lambda () (sweep-expired-sessions! st #t))
                       (lambda () (c-kont-engine-reclaim-idle-gpu-mem engine))
                       (lambda () (emmu-arena-dram-trim-pool! arena))

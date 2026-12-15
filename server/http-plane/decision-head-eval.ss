@@ -50,8 +50,8 @@
   decision-head-validate-request
   decision-head-score-bounds-valid?
   try-encode-decision-head-l0-wire-into-ring!
-  try-evaluate-live-decision-head-zero-gpu!
-  evaluate-live-decision-head-request!
+  try-evaluate-decision-head-zero-gpu!
+  evaluate-decision-head-request!
   decision-head-generate-chat!)
 
 (def +dh-vsync-min-slice-us+ 800)
@@ -276,7 +276,7 @@
 ;; Returns the certified OpenAI payload hash on L0 hit without acquiring `rt.mu`
 ;; or touching Metal/GPU, or `#f` on miss so callers can fail closed with HTTP 503
 ;; BEFORE committing HTTP 200 SSE headers under memory pressure / breaker OPEN.
-(def (try-evaluate-live-decision-head-zero-gpu! (rt : decision-head-runtime)
+(def (try-evaluate-decision-head-zero-gpu! (rt : decision-head-runtime)
                                                 (req-id : :string)
                                                 (model-name : :string)
                                                 (is-chat? : :boolean)
@@ -308,7 +308,7 @@
                   #f)))))))))
 
 ;; Pure socket-free live evaluator (Tier-Zero lock-free + Tier-One/Two owned-mutex).
-(def (evaluate-live-decision-head-request! (rt : decision-head-runtime)
+(def (evaluate-decision-head-request! (rt : decision-head-runtime)
                                            (req-id : :string)
                                            (model-name : :string)
                                            (is-chat? : :boolean)

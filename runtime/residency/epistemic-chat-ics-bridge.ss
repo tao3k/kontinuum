@@ -59,10 +59,10 @@
   epistemic-chat-ics-demote-cold!
   epistemic-chat-ics-recall-cold!
   epistemic-chat-ics-retract-causal-cone!
-  epistemic-chat-ics-live-pyramidal-audit!
-  epistemic-chat-ics-live-thermodynamic-audit!
-  epistemic-chat-ics-live-thermodynamic-sweep!
-  epistemic-chat-ics-live-waterfilling-sweep!
+  epistemic-chat-ics-pyramidal-audit!
+  epistemic-chat-ics-thermodynamic-audit!
+  epistemic-chat-ics-thermodynamic-sweep!
+  epistemic-chat-ics-waterfilling-sweep!
   epistemic-chat-ics-dual-jump!
   epistemic-chat-ics-endorse-trigger!
   epistemic-chat-ics-run-turn!
@@ -336,7 +336,7 @@
 ;; Model-blind live Metal 3 Hybrid Frequency-Split 3-Level Pyramidal audit over
 ;; ALL auto-discovered global attention layers (`swa-win == 0`, excluding SWA & GDN,
 ;; `EpistemicSessionIcsBridgeSafety.lean` Theorem 4 & `[RED-NEG 83]`).
-(def (epistemic-chat-ics-live-pyramidal-audit!
+(def (epistemic-chat-ics-pyramidal-audit!
        (bridge : epistemic-chat-ics-bridge)
        (live-positions : :fixnum)
        margin: (margin 18.0)) => epistemic-chat-ics-silicon-audit
@@ -362,8 +362,8 @@
           (let ((ly (vector-ref layers li)))
             (when (fx= (ics-gpu-attn-layer-info-swa-win ly) 0)
               (let-values (((idx keys-f32)
-                            (ics-build-live-layer-pyramid prog ly live-positions)))
-                (let* ((q-f32 (ics-extract-live-layer-query-f32 prog ly))
+                            (ics-build-layer-pyramid prog ly live-positions)))
+                (let* ((q-f32 (ics-extract-layer-query-f32 prog ly))
                        (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly)))
                        (d     (ics-gpu-attn-layer-info-head-dim ly))
                        (l0    (ics-pyramid-index-level-zero idx))
@@ -522,8 +522,8 @@
           (let ((ly (vector-ref layers li)))
             (when (fx= (ics-gpu-attn-layer-info-swa-win ly) 0)
               (let-values (((idx keys-f32)
-                            (ics-build-live-layer-pyramid prog ly live-positions)))
-                (let* ((q-grp (ics-extract-live-layer-gqa-queries-f32 prog ly))
+                            (ics-build-layer-pyramid prog ly live-positions)))
+                (let* ((q-grp (ics-extract-layer-gqa-queries-f32 prog ly))
                        (q-f32 (car q-grp))
                        (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly))))
                   (set! acc (cons (vector idx keys-f32 q-f32 scale q-grp) acc)))))))))))
@@ -532,7 +532,7 @@
 ;; over ALL auto-discovered global attention layers (`swa-win == 0`, excluding SWA & GDN,
 ;; `TwoStageThermodynamicSiliconRoutingSafety.lean` + `CentroidProxyStageOneRankingSafety.lean`).
 ;; Strictly read-only telemetry — NEVER alters the primary `0-ULP` decode output!
-(def (epistemic-chat-ics-live-thermodynamic-audit!
+(def (epistemic-chat-ics-thermodynamic-audit!
        (bridge : epistemic-chat-ics-bridge)
        (live-positions : :fixnum)
        (top-m : :fixnum)
@@ -549,7 +549,7 @@
 ;; Multi-configuration A/B sweep over a single captured live Metal 3 pyramidal snapshot
 ;; (`specs` is a list of `(list routing-track top-m score-mode ucb-beta)`).
 ;; Builds each global layer's 3-level pyramid ONCE for exact apple-to-apple A/B parity!
-(def (epistemic-chat-ics-live-thermodynamic-sweep!
+(def (epistemic-chat-ics-thermodynamic-sweep!
        (bridge : epistemic-chat-ics-bridge)
        (live-positions : :fixnum)
        (specs : :list)
@@ -570,7 +570,7 @@
 ;; Single-snapshot Cross-Layer Water-Filling + GQA Group Max + Thought-Graph-AST
 ;; Causal Anchor A/B sweep (`CrossLayerBudgetAndCausalAnchorSafety.lean`).
 ;; Delegates evaluation cleanly to SSOT `ics-eval-waterfilling-sweep-over-snapshots`.
-(def (epistemic-chat-ics-live-waterfilling-sweep!
+(def (epistemic-chat-ics-waterfilling-sweep!
        (bridge : epistemic-chat-ics-bridge)
        (live-positions : :fixnum)
        (specs : :list)
@@ -660,7 +660,7 @@
                                                        parent-id: parent-id-opt)))
           (let* ((lpos    (fxmax 1 (length (epistemic-chat-driver-tape-ids drv))))
                  (audit   (if audit-silicon?
-                            (epistemic-chat-ics-live-pyramidal-audit! bridge lpos)
+                            (epistemic-chat-ics-pyramidal-audit! bridge lpos)
                             #f))
                  (heat    (if (and audit (fx> (epistemic-chat-ics-silicon-audit-total-blocks audit) 0))
                             (fxmin 100
@@ -752,10 +752,10 @@
   demote-cold!:        epistemic-chat-ics-demote-cold!
   recall-cold!:        epistemic-chat-ics-recall-cold!
   retract-causal-cone!: epistemic-chat-ics-retract-causal-cone!
-  live-audit!:         epistemic-chat-ics-live-pyramidal-audit!
-  live-thermo-audit!:  epistemic-chat-ics-live-thermodynamic-audit!
-  live-thermo-sweep!:  epistemic-chat-ics-live-thermodynamic-sweep!
-  live-waterfill-sweep!: epistemic-chat-ics-live-waterfilling-sweep!
+  live-audit!:         epistemic-chat-ics-pyramidal-audit!
+  live-thermo-audit!:  epistemic-chat-ics-thermodynamic-audit!
+  live-thermo-sweep!:  epistemic-chat-ics-thermodynamic-sweep!
+  live-waterfill-sweep!: epistemic-chat-ics-waterfilling-sweep!
   dual-jump!:          epistemic-chat-ics-dual-jump!
   endorse-trigger!:    epistemic-chat-ics-endorse-trigger!
   run-turn!:           epistemic-chat-ics-run-turn!

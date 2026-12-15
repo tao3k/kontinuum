@@ -29,7 +29,7 @@
   (test-suite "Total :std/io, Binary Port Lifecycle & Host Topology 27-Slice Closure"
 
     (test-case "1. HostEndpointsAndPathsCap. native & hermetic virtual topology + nested LIFO unwind"
-      (check (host-endpoints-and-paths-capability? NativeHostEndpointsAndPathsCap.) => #t)
+      (check (host-endpoints-and-paths-capability? DefaultHostEndpointsAndPathsCap.) => #t)
       (check (host-default-loopback-address) => "127.0.0.1")
       (check (host-loopback-address? "127.0.0.1") => #t)
       (check (host-loopback-address? "localhost") => #t)

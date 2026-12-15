@@ -46,17 +46,17 @@
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-ps-executable host-default-shell-executable))
 
 (export (import: :tao3k/kontinuum/std/contracts/host-os-probe-port-capability)
-        NativeHostOsProbePortCap.
-        dock-native-host-os-probe-port-capability!)
+        DefaultHostOsProbePortCap.
+        dock-host-os-probe-port-capability!)
 
 ;; Dynamically derive host platform from Tier-1 `HostOsTelemetryCap.` (`PortableDefaultHostOsTelemetryCap.`
 ;; for native hardware probes) — ZERO hardcoded `/System/Library/` or `/proc/` paths!
-(def (%native-os-kind) => :symbol
+(def (%host-os-kind) => :symbol
   (let ((k ((.@ PortableDefaultHostOsTelemetryCap. os-kind))))
     (if (symbol? k) (:- k :symbol) 'portable)))
 
-(def (%macos-host?) => :boolean (eq? (%native-os-kind) 'macos))
-(def (%linux-host?) => :boolean (eq? (%native-os-kind) 'linux))
+(def (%macos-host?) => :boolean (eq? (%host-os-kind) 'macos))
+(def (%linux-host?) => :boolean (eq? (%host-os-kind) 'linux))
 
 (def (%hermetic-telemetry-active?) => :boolean
   (eq? (host-os-port-system-os-tag) 'hermetic))
@@ -415,16 +415,16 @@
 (def %mem-probe-override-box (make-atomic-box #f))
 (def %det-probe-override-box (make-atomic-box #f))
 
-(def (%native-host-os-set-memory-probe-override! fn) => :void
+(def (%host-os-set-memory-probe-override! fn) => :void
   (atomic-box-set! %mem-probe-override-box (and (procedure? fn) fn) 'release)
   (void))
 
-(def (%native-host-os-set-detailed-probe-override! fn) => :void
+(def (%host-os-set-detailed-probe-override! fn) => :void
   (atomic-box-set! %det-probe-override-box (and (procedure? fn) fn) 'release)
   (void))
 
 ;; Full physical memory, compressor, swap-velocity, GPU cap & CPU topology telemetry.
-(def (%native-host-os-detailed-memory-telemetry) => host-memory-telemetry
+(def (%host-os-detailed-memory-telemetry) => host-memory-telemetry
   (let ((dov (atomic-box-ref %det-probe-override-box 'acquire)))
     (if (procedure? dov)
       (:- (dov) host-memory-telemetry)
@@ -455,12 +455,12 @@
 
 ;; Real cross-platform host memory headroom snapshot returning
 ;; `(values total-ram-mib live-avail-mib pressure-sym)` (`'nominal | 'warn | 'critical`).
-(def (%native-host-os-memory-headroom-snapshot)
+(def (%host-os-memory-headroom-snapshot)
   (let ((ov (atomic-box-ref %mem-probe-override-box 'acquire)))
     (if (procedure? ov)
       (ov)
       (let* ((buf (make-u64vector 12 0))
-             (ok  (%native-host-os-telemetry-u64! buf)))
+             (ok  (%host-os-telemetry-u64! buf)))
         (if (not (fx= ok 1))
           (values 0 0 'critical)
           (let* ((tot-mb   (u64vector-ref buf 4))
@@ -474,7 +474,7 @@
             (values tot-mb avail-mb p-sym)))))))
 
 ;; Populates 12..19 slots matching the canonical telemetry ABI layout. Returns `1 | 0`.
-(def (%native-host-os-telemetry-u64! (outv : :u64vector))
+(def (%host-os-telemetry-u64! (outv : :u64vector))
   (let ((n (u64vector-length outv)))
     (if (fx< n 12)
       0
@@ -534,7 +534,7 @@
               (u64vector-set! outv 18 (vector-ref st 13)))
             1))))))
 
-(def (%native-host-os-process-rss-bytes (pid : :fixnum))
+(def (%host-os-process-rss-bytes (pid : :fixnum))
   (cond
     ((fx<= pid 0) 0)
     ((%hermetic-telemetry-active?) (* (host-os-port-footprint-kb) 1024))
@@ -553,7 +553,7 @@
 (def %qos-mu  (make-completion-fifo-gate 'host-os-qos))
 (def %qos-tbl (make-hash-table-eq weak-keys: #t))
 
-(def (%native-host-os-silicon-lane-qos (op : :fixnum)) => :fixnum
+(def (%host-os-silicon-lane-qos (op : :fixnum)) => :fixnum
   (let ((th (host-thread-current)))
     (if (fx< op 0)
       (:- (with-completion-fifo-gate %qos-mu
@@ -567,46 +567,46 @@
           (hash-put! %qos-tbl th qc))
         1))))
 
-(def (%native-host-tel idx)
+(def (%host-os-tel idx)
   (let ((buf (make-u64vector 12 0)))
-    (%native-host-os-telemetry-u64! buf)
+    (%host-os-telemetry-u64! buf)
     (u64vector-ref buf idx)))
 
-(def NativeHostOsProbePortCap.
+(def DefaultHostOsProbePortCap.
   (make-host-os-probe-port-capability
     'std-lease-host-os-probe
-    %native-host-os-telemetry-u64!
-    %native-host-os-process-rss-bytes
-    %native-host-os-silicon-lane-qos
-    %native-host-os-detailed-memory-telemetry
-    %native-host-os-memory-headroom-snapshot
-    %native-host-os-set-memory-probe-override!
-    %native-host-os-set-detailed-probe-override!
+    %host-os-telemetry-u64!
+    %host-os-process-rss-bytes
+    %host-os-silicon-lane-qos
+    %host-os-detailed-memory-telemetry
+    %host-os-memory-headroom-snapshot
+    %host-os-set-memory-probe-override!
+    %host-os-set-detailed-probe-override!
     host-os-port-kind))
 
-(def (dock-native-host-os-probe-port-capability! (force? : :boolean := #f)) => :void
+(def (dock-host-os-probe-port-capability! (force? : :boolean := #f)) => :void
   (when (or force? (not (active-capability-slice 'substrate.host-os-probe-port)))
-    (register-host-os-probe-port-capability! NativeHostOsProbePortCap.))
+    (register-host-os-probe-port-capability! DefaultHostOsProbePortCap.))
   (void))
 
 ;; Auto-dock native probe provider onto Tier-1 `HostOsProbePortCap.` (zero OS
 ;; forks at module load; overridden hermetically by `with-host-os-probe-port-capability`).
-(dock-native-host-os-probe-port-capability!)
+(dock-host-os-probe-port-capability!)
 
 ;; Register host telemetry slices into Tier-1 blind capability registries using
 ;; `%native-*` directly (guaranteed zero mutual recursion with `HostOsProbePortCap.`).
 (register-host-os-telemetry-capability!
   (make-host-os-telemetry-capability
     'std-lease-host-os-probe
-    %native-os-kind
+    %host-os-kind
     (lambda () (vector-ref (%get-static-topo) 9))
-    (lambda () (%native-host-tel 9))
-    (lambda () (%native-host-tel 3))
+    (lambda () (%host-os-tel 9))
+    (lambda () (%host-os-tel 3))
     #f
     #f
     (lambda ()
       (let ((buf (make-u64vector 12 0)))
-        (%native-host-os-telemetry-u64! buf)
+        (%host-os-telemetry-u64! buf)
         (let* ((total-mb (fxmax 1 (:- (u64vector-ref buf 4) :fixnum)))
                (avail-mb (fxmin total-mb (fxmax 0 (:- (quotient (u64vector-ref buf 5) 1048576) :fixnum)))))
           (values total-mb avail-mb))))))
@@ -614,11 +614,11 @@
 (register-substrate-host-capability!
   (make-substrate-host-capability
     'std-lease-host-os-probe
-    (lambda () (%native-host-tel 0))
-    (lambda () (%native-host-tel 1))
-    (lambda () (%native-host-tel 2))
-    (lambda () (%native-host-tel 3))
-    (lambda () (%native-host-tel 4))
-    (lambda () (%native-host-tel 7))
-    (lambda () (%native-host-tel 8))
-    (lambda () (%native-host-tel 9))))
+    (lambda () (%host-os-tel 0))
+    (lambda () (%host-os-tel 1))
+    (lambda () (%host-os-tel 2))
+    (lambda () (%host-os-tel 3))
+    (lambda () (%host-os-tel 4))
+    (lambda () (%host-os-tel 7))
+    (lambda () (%host-os-tel 8))
+    (lambda () (%host-os-tel 9))))

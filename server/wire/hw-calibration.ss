@@ -550,7 +550,7 @@
     (if (string=? hc.pf-chunk-mode "fixed")
       (let ((c (fxmax 1 (fxmin hc.pf-gpu-batch s.prefill-chunk))))
         (values c #f (fx>= c 128)))
-      (let*-values (((_rwg-admit? rwg-lvl rwg-vcap) (residency-wave-guard-live-horizon-state)))
+      (let*-values (((_rwg-admit? rwg-lvl rwg-vcap) (residency-wave-guard-horizon-state)))
         (let* ((reserve (if (fx> r-dec 0) (fxmax 1 r-dec) 0))
                (usable-slabs (fxmax 2 (fx- free-slabs reserve)))
                (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))

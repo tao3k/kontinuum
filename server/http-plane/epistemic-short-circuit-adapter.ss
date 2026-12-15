@@ -5,7 +5,7 @@
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
 ;;; Feature:   Sealed 5-Route OpenAI Epistemic Short-Circuit Adapter
 ;;;            connecting live HTTP `/v1/chat/completions` and `/v1/completions`
-;;;            requests to `EpistemicLiveServingPipeline.`, `FrontierGovernance`,
+;;;            requests to `EpistemicBridgeServingPipeline.`, `FrontierGovernance`,
 ;;;            `ColdNoveltyServingRegime.` fast-bypass, zero-alloc wire framing,
 ;;;            and triple-epoch-captured L2-to-L0 probationary distillation.
 ;;;
@@ -22,7 +22,7 @@
                  for-each-epistemic-lane-b-observer)
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  substrate-slice-default-governor
-                 substrate-slice-live-state
+                 substrate-slice-residency-state
                  substrate-slice-avoided-dram-bytes
                  substrate-slice-distill-admissible?)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
@@ -172,9 +172,9 @@
                          ("total_tokens" 0)))
           ("kontinuum" kont))))
 
-;; Live HTTP short-circuit evaluator routed directly through `EpistemicLiveServingPipeline.`
-;; (`LiveConfigCoherencyGuardStage. -> LiveFrontierGovernanceStage. ->
-;;   LiveGraduatedShortCircuitStage. -> LiveUmaAnchorAuditStage.`), honoring
+;; Live HTTP short-circuit evaluator routed directly through `EpistemicBridgeServingPipeline.`
+;; (`ConfigCoherencyGuardStage. -> FrontierGovernanceStage. ->
+;;   GraduatedShortCircuitStage. -> UmaAnchorAuditStage.`), honoring
 ;; `ColdNoveltyServingRegime.`, frontier motif refutation, and atomic shutdown.
 ;; Returns `(values hit? status payload-or-#f meta-alist outcome)`.
 (def (evaluate-epistemic-http-short-circuit-pipeline (br : epistemic-bridge)
@@ -256,7 +256,7 @@
          (values #f st #f `((status . ,st) (world-epoch . ,wep) (pipeline-stage . ,ostage)) outcome))))))
 
 ;; Pure socket-free evaluator for unit/integration tests and live HTTP handler.
-;; Executes through `EpistemicLiveServingPipeline.` and returns
+;; Executes through `EpistemicBridgeServingPipeline.` and returns
 ;; `(values hit? status payload-or-#f meta-alist)`.
 (def (evaluate-epistemic-http-short-circuit (br : epistemic-bridge)
                                             (req-id : :string)
@@ -433,7 +433,7 @@
                                           obj) => :void
   ;; Suppress non-essential Lane-B symbolic fast-weight allocation under
   ;; hard/critical residency pressure or breaker OPEN (L0 short-circuit stays 100% open).
-  (let-values (((adm? plvl madm?) (substrate-slice-live-state)))
+  (let-values (((adm? plvl madm?) (substrate-slice-residency-state)))
     (if (not (substrate-slice-distill-admissible? adm? plvl madm?))
       (.call (substrate-slice-default-governor) record-distill-skip!)
       (for-each-epistemic-lane-b-observer

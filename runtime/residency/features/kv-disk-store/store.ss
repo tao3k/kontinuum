@@ -76,7 +76,7 @@
   (atomic-box-set! %disk-floor-pressure-fn (and (procedure? fn) fn) (memory-order release))
   (void))
 
-(def (%disk-live-floor-pressure-level) => :fixnum
+(def (%disk-floor-pressure-level) => :fixnum
   (let ((fn (atomic-box-ref %disk-floor-pressure-fn (memory-order acquire))))
     (if (not (procedure? fn))
       0
@@ -88,7 +88,7 @@
         (if (fixnum? res) (:- res :fixnum) 3)))))
 
 (def (%disk-floor-allows-hbm-hydrate?) => :boolean
-  (:- (dispatch-residency-disk-hydrate-admissible? #t (%disk-live-floor-pressure-level)) :boolean))
+  (:- (dispatch-residency-disk-hydrate-admissible? #t (%disk-floor-pressure-level)) :boolean))
 ;; Zero-bubble async COW Tier-3 NVMe prefix persist state (Lane B overlap).
 ;; Completed COW `kont_seq_t*` snapshots are returned on `*disk-ready-snaps*`
 ;; so `c-kont-seq-release-all` executes strictly single-owner on the scheduler thread!
@@ -600,7 +600,7 @@
       (else
        (using (s st :- server-state)
          (let ((pend s.pending-reqs)
-               (max-kick (dispatch-residency-disk-prefetch-limit #t (%disk-live-floor-pressure-level))))
+               (max-kick (dispatch-residency-disk-prefetch-limit #t (%disk-floor-pressure-level))))
            (if (or (null? pend) (fx<= max-kick 0))
              0
              (let* ((tpb (fxmax 1 s.tokens-per-block))

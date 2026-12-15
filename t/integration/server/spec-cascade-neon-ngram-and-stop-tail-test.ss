@@ -111,7 +111,7 @@
         (check (spec-propose-ngram! hist hlen 16 2 out) => 0)))
 
     (test-case "live seqlock memo recording + cross-request grafting + DFA-forced wave chaining"
-      (reset-live-spec-memo-index!)
+      (reset-spec-memo-index!)
       (let* ((tok (c-kont-tok-create-synthetic-bpe))
              (V (c-kont-tok-vocab-size tok))
              (mdig 987654321)
@@ -171,7 +171,7 @@
                   (check (fx>= (spec-chained-tokens-count) (fx+ t0 4)) => #t)))))
           (emmu-dfa-destroy! dfa))
         (c-kont-tok-destroy tok)
-        (reset-live-spec-memo-index!)))
+        (reset-spec-memo-index!)))
 
     (test-case "zero-alloc stop-seq & O(1) gen-ids-hit-stop-tail? match full-history scan 100%"
       (let* ((tok (c-kont-tok-create-synthetic-bpe))

@@ -79,11 +79,11 @@
   decision-head-runtime-floor-governor-binding
   install-decision-head-runtime!
   shutdown-decision-head-runtime!
-  live-decision-head-retract-facts!
-  live-decision-head-reverify-facts!
-  live-decision-head-commit-fact-change!
-  live-decision-head-persist-l0!
-  live-decision-head-hydrate-l0!)
+  decision-head-retract-facts!
+  decision-head-reverify-facts!
+  decision-head-commit-fact-change!
+  decision-head-persist-l0!
+  decision-head-hydrate-l0!)
 
 (def +dh-default-max-sessions+ (profile-max-sessions 'generic))
 (def +dh-think-end-tok-id+     (profile-think-end-token-id 'qwen))
@@ -585,7 +585,7 @@
     (void)))
 
 ;; Closed-guarded surgical bi-temporal fact operations on the lock-free slab.
-(def (live-decision-head-retract-facts! (rt : decision-head-runtime)
+(def (decision-head-retract-facts! (rt : decision-head-runtime)
                                         (fact-labels : :list))
   (if (decision-head-runtime-closed? rt)
     0
@@ -593,7 +593,7 @@
            (mask (decision-collapse-fact-labels->cone-mask fact-labels)))
       (epistemic-decision-collapse-retract-facts! dc mask))))
 
-(def (live-decision-head-reverify-facts! (rt : decision-head-runtime)
+(def (decision-head-reverify-facts! (rt : decision-head-runtime)
                                          (fact-labels : :list)
                                          (mutated? : :boolean := #f))
   (if (decision-head-runtime-closed? rt)
@@ -602,7 +602,7 @@
            (mask (decision-collapse-fact-labels->cone-mask fact-labels)))
       (epistemic-decision-collapse-reverify-facts! dc mask mutated?))))
 
-(def (live-decision-head-commit-fact-change! (rt : decision-head-runtime)
+(def (decision-head-commit-fact-change! (rt : decision-head-runtime)
                                              (fact-labels : :list))
   (if (decision-head-runtime-closed? rt)
     0
@@ -611,7 +611,7 @@
       (decision-collapse-fact-labels->cone-mask fact-labels))))
 
 ;; Closed-guarded alternating A/B PackStore commit & hydration under owned mutex.
-(def (live-decision-head-persist-l0! (rt : decision-head-runtime) (store-dir : :string))
+(def (decision-head-persist-l0! (rt : decision-head-runtime) (store-dir : :string))
   (with-completion-fifo-gate (decision-head-runtime-mu rt)
     (when (decision-head-runtime-closed? rt)
       (error "live-decision-head-persist-l0!: runtime is shut down"))
@@ -622,7 +622,7 @@
         (set! (decision-head-runtime-packstore-last-gen rt) (decision-packstore-commit-receipt-generation res)))
       res)))
 
-(def (live-decision-head-hydrate-l0! (rt : decision-head-runtime) (store-dir : :string))
+(def (decision-head-hydrate-l0! (rt : decision-head-runtime) (store-dir : :string))
   (with-completion-fifo-gate (decision-head-runtime-mu rt)
     (when (decision-head-runtime-closed? rt)
       (error "live-decision-head-hydrate-l0!: runtime is shut down"))

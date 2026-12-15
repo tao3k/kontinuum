@@ -145,7 +145,7 @@
                          host-tot policy
                          memory-floor-mib: eff-floor
                          live-avail-mib: host-avail)))
-              (floor-governor-update-live-telemetry! gov host-avail host-pres)
+              (floor-governor-update-telemetry! gov host-avail host-pres)
               (values gov 'ok host-tot host-avail host-pres))))))))
 
 ;; Pure dry-run feasibility check for dual-track co-residency on the current single machine.
@@ -183,4 +183,4 @@
              (fx<= aux-tot aux-cap)
              (fx<= sum-tot eff-fl)
              (fx<= sum-pin max-pin)
-             (live-available-ram-admit? sum-tot lav os-rsv pres))))))
+             (available-ram-admit? sum-tot lav os-rsv pres))))))

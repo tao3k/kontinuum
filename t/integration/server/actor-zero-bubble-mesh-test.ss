@@ -122,7 +122,7 @@
                "synth-zb-cpu" m tok digit-tbl arena eng bctx bctx-pf radix
                4 64 arena-blocks kv-b 4 32
                (make-hash-table) (make-hash-table)
-               (make-live-fact-store) (create-graph-kv-store) #f
+               (create-fact-store) (create-graph-kv-store) #f
                (make-completion-fifo-gate 'zb-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

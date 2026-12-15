@@ -30,7 +30,7 @@
       (implementation := 'residency-actor-peer-rx-direct-reply-dispatcher)
       (library := 'tao3k/kontinuum/runtime/residency/features/ensemble-peer-rx/interface)
       (ensemble-peer-rx-iface := (make-ensemble-peer-rx-iface))
-      (disconnect-policy := NativeTransportDisconnectPolicy.)
+      (disconnect-policy := TransportDisconnectPolicy.)
       (compute-adaptive-disconnect-workers := compute-adaptive-disconnect-workers)
       (resolve-adaptive-disconnect-workers := resolve-adaptive-disconnect-workers)
       (direct-reply-callback-fault-count := direct-reply-callback-fault-count)

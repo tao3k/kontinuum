@@ -182,7 +182,7 @@
             (check (epistemic-dispatch-verdict-route vA2) => 'l0-tlb-short-circuit)))
 
         ;; Verify JSON-ready `/metrics` telemetry payload covers Ceilings I-XXIV
-        (let ((m (epistemic-live-metrics-payload br)))
+        (let ((m (epistemic-metrics-payload br)))
           (check (hash-table? m) => #t)
           (check (hash-ref m "paradigm") => "epistemic_serving_convergence")
           (check (hash-ref m "scheduler_ticks") => 10)

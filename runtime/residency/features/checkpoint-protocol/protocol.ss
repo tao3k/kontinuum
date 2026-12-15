@@ -223,7 +223,7 @@
     (error "Unified checkpoint 'keep policy requires live source-seq" branch-id))
   ;; runtime invariant: Under high pressure (`lvl >= 2`) or breaker OPEN, demote `'keep`
   ;; HBM pinning automatically to zero-pin `'replay` so no new KV/SSM blocks pin.
-  (let* ((eff-policy (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+  (let* ((eff-policy (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                            (vm-residency-checkpoint-policy cut-policy ag? ma? lvl))
                          :symbol))
          (_ (when (and (eq? cut-policy 'keep) (eq? eff-policy 'replay))
@@ -279,7 +279,7 @@
            (fx<= next-gen c.generation))
       (values #f 'fact-change-requires-fresh-generation))
      ;; runtime invariant: `'replay` stays 0-HBM safe; `'keep` COW fork blocked under breaker OPEN.
-     ((not (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+     ((not (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
                  (vm-residency-checkpoint-restore-admissible? c.cut-policy ag? ma? lvl))
                :boolean))
       (values #f 'residency-breaker-open))

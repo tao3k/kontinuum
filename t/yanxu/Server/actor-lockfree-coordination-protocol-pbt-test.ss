@@ -253,7 +253,7 @@
       (let* ((sp-sup (start-span-kernel-supervisor!))
              (mc-sup (start-mcone-hole-supervisor!))
              (batches-b (make-atomic-fxbox 0))
-             (mh (spawn-native-selective-coalescing-actor!
+             (mh (spawn-selective-coalescing-actor!
                    "pbt-idwr-direct"
                    (lambda (batch)
                      (atomic-fxbox-fetch-add! batches-b 1 (memory-order relaxed))

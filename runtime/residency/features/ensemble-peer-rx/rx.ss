@@ -15,7 +15,7 @@
 ;;;   - Dispatches inbound wire envelopes to local actors, `LocalActor` reply
 ;;;     waiters, AND remote wire `DirectReplyPeer` waiters with exact-once
 ;;;     atomic `claimed` (`0 -> 1`, acquire-release) + seqno/protocol validation.
-;;;   - Provides POO `NativeTransportDisconnectPolicy.` deriving disconnect-hook
+;;;   - Provides POO `TransportDisconnectPolicy.` deriving disconnect-hook
 ;;;     pool worker cardinality from live hardware telemetry (`probe-adaptive-actor-hardware`),
 ;;;     bounded by `(##current-vm-processor-count)` and antitone in memory pressure.
 ;;;   - Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO raw `spawn/name`,
@@ -46,7 +46,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address))
 
-(export NativeTransportDisconnectPolicy.
+(export TransportDisconnectPolicy.
         compute-adaptive-disconnect-workers
         resolve-adaptive-disconnect-workers
         remove-eq-item
@@ -65,7 +65,7 @@
 ;; ============================================================================
 ;; Matches Lean 4 `adaptiveDisconnectWorkers` (`ActorTransportWireDirectReplyProtocolSafety.lean`).
 
-(.def (NativeTransportDisconnectPolicy. @ ActorDispatchPolicy.)
+(.def (TransportDisconnectPolicy. @ ActorDispatchPolicy.)
   normal-max-workers: 4
   warn-max-workers:   2
   critical-workers:   1)
@@ -73,7 +73,7 @@
 (def (compute-adaptive-disconnect-workers (total-cores : :fixnum)
                                           (vm-procs : :fixnum)
                                           (pressure-level : :fixnum)
-                                          policy: (pol : :t := NativeTransportDisconnectPolicy.))
+                                          policy: (pol : :t := TransportDisconnectPolicy.))
   => :fixnum
   (let* ((eff-cores (fxmax 1 (fxmin (fxmax 1 total-cores) (fxmax 1 vm-procs))))
          (crit-w    (fxmax 1 (:- (.@ pol critical-workers) :fixnum)))
@@ -87,7 +87,7 @@
      (else
       (fxmin eff-cores (fxmax 1 (fxmin norm-cap (fxquotient eff-cores 2))))))))
 
-(def (resolve-adaptive-disconnect-workers policy: (pol : :t := NativeTransportDisconnectPolicy.))
+(def (resolve-adaptive-disconnect-workers policy: (pol : :t := TransportDisconnectPolicy.))
   => :fixnum
   (let ((hw (probe-adaptive-actor-hardware)))
     (compute-adaptive-disconnect-workers

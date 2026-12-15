@@ -54,14 +54,14 @@
     (completion-wait! ready)
     (LocalActor th)))
 
-(.def (NativeActorDataPlaneLifecycleEngine. @ [AlgorithmEngineBase.])
+(.def (ActorDataPlaneLifecycleEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-data-plane-lifecycle-protocol
   execute: (lambda (_input)
              (let ((hw (make-adaptive-hardware-sample 8 4 12 32768 65536 12288 128 0)))
                (adaptive-data-plane-max-workers hardware-sample: hw))))
 
-(define-algorithm-spec NativeActorDataPlaneLifecycleSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorDataPlaneLifecycleEngine.)
+(define-algorithm-spec ActorDataPlaneLifecycleSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorDataPlaneLifecycleEngine.)
   (feature: 'actor-data-plane-lifecycle-protocol)
 
   (properties
@@ -158,8 +158,8 @@
           (unless (equal? r '(pong . 42)) (error "unexpected direct call reply" r)))))))
 
 (define-algorithm-test-suite actor-data-plane-lifecycle-spec-test
-  "NativeActorDataPlaneLifecycleSpec."
-  NativeActorDataPlaneLifecycleSpec.)
+  "ActorDataPlaneLifecycleSpec."
+  ActorDataPlaneLifecycleSpec.)
 
 (def actor-data-plane-lifecycle-protocol-pbt-test
   (test-suite "ActorDataPlaneLifecycleProtocol (REQ-NADPLP-1..6)"

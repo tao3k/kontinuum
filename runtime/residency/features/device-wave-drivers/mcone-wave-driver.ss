@@ -68,13 +68,13 @@
       (let* ((cur-pend pending-tok)
              (cur-rev  live-kv-rev)
              (cur-len  live-kv-len)
-             (has-ceg? (and (cegar-live-session? cegar-opt) (cegar-live-session-supported? cegar-opt)))
+             (has-ceg? (and (cegar-exit-session? cegar-opt) (cegar-exit-session-supported? cegar-opt)))
              (sync-ok?
               (if (fx<= sn 0)
                 #t
                 (let ((rc (residency-wave-guard-execute!
                             (lambda ()
-                              (when has-ceg? (cegar-live-flush-tail! cegar-opt))
+                              (when has-ceg? (cegar-exit-flush-tail! cegar-opt))
                               (s32vector-set! toks-in 0 cur-pend)
                               (let cp ((i 0 :- :fixnum))
                                 (when (fx< i (fx- sn 1))
@@ -158,10 +158,10 @@
                              (lambda ()
                                (if use-ceg?
                                  (let-values (((nt nanf dex? _marg)
-                                               (cegar-live-exec-step! cegar-opt cur-pend #t)))
+                                               (cegar-exit-exec-step! cegar-opt cur-pend #t)))
                                    (vector nt nanf dex?))
                                  (begin
-                                   (when has-ceg? (cegar-live-flush-tail! cegar-opt))
+                                   (when has-ceg? (cegar-exit-flush-tail! cegar-opt))
                                    (let-values (((nt nanf) ((decode-backend-step-fn bk) cur-pend 0.0 step-seed)))
                                      (vector nt nanf #f)))))
                              (lambda (_deny)
@@ -195,7 +195,7 @@
                  (let* ((eff-lin? (or linear? (%tree-is-linear-chain? pars-in eff-n)))
                         (res (residency-wave-guard-execute!
                                (lambda ()
-                                 (when has-ceg? (cegar-live-flush-tail! cegar-opt))
+                                 (when has-ceg? (cegar-exit-flush-tail! cegar-opt))
                                  (let-values (((na nanf)
                                                (if eff-lin?
                                                  ((decode-backend-verify-batch-fn bk)

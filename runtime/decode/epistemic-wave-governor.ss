@@ -60,7 +60,7 @@
   ;; 3. Revision-fenced tile shape-plan memoizer
   (struct-out shape-plan-memo)
   create-shape-plan-memo
-  shape-plan-memo-live-rev
+  shape-plan-memo-current-rev
   shape-plan-memo-bump-rev!
   shape-plan-memo-get-or-solve!
   shape-plan-memo-stats
@@ -358,7 +358,7 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)))
 
-(def (shape-plan-memo-live-rev (memo : shape-plan-memo)) => :fixnum
+(def (shape-plan-memo-current-rev (memo : shape-plan-memo)) => :fixnum
   (using (m memo :- shape-plan-memo)
     (:- (atomic-fxbox-ref m.live-rev-b (memory-order acquire)) :fixnum)))
 

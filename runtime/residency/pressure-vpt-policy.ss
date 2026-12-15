@@ -16,7 +16,7 @@
         vpt-migration-admitted-with-hysteresis
         build-pressure-adaptive-vpt-migration-stage)
 
-(def +stratum-native-zero-copy+ 0)
+(def +stratum-zero-copy+ 0)
 
 ;; , `ContextualMarkovFederatedBounds.lean` Theorem 17 / #100):
 ;;   - Under normal pressure (`0`) & healthy headroom (`>= 50%`), returns exact `base-bps`.
@@ -35,7 +35,7 @@
         (if (< raw 10000) raw 10000)))))
 
 ;; Open N-stratum pressure-aware classification (ZERO closed tier cardinality):
-;;   - Pinned hot experts (`is-pinned-hot? = #t`) ALWAYS remain in `+stratum-native-zero-copy+`.
+;;   - Pinned hot experts (`is-pinned-hot? = #t`) ALWAYS remain in `+stratum-zero-copy+`.
 ;;   - Every stratum with `min-hit-ratio-bps > 0` tightens via `compute-pressure-adaptive-stratum-bps`;
 ;;     fallback compact strata (`min-hit-ratio-bps == 0`, e.g. `CompactLowbitStratum.`) catch demotions.
 (def (mesh-classify-expert-under-pressure mesh hit-ratio-bps is-pinned-hot?
@@ -44,7 +44,7 @@
     (when (null? ss)
       (error "mesh-classify-expert-under-pressure: mesh requires at least 1 stratum"))
     (if is-pinned-hot?
-      +stratum-native-zero-copy+
+      +stratum-zero-copy+
       (let lp ((xs ss))
         (if (null? xs)
           (.@ (car ss) stratum-id)
@@ -94,7 +94,7 @@
          (eval-strata
            (lambda (extra-hyst-for-hotter?)
              (if pinned?
-               +stratum-native-zero-copy+
+               +stratum-zero-copy+
                (let lp ((xs ss) (idx 0))
                  (if (null? xs)
                    (.@ (car ss) stratum-id)
@@ -119,7 +119,7 @@
      ((= raw-dst cur-sid)
       (values #f cur-sid 'noop))
      (pinned?
-      (values #t +stratum-native-zero-copy+ 'pinned-restore))
+      (values #t +stratum-zero-copy+ 'pinned-restore))
      ((> raw-rank cur-rank)
       ;; Demotion to a more compact stratum: zero hysteresis; emergency pressure bypasses cooldown.
       (if (or (>= host-pressure 1) (>= elapsed-runs cd))
@@ -213,7 +213,7 @@
                       (eff-th   (unbox thresh-b))
                       (pr       (unbox pressure-b))
                       (staged   0)
-                      (last-dst +stratum-native-zero-copy+))
+                      (last-dst +stratum-zero-copy+))
                   (for-each
                     (lambda (c)
                       ;; Candidate tuple: `(list layer expert hit-bps pinned? pte-desc cur-sid [on-apply!])`

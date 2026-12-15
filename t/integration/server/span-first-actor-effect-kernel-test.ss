@@ -581,7 +581,7 @@
                   ;; Exact-once DONE, 4D lease conservation, zero orphan actors!
                   (check done-n => 1)
                   (check trailing-done? => #t)
-                  (check (live-sse-emitter-done-count em-raw) => 1)
+                  (check (sse-emitter-done-count em-raw) => 1)
                   (check (span-turn-receipt-done-emitted-count rc) => 1)
                   (check (span-turn-receipt-lease-conserved? rc) => #t)
                   (check (span-turn-receipt-active-child-actors rc) => 0)))))
@@ -610,7 +610,7 @@
                     (check sse-txt => "CERTIFIED_R0_SPAN")
                     (check done-n => 1)
                     (check trailing-done? => #t)
-                    (check (live-sse-emitter-done-count em-raw) => 1)))))
+                    (check (sse-emitter-done-count em-raw) => 1)))))
             ;; 4C: Blue-R1 Cold-Novelty Zero-Cascade-Tax (0 R0/R1/R2 probes!)
             (let-values (((bw ch-b) (%make-capture-bw)))
               (let-values (((em-iface em-raw) (make-sse-span-emitter-iface bw 0)))
@@ -634,7 +634,7 @@
                     (check sse-txt => (%seq->reference-text seq))
                     (check done-n => 1)
                     (check trailing-done? => #t)
-                    (check (live-sse-emitter-done-count em-raw) => 1))))))
+                    (check (sse-emitter-done-count em-raw) => 1))))))
           (stop-span-kernel-supervisor! sup))))
 
     (test-case "4D. High-Entropy Actor Nursery Fork, 4E. Pressure/Cancel Abort & 4F. MCDE Barrier"

@@ -119,7 +119,7 @@
 
     (test-case "1. ADR-0108 self-RSS OOM + live-RAM dual-gate admission & sse-bridge re-exports"
       ;; Transparent re-export identity (zero import churn for existing callers).
-      (check (eq? evaluate-live-ram-adapter-admission pp-evaluate-live-ram-adapter-admission) => #t)
+      (check (eq? evaluate-ram-adapter-admission pp-evaluate-live-ram-adapter-admission) => #t)
       (check (eq? evaluate-adapter-oom-rss-admission  pp-evaluate-adapter-oom-rss-admission) => #t)
       (check (eq? select-zerocopy-moe-pressure-mode   pp-select-zerocopy-moe-pressure-mode) => #t)
       (check (eq? +emmu-effect-select-zerocopy-mode+  'emmu/select-zerocopy-mode) => #t)

@@ -187,7 +187,7 @@
         (let* ((hr-tight (make-hybrid-compute-offload-router 2 4 1600 1280 2000)))
           (let-values (((dec-if dec-raw)
                         (make-bilinear-kbp-progressive-decoder-iface w-msb w-lsb x 4 4 vocab 1600 1280 cache-cap: 4)))
-            (live-kbp-decoder-attach-hybrid-router! dec-raw hr-tight 0 1)
+            (kbp-decoder-attach-hybrid-router! dec-raw hr-tight 0 1)
             (using (d dec-if :- ProgressiveBitPlaneIface)
               (let* ((prA (d.eval-msb-plane! "req-A" 0 101))
                      (lrA (make-lsb-upgrade-request "req-A" 0 prA 1))
@@ -196,7 +196,7 @@
                 ;; Plane-1 upgrade MUST fail closed when floor budget exhausted (`RT-99a`)!
                 (check (lsb-upgrade-result-status ur) => 'budget-denied)
                 (check (lsb-upgrade-result-lsb-bytes-read ur) => 0)
-                (check (cdr (assq 'plane1-budget-denials (live-kbp-decoder-stats dec-raw))) => 1)
+                (check (cdr (assq 'plane1-budget-denials (kbp-decoder-stats dec-raw))) => 1)
                 (check (<= (hash-get (hybrid-router-telemetry hr-tight) "resident_bitplane_bytes") 2000) => #t)))))
         ;; Adequate budget: verifies RT-99b (no cross-request y0 fallback) + Stage-A2 Plane-1 shed!
         (let* ((tbl     (install-moe-strata-cache! 2 4 1 1048576))
@@ -206,7 +206,7 @@
             (let-values (((dec-if dec-raw)
                           (make-bilinear-kbp-progressive-decoder-iface
                             w-msb w-lsb x 4 4 vocab (* 2 1048576) (* 2 1048576) cache-cap: 4)))
-              (live-kbp-decoder-attach-hybrid-router! dec-raw hr-full 0 2)
+              (kbp-decoder-attach-hybrid-router! dec-raw hr-full 0 2)
               (using (d dec-if :- ProgressiveBitPlaneIface)
                 (let* ((prA   (d.eval-msb-plane! "req-A" 0 101))
                        ;; Attempt upgrade for UNKNOWN request ("req-X" . 99) -> MUST NOT fall back to req-A's y0!
@@ -219,8 +219,8 @@
                   (check (lsb-upgrade-result-lsb-bytes-read uBad) => 0)
                   (check (lsb-upgrade-result-status uOk) => 'ok)
                   (check (lsb-upgrade-result-final-text uOk) => "beta")
-                  (check (cdr (assq 'plane0-recompute-ops (live-kbp-decoder-stats dec-raw))) => 0)
-                  (check (cdr (assq 'cache-misses (live-kbp-decoder-stats dec-raw))) => 1)
+                  (check (cdr (assq 'plane0-recompute-ops (kbp-decoder-stats dec-raw))) => 0)
+                  (check (cdr (assq 'cache-misses (kbp-decoder-stats dec-raw))) => 1)
                   (check (hybrid-router-bitplane-state hr-full 0 2) => 'plane0+1)
                   ;; Stage-A2 live pressure shed demotes Plane-1 back to Plane-0 while preserving Plane-0!
                   (let ((reclaimed (moe-strata-shed-and-evict! 2)))

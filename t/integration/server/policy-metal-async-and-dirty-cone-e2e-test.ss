@@ -4,8 +4,8 @@
 ;;;
 ;;; Phase 69 End-to-End Adversarial Suite (`policy-metal-async-and-dirty-cone-e2e-test.ss`):
 ;;;   1. Zero-C live hardware host OS VM pressure conservative join
-;;;      (`hw-memory-sample->emmu-pressure`, `sample-live-host-os-vm-pressure`,
-;;;       `make-live-host-vm-pressure-kv-tier-handler`) backed by real Mach
+;;;      (`hw-memory-sample->emmu-pressure`, `sample-host-os-vm-pressure`,
+;;;       `make-host-vm-pressure-kv-tier-handler`) backed by real Mach
 ;;;      `host_statistics64` + `sysctl kern.memorystatus_vm_pressure_level` FFI.
 ;;;   2. `REQ-EMMU-58..59` heterogeneous super-wave ping-pong schedule verification &
 ;;;      real Apple Silicon `ADR-0107` single-slot policy-sealed UMA Metal MPS FFN
@@ -163,7 +163,7 @@
       (let* ((seen-b (box #f))
              (all-tiers '(fp32-batched-super32 fp16-kv-2d-super32
                           int8-i8mm-kv-2d-super32 mixed-q8-q4-kv-2d-super32))
-             (hdl (make-live-host-vm-pressure-kv-tier-handler
+             (hdl (make-host-vm-pressure-kv-tier-handler
                     recovery-delta-ids-fp16: '(rec-fp16)
                     recovery-delta-ids-int8: '(rec-int8)
                     recovery-delta-ids-mixed-q4: '(rec-mq4)

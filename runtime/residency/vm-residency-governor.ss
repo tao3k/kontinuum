@@ -35,7 +35,7 @@
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/std/lease/slice-residency-governor
-                 slice-residency-live-state
+                 slice-residency-state
                  slice-residency-active-footprint-bytes))
 
 (export
@@ -55,9 +55,9 @@
   DefaultVmResidencyPolicy.
   classify-vm-residency-mode
   vm-residency-mode-rank
-  vm-residency-live-state
+  vm-residency-state
   vm-residency-gpu-wave-admissible?
-  vm-residency-live-gpu-wave-admissible?
+  vm-residency-current-gpu-wave-admissible?
   vm-residency-prefill-chunk-cap
   vm-residency-coalesced-batch-cap
   vm-residency-spine-ttl-ms
@@ -105,8 +105,8 @@
 
 ;; Adapt live residency state from single-authority SliceResidencyGovernor probe
 ;; (`(values admit-gpu? pressure-level mem-admit?)` -> `(values admit-gpu? mem-admit? pressure-level)`).
-(def (vm-residency-live-state)
-  (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+(def (vm-residency-state)
+  (let-values (((adm? plvl madm?) (slice-residency-state)))
     (values adm? madm? plvl)))
 
 ;; Pure integer mode classification (matches Lean 4 `classifyVmMode` 1:1).
@@ -139,8 +139,8 @@
                                         (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 3)))
 
-(def (vm-residency-live-gpu-wave-admissible?) => :boolean
-  (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+(def (vm-residency-current-gpu-wave-admissible?) => :boolean
+  (:- (let-values (((ag? ma? lvl) (vm-residency-state)))
         (vm-residency-gpu-wave-admissible? ag? ma? lvl))
       :boolean))
 

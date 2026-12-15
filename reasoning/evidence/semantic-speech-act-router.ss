@@ -60,7 +60,7 @@
   semantic-open-ledger-create
   semantic-open-ledger-apply-deltas!
   semantic-open-ledger->context-ledger-state
-  semantic-build-certified-frame-live!
+  semantic-build-certified-frame!
   SemanticSpeechActRouterContract)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -362,7 +362,7 @@
 
 ;; End-to-end Zero-Keyword CertifiedTemporalFrame builder using live `DecisionHead`
 ;; + open-row `Proto-Slot-Slab` (ZERO hardcoded domain keywords!).
-(def (semantic-build-certified-frame-live! (ol : semantic-open-ledger)
+(def (semantic-build-certified-frame! (ol : semantic-open-ledger)
                                            head sess
                                            (utterance : :string)
                                            (endorsed-deltas : :list := '())

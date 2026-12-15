@@ -13,7 +13,7 @@
 ;;;   - Pipelined zero-hop `actor-call-async` scatter-gather & cancel/timeout safety
 ;;;   - Native `:std/actor` selective non-blocking mailbox coalescing (`idwr-mesh-actor.ss`)
 
-(export NativeActorZeroAllocSpec.
+(export ActorZeroAllocSpec.
         actor-zero-alloc-protocol-pbt-test
         actor-zero-alloc-protocol-unit-test)
 
@@ -32,13 +32,13 @@
 (def %nazap-hw (make-adaptive-hardware-sample 4 2 6 8192 16384 8192 64 0))
 (def %nazap-sup (start-adaptive-actor-supervisor! hardware-sample: %nazap-hw))
 
-(.def (NativeActorZeroAllocEngine. @ [AlgorithmEngineBase.])
+(.def (ActorZeroAllocEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-zero-alloc-protocol
   execute: (lambda (_input)
              (fx= (adaptive-actor-dispatch-call! %nazap-sup (lambda () 42)) 42)))
 
-(define-algorithm-spec NativeActorZeroAllocSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorZeroAllocEngine.)
+(define-algorithm-spec ActorZeroAllocSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorZeroAllocEngine.)
   (feature: 'actor-zero-alloc-protocol)
 
   (properties
@@ -128,7 +128,7 @@
 
 (define-algorithm-test-suite actor-zero-alloc-protocol-pbt-test
   "Server.actor-protocol native zero-alloc inline-atomic Actor protocol"
-  NativeActorZeroAllocSpec.)
+  ActorZeroAllocSpec.)
 
 (def actor-zero-alloc-protocol-unit-test
   (test-suite "ActorZeroAllocProtocol Adversarial Unit Tests"
@@ -173,12 +173,12 @@
           (finally (stop-adaptive-actor-supervisor! sup)))))
 
     (test-case "native-selective-mailbox-coalescing-isolation-and-fifo-order"
-      ;; Exercises REAL production `spawn-native-selective-coalescing-actor!`
+      ;; Exercises REAL production `spawn-selective-coalescing-actor!`
       ;; from `server/actor-protocol/idwr-mesh-actor.ss` (zero GPU required!).
       (let* ((waves-box (box '()))
              (stats-box (box 0))
              (hdl
-              (spawn-native-selective-coalescing-actor!
+              (spawn-selective-coalescing-actor!
                 "nazap-selective-probe"
                 (lambda (batch)
                   (let* ((m     (length batch))

@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-dram-restore-admit?))
+                 exec-residency-current-dram-restore-admit?))
 
 (export (struct-out dram-bank-state)
         (struct-out dram-offload-seq)
@@ -409,7 +409,7 @@
 
 (def (emmu-seq-reserve-for-restore a off (max-blocks : :fixnum := 0))
   (if (or (delc-kv-transfer-closed?)
-          (not (exec-residency-live-dram-restore-admit?))
+          (not (exec-residency-current-dram-restore-admit?))
           (not (emmu-slab-arena? a))
           (not (emmu-arena-open? a))
           (not (dram-offload-seq? off))

@@ -119,7 +119,7 @@
                           (and (integer? t) (exact? t) (> t 0) t))))
          (scope-key (kv-scope-composite-scope-key scope)))
     ;; Pressure-adaptive bounded shield TTL & automatic cartridge-pin demotion!
-    (let-values (((rwg-adm? rwg-plvl _rwg-vs) (residency-wave-guard-live-horizon-state)))
+    (let-values (((rwg-adm? rwg-plvl _rwg-vs) (residency-wave-guard-horizon-state)))
       (let* ((eff-pin? (and cart-pin?
                             (substrate-dispatch-cartridge-pin-admissible? rwg-adm? rwg-plvl)))
              (eff-ttl  (substrate-dispatch-shield-ttl-ms req-ttl-ms cart-ttl eff-pin? rwg-adm? rwg-plvl))

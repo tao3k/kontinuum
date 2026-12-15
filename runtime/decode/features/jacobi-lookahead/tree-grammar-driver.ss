@@ -12,7 +12,7 @@
 ;;;   2. `EpistemicWaveDriver.` (`epistemic-wave-session`): unifies `R1` coalesced forced strides
 ;;;      + GPU shortlist, 16K Prefix-Trie multi-branch tree verify (`B<=8` Tree-WY / `B<=16` linear),
 ;;;      and pure-prose `B=1` fast-path (1-CB `ExactBitplaneLmHeadPruner.`, `MoECertifiedSparseDriver.`,
-;;;      `cegar-live-session`) with Gap `G5` canonical flush ordering.
+;;;      `cegar-exit-session`) with Gap `G5` canonical flush ordering.
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
 
@@ -239,7 +239,7 @@
       (and (lr-structural-oracle? grammar-raw-opt) grammar-raw-opt)
       (and grammar-hard-r1? #t)
       (and (moe-certified-sparse-driver? moe-sparse-opt) moe-sparse-opt)
-      (and (cegar-live-session? cegar-opt) cegar-opt)
+      (and (cegar-exit-session? cegar-opt) cegar-opt)
       (and (eagle-tree-draft-engine? eagle-opt) eagle-opt)
       (and (dflash-block-engine? dflash-opt) dflash-opt)
       (and (trace-jit-wave-bridge? trace-jit-opt) trace-jit-opt)
@@ -274,7 +274,7 @@
 
 (def (pb-session-flush! (sess : epistemic-wave-session) (force-moe-kv? : :boolean := #f)) => :fixnum
   (using (s sess :- epistemic-wave-session)
-    (let ((fl (if (and s.cegar-opt (cegar-live-has-pending-tail? s.cegar-opt))
+    (let ((fl (if (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
                 (let ((n (cegar-canonical-flush-before-r1-or-wave! s.cegar-opt)))
                   (when (fx> n 0) (set! s.g5-tail-flushes (fx+ s.g5-tail-flushes 1)))
                   n)
@@ -300,7 +300,7 @@
     (suffix-drafter-reset! s.suffix-drv)
     (when s.grammar-opt (StructuralGrammarOracleIface-reset-oracle! s.grammar-opt))
     (when s.moe-sparse-opt (moe-sparse-driver-reset-stats! s.moe-sparse-opt))
-    (when s.cegar-opt (cegar-live-reset! s.cegar-opt))
+    (when s.cegar-opt (cegar-exit-reset! s.cegar-opt))
     (when s.eagle-opt (eagle-engine-reset-draft-kv! s.eagle-opt))
     (when s.trace-jit-opt (trace-jit-bridge-reset-context! s.trace-jit-opt))
     (entropy-governor-reset! s.entropy-gov)
@@ -664,7 +664,7 @@
                     ;; Regime 3a: Campaign 2B `MoECertifiedSparseDriver.` on MoE pure prose!
                     ((and pure-b1? s.moe-sparse-opt
                           (moe-certified-sparse-driver-supported? s.moe-sparse-opt))
-                     (when (and s.cegar-opt (cegar-live-has-pending-tail? s.cegar-opt))
+                     (when (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
                        (pb-session-flush! s))
                      (let* ((seed s.step-seed)
                             (rc   (moe-sparse-exec-step! s.moe-sparse-opt cur-tok 0.0 seed s.meta4)))
@@ -675,9 +675,9 @@
                            (%pb-finish-b1-step! s cur-tok out-accepted (u32vector-ref s.meta4 0) t0)
                            (set! s.moe-sparse-b1-steps (fx+ s.moe-sparse-b1-steps 1))
                            (values 1 0 'moe-sparse-b1)))))
-                    ;; Regime 3b: Campaign 2A `cegar-live-session` on dense pure prose!
-                    ((and pure-b1? s.cegar-opt (cegar-live-session-supported? s.cegar-opt))
-                     (let-values (((nt nanf _ex? _mrg) (cegar-live-exec-step! s.cegar-opt cur-tok #t #t)))
+                    ;; Regime 3b: Campaign 2A `cegar-exit-session` on dense pure prose!
+                    ((and pure-b1? s.cegar-opt (cegar-exit-session-supported? s.cegar-opt))
+                     (let-values (((nt nanf _ex? _mrg) (cegar-exit-exec-step! s.cegar-opt cur-tok #t #t)))
                        (if (or (fx< nt 0) (fx> nanf 0))
                          (values 0 1 'cegar-error)
                          (begin
@@ -763,7 +763,7 @@
       (jacobi              . ,(jacobi-device-driver-stats s.jdrv))
       (trace-jit           . ,(and s.trace-jit-opt (trace-jit-bridge-stats s.trace-jit-opt)))
       (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
-      (cegar               . ,(and s.cegar-opt (cegar-live-stats s.cegar-opt)))
+      (cegar               . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
       (eagle               . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt)))
       (entropy             . ,(entropy-governor-stats s.entropy-gov)))))
 

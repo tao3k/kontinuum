@@ -245,7 +245,7 @@
   => wave-plan
   (using ((s st :- server-state)
           (pol (active-spec-policy) :- spec-policy-desc))
-    (let-values (((rwg-admitted? rwg-plvl _rwg-vsync) (residency-wave-guard-live-horizon-state)))
+    (let-values (((rwg-admitted? rwg-plvl _rwg-vsync) (residency-wave-guard-horizon-state)))
       (let* ((t0 (now-s))
              (r-cnt (length ready-reqs))
              (eff-max-w (substrate-dispatch-adaptive-spec-cap pol.max-w rwg-admitted? rwg-plvl)))

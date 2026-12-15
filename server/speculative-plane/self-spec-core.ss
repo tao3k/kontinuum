@@ -475,7 +475,7 @@
         ;; with Stage XVIII-1 / XIX 0-ms Lineage AMX tile-filling escalation (`W -> 11` for
         ;; `B=12` under <=4.5 GB, `W -> 15` for `B=16` full `16x32` CLUT AMX on >=5.0 GB /
         ;; unbounded; cold `T=1` drafts strictly remain at `sc.window`).
-        (let*-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+        (let*-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-horizon-state)))
           (let* ((max-w (if (fx>= rwg-lvl 2) 0 (fxmin (fxmax 1 sc.window) rem-cap)))
                  (is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
                  (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch rwg-lvl))

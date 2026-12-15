@@ -727,7 +727,7 @@
                    (mesh-register-stratum ComposedStrataMesh. fp16-stratum)
                    ptq1-stratum)))
         (check (mesh-strata-count m4) => 4)
-        (check (mesh-classify-expert m4 50 #t) => +stratum-native-zero-copy+)
+        (check (mesh-classify-expert m4 50 #t) => +stratum-zero-copy+)
         (check (mesh-classify-expert m4 100 #f) => +stratum-compact-q2+)
         ;; 2. Plane-2 -> Plane-3 boundary command contract (accept valid, fail-closed on invalid)
         (let ((cmd (make-plane2-residency-cmd m4 3 2)))
@@ -756,11 +756,11 @@
             "csrc/include/platform/apple_silicon.h"
             "csrc/include/kont_metal_vpt_moe.h"
             "csrc/backends/metal/metal_vpt_q4_moe.m"))
-        (check (mesh-stratum-gpu-dtype m4 +stratum-native-zero-copy+) => 0)
+        (check (mesh-stratum-gpu-dtype m4 +stratum-zero-copy+) => 0)
         (check (mesh-stratum-gpu-dtype m4 +stratum-compact-q2+) => 1)
         (let ((m6 (mesh-register-stratum (mesh-register-stratum ComposedStrataMesh. ImportanceQuantZeroCopyStratum.) BlockQuantZeroCopyStratum.)))
-          (check (mesh-stratum-gpu-dtype m6 +stratum-native-iq4-xs+) => 2)
-          (check (mesh-stratum-gpu-dtype m6 +stratum-native-q4-k+) => 3))
+          (check (mesh-stratum-gpu-dtype m6 +stratum-iq4-xs+) => 2)
+          (check (mesh-stratum-gpu-dtype m6 +stratum-q4-k+) => 3))
         ;; 4. Inversion-of-control ActuatorPortProto + ComposableResidencyDriverProto + Stages
         (let* ((called 0)
                (staged-vpt 0)

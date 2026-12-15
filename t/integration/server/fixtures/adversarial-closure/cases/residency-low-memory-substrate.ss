@@ -133,13 +133,13 @@
         (check (length (.call orch .stage-names)) => 1)
         ;; Install async channel wave observer, push waves, shut down idempotently
         (let ((obs-fn #f))
-          (install-live-cadence-orchestrator! orch (lambda (fn) (set! obs-fn fn)) async?: #t)
+          (install-cadence-orchestrator! orch (lambda (fn) (set! obs-fn fn)) async?: #t)
           (check (procedure? obs-fn) => #t)
           (obs-fn 4 100)
           (obs-fn 4 120)
-          (shutdown-live-cadence-orchestrator!)
-          (shutdown-live-cadence-orchestrator!)
-          (check (live-cadence-orchestrator) => #f))
+          (shutdown-cadence-orchestrator!)
+          (shutdown-cadence-orchestrator!)
+          (check (current-cadence-orchestrator) => #f))
         ;; Post-shutdown dispatch and register fail closed
         (check (.call orch .closed?) => #t)
         (check (.call orch .dispatch-event! (hash)) => '())

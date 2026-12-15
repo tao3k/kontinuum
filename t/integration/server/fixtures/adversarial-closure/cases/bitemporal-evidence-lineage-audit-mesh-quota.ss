@@ -39,7 +39,7 @@
   (test-suite "Adversarial Fixture: Bi-Temporal, Evidence, Lineage, Audit, Mesh & Quota (REQ-DELC-22)"
 
     (test-case "RT-46: Off-lock invalidation callback (no self-deadlock), NaN price fail-closed, and monotonic reset epoch"
-      (let* ((fs (make-live-fact-store))
+      (let* ((fs (create-fact-store))
              (cb-epoch 0)
              (cb-ran? #f))
         (fact-store-upsert! fs "Q-1" #t 50.0 "ok-quote")
@@ -66,8 +66,8 @@
           (check (fact-store-get fs "Q-NAN") => #f))))
 
     (test-case "RT-47: Slice 51 anti-spoof endorsement, zero rejected resurrection, mid-flight decode seal fence, and close"
-      (let* ((fs (make-live-fact-store))
-             (es (make-live-evidence-store))
+      (let* ((fs (create-fact-store))
+             (es (create-evidence-store))
              (p1 (hash ("weights_id" 7) ("prefix_layer" 1) ("numeric_mode" 1) ("kv_layout" 1))))
         ;; Seed untrusted quarantined entry proposed by "alice"
         (evidence-store-seal! es 9001 (hash->producer-digest p1) 10 5 '("F-SEC") #t #t #t 12 "secret-claim"

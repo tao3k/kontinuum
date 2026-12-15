@@ -18,7 +18,7 @@
 ;;;     `:TENANT_DOMAIN:`) into position-independent `EMUU-KV` stratum descriptors
 ;;;     (eliminating positional `(car sections)` heuristics!).
 ;;;   - Computes exact transitive `:AFTER:` / `:DEPENDS_ON:` causal closure for
-;;;     `O(blast_radius)` `emmu-dred-invalidate-native!` (`OrgContractEmmuKvLayerSafety.lean`
+;;;     `O(blast_radius)` `emmu-dred-invalidate-direct!` (`OrgContractEmmuKvLayerSafety.lean`
 ;;;     Theorems OC-1..OC-5 & `[RED-NEG 102..105]`).
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO raw file I/O (caller supplies

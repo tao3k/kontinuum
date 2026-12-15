@@ -148,13 +148,13 @@
                 ((fx> ov 0) ov)
                 ((actor-exec-policy-installed?) (actor-exec-kv-slice-slabs))
                 (else (:- (vector-ref (%kv-cfg) 6) :fixnum)))))
-    (:- (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+    (:- (let-values (((adm? plvl madm?) (slice-residency-state)))
           (slice-residency-kv-slice-cap base adm? plvl madm?))
         :fixnum)))
 
 (def (active-has-victim? (active : :list) (now : :integer))
   => :boolean
-  (:- (let-values (((adm? plvl _madm?) (slice-residency-live-state)))
+  (:- (let-values (((adm? plvl _madm?) (slice-residency-state)))
         (let ((horizon-ms (slice-residency-victim-horizon-ms 2000 adm? plvl)))
           (let vlp ((xs active :- :list))
             => :boolean
@@ -210,7 +210,7 @@
         (lambda ()
           ;; Abort DRAM->HBM restore slice fail-closed if breaker tripped OPEN
           ;; or MemoryGovernor denied GPU admission (never copies into HBM under critical!).
-          (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+          (let-values (((adm? plvl madm?) (slice-residency-state)))
             (if (not (slice-residency-kv-restore-admissible? adm? plvl madm?))
               (begin
                 (atomic-fxbox-fetch-add! *kv-sliced-pressure-denials* 1 (memory-order relaxed))

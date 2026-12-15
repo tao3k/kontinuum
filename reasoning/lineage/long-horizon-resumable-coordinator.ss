@@ -464,7 +464,7 @@
       (cons 'handoff-ghost-tool-blocked (causal-handoff-ghost-tool-blocked handoff))
       (cons 'handoff-unclosed-think-blocked (causal-handoff-unclosed-think-blocked handoff))
       (cons 'config-fence-safe? (turn-config-fence-safe? cfence))
-      (cons 'config-live-gen (turn-config-fence-live-gen cfence))
+      (cons 'config-live-gen (turn-config-fence-active-gen cfence))
       (cons 'config-pinned-gen (turn-config-fence-pinned-gen cfence))
       (cons 'config-gdn-soft-limit (turn-config-fence-soft-limit cfence))
       (cons 'config-gdn-draining-pinned (turn-config-fence-draining-pinned-count cfence)))))

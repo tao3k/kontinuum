@@ -149,7 +149,7 @@
                    #f)))
     (values ok? status parsed)))
 
-(def (%fqr-execute-live-assignment
+(def (%fqr-execute-assignment
        td session-id target-node-id source-meta peer-ht quorum-term)
   (let* ((src-id (or (hash-get source-meta "node_id") "source-node"))
          (src-host (or (hash-get source-meta "host") (host-default-loopback-address)))
@@ -251,7 +251,7 @@
                                    (dst (cdar as))
                                    (p (hash-get peer-map dst)))
                               (loop (cdr as) (+ idx 1)
-                                    (cons (%fqr-execute-live-assignment
+                                    (cons (%fqr-execute-assignment
                                            td sid dst source-meta p
                                            (+ base-term idx))
                                           acc)))))

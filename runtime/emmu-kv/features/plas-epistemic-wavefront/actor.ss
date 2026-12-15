@@ -7,7 +7,7 @@
 ;;;
 ;;; Pure-Scheme Pillar-Three Expert Affinity Sketch, Spatial Expert Coalescing,
 ;;; Temporal Gray-Code Sequencing, Hardware-Aware UCT Selection, Hardware-Adaptive
-;;; Nursery Parallelism Policy (`NativeServerConvergencePolicy.`), Structured
+;;; Nursery Parallelism Policy (`ServerConvergencePolicy.`), Structured
 ;;; Nursery Delimited Epistemic Search, and Completion-Backed Burst-Draining
 ;;; Native `:std/actor` Wavefront Actor (`runtime/emmu-kv/features/plas-epistemic-wavefront/actor.ss`).
 ;;;
@@ -36,7 +36,7 @@
 
 (export
   proto:/kontinuum-plas-wavefront
-  NativeServerConvergencePolicy.
+  ServerConvergencePolicy.
   compute-adaptive-nursery-capacity
   compute-adaptive-nursery-workers
   resolve-adaptive-nursery-workers
@@ -68,7 +68,7 @@
 ;; 1. POO Policy Prototype & Hardware-Adaptive Nursery Parallelism Sizing
 ;; ============================================================================
 
-(.def (NativeServerConvergencePolicy. self)
+(.def (ServerConvergencePolicy. self)
   namespace:           'server/idwr-mesh
   feature:             'actor-full-server-convergence-protocol
   burst-drain-limit:   64
@@ -102,7 +102,7 @@
            (compute-adaptive-nursery-capacity pcores ecores vm-procs pressure))))
 
 (def (resolve-adaptive-nursery-workers (task-count : :fixnum)
-                                       policy: (pol : :t := NativeServerConvergencePolicy.))
+                                       policy: (pol : :t := ServerConvergencePolicy.))
   => :fixnum
   (if (fx<= task-count 0)
     0
@@ -418,7 +418,7 @@
                     0
                     #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f
                     0 0 0 0))
-         (blim    (fxmax 1 (:- (.@ NativeServerConvergencePolicy. burst-drain-limit) :fixnum)))
+         (blim    (fxmax 1 (:- (.@ ServerConvergencePolicy. burst-drain-limit) :fixnum)))
          (th
           (spawn-actor
             (lambda ()

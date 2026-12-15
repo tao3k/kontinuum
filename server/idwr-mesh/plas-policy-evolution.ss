@@ -34,7 +34,7 @@
         reset-active-stream-policies!
         plas-run-policy-evolution!
         plas-run-wavefront-budget-evolution!
-        plas-observe-live-decode-telemetry!
+        plas-observe-decode-telemetry!
         plas-online-telemetry-status
         plas-run-online-auto-evolve!
         plas-policy-lineage-rollback!
@@ -297,7 +297,7 @@
 ;; ============================================================================
 ;; Thin MESH Delegations to Top-Level `Runtime.evolution` Lineage & Telemetry
 ;; ============================================================================
-(def (plas-observe-live-decode-telemetry! model-id stream-metrics)
+(def (plas-observe-decode-telemetry! model-id stream-metrics)
   (lineage-registry-observe-telemetry!
     *plas-lineage-registry*
     (%canonical-model-id model-id)

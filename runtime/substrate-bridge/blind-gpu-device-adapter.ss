@@ -25,12 +25,12 @@
         ;; (zero OS forks at module load; overridden hermetically by
         ;; `with-host-os-probe-port-capability` / `with-total-hermetic-world`).
         (only-in :tao3k/kontinuum/std/lease/host-os-probe
-                 dock-native-host-os-probe-port-capability!))
+                 dock-host-os-probe-port-capability!))
 
-(export NativeBlindGpuDeviceCap.
-        dock-native-blind-gpu-device-capability!)
+(export DefaultBlindGpuDeviceCap.
+        dock-blind-gpu-device-capability!)
 
-(def NativeBlindGpuDeviceCap.
+(def DefaultBlindGpuDeviceCap.
   (make-blind-gpu-device-capability
     'native-c-blind-gpu-device
     c-kont-gpu-dev-create
@@ -49,12 +49,12 @@
 
 ;; Idempotent docking: installs the native hardware actuator onto the wait-free
 ;; `device.blind-gpu` capability slice if no provider (or force?: #t) is active.
-(def (dock-native-blind-gpu-device-capability! (force? : :boolean := #f)) => :void
+(def (dock-blind-gpu-device-capability! (force? : :boolean := #f)) => :void
   (when (or force? (not (active-blind-gpu-device-capability)))
-    (register-blind-gpu-device-capability! NativeBlindGpuDeviceCap.))
-  (dock-native-host-os-probe-port-capability! force?)
+    (register-blind-gpu-device-capability! DefaultBlindGpuDeviceCap.))
+  (dock-host-os-probe-port-capability! force?)
   (void))
 
 ;; Auto-dock once at substrate-edge module load so direct runtime callers work
 ;; seamlessly while tests can freely override via `with-blind-gpu-device-capability`.
-(dock-native-blind-gpu-device-capability!)
+(dock-blind-gpu-device-capability!)

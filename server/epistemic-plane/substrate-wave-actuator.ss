@@ -9,8 +9,8 @@
 ;;;                 deterministic transition tables;
 ;;;              2. `substrate-wave-actuator` implementing BOTH
 ;;;                 `WaveActuatorIface` AND `BatchedWaveActuatorIface`;
-;;;              3. Plane-1 CLOS-MOP (`LiveSubstrateEngine.`, `DfaForcedSpanRegime.`,
-;;;                 `LiveKbpBitPlaneRegime.`, `.mix` only) + Plane-2 lock-free
+;;;              3. Plane-1 CLOS-MOP (`SubstrateEngine.`, `DfaForcedSpanRegime.`,
+;;;                 `KbpBitPlaneRegime.`, `.mix` only) + Plane-2 lock-free
 ;;;                 symbol-keyed `clos-epoch-box-for` Actor-Fanout fast paths;
 ;;;              4. Live Executable Quint Trace-Refinement Checker matching
 ;;;                 `substrate_dfa_span_convergence.qnt` (`invMaster`).
@@ -43,7 +43,7 @@
 
   ;; 2. Concrete Plane-3 Live Substrate Implementations
   (struct-out dfa-substrate-oracle)
-  live-dfa-oracle-max-chunk
+  dfa-oracle-max-chunk
   make-dfa-substrate-oracle-iface
   make-table-dfa-substrate-oracle-iface
   (struct-out substrate-wave-actuator)
@@ -51,13 +51,13 @@
 
   ;; 3. Plane-1 CLOS-MOP Prototypes & Plane-2 Lock-Free Actor-Fanout Fast Paths
   DfaForcedSpanRegime.
-  LiveKbpBitPlaneRegime.
-  LiveSubstrateEngine.
-  (struct-out live-tier-selection-ctx)
+  KbpBitPlaneRegime.
+  SubstrateEngine.
+  (struct-out tier-selection-ctx)
   (struct-out dfa-auto-spec-req)
-  select-live-serving-tier           select-live-serving-tier$clos-generic
-  select-live-serving-tier-fast
-  select-live-serving-tier-inline
+  select-serving-tier           select-serving-tier$clos-generic
+  select-serving-tier-fast
+  select-serving-tier-inline
   admit-dfa-auto-spec-span?          admit-dfa-auto-spec-span?$clos-generic
   admit-dfa-auto-spec-span?-fast
 
@@ -104,7 +104,7 @@
    (max-chunk-b    : :t))
   final: #t)
 
-(def (live-dfa-oracle-max-chunk (o : dfa-substrate-oracle)) => :fixnum
+(def (dfa-oracle-max-chunk (o : dfa-substrate-oracle)) => :fixnum
   (atomic-fxbox-ref (dfa-substrate-oracle-max-chunk-b o) (memory-order acquire)))
 
 (def (%record-dfa-staged! (o : dfa-substrate-oracle) (k : :fixnum)) => :void
@@ -118,7 +118,7 @@
     (telemetry-sink-record-slot! default-substrate-telemetry-sink 1 k))
   (void))
 
-(def (%live-dfa-probe-forced! (self : dfa-substrate-oracle) _cur-tok
+(def (%dfa-probe-forced! (self : dfa-substrate-oracle) _cur-tok
                               (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
   (using (o self :- dfa-substrate-oracle)
     (let* ((vec-cap (fxmin cap (s32vector-length out-s32)))
@@ -153,7 +153,7 @@
                  i)))))
         (else 0)))))
 
-(def (%live-dfa-probe-closed! (self : dfa-substrate-oracle) _cur-tok
+(def (%dfa-probe-closed! (self : dfa-substrate-oracle) _cur-tok
                               (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
   (using (o self :- dfa-substrate-oracle)
     (let ((lim (fxmin 16 (fxmin cap (s32vector-length out-s32)))))
@@ -177,7 +177,7 @@
              0)))
         (else 0)))))
 
-(def (%live-dfa-advance! (self : dfa-substrate-oracle) (tok-id : :fixnum)) => :void
+(def (%dfa-advance! (self : dfa-substrate-oracle) (tok-id : :fixnum)) => :void
   (using (o self :- dfa-substrate-oracle)
     (cond
       ((procedure? o.step-fn)
@@ -189,16 +189,16 @@
            (set! o.cur-state (:- (cdr ent) :fixnum)))))))
   (void))
 
-(def (%live-dfa-reset! (self : dfa-substrate-oracle)) => :void
+(def (%dfa-reset! (self : dfa-substrate-oracle)) => :void
   (set! (dfa-substrate-oracle-cur-state self)
         (dfa-substrate-oracle-start-state self))
   (void))
 
 (implement SpanOracleIface dfa-substrate-oracle
-  (probe-forced-span! %live-dfa-probe-forced!)
-  (probe-closed-set!  %live-dfa-probe-closed!)
-  (advance-token!     %live-dfa-advance!)
-  (reset-oracle!      %live-dfa-reset!))
+  (probe-forced-span! %dfa-probe-forced!)
+  (probe-closed-set!  %dfa-probe-closed!)
+  (advance-token!     %dfa-advance!)
+  (reset-oracle!      %dfa-reset!))
 
 (def (make-dfa-substrate-oracle-iface dfa tok (vocab-size : :fixnum)
                                            (start-state : :fixnum := 0)
@@ -370,13 +370,13 @@
             unit-acceptance?:     #t)
         ToolCallRegime.))
 
-(def LiveKbpBitPlaneRegime.
+(def KbpBitPlaneRegime.
   (.mix (.o regime-symbol:       'live-kbp-progressive
             kbp-bilinear-exact?: #t
             zero-plane0-recomp?: #t)
         ProgressiveColdRegime.))
 
-(def LiveSubstrateEngine.
+(def SubstrateEngine.
   (.mix (.o engine-id:             'live-substrate-convergence-engine
             feature-name:          'live-substrate-convergence-kernel
             implementation-name:   'pure-scheme-live-substrate-dfa-kbp-convergence-kernel
@@ -386,7 +386,7 @@
             zero-ulp-exact?:       #t)
         BitPlaneFastWeightEngine.))
 
-(defstruct live-tier-selection-ctx
+(defstruct tier-selection-ctx
   ((l0-hit?             : :boolean)
    (fw-full-hit?        : :boolean)
    (fw-partial-hit?     : :boolean)
@@ -403,12 +403,12 @@
    (cold-per-tok   : :fixnum))
   final: #t)
 
-(.defgeneric select-live-serving-tier (engine regime ctx))
+(.defgeneric select-serving-tier (engine regime ctx))
 (.defgeneric admit-dfa-auto-spec-span? (engine regime req)
              (method-combination contract-and))
 
-(def (%select-live-tier-core (c : live-tier-selection-ctx)) => :symbol
-  (using (ctx c :- live-tier-selection-ctx)
+(def (%select-serving-tier-core (c : tier-selection-ctx)) => :symbol
+  (using (ctx c :- tier-selection-ctx)
     (cond
       (ctx.cold-bypass?       'tier-4-kbp-progressive)
       (ctx.l0-hit?            'tier-0-l0-exact)
@@ -425,42 +425,42 @@
                 req.forced-len req.rem-cap req.prefetch-q-cap req.cold-per-tok)
               0))))
 
-(defmethod/tracked (select-live-serving-tier (engine (prototype LiveSubstrateEngine.)) regime ctx)
-  (%select-live-tier-core (:- ctx live-tier-selection-ctx)))
+(defmethod/tracked (select-serving-tier (engine (prototype SubstrateEngine.)) regime ctx)
+  (%select-serving-tier-core (:- ctx tier-selection-ctx)))
 
-(defmethod/tracked (admit-dfa-auto-spec-span? (engine (prototype LiveSubstrateEngine.)) regime req)
+(defmethod/tracked (admit-dfa-auto-spec-span? (engine (prototype SubstrateEngine.)) regime req)
   (qualifier (contract-and))
   (%admit-dfa-auto-core (:- req dfa-auto-spec-req)))
 
-(def %select-live-tier-epoch-box (clos-epoch-box-for 'select-live-serving-tier))
-(def %select-live-tier-base-epoch
-  (atomic-fxbox-ref %select-live-tier-epoch-box (memory-order acquire)))
+(def %select-serving-tier-epoch-box (clos-epoch-box-for 'select-serving-tier))
+(def %select-serving-tier-base-epoch
+  (atomic-fxbox-ref %select-serving-tier-epoch-box (memory-order acquire)))
 (def %admit-dfa-auto-epoch-box (clos-epoch-box-for 'admit-dfa-auto-spec-span?))
 (def %admit-dfa-auto-base-epoch
   (atomic-fxbox-ref %admit-dfa-auto-epoch-box (memory-order acquire)))
-(def %live-substrate-clos-fallback-mu (make-completion-fifo-gate 'live-substrate-clos-fallback))
+(def %substrate-clos-fallback-mu (make-completion-fifo-gate 'substrate-clos-fallback))
 
-(def (select-live-serving-tier-fast engine regime (ctx : live-tier-selection-ctx)) => :symbol
-  (if (and (eq? engine LiveSubstrateEngine.)
-           (##fx= (atomic-fxbox-ref %select-live-tier-epoch-box (memory-order acquire))
-                  %select-live-tier-base-epoch))
-    (%select-live-tier-core ctx)
-    (:- (with-completion-fifo-gate %live-substrate-clos-fallback-mu
-          (select-live-serving-tier engine regime ctx))
+(def (select-serving-tier-fast engine regime (ctx : tier-selection-ctx)) => :symbol
+  (if (and (eq? engine SubstrateEngine.)
+           (##fx= (atomic-fxbox-ref %select-serving-tier-epoch-box (memory-order acquire))
+                  %select-serving-tier-base-epoch))
+    (%select-serving-tier-core ctx)
+    (:- (with-completion-fifo-gate %substrate-clos-fallback-mu
+          (select-serving-tier engine regime ctx))
         :symbol)))
 
-;; Zero-allocation (`0 B/op`) tier selection fast path avoiding `live-tier-selection-ctx`
-;; boxing when `LiveSubstrateEngine.` CLOS epoch is unchanged.
-(def (select-live-serving-tier-inline engine regime
+;; Zero-allocation (`0 B/op`) tier selection fast path avoiding `tier-selection-ctx`
+;; boxing when `SubstrateEngine.` CLOS epoch is unchanged.
+(def (select-serving-tier-inline engine regime
                                       (l0-hit? : :boolean)
                                       (fw-full-hit? : :boolean)
                                       (fw-partial-hit? : :boolean)
                                       (dfa-forced-len : :fixnum)
                                       (has-suffix-drafter? : :boolean)
                                       (cold-bypass? : :boolean)) => :symbol
-  (if (and (eq? engine LiveSubstrateEngine.)
-           (##fx= (atomic-fxbox-ref %select-live-tier-epoch-box (memory-order acquire))
-                  %select-live-tier-base-epoch))
+  (if (and (eq? engine SubstrateEngine.)
+           (##fx= (atomic-fxbox-ref %select-serving-tier-epoch-box (memory-order acquire))
+                  %select-serving-tier-base-epoch))
     (cond
       (cold-bypass?                                    'tier-4-kbp-progressive)
       (l0-hit?                                         'tier-0-l0-exact)
@@ -468,20 +468,20 @@
       (fw-partial-hit?                                 'tier-2-fastweight-mcone)
       ((or (fx> dfa-forced-len 0) has-suffix-drafter?) 'tier-3-dfa-span-first)
       (else                                            'tier-4-kbp-progressive))
-    (:- (with-completion-fifo-gate %live-substrate-clos-fallback-mu
-          (select-live-serving-tier
+    (:- (with-completion-fifo-gate %substrate-clos-fallback-mu
+          (select-serving-tier
             engine regime
-            (make-live-tier-selection-ctx
+            (make-tier-selection-ctx
               l0-hit? fw-full-hit? fw-partial-hit?
               dfa-forced-len has-suffix-drafter? cold-bypass?)))
         :symbol)))
 
 (def (admit-dfa-auto-spec-span?-fast engine regime (req : dfa-auto-spec-req)) => :boolean
-  (if (and (eq? engine LiveSubstrateEngine.)
+  (if (and (eq? engine SubstrateEngine.)
            (##fx= (atomic-fxbox-ref %admit-dfa-auto-epoch-box (memory-order acquire))
                   %admit-dfa-auto-base-epoch))
     (%admit-dfa-auto-core req)
-    (:- (with-completion-fifo-gate %live-substrate-clos-fallback-mu
+    (:- (with-completion-fifo-gate %substrate-clos-fallback-mu
           (admit-dfa-auto-spec-span? engine regime req))
         :boolean)))
 

@@ -139,7 +139,7 @@
              (mdig #x4B4F4E5439393939))
         (unwind-protect
           (begin
-            (reset-live-spec-memo-index!)
+            (reset-spec-memo-index!)
             (refresh-serve-dynamic-config-cache! rt)
             ;; 1. Default mounted config has trace-jit-enabled = #f -> fail-closed gossip & policy
             (let ((pol0 (spec-cascade-active-epistemic-policy))
@@ -182,5 +182,5 @@
                         (check (hash-get ea1 "trace_jit_enabled") => #t)
                         (check (hash-get ea1 "trace_jit_min_distinct_sessions") => 3))))))))
           (begin
-            (reset-live-spec-memo-index!)
+            (reset-spec-memo-index!)
             (install-active-serve-dynamic-config! prev)))))))

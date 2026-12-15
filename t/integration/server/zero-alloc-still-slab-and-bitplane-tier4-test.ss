@@ -270,9 +270,9 @@
                          (reverse acc)
                          (let ((p (dec.eval-msb-plane!
                                     (string-append "req-iso-" (number->string i)) i 77)))
-                           (check (fx<= (live-kbp-decoder-cached-count dec-raw) 4) => #t)
+                           (check (fx<= (kbp-decoder-cached-count dec-raw) 4) => #t)
                            (lp (fx+ i 1) (cons p acc)))))))
-                (let ((st0 (live-kbp-decoder-stats dec-raw)))
+                (let ((st0 (kbp-decoder-stats dec-raw)))
                   (check (cdr (assq 'plane0-evals st0)) => 12)
                   (check (fx<= (cdr (assq 'cached-residuals st0)) 4) => #t)
                   (check (cdr (assq 'cache-evictions st0)) => 8)
@@ -296,12 +296,12 @@
                         (check (lsb-upgrade-result-final-text ur) => "beta")
                         (check (lsb-upgrade-result-status ur) => 'ok)))
                     ups)
-                  (let ((st1 (live-kbp-decoder-stats dec-raw)))
+                  (let ((st1 (kbp-decoder-stats dec-raw)))
                     (check (cdr (assq 'cached-residuals st1)) => 0)
                     (check (cdr (assq 'plane0-recompute-ops st1)) => 0)))))))))
 
     (test-case "6. End-to-end Tier-4 live convergence accurately records Plane-1 skips, upgrades & 0 recompute"
-      (reset-live-substrate-telemetry!)
+      (reset-substrate-telemetry!)
       (reset-serving-convergence-telemetry!)
       (let ((sup (start-serving-convergence-supervisor!)))
         (try
@@ -320,14 +320,14 @@
                                  (lambda (_id) "alpha") '(-1)
                                  (s64vector 256 64 32 16) 20000000 #f))
                      (rcpt     (execute-serving-convergence-turn-direct! sup treq))
-                     (dst      (live-kbp-decoder-stats dec-raw)))
+                     (dst      (kbp-decoder-stats dec-raw)))
                 (check (serving-convergence-turn-receipt-status rcpt) => 'ok)
                 (check (serving-convergence-turn-receipt-tier-served rcpt) => 'tier-4-kbp-progressive)
                 (check (serving-convergence-turn-receipt-kbp-plane1-skipped? rcpt) => #t)
                 (check (serving-convergence-turn-receipt-plane0-recomp-ops rcpt) => 0)
                 (check (serving-convergence-turn-receipt-refinement-ok? rcpt) => #t)
                 (check (serving-convergence-turn-receipt-lease-conserved? rcpt) => #t)
-                (check (live-sse-emitter-done-count em-raw) => 1)
+                (check (sse-emitter-done-count em-raw) => 1)
                 (check (fx> (cdr (assq 'plane1-skips dst)) 0) => #t)
                 (check (cdr (assq 'plane0-recompute-ops dst)) => 0))))
           ;; Part B: Tight-margin fixture -> Plane-1 UPGRADED (flips winner 0 -> 1, 0 recompute)
@@ -345,17 +345,17 @@
                                  (lambda (_id) "beta") '(-1)
                                  (s64vector 256 64 32 16) 20000000 #f))
                      (rcpt     (execute-serving-convergence-turn-direct! sup treq))
-                     (dst      (live-kbp-decoder-stats dec-raw)))
+                     (dst      (kbp-decoder-stats dec-raw)))
                 (check (serving-convergence-turn-receipt-status rcpt) => 'ok)
                 (check (serving-convergence-turn-receipt-tier-served rcpt) => 'tier-4-kbp-progressive)
                 (check (serving-convergence-turn-receipt-kbp-plane1-skipped? rcpt) => #f)
                 (check (serving-convergence-turn-receipt-plane0-recomp-ops rcpt) => 0)
                 (check (serving-convergence-turn-receipt-output-text rcpt) => "beta")
                 (check (serving-convergence-turn-receipt-refinement-ok? rcpt) => #t)
-                (check (live-sse-emitter-done-count em-raw) => 1)
+                (check (sse-emitter-done-count em-raw) => 1)
                 (check (fx> (cdr (assq 'plane1-upgrades dst)) 0) => #t)
                 (check (cdr (assq 'plane0-recompute-ops dst)) => 0))))
-          (let ((sub-snap (live-substrate-telemetry-snapshot))
+          (let ((sub-snap (substrate-telemetry-snapshot))
                 (conv-snap (serving-convergence-telemetry-snapshot)))
             (check (fx> (cdr (assq 'kbp-plane1-skips sub-snap)) 0) => #t)
             (check (fx> (cdr (assq 'kbp-plane1-upgrades sub-snap)) 0) => #t)
@@ -369,7 +369,7 @@
 ;; ============================================================================
 
 (define-algorithm-spec ZeroAllocStillSlabSpec. [AlgorithmVerificationSpec.]
-  (engine: LiveSubstrateEngine.)
+  (engine: SubstrateEngine.)
   (feature: 'live-substrate-convergence-kernel)
 
   (properties

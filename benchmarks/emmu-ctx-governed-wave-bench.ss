@@ -205,7 +205,7 @@
         (close-convergence-zerospill-wave-engine! eng)))))
 
 (def (main . args)
-  (let ((uma (probe-live-uma-headroom)))
+  (let ((uma (probe-uma-headroom)))
     (displayln "=== Live Native Mach VM UMA Headroom Probe ===")
     (displayln "  ok=" (cdr (assq 'ok? uma))
                "  live_avail_mib=" (cdr (assq 'live-avail-mib uma))

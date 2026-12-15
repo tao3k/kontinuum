@@ -88,7 +88,7 @@
                "Qwen2.5-3B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
                8 512 256 kv-bytes 16 64
                (make-hash-table) (make-hash-table)
-               (make-live-fact-store)
+               (create-fact-store)
                (create-graph-kv-store)
                #f
                (make-completion-fifo-gate 'kont-q) #f '()

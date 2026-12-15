@@ -34,7 +34,7 @@
    (edb-fact-count     : :fixnum))
   final: #t)
 
-(def (%make-live-c4-datalog-program)
+(def (%make-c4-datalog-program)
   (relational-program
    ;; Base EDB relations
    (relation node_meta (nid stratum is_suffix) '())
@@ -120,30 +120,30 @@
 ;; acquire/release atomic-box publication, and open per-call isolated sessions
 ;; under completion-fifo-gate protection so concurrent actors never race on lazy
 ;; POO slots of the shared program descriptor while Datalog evaluation runs off-gate.
-(def %live-c4-datalog-gate (make-completion-fifo-gate 'c4-ascent-live-prog))
-(def %live-c4-datalog-prog-box (make-atomic-box #f))
+(def %c4-datalog-gate (make-completion-fifo-gate 'c4-ascent-live-prog))
+(def %c4-datalog-prog-box (make-atomic-box #f))
 
-(def (%open-cached-live-c4-datalog-session)
-  (with-completion-fifo-gate %live-c4-datalog-gate
-    (let ((prog (or (atomic-box-ref %live-c4-datalog-prog-box (memory-order acquire))
-                    (let ((p (%make-live-c4-datalog-program)))
-                      (atomic-box-set! %live-c4-datalog-prog-box p (memory-order release))
+(def (%open-cached-c4-datalog-session)
+  (with-completion-fifo-gate %c4-datalog-gate
+    (let ((prog (or (atomic-box-ref %c4-datalog-prog-box (memory-order acquire))
+                    (let ((p (%make-c4-datalog-program)))
+                      (atomic-box-set! %c4-datalog-prog-box p (memory-order release))
                       p))))
       (relational-open-program-session prog))))
 
 ;; Bounded (64-entry) exact canonical-EDB memoization with wait-free immutable
 ;; snapshot hits, monotonic reset-epoch fencing against stale post-reset inserts,
 ;; and single-entry FIFO eviction eliminating full-table wipe cliffs.
-(def +live-c4-memo-cap+ 64)
-(def %live-c4-memo-gate (make-completion-fifo-gate 'c4-ascent-live-memo))
+(def +c4-memo-cap+ 64)
+(def %c4-memo-gate (make-completion-fifo-gate 'c4-ascent-live-memo))
 (defstruct %c4-memo-state
   (table
    (order : :list))
   final: #t)
-(def %live-c4-memo-snap-box (make-atomic-box (%c4-memo-state (make-hash-table) '())))
-(def %live-c4-memo-epoch (make-atomic-fxbox 0))
-(def %live-c4-memo-hits (make-atomic-fxbox 0))
-(def %live-c4-memo-misses (make-atomic-fxbox 0))
+(def %c4-memo-snap-box (make-atomic-box (%c4-memo-state (make-hash-table) '())))
+(def %c4-memo-epoch (make-atomic-fxbox 0))
+(def %c4-memo-hits (make-atomic-fxbox 0))
+(def %c4-memo-misses (make-atomic-fxbox 0))
 
 (def (%copy-memo-hash-with-fifo (src :~ hash-table?) (order : :list) (key : :string) (val : c4-ascent-analysis))
   (let ((dst (make-hash-table)))
@@ -153,7 +153,7 @@
         (hash-put! dst key val)
         (values dst order))
       (let* ((next-order
-              (if (and (fx>= (hash-length dst) +live-c4-memo-cap+) (pair? order))
+              (if (and (fx>= (hash-length dst) +c4-memo-cap+) (pair? order))
                 (begin
                   (hash-remove! dst (car order))
                   (append (cdr order) (list key)))
@@ -163,18 +163,18 @@
 
 (def (c4-ascent-memo-reset!)
   => :void
-  (with-completion-fifo-gate %live-c4-memo-gate
-    (atomic-fxbox-fetch-add! %live-c4-memo-epoch 1 (memory-order acquire-release))
-    (atomic-box-set! %live-c4-memo-snap-box
+  (with-completion-fifo-gate %c4-memo-gate
+    (atomic-fxbox-fetch-add! %c4-memo-epoch 1 (memory-order acquire-release))
+    (atomic-box-set! %c4-memo-snap-box
                      (%c4-memo-state (make-hash-table) '())
                      (memory-order release)))
-  (atomic-fxbox-set! %live-c4-memo-hits 0 (memory-order release))
-  (atomic-fxbox-set! %live-c4-memo-misses 0 (memory-order release))
+  (atomic-fxbox-set! %c4-memo-hits 0 (memory-order release))
+  (atomic-fxbox-set! %c4-memo-misses 0 (memory-order release))
   (void))
 
 (def (c4-ascent-memo-stats)
-  (hash ("memo_hits" (atomic-fxbox-ref %live-c4-memo-hits (memory-order acquire)))
-        ("memo_misses" (atomic-fxbox-ref %live-c4-memo-misses (memory-order acquire)))))
+  (hash ("memo_hits" (atomic-fxbox-ref %c4-memo-hits (memory-order acquire)))
+        ("memo_misses" (atomic-fxbox-ref %c4-memo-misses (memory-order acquire)))))
 
 (def (%len-tag (s : :string))
   => :string
@@ -255,16 +255,16 @@
   (let* ((memo-key (%build-ascent-canonical-edb-key
                      nodes-tbl emit-ids mutated-ids current-spine-hash active-session-spines
                      get-stratum get-suffix? get-parents get-deps get-supersedes))
-         (obs-epoch (atomic-fxbox-ref %live-c4-memo-epoch (memory-order acquire)))
-         (snap-st   (atomic-box-ref %live-c4-memo-snap-box (memory-order acquire)))
+         (obs-epoch (atomic-fxbox-ref %c4-memo-epoch (memory-order acquire)))
+         (snap-st   (atomic-box-ref %c4-memo-snap-box (memory-order acquire)))
          (snap      (and (%c4-memo-state? snap-st) (%c4-memo-state-table snap-st)))
          (cached    (and (hash-table? snap) (hash-get snap memo-key))))
     (if (c4-ascent-analysis? cached)
       (begin
-        (atomic-fxbox-fetch-add! %live-c4-memo-hits 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! %c4-memo-hits 1 (memory-order relaxed))
         cached)
       (begin
-        (atomic-fxbox-fetch-add! %live-c4-memo-misses 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! %c4-memo-misses 1 (memory-order relaxed))
         (let* ((id->num (make-hash-table))
          (num->id (make-hash-table))
          (next-num 1)
@@ -318,7 +318,7 @@
     (let* ((edb-count (fx+ (length meta-rows) (length parent-rows) (length dep-rows)
                            (length sup-rows) (length mut-rows) (length view-rows)
                            (length spine-rows)))
-           (sess (%open-cached-live-c4-datalog-session)))
+           (sess (%open-cached-c4-datalog-session)))
       (relational-program-transaction!
         sess
         `((node_meta . ,meta-rows)
@@ -344,16 +344,16 @@
              (deads  (decode-sorted 'dead_override num->id))
              (peers  (decode-sorted 'shared_spine_peer num->peer))
              (ans    (make-c4-ascent-analysis cycles invs pics deads peers edb-count)))
-        (with-completion-fifo-gate %live-c4-memo-gate
-          (when (fx= obs-epoch (atomic-fxbox-ref %live-c4-memo-epoch (memory-order acquire)))
-            (let ((cur-st (:- (atomic-box-ref %live-c4-memo-snap-box (memory-order relaxed))
+        (with-completion-fifo-gate %c4-memo-gate
+          (when (fx= obs-epoch (atomic-fxbox-ref %c4-memo-epoch (memory-order acquire)))
+            (let ((cur-st (:- (atomic-box-ref %c4-memo-snap-box (memory-order relaxed))
                               %c4-memo-state)))
               (let-values (((next-tbl next-order)
                             (%copy-memo-hash-with-fifo
                               (%c4-memo-state-table cur-st)
                               (%c4-memo-state-order cur-st)
                               memo-key ans)))
-                (atomic-box-set! %live-c4-memo-snap-box
+                (atomic-box-set! %c4-memo-snap-box
                                  (%c4-memo-state next-tbl next-order)
                                  (memory-order release))))))
         ans)))))))

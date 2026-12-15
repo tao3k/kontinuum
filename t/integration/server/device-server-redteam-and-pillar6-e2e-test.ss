@@ -55,7 +55,7 @@
 
     (test-case "Part A: Server Red-Team Blue-Team Hardening (RT-6..RT-9) & Pillar 6 Algebra"
       ;; A1 (RT-6a/b/c): Pareto-KDT live audit polarity, serialized admit/switch, cross-backend rejection
-      (let ((tbl (install-live-pareto-kdt-governor! "metal" #t)))
+      (let ((tbl (install-pareto-kdt-governor! "metal" #t)))
         (try
           ;; RT-6a: audit-0ulp? = #t MUST install custody=1 AND all 4 baseline segments is-0ulp?=#t!
           (check (kdt-word-custody (pareto-kdt-table-gen-word tbl)) => 1)
@@ -97,7 +97,7 @@
             (when (fx= (kdt-word-custody (pareto-kdt-table-gen-word tbl)) 1)
               (check (kdt-segment-is-0ulp? (pareto-kdt-table-active-segment tbl 1)) => #t)))
           (finally
-            (shutdown-live-pareto-kdt-governor!))))
+            (shutdown-pareto-kdt-governor!))))
 
       ;; A2 (RT-7a/b): Probationary Distiller purge-epoch TOCTOU fence & k=1 drift detection
       (let* ((d   (probationary-distiller-create 32 1 8))
@@ -221,7 +221,7 @@
              (fix-dir   (%resolve-flight-ops-fix-dir))
              (port      (fx+ 19970 (fxmodulo (getpid) 20)))
              (base-url  (format "http://127.0.0.1:%a" port)))
-        (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 2048)))
+        (let-values (((httpd rt) (start-decision-head-http-server! model-dir port "q4_0" 2048)))
           (unwind-protect
             (let* ((target   (make-default-scenario-server-target base-url: base-url))
                    (manifest (load-scenario-fixture-suite fix-dir))

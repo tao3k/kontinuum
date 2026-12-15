@@ -319,7 +319,7 @@
                            (fx+ (track-switch-coordinator-hibernates-ok sw) 1))))
                      ;; Live host OS headroom check BEFORE rehydrating incoming track
                      (let-values (((_tot-mib avail-mib pressure) (host-os-memory-headroom-snapshot)))
-                       (floor-governor-update-live-telemetry! gov avail-mib pressure)
+                       (floor-governor-update-telemetry! gov avail-mib pressure)
                        (let* ((req-nom? (.@ pol require-nominal-for-rehydrate?))
                               (press-ok? (and (fx> avail-mib 0)
                                               (not (eq? pressure 'critical))

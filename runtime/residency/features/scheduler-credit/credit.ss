@@ -168,7 +168,7 @@
             (values #t '())
             ;; runtime invariant: Fail closed before debiting 4D stock or hibernating parked
             ;; continuations when ResidencyWaveGuard breaker is OPEN / critical!
-            (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+            (let-values (((adm? plvl madm?) (slice-residency-state)))
               (if (not (slice-residency-credit-admissible? adm? plvl madm?))
                 (begin
                   (atomic-fxbox-fetch-add! *credit-pressure-denials* 1 (memory-order relaxed))
@@ -283,7 +283,7 @@
     (using (c cs :- %server-credit-state)
       (let ((ns (or (credit-ledger-node-stats c.ledger +LOCAL-CREDIT-NODE+) '())))
         (hash ("enabled" #t)
-              ("native_concurrent_table" +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+)
+              ("native_concurrent_table" +CREDIT-STOCK-CONCURRENT-TABLE+)
               ("conserved" (and (%al-get ns 'conserved #t) #t))
               ("admitted" (lease-stat-slot-admitted c.stat-slab))
               ("deferred" (lease-stat-slot-deferred c.stat-slab))
@@ -479,7 +479,7 @@
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
       (:- (with-completion-fifo-gate c.vsync-mu
-            (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+            (let-values (((adm? plvl madm?) (slice-residency-state)))
               (let ((eff-p (fxmax (fxmax 0 host-pressure) plvl))
                     (fg-w  (fxmax 0 fg-waiting)))
                 (frame-quantum-bank-fg-waiting-set! c.frame-bank fg-w)

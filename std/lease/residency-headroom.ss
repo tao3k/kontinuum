@@ -56,7 +56,7 @@
         classify-os-pressure-from-avail-pct
         apply-os-pressure-sample
         select-tdp-paced-qos-tier
-        live-available-ram-admit?)
+        available-ram-admit?)
 
 (define-type PlatformHeadroomPolicyRecord
   (.cc (.mix (Record policy-id: [String]
@@ -163,7 +163,7 @@
                           (else (= mib-req 0))))
            (eff-aux?  (or (> aux-req 0) reh-aux?))
            (live-ok?  (or (not (and (exact-integer? live-av) (> mib-req 0) (> os-rsv 0)))
-                          (live-available-ram-admit? mib-req live-av os-rsv pressure))))
+                          (available-ram-admit? mib-req live-av os-rsv pressure))))
       (and valid-role?
            live-ok?
            (or (not eff-aux?) (not (eq? pressure 'warn)))
@@ -196,7 +196,7 @@
                  (not (memq res-kind '(weight-spine layer-slice delc-kv scratch))))
         (set! out (cons (cons 'unattributed-residency-role mib-req) out)))
       (when (and (exact-integer? live-av) (> mib-req 0) (> os-rsv 0)
-                 (not (live-available-ram-admit? mib-req live-av os-rsv pressure)))
+                 (not (available-ram-admit? mib-req live-av os-rsv pressure)))
         (set! out (cons (cons 'live-ram-headroom-breached live-av) out)))
       (when (and eff-aux? (eq? pressure 'warn))
         (set! out (cons (cons 'os-pressure-warn-deny-aux pressure) out)))
@@ -454,7 +454,7 @@
 ;;; Live Available-RAM Multi-Session Admission Gate (`REQ-EMMU-60`):
 ;;; Even if static `(total - reserve)` could fit a model, fail closed if
 ;;; concurrent OS apps/sessions leave `live-avail-mib < model-mib + min-headroom-mib`.
-(def (live-available-ram-admit? (model-mib : :fixnum)
+(def (available-ram-admit? (model-mib : :fixnum)
                                 (live-avail-mib : :fixnum)
                                 (min-headroom-mib : :fixnum)
                                 (pressure-level : :symbol))

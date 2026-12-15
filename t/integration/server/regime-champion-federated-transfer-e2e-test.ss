@@ -57,7 +57,7 @@
                   name m m '#() arena eng bctx bctx radix
                   8 256 blocks bpb 16 64
                   (make-hash-table) (make-hash-table)
-                  (make-live-fact-store) (create-graph-kv-store) #f
+                  (create-fact-store) (create-graph-kv-store) #f
                   (make-completion-fifo-gate 'rcft-q) #f '()
                   (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -130,7 +130,7 @@
             void
             (lambda ()
               (let-values (((orch _ctrl)
-                            (build-live-server-cadence-orchestrator
+                            (build-server-cadence-orchestrator
                               st #f
                               cadence-waves:    1
                               actuator-every:   1
@@ -192,7 +192,7 @@
                   void
                   (lambda ()
                     (let-values (((orch _ctrl)
-                                  (build-live-server-cadence-orchestrator
+                                  (build-server-cadence-orchestrator
                                     st #f
                                     cadence-waves:    1
                                     actuator-every:   1
@@ -224,7 +224,7 @@
                 void
                 (lambda ()
                   (let-values (((orch _ctrl)
-                                (build-live-server-cadence-orchestrator
+                                (build-server-cadence-orchestrator
                                   st #f
                                   cadence-waves:    1
                                   actuator-every:   1
@@ -348,7 +348,7 @@
                                      (rmem  (make-regime-champion-memory (:- (.@ tri rules) :list)))
                                      (fmut  (make-federated-shadow-mutator inb-b (lambda () ep) 'federated-shadow-eval 4 16 50 rmem)))
                                 (let-values (((orch _ctrl)
-                                              (build-live-server-cadence-orchestrator
+                                              (build-server-cadence-orchestrator
                                                 st #f
                                                 cadence-waves:    1
                                                 actuator-every:   1
@@ -421,7 +421,7 @@
                               cooldown-epochs: 2 host-reserve-bytes: min-r
                               predicted-tok-s: 120 predicted-host-avail-bytes: (* 8 mib))
                           OverclockStrategyCandidate.))
-             (base  (.mix (.o name: 'steady-base lane-weights: default-live-server-lane-weights
+             (base  (.mix (.o name: 'steady-base lane-weights: default-server-lane-weights
                               cooldown-epochs: 2 host-reserve-bytes: min-r
                               predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
                           OverclockStrategyCandidate.))
@@ -473,7 +473,7 @@
                               cooldown-epochs: 2 host-reserve-bytes: min-r
                               predicted-tok-s: 125 predicted-host-avail-bytes: (* 8 mib))
                           OverclockStrategyCandidate.))
-             (base  (.mix (.o name: 'steady-base lane-weights: default-live-server-lane-weights
+             (base  (.mix (.o name: 'steady-base lane-weights: default-server-lane-weights
                               cooldown-epochs: 2 host-reserve-bytes: min-r
                               predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
                           OverclockStrategyCandidate.))
@@ -539,7 +539,7 @@
                               cooldown-epochs: 2 host-reserve-bytes: min-r
                               predicted-tok-s: 128 predicted-host-avail-bytes: (* 8 mib))
                           OverclockStrategyCandidate.))
-             (base  (.mix (.o name: 'steady-base lane-weights: default-live-server-lane-weights
+             (base  (.mix (.o name: 'steady-base lane-weights: default-server-lane-weights
                               cooldown-epochs: 2 host-reserve-bytes: min-r
                               predicted-tok-s: 100 predicted-host-avail-bytes: (* 8 mib))
                           OverclockStrategyCandidate.)))

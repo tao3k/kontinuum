@@ -68,7 +68,7 @@
   epistemic-chat-logit-entropy-sensor
   epistemic-chat-attach-logit-entropy-sensor!
   epistemic-chat-detach-logit-entropy-sensor!
-  epistemic-chat-poll-live-entropy!
+  epistemic-chat-poll-entropy!
   epistemic-chat-poll-dual-sensor-entropy!
   epistemic-chat-logit-entropy-sensor-stats
   with-epistemic-chat-logit-entropy-sensor
@@ -353,7 +353,7 @@
 ;; Poll fresh live silicon Shannon entropy from `drv`'s attached `LogitEntropySensor.`
 ;; (`Theorem LE-3` monotonic GPU wave-nonce freshness).
 ;; Returns `(values fresh? max-h-bits spine-h-bits min-margin)`.
-(def (epistemic-chat-poll-live-entropy! (drv : epistemic-chat-driver) (B : :fixnum := 1))
+(def (epistemic-chat-poll-entropy! (drv : epistemic-chat-driver) (B : :fixnum := 1))
   (let ((sens (epistemic-chat-logit-entropy-sensor drv)))
     (if sens
       (logit-entropy-sensor-poll-wave! (:- sens logit-entropy-sensor) B)
@@ -369,7 +369,7 @@
        (drv : epistemic-chat-driver)
        (B : :fixnum := 1)
        (last-pruner-nonce : :fixnum := 0))
-  (let-values (((fresh? max-h spine-h min-mrg) (epistemic-chat-poll-live-entropy! drv B)))
+  (let-values (((fresh? max-h spine-h min-mrg) (epistemic-chat-poll-entropy! drv B)))
     (if fresh?
       (values #t max-h spine-h min-mrg 'logit-sensor last-pruner-nonce)
       (let ((prn (jacobi-device-driver-pruner-opt (epistemic-chat-driver-jdrv drv))))
@@ -491,7 +491,7 @@
   apply-entropy-wave!:   epistemic-chat-apply-entropy-governor-wave!
   attach-entropy-sensor!: epistemic-chat-attach-logit-entropy-sensor!
   detach-entropy-sensor!: epistemic-chat-detach-logit-entropy-sensor!
-  poll-live-entropy!:     epistemic-chat-poll-live-entropy!
+  poll-live-entropy!:     epistemic-chat-poll-entropy!
   poll-dual-sensor!:      epistemic-chat-poll-dual-sensor-entropy!
   entropy-sensor-stats:   epistemic-chat-logit-entropy-sensor-stats
   attach-auto-entropy!:   epistemic-chat-attach-autonomous-entropy-loop!

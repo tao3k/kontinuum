@@ -14,8 +14,8 @@
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
-                 exec-residency-live-decode-wave-admit?
-                 exec-residency-live-prewarm-admit?)
+                 exec-residency-current-decode-wave-admit?
+                 exec-residency-current-prewarm-admit?)
         "device-program.ss"
         "device-program-waves.ss"
         :tao3k/kontinuum/profiles/platforms/platform-profile
@@ -94,7 +94,7 @@
 (def (gpu-prog-run-step! prog tenc tok temp seed meta4 (pruner #f)
                          (tok1-opt #f) (out1-opt #f) (st4-opt #f)
                          (super32-bank #f))
-  (if (not (exec-residency-live-decode-wave-admit?))
+  (if (not (exec-residency-current-decode-wave-admit?))
     -1
     (let* ((nops (gpu-prog-op-count prog))
            (p0   (gpu-prog-pos prog))
@@ -145,7 +145,7 @@
 ;; rather than a legacy static 64 ceiling) in ONE GPU wave (`save_rec = 0`).
 (def (gpu-prog-sync-forced-span! prog tenc (toks-s32 : :s32vector) (n : :fixnum)
                                  (run-lmhead : :fixnum := 1)) => :fixnum
-  (if (or (fx<= n 0) (not (exec-residency-live-decode-wave-admit?)))
+  (if (or (fx<= n 0) (not (exec-residency-current-decode-wave-admit?)))
     -1
     (let* ((_cap (gpu-prog-ensure-batch-capacity! prog n))
            (nops (gpu-prog-op-count prog))
@@ -513,7 +513,7 @@
                 (let* ((raw-res (c4-rewriter-stack-with-pvm-suspended
                                   rw-stack tenc
                                   (lambda ()
-                                    (persistent-megakernel-live-autotune!
+                                    (persistent-megakernel-autotune!
                                       prog tenc (:- b persistent-megakernel-bank)
                                       op-start: op-start op-end: op-end
                                       probe-buf: probe-buf probe-len: probe-len
@@ -707,7 +707,7 @@
                                      autotune-pvm?: (autotune-pvm? #f)
                                      pvm-bank:      (pvm-bank #f)
                                      pvm-budget-ms: (pvm-budget-ms +prewarm-autolock-default-budget-ms+))
-  (if (not (exec-residency-live-prewarm-admit?))
+  (if (not (exec-residency-current-prewarm-admit?))
     '(0 . 0)
     (let ((work
          (lambda ()
@@ -762,7 +762,7 @@
                              "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b" "mg_gdn_rmsnorm_gate_b"))))
                      ;; Optional in-process E-Graph Top-3 PSO live auto-locking on cold-resident weights
                      (when (and autotune-pvm? (persistent-megakernel-bank? pvm-bank))
-                       (persistent-megakernel-live-autotune!
+                       (persistent-megakernel-autotune!
                          prog tenc (:- pvm-bank persistent-megakernel-bank)
                          budget-ms: pvm-budget-ms lock-winner?: #t)))
                    (lambda ()

@@ -131,7 +131,7 @@
          (cur-ep (max (%victim-race-epoch v) req-ep)))
     (cond
      ((fx= verb +bs-verb-steal+)
-      (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+      (let-values (((adm? madm? plvl) (mesh-residency-state)))
         (let* ((raw-lms (let ((x (bs-frame-lease-ms pl))) (if (fx> x 0) x v.default-lease)))
                (lms (mesh-residency-branch-lease-ms raw-lms adm? madm? plvl))
                (dl  (+ (%now-ns) (* lms 1000000))))
@@ -286,7 +286,7 @@
                               actor-name: (aname : :string := "kontinuum-branch/steal")
                               min-race-epoch: (min-ep 0)
                               lease-ms: (lease-ms : :fixnum := 5000))
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (if (not (mesh-residency-branch-steal-admissible? adm? madm? plvl))
       (begin
         (%bs-inc-suppression!)

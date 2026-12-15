@@ -36,7 +36,7 @@
     "pure-spec-test" #f #f (vector) #f #f #f #f (radix-create 'pure-arena 8)
     4 64 8 64 4 32
     (make-hash-table) (make-hash-table)
-    (make-live-fact-store) (create-graph-kv-store) #f
+    (create-fact-store) (create-graph-kv-store) #f
     (make-completion-fifo-gate 'test-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

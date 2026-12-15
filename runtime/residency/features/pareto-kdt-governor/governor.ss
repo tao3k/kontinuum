@@ -55,11 +55,11 @@
         governor-switch-custody!
         governor-snapshot
         pareto-kdt-governor-telemetry
-        install-live-pareto-kdt-governor!
-        live-pareto-kdt-observe-wave!
-        register-live-wave-observer!
+        install-pareto-kdt-governor!
+        pareto-kdt-observe-wave!
+        register-wave-observer!
         pareto-kdt-couple-self-evolution!
-        shutdown-live-pareto-kdt-governor!
+        shutdown-pareto-kdt-governor!
         (struct-out runtime-pareto-kdt-governor-adapter)
         make-pareto-kdt-governor-iface)
 
@@ -155,7 +155,7 @@
       (begin
         (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
         #f)
-      (:- (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-live-state)))
+      (:- (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-state)))
             (let ((sram-cap (slice-residency-kdt-sram-ceiling
                               +KDT-MAX-SRAM-BYTES+ srg-adm? srg-lvl srg-madm?)))
               (if (fx<= sram-cap 0)
@@ -286,7 +286,7 @@
                                                        (:- us :fixnum)))
                      (lp))
                     (['calibrate-sweep candidates]
-                     (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+                     (let-values (((adm? plvl madm?) (slice-residency-state)))
                        (if (not (slice-residency-kdt-sweep-admissible? adm? plvl madm?))
                          (begin
                            (atomic-fxbox-fetch-add! *pkdt-pressure-denials* 1 (memory-order relaxed))
@@ -365,13 +365,13 @@
               proto:/kontinuum-pareto-kdt-governor timeout: 5.0))
 
 ;; Lock-free SRFI-230 atomic box eliminates bare-mutable `*live-kdt-governor*` race.
-(def *live-kdt-governor-box* (make-atomic-box #f))
-(def *pkdt-live-waves* (make-atomic-fxbox 0))
+(def *kdt-governor-box* (make-atomic-box #f))
+(def *pkdt-observed-waves* (make-atomic-fxbox 0))
 
 ;; Register an optional zero-overhead fast-wave observer (e.g. `CadenceOrchestratorProto.`)
 ;; via Tier-1 `:clan/poo/mop` `WaveObserverCap.`, invoked alongside every live
 ;; `scheduler-core.ss` wave observation.
-(def (register-live-wave-observer! fn) => :void
+(def (register-wave-observer! fn) => :void
   (cond ((not fn) (unregister-wave-observer-capability!))
         ((procedure? fn)
          (register-wave-observer-capability!
@@ -381,7 +381,7 @@
 
 ;; Couple live Pareto-KDT kernel custody with architectural contract self-evolution 0-ULP state.
 (def (pareto-kdt-couple-self-evolution! (require-0ulp? : :boolean))
-  (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
+  (let ((tbl (atomic-box-ref *kdt-governor-box* (memory-order acquire))))
     (if (pareto-kdt-table? tbl)
       (governor-switch-custody! tbl require-0ulp?)
       #f)))
@@ -389,8 +389,8 @@
 ;; Install live Governor-Actor on server startup.
 ;; Stock baseline segments (143..146) are 0-ULP deterministic kernels (`is-0ulp? = #t`),
 ;; while `audit-0ulp?` selects initial custody (`1 = Audit0ULP`, `0 = FastCommodity`).
-(def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
-  (let ((prev (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
+(def (install-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
+  (let ((prev (atomic-box-ref *kdt-governor-box* (memory-order acquire))))
     (when (pareto-kdt-table? prev)
       (stop-pareto-kdt-governor! prev)))
   (let* ((segs (vector (create-kdt-segment 143 12288 #t 1570)
@@ -399,16 +399,16 @@
                        (create-kdt-segment 146 16384 #t 3020)))
          (tbl  (start-pareto-kdt-governor!
                  (create-pareto-kdt-table backend segs audit-0ulp?))))
-    (atomic-box-set! *live-kdt-governor-box* tbl (memory-order release))
+    (atomic-box-set! *kdt-governor-box* tbl (memory-order release))
     tbl))
 
 ;; Lock-free hot-path wave observation for active Governor-Actor (`scheduler-core.ss`).
-(def (live-pareto-kdt-observe-wave! (batch-size : :fixnum) (wave-us : :fixnum)) => :fixnum
+(def (pareto-kdt-observe-wave! (batch-size : :fixnum) (wave-us : :fixnum)) => :fixnum
   (invoke-wave-observer-cap! batch-size wave-us)
-  (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
+  (let ((tbl (atomic-box-ref *kdt-governor-box* (memory-order acquire))))
     (if (and (pareto-kdt-table? tbl) (fx> batch-size 0) (fx>= wave-us 0))
       (begin
-        (atomic-fxbox-fetch-add! *pkdt-live-waves* 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! *pkdt-observed-waves* 1 (memory-order relaxed))
         (let* ((seg-idx (cond ((fx<= batch-size 1) 0)
                               ((fx<= batch-size 16) 1)
                               ((fx<= batch-size 32) 2)
@@ -417,16 +417,16 @@
           (kdt-segment-slot-id seg)))
       0)))
 
-(def (shutdown-live-pareto-kdt-governor!) => :symbol
-  (let ((tbl (atomic-box-swap! *live-kdt-governor-box* #f (memory-order acquire-release))))
+(def (shutdown-pareto-kdt-governor!) => :symbol
+  (let ((tbl (atomic-box-swap! *kdt-governor-box* #f (memory-order acquire-release))))
     (if (pareto-kdt-table? tbl)
       (stop-pareto-kdt-governor! tbl)
       'stopped)))
 
 (def (pareto-kdt-governor-telemetry)
-  (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
+  (let ((tbl (atomic-box-ref *kdt-governor-box* (memory-order acquire))))
     (hash ("live_wired"            (pareto-kdt-table? tbl))
-          ("live_waves_observed"   (atomic-fxbox-ref *pkdt-live-waves* (memory-order acquire)))
+          ("live_waves_observed"   (atomic-fxbox-ref *pkdt-observed-waves* (memory-order acquire)))
           ("active_generation"     (if (pareto-kdt-table? tbl)
                                      (kdt-word-gen (pareto-kdt-table-gen-word tbl))
                                      0))

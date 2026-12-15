@@ -238,7 +238,7 @@
      ((equal? (let ((p (assoc key (car rs)))) (and p (cdr p))) val) (car rs))
      (else (lp (cdr rs))))))
 
-(def (%etg-execute-live-assignment td plan-id assign sess-alists peer-alists)
+(def (%etg-execute-assignment td plan-id assign sess-alists peer-alists)
   (let* ((sid (cdr (assoc 'session-id assign)))
          (dst-id (cdr (assoc 'target-peer-id assign)))
          (tier (symbol->string (cdr (assoc 'sla-tier assign))))
@@ -347,7 +347,7 @@
                        (live-results
                          (if (and admitted? exec-live?)
                            (map (lambda (a)
-                                  (%etg-execute-live-assignment
+                                  (%etg-execute-assignment
                                     td plan-id a sess-alists peer-alists))
                                 assigns)
                            '())))

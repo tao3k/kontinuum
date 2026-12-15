@@ -36,7 +36,7 @@
 
 (export
   (struct-out cegar-wave-telemetry)
-  (struct-out cegar-live-session)
+  (struct-out cegar-exit-session)
   CegarEarlyExitController.
   find-layer-exit-op
   cegar-default-cut-layers
@@ -44,15 +44,15 @@
   cegar-build-dirty-indices
   cegar-surgical-merge-preds!
   cegar-run-certified-wave!
-  create-cegar-live-session
-  cegar-live-attach-pruner!
-  cegar-live-set-cut-layers!
-  cegar-live-has-pending-tail?
-  cegar-live-flush-tail!
+  create-cegar-exit-session
+  cegar-exit-attach-pruner!
+  cegar-exit-set-cut-layers!
+  cegar-exit-has-pending-tail?
+  cegar-exit-flush-tail!
   cegar-canonical-flush-before-r1-or-wave!
-  cegar-live-reset!
-  cegar-live-exec-step!
-  cegar-live-stats)
+  cegar-exit-reset!
+  cegar-exit-exec-step!
+  cegar-exit-stats)
 
 (defstruct cegar-wave-telemetry
   ((batch-size          : :fixnum)
@@ -245,7 +245,7 @@
 ;; Probes in-place on `b-x` (uncapped `softcap=0.0` via `ExactBitplaneLmHeadPruner` when attached),
 ;; parks certified rows in `h-mid-buf`, and flushes parked tail layers in ONE AMX batch (`0-ULP`).
 
-(defstruct cegar-live-session
+(defstruct cegar-exit-session
   (prog tenc actuator sched
    (supported?    : :boolean)
    (exit-layer    : :fixnum)
@@ -319,7 +319,7 @@
         .release-tickets!: (lambda () (gpu-prog-release-tickets! prog))
         .end-wave!:        (lambda (bn lm adv out-p m4) (gpu-prog-end-wave! prog bn lm adv out-p m4))))))
 
-(def (create-cegar-live-session prog tenc (exit-layer-opt #f) (tail-lip-opt #f)
+(def (create-cegar-exit-session prog tenc (exit-layer-opt #f) (tail-lip-opt #f)
                                 (max-defer : :fixnum := 4) (pruner-opt #f))
   (let* ((act   (%make-prog-tenc-actuator prog tenc))
          (nops  (gpu-prog-op-count prog))
@@ -375,7 +375,7 @@
              (ok?   (and sup? (fx>= bx 0) (fx> rby 0) (fx>= bv 0) (fx>= bi 0) (fx> nb 0)))
              (hmid  (if ok? (gpu-prog-alloc-raw-buf! prog (fx* (fx+ mdef 1) rby) 0) -1))
              (sched (.+ EarlyExitContinuationScheduler. (.o layers-per-cb: 0))))
-        (make-cegar-live-session
+        (make-cegar-exit-session
           prog tenc act sched (and ok? (fx>= hmid 0)) ex-l total-layers exit-op norm-op nops tlip
           bx rby bv bi nb hmid mdef 0 0
           (make-f32vector (fxmax 1 nb) 0.0)
@@ -390,44 +390,44 @@
           prn-ok
           cuts cops 0 0)))))
 
-(def (cegar-live-attach-pruner! (ctx : cegar-live-session) pruner) => :void
+(def (cegar-exit-attach-pruner! (ctx : cegar-exit-session) pruner) => :void
   (let* ((op-l   (make-u32vector 40 0))
-         (_r     (gpu-prog-read-op (cegar-live-session-prog ctx) (fx- (cegar-live-session-nops ctx) 1) op-l))
+         (_r     (gpu-prog-read-op (cegar-exit-session-prog ctx) (fx- (cegar-exit-session-nops ctx) 1) op-l))
          (has-sc (not (fx= (u32vector-ref op-l 33) 0)))
          (p      (and (exact-lmhead-pruner? pruner)
                       (or has-sc (eq? (exact-lmhead-pruner-w-dtype pruner) 'q6_k))
                       pruner)))
-    (set! (cegar-live-session-pruner ctx) p)
-    (when (and p has-sc (fl< (cegar-live-session-tail-lip ctx) 7.5))
-      (set! (cegar-live-session-tail-lip ctx) 7.5)))
+    (set! (cegar-exit-session-pruner ctx) p)
+    (when (and p has-sc (fl< (cegar-exit-session-tail-lip ctx) 7.5))
+      (set! (cegar-exit-session-tail-lip ctx) 7.5)))
   (void))
 
-(def (cegar-live-set-cut-layers! (ctx : cegar-live-session) (layers : :list)) => :boolean
-  (let* ((tot   (cegar-live-session-total-layers ctx))
-         (act   (cegar-live-session-actuator ctx))
+(def (cegar-exit-set-cut-layers! (ctx : cegar-exit-session) (layers : :list)) => :boolean
+  (let* ((tot   (cegar-exit-session-total-layers ctx))
+         (act   (cegar-exit-session-actuator ctx))
          (valid (filter (lambda (l) (and (fixnum? l) (fx> l 0) (fx< l tot))) layers)))
     (if (null? valid)
       #f
       (let ((cops (map (lambda (l)
                          (let-values (((eo _t _n) (find-layer-exit-op act l))) eo))
                        valid)))
-        (when (fx> (cegar-live-session-pending-n ctx) 0)
-          (cegar-live-flush-tail! ctx))
-        (set! (cegar-live-session-cut-layers ctx) valid)
-        (set! (cegar-live-session-cut-ops ctx) cops)
-        (set! (cegar-live-session-active-cut-idx ctx) 0)
-        (set! (cegar-live-session-exit-layer ctx) (car valid))
-        (set! (cegar-live-session-exit-op ctx) (car cops))
+        (when (fx> (cegar-exit-session-pending-n ctx) 0)
+          (cegar-exit-flush-tail! ctx))
+        (set! (cegar-exit-session-cut-layers ctx) valid)
+        (set! (cegar-exit-session-cut-ops ctx) cops)
+        (set! (cegar-exit-session-active-cut-idx ctx) 0)
+        (set! (cegar-exit-session-exit-layer ctx) (car valid))
+        (set! (cegar-exit-session-exit-op ctx) (car cops))
         #t))))
 
-(def (cegar-live-has-pending-tail? (ctx : cegar-live-session)) => :boolean
-  (fx> (cegar-live-session-pending-n ctx) 0))
+(def (cegar-exit-has-pending-tail? (ctx : cegar-exit-session)) => :boolean
+  (fx> (cegar-exit-session-pending-n ctx) 0))
 
 ;; Gap G5 Canonical Cross-Campaign Flush Ordering:
 ;; MUST flush parked CEGAR tail rows strictly BEFORE R1 lazy sync or any new wave!
-(def (cegar-canonical-flush-before-r1-or-wave! (ctx : cegar-live-session)) => :fixnum
-  (if (cegar-live-has-pending-tail? ctx)
-    (cegar-live-flush-tail! ctx)
+(def (cegar-canonical-flush-before-r1-or-wave! (ctx : cegar-exit-session)) => :fixnum
+  (if (cegar-exit-has-pending-tail? ctx)
+    (cegar-exit-flush-tail! ctx)
     0))
 
 (def (%cegar-stage-linear-plan! prog (pu : :u8vector) (pos0 : :fixnum) (bn : :fixnum)) => :void
@@ -447,12 +447,12 @@
         (set! (gpu-program-moe-tmp-bytes prog) need))))
   (void))
 
-(def (%cegar-probe-uncapped-pruner! (ctx : cegar-live-session) (pos0 : :fixnum) (req-margin : :flonum))
-  (let* ((prog  (cegar-live-session-prog ctx))
-         (tenc  (cegar-live-session-tenc ctx))
-         (prn   (cegar-live-session-pruner ctx))
-         (nm-op (cegar-live-session-norm-op ctx))
-         (ot1   (cegar-live-session-ot1 ctx))
+(def (%cegar-probe-uncapped-pruner! (ctx : cegar-exit-session) (pos0 : :fixnum) (req-margin : :flonum))
+  (let* ((prog  (cegar-exit-session-prog ctx))
+         (tenc  (cegar-exit-session-tenc ctx))
+         (prn   (cegar-exit-session-pruner ctx))
+         (nm-op (cegar-exit-session-norm-op ctx))
+         (ot1   (cegar-exit-session-ot1 ctx))
          (slk   (flmin 32.0 (flmax 0.5 req-margin)))
          (tk-n  (graph-tape-submit-range! tenc nm-op (fx+ nm-op 1) 1 pos0 0 0))
          (tk-p  (if (fx>= tk-n 0) (exact-lmhead-pruner-submit! prn 1 0.0 0 0.0 slk) -1))
@@ -462,19 +462,19 @@
       (values -1 0.0 #f)
       (begin
         (gpu-prog-read-u32! prog (exact-lmhead-pruner-out-tok-buf prn) 0 ot1 1)
-        (set! (cegar-live-session-raw-probes ctx) (fx+ (cegar-live-session-raw-probes ctx) 1))
+        (set! (cegar-exit-session-raw-probes ctx) (fx+ (cegar-exit-session-raw-probes ctx) 1))
         (values (u32vector-ref ot1 0) (exact-lmhead-pruner-last-margin prn 0) #t)))))
 
-(def (%cegar-probe-block-margin! (ctx : cegar-live-session))
-  (let* ((prog (cegar-live-session-prog ctx))
-         (nb   (cegar-live-session-blk-nb ctx))
-         (fbuf (cegar-live-session-fbuf ctx))
-         (ubuf (cegar-live-session-ubuf ctx))
-         (ot1  (cegar-live-session-ot1 ctx))
-         (ov1  (cegar-live-session-ov1 ctx))
+(def (%cegar-probe-block-margin! (ctx : cegar-exit-session))
+  (let* ((prog (cegar-exit-session-prog ctx))
+         (nb   (cegar-exit-session-blk-nb ctx))
+         (fbuf (cegar-exit-session-fbuf ctx))
+         (ubuf (cegar-exit-session-ubuf ctx))
+         (ot1  (cegar-exit-session-ot1 ctx))
+         (ov1  (cegar-exit-session-ov1 ctx))
          (V    (gpu-prog-vocab-size prog)))
-    (gpu-prog-read-f32! prog (cegar-live-session-blk-val-buf ctx) 0 fbuf nb)
-    (gpu-prog-read-u32! prog (cegar-live-session-blk-idx-buf ctx) 0 ubuf nb)
+    (gpu-prog-read-f32! prog (cegar-exit-session-blk-val-buf ctx) 0 fbuf nb)
+    (gpu-prog-read-u32! prog (cegar-exit-session-blk-idx-buf ctx) 0 ubuf nb)
     (gpu-prog-read-u32! prog (gpu-program-out-tok-buf prog) 0 ot1 1)
     (gpu-prog-read-f32! prog (gpu-program-out-val-buf prog) 0 ov1 1)
     (let ((et1 (u32vector-ref ot1 0))
@@ -487,39 +487,39 @@
             (set! v2 v))))
       (values et1 (if (flfinite? v2) (fl- ev1 v2) 0.0)))))
 
-(def (cegar-live-reset! (ctx : cegar-live-session)) => :void
-  (set! (cegar-live-session-pending-n ctx) 0)
-  (set! (cegar-live-session-pending-pos0 ctx) 0)
-  (set! (cegar-live-session-cooldown-rem ctx) 0)
-  (set! (cegar-live-session-probe-ms-sum ctx) 0.0)
-  (set! (cegar-live-session-tail-ms-sum ctx) 0.0)
-  (set! (cegar-live-session-tail-samples ctx) 0)
+(def (cegar-exit-reset! (ctx : cegar-exit-session)) => :void
+  (set! (cegar-exit-session-pending-n ctx) 0)
+  (set! (cegar-exit-session-pending-pos0 ctx) 0)
+  (set! (cegar-exit-session-cooldown-rem ctx) 0)
+  (set! (cegar-exit-session-probe-ms-sum ctx) 0.0)
+  (set! (cegar-exit-session-tail-ms-sum ctx) 0.0)
+  (set! (cegar-exit-session-tail-samples ctx) 0)
   (void))
 
 ;; Flush any parked certified-exit hidden states through `[exit-op .. norm-op)`
 ;; in ONE single AMX-batched GPU wave (`run_lmhead = 0`) so tail KV & GDN states
 ;; remain 100% bit-exact before any `B > 1` wave, turn boundary, or eviction!
-(def (cegar-live-flush-tail! (ctx : cegar-live-session)) => :fixnum
-  (let ((pn (cegar-live-session-pending-n ctx)))
-    (if (or (fx<= pn 0) (not (cegar-live-session-supported? ctx)))
+(def (cegar-exit-flush-tail! (ctx : cegar-exit-session)) => :fixnum
+  (let ((pn (cegar-exit-session-pending-n ctx)))
+    (if (or (fx<= pn 0) (not (cegar-exit-session-supported? ctx)))
       0
-      (let* ((prog (cegar-live-session-prog ctx))
-             (tenc (cegar-live-session-tenc ctx))
-             (bp   (cegar-live-session-pending-pos0 ctx))
-             (rby  (cegar-live-session-row-bytes ctx)))
+      (let* ((prog (cegar-exit-session-prog ctx))
+             (tenc (cegar-exit-session-tenc ctx))
+             (bp   (cegar-exit-session-pending-pos0 ctx))
+             (rby  (cegar-exit-session-row-bytes ctx)))
         (%cegar-ensure-moe-tmp! prog pn)
-        (gpu-prog-copy-buf! prog (cegar-live-session-h-mid-buf ctx) 0
-                            prog (cegar-live-session-bx-buf ctx) 0 (fx* pn rby))
-        (%cegar-stage-linear-plan! prog (cegar-live-session-plan-u8 ctx) bp pn)
+        (gpu-prog-copy-buf! prog (cegar-exit-session-h-mid-buf ctx) 0
+                            prog (cegar-exit-session-bx-buf ctx) 0 (fx* pn rby))
+        (%cegar-stage-linear-plan! prog (cegar-exit-session-plan-u8 ctx) bp pn)
         (gpu-prog-set-pos! prog bp)
         (let* ((tk (graph-tape-submit-range!
-                     tenc (cegar-live-session-exit-op ctx) (cegar-live-session-norm-op ctx)
+                     tenc (cegar-exit-session-exit-op ctx) (cegar-exit-session-norm-op ctx)
                      pn bp 0 0))
                (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
           (gpu-prog-set-pos! prog (fx+ bp pn))
-          (set! (cegar-live-session-pending-n ctx) 0)
-          (set! (cegar-live-session-tail-flushes ctx) (fx+ (cegar-live-session-tail-flushes ctx) 1))
-          (set! (cegar-live-session-tail-toks ctx) (fx+ (cegar-live-session-tail-toks ctx) pn))
+          (set! (cegar-exit-session-pending-n ctx) 0)
+          (set! (cegar-exit-session-tail-flushes ctx) (fx+ (cegar-exit-session-tail-flushes ctx) 1))
+          (set! (cegar-exit-session-tail-toks ctx) (fx+ (cegar-exit-session-tail-toks ctx) pn))
           (if (= rc 0) pn -1))))))
 
 ;; Live Zero-GC Exit-Only SRFI-226 `EarlyExitContinuationScheduler.` CEGAR step:
@@ -531,26 +531,26 @@
 ;;   - Optional online `roi-gate?` cools down probing to 1-in-8 canary on high-entropy
 ;;     regimes whose certified exit rate cannot amortize the probe cost.
 ;; Returns `(values next-tok nanf depth-exited? margin)`.
-(def (cegar-live-exec-step! (ctx : cegar-live-session) (in-tok : :fixnum)
+(def (cegar-exit-exec-step! (ctx : cegar-exit-session) (in-tok : :fixnum)
                             (require-0ulp? : :boolean := #t)
                             (roi-gate? : :boolean := #t))
-  (if (not (cegar-live-session-supported? ctx))
+  (if (not (cegar-exit-session-supported? ctx))
     (values -1 1 #f 0.0)
-    (let* ((prog   (cegar-live-session-prog ctx))
-           (tenc   (cegar-live-session-tenc ctx))
-           (nops   (cegar-live-session-nops ctx))
+    (let* ((prog   (cegar-exit-session-prog ctx))
+           (tenc   (cegar-exit-session-tenc ctx))
+           (nops   (cegar-exit-session-nops ctx))
            (cur-p  (gpu-prog-pos prog))
-           (tok1   (cegar-live-session-tok1 ctx))
-           (out-v  (cegar-live-session-out-s32 ctx))
-           (meta4  (cegar-live-session-meta4 ctx)))
+           (tok1   (cegar-exit-session-tok1 ctx))
+           (out-v  (cegar-exit-session-out-s32 ctx))
+           (meta4  (cegar-exit-session-meta4 ctx)))
       (s32vector-set! tok1 0 in-tok)
       ;; Zero-regret adaptive ROI cooldown: single-CB `[0..nops)` when no tail is parked.
       (if (and roi-gate?
-               (fx= (cegar-live-session-pending-n ctx) 0)
-               (fx> (cegar-live-session-cooldown-rem ctx) 0))
+               (fx= (cegar-exit-session-pending-n ctx) 0)
+               (fx> (cegar-exit-session-cooldown-rem ctx) 0))
         (begin
-          (set! (cegar-live-session-cooldown-rem ctx) (fx- (cegar-live-session-cooldown-rem ctx) 1))
-          (set! (cegar-live-session-canary-skips ctx) (fx+ (cegar-live-session-canary-skips ctx) 1))
+          (set! (cegar-exit-session-cooldown-rem ctx) (fx- (cegar-exit-session-cooldown-rem ctx) 1))
+          (set! (cegar-exit-session-canary-skips ctx) (fx+ (cegar-exit-session-canary-skips ctx) 1))
           (let ((brc (gpu-prog-begin-wave! prog tok1 1 0 #f)))
             (if (not (fx= brc 0))
               (values -1 1 #f 0.0)
@@ -561,13 +561,13 @@
                   (begin
                     (gpu-prog-end-wave! prog 1 1 1 out-v meta4)
                     (values (s32vector-ref out-v 0) (u32vector-ref meta4 0) #f 0.0)))))))
-        (let* ((act    (cegar-live-session-actuator ctx))
-               (sched  (cegar-live-session-sched ctx))
-               (ex-op  (cegar-live-session-exit-op ctx))
-               (nm-op  (cegar-live-session-norm-op ctx))
-               (ex-l   (cegar-live-session-exit-layer ctx))
-               (tot-l  (cegar-live-session-total-layers ctx))
-               (tlip   (cegar-live-session-tail-lip ctx))
+        (let* ((act    (cegar-exit-session-actuator ctx))
+               (sched  (cegar-exit-session-sched ctx))
+               (ex-op  (cegar-exit-session-exit-op ctx))
+               (nm-op  (cegar-exit-session-norm-op ctx))
+               (ex-l   (cegar-exit-session-exit-layer ctx))
+               (tot-l  (cegar-exit-session-total-layers ctx))
+               (tlip   (cegar-exit-session-tail-lip ctx))
                (req-s  (if (gpu-prog-has-recurrent? prog) 4 1))
                (st     (make-wave-scheduler-state))
                (ep     (wave-scheduler-epoch st))
@@ -587,7 +587,7 @@
                      (let* ((tp0    (%now-ms))
                             (tail-l (fx- tot-l ex-l))
                             (req-m  (fl* 2.0 (fl* (exact->inexact tail-l) tlip)))
-                            (prn    (cegar-live-session-pruner ctx)))
+                            (prn    (cegar-exit-session-pruner ctx)))
                        (let-values (((cand-tok margin ok?)
                                      (if prn
                                        (%cegar-probe-uncapped-pruner! ctx cur-p req-m)
@@ -600,69 +600,69 @@
                          (if (not ok?)
                            (begin (set! probe-err? #t) 'abort)
                            (let* ((dt-p   (max 0.05 (- (%now-ms) tp0)))
-                                  (pr1    (fx+ (cegar-live-session-probes ctx) 1))
+                                  (pr1    (fx+ (cegar-exit-session-probes ctx) 1))
                                   (cert?  (cegar-margin-certified? margin tail-l tlip))
-                                  (pn     (cegar-live-session-pending-n ctx))
-                                  (rby    (cegar-live-session-row-bytes ctx)))
-                             (set! (cegar-live-session-probes ctx) pr1)
-                             (set! (cegar-live-session-probe-ms-sum ctx)
-                                   (+ (cegar-live-session-probe-ms-sum ctx) dt-p))
+                                  (pn     (cegar-exit-session-pending-n ctx))
+                                  (rby    (cegar-exit-session-row-bytes ctx)))
+                             (set! (cegar-exit-session-probes ctx) pr1)
+                             (set! (cegar-exit-session-probe-ms-sum ctx)
+                                   (+ (cegar-exit-session-probe-ms-sum ctx) dt-p))
                              (set! ex-mrg margin)
-                             (if (and cert? (fx>= cand-tok 0) (fx< pn (cegar-live-session-max-defer ctx)))
+                             (if (and cert? (fx>= cand-tok 0) (fx< pn (cegar-exit-session-max-defer ctx)))
                                ;; Certified early exit: park `b-x[0]`, capture one-shot SRFI-226 cont (`0` GCs)!
                                (begin
-                                 (gpu-prog-copy-buf! prog (cegar-live-session-bx-buf ctx) 0
-                                                     prog (cegar-live-session-h-mid-buf ctx) (fx* pn rby) rby)
-                                 (when (fx= pn 0) (set! (cegar-live-session-pending-pos0 ctx) cur-p))
-                                 (set! (cegar-live-session-pending-n ctx) (fx+ pn 1))
-                                 (set! (cegar-live-session-cert-exits ctx)
-                                       (fx+ (cegar-live-session-cert-exits ctx) 1))
-                                 (set! (cegar-live-session-layers-saved ctx)
-                                       (fx+ (cegar-live-session-layers-saved ctx) tail-l))
-                                 (set! (cegar-live-session-cooldown-rem ctx) 0)
+                                 (gpu-prog-copy-buf! prog (cegar-exit-session-bx-buf ctx) 0
+                                                     prog (cegar-exit-session-h-mid-buf ctx) (fx* pn rby) rby)
+                                 (when (fx= pn 0) (set! (cegar-exit-session-pending-pos0 ctx) cur-p))
+                                 (set! (cegar-exit-session-pending-n ctx) (fx+ pn 1))
+                                 (set! (cegar-exit-session-cert-exits ctx)
+                                       (fx+ (cegar-exit-session-cert-exits ctx) 1))
+                                 (set! (cegar-exit-session-layers-saved ctx)
+                                       (fx+ (cegar-exit-session-layers-saved ctx) tail-l))
+                                 (set! (cegar-exit-session-cooldown-rem ctx) 0)
                                  (set! ex-tok cand-tok)
                                  'capture)
                                ;; Uncertified or defer-ring full: stay in same prompt (`0` GCs)!
                                (begin
                                  (when (and roi-gate? (fx>= pr1 4))
-                                   (let* ((avg-p (/ (cegar-live-session-probe-ms-sum ctx) (exact->inexact pr1)))
-                                          (ts    (cegar-live-session-tail-samples ctx))
+                                   (let* ((avg-p (/ (cegar-exit-session-probe-ms-sum ctx) (exact->inexact pr1)))
+                                          (ts    (cegar-exit-session-tail-samples ctx))
                                           (avg-t (if (fx> ts 0)
-                                                   (max 0.2 (- (/ (cegar-live-session-tail-ms-sum ctx)
+                                                   (max 0.2 (- (/ (cegar-exit-session-tail-ms-sum ctx)
                                                                   (exact->inexact ts))
                                                                avg-p))
                                                    avg-p)))
-                                     (when (< (* (exact->inexact (cegar-live-session-cert-exits ctx)) avg-t)
+                                     (when (< (* (exact->inexact (cegar-exit-session-cert-exits ctx)) avg-t)
                                               (* (exact->inexact pr1) avg-p))
                                        ;; Multi-cut progression before entering bounded ROI cooldown
-                                       (let* ((cuts (cegar-live-session-cut-layers ctx))
-                                              (cops (cegar-live-session-cut-ops ctx))
-                                              (ci1  (fx+ (cegar-live-session-active-cut-idx ctx) 1)))
+                                       (let* ((cuts (cegar-exit-session-cut-layers ctx))
+                                              (cops (cegar-exit-session-cut-ops ctx))
+                                              (ci1  (fx+ (cegar-exit-session-active-cut-idx ctx) 1)))
                                          (if (and (fx= pn 0) (fx< ci1 (length cuts)))
                                            (begin
-                                             (set! (cegar-live-session-active-cut-idx ctx) ci1)
-                                             (set! (cegar-live-session-exit-layer ctx) (list-ref cuts ci1))
-                                             (set! (cegar-live-session-exit-op ctx) (list-ref cops ci1)))
-                                           (set! (cegar-live-session-cooldown-rem ctx) 15))))))
+                                             (set! (cegar-exit-session-active-cut-idx ctx) ci1)
+                                             (set! (cegar-exit-session-exit-layer ctx) (list-ref cuts ci1))
+                                             (set! (cegar-exit-session-exit-op ctx) (list-ref cops ci1)))
+                                           (set! (cegar-exit-session-cooldown-rem ctx) 15))))))
                                  (set! tail-t0 (%now-ms))
                                  (if (fx= pn 0)
                                    (begin (set! out-row 0) 'continue)
                                    (let ((bn (fx+ pn 1))
-                                         (bp (cegar-live-session-pending-pos0 ctx)))
+                                         (bp (cegar-exit-session-pending-pos0 ctx)))
                                      (%cegar-ensure-moe-tmp! prog bn)
-                                     (gpu-prog-copy-buf! prog (cegar-live-session-bx-buf ctx) 0
-                                                         prog (cegar-live-session-h-mid-buf ctx) (fx* pn rby) rby)
-                                     (gpu-prog-copy-buf! prog (cegar-live-session-h-mid-buf ctx) 0
-                                                         prog (cegar-live-session-bx-buf ctx) 0 (fx* bn rby))
-                                     (%cegar-stage-linear-plan! prog (cegar-live-session-plan-u8 ctx) bp bn)
+                                     (gpu-prog-copy-buf! prog (cegar-exit-session-bx-buf ctx) 0
+                                                         prog (cegar-exit-session-h-mid-buf ctx) (fx* pn rby) rby)
+                                     (gpu-prog-copy-buf! prog (cegar-exit-session-h-mid-buf ctx) 0
+                                                         prog (cegar-exit-session-bx-buf ctx) 0 (fx* bn rby))
+                                     (%cegar-stage-linear-plan! prog (cegar-exit-session-plan-u8 ctx) bp bn)
                                      (gpu-prog-set-pos! prog bp)
-                                     (set! (cegar-live-session-pending-n ctx) 0)
-                                     (set! (cegar-live-session-tail-flushes ctx)
-                                           (fx+ (cegar-live-session-tail-flushes ctx) 1))
-                                     (set! (cegar-live-session-tail-toks ctx)
-                                           (fx+ (cegar-live-session-tail-toks ctx) bn))
-                                     (set! (cegar-live-session-rebatches ctx)
-                                           (fx+ (cegar-live-session-rebatches ctx) 1))
+                                     (set! (cegar-exit-session-pending-n ctx) 0)
+                                     (set! (cegar-exit-session-tail-flushes ctx)
+                                           (fx+ (cegar-exit-session-tail-flushes ctx) 1))
+                                     (set! (cegar-exit-session-tail-toks ctx)
+                                           (fx+ (cegar-exit-session-tail-toks ctx) bn))
+                                     (set! (cegar-exit-session-rebatches ctx)
+                                           (fx+ (cegar-exit-session-rebatches ctx) 1))
                                      (set! out-row pn)
                                      (cons 'rebatch (cons bn bp)))))))))))))
                (run-res
@@ -684,32 +684,32 @@
             (probe-err?
              (values -1 1 #f 0.0))
             (captured
-             (set! (cegar-live-session-captures ctx) (fx+ (cegar-live-session-captures ctx) 1))
+             (set! (cegar-exit-session-captures ctx) (fx+ (cegar-exit-session-captures ctx) 1))
              (set-box! (layer-continuation-handle-consumed-box captured) #t)
              (gpu-prog-set-pos! prog (fx+ cur-p 1))
              (values ex-tok 0 #t ex-mrg))
             (else
              (when (and (> tail-t0 0.0) (fx= out-row 0))
-               (set! (cegar-live-session-tail-ms-sum ctx)
-                     (+ (cegar-live-session-tail-ms-sum ctx) (max 0.1 (- (%now-ms) tail-t0))))
-               (set! (cegar-live-session-tail-samples ctx)
-                     (fx+ (cegar-live-session-tail-samples ctx) 1)))
+               (set! (cegar-exit-session-tail-ms-sum ctx)
+                     (+ (cegar-exit-session-tail-ms-sum ctx) (max 0.1 (- (%now-ms) tail-t0))))
+               (set! (cegar-exit-session-tail-samples ctx)
+                     (fx+ (cegar-exit-session-tail-samples ctx) 1)))
              (values (s32vector-ref out-v out-row) (u32vector-ref meta4 0) #f ex-mrg))))))))
 
-(def (cegar-live-stats (ctx : cegar-live-session)) => :list
-  `((supported?     . ,(cegar-live-session-supported? ctx))
-    (exit-layer     . ,(cegar-live-session-exit-layer ctx))
-    (total-layers   . ,(cegar-live-session-total-layers ctx))
-    (tail-lip       . ,(cegar-live-session-tail-lip ctx))
-    (pending-tail   . ,(cegar-live-session-pending-n ctx))
-    (probes         . ,(cegar-live-session-probes ctx))
-    (cert-exits     . ,(cegar-live-session-cert-exits ctx))
-    (captures       . ,(cegar-live-session-captures ctx))
-    (rebatches      . ,(cegar-live-session-rebatches ctx))
-    (layers-saved   . ,(cegar-live-session-layers-saved ctx))
-    (tail-flushes   . ,(cegar-live-session-tail-flushes ctx))
-    (tail-toks      . ,(cegar-live-session-tail-toks ctx))
-    (canary-skips   . ,(cegar-live-session-canary-skips ctx))
-    (cut-layers     . ,(cegar-live-session-cut-layers ctx))
-    (active-cut-idx . ,(cegar-live-session-active-cut-idx ctx))
-    (raw-probes     . ,(cegar-live-session-raw-probes ctx))))
+(def (cegar-exit-stats (ctx : cegar-exit-session)) => :list
+  `((supported?     . ,(cegar-exit-session-supported? ctx))
+    (exit-layer     . ,(cegar-exit-session-exit-layer ctx))
+    (total-layers   . ,(cegar-exit-session-total-layers ctx))
+    (tail-lip       . ,(cegar-exit-session-tail-lip ctx))
+    (pending-tail   . ,(cegar-exit-session-pending-n ctx))
+    (probes         . ,(cegar-exit-session-probes ctx))
+    (cert-exits     . ,(cegar-exit-session-cert-exits ctx))
+    (captures       . ,(cegar-exit-session-captures ctx))
+    (rebatches      . ,(cegar-exit-session-rebatches ctx))
+    (layers-saved   . ,(cegar-exit-session-layers-saved ctx))
+    (tail-flushes   . ,(cegar-exit-session-tail-flushes ctx))
+    (tail-toks      . ,(cegar-exit-session-tail-toks ctx))
+    (canary-skips   . ,(cegar-exit-session-canary-skips ctx))
+    (cut-layers     . ,(cegar-exit-session-cut-layers ctx))
+    (active-cut-idx . ,(cegar-exit-session-active-cut-idx ctx))
+    (raw-probes     . ,(cegar-exit-session-raw-probes ctx))))

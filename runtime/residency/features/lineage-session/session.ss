@@ -63,7 +63,7 @@
   (atomic-fxbox-ref *lp-pressure-suppressions* (memory-order acquire)))
 
 (def (%lineage-publish-allowed?) => :boolean
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (if (mesh-residency-lineage-publish-admissible? adm? madm? plvl)
       #t
       (begin
@@ -181,7 +181,7 @@
 (def (parse-spec-options (obj :~ hash-table?) (req-id :? :string))
   (when (and req-id (eq? (%lineage-opt-get obj "disable_lineage_draft") #t))
     (mark-disable-lineage-draft! req-id))
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (let* ((em-raw (%lineage-opt-get obj "execution_mode"))
            (sw-raw (or (%lineage-opt-get obj "speculative_w") (%lineage-opt-get obj "speculative_k")))
            (def-em (let ((m (*default-spec-mode*))) (if (string? m) m "off")))

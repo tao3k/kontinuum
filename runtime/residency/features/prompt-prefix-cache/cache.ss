@@ -178,7 +178,7 @@
                  (fx= r.prefill-pos r.plen)
                  (fx>= first-tok 0)
                  (not (fx= first-tok eos)))
-        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+        (let-values (((adm? madm? plvl) (fabric-residency-state)))
           (let ((now (%prefix-now-ms)))
             (if (not (fabric-residency-subblock-store-admissible? adm? madm? plvl))
               ;; Suppress new HBM COW forks and actively sweep unpinned snapshots
@@ -303,7 +303,7 @@
 
 ;;; Release expired (or all when `force-all? = #t` or breaker OPEN) cached COW snapshots cleanly.
 (def (sweep-subblock-prompt-cache! (force-all? : :boolean) (now : :integer)) => :void
-  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+  (let-values (((adm? madm? plvl) (fabric-residency-state)))
     (let* ((eff-ttl (fabric-residency-subblock-ttl-ms adm? madm? plvl))
            (eff-force? (or force-all? (fx<= eff-ttl 0))))
       (cache-store-sweep-expired! %sb-cache-store now eff-force? idle-ttl-ms: eff-ttl)))

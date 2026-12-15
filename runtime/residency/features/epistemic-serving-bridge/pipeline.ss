@@ -6,7 +6,7 @@
 ;;; Feature:   Unified `Std.{Types,Contracts,Telemetry,Pipelines}` Live Serving Pipeline
 ;;;            composing live epistemic still-slab governors (`TurnQuiescentConfigEngine.`,
 ;;;            `CoherentServingLeaseEngine.`, `DecisionHeadUmaLeaseEngine.`), the tracked
-;;;            `EpistemicLiveBridgeEngine.`, and the unified eight-engine Epistemic
+;;;            `EpistemicBridgeEngine.`, and the unified eight-engine Epistemic
 ;;;            Frontier Governance plane (`FrontierGovernanceEngine.`) into SRFI-226
 ;;;            short-circuit serving with `Std.Telemetry` 128B sinks.
 
@@ -27,39 +27,39 @@
 
 (export
   ;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Live Governor Fleet Audit
-  live-bridge-still-slabs
-  live-bridge-still-slabs-audit
+  bridge-still-slabs
+  bridge-still-slabs-audit
   ;; 2. `Std.Contracts` Reactive Config Causal-Cone, Tracked Bridge Engine & Bundle
-  LiveServingConfigProto.
-  EpistemicLiveBridgeEngine.
-  live-config-semantic-cone-affected?
+  ServingConfigProto.
+  EpistemicBridgeEngine.
+  config-semantic-cone-affected?
   epistemic-live-governors-bundle
-  activate-epistemic-live-governors-bundle!
+  activate-epistemic-governors-bundle!
   ;; 3. `Std.Telemetry` 128B-Isolated Live Bridge Telemetry Sink & Collector
-  default-live-bridge-telemetry-sink
-  EpistemicLiveTelemetryCollector.
-  live-pipeline-telemetry-snapshot
+  default-bridge-telemetry-sink
+  EpistemicTelemetryCollector.
+  pipeline-telemetry-snapshot
   ;; 4. `Std.Pipelines` Composed SRFI-226 Live Serving Pipeline & Runner
-  LiveConfigCoherencyGuardStage.
-  LiveFrontierGovernanceStage.
-  LiveGraduatedShortCircuitStage.
-  LiveUmaAnchorAuditStage.
-  EpistemicLiveServingPipeline.
+  ConfigCoherencyGuardStage.
+  FrontierGovernanceStage.
+  GraduatedShortCircuitStage.
+  UmaAnchorAuditStage.
+  EpistemicBridgeServingPipeline.
   run-epistemic-pipeline!)
 
 ;; ============================================================================
 ;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Uniform Slab Audit
 ;; ============================================================================
 
-(def (live-bridge-still-slabs (br : epistemic-bridge) (uma-lease #f))
+(def (bridge-still-slabs (br : epistemic-bridge) (uma-lease #f))
   (let ((base (list (cons 'turn-config-fence (epistemic-bridge-config-fence br))
                     (cons 'coherent-serving-lease (epistemic-bridge-lease-slab br)))))
     (if (decision-head-uma-lease? uma-lease)
       (append base (list (cons 'decision-head-uma-lease (uma-lease-cell uma-lease))))
       base)))
 
-(def (live-bridge-still-slabs-audit (br : epistemic-bridge) (uma-lease #f))
-  (for/collect ((entry (live-bridge-still-slabs br uma-lease)))
+(def (bridge-still-slabs-audit (br : epistemic-bridge) (uma-lease #f))
+  (for/collect ((entry (bridge-still-slabs br uma-lease)))
     (let* ((name   (car entry))
            (slab   (cdr entry))
            (iface  (cast StillSlabIface slab))
@@ -83,7 +83,7 @@
 
 ;; Reactive POO config prototype: semantic readers touch ONLY `(enable-thinking? proj-mode)`;
 ;; resource-only `gdn-soft-limit` edits stay outside the semantic causal cone (0 wipes!).
-(.def (LiveServingConfigProto. self [ReactiveConfigLensMixin.])
+(.def (ServingConfigProto. self [ReactiveConfigLensMixin.])
   enable-thinking?: #t
   proj-mode:        +TQCE-PROJ-DFA+
   gdn-soft-limit:   8
@@ -91,16 +91,16 @@
   semantic-signature: (lambda ()
                         (cons (.@ self enable-thinking?) (.@ self proj-mode))))
 
-(def (live-config-semantic-cone-affected? (mutated-keys : :list)) => :boolean
+(def (config-semantic-cone-affected? (mutated-keys : :list)) => :boolean
   (let-values (((_sig deps)
                 (trace-slot-dependencies
                   (lambda ()
-                    (cons (.@ LiveServingConfigProto. enable-thinking?)
-                          (.@ LiveServingConfigProto. proj-mode))))))
+                    (cons (.@ ServingConfigProto. enable-thinking?)
+                          (.@ ServingConfigProto. proj-mode))))))
     (causal-cone-affected? deps mutated-keys)))
 
 ;; Tracked CLOS-MOP engine prototype for the unified live serving spine bridge.
-(.def (EpistemicLiveBridgeEngine. self [AlgorithmEngineBase.])
+(.def (EpistemicBridgeEngine. self [AlgorithmEngineBase.])
   feature-name:        'unified-live-epistemic-serving-bridge
   implementation-name: 'shared-slab-triple-epoch-frontier-coupled-bridge
   zero-ulp-exact?:     #t
@@ -114,7 +114,7 @@
   guarded-rewind!:     epistemic-guarded-rewind!
   hot-reload!:         epistemic-hot-reload-config!)
 
-(defmethod/tracked (engine-capabilities (e (prototype EpistemicLiveBridgeEngine.)))
+(defmethod/tracked (engine-capabilities (e (prototype EpistemicBridgeEngine.)))
   (qualifier policy-append)
   '(shared-still-slab-ownership
     coupled-guarded-rewind
@@ -122,7 +122,7 @@
     wait-free-triple-epoch-short-circuit
     atomic-frontier-coupled-shutdown))
 
-(defmethod/tracked (engine-contract-admissible? (e (prototype EpistemicLiveBridgeEngine.)) ctx)
+(defmethod/tracked (engine-contract-admissible? (e (prototype EpistemicBridgeEngine.)) ctx)
   (qualifier (contract-and))
   (if (not (list? ctx))
     #t
@@ -133,13 +133,13 @@
                (epistemic-bridge-unified-slabs? br)))
         #t))))
 
-(defmethod/tracked (engine-specialize (e (prototype EpistemicLiveBridgeEngine.))
+(defmethod/tracked (engine-specialize (e (prototype EpistemicBridgeEngine.))
                                       (r (prototype ServingRegimeBase.)))
   '((engine . unified-live-epistemic-serving-bridge)
     (regime . epistemic-convergence)
     (strategy . zero-split-brain-frontier-fenced-l0-short-circuit)))
 
-(defmethod/tracked (engine-specialize (e (prototype EpistemicLiveBridgeEngine.))
+(defmethod/tracked (engine-specialize (e (prototype EpistemicBridgeEngine.))
                                       (r (prototype ColdNoveltyServingRegime.)))
   '((engine . unified-live-epistemic-serving-bridge)
     (regime . cold-novelty)
@@ -160,11 +160,11 @@
   (.defmethod (engine-extension-tags (e (prototype FrontierGovernanceEngine.)))
     (qualifier policy-append)
     '(eight-engine-still-slab-frontier triple-epoch-silicon-fence))
-  (.defmethod (engine-extension-tags (e (prototype EpistemicLiveBridgeEngine.)))
+  (.defmethod (engine-extension-tags (e (prototype EpistemicBridgeEngine.)))
     (qualifier policy-append)
     '(shared-slab-bridge-plane epoch-captured-distiller)))
 
-(def (activate-epistemic-live-governors-bundle!) => :boolean
+(def (activate-epistemic-governors-bundle!) => :boolean
   (and (activate-contract-bundle-once!
          'epistemic-live-governors-tags
          engine-extension-tags$clos-generic
@@ -178,7 +178,7 @@
 ;; Slots: 0=pipeline-runs, 1=config-guard-admits, 2=config-guard-rejects,
 ;;        3=short-circuit-hits, 4=short-circuit-misses, 5=uma-anchor-audits,
 ;;        6=frontier-guard-admits, 7=frontier-guard-rejects
-(def default-live-bridge-telemetry-sink
+(def default-bridge-telemetry-sink
   (make-still-telemetry-sink
     16
     '(live-pipeline-runs
@@ -190,17 +190,17 @@
       live-frontier-guard-admits
       live-frontier-guard-rejects)))
 
-(.def (EpistemicLiveTelemetryCollector. self [ServingPlaneTelemetryMixin.])
+(.def (EpistemicTelemetryCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'epistemic-bridge-telemetry
   implementation-name: 'still-slab-backed-live-bridge-governor-collector
   zero-ulp-exact?:     #t
-  telemetry-sink:      default-live-bridge-telemetry-sink)
+  telemetry-sink:      default-bridge-telemetry-sink)
 
 (def (%sink-slot-count-val (sink : still-telemetry-sink) (idx : :fixnum)) => :fixnum
   (let-values (((c _s _mx _lv) (telemetry-sink-read-slot sink idx)))
     c))
 
-(def (live-pipeline-telemetry-snapshot (sink default-live-bridge-telemetry-sink))
+(def (pipeline-telemetry-snapshot (sink default-bridge-telemetry-sink))
   (list (cons 'live-pipeline-runs          (%sink-slot-count-val sink 0))
         (cons 'live-config-guard-admits    (%sink-slot-count-val sink 1))
         (cons 'live-config-guard-rejects   (%sink-slot-count-val sink 2))
@@ -218,9 +218,9 @@
   (let ((cap (and (list? ctx) (let ((p (assq 'telemetry-cap ctx))) (and p (cdr p))))))
     (if cap
       (record-telemetry-slot! cap slot-idx val)
-      (telemetry-sink-record-slot! default-live-bridge-telemetry-sink slot-idx val))))
+      (telemetry-sink-record-slot! default-bridge-telemetry-sink slot-idx val))))
 
-(define-pipeline-stage LiveConfigCoherencyGuardStage. (GuardStageMixin.)
+(define-pipeline-stage ConfigCoherencyGuardStage. (GuardStageMixin.)
   (feature: 'live-config-coherency-guard-stage)
   (implementation: 'clos-contract-and-governor-guard-stage)
   (stage-name: 'live-config-coherency-guard)
@@ -234,7 +234,7 @@
     (%emit-slot! ctx 1 1)
     (cons (cons 'config-guard-passed? #t) (if (list? ctx) ctx '()))))
 
-(def (%live-ctx-frontier ctx)
+(def (%active-ctx-frontier ctx)
   (and (list? ctx)
        (let ((fp (assq 'frontier ctx)))
          (if (and fp (frontier-governance-coord? (cdr fp)))
@@ -243,16 +243,16 @@
              (and bp (epistemic-bridge? (cdr bp))
                   (epistemic-bridge-frontier (cdr bp))))))))
 
-(define-pipeline-stage LiveFrontierGovernanceStage. (GuardStageMixin.)
+(define-pipeline-stage FrontierGovernanceStage. (GuardStageMixin.)
   (feature: 'live-frontier-governance-guard-stage)
   (implementation: 'eight-engine-still-slab-frontier-health-and-unsat-guard)
   (stage-name: 'live-frontier-governance-guard)
   (guard: (ctx)
-    (let* ((fg (and (list? ctx) (%live-ctx-frontier ctx)))
+    (let* ((fg (and (list? ctx) (%active-ctx-frontier ctx)))
            (enriched (if (and fg (not (assq 'frontier ctx)))
                        (cons (cons 'frontier fg) ctx)
                        ctx))
-           (ok? (and (engine-contract-admissible? EpistemicLiveBridgeEngine. enriched)
+           (ok? (and (engine-contract-admissible? EpistemicBridgeEngine. enriched)
                      (engine-contract-admissible? FrontierGovernanceEngine. enriched))))
       (unless ok?
         (%emit-slot! ctx 7 1))
@@ -261,13 +261,13 @@
     (%emit-slot! ctx 6 1)
     (cons (cons 'frontier-guard-passed? #t) (if (list? ctx) ctx '()))))
 
-(define-pipeline-stage LiveGraduatedShortCircuitStage. (ShortCircuitStageMixin.)
+(define-pipeline-stage GraduatedShortCircuitStage. (ShortCircuitStageMixin.)
   (feature: 'live-graduated-short-circuit-stage)
   (implementation: 'srfi226-graduated-l0-zero-dram-short-circuit)
   (stage-name: 'live-graduated-short-circuit)
   (step: (ctx escape!)
     (let* ((reg   (and (list? ctx) (let ((p (assq 'regime ctx))) (and p (cdr p)))))
-           (disp  (and reg (stage-dispatch LiveGraduatedShortCircuitStage. reg ctx)))
+           (disp  (and reg (stage-dispatch GraduatedShortCircuitStage. reg ctx)))
            (br    (and (list? ctx) (let ((p (assq 'bridge ctx))) (and p (cdr p)))))
            (ph    (or (and (list? ctx) (let ((p (assq 'prompt-hash ctx))) (and p (cdr p)))) 0))
            (ch    (or (and (list? ctx) (let ((p (assq 'ctx-hash ctx))) (and p (cdr p)))) 0))
@@ -300,7 +300,7 @@
                             (cons (cons 'generation gen) ctx))))))
           ctx)))))
 
-(define-pipeline-stage LiveUmaAnchorAuditStage. (ObservabilityStageMixin.)
+(define-pipeline-stage UmaAnchorAuditStage. (ObservabilityStageMixin.)
   (feature: 'live-uma-anchor-audit-stage)
   (implementation: 'still-slab-uma-anchor-health-stage)
   (stage-name: 'live-uma-anchor-audit)
@@ -312,22 +312,22 @@
                          (uma-lease-safe? ul)))))
       (cons (cons 'uma-anchor-safe? ok?) (if (list? ctx) ctx '())))))
 
-(define-composed-pipeline EpistemicLiveServingPipeline.
+(define-composed-pipeline EpistemicBridgeServingPipeline.
   (feature: 'epistemic-live-serving-pipeline)
   (implementation: 'config-guard-frontier-guard-l0-shortcircuit-uma-audit-srfi226-pipeline)
-  (stages: LiveConfigCoherencyGuardStage.
-           LiveFrontierGovernanceStage.
-           LiveGraduatedShortCircuitStage.
-           LiveUmaAnchorAuditStage.))
+  (stages: ConfigCoherencyGuardStage.
+           FrontierGovernanceStage.
+           GraduatedShortCircuitStage.
+           UmaAnchorAuditStage.))
 
 ;; Execute the live pipeline under `Std.Telemetry`'s zero-capture SRFI-226 capability
 ;; and `Std.Pipelines`'s 2-arg regime dispatch (honoring `ColdNoveltyServingRegime.`).
 (def (run-epistemic-pipeline! (ctx : :list)
                                    (regime ServingRegimeBase.)
-                                   (sink default-live-bridge-telemetry-sink))
+                                   (sink default-bridge-telemetry-sink))
   (with-telemetry-sink (tcap sink)
     (record-telemetry-slot! tcap 0 1)
-    (.call EpistemicLiveServingPipeline. run
+    (.call EpistemicBridgeServingPipeline. run
            (cons (cons 'regime regime)
                  (cons (cons 'telemetry-cap tcap) ctx))
            regime: regime

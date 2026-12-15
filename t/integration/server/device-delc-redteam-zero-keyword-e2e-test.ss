@@ -141,9 +141,9 @@
              (ol   (semantic-open-ledger-create))
              (sys  (hash ("role" "system") ("content" "Quarantine probe spine"))))
         ;; Trip arena quarantine (2 consecutive rollbacks)
-        (emmu-firewall-rollback-native! (delc-graph-session-arena s-q))
-        (emmu-firewall-rollback-native! (delc-graph-session-arena s-q))
-        (check (emmu-firewall-quarantined-native (delc-graph-session-arena s-q)) => 1)
+        (emmu-firewall-rollback-direct! (delc-graph-session-arena s-q))
+        (emmu-firewall-rollback-direct! (delc-graph-session-arena s-q))
+        (check (emmu-firewall-quarantined-direct (delc-graph-session-arena s-q)) => 1)
         (semantic-open-ledger-apply-deltas! ol '(("q_fact" . "val_q")) 1 2)
         (let* ((led (semantic-open-ledger->context-ledger-state ol))
                (p   (delc-session-execute-turn! rt-q (list sys (hash ("role" "user") ("content" "Seed q_fact")))
@@ -180,7 +180,7 @@
                  (cfg-dir  (path-expand "cfg" tmp-root))
                  (fix-dir  (path-expand "fixture" tmp-root)))
             (create-directory* cfg-dir)
-            (let-values (((httpd rt) (start-live-decision-head-http-server! mdir port "q4_0" 2048)))
+            (let-values (((httpd rt) (start-decision-head-http-server! mdir port "q4_0" 2048)))
               (unwind-protect
                 (begin
                   ;; Scaffold a 100% declarative native Scheme `.ss` fixture suite on disk!

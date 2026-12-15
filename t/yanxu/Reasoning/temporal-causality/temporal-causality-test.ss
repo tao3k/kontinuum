@@ -16,7 +16,7 @@
 (def temporal-causality-test
   (test-suite "Reasoning.temporal-causality bi-temporal fact store, cone receipt and TMS closure"
     (test-case "bi-temporal cone stays clean on unrelated key and turns dirty on late knowledge_time retraction"
-      (let ((fs (make-live-fact-store)))
+      (let ((fs (create-fact-store)))
         (fact-store-upsert! fs "101" #t #f #f 10 5)
         (fact-store-upsert! fs "999" #f #f #f 10 6)
         (check (fact-store-cone-dirty? fs '(101 102) 10 5 10 6) => #f)
@@ -26,7 +26,7 @@
         (check (fact-store-cone-dirty? fs '(101 102) 10 5 10 7) => #f)))
 
     (test-case "clock-domain mismatch & non-observed modality fail closed with SHA-256 cone receipt"
-      (let* ((fs (make-live-fact-store))
+      (let* ((fs (create-fact-store))
              (sa (make-temporal-axes "sealed-1" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
              (qa-ok (make-temporal-axes "query-ok" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
              (qa-diff-dom (make-temporal-axes "query-dom" 10 5 "broker-clock" "knowledge-clock" 'observed 'observed))
@@ -47,7 +47,7 @@
           (check (hash-get r-decl "incomparable_or_unknown") => #t))))
 
     (test-case "upstream truth-maintenance transitive closure propagates retraction & supersession"
-      (let ((fs (make-live-fact-store)))
+      (let ((fs (create-fact-store)))
         (fact-store-upsert! fs "F-BASE" #t #f #f 10 5)
         (fact-store-upsert! fs "F-DERIVED" #t #f #f 10 5 #f #f #f #f #f '("F-BASE"))
         (fact-store-upsert! fs "F-CONCL" #t #f #f 10 5 #f #f #f #f #f '("F-DERIVED"))

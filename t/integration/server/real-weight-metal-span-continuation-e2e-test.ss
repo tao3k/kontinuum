@@ -259,7 +259,7 @@
                           (observe-epistemic-l2-completion! pb code-prompt "" 0.0 1 #f span-txt #f)
                           (lp-dist (fx+ k 1))))
                       ;; 4a. `'warn` (`11000 MiB`, above adaptive OS reserve): throttles gamma <= 2, still 0-ULP exact!
-                      (floor-governor-update-live-telemetry! fg 11000 'warn)
+                      (floor-governor-update-telemetry! fg 11000 'warn)
                       (check (device-graph-span-begin-turn! mh code-prompt #f) => #t)
                       (let ((warn-rcpt
                              (let-values (((plan _s)
@@ -281,7 +281,7 @@
                         (check (> (%alist-ref (residency-wave-guard-metrics) 'warn-throttled-waves 0) 0) => #t))
                       ;; 4b. Circuit-Breaker Swapout-Velocity Trip (`OPEN`): auto-evicts GPU KV/GDN prefix anchor,
                       ;; blocks Metal fail-closed, AND Tier-0 zero-GPU rescues cleanly!
-                      (floor-governor-update-live-telemetry! fg 22000 'nominal)
+                      (floor-governor-update-telemetry! fg 22000 'nominal)
                       (check (device-graph-span-begin-turn! mh code-prompt #f) => #t)
                       (check (%alist-ref (device-graph-span-prefix-cache-stats mh) 'cached? #f) => #t)
                       (check (circuit-breaker-ingest-telemetry! cb 18000 128 0 0 #f) => 'open)
@@ -295,7 +295,7 @@
                                       'mock-resp #t "openjev-4b"
                                       (lambda (_p) #f)
                                       make-sse-span-emitter-iface
-                                      live-sse-emitter-flushed-watermark
+                                      sse-emitter-flushed-watermark
                                       (lambda (_r) (error "no-sse"))
                                       (lambda (_r _st payload) (set! rescued-json payload)))))
                           (check ok0? => #t)
@@ -304,7 +304,7 @@
                       ;; Recover circuit breaker cleanly before hibernation check
                       (circuit-breaker-reset! cb 22000)
                       ;; 4c. Hibernated `'primary-gen` track -> FAILS CLOSED!
-                      (floor-governor-update-live-telemetry! fg 22000)
+                      (floor-governor-update-telemetry! fg 22000)
                       (let-values (((_h-ok _h-r) (track-switcher-hibernate-active! sw)))
                         (check (device-graph-span-begin-turn! mh code-prompt #f) => #f))
                       (track-switcher-activate! sw 'primary-gen)

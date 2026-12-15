@@ -57,7 +57,7 @@
                "synth-exec-hybrid-ssm" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                16 64 64 bpb 4 32
                (make-hash-table) (make-hash-table)
-               (make-live-fact-store) (create-graph-kv-store) #f
+               (create-fact-store) (create-graph-kv-store) #f
                (make-completion-fifo-gate 'kont-exec-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

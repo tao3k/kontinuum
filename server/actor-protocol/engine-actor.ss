@@ -103,7 +103,7 @@
       'live-generate)
      (else 'descriptor-hash))))
 
-(def (%live-pd-telemetry (st : server-state)) => :list
+(def (%pd-telemetry (st : server-state)) => :list
   (using (s st :- server-state)
     (let* ((live (emmu-arena-live-blocks s.arena))
            (free (fxmax 0 (fx- s.arena-blocks live)))
@@ -426,7 +426,7 @@
                                      (if (eq? mode 'descriptor-hash)
                                        (--> (append `((status . prefilled) (exec-mode . descriptor-hash)
                                                       (req-id . ,req-id) (blocks . ,nblk) (descriptor . ,desc))
-                                                    (%live-pd-telemetry s)))
+                                                    (%pd-telemetry s)))
                                        (let ((in-reply @envelope))
                                          (actor-dispatch-pool-submit-reply!
                                            dispatch-pool in-reply
@@ -460,7 +460,7 @@
                                                                 `((status . prefilled) (exec-mode . live-generate)
                                                                   (req-id . ,req-id) (blocks . ,nblk)
                                                                   (gen-info . ,info) (descriptor . ,desc))))))))
-                                                   (append out (%live-pd-telemetry s))))))))))
+                                                   (append out (%pd-telemetry s))))))))))
                                    (serve))
                                   (['pd-decode req-id desc missing-blocks max-toks]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
@@ -486,7 +486,7 @@
                                                                 (req-id . ,req-id) (received-delta-blocks . ,ndel)
                                                                 (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
                                                                 (max-toks . ,max-toks) (descriptor . ,desc))
-                                                              (%live-pd-telemetry s))))
+                                                              (%pd-telemetry s))))
                                                (actor-dispatch-pool-submit-reply!
                                                  dispatch-pool in-reply
                                                  (lambda ()
@@ -498,15 +498,15 @@
                                                                (req-id . ,req-id) (received-delta-blocks . ,ndel)
                                                                (raw-slabs-received . ,c2) (raw-slab-bytes . ,b2)
                                                                (max-toks . ,max-toks) (descriptor . ,desc))
-                                                             (%live-pd-telemetry s)))))))
+                                                             (%pd-telemetry s)))))))
                                            (--> (append `((status . decoded) (exec-mode . descriptor-hash)
                                                           (req-id . ,req-id) (received-delta-blocks . ,ndel)
                                                           (raw-slabs-received . 0) (raw-slab-bytes . 0)
                                                           (max-toks . ,max-toks) (descriptor . ,desc))
-                                                        (%live-pd-telemetry s)))))
+                                                        (%pd-telemetry s)))))
                                        ;; Fail-closed firewall on GPU-bound `'live-generate` /
                                        ;; `'portable-checkpoint` P/D dispatches when residency breaker is OPEN!
-                                       (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+                                       (let-values (((adm? madm? plvl) (fabric-residency-state)))
                                          (if (not (fabric-residency-pd-dispatch-admissible? mode adm? madm? plvl))
                                            (begin
                                              (%ea-tel-inc! breaker-denials)
@@ -515,7 +515,7 @@
                                                             (reason . residency-breaker-open)
                                                             (exec-mode . ,mode)
                                                             (req-id . ,req-id))
-                                                          (%live-pd-telemetry s))))
+                                                          (%pd-telemetry s))))
                                            (let ((eff-ttl (fabric-residency-effective-ttl-ms
                                                             (%ea-al desc 'tool-ttl-ms 30000)
                                                             adm? madm? plvl)))
@@ -566,7 +566,7 @@
                                                                         (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
                                                                         (max-toks . ,max-toks) (gen-info . ,info)
                                                                         (descriptor . ,desc))))))))
-                                                         (append out (%live-pd-telemetry s)))))))))))))
+                                                         (append out (%pd-telemetry s)))))))))))))
                                    (serve))
                                   ('stop
                                    (actor-dispatch-pool-close! dispatch-pool)
@@ -606,7 +606,7 @@
     (if (fx= n 0)
       '()
       (using (s st :- server-state)
-        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+        (let-values (((adm? madm? plvl) (fabric-residency-state)))
           (let ((results (make-vector n #f))
                 (eff-w   (fabric-residency-effective-actor-fanout n adm? madm? plvl)))
             (atomic-fxbox-fetch-add! s.actor-tree-runs 1 (memory-order relaxed))

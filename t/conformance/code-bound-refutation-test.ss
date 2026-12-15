@@ -19,7 +19,7 @@
 ;;;      never dedup-skips a corrupted `.kslab` file of identical length.
 ;;;   4. `epoch-continuation-ring.ss` & `spec-memo-index.ss`: atomic close-fence
 ;;;      barrier — once `closed-b` is flipped to 1, no mutation can slip through
-;;;      before lock acquisition (`epoch-ring-fence-epoch!`, `smt-record-native!`).
+;;;      before lock acquisition (`epoch-ring-fence-epoch!`, `smt-index-record!`).
 ;;;   5. `branch-steal-table.ss`: 44-bit epoch & 32-bit result overflow firewalls.
 ;;;   6. `turn-quiescent-config-governor.ss`: pinned-wave deferred hot-reload fence.
 
@@ -150,11 +150,11 @@
         (check (turn-config-fence-open-turn! f) => #t)
         (turn-config-fence-apply-reload! f #f +TQCE-PROJ-DFA+ 8)
         (check (turn-config-fence-pending? f) => #t)
-        (check (turn-config-fence-live-thinking? f) => #t)
+        (check (turn-config-fence-active-thinking? f) => #t)
         (check (turn-config-fence-close-think! f) => #t)
         (check (turn-config-fence-close-turn! f) => #t)
         (check (turn-config-fence-pending? f) => #f)
-        (check (turn-config-fence-live-thinking? f) => #f)
+        (check (turn-config-fence-active-thinking? f) => #f)
         (check (turn-config-fence-safe? f) => #t)))
 
     (test-case "fabric-session: atomic close-fence blocks post-close mutations & exact epoch guard"
@@ -165,22 +165,22 @@
         (check (epoch-ring-fence-epoch! r) => 0)
         (check (epoch-ring-enqueue! r 1 2 3) => 0)
         (check (epoch-ring-current-epoch r) => 0))
-      (let ((idx  (smt-create-native 8 16))
+      (let ((idx  (smt-index-create 8 16))
             (toks (u32vector 1 2 3 4 5 6))
             (out6 (make-u64vector 6 0)))
-        (atomic-fxbox-swap! (smt-native-index-closed-b idx) 1 (memory-order acquire-release))
-        (check (smt-closed-native? idx) => #t)
-        (check (smt-native-index-closed? idx) => #t)
-        (check (smt-record-native! idx 1 0 0 1 toks 6) => 0)
-        (check (smt-stats-native idx out6) => 0))
-      (let ((na (emmu-arena-create-native 4)))
+        (atomic-fxbox-swap! (smt-direct-index-closed-b idx) 1 (memory-order acquire-release))
+        (check (smt-index-closed-check? idx) => #t)
+        (check (smt-direct-index-closed? idx) => #t)
+        (check (smt-index-record! idx 1 0 0 1 toks 6) => 0)
+        (check (smt-index-stats idx out6) => 0))
+      (let ((na (emmu-arena-create-direct 4)))
         (check (emmu-direct-arena-closed? na) => #f)
         (atomic-fxbox-swap! (emmu-direct-arena-closed-b na) 1 (memory-order acquire-release))
         (check (emmu-direct-arena-closed? na) => #t)
-        (check (emmu-pricing-sweep-native! na 0 10 5 64 0.5 0.5) => 0)
-        (check (emmu-verify-milestone-native! na 0) => 0)
-        (check (emmu-firewall-reset-native! na) => 0)
-        (check (emmu-vm-record-hit-native! na 0 1) => 0))
+        (check (emmu-pricing-sweep-direct! na 0 10 5 64 0.5 0.5) => 0)
+        (check (emmu-verify-milestone-direct! na 0) => 0)
+        (check (emmu-firewall-reset-direct! na) => 0)
+        (check (emmu-vm-record-hit-direct! na 0 1) => 0))
       (let ((dir (string-append "/tmp/kont-epoch-reg-" (number->string (getpid)))))
         (%rm-rf! dir)
         (create-directory dir)

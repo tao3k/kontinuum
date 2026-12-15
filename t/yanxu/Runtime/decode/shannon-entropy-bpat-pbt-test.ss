@@ -728,7 +728,7 @@
                            (set! adv-log (cons (list n-acc last-slot toks) adv-log)))))
              (fake-sess (make-vector 16 #f)))
         (vector-set! fake-sess 13 fake-mtp)
-        (let ((slot (make-native-mtp-sub-ms-draft-slot fake-sess))
+        (let ((slot (make-mtp-sub-ms-draft-slot fake-sess))
               (out  (make-s32vector 8 0)))
           (check (SubMsDraftSlotIface? slot) => #t)
           (check (= (SubMsDraftSlotIface-propose-lookahead! slot 41 out 4) 3) => #t)

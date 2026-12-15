@@ -134,7 +134,7 @@
          (st (make-server-state
                "qwen4-moe-hook-probe" m tok (make-vector 10 -1) a eng bctx bctx-pf radix
                8 32 32 bpb 4 16 (make-hash-table) (make-hash-table)
-               (make-live-fact-store) (create-graph-kv-store) #f
+               (create-fact-store) (create-graph-kv-store) #f
                (make-completion-fifo-gate 'kont-q4-e2e-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -284,18 +284,18 @@
           (begin
             (reset-ascent-think-coprocessor-metrics!)
             (set-ascent-think-effect-dispatcher! try-perform!)
-            (install-live-ascent-think-coprocessor!)
+            (install-ascent-think-coprocessor!)
             ;; 4a. Natural `<think> ... </think> final answer` boundary state transitions.
             (let ((st-nat (attach-req-ascent-think-stream! nat-req nat-spec #f)))
               (check (ascent-think-stream-in-think? st-nat) => #f)
               (check (ascent-think-stream-closed? st-nat) => #f)
-              (check (ascent-think-observe-live-token! nat-req 0 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-observe-token! nat-req 0 decode-fn encode-fn) => 'continue)
               (check (ascent-think-stream-in-think? st-nat) => #t)
-              (check (ascent-think-observe-live-token! nat-req 1 decode-fn encode-fn) => 'continue)
-              (check (ascent-think-observe-live-token! nat-req 3 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-observe-token! nat-req 1 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-observe-token! nat-req 3 decode-fn encode-fn) => 'continue)
               (check (ascent-think-stream-in-think? st-nat) => #f)
               (check (ascent-think-stream-closed? st-nat) => #t)
-              (check (ascent-think-observe-live-token! nat-req 4 decode-fn encode-fn) => 'closed))
+              (check (ascent-think-observe-token! nat-req 4 decode-fn encode-fn) => 'closed))
             ;; 4b. Structured deduction + SRFI-226 hook + forced `</think>` draft staging (max-w <= 6).
             (let ((st-ded (attach-req-ascent-think-stream! ded-req ded-spec #f))
                   (ht (make-effect-handler-table
@@ -308,10 +308,10 @@
                                           hook-events))
                                   vd)))))
                   (sbuf (make-s32vector 6 0)))
-              (check (ascent-think-observe-live-token! ded-req 0 decode-fn encode-fn) => 'continue)
+              (check (ascent-think-observe-token! ded-req 0 decode-fn encode-fn) => 'continue)
               (check (ascent-think-stream-in-think? st-ded) => #t)
               (let ((r (with-effect-handlers ht
-                         (lambda () (ascent-think-observe-live-token! ded-req 2 decode-fn encode-fn)))))
+                         (lambda () (ascent-think-observe-token! ded-req 2 decode-fn encode-fn)))))
                 (check (or (eq? r 'probe-dispatched) (eq? r 'short-circuit-think)) => #t))
               (with-effect-handlers ht (lambda () (ascent-think-await-pending! ded-req encode-fn)))
               (check (ascent-think-stream-closed? st-ded) => #t)
@@ -324,12 +324,12 @@
               (check (s32vector-ref sbuf 0) => 901)
               (check (s32vector-ref sbuf 1) => 902)
               (check (s32vector-ref sbuf 2) => 903)
-              (check (ascent-think-observe-live-token! ded-req 4 decode-fn encode-fn) => 'closed)
+              (check (ascent-think-observe-token! ded-req 4 decode-fn encode-fn) => 'closed)
               (check (hash-get (ascent-think-coprocessor-telemetry) "domain") => "reasoning/temporal-causality")))
           (begin
             (detach-req-ascent-think-stream! nat-req)
             (detach-req-ascent-think-stream! ded-req)
-            (shutdown-live-ascent-think-coprocessor!)
+            (shutdown-ascent-think-coprocessor!)
             (set-ascent-think-effect-dispatcher! #f)))))
 
     (test-case "5. OpenAI /v1/chat/completions Streaming SSE + qwen4_moe GGUF + Ascent-Think Reasoning"
@@ -372,7 +372,7 @@
         (unwind-protect
           (begin
             (set-ascent-think-effect-dispatcher! try-perform!)
-            (install-live-ascent-think-coprocessor!)
+            (install-ascent-think-coprocessor!)
             (let ((st (attach-req-ascent-think-stream! req-id spec #f))
                   (n-gen 0) (flushed-pos 0) (stop-reason 'length))
               (let lp ((i 0))
@@ -382,7 +382,7 @@
                       (set! stop-reason 'stop)
                       (let* ((was-in? (ascent-think-stream-in-think? st))
                              (was-closed? (ascent-think-stream-closed? st))
-                             (act (ascent-think-observe-live-token! req-id i dec-fn enc-fn))
+                             (act (ascent-think-observe-token! req-id i dec-fn enc-fn))
                              (_ (when (eq? act 'probe-dispatched)
                                   (ascent-think-await-pending! req-id enc-fn)))
                              (now-in? (ascent-think-stream-in-think? st)))
@@ -408,7 +408,7 @@
                 (write-sse-done! writer))))
           (begin
             (detach-req-ascent-think-stream! req-id)
-            (shutdown-live-ascent-think-coprocessor!)
+            (shutdown-ascent-think-coprocessor!)
             (set-ascent-think-effect-dispatcher! #f)))
         (let* ((wire (get-memory-output-string-utf8 writer #t))
                (frames (%split-sse-frames wire))

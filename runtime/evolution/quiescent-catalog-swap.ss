@@ -184,7 +184,7 @@
                       (create-evolution-engine 16 4 (default-noop-evolution-hw-actuator))))
            (fence (turn-config-fence-create gdn-cap #t +TQCE-PROJ-DFA+))
            (ep0   (hash-ref (evolution-engine-epoch-snapshot eng) "epoch_id" 1))
-           (snap0 (%make-snapshot 1 (turn-config-fence-live-gen fence) ep0
+           (snap0 (%make-snapshot 1 (turn-config-fence-active-gen fence) ep0
                                   "genesis-platform-catalog" 0 mach0)))
       (when pub-global?
         (publish-authoritative-machine-profile! mach0))
@@ -257,7 +257,7 @@
             outcome:        'evolution-declined
             selected-route: (string->symbol (hash-ref adm-res "selected_route" "decline"))
             epoch-id:       (.@ cur-snap epoch-id)
-            fence-gen:      (turn-config-fence-live-gen fence)
+            fence-gen:      (turn-config-fence-active-gen fence)
             evo-epoch:      (hash-ref adm-res "published_epoch" (.@ cur-snap evo-epoch))
             kv-reusable?:   #f
             weight-reloads: 0
@@ -268,13 +268,13 @@
         (when bump-fence?
           (turn-config-fence-apply-reload!
             fence
-            (turn-config-fence-live-thinking? fence)
-            (turn-config-fence-live-proj-mode fence)
+            (turn-config-fence-active-thinking? fence)
+            (turn-config-fence-active-proj-mode fence)
             (turn-config-fence-soft-limit fence)))
         (let* ((prev-snap (quiescent-coord-active-snapshot coord))
                (next-ep   (fx+ 1 (atomic-fxbox-fetch-add!
                                    (quiescent-catalog-coordinator-epoch-seq-box coord) 1)))
-               (f-gen     (turn-config-fence-live-gen fence))
+               (f-gen     (turn-config-fence-active-gen fence))
                (evo-ep    (hash-ref adm-res "published_epoch" (.@ prev-snap evo-epoch)))
                (next-snap (%make-snapshot next-ep f-gen evo-ep digest promoted-cnt mach)))
           (let* ((ring-box  (quiescent-catalog-coordinator-history-ring-box coord))
@@ -432,7 +432,7 @@
     (lambda ()
       (let* ((fence    (quiescent-catalog-coordinator-turn-fence coord))
              (cur-snap (quiescent-coord-active-snapshot coord))
-             (live-g   (turn-config-fence-live-gen fence)))
+             (live-g   (turn-config-fence-active-gen fence)))
         (if (and exp-gen-opt (not (fx= exp-gen-opt live-g)))
           (begin
             (atomic-fxbox-fetch-add! (quiescent-catalog-coordinator-cas-conflicts-b coord) 1)
@@ -450,8 +450,8 @@
           (let* ((base-g (turn-config-fence-begin-shadow! fence ver? jitter-pct gain?))
                  (f-out  (turn-config-fence-finalize-shadow!
                           fence
-                          (turn-config-fence-live-thinking? fence)
-                          (turn-config-fence-live-proj-mode fence)
+                          (turn-config-fence-active-thinking? fence)
+                          (turn-config-fence-active-proj-mode fence)
                           (turn-config-fence-soft-limit fence)))
                  (waves (atomic-fxbox-ref
                           (quiescent-catalog-coordinator-pinned-waves-box coord)
@@ -476,7 +476,7 @@
                     outcome:        'stale-base-gen-conflict
                     selected-route: 'decline
                     epoch-id:       (.@ cur-snap epoch-id)
-                    fence-gen:      (turn-config-fence-live-gen fence)
+                    fence-gen:      (turn-config-fence-active-gen fence)
                     evo-epoch:      (.@ cur-snap evo-epoch)
                     kv-reusable?:   #t
                     weight-reloads: 0
@@ -496,7 +496,7 @@
                     outcome:        'staged-for-quiescent-boundary
                     selected-route: 'quiescent-reuse-kv
                     epoch-id:       (.@ cur-snap epoch-id)
-                    fence-gen:      (turn-config-fence-live-gen fence)
+                    fence-gen:      (turn-config-fence-active-gen fence)
                     evo-epoch:      (.@ cur-snap evo-epoch)
                     kv-reusable?:   #t
                     weight-reloads: 0
@@ -529,7 +529,7 @@
                outcome:        'quiescent-busy-cannot-rollback
                selected-route: 'decline
                epoch-id:       (.@ cur-snap epoch-id)
-               fence-gen:      (turn-config-fence-live-gen fence)
+               fence-gen:      (turn-config-fence-active-gen fence)
                evo-epoch:      (.@ cur-snap evo-epoch)
                kv-reusable?:   #t
                weight-reloads: 0
@@ -541,7 +541,7 @@
                outcome:        'rollback-history-empty
                selected-route: 'decline
                epoch-id:       (.@ cur-snap epoch-id)
-               fence-gen:      (turn-config-fence-live-gen fence)
+               fence-gen:      (turn-config-fence-active-gen fence)
                evo-epoch:      (.@ cur-snap evo-epoch)
                kv-reusable?:   #t
                weight-reloads: 0
@@ -554,12 +554,12 @@
              (atomic-box-set! ring-box (cdr ring) (memory-order release))
              (turn-config-fence-apply-reload!
                fence
-               (turn-config-fence-live-thinking? fence)
-               (turn-config-fence-live-proj-mode fence)
+               (turn-config-fence-active-thinking? fence)
+               (turn-config-fence-active-proj-mode fence)
                (turn-config-fence-soft-limit fence))
              (let* ((next-ep   (fx+ 1 (atomic-fxbox-fetch-add!
                                         (quiescent-catalog-coordinator-epoch-seq-box coord) 1)))
-                    (f-gen     (turn-config-fence-live-gen fence))
+                    (f-gen     (turn-config-fence-active-gen fence))
                     (next-snap (%make-snapshot
                                  next-ep f-gen (.@ cur-snap evo-epoch)
                                  (string-append "rollback:" (.@ prev-snap artifact-digest))
@@ -591,7 +591,7 @@
          (pend  (atomic-box-ref (quiescent-catalog-coordinator-pending-box coord)
                                 (memory-order acquire))))
     (.o active-epoch-id:     (.@ snap epoch-id)
-        fence-live-gen:      (turn-config-fence-live-gen fence)
+        fence-live-gen:      (turn-config-fence-active-gen fence)
         fence-pinned-gen:    (turn-config-fence-pinned-gen fence)
         evo-epoch:           (.@ snap evo-epoch)
         quiescent?:          (quiescent-coord-quiescent? coord)

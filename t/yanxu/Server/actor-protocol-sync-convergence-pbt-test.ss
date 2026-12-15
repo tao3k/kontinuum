@@ -48,7 +48,7 @@
     "actor-protocol-sync-test" #f #f (vector) #f #f #f #f (radix-create 'mock-apsc-arena 8)
     8 4096 32 4096 16 128
     (make-hash-table) (make-hash-table)
-    (make-live-fact-store) (create-graph-kv-store) #f
+    (create-fact-store) (create-graph-kv-store) #f
     (make-completion-fifo-gate 'mock-apsc-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

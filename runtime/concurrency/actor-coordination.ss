@@ -71,7 +71,7 @@
 (def (actor-coordination-snapshot) => :list
   (list (cons 'default-ws-active-workers (default-ws-pool-active-workers))
         (cons 'default-ws-inflight (default-ws-pool-inflight))
-        (cons 'native-concurrent-table +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+)))
+        (cons 'native-concurrent-table +CREDIT-STOCK-CONCURRENT-TABLE+)))
 
 ;;; =========================================================================
 ;;; Tracked CLOS-MOP Single-Authority Concurrency Coordinator Prototype

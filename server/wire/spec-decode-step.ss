@@ -300,7 +300,7 @@
                            (using (c ctrl :- spec-phase-ctrl) c.eff-w)
                            r.speculative-w))
                (raw-w (fxmin (fxmin target-w +spec-alloc-max-w+) rem-cap)))
-          (let*-values (((rwg-admit? rwg-lvl rwg-vcap) (residency-wave-guard-live-horizon-state))
+          (let*-values (((rwg-admit? rwg-lvl rwg-vcap) (residency-wave-guard-horizon-state))
                         ((pressure-collapse?) (not (wave-horizon-spec-admissible? rwg-admit? rwg-lvl)))
                         ((max-b max-w) (spec-vsync-clamped-dimensions r.spec-branches raw-w rem-cap rwg-vcap rwg-lvl)))
             (when (fx< max-w raw-w)

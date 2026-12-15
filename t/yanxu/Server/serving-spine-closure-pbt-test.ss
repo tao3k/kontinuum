@@ -48,8 +48,8 @@
 ;; 1. Declarative `Std.Testing` AlgorithmVerificationSpec (O(1) + Hot Bench)
 ;; ============================================================================
 
-(define-algorithm-spec LiveServingSpineClosureSpec. [AlgorithmVerificationSpec.]
-  (engine: EpistemicLiveBridgeEngine.)
+(define-algorithm-spec ServingSpineClosureSpec. [AlgorithmVerificationSpec.]
+  (engine: EpistemicBridgeEngine.)
   (feature: 'unified-live-epistemic-serving-bridge)
 
   (properties
@@ -64,8 +64,8 @@
                (eq? (epistemic-hot-reload-config! br #f +TQCE-PROJ-DFA+ gdn-lim) 'applied)
                (let-values (((w1 p1 r1) (epistemic-bridge-epochs br)))
                  (and (fx= w1 w0) (fx> p1 p0) (fx= r1 r0)
-                      (fx= (turn-config-fence-live-gen (epistemic-bridge-config-fence br))
-                           (turn-config-fence-live-gen
+                      (fx= (turn-config-fence-active-gen (epistemic-bridge-config-fence br))
+                           (turn-config-fence-active-gen
                              (epistemic-serving-plane-config-fence
                                (epistemic-bridge-serving-plane br))))))))))
 
@@ -120,7 +120,7 @@
 
 (define-algorithm-test-suite live-serving-spine-closure-spec-test
   "Live Serving Spine Closure Algorithm Verification Spec"
-  LiveServingSpineClosureSpec.)
+  ServingSpineClosureSpec.)
 
 ;; ============================================================================
 ;; 2. Adversarial Red-Team vs Blue-Team Live Serving Spine Coherency Tests
@@ -141,11 +141,11 @@
                     (epistemic-serving-plane-config-fence sp)) => #t)
         ;; Hot reload updates the single shared fence visible in both bridge & serving-plane
         (check (epistemic-hot-reload-config! br #f +TQCE-PROJ-DFA+ 6) => 'applied)
-        (check (turn-config-fence-live-gen (epistemic-serving-plane-config-fence sp)) => 2)
+        (check (turn-config-fence-active-gen (epistemic-serving-plane-config-fence sp)) => 2)
         (check (turn-config-fence-soft-limit (epistemic-serving-plane-config-fence sp)) => 6)
         ;; Health & metrics surface unified slab & frontier status
         (let ((h (epistemic-health-summary br))
-              (m (epistemic-live-metrics-payload br)))
+              (m (epistemic-metrics-payload br)))
           (check (json-get h "unified_slabs_coherent") => #t)
           (check (json-get h "bridge_closed") => #f)
           (check (json-get h "frontier_all_engines_safe") => #t)
@@ -157,11 +157,11 @@
              (pr   "Verify deterministic schema answer")
              (ph   (epistemic-string-hash-unboxed pr))
              (dst  (##still-copy (make-u8vector 2048 0)))
-             (t0   (live-pipeline-telemetry-snapshot)))
-        (check (activate-epistemic-live-governors-bundle!) => #t)
+             (t0   (pipeline-telemetry-snapshot)))
+        (check (activate-epistemic-governors-bundle!) => #t)
         (check (pair? (memq 'shared-still-slab-ownership
-                            (engine-capabilities EpistemicLiveBridgeEngine.))) => #t)
-        (check (cdr (assq 'strategy (engine-specialize EpistemicLiveBridgeEngine. ColdNoveltyServingRegime.)))
+                            (engine-capabilities EpistemicBridgeEngine.))) => #t)
+        (check (cdr (assq 'strategy (engine-specialize EpistemicBridgeEngine. ColdNoveltyServingRegime.)))
                => 'direct-l3-bypass-zero-cascade-tax)
         (check (fx>= (epistemic-install-short-circuit! br ph 0 1 (lambda (_c) "exact-l0-hit")) 0) => #t)
         ;; Normal PostBandwidth regime hits L0 via SRFI-226 short-circuit stage
@@ -191,7 +191,7 @@
                    br dst "r-cold-into" "spine-m" #t #f pr #f 0.0 1 #f 1765200001 cold-obj #f)
                  => 0))
         ;; Live pipeline telemetry sink incremented live
-        (let ((t1 (live-pipeline-telemetry-snapshot)))
+        (let ((t1 (pipeline-telemetry-snapshot)))
           (check (fx> (cdr (assq 'live-pipeline-runs t1))
                       (cdr (assq 'live-pipeline-runs t0))) => #t)
           (check (fx> (cdr (assq 'live-short-circuit-hits t1))
@@ -297,7 +297,7 @@
                         (evaluate-epistemic-http-short-circuit br "rr" "spine-m" #t p-rewind #f 0.0 1 #f #f)))
             (check hit? => #f)))
         ;; Metrics recorded stale epoch blocks, zero poisons promoted!
-        (let ((m (epistemic-live-metrics-payload br)))
+        (let ((m (epistemic-metrics-payload br)))
           (check (fx>= (json-get m "l2_stale_epoch_blocks") 9) => #t)
           (check (json-get m "l2_auto_promotions") => 0))
         ;; D. Clean epochs promote cleanly on k=3!
@@ -305,7 +305,7 @@
           (cb-ok 'stop "fresh-verified-answer" #f)
           (cb-ok 'stop "fresh-verified-answer" #f)
           (cb-ok 'stop "fresh-verified-answer" #f)
-          (check (json-get (epistemic-live-metrics-payload br) "l2_auto_promotions") => 1)
+          (check (json-get (epistemic-metrics-payload br) "l2_auto_promotions") => 1)
           (let-values (((hit? st _p _m)
                         (evaluate-epistemic-http-short-circuit br "rc" "spine-m" #t p-clean #f 0.0 1 #f #f)))
             (check hit? => #t)

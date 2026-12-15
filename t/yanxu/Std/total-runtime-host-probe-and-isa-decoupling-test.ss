@@ -60,7 +60,7 @@
               (check (u32vector-ref uma 0) => 49152)
               (check (u32vector-ref uma 1) => 65536)
               (check (u32vector-ref uma 2) => 0)
-              (check (host-live-os-pressure! prs) => 1)
+              (check (host-os-pressure! prs) => 1)
               (check (u32vector-ref prs 0) => 0)
               (check (u32vector-ref prs 1) => 75))
             ;; QoS lane transitions

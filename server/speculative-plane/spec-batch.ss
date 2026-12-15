@@ -69,7 +69,7 @@
   (compile-gemm-dispatch-plan dtype batch-tokens rows cols require-f32-0ulp?))
 
 (def (spec-batch-compile-heterogeneous-split-plan (total-rows : :fixnum) (gpu-gops : :flonum) (cpu-gops : :flonum) (align : :fixnum := 8)) => heterogeneous-split-plan
-  (compile-heterogeneous-split-plan/live total-rows gpu-gops cpu-gops align))
+  (compile-heterogeneous-split-plan/runtime total-rows gpu-gops cpu-gops align))
 
 (def (spec-batch-compile-mixed-quant-ffn-block-plan (act-sym : :symbol) (batch-tokens : :fixnum) (hidden-dim : :fixnum) (ffn-dim : :fixnum)) => mixed-quant-ffn-block-plan
   (compile-mixed-quant-ffn-block-plan act-sym batch-tokens hidden-dim ffn-dim))
@@ -558,7 +558,7 @@
                                             (let ((rewind-hit?
                                                    (if s.tok
                                                      (begin
-                                                       (ascent-think-observe-live-token! r.id nt dec-fn enc-fn)
+                                                       (ascent-think-observe-token! r.id nt dec-fn enc-fn)
                                                        (ascent-think-consume-pending-rewind! r.id))
                                                      #f)))
                                               (let ((hit-len? (fx>= r.decode-step r.max-tokens))
@@ -674,7 +674,7 @@
     active)
    ;; Under breaker OPEN / critical memory pressure, collapse all speculative
    ;; batch amplification (multi-branch, self-spec, M2/M3) directly to minimal w_r = 0!
-   ((let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+   ((let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-horizon-state)))
       (not (wave-horizon-spec-admissible? rwg-admit? rwg-lvl)))
     (atomic-fxbox-fetch-add! *spec-batch-pressure-collapses* 1 (memory-order relaxed))
     (.call (default-wave-horizon-governor) record-pressure-collapse!)

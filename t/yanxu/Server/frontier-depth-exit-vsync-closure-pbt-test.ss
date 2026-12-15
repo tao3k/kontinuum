@@ -274,7 +274,7 @@
              (fg   (epistemic-bridge-frontier br)))
         (let-values (((ok-ls st-ls sl-ls sb-ls)
                       (layer-slice-certify-mcde-early-exit! 24 5000 100 15 1200 fg -1)))
-          (let ((m-live (epistemic-live-metrics-payload br))
+          (let ((m-live (epistemic-metrics-payload br))
                 (m-ls   (layer-slice-continuation-metrics)))
             (check ok-ls => #t)
             (check st-ls => 'certified-early-exit)

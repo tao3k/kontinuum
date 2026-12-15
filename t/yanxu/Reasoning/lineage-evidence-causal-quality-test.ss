@@ -57,7 +57,7 @@
     (check! (not (pcc-verdict-sound-waves? unsafe-ver)) "forged unsafe wave MUST fail sound-waves")))
 
 (def (test-evidence-gradient-quarantine-and-round-trip!)
-  (let* ((es (make-live-evidence-store))
+  (let* ((es (create-evidence-store))
          (w (create-causal-world '((rpo-zero . #t))))
          (_ (causal-world-set-resource! w 'hsm-active 3 'system-telemetry))
          (g-auth (evidence-make-confidence-gradient

@@ -111,7 +111,7 @@
 (def (%with-mutex mu thunk)
   (with-completion-fifo-gate mu (thunk)))
 
-(def (%probe-live-uma-headroom ov-uma? ov-avail ov-press)
+(def (%probe-uma-headroom ov-uma? ov-avail ov-press)
   (if ov-uma?
     (values (max 0 ov-avail) (max 0 ov-press) #t)
     (let ((uma (make-u32vector 4 0)))
@@ -178,7 +178,7 @@
                           cpu-prep-us: (cpu-us 200) gpu-wave-us: (gpu-us 3000)
                           reserve-p-cores?: (res-p? #t))
   (let-values (((live-avail live-press probe-ok?)
-                (%probe-live-uma-headroom ov-uma? ov-avail ov-press)))
+                (%probe-uma-headroom ov-uma? ov-avail ov-press)))
     (let-values (((w-act res-act eff-audit? pinned evict-idle admit-accel? qos-tier)
                   (rsb-plan-wave-lifecycle-pure
                     (if (and (integer? tenant) (>= tenant 0)) tenant 0)
@@ -209,7 +209,7 @@
                            n-hot-pinned: (n-hot 16) min-hot-floor: (min-hot 4)
                            vpt-bank-count: (vpt-banks 2) idle-slots: (idle-slots 0))
   (let-values (((live-avail live-press probe-ok?)
-                (%probe-live-uma-headroom ov-uma? ov-avail ov-press)))
+                (%probe-uma-headroom ov-uma? ov-avail ov-press)))
     (let-values (((r-dec res-act eff-audit? force-full? allow-esc? pinned evict-idle)
                   (rsb-plan-resume-decision-pure
                     (if (and (integer? caller-tenant) (>= caller-tenant 0)) caller-tenant 0)
@@ -613,7 +613,7 @@
 ;;; 4. Live Resident Dual-Substrate Metal 3 + ARM64 I8MM Execution & Resume
 ;;; =========================================================================
 
-(def (%run-live-dual-silicon-pair! (lease : DualSiliconLease)
+(def (%run-dual-silicon-pair! (lease : DualSiliconLease)
                                    x-logical tokens req-domains req-seals spine-bits surprise
                                    cand-ids-u32 n-reqs seq-len n-waves ctx-tokens-len n-experts
                                    audit-exact? firewall-quarantined? auto-tier-requested?
@@ -727,7 +727,7 @@
             (dynamic-wind
               void
               (lambda ()
-                (let ((res (%run-live-dual-silicon-pair!
+                (let ((res (%run-dual-silicon-pair!
                              lease-or-err x-logical tokens req-domains req-seals
                              spine-bits surprise cand-ids-u32 n-reqs seq-len n-waves
                              ctx-len n-experts audit-exact? fw-q? auto-tier?
@@ -783,7 +783,7 @@
                  (dynamic-wind
                    void
                    (lambda ()
-                     (let ((res (%run-live-dual-silicon-pair!
+                     (let ((res (%run-dual-silicon-pair!
                                   lease-or-err (pf 'x-logical) (pf 'tokens) (pf 'req-domains) (pf 'req-seals)
                                   (pf 'spine-bits) (pf 'surprise) cand-ids n-reqs seq-len (pf 'n-waves)
                                   (pf 'ctx-tokens-len) (pf 'n-experts) (pf 'audit-exact?) fw-q?

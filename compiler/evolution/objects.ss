@@ -111,8 +111,8 @@
 ;;; ── 1. Encoding Helpers & Pure Predicates ────────────────────────────────
 
 (def +route-decline+            0)
-(def +route-live-reuse-kv+      1)
-(def +route-live-recompute-kv+  2)
+(def +route-reuse-kv+      1)
+(def +route-recompute-kv+  2)
 (def +route-quiescent-reuse-kv+ 3)
 (def +route-isolated-eval+      4)
 
@@ -136,8 +136,8 @@
 (def (%code->route (code : :fixnum))
   => :symbol
   (cond
-    ((fx= code +route-live-reuse-kv+)      'live-reuse-kv)
-    ((fx= code +route-live-recompute-kv+)  'live-recompute-kv)
+    ((fx= code +route-reuse-kv+)      'live-reuse-kv)
+    ((fx= code +route-recompute-kv+)  'live-recompute-kv)
     ((fx= code +route-quiescent-reuse-kv+) 'quiescent-reuse-kv)
     ((fx= code +route-isolated-eval+)      'isolated-eval)
     (else                                  'decline)))
@@ -505,20 +505,28 @@
                                        (dim : :fixnum)
                                        (batch-size : :fixnum))
   => metal-qualification-result
-  (if (not (fx= (compiler-cap-metal-available) 1))
-    (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0)
-    (%pack-metal-qualification
-      (compiler-cap-metal-eval-candidate-0ulp! "rmsnorm_f32" msl-source fn-name dim batch-size))))
+  (cond
+    ((not (fx= (compiler-cap-metal-eval-is-healthy) 1))
+     (%pack-metal-qualification -2))
+    ((not (fx= (compiler-cap-metal-available) 1))
+     (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0))
+    (else
+     (%pack-metal-qualification
+       (compiler-cap-metal-eval-candidate-0ulp! "rmsnorm_f32" msl-source fn-name dim batch-size)))))
 
 (def (qualify-metal-q4-gemm-candidate! (msl-source : :string)
                                        (fn-name : :string)
                                        (dim : :fixnum)
                                        (batch-size : :fixnum))
   => metal-qualification-result
-  (if (not (fx= (compiler-cap-metal-available) 1))
-    (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0)
-    (%pack-metal-qualification
-      (compiler-cap-metal-eval-candidate-0ulp! "gemm_q4_0" msl-source fn-name dim batch-size))))
+  (cond
+    ((not (fx= (compiler-cap-metal-eval-is-healthy) 1))
+     (%pack-metal-qualification -2))
+    ((not (fx= (compiler-cap-metal-available) 1))
+     (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0))
+    (else
+     (%pack-metal-qualification
+       (compiler-cap-metal-eval-candidate-0ulp! "gemm_q4_0" msl-source fn-name dim batch-size)))))
 
 ;;; ── 5. Context-Graph Anti-Hallucination Calibration & Weighted Ranking ───
 ;;; Directly delegates to upstream `tao3k/agentic-ai-lab`

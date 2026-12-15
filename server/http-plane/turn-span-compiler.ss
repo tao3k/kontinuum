@@ -49,7 +49,7 @@
 
 (export
   (struct-out sse-span-emitter)
-  make-sse-span-emitter-iface live-sse-emitter-done-count live-sse-emitter-flushed-watermark
+  make-sse-span-emitter-iface sse-emitter-done-count sse-emitter-flushed-watermark
   decompose-openai-messages-cones default-workspace-suffix-cache WorkspaceSuffixCacheCollector.
   workspace-suffix-drafter-for-turn! compile-turn-span-plan-from-openai
   default-http-span-kernel-supervisor reset-default-http-span-kernel-supervisor!
@@ -81,7 +81,7 @@
    (flushed-toks-b : :t))             ;; atomic-fxbox monotonic SSE flushed watermark
   final: #t)
 
-(def (%live-sse-emit-borrowed! (e : sse-span-emitter)
+(def (%sse-emit-borrowed! (e : sse-span-emitter)
                                (encode-into-fn : :procedure)
                                (fallback-fn : :procedure)
                                (watermark-delta : :fixnum := 0)) => :fixnum
@@ -124,7 +124,7 @@
                       (atomic-fxbox-fetch-add! em.flushed-toks-b watermark-delta (memory-order release))))
                   nb)))))))))
 
-(def (%live-sse-emit-delta! (self : sse-span-emitter)
+(def (%sse-emit-delta! (self : sse-span-emitter)
                             (req-id : :string)
                             model-name
                             (is-chat? : :boolean)
@@ -136,15 +136,15 @@
         (let ((ts   (now-epoch-s))
               (enc  (:- e.encoder SseEncoderIface))
               (dtok (fxmax 1 (fxquotient (fx+ tlen 3) 4))))
-          (%live-sse-emit-borrowed!
+          (%sse-emit-borrowed!
             self
             (lambda (sbuf)
               (using (le enc :- SseEncoderIface)
                 (le.encode-delta-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx text)))
-            (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name e.choice-idx text))
+            (lambda () (encode-sse-delta-u8 is-chat? req-id ts model-name e.choice-idx text))
             dtok))))))
 
-(def (%live-sse-emit-tool! (self : sse-span-emitter)
+(def (%sse-emit-tool! (self : sse-span-emitter)
                            (req-id : :string)
                            (model-name : :string)
                            tcalls meta usage) => :fixnum
@@ -164,7 +164,7 @@
                 (atomic-fxbox-fetch-add! e.flushed-toks-b 1 (memory-order release))
                 1))))))))
 
-(def (%live-sse-emit-final! (self : sse-span-emitter)
+(def (%sse-emit-final! (self : sse-span-emitter)
                             (req-id : :string)
                             (model-name : :string)
                             (is-chat? : :boolean)
@@ -174,12 +174,12 @@
       (if (and (not meta) (not usage))
         (let ((ts  (now-epoch-s))
               (enc (:- e.encoder SseEncoderIface)))
-          (%live-sse-emit-borrowed!
+          (%sse-emit-borrowed!
             self
             (lambda (sbuf)
               (using (le enc :- SseEncoderIface)
                 (le.encode-meta-simple-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx rstr)))
-            (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))
+            (lambda () (encode-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))
             0))
         (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
           0
@@ -196,7 +196,7 @@
                     (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
                     1))))))))))
 
-(def (%live-sse-emit-done! (self : sse-span-emitter)) => :fixnum
+(def (%sse-emit-done! (self : sse-span-emitter)) => :fixnum
   (using (e self :- sse-span-emitter)
     (lock-free-span-drain-finish!
       e.span-drain
@@ -215,25 +215,25 @@
           0)))))
 
 (implement SpanEmitterIface sse-span-emitter
-  (emit-delta!      %live-sse-emit-delta!)
-  (emit-tool-delta! %live-sse-emit-tool!)
-  (emit-final!      %live-sse-emit-final!)
-  (emit-done!       %live-sse-emit-done!))
+  (emit-delta!      %sse-emit-delta!)
+  (emit-tool-delta! %sse-emit-tool!)
+  (emit-final!      %sse-emit-final!)
+  (emit-done!       %sse-emit-done!))
 
 (def (make-sse-span-emitter-iface writer
                                        (choice-idx : :fixnum := 0)
                                        (encoder default-sse-encoder)
-                                       (wire-ring default-live-sse-wire-ring))
+                                       (wire-ring default-sse-wire-ring))
   (let ((raw (make-sse-span-emitter
                writer (create-lock-free-span-drain 4096) encoder wire-ring choice-idx
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (SpanEmitterIface raw) raw)))
 
-(def (live-sse-emitter-done-count (raw : sse-span-emitter)) => :fixnum
+(def (sse-emitter-done-count (raw : sse-span-emitter)) => :fixnum
   (:- (atomic-fxbox-ref (sse-span-emitter-done-b raw) (memory-order acquire)) :fixnum))
 
-(def (live-sse-emitter-flushed-watermark (raw : sse-span-emitter)) => :fixnum
+(def (sse-emitter-flushed-watermark (raw : sse-span-emitter)) => :fixnum
   (:- (atomic-fxbox-ref (sse-span-emitter-flushed-toks-b raw) (memory-order acquire)) :fixnum))
 
 ;; ============================================================================
@@ -564,7 +564,7 @@
                                 (try-serve-openai-tier3-dfa-span!
                                   resp is-chat? stream? req-id model-name prompt-str
                                   plan (default-http-span-kernel-supervisor) csup
-                                  make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                  make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                   wave-actuator-opt decode-piece-fn-opt max-tokens 20000000
                                   begin-sse-stream! write-json-response! 0 '(-1) stop-seqs on-distill-fn)
                                 (and (device-session-opener-opt
@@ -582,7 +582,7 @@
                                              (try-serve-openai-tier3-dfa-span!
                                                resp is-chat? stream? req-id model-name prompt-str
                                                bpe-plan (default-http-span-kernel-supervisor) csup
-                                               make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                               make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                                (DeviceSpanSessionIface-wave-actuator dsess)
                                                (DeviceSpanSessionIface-decode-piece-fn dsess)
                                                max-tokens 20000000
@@ -612,7 +612,7 @@
                 (let-values (((toks wm)
                               (emit-openai-direct-response!
                                 resp is-chat? stream? req-id model-name ans
-                                make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                 payload)))
                   (record-http-five-tier-metrics! 0 toks 0 0 20000000 wm #f)
                   (values #t plan summary)))
@@ -629,7 +629,7 @@
                     (let-values (((toks wm)
                                   (emit-openai-direct-response!
                                     resp is-chat? stream? req-id model-name ans
-                                    make-sse-span-emitter-iface live-sse-emitter-flushed-watermark)))
+                                    make-sse-span-emitter-iface sse-emitter-flushed-watermark)))
                       (record-http-five-tier-metrics! 1 toks 0 0 20000000 wm #f)
                       (values #t plan summary))))
                  ;; Tier 2: Partial Symbolic Fast-Weight (`residual-holes > 0`) or explicit `hole_template`
@@ -644,7 +644,7 @@
                                 (try-serve-openai-tier2-mcone!
                                   resp is-chat? stream? req-id model-name prompt-str
                                   reg cmask tpl (default-http-mcone-hole-supervisor) csup
-                                  make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                  make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                   batched-actuator-opt decode-piece-fn-opt
                                   begin-sse-stream! write-json-response! '(-1) on-distill-fn))
                                (else
@@ -655,7 +655,7 @@
                                            (try-serve-openai-tier2-mcone!
                                              resp is-chat? stream? req-id model-name prompt-str
                                              reg cmask tpl (default-http-mcone-hole-supervisor) csup
-                                             make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                             make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                              (DeviceSpanSessionIface-batched-actuator dsess)
                                              (DeviceSpanSessionIface-decode-piece-fn dsess)
                                              begin-sse-stream! write-json-response!
@@ -672,7 +672,7 @@
                   (let ((rcpt (serve-openai-five-tier-http-direct!
                                 csup resp is-chat? stream? req-id model-name prompt-str
                                 reg cmask 64 #f
-                                make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                make-sse-span-emitter-iface sse-emitter-flushed-watermark
                                 dfa-oracle (turn-span-plan-span-drafter plan)
                                 wave-actuator-opt batched-actuator-opt
                                 kbp-decoder-opt decode-piece-fn-opt)))
@@ -770,4 +770,4 @@
     (and (hash-table? obj)
          (serve-openai-zero-gpu-under-pressure-core!
            obj resp is-chat? model-name try-match-openai-symbolic-fastweight
-           make-sse-span-emitter-iface live-sse-emitter-flushed-watermark))))
+           make-sse-span-emitter-iface sse-emitter-flushed-watermark))))

@@ -158,11 +158,11 @@
           (check g1 => '(0.5 1.0 1.5 2.0)))))
 
     (test-case "Weapon 3A: muse-spark 1,152B Q4_0_GPU catalog solver & CAKE penalty outperforms cbn_m8"
-      (check (fx>= (length +q4-gpu-native-compute-ops+) 8) => #t)
-      (check (length +q4-gpu-native-tile-descriptors+) => (length +q4-gpu-native-compute-ops+))
-      (let* ((plan-b1  (solve-q4-gpu-native-dispatch-plan +test-unified-32k-profile+ 'linear 1 4096 4096))
-             (plan-b8  (solve-q4-gpu-native-dispatch-plan +test-unified-32k-profile+ 'linear 8 4096 4096))
-             (plan-glu (solve-q4-gpu-native-dispatch-plan +test-unified-32k-profile+ 'gated-linear-unit 16 11008 4096))
+      (check (fx>= (length +q4-gpu-compute-ops+) 8) => #t)
+      (check (length +q4-gpu-tile-descriptors+) => (length +q4-gpu-compute-ops+))
+      (let* ((plan-b1  (solve-q4-gpu-dispatch-plan +test-unified-32k-profile+ 'linear 1 4096 4096))
+             (plan-b8  (solve-q4-gpu-dispatch-plan +test-unified-32k-profile+ 'linear 8 4096 4096))
+             (plan-glu (solve-q4-gpu-dispatch-plan +test-unified-32k-profile+ 'gated-linear-unit 16 11008 4096))
              ;; Head-to-head CAKE-scored tournament at `B=8`: raw-18B `cbn_m8` vs 1,152B `Q4GpuTileLinearOp.`
              (cbn-m8   (.cc Q4NarrowBnLinearOp. bm: 8 bk: 128 warps: 4 accum-prec: 'fp32-zero-ulp))
              (gpu-m8   (.cc Q4GpuTileLinearOp.  bm: 8 warps: 2 min-batch: 5 max-batch: 8))

@@ -183,7 +183,7 @@
     idx))
 
 (def (emmu-vm-record-routing-hit! (arena : emmu-arena) (emmu-slot : :fixnum) (expert-id : :fixnum))
-  (= 1 (emmu-vm-record-hit-native! (emmu-arena-ptr arena) emmu-slot expert-id)))
+  (= 1 (emmu-vm-record-hit-direct! (emmu-arena-ptr arena) emmu-slot expert-id)))
 
 (def (emmu-vm-prefetch-by-sketch! (vm : emmu-expert-vm) (arena : emmu-arena)
                                   (emmu-slot : :fixnum) (target-layer : :fixnum)

@@ -39,7 +39,7 @@
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/std/lease/slice-residency-governor
-                 slice-residency-live-state)
+                 slice-residency-state)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
                  actor-exec-register-residency-policy!))
 
@@ -55,9 +55,9 @@
   DefaultFabricResidencyPolicy.
   classify-fabric-residency-mode
   fabric-residency-mode-rank
-  fabric-residency-live-state
+  fabric-residency-state
   fabric-residency-gpu-dispatch-admissible?
-  fabric-residency-live-gpu-dispatch-admissible?
+  fabric-residency-current-gpu-dispatch-admissible?
   fabric-residency-effective-ttl-ms
   fabric-residency-pin-admissible?
   fabric-residency-subblock-cap
@@ -103,10 +103,10 @@
         (else lvl)))
 
 ;; Single-authority live residency state adapter:
-;; `(slice-residency-live-state)` returns `(values admit-gpu? pressure-level mem-admit?)`;
+;; `(slice-residency-state)` returns `(values admit-gpu? pressure-level mem-admit?)`;
 ;; normalize here to `(values admit-gpu? mem-admit? pressure-level)`.
-(def (fabric-residency-live-state)
-  (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+(def (fabric-residency-state)
+  (let-values (((adm? plvl madm?) (slice-residency-state)))
     (values (if adm? #t #f) (if madm? #t #f) (%clamp-lvl plvl))))
 
 ;; Pure integer mode classification (matches Lean 4 `classifyFabricMode` 1:1).
@@ -143,8 +143,8 @@
                                                 (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 3)))
 
-(def (fabric-residency-live-gpu-dispatch-admissible?) => :boolean
-  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+(def (fabric-residency-current-gpu-dispatch-admissible?) => :boolean
+  (let-values (((adm? madm? plvl) (fabric-residency-state)))
     (fabric-residency-gpu-dispatch-admissible? adm? madm? plvl)))
 
 ;; Antitone radix/session TTL contraction (`ttl -> ttl/3 -> 0` on `lvl >= 2` or OPEN).
@@ -440,7 +440,7 @@
   (%bump-box! (.@ gov zero-gpu-bypasses-b)))
 
 (def (fabric-residency-governor-telemetry (gov default-fabric-residency-governor))
-  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+  (let-values (((adm? madm? plvl) (fabric-residency-state)))
     (let* ((pol  (.@ gov policy))
            (mode (fabric-residency-select-mode pol #f #f adm? madm? plvl)))
       (hash ("policy"                     (symbol->string (.@ pol implementation-name)))
@@ -474,7 +474,7 @@
 ;; Register residency admission/throttling policy into lower `runtime/concurrency`
 ;; actor executor so `runtime/concurrency` stays strictly below `runtime/residency`.
 (actor-exec-register-residency-policy!
-  fabric-residency-live-state
+  fabric-residency-state
   fabric-residency-effective-workers
   fabric-residency-io-submit-admissible?
   fabric-residency-governor-record-worker-throttle!)

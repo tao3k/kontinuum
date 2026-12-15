@@ -218,9 +218,9 @@
         (decision-head-runtime-shutdown! rt)
         (check (decision-head-runtime-closed? rt) => #t)
         ;; Fact fences return 0 after shutdown
-        (check (live-decision-head-retract-facts! rt '("fact-a")) => 0)
-        (check (live-decision-head-reverify-facts! rt '("fact-a") #t) => 0)
-        (check (live-decision-head-commit-fact-change! rt '("fact-a")) => 0)
+        (check (decision-head-retract-facts! rt '("fact-a")) => 0)
+        (check (decision-head-reverify-facts! rt '("fact-a") #t) => 0)
+        (check (decision-head-commit-fact-change! rt '("fact-a")) => 0)
         ;; Wire-ring fast path returns miss after shutdown
         (let-values (((hit? slot-idx _buf len)
                       (try-encode-decision-head-l0-wire-into-ring!
@@ -232,15 +232,15 @@
         ;; Evaluate, persist, hydrate all fail closed on closed runtime
         (check (with-catch (lambda (_e) 'closed-err)
                  (lambda ()
-                   (evaluate-live-decision-head-request!
+                   (evaluate-decision-head-request!
                      rt "r2" "m" #t
                      (hash ("state" "s") ("question" "q") ("options" '("a"))))))
                => 'closed-err)
         (check (with-catch (lambda (_e) 'closed-err)
-                 (lambda () (live-decision-head-persist-l0! rt "/tmp")))
+                 (lambda () (decision-head-persist-l0! rt "/tmp")))
                => 'closed-err)
         (check (with-catch (lambda (_e) 'closed-err)
-                 (lambda () (live-decision-head-hydrate-l0! rt "/tmp")))
+                 (lambda () (decision-head-hydrate-l0! rt "/tmp")))
                => 'closed-err)))
 
     (test-case "tracked-clos-mop-and-composed-serving-pipeline"

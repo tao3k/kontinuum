@@ -176,10 +176,10 @@
         (create-directory* dir)
         (check ppath => (string-append mpath ".prev"))
         (PackstoreAbRotationIface-write-atomic-bytes! iface ppath "{\"generation\":7}")
-        (check (PackstoreAbRotationIface-read-file-string iface ppath) => "{\"generation\":7}")
+        (check (PackstoreAbRotationIface-read-manifest-string iface ppath) => "{\"generation\":7}")
         (PackstoreAbRotationIface-write-atomic-bytes! iface mpath "corrupt")
         (check (PackstoreAbRotationIface-self-heal-primary! iface mpath ppath) => #t)
-        (check (PackstoreAbRotationIface-read-file-string iface mpath) => "{\"generation\":7}")
+        (check (PackstoreAbRotationIface-read-manifest-string iface mpath) => "{\"generation\":7}")
         (when (file-exists? mpath) (delete-file mpath))
         (when (file-exists? ppath) (delete-file ppath))))
 

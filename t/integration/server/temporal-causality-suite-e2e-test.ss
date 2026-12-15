@@ -73,7 +73,7 @@
             (create-directory* cfg-dir)
             (bootstrap-serve-dynamic-config! cfg-dir)
             (set-serve-dynamic-config-poll-stride! 1)
-            (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 2048)))
+            (let-values (((httpd rt) (start-decision-head-http-server! model-dir port "q4_0" 2048)))
               (unwind-protect
                 (let ((target (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir)))
                   ;; Pass 1: Execute checked-in `Benchmarks.temporal-causality` fixture suite (Test1..Test6)

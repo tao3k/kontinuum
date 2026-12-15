@@ -143,7 +143,7 @@
 ;; ============================================================================
 
 (define-algorithm-spec ZeroAllocCachedPlane2Spec. [AlgorithmVerificationSpec.]
-  (engine: LiveSubstrateEngine.)
+  (engine: SubstrateEngine.)
   (feature: 'live-substrate-convergence-kernel)
 
   (properties
@@ -154,13 +154,13 @@
        (top   (gen-fixnum-range 500 2500))
        (run   (gen-fixnum-range 100 450))
        (err   (gen-fixnum-range 10 80)))
-      (let* ((ctx (make-live-tier-selection-ctx #f #f #f raw-f #t #f))
+      (let* ((ctx (make-tier-selection-ctx #f #f #f raw-f #t #f))
              (req (make-dfa-auto-spec-req #t raw-f 16 16 4))
              (prb (make-msb-plane-probe "p" 0 1 2 top run err 2048 2048 "x"))
-             (t1  (select-live-serving-tier-fast LiveSubstrateEngine. LiveKbpBitPlaneRegime. ctx))
-             (t2  (select-live-serving-tier LiveSubstrateEngine. LiveKbpBitPlaneRegime. ctx))
-             (a1  (admit-dfa-auto-spec-span?-fast LiveSubstrateEngine. DfaForcedSpanRegime. req))
-             (a2  (admit-dfa-auto-spec-span? LiveSubstrateEngine. DfaForcedSpanRegime. req))
+             (t1  (select-serving-tier-fast SubstrateEngine. KbpBitPlaneRegime. ctx))
+             (t2  (select-serving-tier SubstrateEngine. KbpBitPlaneRegime. ctx))
+             (a1  (admit-dfa-auto-spec-span?-fast SubstrateEngine. DfaForcedSpanRegime. req))
+             (a2  (admit-dfa-auto-spec-span? SubstrateEngine. DfaForcedSpanRegime. req))
              (p1  (select-bitplane-precision-fast BitPlaneFastWeightEngine. ProgressiveColdRegime. prb))
              (p2  (select-bitplane-precision BitPlaneFastWeightEngine. ProgressiveColdRegime. prb)))
         (and (eq? t1 t2) (eq? a1 a2) (eq? p1 p2)))))
@@ -170,19 +170,19 @@
       (class: 'O-const)
       (sizes: (16 64 256 1024))
       (setup: (n)
-        (vector (make-live-tier-selection-ctx #f #t #f (fxmodulo n 8) #t #f)
+        (vector (make-tier-selection-ctx #f #t #f (fxmodulo n 8) #t #f)
                 (make-dfa-auto-spec-req #t 6 12 16 4)
                 (make-msb-plane-probe "m" 0 1 2 1800 300 100 2048 2048 "x")))
       (op: (v _n)
-        (let ((ctx (:- (vector-ref v 0) live-tier-selection-ctx))
+        (let ((ctx (:- (vector-ref v 0) tier-selection-ctx))
               (req (:- (vector-ref v 1) dfa-auto-spec-req))
               (prb (:- (vector-ref v 2) msb-plane-probe)))
           (let lp ((i 0) (acc 0))
             (if (fx>= i 128)
               acc
               (begin
-                (select-live-serving-tier-fast LiveSubstrateEngine. LiveKbpBitPlaneRegime. ctx)
-                (admit-dfa-auto-spec-span?-fast LiveSubstrateEngine. DfaForcedSpanRegime. req)
+                (select-serving-tier-fast SubstrateEngine. KbpBitPlaneRegime. ctx)
+                (admit-dfa-auto-spec-span?-fast SubstrateEngine. DfaForcedSpanRegime. req)
                 (select-bitplane-precision-fast BitPlaneFastWeightEngine. ProgressiveColdRegime. prb)
                 (lp (fx+ i 1) (fx+ acc 1)))))))))
 
@@ -192,19 +192,19 @@
       (warmup: 40)
       (samples: 3)
       (setup: ()
-        (vector (make-live-tier-selection-ctx #f #t #f 4 #t #f)
+        (vector (make-tier-selection-ctx #f #t #f 4 #t #f)
                 (make-dfa-auto-spec-req #t 8 12 16 4)
                 (make-msb-plane-probe "m" 0 1 2 1800 300 100 2048 2048 "x")))
       (op: (v)
-        (let ((ctx (:- (vector-ref v 0) live-tier-selection-ctx))
+        (let ((ctx (:- (vector-ref v 0) tier-selection-ctx))
               (req (:- (vector-ref v 1) dfa-auto-spec-req))
               (prb (:- (vector-ref v 2) msb-plane-probe)))
           (let lp ((i 0) (acc 0))
             (if (fx>= i 64)
               acc
               (begin
-                (select-live-serving-tier-fast LiveSubstrateEngine. LiveKbpBitPlaneRegime. ctx)
-                (admit-dfa-auto-spec-span?-fast LiveSubstrateEngine. DfaForcedSpanRegime. req)
+                (select-serving-tier-fast SubstrateEngine. KbpBitPlaneRegime. ctx)
+                (admit-dfa-auto-spec-span?-fast SubstrateEngine. DfaForcedSpanRegime. req)
                 (select-bitplane-precision-fast BitPlaneFastWeightEngine. ProgressiveColdRegime. prb)
                 (lp (fx+ i 1) (fx+ acc 1))))))))))
 
@@ -220,7 +220,7 @@
   (test-suite "Streaming Commit-Barrier Watermark, Zero-Alloc Plane-2, & Sharded Lane-B"
 
     (test-case "1. Cached Atomic Epoch-Box Plane-2 achieves 0 GC and 0 extra bytes/call across hot path"
-      (let ((ctx (make-live-tier-selection-ctx #f #t #f 4 #t #f))
+      (let ((ctx (make-tier-selection-ctx #f #t #f 4 #t #f))
             (req (make-dfa-auto-spec-req #t 8 12 16 4))
             (prb (make-msb-plane-probe "m" 0 1 2 1800 300 100 2048 2048 "x"))
             (wad (make-wave-admission-request 64 800 100 1 1 1 #t)))
@@ -229,9 +229,9 @@
               (ok? #t))
           (let lp ((i 0))
             (when (fx< i 2000)
-              (unless (and (eq? (select-live-serving-tier-fast LiveSubstrateEngine. LiveKbpBitPlaneRegime. ctx)
+              (unless (and (eq? (select-serving-tier-fast SubstrateEngine. KbpBitPlaneRegime. ctx)
                                 'tier-1-fastweight-full)
-                           (admit-dfa-auto-spec-span?-fast LiveSubstrateEngine. DfaForcedSpanRegime. req)
+                           (admit-dfa-auto-spec-span?-fast SubstrateEngine. DfaForcedSpanRegime. req)
                            (eq? (select-bitplane-precision-fast BitPlaneFastWeightEngine. ProgressiveColdRegime. prb)
                                 'msb-only)
                            (admit-serving-wave?-fast SpanServingAdmissionPolicyBase. #f wad))
@@ -248,7 +248,7 @@
                (probe-raw (make-barrier-probing-sse-encoder default-sse-encoder depth-b blk-b))
                (probe-if  (SseEncoderIface probe-raw)))
           (let-values (((em-if em-raw) (make-sse-span-emitter-iface bw 0 probe-if)))
-            (check (live-sse-emitter-flushed-watermark em-raw) => 0)
+            (check (sse-emitter-flushed-watermark em-raw) => 0)
             ;; Wrap inside an active full effect handler to prove continuation shift inside SSE write is BLOCKED!
             (let ((ht (make-effect-handler-table
                         (cons 'probe-barrier-shift
@@ -259,19 +259,19 @@
                     (em.emit-delta! "sse-1" "qwen" #t "hello world")))))
             (check (fx> (atomic-fxbox-ref depth-b (memory-order acquire)) 0) => #t)
             (check (atomic-fxbox-ref blk-b (memory-order acquire)) => 1)
-            (let ((wm1 (live-sse-emitter-flushed-watermark em-raw)))
+            (let ((wm1 (sse-emitter-flushed-watermark em-raw)))
               (check (fx> wm1 0) => #t)
               (using (em em-if :- SpanEmitterIface)
                 (em.emit-delta! "sse-1" "qwen" #t " second chunk")
-                (let ((wm2 (live-sse-emitter-flushed-watermark em-raw)))
+                (let ((wm2 (sse-emitter-flushed-watermark em-raw)))
                   (check (fx> wm2 wm1) => #t)
                   (em.emit-final! "sse-1" "qwen" #t "stop" #f #f)
                   (em.emit-done!)
                   ;; Second [DONE] and post-DONE delta MUST be blocked cleanly (0 bytes, watermark frozen)!
                   (check (em.emit-done!) => 0)
                   (check (em.emit-delta! "sse-1" "qwen" #t "ILLEGAL_POST_DONE") => 0)
-                  (check (live-sse-emitter-flushed-watermark em-raw) => wm2)
-                  (check (live-sse-emitter-done-count em-raw) => 1))))
+                  (check (sse-emitter-flushed-watermark em-raw) => wm2)
+                  (check (sse-emitter-done-count em-raw) => 1))))
             (let ((wire (mem-sink->string raw-sink)))
               (check (and (string-contains wire "hello world") #t) => #t)
               (check (and (string-contains wire "data: [DONE]") #t) => #t)

@@ -282,7 +282,7 @@
     (let ((v1 (thread-join! t1))
           (r2 (thread-join! t2)))
       (assert-eq! 'memo-bumped-to-2 r2 2)
-      (assert-eq! 'memo-live-rev-2 (shape-plan-memo-live-rev memo) 2)
+      (assert-eq! 'memo-live-rev-2 (shape-plan-memo-current-rev memo) 2)
       (assert-eq! 'memo-no-stale-return v1 'plan-rev-2-fresh)
       (assert-eq! 'memo-subsequent-hit-fresh
                   (shape-plan-memo-get-or-solve!

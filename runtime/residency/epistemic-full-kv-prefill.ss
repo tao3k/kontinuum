@@ -39,7 +39,7 @@
   epistemic-prefill-select-mode
   epistemic-prefill-resolve-start!
   epistemic-prefill-exact-linear-delta!
-  epistemic-resolve-mcone-live-prefix!
+  epistemic-resolve-mcone-prefix!
   EpistemicFullKvPrefillCoordinator.)
 
 ;; UMA-safe upper bound (`<= 512` tokens/wave) proven in
@@ -198,7 +198,7 @@
 ;;   - Case C (`'cold-spine-prefill`): returns `#f` so `mimo-wave-coalescer` runs
 ;;     chunked `<= 512` exact spine prefill.
 ;; Returns `(values reuse-live-pos-or-#f handoff-kind)`.
-(def (epistemic-resolve-mcone-live-prefix!
+(def (epistemic-resolve-mcone-prefix!
        prog
        (cartridge : cross-turn-cartridge-manager)
        prefix-toks)
@@ -236,4 +236,4 @@
   select-mode:         epistemic-prefill-select-mode
   resolve-start!:      epistemic-prefill-resolve-start!
   prefill-delta!:      epistemic-prefill-exact-linear-delta!
-  resolve-mcone-live!: epistemic-resolve-mcone-live-prefix!)
+  resolve-mcone-live!: epistemic-resolve-mcone-prefix!)

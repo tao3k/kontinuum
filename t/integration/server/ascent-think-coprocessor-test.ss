@@ -125,7 +125,7 @@
                => 'contradictory)))
 
     (test-case "Supervised Lane-B :std/actor async probe, live lifecycle & zero-leak teardown"
-      (install-live-ascent-think-coprocessor!)
+      (install-ascent-think-coprocessor!)
       (let* ((actor (spawn-ascent-think-coprocessor!))
              (spec  (make-ascent-think-spec
                       '((doc_a verified true))
@@ -141,12 +141,12 @@
         (check (hash-get tel "live_actor") => #t)
         (check (fx> (hash-get tel "probes") 0) => #t)
         (check (stop-ascent-think-coprocessor! actor) => 'stopped)
-        (check (shutdown-live-ascent-think-coprocessor!) => 'stopped)
+        (check (shutdown-ascent-think-coprocessor!) => 'stopped)
         (check (hash-get (ascent-think-coprocessor-telemetry) "live_actor") => #f)))
 
     (test-case "Live streaming <think> clause extractor -> Lane-B actor -> forced </think> draft staging"
       (reset-ascent-think-coprocessor-metrics!)
-      (install-live-ascent-think-coprocessor!)
+      (install-ascent-think-coprocessor!)
       (let* ((spec (make-ascent-think-spec
                      '()
                      '((is_valid ready_for_commit)
@@ -161,8 +161,8 @@
         (check (ascent-extract-clause-facts "step 1: fact(tx1, is_valid, ok) done")
                => '((tx1 is_valid ok)))
         ;; Stream pieces across `<think>` boundary; clause triggers non-blocking Lane-B actor probe.
-        (check (ascent-think-observe-live-piece! req-id "<think> checking " enc) => 'continue)
-        (let ((r2 (ascent-think-observe-live-piece! req-id "assert(tx1, is_valid, ok)" enc)))
+        (check (ascent-think-observe-piece! req-id "<think> checking " enc) => 'continue)
+        (let ((r2 (ascent-think-observe-piece! req-id "assert(tx1, is_valid, ok)" enc)))
           (check (or (eq? r2 'probe-dispatched) (eq? r2 'short-circuit-think)) => #t))
         ;; Harvest Lane-B verdict under SRFI-226 effect handler.
         (let ((ht (make-effect-handler-table
@@ -184,7 +184,7 @@
         (check (ascent-think-stage-forced-drafts! req-id 6 sbuf) => 0)
         (detach-req-ascent-think-stream! req-id)
         (check (hash-get (ascent-think-coprocessor-telemetry) "active_streams") => 0)
-        (shutdown-live-ascent-think-coprocessor!)))
+        (shutdown-ascent-think-coprocessor!)))
 
     (test-case "DraftProvider Lane-B lookahead hook registration and clean unregister"
       (reset-draft-provider-metrics!)
@@ -268,10 +268,10 @@
                     '() '((a b)) '() '((x b ok)))))
         (attach-req-ascent-think-stream! rid spec #f 2)
         (ascent-think-set-frontier! rid #f #f)
-        (check (ascent-think-observe-live-piece! rid "<think> fact(x, a, ok)" #f)
+        (check (ascent-think-observe-piece! rid "<think> fact(x, a, ok)" #f)
                => 'frontier-open-deferred)
         (ascent-think-set-frontier! rid #t #t)
-        (check (ascent-think-observe-live-piece! rid " fact(x, a, ok)" #f)
+        (check (ascent-think-observe-piece! rid " fact(x, a, ok)" #f)
                => 'frontier-open-deferred)
         (ascent-think-advance-floors! rid 12 20)
         (check (ascent-think-unified-rewind-floor rid) => 20)

@@ -200,15 +200,15 @@
           ":tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline"
           ":tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache"))
       ;; Live lifecycle & wave execution smoke test for all 3 controllers:
-      (install-live-pareto-kdt-governor! "metal" #f)
-      (check (> (live-pareto-kdt-observe-wave! 16 1570) 0) => #t)
+      (install-pareto-kdt-governor! "metal" #f)
+      (check (> (pareto-kdt-observe-wave! 16 1570) 0) => #t)
       (check (hash-get (pareto-kdt-governor-telemetry) "live_wired") => #t)
-      (check (shutdown-live-pareto-kdt-governor!) => 'stopped)
+      (check (shutdown-pareto-kdt-governor!) => 'stopped)
 
       (let ((p (ensure-default-dual-slot-pipeline!)))
-        (check (dual-slot-live-begin! p 0) => #t)
-        (check (dual-slot-live-exec! p 0 #f) => #t)
-        (check (dual-slot-live-retire! p 0) => #t)
+        (check (dual-slot-begin! p 0) => #t)
+        (check (dual-slot-exec! p 0 #f) => #t)
+        (check (dual-slot-retire! p 0) => #t)
         (check (hash-get (dual-slot-pipeline-telemetry) "hot_path_wired") => #t)
         (shutdown-default-dual-slot-pipeline!))
 

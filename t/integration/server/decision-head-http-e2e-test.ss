@@ -183,7 +183,7 @@
               (%write-live-config! cfg-dir 'decision-head #t)
               (bootstrap-serve-dynamic-config! cfg-dir)
               (set-serve-dynamic-config-poll-stride! 1)
-              (let-values (((httpd rt) (start-live-decision-head-http-server! +openjev-dir+ port "q4_0" 4096)))
+              (let-values (((httpd rt) (start-decision-head-http-server! +openjev-dir+ port "q4_0" 4096)))
                 (unwind-protect
                   (begin
                     ;; 2A. Sealed 5-route health/models/404 checks
@@ -423,7 +423,7 @@
                         ;; 2E-4: Surgical Bi-Temporal Fact Retraction of node_a_offline (`REQ-EDCYB-2`):
                         ;;   - Decision A MUST invalidate and re-run on L1 Metal (0 stale serves)
                         ;;   - Disjoint Decision B MUST stay 100% hot at L0 (0 GPU wakeup!)
-                        (live-decision-head-retract-facts! rt '("node_a_offline"))
+                        (decision-head-retract-facts! rt '("node_a_offline"))
                         (let-values (((st tx)
                                       (%http-post-raw
                                         (string-append base "/v1/completions")
@@ -517,11 +517,11 @@
                         ;; Request #1 serves at Tier-0 in < 1 ms with 0 GPU!
                         (let ((pack-dir (string-append "/tmp/kont-c35-live-pack-" (number->string (getpid)))))
                           (unwind-protect
-                            (let* ((c-rec (live-decision-head-persist-l0! rt pack-dir)))
+                            (let* ((c-rec (decision-head-persist-l0! rt pack-dir)))
                               (check (decision-packstore-commit-receipt-ok? c-rec) => #t)
                               (check (>= (decision-packstore-commit-receipt-entries c-rec) 1) => #t)
                               (epistemic-decision-collapse-reset! (decision-head-runtime-collapse-slab rt))
-                              (let ((h-rec (live-decision-head-hydrate-l0! rt pack-dir)))
+                              (let ((h-rec (decision-head-hydrate-l0! rt pack-dir)))
                                 (check (decision-packstore-hydrate-receipt-ok? h-rec) => #t)
                                 (check (>= (decision-packstore-hydrate-receipt-hydrated-count h-rec) 1) => #t)
                                 (let-values (((st tx)

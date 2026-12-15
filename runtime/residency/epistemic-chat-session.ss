@@ -83,7 +83,7 @@
   epistemic-chat-execute-mcone-turn!
   epistemic-chat-release-mimo-pool!
   epistemic-chat-stats
-  make-native-mtp-sub-ms-draft-slot
+  make-mtp-sub-ms-draft-slot
   EpistemicChatSession.)
 
 (def (%now-ms) => :flonum
@@ -143,7 +143,7 @@
 
 ;; Zero-training adapter wiring GGUF-native `MTP` (`model-session-mtp-draft-fn` /
 ;; `model-session-mtp-advance!`) directly into `SubMsDraftSlotIface` (Lean Theorem 33).
-(def (make-native-mtp-sub-ms-draft-slot sess)
+(def (make-mtp-sub-ms-draft-slot sess)
   (let ((draft-fn (model-session-mtp-draft-fn sess)))
     (and draft-fn
          (make-closure-sub-ms-draft-slot-iface
@@ -206,7 +206,7 @@
                     (let* ((raw-res (c4-rewriter-stack-with-pvm-suspended
                                       c4stk tenc
                                       (lambda ()
-                                        (persistent-megakernel-live-autotune!
+                                        (persistent-megakernel-autotune!
                                           g tenc (:- pvm-b persistent-megakernel-bank)
                                           lock-winner?: #f))))
                            (wprof   (let ((p (assq 'winner-profile raw-res))) (and p (cdr p))))
@@ -263,7 +263,7 @@
                         (and df (dflash-engine-load-safetensors! df dflash-path)
                              (begin (dflash-engine-install-tap-hook! df tenc) df)))))
          (eff-sl (or sub-ms-slot
-                     (and (not keg3-path) (not dflash) (make-native-mtp-sub-ms-draft-slot sess))))
+                     (and (not keg3-path) (not dflash) (make-mtp-sub-ms-draft-slot sess))))
          (jdrv   (create-jacobi-device-driver g tenc max-j: 0 init-budget: 0
                                              pruner-opt: prn sub-ms-slot: eff-sl
                                              quotient-opt: qsess))
@@ -436,7 +436,7 @@
              (del-n  (fx- n-pf eff-st))
              (exact? (eq? (epistemic-prefill-select-mode d.c4-stack) 'exact-linear-chunked)))
         (when (fx= eff-st 0)
-          (cross-turn-set-live-trajectory! d.cartridge '#s32() 0)
+          (cross-turn-set-trajectory! d.cartridge '#s32() 0)
           (c4-rewriter-stack-on-turn-reset! d.c4-stack)
           (when d.dflash-engine (dflash-engine-reset! d.dflash-engine)))
         (when (and (eq? act 'cartridge-restore) (fx> eff-st 0) d.dflash-engine)
@@ -696,7 +696,7 @@
 ;; drafters unseeded so Turn `t + 1` never reuses M-Cone-mutated GPU KV state.
 (def (epistemic-chat-invalidate-after-mcone! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
-    (cross-turn-set-live-trajectory! d.cartridge '#s32() 0)
+    (cross-turn-set-trajectory! d.cartridge '#s32() 0)
     (c4-rewriter-stack-on-turn-reset! d.c4-stack)
     (when (trace-jit-wave-bridge? d.trace-jit)
       (trace-jit-bridge-reset-context! (:- d.trace-jit trace-jit-wave-bridge)))
@@ -727,7 +727,7 @@
                                  (if (string? (cdr pr)) (model-session-encode-text d.sess (cdr pr)) (cdr pr))))
                          subgoal-stems))
            (b1-b    (entropy-tree-governor-b1-bytes (epistemic-wave-session-entropy-gov d.wave-sess)))
-           (live-p  (let-values (((lp _k) (epistemic-resolve-mcone-live-prefix! prog d.cartridge prefix))) lp))
+           (live-p  (let-values (((lp _k) (epistemic-resolve-mcone-prefix! prog d.cartridge prefix))) lp))
            (rep     (dynamic-wind
                       void
                       (lambda ()

@@ -217,13 +217,13 @@
         (last-outcome      'idle)
         (unconfirmed-adapt #f))
 
-    (def (live-tile-catalog-proto)
+    (def (active-tile-catalog-proto)
       (and dyn-cfg-rt
            (memq 'tile-catalog (dynamic-config-domain-ids dyn-cfg-rt))
            (dynamic-config-active-proto dyn-cfg-rt 'tile-catalog)))
 
-    (def (resolve-live-drift-bps) => :fixnum
-      (let ((tp (live-tile-catalog-proto)))
+    (def (resolve-drift-bps) => :fixnum
+      (let ((tp (active-tile-catalog-proto)))
         (if (and (object? tp) (.slot? tp 'drift-threshold-bps)
                  (not (fx= base-drift drift-bps)))
           base-drift
@@ -233,7 +233,7 @@
             base-drift))))
 
     (def (resolve-persist-dir)
-      (let ((tp (live-tile-catalog-proto)))
+      (let ((tp (active-tile-catalog-proto)))
         (if (and (object? tp)
                  (.slot? tp 'auto-persist-cadence-promotions)
                  (not (.@ tp auto-persist-cadence-promotions)))
@@ -271,7 +271,7 @@
                     (set! last-persist-dir pdir)))))))
         ;; Write evolved calibration (& bundle dir if persisted) to `Runtime.config` `evolution` layer
         ;; (`UserCase > Evolution` ensures explicit operator locks are never clobbered!)
-        (when (live-tile-catalog-proto)
+        (when (active-tile-catalog-proto)
           (with-catch
             (lambda (e) (display-exception e (host-console-error-port)) (void))
             (lambda ()
@@ -350,7 +350,7 @@
                     (atomic-fxbox-fetch-add! windows-b 1 (memory-order relaxed))
                     (let* ((reg       (classify-wave-crucible-regime toks))
                            (press     (probe-pressure-level))
-                           (eff-drift (resolve-live-drift-bps))
+                           (eff-drift (resolve-drift-bps))
                            (decision
                              (call-with-completion-fifo-gate lock
                                (lambda ()
@@ -447,7 +447,7 @@
           .snapshot:
             (lambda ()
               (let ((tel       (quiescent-coord-telemetry coord))
-                    (eff-drift (resolve-live-drift-bps)))
+                    (eff-drift (resolve-drift-bps)))
                 (call-with-completion-fifo-gate lock
                   (lambda ()
                     (hash ("stage"                  (symbol->string stage-name))

@@ -20,7 +20,7 @@
 ;;;     `cluster-fanout-branches!` (`server/actor-protocol/cluster-router.ss`,
 ;;;     `server/actor-protocol/cluster-race-quorum-dispatch.ss`).
 
-(export NativeActorRaceQuorumStreamSpec.
+(export ActorRaceQuorumStreamSpec.
         actor-race-quorum-stream-protocol-pbt-test
         actor-race-quorum-stream-protocol-unit-test)
 
@@ -48,13 +48,13 @@
 (def %bench-race-fence (new-race-cancel-fence 64))
 (def %bench-race-box   (race-acquire-fence-box! %bench-race-fence "narqs-bench"))
 
-(.def (NativeActorRaceQuorumStreamEngine. @ [AlgorithmEngineBase.])
+(.def (ActorRaceQuorumStreamEngine. @ [AlgorithmEngineBase.])
   feature-name: 'actor-race-quorum-stream-protocol
   execute: (lambda (_input)
              (not (race-box-cancelled-at-epoch? %bench-race-box 1))))
 
-(define-algorithm-spec NativeActorRaceQuorumStreamSpec. [AlgorithmVerificationSpec.]
-  (engine: NativeActorRaceQuorumStreamEngine.)
+(define-algorithm-spec ActorRaceQuorumStreamSpec. [AlgorithmVerificationSpec.]
+  (engine: ActorRaceQuorumStreamEngine.)
   (feature: 'actor-race-quorum-stream-protocol)
 
   (properties
@@ -182,7 +182,7 @@
 
 (define-algorithm-test-suite actor-race-quorum-stream-protocol-pbt-test
   "Native Actor Race, CALM Quorum & Micro-Stream Zero-Condvar PBT, O-const & Microbench"
-  NativeActorRaceQuorumStreamSpec.)
+  ActorRaceQuorumStreamSpec.)
 
 (def (%spawn-mock-direct-worker (nid : :string) (win? : :boolean))
   (let ((th (spawn-actor

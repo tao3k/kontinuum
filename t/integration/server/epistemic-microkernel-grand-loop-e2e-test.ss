@@ -113,7 +113,7 @@
       (check (length +pressure-policy-effect-tags+) => 4)
       (check (microkernel-effects-disjoint?) => #t)
       ;; Live read-only capability query into upstream ADR-0111 tiered-pyramid-ring.
-      (let ((tpr (probe-live-tiered-pyramid-ring-caps)))
+      (let ((tpr (probe-tiered-pyramid-ring-caps)))
         (check (boolean? (hash-get tpr "available")) => #t)
         (check (integer? (hash-get tpr "caps_mask")) => #t))
       ;; Extracted `q2-emmu-slab-codec.ss` (Audit F4) matches transparent re-export seamlessly.

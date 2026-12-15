@@ -24,7 +24,7 @@
         +cgw-cap-spine-pure+
         +cgw-cap-joint-mass-kmin+
         +cgw-cap-ctx-ceiling-gov+
-        +cgw-cap-live-uma-probe+
+        +cgw-cap-uma-probe+
         +cgw-cap-all+
         +cgw-max-tenant-domain+
         +cgw-bps-scale+
@@ -58,7 +58,7 @@
         CtxGovernedWavePolicy-audit-exact?
         ctx-governed-wave-caps
         emmu-has-ctx-governed-wave?
-        probe-live-uma-headroom
+        probe-uma-headroom
         valid-tenant-domain?
         compose-effective-k-min
         make-ctx-governed-wave-policy
@@ -71,7 +71,7 @@
 (def +cgw-cap-spine-pure+           2)
 (def +cgw-cap-joint-mass-kmin+      4)
 (def +cgw-cap-ctx-ceiling-gov+      8)
-(def +cgw-cap-live-uma-probe+      16)
+(def +cgw-cap-uma-probe+      16)
 (def +cgw-cap-all+                 31)
 (def +cgw-max-tenant-domain+ 4294967295)
 
@@ -101,7 +101,7 @@
        (>= tenant 1)
        (<= tenant +cgw-max-tenant-domain+)))
 
-(def (probe-live-uma-headroom)
+(def (probe-uma-headroom)
   (let* ((out (make-u32vector 3 0))
          (rc  (with-catch (lambda (_) -1) (lambda () (host-probe-uma-headroom! out)))))
     (if (= rc 0)

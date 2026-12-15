@@ -30,7 +30,7 @@
                  register-gpu-prog-staging-capability!)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
-                 dock-native-blind-gpu-device-capability!)
+                 dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  active-execution-platform)
         "gguf-mmap-store.ss"

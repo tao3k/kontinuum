@@ -246,8 +246,8 @@
                  ;; Probe whether DFA forced-span or suffix drafter is mounted
                  (has-dfa? (and req.dfa-oracle #t))
                  (has-suf? (and req.suffix-drafter #t))
-                 (tier     (select-live-serving-tier-inline
-                             LiveSubstrateEngine. LiveKbpBitPlaneRegime.
+                 (tier     (select-serving-tier-inline
+                             SubstrateEngine. KbpBitPlaneRegime.
                              l0-hit? fw-full? fw-part?
                              (if has-dfa? 1 0) has-suf? req.cold-bypass?))
                  (rbudget  (residency-wave-guard-snapshot-budget 8 8 12000))
@@ -345,7 +345,7 @@
                           (set! dfa-max-chunk
                                 (let ((unw (and req.dfa-oracle (interface-instance-object req.dfa-oracle))))
                                   (if (dfa-substrate-oracle? unw)
-                                    (live-dfa-oracle-max-chunk (:- unw dfa-substrate-oracle))
+                                    (dfa-oracle-max-chunk (:- unw dfa-substrate-oracle))
                                     (if (fx> g-waves 0)
                                       (fxquotient (fx+ dfa-toks (fx- g-waves 1)) g-waves)
                                       dfa-toks))))
@@ -374,7 +374,7 @@
                             (if (kbp-progressive-bitplane-decoder? unw-dec)
                               (let ((raw-dec (:- unw-dec kbp-progressive-bitplane-decoder)))
                                 (when (fx> (bitplane-fw-turn-receipt-msb-skips wrcpt) 0)
-                                  (live-kbp-decoder-record-plane1-skip!
+                                  (kbp-decoder-record-plane1-skip!
                                     raw-dec (bitplane-fw-turn-receipt-msb-skips wrcpt)))
                                 (set! p0-recomp
                                       (atomic-fxbox-ref

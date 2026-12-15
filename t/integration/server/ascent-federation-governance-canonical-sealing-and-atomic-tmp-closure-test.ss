@@ -273,8 +273,8 @@
       (check (ssm-ring-max-rows-checked 100 +inf.0) => 0)
 
       ;; superwave-pure-ops.ss
-      (check (tdp-live-ram-admit-pure +nan.0 1000 100 0) => 0)
-      (check (tdp-live-ram-admit-pure 100 1000 100 -1) => 0)
+      (check (tdp-ram-admit-pure +nan.0 1000 100 0) => 0)
+      (check (tdp-ram-admit-pure 100 1000 100 -1) => 0)
       (check (tdp-select-qos-tier-pure +nan.0 100 1) => 1)
       (check (superwave-plan-valid-pure +nan.0 8 2 256 256 32) => 0)
       (check (async-cb-overlap-valid-pure -1 0 4) => 0)

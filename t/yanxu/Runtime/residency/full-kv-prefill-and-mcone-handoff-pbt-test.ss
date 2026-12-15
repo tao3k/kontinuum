@@ -19,7 +19,7 @@
 ;;;      `MimoSparseTopmAttentionBank.` and `CertifiedSuper32AttentionBank.`:
 ;;;      `pre-submit-hook` with `run-lm? = #f` sets `active-run-lm? = #f` and
 ;;;      performs zero envelope rebuilds or `wave_ctrl` mutations.
-;;;   4. `epistemic-resolve-mcone-live-prefix!` (`[RED-NEG-FK-4..5]`):
+;;;   4. `epistemic-resolve-mcone-prefix!` (`[RED-NEG-FK-4..5]`):
 ;;;      - Case A `'live-direct`: exact `gpu-prog-pos == P`, uncompacted, LCP == P -> `0`-token reuse.
 ;;;      - Case B `'cartridge-restore`: exact uncompacted checkpoint restore -> `0`-token reuse.
 ;;;      - Fail-closed rejection on compacted GPU, mismatched `gpu-prog-pos`,
@@ -175,7 +175,7 @@
           ;; Case A: Live direct match (gpuPos == 160, uncompacted, exact LCP == 160)
           (gpu-prog-restore-oopp-cursors! prog 160 kv160 #f)
           (cross-turn-record-committed-span! cart spine 0 160)
-          (let-values (((lp kind) (epistemic-resolve-mcone-live-prefix! prog cart spine)))
+          (let-values (((lp kind) (epistemic-resolve-mcone-prefix! prog cart spine)))
             (check lp => 160)
             (check kind => 'live-direct))
           ;; Capture uncompacted checkpoint at pos = 160
@@ -185,21 +185,21 @@
             (gpu-prog-restore-oopp-cursors! prog 160 kv160 #t)
             (let ((cart-no-ck (create-cross-turn-cartridge-manager prog slot-cap: 4)))
               (cross-turn-record-committed-span! cart-no-ck spine 0 160)
-              (let-values (((lp kind) (epistemic-resolve-mcone-live-prefix! prog cart-no-ck spine)))
+              (let-values (((lp kind) (epistemic-resolve-mcone-prefix! prog cart-no-ck spine)))
                 (check lp => #f)
                 (check kind => 'cold-spine-prefill)))
             ;; Red-Team [RED-NEG-FK-4b]: mismatched token blocks live-direct & checkpoint
             (gpu-prog-restore-oopp-cursors! prog 160 kv160 #f)
             (let ((bad-spine (%make-seq-s32 160 42)))
               (s32vector-set! bad-spine 100 99999)
-              (let-values (((lp kind) (epistemic-resolve-mcone-live-prefix! prog cart bad-spine)))
+              (let-values (((lp kind) (epistemic-resolve-mcone-prefix! prog cart bad-spine)))
                 (check lp => #f)
                 (check kind => 'cold-spine-prefill)))
             ;; Case B: Turn 1 decoded 40 more tokens (pos = 200 != 160) ->
             ;; live-direct fails, checkpoint restore succeeds at exact pos = 160!
             (gpu-prog-restore-oopp-cursors! prog 200 kv200 #f)
             (cross-turn-record-committed-span! cart (%make-seq-s32 40 500) 0 40)
-            (let-values (((lp kind) (epistemic-resolve-mcone-live-prefix! prog cart spine)))
+            (let-values (((lp kind) (epistemic-resolve-mcone-prefix! prog cart spine)))
               (check lp => 160)
               (check kind => 'cartridge-restore)
               (check (gpu-prog-pos prog) => 160)
@@ -214,7 +214,7 @@
               ;; Advance by 80 >= swa-slack (256 - 192 = 64) -> circular SWA wrapped!
               (gpu-prog-restore-oopp-cursors! prog-swa 180 (make-u32vector 64 180) #f)
               (cross-turn-record-committed-span! cart-swa (%make-seq-s32 80 700) 0 80)
-              (let-values (((lp kind) (epistemic-resolve-mcone-live-prefix! prog-swa cart-swa (%make-seq-s32 100 11))))
+              (let-values (((lp kind) (epistemic-resolve-mcone-prefix! prog-swa cart-swa (%make-seq-s32 100 11))))
                 (check lp => #f)
                 (check kind => 'cold-spine-prefill))
               (finally

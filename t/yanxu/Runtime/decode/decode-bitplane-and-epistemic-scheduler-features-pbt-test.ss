@@ -202,7 +202,7 @@
                    (req   (make-lsb-upgrade-request "req-1" 0 probe 0))
                    (res   (ProgressiveBitPlaneIface-upgrade-lsb-batch! dec (list req)))
                    (r0    (car res))
-                   (st    (live-kbp-decoder-stats raw)))
+                   (st    (kbp-decoder-stats raw)))
               (check (msb-plane-probe-top-tok probe) => 0)
               (check (lsb-upgrade-result-status r0) => 'ok)
               (check (lsb-upgrade-result-final-tok r0) => ref-best)

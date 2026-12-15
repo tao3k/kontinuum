@@ -68,12 +68,12 @@
          (exp-tools  (itf-set-mask (jref st "stagedTools")))
          (checks
           (list
-           (list 'liveGen             exp-lgen   (turn-config-fence-live-gen f))
+           (list 'liveGen             exp-lgen   (turn-config-fence-active-gen f))
            (list 'effectiveGen        exp-eff    (turn-config-fence-effective-gen f))
            (list 'pinnedTurnGen       exp-pgen   (turn-config-fence-pinned-gen f))
-           (list 'liveEnableThinking  exp-lth    (turn-config-fence-live-thinking? f))
+           (list 'liveEnableThinking  exp-lth    (turn-config-fence-active-thinking? f))
            (list 'pinnedTurnThinking  exp-pth    (turn-config-fence-pinned-thinking? f))
-           (list 'liveProjMode        exp-lpm    (turn-config-fence-live-proj-mode f))
+           (list 'liveProjMode        exp-lpm    (turn-config-fence-active-proj-mode f))
            (list 'pinnedTurnProjMode  exp-ppm    (turn-config-fence-pinned-proj-mode f))
            (list 'softSlotLimit       exp-soft   (turn-config-fence-soft-limit f))
            (list 'turnActive          exp-active (turn-config-fence-turn-active? f))

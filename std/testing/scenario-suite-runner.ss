@@ -605,7 +605,7 @@
     (call-with-output-string
       (lambda (p)
         (fprintf p "========================================================================\n")
-        (fprintf p "[LIVE-SUITE] %a — %a\n"
+        (fprintf p "[SCENARIO-SUITE] %a — %a\n"
                  (scenario-suite-report-suite-id rep)
                  (scenario-suite-report-title rep))
         (fprintf p "  server=%a | model=%a | passed=%a/%a | restarts=%a | weight_reloads_delta=%a | total_ms=%a\n"

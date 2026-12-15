@@ -124,7 +124,7 @@
 
 (def (create-causal-lineage-session (k-max : :fixnum := 8) (max-step-drift : :fixnum := 3))
   (let ((rt (make-lh-resumable-runtime k-max max-step-drift 4096 64 8 1024 8))
-        (es (make-live-evidence-store))
+        (es (create-evidence-store))
         (root-entry (list (cons 'generation 0)
                           (cons 'parent -1)
                           (cons 'invariant_ok #t)

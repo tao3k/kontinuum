@@ -31,8 +31,8 @@
         (import: :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator)
         (import: :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
         engine-sample-row-ex-s32
-        host-live-avail-ram
-        host-live-os-pressure!
+        host-avail-ram
+        host-os-pressure!
         host-apply-tdp-qos-self!
         host-probe-uma-headroom!
         make-engine-spec-exec-ops

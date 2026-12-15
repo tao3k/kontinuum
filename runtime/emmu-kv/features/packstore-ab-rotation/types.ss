@@ -6,8 +6,7 @@
 ;;; (`runtime/emmu-kv/features/packstore-ab-rotation/types.ss`).
 
 (import :std/interface
-        (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-read-file-string))
+        (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract))
 
 (export
   (interface-out PackstoreAbRotationIface)
@@ -15,7 +14,7 @@
 
 (interface PackstoreAbRotationIface
   (prev-path mpath)
-  (host-storage-read-file-string path)
+  (read-manifest-string path)
   (write-atomic-bytes! dst-path raw-str)
   (rotate-before-write! mpath pack-stats-alist)
   (self-heal-primary! mpath prev-path))

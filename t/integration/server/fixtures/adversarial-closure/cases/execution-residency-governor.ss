@@ -14,7 +14,7 @@
 ;;;             generational `device-handle-pool` ABA/UAF rejection & recycling
 ;;;   - RT-190: Fail-closed `engine-batch-exec!` / `engine-batch-submit-async!`
 ;;;             and dynamic `dag-desc-validate?` platform cap
-;;;   - RT-191: Fail-closed `emmu-seq-reserve-for-restore` & `emmu-arena-create-native`
+;;;   - RT-191: Fail-closed `emmu-seq-reserve-for-restore` & `emmu-arena-create-direct`
 ;;;             with 100% breaker-immune DRAM offload/trim/destroy & arena free
 ;;;   - RT-192: Governed `exec-stratified-mcone-dag!` & `run-governed-think-loop!`
 ;;;             with breaker-immune 0-GPU `verify-think-fact-six-guard`
@@ -95,9 +95,9 @@
                  emmu-arena-dram-trim-pool!
                  emmu-offload-seq-destroy!)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-                 emmu-arena-create-native
-                 emmu-arena-free-native!
-                 emmu-arena-closed-native?)
+                 emmu-arena-create-direct
+                 emmu-arena-free-direct!
+                 emmu-arena-closed-direct?)
         (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
                  make-spec-parallelizable-policy)
         (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
@@ -272,7 +272,7 @@
                   ;; DRAM -> HBM restore MUST FAIL CLOSED under breaker OPEN!
                   (check (emmu-seq-reserve-for-restore arena off 4) => #f)
                   ;; Fresh native arena allocation MUST FAIL CLOSED under breaker OPEN!
-                  (check (emmu-arena-create-native 16) => #f)
+                  (check (emmu-arena-create-direct 16) => #f)
                   ;; Pool trim & offload destroy remain 100% breaker-immune
                   (emmu-offload-seq-destroy! off)
                   (check (>= (emmu-arena-dram-trim-pool! arena 0) 0) => #t)))))
@@ -282,12 +282,12 @@
       ;; Arena free under breaker OPEN also stays 100% immune
       (%with-breaker-state #f
         (lambda ()
-          (let ((na (emmu-arena-create-native 8)))
+          (let ((na (emmu-arena-create-direct 8)))
             (check (not (not na)) => #t)
             (%with-breaker-state #t
               (lambda ()
-                (emmu-arena-free-native! na)
-                (check (emmu-arena-closed-native? na) => #t)))))))
+                (emmu-arena-free-direct! na)
+                (check (emmu-arena-closed-direct? na) => #t)))))))
 
     (test-case "RT-192 & RT-193: Governed M-Cone, <think> trap & cooperative non-sleeping ticket await"
       (let* ((hw-waves 0)

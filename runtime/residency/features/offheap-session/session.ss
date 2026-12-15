@@ -169,7 +169,7 @@
     acc))
 
 (def (%handle-hello-req! (acc : offheap-session-acceptor) (local-did : :string) (msg : :vector))
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (let* ((pdid (fast-rpc-peer-did msg))
            (seq  (fast-rpc-seqno msg))
            (pl   (:- (fast-rpc-payload msg) :vector))
@@ -396,7 +396,7 @@
 (def (offheap-session-send-u8! (s : offheap-peer-session) (u8 : :u8vector)
                                stream-id: (stream-id : :fixnum := 1)
                                block-idx: (block-idx : :fixnum := 0)) => :boolean
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (if (not (mesh-residency-offheap-admissible? adm? madm? plvl))
       (begin
         (atomic-fxbox-fetch-add! *oh-pressure-suppressions* 1 (memory-order relaxed))
@@ -431,7 +431,7 @@
 (def (offheap-session-send-addr! (s : offheap-peer-session) src-addr (total-bytes : :fixnum)
                                  stream-id: (stream-id : :fixnum := 1)
                                  base-block-idx: (b0 : :fixnum := 0)) => :fixnum
-  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+  (let-values (((adm? madm? plvl) (mesh-residency-state)))
     (let ((raw-sn (struct-atomic-ref offheap-peer-session s snap acquire)))
       (cond
        ((not (mesh-residency-offheap-admissible? adm? madm? plvl))

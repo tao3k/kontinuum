@@ -41,10 +41,10 @@
         dual-slot-run-overlapped-waves!
         ensure-default-dual-slot-pipeline!
         shutdown-default-dual-slot-pipeline!
-        dual-slot-live-begin!
-        dual-slot-live-exec!
-        dual-slot-live-retire!
-        dual-slot-live-abort!
+        dual-slot-begin!
+        dual-slot-exec!
+        dual-slot-retire!
+        dual-slot-abort!
         (struct-out runtime-dual-slot-pipeline-adapter)
         make-dual-slot-pipeline-iface)
 
@@ -448,7 +448,7 @@
         (pipe-force-reset-slot! p 1))))
   (void))
 
-(def (dual-slot-live-begin! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
+(def (dual-slot-begin! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
   (if (dual-slot-pipeline-closed? p)
     #f
     (let ((s (fxand slot 1)))
@@ -459,7 +459,7 @@
 ;; (`overlapped? = #f`) waves via `gpu-exec-owner` CAS `-1 -> s`, while allowing
 ;; explicitly pipelined dual-buffer overlap (`overlapped? = #t`) ONLY on the disjoint
 ;; peer slot (`gpu-owner != s`, never double-executing the same slot).
-(def (dual-slot-live-exec! (p : dual-slot-pipeline) (slot : :fixnum) (overlapped? : :boolean)) => :boolean
+(def (dual-slot-exec! (p : dual-slot-pipeline) (slot : :fixnum) (overlapped? : :boolean)) => :boolean
   (if (dual-slot-pipeline-closed? p)
     #f
     (let* ((s (fxand slot 1))
@@ -482,7 +482,7 @@
                 (%pipe-release-gpu-owner! p s))
               #f)))))))
 
-(def (dual-slot-live-retire! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
+(def (dual-slot-retire! (p : dual-slot-pipeline) (slot : :fixnum)) => :boolean
   (let ((s (fxand slot 1)))
     (if (and (pipe-slot-transition! p s +SLOT-GPU-EXEC+ +SLOT-RETIRE+ #t)
              (pipe-slot-transition! p s +SLOT-RETIRE+ +SLOT-IDLE+ #f))
@@ -495,7 +495,7 @@
         (pipe-force-reset-slot! p s)
         #f))))
 
-(def (dual-slot-live-abort! (p : dual-slot-pipeline) (slot : :fixnum)) => :void
+(def (dual-slot-abort! (p : dual-slot-pipeline) (slot : :fixnum)) => :void
   (let ((s (fxand slot 1)))
     (unless (fx= (dual-slot-pipeline-slot-state p s) +SLOT-IDLE+)
       (pipe-force-reset-slot! p s)))

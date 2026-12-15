@@ -103,7 +103,7 @@
   identity: 'std/testing-optional-real
   .element?: (lambda (x) (or (not x) (and (real? x) (finite? x)))))
 
-(define-type (LiveRealType @ Type.)
+(define-type (ScenarioRealType @ Type.)
   identity: 'std/testing-live-real
   .element?: (lambda (x) (and (real? x) (finite? x))))
 
@@ -200,7 +200,7 @@
   identity: 'std/testing-scenario-case-spec-struct
   .element?: scenario-case-spec?)
 
-(define-type (LiveAssertionSpecStructType @ Type.)
+(define-type (ScenarioAssertionSpecStructType @ Type.)
   identity: 'std/testing-scenario-assertion-spec-struct
   .element?: scenario-assertion-spec?)
 
@@ -239,7 +239,7 @@
                decision-request: [OptionalHashType]
                fact-updates: [OptionalListType]
                dynamic-config-overlay: [OptionalHashType]
-               assertions: [(List LiveAssertionSpecStructType)]
+               assertions: [(List ScenarioAssertionSpecStructType)]
                tags: [(List String)])
        identity: 'std/testing-scenario-case-spec
        sealed: #t))
@@ -266,11 +266,11 @@
                endpoint: [AdmittedRouteSymbol]
                http-status: [NonNegativeInt]
                passed?: [Bool]
-               latency-ms: [LiveRealType]
+               latency-ms: [ScenarioRealType]
                observed-content: [String]
                observed-tier: [String]
                observed-winner: [String]
-               observed-probability: [LiveRealType]
+               observed-probability: [ScenarioRealType]
                world-epoch: [NonNegativeInt]
                policy-epoch: [NonNegativeInt]
                stale-serves: [NonNegativeInt]
@@ -292,7 +292,7 @@
                passed?: [Bool]
                server-restarts: [NonNegativeInt]
                weight-reloads-delta: [NonNegativeInt]
-               total-latency-ms: [LiveRealType]
+               total-latency-ms: [ScenarioRealType]
                case-reports: [(List ScenarioCaseReportStructType)])
        identity: 'std/testing-scenario-suite-report
        sealed: #t))

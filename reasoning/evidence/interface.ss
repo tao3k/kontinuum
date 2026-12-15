@@ -22,7 +22,7 @@
       (export-impl-slots impl.
         make-producer-digest
         producer-digest-equal?
-        make-live-evidence-store
+        create-evidence-store
         evidence-store-count
         evidence-store-seal!
         admissible-causal-tiers

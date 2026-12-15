@@ -78,7 +78,7 @@
           (check (%slab-refcnt slab) => 0)
           ;; Inline GC root slots cleared on settlement (zero extra box allocs):
           (check (effect-continuation-live-cont parked) => #f)
-          (check (effect-continuation-live-promote parked) => #f)
+          (check (effect-continuation-active-promote parked) => #f)
           (check (resume-effect-k! parked 1) => 'already-settled)
           (check (try-clone-effect-k! parked) => 'already-settled))
         ;; Abort specialization drops affine resource exactly once during unwind:
