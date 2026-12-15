@@ -273,26 +273,28 @@
 
 (def (lazy-overclock-create (n-layers : :fixnum) (n-experts : :fixnum)
                                  expert-bytes usable-bytes floor-bytes cooldown-epochs)
-  (let ((total (fx* n-layers n-experts)))
-    (if (or (fx<= n-layers 0) (fx<= n-experts 0) (<= expert-bytes 0)
-            (< usable-bytes 0) (< floor-bytes 0) (< cooldown-epochs 1)
-            (> floor-bytes usable-bytes) (fx<= total 0) (fx> total 1048576))
-      #f
-      (let* ((init-word (lazy-pack-word +lazy-cold-mmap+ 0 255 0))
-             (entries   (make-u64vector total init-word))
-             (lanes     (make-u64vector +oc-max-lanes+ 0)))
-        (make-lazy-overclock-ctx
-          (make-completion-fifo-gate 'lazy-overclock)
-          n-layers n-experts expert-bytes usable-bytes floor-bytes
-          (- usable-bytes floor-bytes) cooldown-epochs
-          entries 0 +oc-default-lanes+ lanes
-          0 0 0 0 1 0 0 0 0 0 0 0 0
-          0 0 0 0 0 0 0 0 0 0 0 0
-          (make-u64vector total 0)
-          (make-vector total #f)
-          #f
-          (make-atomic-fxbox 0)
-          0)))))
+  (if (or (fx<= n-layers 0) (fx<= n-experts 0) (<= expert-bytes 0)
+          (< usable-bytes 0) (< floor-bytes 0) (< cooldown-epochs 1)
+          (> floor-bytes usable-bytes))
+    #f
+    (let ((total (* n-layers n-experts)))
+      (if (or (<= total 0) (> total 1048576))
+        #f
+        (let* ((init-word (lazy-pack-word +lazy-cold-mmap+ 0 255 0))
+               (entries   (make-u64vector total init-word))
+               (lanes     (make-u64vector +oc-max-lanes+ 0)))
+          (make-lazy-overclock-ctx
+            (make-completion-fifo-gate 'lazy-overclock)
+            n-layers n-experts expert-bytes usable-bytes floor-bytes
+            (- usable-bytes floor-bytes) cooldown-epochs
+            entries 0 +oc-default-lanes+ lanes
+            0 0 0 0 1 0 0 0 0 0 0 0 0
+            0 0 0 0 0 0 0 0 0 0 0 0
+            (make-u64vector total 0)
+            (make-vector total #f)
+            #f
+            (make-atomic-fxbox 0)
+            0))))))
 
 ;; Exact-once atomic destroy fence; freezes all subsequent mutations fail-closed.
 (def (lazy-overclock-destroy! ctx)

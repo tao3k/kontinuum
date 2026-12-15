@@ -55,6 +55,7 @@
    fifo-tail              ;; list (newest at head, reversed on drain)
    overflow-milli         ;; exact integer in [0, burst * 1000]
    overflow-last-ms       ;; exact integer monotonic ms
+   overflow-rem           ;; exact integer remainder in [0, 59] (zero sub-ms refill loss)
    inflight-atom
    canary-routes-atom
    stable-routes-atom
@@ -83,13 +84,29 @@
         nxt
         (lp)))))
 
-;; Exact integer milli-token refill:
+;; Exact integer milli-token refill with zero sub-millisecond remainder loss:
 ;; max_rpm tokens/min = (max_rpm * 1000) / 60000 milli-tokens/ms = max_rpm / 60 milli-tokens/ms.
-(def (%refill-milli cur-mt last-ms now-ms burst-mt max-rpm)
-  (let* ((dt-ms  (if (> now-ms last-ms) (- now-ms last-ms) 0))
-         (gain   (quotient (* dt-ms max-rpm) 60))
-         (sum    (+ cur-mt gain)))
-    (if (> sum burst-mt) burst-mt sum)))
+;; Preserves monotonic `last-ms` (never moves backwards) and exact mod-60 remainder.
+(def (%refill-milli-exact cur-mt last-ms cur-rem now-ms burst-mt max-rpm)
+  (if (<= now-ms last-ms)
+    (values (if (> cur-mt burst-mt) burst-mt cur-mt) last-ms cur-rem)
+    (let* ((dt-ms  (- now-ms last-ms))
+           (num    (+ (* dt-ms max-rpm) cur-rem))
+           (gain   (quotient num 60))
+           (rem    (remainder num 60))
+           (sum    (+ cur-mt gain)))
+      (if (>= sum burst-mt)
+        (values burst-mt now-ms 0)
+        (values sum now-ms rem)))))
+
+(def (%refill-milli cur-mt last-ms now-ms burst-mt max-rpm (cur-rem 0))
+  (let-values (((val _ms _rem) (%refill-milli-exact cur-mt last-ms cur-rem now-ms burst-mt max-rpm)))
+    val))
+
+(def (%entry-rem entry)
+  (if (and (vector? entry) (fx>= (vector-length entry) 3))
+    (vector-ref entry 2)
+    0))
 
 (def (%fifo-push! ctrl key)
   (set! (traffic-governance-ctrl-fifo-tail ctrl)
@@ -130,7 +147,8 @@
                 (lp (fx- remaining 1))
                 (let ((refilled (%refill-milli (vector-ref entry 0)
                                                (vector-ref entry 1)
-                                               now-ms burst-mt max-rpm)))
+                                               now-ms burst-mt max-rpm
+                                               (%entry-rem entry))))
                   (if (>= refilled burst-mt)
                     (begin
                       (hash-remove! tbl k)
@@ -161,6 +179,7 @@
                       '()
                       def-burst
                       now-ms
+                      0
                       (make-atomic-fxbox 0)
                       (make-atomic-fxbox 0)
                       (make-atomic-fxbox 0)
@@ -226,10 +245,10 @@
          (tkey     (if (and (string? bearer-tok) (fx> (string-length bearer-tok) 0))
                      bearer-tok
                      "anonymous"))
-         (now-ms   (if (and (integer? opt-now-ms) (exact? opt-now-ms)) opt-now-ms (%now-ms)))
          (unit     +traffic-governance-token-unit-milli+))
     (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
-      (let* ((proto    (atomic-box-ref (traffic-governance-ctrl-proto-atom ctrl)))
+      (let* ((now-ms   (if (and (integer? opt-now-ms) (exact? opt-now-ms)) opt-now-ms (%now-ms)))
+             (proto    (atomic-box-ref (traffic-governance-ctrl-proto-atom ctrl)))
              (burst-mt (* (.ref proto 'tenant-cluster-burst) +traffic-governance-token-unit-milli+))
              (max-rpm  (.ref proto 'tenant-cluster-max-rpm))
              (tbl      (traffic-governance-ctrl-buckets-tbl ctrl))
@@ -237,19 +256,20 @@
              (cur      (hash-get tbl tkey)))
         (cond
          ((vector? cur)
-          (let ((refilled (%refill-milli (vector-ref cur 0) (vector-ref cur 1)
-                                         now-ms burst-mt max-rpm)))
+          (let-values (((refilled next-ms next-rem)
+                        (%refill-milli-exact (vector-ref cur 0) (vector-ref cur 1) (%entry-rem cur)
+                                             now-ms burst-mt max-rpm)))
             (cond
              ((< refilled unit)
-              (hash-put! tbl tkey (vector refilled now-ms))
+              (hash-put! tbl tkey (vector refilled next-ms next-rem))
               (traffic-governance-bump-counter! r 'ratelimit-429-box)
               'rate-limited)
              (would-shed?
               ;; Zero token burn on 503 priority load-shed!
-              (hash-put! tbl tkey (vector refilled now-ms))
+              (hash-put! tbl tkey (vector refilled next-ms next-rem))
               'priority-shed)
              (else
-              (hash-put! tbl tkey (vector (- refilled unit) now-ms))
+              (hash-put! tbl tkey (vector (- refilled unit) next-ms next-rem))
               'admitted))))
          (else
           (when (fx>= (hash-length tbl) cap)
@@ -259,18 +279,21 @@
               (%fifo-push! ctrl tkey)
               (if would-shed?
                 (begin
-                  (hash-put! tbl tkey (vector burst-mt now-ms))
+                  (hash-put! tbl tkey (vector burst-mt now-ms 0))
                   'priority-shed)
                 (begin
-                  (hash-put! tbl tkey (vector (- burst-mt unit) now-ms))
+                  (hash-put! tbl tkey (vector (- burst-mt unit) now-ms 0))
                   'admitted)))
             ;; Saturated with actively throttled tenants: charge shared overflow bucket.
             (begin
               (%atomic-fx-inc! (traffic-governance-ctrl-overflow-hits-atom ctrl))
-              (let ((ov-ref (%refill-milli (traffic-governance-ctrl-overflow-milli ctrl)
-                                           (traffic-governance-ctrl-overflow-last-ms ctrl)
-                                           now-ms burst-mt max-rpm)))
-                (set! (traffic-governance-ctrl-overflow-last-ms ctrl) now-ms)
+              (let-values (((ov-ref ov-ms ov-rem)
+                            (%refill-milli-exact (traffic-governance-ctrl-overflow-milli ctrl)
+                                                 (traffic-governance-ctrl-overflow-last-ms ctrl)
+                                                 (traffic-governance-ctrl-overflow-rem ctrl)
+                                                 now-ms burst-mt max-rpm)))
+                (set! (traffic-governance-ctrl-overflow-last-ms ctrl) ov-ms)
+                (set! (traffic-governance-ctrl-overflow-rem ctrl) ov-rem)
                 (cond
                  ((< ov-ref unit)
                   (set! (traffic-governance-ctrl-overflow-milli ctrl) ov-ref)
@@ -314,8 +337,8 @@
              (eff-w  (if (and (string? tgt) (fx> (string-length tgt) 0)) clamped-w 0))
              (ne     (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl)))
              (nsnap  (vector ne tgt eff-w)))
-        (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) nsnap)
-        (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0)
+        (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0 (memory-order release))
+        (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) nsnap (memory-order release))
         nsnap))))
 
 ;; Atomically installs validated proto, advances proto-epoch, clamps/resets buckets,
@@ -334,16 +357,18 @@
             (hash-clear! tbl)
             (%fifo-clear! ctrl)
             (set! (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
-            (set! (traffic-governance-ctrl-overflow-last-ms ctrl) (%now-ms)))
+            (set! (traffic-governance-ctrl-overflow-last-ms ctrl) (%now-ms))
+            (set! (traffic-governance-ctrl-overflow-rem ctrl) 0))
           (begin
             ;; Clamp existing bucket balances to new burst limit without losing throttled state.
             (hash-for-each
               (lambda (k v)
                 (when (and (vector? v) (> (vector-ref v 0) new-burst-mt))
-                  (hash-put! tbl k (vector new-burst-mt (vector-ref v 1)))))
+                  (hash-put! tbl k (vector new-burst-mt (vector-ref v 1) 0))))
               tbl)
             (when (> (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
-              (set! (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt))))
+              (set! (traffic-governance-ctrl-overflow-milli ctrl) new-burst-mt)
+              (set! (traffic-governance-ctrl-overflow-rem ctrl) 0))))
         (when sync-canary-weight?
           (let* ((csnap (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl)))
                  (tgt   (vector-ref csnap 1))
@@ -355,32 +380,32 @@
                  (eff-w (if (and (string? tgt) (fx> (string-length tgt) 0)) clamped-w 0)))
             (when (not (= eff-w old-w))
               (let ((ne (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl))))
-                (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) (vector ne tgt eff-w))
-                (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0)))))
+                (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0 (memory-order release))
+                (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) (vector ne tgt eff-w) (memory-order release))))))
         new-pe))))
 
 (def (traffic-governance-telemetry-snapshot r)
-  (let* ((ctrl  (traffic-governance-state-ctrl r))
-         (csnap (traffic-governance-canary-snapshot r))
-         (bcnt  (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
-                  (hash-length (traffic-governance-ctrl-buckets-tbl ctrl)))))
-    `((canary-epoch        . ,(vector-ref csnap 0))
-      (canary-target       . ,(vector-ref csnap 1))
-      (canary-weight-percent . ,(vector-ref csnap 2))
-      (proto-epoch         . ,(atomic-fxbox-ref (traffic-governance-ctrl-proto-epoch-atom ctrl)))
-      (canary-routes       . ,(atomic-fxbox-ref (traffic-governance-ctrl-canary-routes-atom ctrl)))
-      (stable-routes       . ,(atomic-fxbox-ref (traffic-governance-ctrl-stable-routes-atom ctrl)))
-      (affinity-pinned     . ,(atomic-fxbox-ref (traffic-governance-ctrl-affinity-pinned-atom ctrl)))
-      (canary-fallbacks    . ,(atomic-fxbox-ref (traffic-governance-ctrl-canary-fallbacks-atom ctrl)))
-      (ratelimit-429       . ,(atomic-fxbox-ref (traffic-governance-ctrl-ratelimit-atom ctrl)))
-      (priority-shed-503   . ,(atomic-fxbox-ref (traffic-governance-ctrl-priority-shed-atom ctrl)))
-      (critical-admitted   . ,(atomic-fxbox-ref (traffic-governance-ctrl-critical-admitted-atom ctrl)))
-      (active-inflight     . ,(atomic-fxbox-ref (traffic-governance-ctrl-inflight-atom ctrl)))
-      (overflow-hits       . ,(atomic-fxbox-ref (traffic-governance-ctrl-overflow-hits-atom ctrl)))
-      (stale-canary-aborts . ,(atomic-fxbox-ref (traffic-governance-ctrl-stale-canary-aborts-atom ctrl)))
-      (firewall-rejects    . ,(atomic-fxbox-ref (traffic-governance-ctrl-firewall-rejects-atom ctrl)))
-      (bucket-count        . ,bcnt)
-      (max-buckets         . ,(traffic-governance-ctrl-max-buckets ctrl)))))
+  (let ((ctrl (traffic-governance-state-ctrl r)))
+    (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
+      (let* ((csnap (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl) (memory-order acquire)))
+             (bcnt  (hash-length (traffic-governance-ctrl-buckets-tbl ctrl))))
+        `((canary-epoch        . ,(vector-ref csnap 0))
+          (canary-target       . ,(vector-ref csnap 1))
+          (canary-weight-percent . ,(vector-ref csnap 2))
+          (proto-epoch         . ,(atomic-fxbox-ref (traffic-governance-ctrl-proto-epoch-atom ctrl) (memory-order acquire)))
+          (canary-routes       . ,(atomic-fxbox-ref (traffic-governance-ctrl-canary-routes-atom ctrl) (memory-order acquire)))
+          (stable-routes       . ,(atomic-fxbox-ref (traffic-governance-ctrl-stable-routes-atom ctrl) (memory-order acquire)))
+          (affinity-pinned     . ,(atomic-fxbox-ref (traffic-governance-ctrl-affinity-pinned-atom ctrl) (memory-order acquire)))
+          (canary-fallbacks    . ,(atomic-fxbox-ref (traffic-governance-ctrl-canary-fallbacks-atom ctrl) (memory-order acquire)))
+          (ratelimit-429       . ,(atomic-fxbox-ref (traffic-governance-ctrl-ratelimit-atom ctrl) (memory-order acquire)))
+          (priority-shed-503   . ,(atomic-fxbox-ref (traffic-governance-ctrl-priority-shed-atom ctrl) (memory-order acquire)))
+          (critical-admitted   . ,(atomic-fxbox-ref (traffic-governance-ctrl-critical-admitted-atom ctrl) (memory-order acquire)))
+          (active-inflight     . ,(atomic-fxbox-ref (traffic-governance-ctrl-inflight-atom ctrl) (memory-order acquire)))
+          (overflow-hits       . ,(atomic-fxbox-ref (traffic-governance-ctrl-overflow-hits-atom ctrl) (memory-order acquire)))
+          (stale-canary-aborts . ,(atomic-fxbox-ref (traffic-governance-ctrl-stale-canary-aborts-atom ctrl) (memory-order acquire)))
+          (firewall-rejects    . ,(atomic-fxbox-ref (traffic-governance-ctrl-firewall-rejects-atom ctrl) (memory-order acquire)))
+          (bucket-count        . ,bcnt)
+          (max-buckets         . ,(traffic-governance-ctrl-max-buckets ctrl)))))))
 
 (def (cluster-traffic-governance-stats-alist r)
   (traffic-governance-telemetry-snapshot r))

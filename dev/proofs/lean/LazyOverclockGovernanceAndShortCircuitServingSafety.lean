@@ -20,6 +20,9 @@
              exact-once close freeze)
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.LazyOverclockGovernanceAndShortCircuitServingSafety
 
 -- ============================================================================
@@ -164,5 +167,14 @@ theorem rt39_clamped_entropy_bounded
     Nat.min rawMilli capMilli ≤ capMilli := by
   simp [Nat.min_def]
   split <;> omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  lazyOverclockGovernanceEntry
+  proves: [rt34_shed_preserves_pinned_floor, rt34_pinned_slab_never_selected,
+           rt34_warm_export_releases_slab, rt34_destroy_freezes_mutations,
+           rt35_cumulative_antidos_never_exceeds_cap, rt37_dedup_admit_conserves_leases,
+           rt38_single_gpu_owner_mutual_exclusion, rt39_serialized_install_preserves_quota]
 
 end Kontinuum.LazyOverclockGovernanceAndShortCircuitServingSafety

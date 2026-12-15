@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Seventeen Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+/-! ## 1. Twenty-Three Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -146,7 +146,25 @@ bind_code_protocol microStreamBrokerProtocol (Nat × Nat, Bool)
   require_probes: [boundaryKillProbe "micro-stream-broker:fair-alternation-and-atomic-receipt-fail-closed",
                    concurrencyKillProbe "micro-stream-broker:concurrent-dekker-wake-piggyback-and-nonneg-pending"]
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Twenty Live Subsystems -/
+bind_code_protocol lineagePoolCoherencyProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          lineagePoolCoherencyEntry
+  require_probes: [boundaryKillProbe "lineage-pool-coherency:transitive-quarantine-evict-and-session-cleanup",
+                   concurrencyKillProbe "lineage-pool-coherency:concurrent-seqlock-append-and-transitive-quarantine"]
+
+bind_code_protocol reasoningEpistemicSyncProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          reasoningEpistemicSyncEntry
+  require_probes: [boundaryKillProbe "reasoning-epistemic-sync:fail-closed-gates-and-peer-reserve",
+                   concurrencyKillProbe "reasoning-epistemic-sync:concurrent-daemon-drain-and-wave-meter"]
+
+bind_code_protocol lazyOverclockGovernanceProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          lazyOverclockGovernanceEntry
+  require_probes: [boundaryKillProbe "lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard",
+                   concurrencyKillProbe "lazy-overclock-governance:concurrent-pin-shed-drain-and-destroy-freeze"]
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Twenty-Three Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

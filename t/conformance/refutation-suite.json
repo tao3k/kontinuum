@@ -379,6 +379,67 @@
         "anchor": "submittedItems' = submittedItems + 1,",
         "mutant": "submittedItems' = submittedItems + 2,"
       }
+    },
+    {
+      "name": "lineage-pool-coherency",
+      "spec": "dev/proofs/quint/lineage_pool_coherency_spec.qnt",
+      "main": "lineage_pool_coherency_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "std/algorithms/lineage-pool-core.ss",
+        "std/algorithms/lineage-pool.ss",
+        "std/algorithms/lineage-pool-session.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/lineage-pool-coherency-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "closeWins' = closeWins + 1,",
+        "mutant": "closeWins' = closeWins + 2,"
+      }
+    },
+    {
+      "name": "reasoning-epistemic-sync",
+      "spec": "dev/proofs/quint/reasoning_epistemic_sync_spec.qnt",
+      "main": "reasoning_epistemic_sync_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "reasoning/evolution/reasoning-sync-governor.ss",
+        "reasoning/evolution/wave-window-meter.ss",
+        "reasoning/evolution/self-evolution-loop.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/reasoning-epistemic-sync-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "harvests: tel.harvests + 1,",
+        "mutant": "harvests: tel.harvests + 2,"
+      }
+    },
+    {
+      "name": "lazy-overclock-governance",
+      "spec": "dev/proofs/quint/lazy_overclock_governance_and_short_circuit_serving_spec.qnt",
+      "main": "lazy_overclock_governance_and_short_circuit_serving_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "runtime/emmu-kv/lazy-overclock.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/lazy-overclock-governance-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "oc_state' = 3, oc_pins' = oc_pins + 1,",
+        "mutant": "oc_state' = 3, oc_pins' = oc_pins + 2,"
+      }
     }
   ]
 }

@@ -202,7 +202,20 @@
     (cluster-router-forget-owner! r "t" "k1")
     (cluster-router-record-owner! r "t" "k1" 0)
     ;; 5 > 2*cap(4): must compact tombstones back down to 2 live entries
-    (assert-eq! 'fifo-compacted-len (unbox (.@ r owner-fifo-len-box)) 2))
+    (assert-eq! 'fifo-compacted-len (unbox (.@ r owner-fifo-len-box)) 2)
+    ;; 5. Floor-at-zero CAS handler leave & tear-free health snapshot consistency
+    (assert-eq! 'leave-floor-zero-empty (cluster-router-leave-handler! r) 0)
+    (cluster-router-enter-handler! r)
+    (cluster-router-enter-handler! r)
+    (assert-eq! 'leave-2-to-1 (cluster-router-leave-handler! r) 1)
+    (assert-eq! 'leave-1-to-0 (cluster-router-leave-handler! r) 0)
+    (assert-eq! 'leave-floor-0 (cluster-router-leave-handler! r) 0)
+    (assert-eq! 'active-handlers-nonneg (cluster-router-counter-ref r 'active-handlers-atomic) 0)
+    (cluster-router-update-health-snapshot!
+      r (list '((healthy . #t) (sleeping . #f)) '((healthy . #f) (sleeping . #t))))
+    (let ((st (cluster-router-stats-alist r)))
+      (assert-eq! 'stats-healthy  (cdr (assq 'healthy-backends st)) 1)
+      (assert-eq! 'stats-sleeping (cdr (assq 'sleeping-backends st)) 1)))
   (displayln "[REFUTE-PROBE] kind=boundary id=cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction"))
 
 ;; Live Red-Team Concurrency Probe:

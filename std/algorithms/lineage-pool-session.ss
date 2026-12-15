@@ -208,7 +208,8 @@
     (hash-remove! (lineage-session-ledger-pub-cursor-tbl ledger) rid)
     (hash-remove! (lineage-session-ledger-pub-lkey-tbl ledger) rid)
     (hash-remove! (lineage-session-ledger-no-draft-tbl ledger) rid)
-    (hash-remove! (lineage-session-ledger-req-hist-tbl ledger) rid))
+    (hash-remove! (lineage-session-ledger-req-hist-tbl ledger) rid)
+    (hash-remove! (lineage-session-ledger-spec-ctrl-tbl ledger) rid))
   (void))
 
 ;; Serialized O(1) incremental cached token history buffer sync.
@@ -275,7 +276,7 @@
                 0
                 (let* ((start (if (fx> prev-pub 0) (fx- prev-pub 1) 0))
                        (n     (fx- cur-step start)))
-                  (if (or (fx< n 2) (fx> n avail))
+                  (if (or (fx< n 2) (fx> n avail) (fx> cur-step avail))
                     0
                     (let ((buf (make-s32vector n 0)))
                       (let fill ((xs gen-ids :- :list) (idx (fx- n 1) :- :fixnum))

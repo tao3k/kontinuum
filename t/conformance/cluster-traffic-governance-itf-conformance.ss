@@ -201,7 +201,22 @@
     (assert-eq! 't5-reclaim (traffic-governance-admit-token! r "t5" #f now-ms: 3500) 'admitted)
     (let ((snap (traffic-governance-telemetry-snapshot r)))
       (assert-eq! 'overflow-still-1 (snap-ref snap 'overflow-hits) 1)
-      (assert-eq! 'bucket-still-3 (snap-ref snap 'bucket-count) 3)))
+      (assert-eq! 'bucket-still-3 (snap-ref snap 'bucket-count) 3))
+    ;; 5. Exact remainder refill under sub-ms polling (max-rpm=30 => 0.5 mt/ms):
+    ;;    polling every 1ms for 2000ms must earn 1000 mt (1 full token), zero starvation!
+    (let ((r-sub (make-gov-router 2)))
+      (traffic-governance-install-proto! r-sub (make-proto-with-burst 1 30 0) reset-buckets?: #t)
+      (assert-eq! 'sub-init-admit (traffic-governance-admit-token! r-sub "slow" #f now-ms: 10000) 'admitted)
+      (assert-eq! 'sub-empty-429  (traffic-governance-admit-token! r-sub "slow" #f now-ms: 10000) 'rate-limited)
+      ;; Backwards timestamp must NEVER grant free refill or regress last-ms
+      (assert-eq! 'sub-backwards-429 (traffic-governance-admit-token! r-sub "slow" #f now-ms: 5000) 'rate-limited)
+      ;; 1999 individual 1ms polls -> 999.5 mt (< 1000 -> still 429)
+      (let lp ((dt 1))
+        (when (fx< dt 2000)
+          (assert-eq! 'sub-poll-429 (traffic-governance-admit-token! r-sub "slow" #f now-ms: (fx+ 10000 dt)) 'rate-limited)
+          (lp (fx+ dt 1))))
+      ;; At +2000ms exact remainder reaches 1000 mt -> MUST admit!
+      (assert-eq! 'sub-poll-2000ms-admit (traffic-governance-admit-token! r-sub "slow" #f now-ms: 12000) 'admitted)))
   (displayln "[REFUTE-PROBE] kind=boundary id=cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim"))
 
 ;; Live Red-Team Concurrency Probe:

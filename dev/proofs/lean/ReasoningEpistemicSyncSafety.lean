@@ -25,6 +25,9 @@
        isolation.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.ReasoningEpistemicSync
 
 /-- Governance configuration for the reasoning epistemic sync coordinator. -/
@@ -771,5 +774,13 @@ theorem traceReasoningSyncPreservesInvariant :
   | ev :: rest, st, h =>
       traceReasoningSyncPreservesInvariant rest (stepReasoningSync st ev)
         (stepReasoningSyncPreservesInvariant st ev h)
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  reasoningEpistemicSyncEntry
+  proves: [stepReasoningSyncPreservesInvariant, traceReasoningSyncPreservesInvariant,
+           oracleAcquireReadPreservesSafe, deviceLeaseRoundtripPreservesSafe,
+           deviceLeaseGenMonotone, causalWorldClonePreservesSafe]
 
 end Kontinuum.ReasoningEpistemicSync

@@ -179,11 +179,15 @@
        (next-wave-secs : :list)
        (all-sections : :list)
        (solved-al : :list)) => :list
-  (let ((by-id (make-hash-table))
-        (anc   (make-hash-table)))
+  (let ((by-id    (make-hash-table))
+        (next-ids (make-hash-table))
+        (anc      (make-hash-table)))
     (for-each
       (lambda (s) (hash-put! by-id (ics-org-section-slice-id s) s))
       all-sections)
+    (for-each
+      (lambda (s) (hash-put! next-ids (ics-org-section-slice-id s) #t))
+      next-wave-secs)
     (let ((queue (apply append (map ics-org-section-slice-after-ids next-wave-secs))))
       (let bfs ((q queue))
         (when (pair? q)
@@ -196,7 +200,10 @@
                   (bfs (if s
                          (append (cdr q) (ics-org-section-slice-after-ids s))
                          (cdr q))))))))))
-    (filter (lambda (kv) (hash-key? anc (car kv))) solved-al)))
+    (filter (lambda (kv)
+              (let ((k (car kv)))
+                (and (hash-key? anc k) (not (hash-key? next-ids k)))))
+            solved-al)))
 
 ;; Partition live GPU `HolographicRouterTap.` coordinates across `n-secs` Org sections
 ;; by deterministic layer band (`layer mod n-secs == idx`) so every section stays strictly

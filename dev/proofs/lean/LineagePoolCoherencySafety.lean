@@ -1,6 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
   Single-Authority Lineage Pool & Speculative Trajectory Session Coherency Safety
 
@@ -330,5 +333,18 @@ theorem blueTeamSaltedProducerKeyNonZeroAndCleanupBounded
     · simp [h]
   · unfold sessionEntryCountAfterCleanup
     cases present <;> by_cases hE : entries > 0 <;> simp [hE] <;> omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  lineagePoolCoherencyEntry
+  proves: [redTeamConcurrentQuarantineDuringSeqlockYieldsZero,
+           redTeamPolicyEpochShiftDuringSeqlockYieldsZero,
+           redTeamFullGraphCycleEdgeRejected,
+           redTeamClosedPoolRejectsAppendAndSeqlock,
+           blueTeamSeqlockSectionPreservesEvenParity,
+           blueTeamCloseFenceExactOnceAndIdempotent,
+           blueTeamActiveSlotsBoundedByCapacity,
+           blueTeamStreamCursorMonotonicAndSeamExact]
 
 end LineagePoolCoherencySafety

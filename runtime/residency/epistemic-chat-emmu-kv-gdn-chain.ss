@@ -206,23 +206,25 @@
 
 ;; Exact `O(tail)` DRed invalidation for a monotone causal prefix chain:
 ;; if section `j` (`0..m`) changed its `raw-content-digest`, invalidate `j..m` AND any
-;; `:AFTER:` blast-radius dependents across the chain (`Theorem MC-1c`).
+;; `:AFTER:` blast-radius dependents whose cumulative `content-digest` is now stale
+;; (`Theorem MC-1c`) and reclaim their `EMUU-KV` + `GDN` pool slots.
 (def (%dred-invalidate-gdn-chain!
        (ekv : epistemic-chat-ics-emmu-kv)
        (tenant : ics-tenant-scope)
        (anc-dig : :string)
        (ordered-siblings : :list)
+       (chain-pairs : :list)
        (after-edges : :list)) => :void
   (let* ((ar   (epistemic-chat-ics-emmu-kv-arena ekv))
          (dv   (emmu-native-arena-dred-inval ar))
          (st   (atomic-box-ref (epistemic-chat-ics-emmu-kv-state-box ekv) (memory-order acquire)))
          (dtag (ics-tenant-domain-tag-u32 tenant))
          (bs   (vector-ref st 0))
-         (cur-rdig (let ((ht (make-hash-table)))
-                     (for-each (lambda (s)
-                                 (hash-put! ht (ics-org-section-slice-id s)
-                                            (ics-org-section-slice-raw-content-digest s)))
-                               ordered-siblings)
+         (cur-cdig (let ((ht (make-hash-table)))
+                     (for-each (lambda (cp)
+                                 (hash-put! ht (ics-org-section-slice-id (:- (car cp) ics-org-section-slice))
+                                            (cdr cp)))
+                               chain-pairs)
                      ht))
          (first-edit-idx -1))
     (let lp ((xs ordered-siblings) (idx 0))
@@ -253,12 +255,12 @@
         (for-each
           (lambda (b)
             (using (bn b :- ics-emmu-kv-slot-binding)
-              (let ((want-r (hash-get cur-rdig bn.section-id)))
+              (let ((want-c (hash-get cur-cdig bn.section-id)))
                 (when (and (= (u64vector-ref dv bn.slot-id) 0)
                            (fx= bn.domain-tag dtag)
                            (string=? bn.anchor-digest anc-dig)
                            (or (member bn.section-id tail-ids) (member bn.section-id blast))
-                           (not (and (string? want-r) (string=? bn.raw-content-digest want-r))))
+                           (not (and (string? want-c) (string=? bn.content-digest want-c))))
                   (epistemic-chat-emmu-kv-dred-invalidate! ekv bn.slot-id 1)))))
           bs)
         (%reclaim-dred-gdn-slots! ekv))))
@@ -278,7 +280,7 @@
        (tot-cap-hint : :fixnum)
        has-gdn?: (has-gdn? : :boolean := #t))
   (let-values (((anc-dig cpairs) (ics-gdn-compute-chain-keys anchor ordered-siblings)))
-    (%dred-invalidate-gdn-chain! ekv tenant anc-dig ordered-siblings after-edges)
+    (%dred-invalidate-gdn-chain! ekv tenant anc-dig ordered-siblings cpairs after-edges)
     (let* ((m        (length ordered-siblings))
            (mid      (if (fx>= m 4) (fxquotient m 2) -1))
            (use-pool (and has-gdn? pool))

@@ -157,16 +157,15 @@
     (vector (make-vector cap 0) (make-vector cap #f) (fx- cap 1))))
 
 ;; Build & atomically publish an immutable open-addressed directory snapshot
-;; excluding quarantined keys. Called ONLY under `pool.mu`.
+;; excluding directly and transitively quarantined keys. Called ONLY under `pool.mu`.
 (def (%lp-publish-dir-locked! (pool : lineage-pool))
   (let* ((cap    (%lp-next-pow2 (fx* 2 (lineage-pool-max-lineages pool))))
          (mask   (fx- cap 1))
          (dkeys  (make-vector cap 0))
-         (dslots (make-vector cap #f))
-         (qtbl   (lineage-pool-quarantine-tbl pool)))
+         (dslots (make-vector cap #f)))
     (hash-for-each
       (lambda (k sl)
-        (unless (hash-get qtbl k)
+        (unless (%lp-chain-quarantined-locked? pool k)
           (let ((start (%lp-key-hash k mask)))
             (let lp ((i 0))
               (when (fx<= i mask)
@@ -177,11 +176,11 @@
                       (vector-set! dslots idx sl))
                     (lp (fx+ i 1)))))))))
       (lineage-pool-key-tbl pool))
-    (set-box! (lineage-pool-dir-box pool) (vector dkeys dslots mask))))
+    (atomic-box-set! (lineage-pool-dir-box pool) (vector dkeys dslots mask) (memory-order release))))
 
-;; Lock-free O(1) directory lookup on immutable snapshot.
+;; Lock-free O(1) directory lookup on immutable release/acquire published snapshot.
 (def (%lp-dir-lookup-lockfree (pool : lineage-pool) key)
-  (let* ((snap   (unbox (lineage-pool-dir-box pool)))
+  (let* ((snap   (atomic-box-ref (lineage-pool-dir-box pool) (memory-order acquire)))
          (dkeys  (vector-ref snap 0))
          (dslots (vector-ref snap 1))
          (mask   (vector-ref snap 2))
@@ -258,7 +257,7 @@
                        (make-atomic-fxbox 0) (make-atomic-fxbox 0) (%lp-make-hits-stripes)
                        (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                        (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                       (box init-dir)
+                       (make-atomic-box init-dir)
                        slots (make-hash-table) (make-hash-table) (make-hash-table))))
 
 ;; Exact-once atomic close fence: first close wins (#t), bumps policy epoch,
@@ -275,7 +274,7 @@
                 (rc (lineage-pool-ring-cap pool))
                 (slots (lineage-pool-slots pool)))
             (lineage-pool-key-tbl-set! pool (make-hash-table))
-            (set-box! (lineage-pool-dir-box pool) (%lp-make-empty-dir ml))
+            (atomic-box-set! (lineage-pool-dir-box pool) (%lp-make-empty-dir ml) (memory-order release))
             (let lp ((i 0))
               (when (fx< i ml)
                 (%lp-clear-slot-locked! (vector-ref slots i) rc)
@@ -294,7 +293,7 @@
           ;; Scrub published directory BEFORE tearing down slots so lock-free
           ;; readers stop discovering stale entries prior to zeroing.
           (lineage-pool-key-tbl-set! pool (make-hash-table))
-          (set-box! (lineage-pool-dir-box pool) (%lp-make-empty-dir ml))
+          (atomic-box-set! (lineage-pool-dir-box pool) (%lp-make-empty-dir ml) (memory-order release))
           (let lp ((i 0))
             (when (fx< i ml)
               (%lp-clear-slot-locked! (vector-ref slots i) rc)
@@ -466,6 +465,22 @@
                   (when (fx> cl 0) (%lp-slot-index-pos! sl (fx- cl 1)))
                   (lpa (fx+ i 1) (fx+ cl 1) (fx+ w 1)))))))))))
 
+;; Evict every active slot whose ancestor chain is quarantined, scrubbing the
+;; published directory BEFORE zeroing slots. Called ONLY under `pool.mu`.
+(def (%lp-scrub-quarantined-slots-locked! (pool : lineage-pool))
+  (let ((ktbl    (lineage-pool-key-tbl pool))
+        (victims '()))
+    (hash-for-each
+      (lambda (k sl)
+        (when (%lp-chain-quarantined-locked? pool k)
+          (set! victims (cons (cons k sl) victims))))
+      ktbl)
+    (when (pair? victims)
+      (for-each (lambda (p) (hash-remove! ktbl (car p))) victims)
+      (%lp-publish-dir-locked! pool)
+      (let ((rc (lineage-pool-ring-cap pool)))
+        (for-each (lambda (p) (%lp-clear-slot-locked! (cdr p) rc)) victims)))))
+
 (def (lineage-pool-append! pool key (tokens : :s32vector) (n-tokens : :fixnum) (insert-sep : :fixnum := 1)) => :fixnum
   (if (or (not (lineage-pool? pool))
           (lineage-pool-closed? pool)
@@ -479,31 +494,35 @@
       (let retry ((attempt 0))
         (if (or (fx>= attempt +lp-append-retries+) (lineage-pool-closed? pool))
           0
-          (let ((sl
+          (let ((alloc-pair
                  (with-completion-fifo-gate (lineage-pool-mu pool)
                    (if (or (lineage-pool-closed? pool)
                            (%lp-chain-quarantined-locked? pool key))
                      #f
-                     (%lp-get-or-alloc-slot-locked pool key)))))
-            (if (not sl)
+                     (let ((sl (%lp-get-or-alloc-slot-locked pool key))
+                           (pe (lineage-pool-policy-epoch pool)))
+                       (and sl (cons sl pe)))))))
+            (if (not alloc-pair)
               0
-              (let ((res
-                     (with-completion-fifo-gate (lp-slot-mu sl)
-                       (cond
-                        ((lineage-pool-closed? pool) 'closed)
-                        ((not (= (lp-slot-key sl) key)) 'reassigned)
-                        (else
-                         (%with-slot-seqlock-write! sl
-                           (lambda ()
-                             (%lp-append-into-slot! sl rc tokens n-tokens ins-sep?))))))))
+              (let* ((sl (car alloc-pair))
+                     (pe (cdr alloc-pair))
+                     (res
+                      (with-completion-fifo-gate (lp-slot-mu sl)
+                        (cond
+                         ((lineage-pool-closed? pool) 'closed)
+                         ((not (= (lp-slot-key sl) key)) 'reassigned)
+                         ((not (fx= (lineage-pool-policy-epoch pool) pe)) 'reassigned)
+                         (else
+                          (%with-slot-seqlock-write! sl
+                            (lambda ()
+                              (let ((w (%lp-append-into-slot! sl rc tokens n-tokens ins-sep?)))
+                                (when (fx> w 0)
+                                  (atomic-fxbox-fetch-add! (lineage-pool-appends-box pool) w (memory-order release)))
+                                w))))))))
                 (cond
                  ((eq? res 'closed) 0)
                  ((eq? res 'reassigned) (retry (fx+ attempt 1)))
-                 (else
-                  (let ((w (:- res :fixnum)))
-                    (when (fx> w 0)
-                      (atomic-fxbox-fetch-add! (lineage-pool-appends-box pool) w (memory-order relaxed)))
-                    w)))))))))))
+                 (else (:- res :fixnum)))))))))))
 
 (def (lineage-pool-hits pool)
   (if (not (lineage-pool? pool))
@@ -555,7 +574,9 @@
                 (%lp-bump-policy-epoch! pool)
                 (unless (hash-get ptbl child-key)
                   (atomic-fxbox-fetch-add! (lineage-pool-parent-cnt-box pool) 1 (memory-order release)))
-                (hash-put! ptbl child-key parent-key)))
+                (hash-put! ptbl child-key parent-key)
+                (when (fx> (atomic-fxbox-ref (lineage-pool-quarantine-cnt-box pool) (memory-order acquire)) 0)
+                  (%lp-scrub-quarantined-slots-locked! pool))))
             (not cycle?))))
       :boolean)))
 
@@ -564,17 +585,12 @@
              (integer? key) (not (= key 0)))
     (with-completion-fifo-gate (lineage-pool-mu pool)
       (unless (lineage-pool-closed? pool)
-        (let* ((qtbl (lineage-pool-quarantine-tbl pool))
-               (ktbl (lineage-pool-key-tbl pool))
-               (sl   (hash-get ktbl key)))
+        (let ((qtbl (lineage-pool-quarantine-tbl pool)))
           (%lp-bump-policy-epoch! pool)
           (unless (hash-get qtbl key)
             (atomic-fxbox-fetch-add! (lineage-pool-quarantine-cnt-box pool) 1 (memory-order release)))
           (hash-put! qtbl key #t)
-          (when sl
-            (hash-remove! ktbl key)
-            (%lp-publish-dir-locked! pool)
-            (%lp-clear-slot-locked! sl (lineage-pool-ring-cap pool)))))))
+          (%lp-scrub-quarantined-slots-locked! pool)))))
   (void))
 
 (def (lineage-pool-quarantined? pool key) => :boolean
