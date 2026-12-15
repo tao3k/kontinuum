@@ -10,7 +10,9 @@
       "global-atomic-box-cas-rmw",
       "global-atomic-cell-zero-raw-box",
       "hybrid-compute-offload-router",
-      "std-epistemic-sync-governor"
+      "std-epistemic-sync-governor",
+      "residency-borrow-headroom",
+      "event-latch-and-dispatch"
     ]
   }
 }

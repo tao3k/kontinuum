@@ -47,7 +47,10 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-context-drafter
         :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
-        :tao3k/kontinuum/std/algorithms/epistemic-sync-governor)
+        :tao3k/kontinuum/std/algorithms/epistemic-sync-governor
+        :tao3k/kontinuum/std/lease/residency-headroom
+        :tao3k/kontinuum/std/ops/event-latch-ops
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator)
 
 (export main)
 
@@ -426,6 +429,12 @@
        (replay-hybrid-offload-naive-cold-p1 wit))
       ((string=? prop "naive-std-sync-admits-symlink-oversize-and-negative-vm-offset-budget")
        (replay-std-sync-symlink-neg-offset wit))
+      ((string=? prop "naive-residency-guard-admits-under-warn-second-primary-and-low-reserve")
+       (replay-residency-headroom-naive-warn-aux wit))
+      ((string=? prop "naive-event-latch-loses-signal-or-blocks-after-close")
+       (replay-event-latch-lost-wakeup-and-close wit))
+      ((string=? prop "naive-unified-coordinator-admits-unconfined-moe-stale-epoch-and-foreign-bundle")
+       (replay-unified-bpat-unconfined-moe-and-crossmodel wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

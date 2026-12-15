@@ -31,6 +31,7 @@
 
     (test-case "Bounded CPU compute lane cap enforces 0 <= cpu_inflight <= cpu_lane_cap"
       (let ((r (make-hybrid-compute-offload-router 2 4 1024 819 65536 cpu-lane-cap: 2 max-cpu-batch: 4)))
+        (check (fx> (.@ r cpu-dispatch-us) 0) => #t)
         (check (hybrid-router-acquire-cpu-lane! r) => #t)
         (check (hybrid-router-acquire-cpu-lane! r) => #t)
         (check (hybrid-router-acquire-cpu-lane! r) => #f)

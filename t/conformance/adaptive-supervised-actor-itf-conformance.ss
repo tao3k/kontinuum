@@ -194,7 +194,13 @@
             'task-ok)
           (assert-eq! 'call-effect-telemetry
             (adaptive-actor-dispatch-call! sup
-              (lambda () (perform fx-actor-telemetry 6 3) 'call-tel-ok))
+              (lambda ()
+                (let ((r1 (actor-reduce-step! 2))
+                      (r2 (actor-reduce-step! 1000000)))
+                  (assert-eq! 'shard-reduce-ok r1 'ok)
+                  (assert-eq! 'shard-reduce-yield r2 'yielded)
+                  (perform fx-actor-telemetry 6 3)
+                  'call-tel-ok)))
             'call-tel-ok)
           (let ((snap (adaptive-actor-telemetry-snapshot)))
             (assert-eq! 'task-tel-delta (- (cdr (assq 'casts-admitted snap)) before-c) 7)

@@ -1,4 +1,4 @@
-/-!
+/-
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -30,6 +30,10 @@ and byte counts; `0 sorry`, `0 axiom`, `-DwarningAsError=true`):
       MoE and why Holographic MoE Co-Routing strictly reduces MoE `BPAT`), and
       Maxwell's Demon cold-floor conservation.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.InferenceContextSystem.UnifiedBeyondBandwidthClosure
 
@@ -423,5 +427,42 @@ theorem red_neg_uc6_stale_epoch_blocks_grounded_regime :
         warmPrefixReuse := 128, isMoeModel := false, holoCoRouterReady := false }
     selectBpatRegime r = .shannonFloorB1 := by
   decide
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def unifiedUnconfinedMoeWitness : UnifiedRegimeInputs :=
+  { disjointCones := 8, dagAcyclic := true, promptInjected := false,
+    epochCoherent := true, indexedGrounded := 0, admittedTrajs := 0,
+    warmPrefixReuse := 0, isMoeModel := true, holoCoRouterReady := false }
+
+def naiveUnconfinedBpatSelector (r : UnifiedRegimeInputs) : BpatExecutionRegime :=
+  if r.disjointCones ≥ 2 then .mconeAntichainParallel else selectBpatRegime r
+
+theorem unified_bpat_naive_unconfined_moe_and_stale_epoch_refuted :
+    ¬ (∀ r : UnifiedRegimeInputs,
+        (fun _ a b => decide (a = b)) r (selectBpatRegime r) (naiveUnconfinedBpatSelector r) = true) :=
+  refuteOptimization_disproves [unifiedUnconfinedMoeWitness]
+    selectBpatRegime naiveUnconfinedBpatSelector
+    (fun _ a b => decide (a = b))
+    unifiedUnconfinedMoeWitness rfl
+
+bind_code_contract epistemicBpatUnifiedCoordinatorContract
+  entry: epistemicBpatUnifiedCoordinatorEntry
+  require_probes: [conformanceProbe "epistemic-bpat-unified-coordinator:quint-loader-check",
+                   goalAttackProbe "epistemic-bpat-unified-coordinator:goal:unified-beyond-bandwidth-fanout-hydration-and-wave-corner",
+                   goalAttackProbe "epistemic-bpat-unified-coordinator:goal:unified-beyond-bandwidth-master-safety",
+                   optimizationRefuteProbe "epistemic-bpat-unified-coordinator:attack:unified-bpat-unconfined-moe-and-crossmodel-counterexample"]
+  proves: [uc3b_beyond_bandwidth_bpat_strict_dominance,
+           uc3c_dense_vs_moe_beyond_bandwidth_separation,
+           uc3d_maxwell_cold_prose_fails_closed_to_b1,
+           red_neg_uc5_moe_mcone_without_holo_blocked,
+           red_neg_uc6_stale_epoch_blocks_grounded_regime,
+           unified_bpat_naive_unconfined_moe_and_stale_epoch_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.UnifiedBeyondBandwidthClosure

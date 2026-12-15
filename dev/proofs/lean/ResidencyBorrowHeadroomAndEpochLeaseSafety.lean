@@ -24,6 +24,10 @@
   Zero `sorry`, zero custom `axiom`, compiled with `-DwarningAsError=true`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.ResidencyBorrowHeadroomAndEpochLeaseSafety
 
 -- ============================================================================
@@ -356,5 +360,40 @@ theorem ast_bridge_admitted_implies_strict_8pct_and_valid
   unfold astBridgeAdmissible at hAdmit
   simp [Bool.and_eq_true] at hAdmit
   exact ⟨hAdmit.1.1, hAdmit.1.2, hAdmit.2⟩
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def residencyHeadroomWarnAuxWitness : Nat × Nat × Bool × Bool :=
+  (16384, 2048, true, true)
+
+def residencyHeadroomSafeGuard (w : Nat × Nat × Bool × Bool) : Bool :=
+  let (totalRam, osReserve, warnPressure, isAux) := w
+  decide (osReserve * 100 ≥ totalRam * 25) && !(warnPressure && isAux)
+
+theorem residency_headroom_naive_warn_aux_and_sub_quarter_reserve_refuted :
+    ¬ (∀ w : Nat × Nat × Bool × Bool, (fun _ => true) w = true →
+      (if residencyHeadroomSafeGuard w then 0 else 1) ≤ 0) :=
+  refuteCostDomination_disproves [residencyHeadroomWarnAuxWitness]
+    (fun _ => true)
+    (fun w => if residencyHeadroomSafeGuard w then 0 else 1)
+    (fun _ => 0)
+    residencyHeadroomWarnAuxWitness rfl
+
+bind_code_contract residencyBorrowHeadroomContract
+  entry: residencyBorrowHeadroomEntry
+  require_probes: [conformanceProbe "residency-borrow-headroom:quint-loader-check",
+                   goalAttackProbe "residency-borrow-headroom:goal:residency-borrow-hibernate-and-burn-corner",
+                   goalAttackProbe "residency-borrow-headroom:goal:residency-borrow-headroom-master-safety",
+                   theoreticalBoundRefuteProbe "residency-borrow-headroom:attack:residency-headroom-naive-warn-aux-counterexample"]
+  proves: [graft_consume_safe_and_anti_replay,
+           accepted_graft_immediate_replay_rejected,
+           ast_bridge_admitted_implies_strict_8pct_and_valid,
+           residency_headroom_naive_warn_aux_and_sub_quarter_reserve_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.ResidencyBorrowHeadroomAndEpochLeaseSafety

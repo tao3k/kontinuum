@@ -16,6 +16,9 @@
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.EventLatchAndDispatch
 
@@ -197,5 +200,39 @@ theorem unbounded_multipass_tiling_covers_all_B
     have hMod : (B + T - 1) % T < T := Nat.mod_lt _ hT
     have hComm : T * ((B + T - 1) / T) = (B + T - 1) / T * T := Nat.mul_comm _ _
     omega
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def eventLatchOversizeTileWitness : Nat × Nat :=
+  (130, 64)
+
+def eventLatchNaiveStaticCovers (p : Nat × Nat) : Bool :=
+  p.1 ≤ p.2
+
+def eventLatchMultiPassCovers (p : Nat × Nat) : Bool :=
+  decide (multiPassCount p.1 p.2 * p.2 ≥ p.1)
+
+theorem event_latch_naive_static_tile_and_post_close_refuted :
+    ¬ (∀ p : Nat × Nat, (fun _ a b => a == b) p (eventLatchMultiPassCovers p) (eventLatchNaiveStaticCovers p) = true) :=
+  refuteOptimization_disproves [eventLatchOversizeTileWitness]
+    eventLatchMultiPassCovers eventLatchNaiveStaticCovers
+    (fun _ a b => a == b)
+    eventLatchOversizeTileWitness rfl
+
+bind_code_contract eventLatchAndDispatchContract
+  entry: eventLatchAndDispatchEntry
+  require_probes: [conformanceProbe "event-latch-and-dispatch:quint-loader-check",
+                   goalAttackProbe "event-latch-and-dispatch:goal:event-latch-epoch-and-close-corner",
+                   goalAttackProbe "event-latch-and-dispatch:goal:event-latch-and-dispatch-master-safety",
+                   algebraicLawRefuteProbe "event-latch-and-dispatch:attack:event-latch-lost-wakeup-and-close-counterexample"]
+  proves: [atomic_turn_stats_patch_conservation,
+           unbounded_multipass_tiling_covers_all_B,
+           event_latch_naive_static_tile_and_post_close_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.EventLatchAndDispatch

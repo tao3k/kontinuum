@@ -10,7 +10,8 @@
       "epistemic-memory-belief-revision",
       "epistemic-mvcc-sexpr-interlock",
       "epistemic-fabric-governor",
-      "epistemic-context-drafter"
+      "epistemic-context-drafter",
+      "epistemic-bpat-unified-coordinator"
     ]
   }
 }

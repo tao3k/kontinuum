@@ -280,6 +280,7 @@
     (assert-eq! 'dt-bytes-zero (dtype-matrix-bytes +dtype-f32+ 0 32) 0)
     (assert-eq! 'dt-bytes-f32 (dtype-matrix-bytes +dtype-f32+ 2 32) 256)
     (assert-eq! 'dt-bytes-q4 (dtype-matrix-bytes +dtype-q4-0+ 1 32) 18)
+    (assert-eq! 'dt-bytes-neg-fallback (dtype-matrix-bytes -1 2 4) 32)
     (assert-eq! 'dt-sym-f16 (dtype-int->sym +dtype-f16+) 'f16)
     (assert-eq! 'f32-roundtrip-0 (f32vector-ref dec-f32 0) (f32vector-ref src-f32 0))
     (assert-eq! 'q4-len (f32vector-length dec-q4) 32)

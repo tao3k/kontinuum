@@ -13,6 +13,12 @@
       ]
     },
     {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-raw-condvar",
+      "domain": "concurrency-safety",
+      "pattern": "(make-condition-variable"
+    },
+    {
       "extends": "blocking-premise-base",
       "name": "closed-attack-witness-schema-registry",
       "domain": "formal-evidence",

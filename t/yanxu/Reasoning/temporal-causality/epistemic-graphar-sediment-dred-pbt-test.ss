@@ -170,15 +170,23 @@
                       created-kt: 1
                       chatter-ids: '("chatter-log")
                       rules: (list good-rule self-rule)))
-               (dc (sediment-advance-defeat-closure
-                     #f 2 '() '("work-legacy-valve" "tactic-pump-clamp")
-                     '(("work-legacy-valve" . "patch-day15")) 15))
+               (dc0 (sediment-advance-defeat-closure
+                      #f 2 '() '("work-legacy-valve")
+                      '(("work-legacy-valve" . "patch-day15")) 15))
+               (dc1 (sediment-advance-defeat-closure
+                      dc0 5 '() '("tactic-pump-clamp")
+                      '(("tactic-pump-clamp" . "patch-day25")) 25))
+               (dc  (sediment-advance-defeat-closure dc1 3 '() '() '() 10))
                (hr (sediment-hydrate-zero-trust
                      man "orbital_a" %sha256-hex
                      defeat-closure: dc
                      simulated-age-days: 3650))
                (act-eids (map sediment-fact-record-entity-id
                               (sediment-hydration-receipt-active-facts hr))))
+          (check (sediment-defeat-closure-latest-generation-id dc1) => 5)
+          (check (sediment-defeat-closure-updated-kt dc1) => 25)
+          (check (sediment-defeat-closure-latest-generation-id dc) => 5)
+          (check (sediment-defeat-closure-updated-kt dc) => 25)
           (check (sediment-hydration-receipt-admitted? hr) => #t)
           (check (pair? (member "charter-thermal-core" act-eids)) => #t)
           (check (member "work-legacy-valve" act-eids) => #f)
@@ -223,6 +231,9 @@
                    => (%sorted-strs (memory-revision-receipt-direct-defeated-ids ref-r)))
             (check (%sorted-strs (memory-revision-receipt-transitive-stale-ids wl-r))
                    => (%sorted-strs (memory-revision-receipt-transitive-stale-ids ref-r)))
+            (check (%sorted-strs (memory-revision-receipt-rederived-preserved-ids wl-r))
+                   => (%sorted-strs (memory-revision-receipt-rederived-preserved-ids ref-r)))
+            (check (and (member "work-dual" (memory-revision-receipt-rederived-preserved-ids wl-r)) #t) => #t)
             (check (member "zombie-a" (memory-revision-receipt-grounded-visible-ids wl-r)) => #f)
             (check (member "zombie-b" (memory-revision-receipt-grounded-visible-ids wl-r)) => #f)
             (check (member "work-single" (memory-revision-receipt-grounded-visible-ids wl-r)) => #f)
@@ -245,6 +256,9 @@
                  (cold-b (micro-graphar-encode-cold-chunk proj))
                  (dec (micro-graphar-decode-hot-csr-csc hot-b csr-b csc-b domain-id: "plant-alpha")))
             (check (micro-graphar-projection? dec) => #t)
+            ;; Edge authority bytes in KONTGAR1 CSR metadata must not saturate to 255
+            (let ((e0 (vector-ref (micro-graphar-projection-edges-vec dec) 0)))
+              (check (fx<= (micro-graphar-edge-record-authority e0) 3) => #t))
             (let-values (((st-r st-tel)
                           (epistemic-worklist-dred-compute-standalone dec 202601100000 202601100000)))
               (check (worklist-dred-telemetry-cold-reads-touched st-tel) => 0)

@@ -376,9 +376,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-atomic-fxbox-and-lexical-cas-rmw:goal:fxbox-xor-clamp-route-and-fifo-corner",
                      goalAttackProbe "global-atomic-fxbox-and-lexical-cas-rmw:goal:zero-lost-xor-or-double-pop-regression",
                      backwardRefuteProbe "global-atomic-fxbox-and-lexical-cas-rmw:attack:fxbox-xor-lost-digest-race"]
+  bind: residencyBorrowHeadroomProtocol entry: residencyBorrowHeadroomEntry
+    require_probes: [conformanceProbe "residency-borrow-headroom:quint-loader-check",
+                     goalAttackProbe "residency-borrow-headroom:goal:residency-borrow-hibernate-and-burn-corner",
+                     goalAttackProbe "residency-borrow-headroom:goal:residency-borrow-headroom-master-safety",
+                     theoreticalBoundRefuteProbe "residency-borrow-headroom:attack:residency-headroom-naive-warn-aux-counterexample"]
+  bind: eventLatchAndDispatchProtocol entry: eventLatchAndDispatchEntry
+    require_probes: [conformanceProbe "event-latch-and-dispatch:quint-loader-check",
+                     goalAttackProbe "event-latch-and-dispatch:goal:event-latch-epoch-and-close-corner",
+                     goalAttackProbe "event-latch-and-dispatch:goal:event-latch-and-dispatch-master-safety",
+                     algebraicLawRefuteProbe "event-latch-and-dispatch:attack:event-latch-lost-wakeup-and-close-counterexample"]
+  bind: epistemicBpatUnifiedCoordinatorProtocol entry: epistemicBpatUnifiedCoordinatorEntry
+    require_probes: [conformanceProbe "epistemic-bpat-unified-coordinator:quint-loader-check",
+                     goalAttackProbe "epistemic-bpat-unified-coordinator:goal:unified-beyond-bandwidth-fanout-hydration-and-wave-corner",
+                     goalAttackProbe "epistemic-bpat-unified-coordinator:goal:unified-beyond-bandwidth-master-safety",
+                     optimizationRefuteProbe "epistemic-bpat-unified-coordinator:attack:unified-bpat-unconfined-moe-and-crossmodel-counterexample"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Five Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventy-Eight Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

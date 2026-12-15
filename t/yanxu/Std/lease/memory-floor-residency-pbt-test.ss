@@ -27,10 +27,16 @@
         (check (memory-floor-governor? gov) => #t)
         (check (floor-governor-closed? gov) => #f)
         (check (floor-governor-admit-allowed? gov) => #t)
+        ;; Explicit init live-avail-mib MUST be honored instead of defaulting to total-ram-mib
+        (check (hash-get (floor-governor-snapshot gov) "live_avail_mib") => 14000)
         ;; Register evictable DELC-KV liquid slab (800 MiB) + overclock pool (400 MiB)
         (check (floor-governor-register-delc-slab! gov 'kv-slab-1 'liquid 800 #f #f) => #t)
         (check (floor-governor-register-delc-slab! gov 'kv-slab-1 'liquid 800 #f #f) => #f)
         (check (floor-governor-register-delc-slab! gov 'kv-bad 'invalid 100 #f #f) => #f)
+        ;; DELC-slab wave borrow acquire, release, and double-release rejection
+        (check (floor-governor-acquire-wave-borrow! gov 'delc-slab 'kv-slab-1) => #t)
+        (check (floor-governor-release-wave-borrow! gov 'delc-slab 'kv-slab-1) => #t)
+        (check (floor-governor-release-wave-borrow! gov 'delc-slab 'kv-slab-1) => #f)
         (check (floor-governor-register-overclock-pool! gov 'oc-pool-1 400 128) => #t)
         (check (floor-governor-register-overclock-pool! gov 'oc-pool-1 400 128) => #f)
         ;; Admit aux-decision model (1600 spine + 600 slice + 200 scratch = 2400 <= 2800 aux cap)
@@ -133,4 +139,47 @@
         (let ((v-cl (floor-governor-admit-model!
                       gov (make-floor-model-spec 'pri-closed 'primary 500 100 100 2000))))
           (check (floor-admission-verdict-admitted? v-cl) => #f)
-          (check (floor-admission-verdict-reason v-cl) => 'governor-closed))))))
+          (check (floor-admission-verdict-reason v-cl) => 'governor-closed))))
+
+    (test-case "3. Pin-only reclaim, co-residency block telemetry, live-avail ceiling, C4 OC order & partial slice eviction"
+      ;; (a) Pure pin-deficit reclaim (need-f=0, need-p>0) + second-primary co-residency block telemetry + live-avail credit cap
+      (let ((gov3 (make-memory-floor-governor 16384 SingleMachineFiveGigFloorPolicy.
+                                              live-avail-mib: 14000)))
+        (check (floor-admission-verdict-admitted?
+                 (floor-governor-admit-model! gov3 (make-floor-model-spec 'aux-pin 'aux-decision 1500 100 100 3000)))
+               => #t)
+        ;; Primary total 2700 + 1700 = 4400 <= 5120 (need-f=0), but pinned 1500+2500 = 4000 > 3840 (need-p=160 > 0)
+        (let ((v-p (floor-governor-admit-model! gov3 (make-floor-model-spec 'pri-pin 'primary 2500 100 100 8000))))
+          (check (floor-admission-verdict-admitted? v-p) => #t)
+          (check (floor-governor-model-state gov3 'aux-pin) => 'hibernated))
+        ;; Second primary denied by ledger while ecnt > 0 must increment co_residency_blocks
+        (let* ((before-blocks (hash-get (floor-governor-snapshot gov3) "co_residency_blocks"))
+               (v-dup-pri (floor-governor-admit-model!
+                            gov3 (make-floor-model-spec 'pri-second 'primary 400 100 100 4000)))
+               (after-blocks (hash-get (floor-governor-snapshot gov3) "co_residency_blocks")))
+          (check (floor-admission-verdict-admitted? v-dup-pri) => #f)
+          (check after-blocks => (fx+ before-blocks 1)))
+        ;; Releasing primary credits live_avail back to 14000 (never falsely saturating to total-ram-mib 16384)
+        (check (floor-governor-release-model! gov3 'pri-pin) => #t)
+        (check (hash-get (floor-governor-snapshot gov3) "live_avail_mib") => 14000)
+        (floor-governor-close! gov3))
+      ;; (b) Overclock Stage-2 C4-rank descending shed priority & Stage-3 partial cold-layer slice eviction
+      (let ((gov4 (make-memory-floor-governor 16384 SingleMachineFiveGigFloorPolicy.
+                                              live-avail-mib: 14000)))
+        (check (floor-governor-register-overclock-pool! gov4 'oc-low 200 10) => #t)
+        (check (floor-governor-register-overclock-pool! gov4 'oc-high 200 90) => #t)
+        (let-values (((f-oc tr-oc) (floor-governor-run-reclaim-ladder! gov4 150 #f)))
+          (check f-oc => 200)
+          ;; Higher c4-rank pool ('oc-high, rank 90) MUST be shed before 'oc-low (rank 10)
+          (check (car tr-oc) => '(overclock-hot-pool-shed oc-high 200)))
+        ;; Shed remaining oc-low so Stage 3 partial slice eviction runs cleanly
+        (floor-governor-run-reclaim-ladder! gov4 200 #f)
+        (check (floor-admission-verdict-admitted?
+                 (floor-governor-admit-model! gov4 (make-floor-model-spec 'pri-sl 'primary 1000 600 200 4000)))
+               => #t)
+        (let-values (((f-sl _tr-sl) (floor-governor-run-reclaim-ladder! gov4 250 #f)))
+          (let ((snap (floor-governor-snapshot gov4)))
+            (check f-sl => 250)
+            (check (hash-get snap "layer_slice_mib") => 350)
+            (check (hash-get snap "reclaim_layer_slice_evicted_mib") => 250)))
+        (floor-governor-close! gov4)))))
