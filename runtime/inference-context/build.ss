@@ -48,6 +48,8 @@
         "features/org-gql-jump-materializer/org-symbiotic-enrich-persistence"
         "features/org-gql-jump-materializer/org-homoiconic-dsl-ssot"
         "features/org-gql-jump-materializer/org-mrr-graphar-sediment"
+        "features/org-gql-jump-materializer/org-mrr-graphar-disk-store"
+        "features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port"
         "features/org-gql-jump-materializer/types"
         "features/org-gql-jump-materializer/objects"
         "features/org-gql-jump-materializer/interface"

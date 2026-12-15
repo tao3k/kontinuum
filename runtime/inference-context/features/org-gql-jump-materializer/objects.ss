@@ -32,9 +32,13 @@
         "./org-symbiotic-enrich-persistence.ss"
         "./org-homoiconic-dsl-ssot.ss"
         "./org-mrr-graphar-sediment.ss"
+        "./org-mrr-graphar-disk-store.ss"
+        "./emmu-kv-disk-accelerator-port.ss"
         :tao3k/kontinuum/reasoning/evolution/epistemic-dsl-self-evolution
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar-codec
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-worklist-dred
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate)
@@ -54,9 +58,13 @@
   EpistemicDslConvergenceInterface.
   OrgHomoiconicDslSsot.
   MicroGraphArCompiler.
+  MicroGraphArCodec.
+  ColumnarWorklistDredEngine.
   EpistemicSedimentLifecycle.
   OrgMrrGraphArSedimentAdapter.
   MrrDataDuckDbViewDescriptor.
+  PersistentMrrGraphArStore.
+  PersistentEmmuKvSlabStore.
   SymbioticDslCalibrator.
   EpistemicHomoiconicRuleEngine.
   EpistemicMemoryBeliefReviser.

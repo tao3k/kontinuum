@@ -24,12 +24,13 @@ import QuintProjection.IcsEpistemicCausalCutAdmissionSpec
 import QuintProjection.IcsTemporalEntropyMemoryEvolutionSpec
 import QuintProjection.IcsHomoiconicDslSelfEvolutionSpec
 import QuintProjection.IcsEpistemicSedimentGraphArSpec
+import QuintProjection.IcsPhysicalGraphArWorklistDredSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (25/25 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (26/26 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -136,6 +137,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_epistemic_sediment_graphar_spec.qnt"
       "ics_epistemic_sediment_graphar_spec"
-      (fun _ => IcsEpistemicSedimentGraphAr.artifact) ]
+      (fun _ => IcsEpistemicSedimentGraphAr.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_physical_graphar_worklist_dred_spec.qnt"
+      "ics_physical_graphar_worklist_dred_spec"
+      (fun _ => IcsPhysicalGraphArWorklistDred.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

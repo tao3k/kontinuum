@@ -20,6 +20,8 @@
         "epistemic-gql-org-symbiotic"
         "epistemic-memory-belief-revision"
         "epistemic-micro-graphar"
+        "epistemic-micro-graphar-codec"
+        "epistemic-worklist-dred"
         "epistemic-sediment-lifecycle"
         "epistemic-causal-cut"
         "epistemic-causal-admission-gate"

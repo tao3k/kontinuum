@@ -50,6 +50,7 @@
   +GRAPHAR-FLAG-DEFEATED+
   +GRAPHAR-FLAG-PINNED+
   +GRAPHAR-FLAG-CLOSED+
+  +GRAPHAR-FLAG-WITNESSED+
   (struct-out micro-graphar-vertex-index)
   (struct-out micro-graphar-edge-record)
   (struct-out micro-graphar-hot-columns)
@@ -65,6 +66,7 @@
   micro-graphar-entity->vid
   micro-graphar-vid->entity
   micro-graphar-compile-index
+  micro-graphar-build-from-records
   micro-graphar-csr-neighbors-vids
   micro-graphar-csc-predecessors-vids
   micro-graphar-csr-reach-entities
@@ -96,6 +98,7 @@
 (def +GRAPHAR-FLAG-DEFEATED+  2)
 (def +GRAPHAR-FLAG-PINNED+    4)
 (def +GRAPHAR-FLAG-CLOSED+    8)
+(def +GRAPHAR-FLAG-WITNESSED+ 16)
 
 ;; Deterministic sorted-unique physical vertex table (`0..V-1` disposable IDs).
 (defstruct micro-graphar-vertex-index
@@ -401,12 +404,15 @@
                          (hash-ref digest-ht eid "")
                          (%prop-ref-string props "CONTENT_DIGEST" eid)))
                  (closed? (string-ci=? (%prop-ref-string props "ORG_TODO_TYPE" "") "done"))
+                 (wit?    (or (fx> (string-length (%prop-ref-string props "WITNESS_DIGEST" "")) 0)
+                              (fx> (string-length (%prop-ref-string props "EVIDENCE_ID" "")) 0)))
                  (flgs (bitwise-ior
                          (if (eq? mode +EPISTEMIC-MODE-COMMITTED+) +GRAPHAR-FLAG-COMMITTED+ 0)
                          (if (or def? (eq? mode +EPISTEMIC-MODE-RETRACTED-SUPERSEDED+))
                            +GRAPHAR-FLAG-DEFEATED+ 0)
                          (if (fx= (epistemic-org-node-stratum nd) 0) +GRAPHAR-FLAG-PINNED+ 0)
-                         (if closed? +GRAPHAR-FLAG-CLOSED+ 0))))
+                         (if closed? +GRAPHAR-FLAG-CLOSED+ 0)
+                         (if wit? +GRAPHAR-FLAG-WITNESSED+ 0))))
             (u32vector-set! rank-col vid vid)
             (u8vector-set! str-col vid (fxmin 255 (fxmax 0 (epistemic-org-node-stratum nd))))
             (u8vector-set! auth-col vid (fxmin 255 (fxmax 0 (epistemic-org-node-authority nd))))
@@ -462,6 +468,28 @@
           csr-o csr-d csr-r csr-i
           csc-o csc-s csc-r csc-i
           hot cold)))))
+
+;; Direct CSR/CSC projection builder from pre-assembled `PhysicalVertexIndex`,
+;; Hot/Cold column groups, and semantic `micro-graphar-edge-record` list.
+(def (micro-graphar-build-from-records
+       (vidx : micro-graphar-vertex-index)
+       (hot : micro-graphar-hot-columns)
+       (cold : micro-graphar-cold-column-group)
+       (edge-records : :list)
+       generation-id: (gen-id : :fixnum := 1)
+       relation-id:   (rel-id : :string := "kontinuum/epistemic-causal-edge")
+       predicate:     (pred : :string := "epistemic_causal_link")
+       edge-chunk-size: (ecs : :fixnum := +GRAPHAR-EDGE-CHUNK-SIZE+))
+  => micro-graphar-projection
+  (let* ((vcount (micro-graphar-vertex-index-vertex-count vidx))
+         (evec   (list->vector edge-records)))
+    (let-values (((csr-o csr-d csr-r csr-i) (%build-csr-or-csc vcount evec vidx #t))
+                 ((csc-o csc-s csc-r csc-i) (%build-csr-or-csc vcount evec vidx #f)))
+      (make-micro-graphar-projection
+        vidx rel-id pred gen-id (fxmax 1 ecs) evec (vector-length evec)
+        csr-o csr-d csr-r csr-i
+        csc-o csc-s csc-r csc-i
+        hot cold))))
 
 ;; ============================================================================
 ;; 4. Contiguous CSR / CSC Traversals & Cold Verbatim Column Deref Accounting

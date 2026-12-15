@@ -34,7 +34,9 @@
         "epistemic-graph-query-engine.ss"
         "epistemic-gql-org-translator.ss"
         "epistemic-gql-org-symbiotic.ss"
-        "epistemic-memory-belief-revision.ss")
+        "epistemic-memory-belief-revision.ss"
+        "epistemic-micro-graphar.ss"
+        "epistemic-worklist-dred.ss")
 
 (export
   (struct-out epistemic-causal-cut-plan)
@@ -210,7 +212,8 @@
         (let ((ent (hash-ref rsn-ht tid #f)))
           (when (and (pair? ent)
                      (string? (cdr ent))
-                     (not (string=? (cdr ent) "dred-lfp"))
+                     (not (or (string=? (cdr ent) "dred-lfp")
+                              (string=? (cdr ent) "dred-worklist-lfp")))
                      (hash-key? ix.id->rank (cdr ent)))
             (push! (cdr ent))))
         (for-each
@@ -272,7 +275,8 @@
        (max-hops : :fixnum)
        (lateral-rels : :list)
        materialize-fn
-       (external-defeats : :list)) => epistemic-causal-cut-plan
+       (external-defeats : :list)
+       (graphar-proj #f)) => epistemic-causal-cut-plan
   (using (ix idx :- epistemic-org-graph-index)
     (let* ((crec (symbiotic-machine-calibrate-query raw-query ix ctx))
            (tot-n ix.node-count)
@@ -285,8 +289,14 @@
         (make-epistemic-causal-cut-plan
           #f (symbiotic-query-calibration-receipt-reason crec) crec
           '() '() '() '() '() tot-n tot-b tot-t 0 0 0 100.0 0 #f (make-hash-table))
-        (let* ((rev      (epistemic-memory-compute-dred-revision
-                           ix ctx external-defeats: external-defeats))
+        (let* ((rev      (if (micro-graphar-projection? graphar-proj)
+                           (let-values (((r _tel)
+                                         (epistemic-worklist-dred-compute
+                                           graphar-proj ix ctx
+                                           external-defeats: external-defeats)))
+                             r)
+                           (epistemic-memory-compute-dred-revision
+                             ix ctx external-defeats: external-defeats)))
                (ret-ids  (memory-revision-receipt-all-retired-ids rev))
                (ret-ht   (let ((t (make-hash-table)))
                            (for-each (lambda (id) (hash-put! t id #t)) ret-ids)
@@ -347,10 +357,28 @@
                  (foc-protos (map (lambda (fid) (build-node-proto! fid 0)) eff-foc))
                  (anc-only   (filter (lambda (aid) (not (member aid eff-foc))) anc-ids))
                  (anc-protos (map (lambda (aid) (build-node-proto! aid max-hops)) anc-only))
-                 (roots      (dedup-eq (append foc-protos anc-protos)))
-                 (q-proto    (if (null? roots)
-                               CausalCutRoot.
-                               (apply .mix (append roots (list CausalCutRoot.))))))
+                 (raw-roots  (filter (lambda (p) (not (eq? p CausalCutRoot.)))
+                                     (dedup-eq (append foc-protos anc-protos))))
+                 ;; Maximal causal antichain filter: drop any root `X` that is already
+                 ;; a strict causal ancestor of another root `Y` in `raw-roots`, since
+                 ;; `Y` already carries `X` in its C4 precedence list and placing `X`
+                 ;; before `Y` in `.mix` causes an `X < Y < X` local-precedence cycle!
+                 (proper-anc-ht
+                   (let ((ht (make-hash-table)))
+                     (unless cycle?
+                       (for-each
+                         (lambda (p)
+                           (let ((lin (.@ p causal-lineage)))
+                             (when (pair? lin)
+                               (for-each (lambda (aid) (hash-put! ht aid #t)) (cdr lin)))))
+                         raw-roots))
+                     ht))
+                 (roots      (filter (lambda (p) (not (hash-key? proper-anc-ht (.@ p node-id))))
+                                     raw-roots))
+                 (q-proto    (cond
+                               ((null? roots) CausalCutRoot.)
+                               ((null? (cdr roots)) (car roots))
+                               (else (apply .mix roots)))))
             (if cycle?
               (make-epistemic-causal-cut-plan
                 #f 'causal-cycle-detected-in-cut crec
@@ -390,7 +418,7 @@
     (.defmethod (resolve-epistemic-causal-cut
                   (resolver (prototype EpistemicCausalCutResolver.))
                   idx ctx raw-query max-hops lateral-rels materialize-fn)
-      (%resolve-epistemic-causal-cut-impl idx ctx raw-query max-hops lateral-rels materialize-fn '()))))
+      (%resolve-epistemic-causal-cut-impl idx ctx raw-query max-hops lateral-rels materialize-fn '() #f))))
 
 (def (epistemic-resolve-causal-cut
        (idx : epistemic-org-graph-index)
@@ -400,8 +428,9 @@
        lateral-rels:     (lateral-rels : :list := +MEMORY-ALL-LATERAL-RELS+)
        materialize-fn:   (materialize-fn #f)
        external-defeats: (external-defeats : :list := '())
+       graphar-proj:     (graphar-proj #f)
        resolver:         (resolver EpistemicCausalCutResolver.)) => epistemic-causal-cut-plan
-  (if (null? external-defeats)
+  (if (and (null? external-defeats) (not (micro-graphar-projection? graphar-proj)))
     (resolve-epistemic-causal-cut resolver idx ctx raw-query max-hops lateral-rels materialize-fn)
     (%resolve-epistemic-causal-cut-impl
-      idx ctx raw-query max-hops lateral-rels materialize-fn external-defeats)))
+      idx ctx raw-query max-hops lateral-rels materialize-fn external-defeats graphar-proj)))
