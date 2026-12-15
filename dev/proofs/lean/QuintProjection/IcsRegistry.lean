@@ -18,12 +18,13 @@ import QuintProjection.IcsOrgGqlHoloMconeMultiWaveSpec
 import QuintProjection.IcsOrgBabelGqlCompressionSpec
 import QuintProjection.IcsOrgNativeUnifiedMetadataSpec
 import QuintProjection.IcsOrgSexprLateralMvccMconeSpec
+import QuintProjection.IcsFoldedTreeIndexSymbioticKvSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (19/19 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (20/20 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -106,6 +107,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_org_sexpr_lateral_mvcc_mcone_spec.qnt"
       "ics_org_sexpr_lateral_mvcc_mcone_spec"
-      (fun _ => IcsOrgSexprLateralMvccMcone.artifact) ]
+      (fun _ => IcsOrgSexprLateralMvccMcone.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_folded_tree_index_symbiotic_kv_spec.qnt"
+      "ics_folded_tree_index_symbiotic_kv_spec"
+      (fun _ => IcsFoldedTreeIndexSymbioticKv.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

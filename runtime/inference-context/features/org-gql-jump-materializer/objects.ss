@@ -26,7 +26,8 @@
         "./residency-resonance.ss"
         "./holographic-corouting.ss"
         "./org-metadata-ssot.ss"
-        "./org-elements-sexpr-search.ss")
+        "./org-elements-sexpr-search.ss"
+        "./uncompressed-kv-precision-search.ss")
 
 (export
   OrgGqlJumpMaterializer.
@@ -34,6 +35,10 @@
   OrgMetadataSsot.
   OrgElementsSexprSearcher.
   EpistemicMvccOrgInterlock.
+  OrgGraphSearchIndex.
+  IsoGqlOrgTranslator.
+  SymbioticMachineCalibrator.
+  UncompressedEmmuKvDirectory.
   MultiTierResidencyAllocator.
   ContextDecodeResonanceBus.
   HolographicCoRouting.
@@ -82,6 +87,14 @@
   ;; Native POO Law 9 Adaptive Org-Elements S-Expr Searcher × Tri-Modal MVCC × ISO GQL Interlock
   sexpr-searcher: OrgElementsSexprSearcher.
   mvcc-interlock: EpistemicMvccOrgInterlock.
+  graph-search-index: OrgGraphSearchIndex.
+  gql-org-translator: IsoGqlOrgTranslator.
+  symbiotic-calibrator: SymbioticMachineCalibrator.
+  uncompressed-kv-directory: UncompressedEmmuKvDirectory.
+  build-graph-index: epistemic-build-org-graph-index
+  calibrate-query: symbiotic-machine-calibrate-query
+  calibrate-enrichments: symbiotic-machine-calibrate-enrichments
+  plan-uncompressed-kv-search: ics-plan-uncompressed-kv-precision-search
   extract-epistemic-graph: ics-extract-org-epistemic-graph
   project-sexpr-mvcc-interlock: ics-project-org-sexpr-mvcc-interlock
   unified-dred-blast-radius: ics-org-sexpr-unified-dred-blast-radius
