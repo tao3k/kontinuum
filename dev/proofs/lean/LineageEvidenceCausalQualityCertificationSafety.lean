@@ -19,6 +19,10 @@
    12. Bidirectional Round-Trip Semantic Grounding Polarity-Flip Barrier
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.LineageEvidenceCausalQuality
 
 inductive Modality where
@@ -601,5 +605,40 @@ theorem immortal_negative_fingerprint_survives_milestone_seal
   simp [sealMilestoneKeepImmortalBans, hDead, hBanned]
 
 #eval IO.println "LEAN_C39_21_THEOREMS_OK"
+
+/-! ## Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def lexScoreBeatsBool (a b : LexLCBScore) : Bool :=
+  decide (a.verifiedTier > b.verifiedTier) ||
+  (a.verifiedTier == b.verifiedTier && decide (a.lcbUtility > b.lcbUtility))
+
+theorem pareto_flat_goodhart_refuted_constructively :
+    ¬ (∀ p : Nat × Nat,
+      (lexScoreBeatsBool (sealedOuterScore true 0 p.1) (sealedOuterScore false 0 p.2) ==
+        decide (p.1 > p.2)) = true) :=
+  refuteOptimization_disproves [(1500, 1000000)]
+    (fun p => lexScoreBeatsBool (sealedOuterScore true 0 p.1) (sealedOuterScore false 0 p.2))
+    (fun p => decide (p.1 > p.2))
+    (fun _ a b => a == b)
+    (1500, 1000000) rfl
+
+bind_code_contract lineageEvidenceCausalQualityContract
+  entry: lineageEvidenceCausalQualityEntry
+  require_probes: [conformanceProbe "lineage-evidence-causal-quality:quint-loader-check",
+                   goalAttackProbe "lineage-evidence-causal-quality:goal:causal-quality-milestone-corner",
+                   goalAttackProbe "lineage-evidence-causal-quality:goal:lineage-evidence-causal-quality-safety",
+                   theoreticalBoundRefuteProbe "lineage-evidence-causal-quality:attack:pareto-goodhart-rank0"]
+  proves: [sealed_outer_lex_combinator_unbypassable,
+           orthogonal_voi_probe_breaks_safe_mediocrity_lockin,
+           immortal_negative_fingerprint_survives_milestone_seal,
+           pareto_flat_goodhart_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.LineageEvidenceCausalQuality

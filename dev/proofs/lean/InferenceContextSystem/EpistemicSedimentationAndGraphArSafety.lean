@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -486,5 +490,40 @@ theorem red_neg_sd6_second_ssot_mutation_diverges_from_canonical_rebuild :
   exact ⟨[], dc, [999], by decide⟩
 
 #eval IO.println "PURE_LEAN4_LAW13_EPISTEMIC_SEDIMENT_GRAPHAR_OK"
+
+/-! ## 8. Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def sedimentLongLivedWitnessFact : SemanticFact :=
+  { factId := 1, entityId := 10, relationId := 1, generationId := 1,
+    authorityRank := 3, domainTag := 7, vtStart := 1, vtEnd := 9999,
+    ktCommitted := 1, chatterOnly := false, payloadDigest := 42 }
+
+theorem sediment_naive_ttl_refuted_constructively :
+    ¬ (∀ p : SemanticFact × Nat,
+      (epistemicRetain p.1 p.2 == naiveTtlRetain 130 p.2) = true) :=
+  refuteOptimization_disproves [(sedimentLongLivedWitnessFact, 180)]
+    (fun p => epistemicRetain p.1 p.2)
+    (fun p => naiveTtlRetain 130 p.2)
+    (fun _ a b => a == b)
+    (sedimentLongLivedWitnessFact, 180) rfl
+
+bind_code_contract epistemicSedimentationGrapharContract
+  entry: epistemicSedimentationGrapharEntry
+  require_probes: [conformanceProbe "epistemic-sedimentation-graphar:quint-loader-check",
+                   goalAttackProbe "epistemic-sedimentation-graphar:goal:epistemic-sediment-rebuilds-corner",
+                   goalAttackProbe "epistemic-sedimentation-graphar:goal:epistemic-sedimentation-graphar-safety",
+                   optimizationRefuteProbe "epistemic-sedimentation-graphar:attack:sediment-naive-ttl-eviction"]
+  proves: [sd1a_graphar_repartition_preserves_semantic_identity,
+           sd4a_anti_ttl_grounded_invariant_never_expires_by_age,
+           sd4b_anti_zombie_defeat_and_bitemporal_audit,
+           sediment_naive_ttl_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.Law13EpistemicSedimentation

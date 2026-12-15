@@ -201,8 +201,9 @@
     (assert-eq! 'tier1 (.call mmu draft-tier-admit 4 #t 0 0 10.0 1.0) 'tier1-zero-dram-copy)
     (assert-eq! 'tier2 (.call mmu draft-tier-admit 8 #f 0 0 10.0 1.0) 'tier2-ast-narrowed-ranker)
     (assert-eq! 'tier3 (.call mmu draft-tier-admit 32 #f 0 0 10.0 1.0) 'tier3-direct-backbone)
-    (assert-true! 'tree-w (<= (.call mmu clamp-tree-width 32 90 1500) 16))
+    (assert-eq! 'tree-w-budget-clamp (.call mmu clamp-tree-width 32 90 450) 5)
     (assert-eq! 'gc-reclaim (.call mmu subsumption-gc! '(0)) 1)
+    (assert-eq! 'gc-reclaimed-stat (cdr (assq 'gc-reclaimed (.call mmu stats))) 1)
     (assert-eq! 'active-zero (cdr (assq 'active-bytes (.call mmu stats))) 0))
   (emit-refute-probe! "boundary" "emmu-seqlock-directory:knuth-backward-shift-exact-once-grad-and-boot-barrier")
 
@@ -238,7 +239,12 @@
     (thread-join! w-th)
     (for-each thread-join! g-ths)
     (assert-eq! 'conc-exact-once-grad (atomic-fxbox-ref trans-c (memory-order acquire)) 1)
-    (assert-true! 'conc-dir-count-bounded (<= (gambit-emmu-slab-dir-count slab) 8)))
+    (assert-true! 'conc-dir-count-bounded (<= (gambit-emmu-slab-dir-count slab) 8))
+    ;; Verify striped counter summation and counterexample radius-cap shrink (`delta - 1` when `delta > 0`).
+    (let ((sp (make-padded-cpu-stripes)))
+      (padded-cpu-stripe-inc! (car sp))
+      (assert-eq! 'stripe-sum-1 (padded-cpu-stripe-sum (car sp)) 1))
+    (assert-eq! 'ce-radius-cap (gambit-emmu-slab-record-counterexample! slab 5 10) 9))
   ;; Verify DUSA lane packing clamp & ShortCircuitEmmu POO contract admissibility
   (let ((w3  (dusa-pack-lanes (u8vector 1 2 3)))
         (w30 (dusa-pack-lanes (make-u8vector 30 3)))

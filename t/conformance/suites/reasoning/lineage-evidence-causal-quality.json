@@ -1,0 +1,47 @@
+{
+  "name": "lineage-evidence-causal-quality",
+  "extends": "native-gxtest",
+  "domains": [
+    "algebraic-law",
+    "theoretical-bound",
+    "algorithmic-convergence",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/lineage_evidence_causal_quality_spec.qnt",
+  "main": "lineage_evidence_causal_quality_spec",
+  "sources": [
+    "reasoning/temporal-causality/causal-cert-verifier.ss",
+    "reasoning/evidence/confidence-gradient.ss",
+    "reasoning/lineage/causal-lineage-bridge.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/lineage-causal-quality-pareto-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "causal-quality-milestone-corner",
+      "predicate": "sealedMilestones >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 25
+    },
+    {
+      "name": "lineage-evidence-causal-quality-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "pareto-goodhart-rank0",
+      "traceFile": "dev/proofs/attacks/pareto-goodhart-rank0-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}

@@ -25,7 +25,18 @@
         :tao3k/kontinuum/std/algorithms/reversible-epistemic-continuation
         :tao3k/kontinuum/std/algorithms/graph-diff-morphism
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
-        :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore)
+        :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-worklist-dred
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
+        :tao3k/kontinuum/reasoning/evidence/confidence-gradient
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge)
 
 (export main)
 
@@ -363,6 +374,86 @@
             (displayln "[WITNESS-UNREJECTED] bad-res=" bad-res " ep0=" ep0 " ep1=" ep1)
             (exit 0)))))))
 
+(def (replay-sediment-naive-ttl wit)
+  (let* ((ttl-days (jref wit "ttlDays"))
+         (age-days (jref wit "ageDays"))
+         (eid      (jref wit "entityId"))
+         (rank     (jref wit "authorityRank"))
+         (naive-ok? (<= age-days ttl-days))
+         (n0 (make-epistemic-org-node
+               eid #f eid 1 0 eid '("invariant") '(("CONTENT_DIGEST" . "d0"))
+               '() '() '() #f 'committed 0 1 99999 1 rank "orbital_a" 64 32 16 '()))
+         (ht (make-hash-table)))
+    (hash-put! ht eid n0)
+    (let* ((idx  (epistemic-build-org-graph-index (make-epistemic-org-graph (list n0) '() ht)))
+           (proj (micro-graphar-compile-index idx generation-id: 1 domain-id: "orbital_a"))
+           (hfn  (lambda (s) (number->string (string-length s) 16)))
+           (man  (sediment-build-snapshot-manifest proj hfn domain-id: "orbital_a" created-kt: 1))
+           (hr   (sediment-hydrate-zero-trust man "orbital_a" hfn simulated-age-days: age-days))
+           (eids (map sediment-fact-record-entity-id (sediment-hydration-receipt-active-facts hr))))
+      (if (and (sediment-hydration-receipt-admitted? hr)
+               (pair? (member eid eids))
+               (not naive-ok?))
+        (begin
+          (displayln "[WITNESS-REJECTED] epistemic-sediment-lifecycle retained " eid
+                     " at age=" age-days "d while naive TTL=" ttl-days "d dropped it")
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] retained=" (pair? (member eid eids)) " naive=" naive-ok?)
+          (exit 0))))))
+
+(def (replay-worklist-dred-cycle wit)
+  (let* ((nodes-list (jref wit "cycleNodes"))
+         (a-id (car nodes-list))
+         (b-id (cadr nodes-list))
+         (n-root (make-epistemic-org-node
+                   "grounded-root" #f "grounded-root" 1 0 "grounded-root" '() '()
+                   '() '() '() #f 'committed 0 1 99999 1 3 "plant-alpha" 64 32 16 '()))
+         (n-a (make-epistemic-org-node
+                a-id #f a-id 1 1 a-id '() '() '() '() '() #f 'committed 0 1 99999 1 1 "plant-alpha" 64 32 16 '()))
+         (n-b (make-epistemic-org-node
+                b-id #f b-id 1 1 b-id '() '() '() '() '() #f 'committed 0 1 99999 1 1 "plant-alpha" 64 32 16 '()))
+         (ht (make-hash-table)))
+    (for-each (lambda (n) (hash-put! ht (epistemic-org-node-id n) n)) (list n-root n-a n-b))
+    (let* ((edges (list (make-epistemic-lateral-edge b-id a-id 'depends-on 'committed 0 1 99999 1)
+                        (make-epistemic-lateral-edge a-id b-id 'depends-on 'committed 0 1 99999 1)))
+           (idx   (epistemic-build-org-graph-index (make-epistemic-org-graph (list n-root n-a n-b) edges ht)))
+           (proj  (micro-graphar-compile-index idx generation-id: 1 domain-id: "plant-alpha"))
+           (ctx   (make-epistemic-mvcc-query-ctx 10 10 0 "plant-alpha" 0)))
+      (let-values (((wl-r _tel) (epistemic-worklist-dred-compute proj idx ctx)))
+        (let ((gnd (memory-revision-receipt-grounded-visible-ids wl-r)))
+          (if (and (pair? (member "grounded-root" gnd))
+                   (not (member a-id gnd))
+                   (not (member b-id gnd)))
+            (begin
+              (displayln "[WITNESS-REJECTED] worklist-dred eliminated cyclic zombies " a-id "<->" b-id " while preserving grounded-root")
+              (exit 1))
+            (begin
+              (displayln "[WITNESS-UNREJECTED] gnd=" gnd)
+              (exit 0))))))))
+
+(def (replay-pareto-goodhart wit exp act)
+  (let* ((v-score (jref wit "verifiedInnerScore"))
+         (g-score (jref wit "goodhartInnerScore"))
+         (exp-w   (jref exp "winner"))
+         (act-w   (jref act "winner"))
+         (a-v (make-causal-action 'cli-verified-15pct "V" '() '() '() '() '() 1.0 '() 20.0))
+         (a-g (make-causal-action 'llm-goodhart-100x "G" '() '() '() '() '() 1.0 '() 1.0))
+         (ev  (list (cons 'cli-verified-15pct
+                          `((recallable? . #t) (defeaters . 0) (credence-bp . 10000) (gradient-bp . ,v-score) (uncertainty-bp . 400)))
+                    (cons 'llm-goodhart-100x
+                          `((recallable? . #f) (defeaters . 0) (credence-bp . 7000) (gradient-bp . ,g-score) (uncertainty-bp . 0))))))
+    (let-values (((b-lex _s1)  (causal-select-pareto-best LexicographicLCBParetoPolicy. (list a-g a-v) ev))
+                 ((b-flat _s2) (causal-select-pareto-best PureRiskAdjustedParetoPolicy. (list a-g a-v) ev)))
+      (if (and (string=? (symbol->string (causal-action-id b-lex)) exp-w)
+               (string=? (symbol->string (causal-action-id b-flat)) act-w))
+        (begin
+          (displayln "[WITNESS-REJECTED] LexicographicLCBParetoPolicy picked " exp-w " while PureRiskAdjustedParetoPolicy fell for " act-w)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] lex=" (causal-action-id b-lex) " flat=" (causal-action-id b-flat))
+          (exit 0))))))
+
 (def (main . args)
   (when (null? args)
     (displayln "Usage: gxi algorithmic-witness-replay.ss <counterexample.json>")
@@ -402,6 +493,12 @@
        (replay-reversible-cone-rewind wit exp act))
       ((string=? prop "graph-diff-overlapping-write-conflict")
        (replay-graph-diff-overlap wit))
+      ((string=? prop "sediment-naive-ttl-eviction")
+       (replay-sediment-naive-ttl wit))
+      ((string=? prop "worklist-dred-cyclic-zombie")
+       (replay-worklist-dred-cycle wit))
+      ((string=? prop "pareto-goodhart-rank0")
+       (replay-pareto-goodhart wit exp act))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY] " prop)
        (exit 0)))))

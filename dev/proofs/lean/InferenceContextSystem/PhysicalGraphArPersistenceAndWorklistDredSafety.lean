@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -715,5 +719,39 @@ theorem red_neg_cp_6_cross_model_kv_slab_fenced_refuted :
         defeatClosure := [], closureGen := 1, kvSlabDir := [(1001, 4, 888)] }
     lookupPhysicalKvSlab d 2002 4 = none := by
   decide
+
+/-! ## Section 5: Constructive `AlgorithmicRefutation` & Real-Code POO Contract Binding -/
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+def cyclicZombieSupportGraph : SupportGraph :=
+  { n := 2, vis := fun _ => true, defeated := fun _ => false,
+    depEdges := [(1, 0), (0, 1)], mitEdges := [] }
+
+theorem worklist_dred_naive_cycle_refuted_constructively :
+    ¬ (∀ fuel : Nat,
+      ((worklistRun cyclicZombieSupportGraph fuel []).length == 2) = true) :=
+  refuteOptimization_disproves [2]
+    (fun fuel => (worklistRun cyclicZombieSupportGraph fuel []).length)
+    (fun _ => 2)
+    (fun _ a b => a == b)
+    2 rfl
+
+bind_code_contract physicalGrapharWorklistDredContract
+  entry: physicalGrapharWorklistDredEntry
+  require_probes: [conformanceProbe "physical-graphar-worklist-dred:quint-loader-check",
+                   goalAttackProbe "physical-graphar-worklist-dred:goal:worklist-dred-reboot-corner",
+                   goalAttackProbe "physical-graphar-worklist-dred:goal:physical-graphar-worklist-dred-safety",
+                   algebraicLawRefuteProbe "physical-graphar-worklist-dred:attack:worklist-dred-cyclic-zombie"]
+  proves: [theorem_WG_1a_worklist_dred_exact_lfp_equivalence,
+           theorem_WG_1b_worklist_eliminates_cyclic_zombies,
+           theorem_CP_2a_pruned_vertices_decode_zero_cold_bytes,
+           worklist_dred_naive_cycle_refuted_constructively]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.PhysicalGraphArWorklistDred

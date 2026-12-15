@@ -397,6 +397,28 @@
             (emmu-arena-destroy! put-arena)
             (rm-rf! dir))))
       (probe-inplace-corruption-self-heal! tag)
+      ;; Exercise chain-key max-blocks<=0 fail-closed guard and put-seq-prefix! fxmin truncation.
+      (let* ((pdir  (string-append "/tmp/kontinuum-disk-prefix-" tag))
+             (pa    (emmu-arena-create 4 +bpb+))
+             (pseq  (emmu-seq-create pa 2)))
+        (create-directory* pdir)
+        (let ((pst (emmu-disk-store-create pdir +max-bytes+ +bpb+ +tpb+ 1 0)))
+          (unwind-protect
+            (let* ((b0 (emmu-seq-append-new-block! pseq))
+                   (b1 (emmu-seq-append-new-block! pseq))
+                   (_  (emmu-slab-write-bytes! pa b0 (make-u8vector +bpb+ 11) 0 +bpb+))
+                   (_  (emmu-slab-write-bytes! pa b1 (make-u8vector +bpb+ 22) 0 +bpb+))
+                   (toks (make-u32vector (fx* 2 +tpb+) 7))
+                   (kbuf (make-u8vector 64 0)))
+              (unless (and (fx= (emmu-disk-store-derive-chain-keys! pst toks +tpb+ "m0" kbuf 0) 0)
+                           (fx= (emmu-disk-store-derive-chain-keys! pst toks +tpb+ "m0" kbuf 2) 1)
+                           (fx= (emmu-disk-store-put-seq-prefix! pst pseq toks +tpb+ "m0") 1))
+                (error "CONFORMANCE_DISK_PREFIX_CHAIN_BOUND_MISMATCH")))
+            (begin
+              (emmu-seq-release-all! pseq)
+              (emmu-disk-store-destroy! pst)
+              (emmu-arena-destroy! pa)
+              (rm-rf! pdir)))))
       (unless (and (fx= (emmu-arena-bench-cow-ops 4) 4)
                    (engine-contract-admissible? EmmuKvTierDiskStoreEngine.
                      `((max-bytes . ,+max-bytes+) (bytes-per-block . ,+bpb+)))

@@ -1,0 +1,45 @@
+{
+  "name": "epistemic-sedimentation-graphar",
+  "extends": "native-gxtest",
+  "domains": [
+    "algebraic-law",
+    "optimization-refinement",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_epistemic_sediment_graphar_spec.qnt",
+  "main": "ics_epistemic_sediment_graphar_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-micro-graphar.ss",
+    "reasoning/temporal-causality/epistemic-sediment-lifecycle.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-graphar-sediment-dred-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-sediment-rebuilds-corner",
+      "predicate": "sedimentSnapshotsPublished >= 1 and analyticalViewRebuilds >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "epistemic-sedimentation-graphar-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "sediment-naive-ttl-eviction",
+      "traceFile": "dev/proofs/attacks/sediment-naive-ttl-eviction-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}

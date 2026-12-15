@@ -193,11 +193,7 @@
             (u32vector-set! rvals i 0)
             (u64vector-set! rdigs i 0)
             (lp (fx+ i 1))))
-        (let ((rlen (u8vector-length roots)))
-          (let rlp ((j 0))
-            (when (fx< j rlen)
-              (u8vector-set! roots j 0)
-              (rlp (fx+ j 1))))))))
+        (u8vector-fill! roots 0))))
   (void))
 
 ;; Wait-free O(1) atomic acquire closed check.

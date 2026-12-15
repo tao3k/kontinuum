@@ -1,0 +1,19 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "sediment-naive-ttl-eviction",
+  "module": "Kontinuum.InferenceContextSystem.Law13EpistemicSedimentation",
+  "theorem": "sediment_naive_ttl_refuted_constructively",
+  "witness": {
+    "ttlDays": 130,
+    "ageDays": 180,
+    "authorityRank": 3,
+    "entityId": "charter-thermal-core"
+  },
+  "expected": {
+    "retained": true
+  },
+  "actual": {
+    "retained": false
+  }
+}

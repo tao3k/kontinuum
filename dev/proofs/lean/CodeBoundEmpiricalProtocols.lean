@@ -267,9 +267,24 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "global-poo-slot-atomic-cell:goal:drain-reject-and-dup-fd-corner",
                      goalAttackProbe "global-poo-slot-atomic-cell:goal:zero-double-release-or-policy-regression",
                      backwardRefuteProbe "global-poo-slot-atomic-cell:attack:raw-box-double-release-race"]
+  bind: epistemicSedimentationGrapharProtocol entry: epistemicSedimentationGrapharEntry
+    require_probes: [conformanceProbe "epistemic-sedimentation-graphar:quint-loader-check",
+                     goalAttackProbe "epistemic-sedimentation-graphar:goal:epistemic-sediment-rebuilds-corner",
+                     goalAttackProbe "epistemic-sedimentation-graphar:goal:epistemic-sedimentation-graphar-safety",
+                     optimizationRefuteProbe "epistemic-sedimentation-graphar:attack:sediment-naive-ttl-eviction"]
+  bind: physicalGrapharWorklistDredProtocol entry: physicalGrapharWorklistDredEntry
+    require_probes: [conformanceProbe "physical-graphar-worklist-dred:quint-loader-check",
+                     goalAttackProbe "physical-graphar-worklist-dred:goal:worklist-dred-reboot-corner",
+                     goalAttackProbe "physical-graphar-worklist-dred:goal:physical-graphar-worklist-dred-safety",
+                     algebraicLawRefuteProbe "physical-graphar-worklist-dred:attack:worklist-dred-cyclic-zombie"]
+  bind: lineageEvidenceCausalQualityProtocol entry: lineageEvidenceCausalQualityEntry
+    require_probes: [conformanceProbe "lineage-evidence-causal-quality:quint-loader-check",
+                     goalAttackProbe "lineage-evidence-causal-quality:goal:causal-quality-milestone-corner",
+                     goalAttackProbe "lineage-evidence-causal-quality:goal:lineage-evidence-causal-quality-safety",
+                     theoreticalBoundRefuteProbe "lineage-evidence-causal-quality:attack:pareto-goodhart-rank0"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Five Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fifty-Eight Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

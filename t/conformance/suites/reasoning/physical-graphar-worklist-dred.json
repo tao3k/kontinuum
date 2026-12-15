@@ -1,0 +1,46 @@
+{
+  "name": "physical-graphar-worklist-dred",
+  "extends": "native-gxtest",
+  "domains": [
+    "algorithmic-convergence",
+    "optimization-refinement",
+    "theoretical-bound",
+    "safety"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_physical_graphar_worklist_dred_spec.qnt",
+  "main": "ics_physical_graphar_worklist_dred_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-worklist-dred.ss",
+    "reasoning/temporal-causality/epistemic-micro-graphar-codec.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-graphar-sediment-dred-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "worklist-dred-reboot-corner",
+      "predicate": "worklistDredRunsCompleted >= 1 and selectiveColdHydrations >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "physical-graphar-worklist-dred-safety",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "worklist-dred-cyclic-zombie",
+      "traceFile": "dev/proofs/attacks/worklist-dred-cyclic-zombie-counterexample.json",
+      "cmd": "gxi",
+      "args": [
+        "t/conformance/algorithmic-witness-replay.ss"
+      ],
+      "expectRejected": true
+    }
+  ]
+}
