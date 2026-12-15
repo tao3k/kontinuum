@@ -343,8 +343,14 @@
       (let* ((idx  (%pool-next-worker-idx! pl pl.worker-count))
              (th   (vector-ref pl.workers idx))
              (item (make-dispatch-work-item envelope thunk on-error)))
-        (thread-send-fast! th item)
-        #t)
+        (with-catch
+          (lambda (_e)
+            (%pool-inc-settled-err! pl)
+            (%pool-release-inflight! pl)
+            #f)
+          (lambda ()
+            (thread-send-fast! th item)
+            #t)))
       (begin
         (when envelope
           (with-catch

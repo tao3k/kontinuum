@@ -624,21 +624,24 @@
                       proc)
                     #f))))))))))
 
-;; Fast-exit ARM64 acquire-fenced graduated check (`0 B/op`, `0` mutex) with bounded retry.
-(def (%slot-graduated-fenced? (s : gambit-emmu-slab) (idx : :fixnum)) => :boolean
+;; Fast-exit ARM64 acquire-fenced cell word reader (`0 B/op`, `0` mutex) with bounded retry.
+(def (%cell-word-fenced (s : gambit-emmu-slab) (idx : :fixnum) (field-off : :fixnum)) => :fixnum
   (let ((off (emmu-slab-cell-base s.pad-slots idx))
         (box (##vector-ref s.seqlocks idx)))
-    (let lp ((att 0 :- :fixnum)) => :boolean
+    (let lp ((att 0 :- :fixnum)) => :fixnum
       (if (##fx>= att +emmu-max-seqlock-retries+)
-        #f
+        0
         (let ((s1 (atomic-fxbox-ref box (memory-order acquire))))
           (if (##fx= (##fxand s1 1) 1)
             (begin (host-thread-yield!) (lp (##fx+ att 1)))
-            (let ((g (##fx= (:- (emmu-slab-cell-ref s.cells-u64 off 10) :fixnum) 1)))
+            (let ((w (:- (emmu-slab-cell-ref s.cells-u64 off field-off) :fixnum)))
               (atomic-fence (memory-order acquire))
               (if (##fx= s1 (atomic-fxbox-ref box (memory-order acquire)))
-                g
+                w
                 (lp (##fx+ att 1))))))))))
+
+(def (%slot-graduated-fenced? (s : gambit-emmu-slab) (idx : :fixnum)) => :boolean
+  (##fx= (%cell-word-fenced s idx 10) 1))
 
 ;; Exact-once probationary graduation (`REQ-ESDH-4 / M38d`):
 ;; Returns `(values now-grad? transitioned-now?)` strictly for the single linearized Actor.
@@ -675,18 +678,14 @@
 
 (def (gambit-emmu-slab-graduated? (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
   (%slot-graduated-fenced? s (##fxand slot s.index-mask)))
-
 (def (gambit-emmu-slab-trust-radius (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 8)) :fixnum))
-
+  (%cell-word-fenced s (##fxand slot s.index-mask) 8))
 (def (gambit-emmu-slab-cell-rule-id (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 12)) :fixnum))
-
+  (%cell-word-fenced s (##fxand slot s.index-mask) 12))
 (def (gambit-emmu-slab-cell-guard-ir (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 13)) :fixnum))
-
+  (%cell-word-fenced s (##fxand slot s.index-mask) 13))
 (def (gambit-emmu-slab-cell-choice-context (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 14)) :fixnum))
+  (%cell-word-fenced s (##fxand slot s.index-mask) 14))
 
 ;; Lock-consistent snapshot of all `capacity * 16` unboxed 60-bit cell words.
 (def (gambit-emmu-slab-snapshot-words (s : gambit-emmu-slab)) => :u64vector

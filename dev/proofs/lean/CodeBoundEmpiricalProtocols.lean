@@ -3,10 +3,10 @@
 --
 -- Code-Bound Empirical Contract & Protocol Suite (`dev/proofs/lean/CodeBoundEmpiricalProtocols.lean`).
 --
--- Zero-boilerplate real-code POO contract composition powered directly by
--- `LeanPoo.Object.CodeBoundModule`, `LeanPoo.Object.CodeContractSyntax`, and
--- machine-emitted `LiveRefutationReceipts` (verified strictly against live disk
--- digests by `leanpoo-quint --refute-suite --emit-receipts --audit-lean`).
+-- Zero-boilerplate real-code POO contract & protocol composition powered by
+-- `LeanPoo.Object.CodeContractSyntax` (`def_code_protocol_suite`,
+-- `def_code_contract_suite`) and machine-emitted `LiveRefutationReceipts`
+-- (verified strictly against live disk digests by `leanpoo-verify`).
 
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Twenty-Three Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+/-! ## 1. Twenty-Six Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -35,136 +35,83 @@ open Kontinuum.LiveRefutationReceipts
   transition _ _ st' := st'.1 ≤ st'.2
   step_sound _ _ _ _ _ hTr := hTr
 
-bind_code_protocol turnQuiescentProtocol (Nat × Nat, Bool)
-  protocol: conservationBaseSpec
-  entry:    turnQuiescentConfigGovernorEntry
-
 bind_code_protocol bankedGdnQuotientProtocol (Nat, Bool)
   protocol:       bankedGdnBaseSpec
   entry:          bankedGdnPoolAndSafeQuotientEntry
   require_probes: [permutationKillProbe "canonical-quotient:sibling-order-invariance"]
 
-bind_code_protocol branchStealProtocol (Nat × Nat, Bool)
-  protocol: conservationBaseSpec
-  entry:    emmuKvBranchStealTableEntry
+def_code_protocol_suite (Nat × Nat, Bool)
+  default_protocol: conservationBaseSpec {
+  bind: turnQuiescentProtocol          entry: turnQuiescentConfigGovernorEntry
+  bind: branchStealProtocol            entry: emmuKvBranchStealTableEntry
+  bind: tierDramBankProtocol           entry: emmuKvTierDramBankEntry
+    require_probes: [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
+  bind: tierDiskStoreProtocol          entry: emmuKvTierDiskStoreEntry
+    require_probes: [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
+  bind: fabricSessionProtocol          entry: emmuKvFabricSessionEntry
+    require_probes: [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
+  bind: actorDataPlaneLifecycleProtocol entry: actorDataPlaneLifecycleEntry
+    require_probes: [concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
+  bind: clusterRouterEppLifecycleProtocol entry: clusterRouterEppLifecycleEntry
+    require_probes: [boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction",
+                     concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race"]
+  bind: byzantineEpistemicMeshProtocol entry: byzantineEpistemicMeshEntry
+    require_probes: [boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard",
+                     concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence"]
+  bind: lockfreeTopicAndAffinityDirectoryProtocol entry: lockfreeTopicAndAffinityDirectoryEntry
+    require_probes: [boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity",
+                     concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence"]
+  bind: clusterTrafficGovernanceSyncProtocol entry: clusterTrafficGovernanceSyncEntry
+    require_probes: [boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
+                     concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
+  bind: epistemicDecisionCollapseProtocol entry: epistemicDecisionCollapseEntry
+    require_probes: [boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch",
+                     concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast"]
+  bind: cartridgeRevocationCoherencyProtocol entry: cartridgeRevocationCoherencyEntry
+    require_probes: [boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard",
+                     concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup"]
+  bind: counterfactualCausalRefutationProtocol entry: counterfactualCausalRefutationEntry
+    require_probes: [boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense",
+                     concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress"]
+  bind: stateHandoffSyncAndSealProtocol entry: stateHandoffSyncAndSealEntry
+    require_probes: [boundaryKillProbe "state-handoff:negative-tenant-aba-fifo-and-cap-shrink",
+                     concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress"]
+  bind: epistemicTraceJitGossipProtocol entry: epistemicTraceJitGossipEntry
+    require_probes: [boundaryKillProbe "epistemic-trace-jit:byzantine-downgrade-shield-window-and-empty-anchor",
+                     faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence"]
+  bind: prewarmEgraphAutolockProtocol  entry: prewarmEgraphAutolockEntry
+    require_probes: [boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup",
+                     faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
+  bind: geometricWaveHorizonProtocol   entry: geometricWaveHorizonEntry
+    require_probes: [boundaryKillProbe "geometric-wave-horizon:boundary-occupancy-and-governor-math",
+                     concurrencyKillProbe "geometric-wave-horizon:concurrent-prewarm-stats-and-shape-memo-poisoning"]
+  bind: directReplyQuorumAndFenceProtocol entry: directReplyQuorumAndFenceEntry
+    require_probes: [boundaryKillProbe "direct-reply-quorum-and-fence:oob-overflow-and-monotone-quorum",
+                     concurrencyKillProbe "direct-reply-quorum-and-fence:concurrent-race-calm-and-fence-stress"]
+  bind: microStreamBrokerProtocol      entry: microStreamBrokerEntry
+    require_probes: [boundaryKillProbe "micro-stream-broker:fair-alternation-and-atomic-receipt-fail-closed",
+                     concurrencyKillProbe "micro-stream-broker:concurrent-dekker-wake-piggyback-and-nonneg-pending"]
+  bind: lineagePoolCoherencyProtocol   entry: lineagePoolCoherencyEntry
+    require_probes: [boundaryKillProbe "lineage-pool-coherency:transitive-quarantine-evict-and-session-cleanup",
+                     concurrencyKillProbe "lineage-pool-coherency:concurrent-seqlock-append-and-transitive-quarantine"]
+  bind: reasoningEpistemicSyncProtocol entry: reasoningEpistemicSyncEntry
+    require_probes: [boundaryKillProbe "reasoning-epistemic-sync:fail-closed-gates-and-peer-reserve",
+                     concurrencyKillProbe "reasoning-epistemic-sync:concurrent-daemon-drain-and-wave-meter"]
+  bind: lazyOverclockGovernanceProtocol entry: lazyOverclockGovernanceEntry
+    require_probes: [boundaryKillProbe "lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard",
+                     concurrencyKillProbe "lazy-overclock-governance:concurrent-pin-shed-drain-and-destroy-freeze"]
+  bind: actorDirectForwardDispatchProtocol entry: actorDirectForwardDispatchEntry
+    require_probes: [boundaryKillProbe "actor-direct-forward-dispatch:adaptive-sizing-drain-before-stop-and-seqno-cas",
+                     concurrencyKillProbe "actor-direct-forward-dispatch:concurrent-admit-vs-drain-close-and-dup-cas-storm"]
+  bind: adaptiveSupervisedActorProtocol entry: adaptiveSupervisedActorEntry
+    require_probes: [boundaryKillProbe "adaptive-supervised-actor:sizing-antitonicity-restart-escalation-and-burst-actor",
+                     concurrencyKillProbe "adaptive-supervised-actor:concurrent-cas-rescale-monotonic-gen-and-credit-conservation"]
+  bind: emmuSeqlockDirectoryAtomicHydrateProtocol entry: emmuSeqlockDirectoryAtomicHydrateEntry
+    require_probes: [boundaryKillProbe "emmu-seqlock-directory:knuth-backward-shift-exact-once-grad-and-boot-barrier",
+                     concurrencyKillProbe "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate"]
+}
 
-bind_code_protocol tierDramBankProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          emmuKvTierDramBankEntry
-  require_probes: [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
-
-bind_code_protocol tierDiskStoreProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          emmuKvTierDiskStoreEntry
-  require_probes: [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
-
-bind_code_protocol fabricSessionProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          emmuKvFabricSessionEntry
-  require_probes: [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
-
-bind_code_protocol actorDataPlaneLifecycleProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          actorDataPlaneLifecycleEntry
-  require_probes: [concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
-
-bind_code_protocol clusterRouterEppLifecycleProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          clusterRouterEppLifecycleEntry
-  require_probes: [boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction",
-                   concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race"]
-
-bind_code_protocol byzantineEpistemicMeshProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          byzantineEpistemicMeshEntry
-  require_probes: [boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard",
-                   concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence"]
-
-bind_code_protocol lockfreeTopicAndAffinityDirectoryProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          lockfreeTopicAndAffinityDirectoryEntry
-  require_probes: [boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity",
-                   concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence"]
-
-bind_code_protocol clusterTrafficGovernanceSyncProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          clusterTrafficGovernanceSyncEntry
-  require_probes: [boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
-                   concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
-
-bind_code_protocol epistemicDecisionCollapseProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          epistemicDecisionCollapseEntry
-  require_probes: [boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch",
-                   concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast"]
-
-bind_code_protocol cartridgeRevocationCoherencyProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          cartridgeRevocationCoherencyEntry
-  require_probes: [boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard",
-                   concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup"]
-
-bind_code_protocol counterfactualCausalRefutationProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          counterfactualCausalRefutationEntry
-  require_probes: [boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense",
-                   concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress"]
-
-bind_code_protocol stateHandoffSyncAndSealProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          stateHandoffSyncAndSealEntry
-  require_probes: [boundaryKillProbe "state-handoff:negative-tenant-aba-fifo-and-cap-shrink",
-                   concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress"]
-
-bind_code_protocol epistemicTraceJitGossipProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          epistemicTraceJitGossipEntry
-  require_probes: [boundaryKillProbe "epistemic-trace-jit:byzantine-downgrade-shield-window-and-empty-anchor",
-                   faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence"]
-
-bind_code_protocol prewarmEgraphAutolockProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          prewarmEgraphAutolockEntry
-  require_probes: [boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup",
-                   faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
-
-bind_code_protocol geometricWaveHorizonProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          geometricWaveHorizonEntry
-  require_probes: [boundaryKillProbe "geometric-wave-horizon:boundary-occupancy-and-governor-math",
-                   concurrencyKillProbe "geometric-wave-horizon:concurrent-prewarm-stats-and-shape-memo-poisoning"]
-
-bind_code_protocol directReplyQuorumAndFenceProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          directReplyQuorumAndFenceEntry
-  require_probes: [boundaryKillProbe "direct-reply-quorum-and-fence:oob-overflow-and-monotone-quorum",
-                   concurrencyKillProbe "direct-reply-quorum-and-fence:concurrent-race-calm-and-fence-stress"]
-
-bind_code_protocol microStreamBrokerProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          microStreamBrokerEntry
-  require_probes: [boundaryKillProbe "micro-stream-broker:fair-alternation-and-atomic-receipt-fail-closed",
-                   concurrencyKillProbe "micro-stream-broker:concurrent-dekker-wake-piggyback-and-nonneg-pending"]
-
-bind_code_protocol lineagePoolCoherencyProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          lineagePoolCoherencyEntry
-  require_probes: [boundaryKillProbe "lineage-pool-coherency:transitive-quarantine-evict-and-session-cleanup",
-                   concurrencyKillProbe "lineage-pool-coherency:concurrent-seqlock-append-and-transitive-quarantine"]
-
-bind_code_protocol reasoningEpistemicSyncProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          reasoningEpistemicSyncEntry
-  require_probes: [boundaryKillProbe "reasoning-epistemic-sync:fail-closed-gates-and-peer-reserve",
-                   concurrencyKillProbe "reasoning-epistemic-sync:concurrent-daemon-drain-and-wave-meter"]
-
-bind_code_protocol lazyOverclockGovernanceProtocol (Nat × Nat, Bool)
-  protocol:       conservationBaseSpec
-  entry:          lazyOverclockGovernanceEntry
-  require_probes: [boundaryKillProbe "lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard",
-                   concurrencyKillProbe "lazy-overclock-governance:concurrent-pin-shed-drain-and-destroy-freeze"]
-
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Twenty-Three Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Twenty-Six Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

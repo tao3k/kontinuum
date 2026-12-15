@@ -1,6 +1,8 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import AdaptiveSupervisedActor.ProtocolC3AndPublicationSafety
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.AdaptiveSupervisedActorProtocol
 open LeanPoo.Prototype
@@ -411,5 +413,15 @@ theorem convergedAdaptiveActorPlaneAllClosed :
   simp [convergedAdaptiveActorPlane] at hMem
   rcases hMem with rfl | rfl | rfl | rfl | rfl <;> simp
 
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  adaptiveSupervisedActorEntry
+  proves: [pressureScaleAntiMonotone,
+           pressureScalePos,
+           activeCoreCountPos,
+           adaptiveShardCountPos,
+           exactlyOnceTokenConservesInflightCredit,
+           convergedAdaptiveActorPlaneAllClosed]
 
 end Kontinuum.AdaptiveSupervisedActorProtocol

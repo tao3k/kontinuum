@@ -374,29 +374,34 @@
        (pressure-level : :fixnum)
        overload-policy: (ov-opt :? :symbol := #f))
   => adaptive-actor-plan
-  (let* ((old      (adaptive-actor-supervisor-plan sup))
-         (raw-plan (compute-adaptive-actor-plan
-                     pcores ecores avail-mib cache-kb pressure-level
-                     gen: (fx+ (adaptive-actor-plan-gen old) 1)
-                     policy: (&adaptive-actor-supervisor-policy sup)
-                     tier: (adaptive-actor-plan-scheduler-tier old)
-                     strategy: (&adaptive-actor-supervisor-strategy sup)
-                     overload: (or ov-opt (adaptive-actor-plan-overload-policy old))))
-         (clamped-sh (fxmin (&adaptive-actor-supervisor-max-shards sup)
-                            (adaptive-actor-plan-shard-count raw-plan)))
-         (new-plan (make-adaptive-actor-plan
-                     (adaptive-actor-plan-gen raw-plan) (adaptive-actor-plan-pcores raw-plan)
-                     (adaptive-actor-plan-ecores raw-plan) (adaptive-actor-plan-avail-mib raw-plan)
-                     (adaptive-actor-plan-cache-kb raw-plan) (adaptive-actor-plan-pressure-level raw-plan)
-                     (adaptive-actor-plan-active-cores raw-plan) clamped-sh
-                     (adaptive-actor-plan-mailbox-capacity raw-plan)
-                     (fx* clamped-sh (adaptive-actor-plan-mailbox-capacity raw-plan))
-                     (adaptive-actor-plan-reduction-quantum raw-plan) (adaptive-actor-plan-wave-size raw-plan)
-                     (adaptive-actor-plan-scheduler-tier raw-plan) (adaptive-actor-plan-overload-policy raw-plan)
-                     (adaptive-actor-plan-strategy raw-plan))))
-    (struct-atomic-set! adaptive-actor-supervisor sup plan-slot new-plan release)
-    (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 10 1)
-    new-plan))
+  ;; Wait-free CAS loop guarantees strictly monotonic `plan.gen` under concurrent rescaling.
+  (let cas-lp ()
+    (let* ((old      (adaptive-actor-supervisor-plan sup))
+           (raw-plan (compute-adaptive-actor-plan
+                       pcores ecores avail-mib cache-kb pressure-level
+                       gen: (fx+ (adaptive-actor-plan-gen old) 1)
+                       policy: (&adaptive-actor-supervisor-policy sup)
+                       tier: (adaptive-actor-plan-scheduler-tier old)
+                       strategy: (&adaptive-actor-supervisor-strategy sup)
+                       overload: (or ov-opt (adaptive-actor-plan-overload-policy old))))
+           (clamped-sh (fxmin (&adaptive-actor-supervisor-max-shards sup)
+                              (adaptive-actor-plan-shard-count raw-plan)))
+           (new-plan (make-adaptive-actor-plan
+                       (adaptive-actor-plan-gen raw-plan) (adaptive-actor-plan-pcores raw-plan)
+                       (adaptive-actor-plan-ecores raw-plan) (adaptive-actor-plan-avail-mib raw-plan)
+                       (adaptive-actor-plan-cache-kb raw-plan) (adaptive-actor-plan-pressure-level raw-plan)
+                       (adaptive-actor-plan-active-cores raw-plan) clamped-sh
+                       (adaptive-actor-plan-mailbox-capacity raw-plan)
+                       (fx* clamped-sh (adaptive-actor-plan-mailbox-capacity raw-plan))
+                       (adaptive-actor-plan-reduction-quantum raw-plan) (adaptive-actor-plan-wave-size raw-plan)
+                       (adaptive-actor-plan-scheduler-tier raw-plan) (adaptive-actor-plan-overload-policy raw-plan)
+                       (adaptive-actor-plan-strategy raw-plan)))
+           (prev (struct-atomic-cas! adaptive-actor-supervisor sup plan-slot old new-plan acquire-release)))
+      (if (eq? prev old)
+        (begin
+          (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 10 1)
+          new-plan)
+        (cas-lp)))))
 
 (def (adaptive-actor-reconfigure-from-hardware! (sup : adaptive-actor-supervisor)) => adaptive-actor-plan
   (let ((hw (probe-adaptive-actor-hardware)))
@@ -553,8 +558,18 @@
                                       (adaptive-actor-shard-epoch sh)
                                       'shard-peer-unavailable)
               m sup))
-          (let ((compl (actor-direct-call-async peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))
-            (make-adaptive-actor-future compl #f m sup)))))))
+          (with-catch
+            (lambda (ex)
+              (%msg-release-credit-once! m)
+              (make-adaptive-actor-future
+                #f
+                (make-actor-fault-reply (&adaptive-actor-shard-index sh)
+                                        (adaptive-actor-shard-epoch sh)
+                                        ex)
+                m sup))
+            (lambda ()
+              (let ((compl (actor-direct-call-async peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))
+                (make-adaptive-actor-future compl #f m sup)))))))))
 
 (def (adaptive-actor-future-ready? (fut : adaptive-actor-future)) => :boolean
   (let ((c (&adaptive-actor-future-completion fut)))
@@ -614,9 +629,14 @@
              (pctx (capture-parallel-control-context))
              (m    (make-actor-pool-msg 'exec-cast thunk sh ctx-bindings pctx 0)))
         (if (LocalActor? peer)
-          (begin
-            (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 2 1)
-            (-> peer m proto:/kontinuum-adaptive-actor-pool) #t)
+          (with-catch
+            (lambda (_ex)
+              (%msg-release-credit-once! m)
+              #f)
+            (lambda ()
+              (-> peer m proto:/kontinuum-adaptive-actor-pool)
+              (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 2 1)
+              #t))
           (begin (%msg-release-credit-once! m) #f))))))
 
 (def (adaptive-actor-trigger-shard-fault! (sup : adaptive-actor-supervisor)

@@ -215,21 +215,21 @@
 
 (def (req-egress-closed? (req : gen-req)) => :boolean
   (using (r req :- gen-req)
-    (let ((q r.ev-queue))
+    (let ((q (struct-atomic-ref gen-req r ev-queue acquire)))
       (if (and (pair? q) (%ev-stream? (car q)))
         (fx> (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) closed-b acquire) :fixnum) 0)
         r.ev-closed?))))
 
 (def (req-egress-waiter-count (req : gen-req)) => :fixnum
   (using (r req :- gen-req)
-    (let ((q r.ev-queue))
+    (let ((q (struct-atomic-ref gen-req r ev-queue acquire)))
       (if (and (pair? q) (%ev-stream? (car q)))
         (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) waiters acquire) :fixnum)
         0))))
 
 (def (req-egress-dropped-after-close (req : gen-req)) => :fixnum
   (using (r req :- gen-req)
-    (let ((q r.ev-queue))
+    (let ((q (struct-atomic-ref gen-req r ev-queue acquire)))
       (if (and (pair? q) (%ev-stream? (car q)))
         (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) dropped-after-close acquire) :fixnum)
         0))))
@@ -373,7 +373,7 @@
 
 (def (req-reclaimed? (req : gen-req)) => :boolean
   (using (r req :- gen-req)
-    (let ((q r.ev-queue))
+    (let ((q (struct-atomic-ref gen-req r ev-queue acquire)))
       (and (pair? q)
            (%ev-stream? (car q))
            (fx> (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) reclaim-claimed acquire) :fixnum) 0)))))

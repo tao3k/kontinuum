@@ -38,6 +38,8 @@ import LeanPoo.Prototype.SharedCellRefinement
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Invalidation
 import LeanPoo.Functional.ComponentPublication
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.ActorDirectForwardDispatchProtocol
 
@@ -778,5 +780,16 @@ theorem directForwardMatchingArrivalSettlesOnce
         exact ih _ hU' hHu'
   have hRes := hMono _ tail hStepInv hStepHandled
   exact ⟨hRes.2.1, hRes.1, hRes.2.2⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  actorDirectForwardDispatchEntry
+  proves: [unboundedHotDfdPatchesPreserveColdSlots,
+           hotDfdStepPreservesZeroSpawnObligation,
+           adaptiveDispatchWorkersPositive,
+           adaptiveDispatchWorkersBounded,
+           directForwardTracePreservesExactOnceAndZeroSpawns,
+           directForwardMatchingArrivalSettlesOnce]
 
 end Kontinuum.ActorDirectForwardDispatchProtocol

@@ -4,10 +4,10 @@
 
   ARM64-Fenced Tombstone-Free EMMU Directory, Single-Pass Atomic Hydration,
   Exact-Once Probationary Graduation & Atomic Active-Bytes Accounting Safety.
-
-  Standalone zero-import Lean 4 proof (`-DwarningAsError=true`, `0` sorry,
-  `0` custom axioms, `0` ASCII digits in public identifiers).
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.EmmuDirectoryAndGraduationSafety
 
@@ -323,5 +323,16 @@ theorem emmuSlabDirectoryMasterSafety
          blueTeamAtomicSinglePassHydrateAlwaysConsistent targetGen,
          blueTeamAtomicRecordCleanHitExPreservesExactOnce c hGrad,
          (blueTeamActiveBytesExactBound dirCount cap hCap).1⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  emmuSeqlockDirectoryAtomicHydrateEntry
+  proves: [redTeamUnfencedArmSeqlockAllowsTornRead,
+           blueTeamFencedArmSeqlockZeroTornReads,
+           blueTeamAtomicRecordCleanHitExGraduatesExactOnce,
+           blueTeamAtomicRecordCleanHitExPreservesExactOnce,
+           blueTeamActiveBytesExactBound,
+           emmuSlabDirectoryMasterSafety]
 
 end Kontinuum.EmmuDirectoryAndGraduationSafety
