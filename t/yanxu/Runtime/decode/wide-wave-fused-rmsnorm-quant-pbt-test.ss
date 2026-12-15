@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter)
 

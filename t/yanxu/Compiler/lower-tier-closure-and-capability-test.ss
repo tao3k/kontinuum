@@ -24,7 +24,7 @@
         :tao3k/kontinuum/compiler/extension-registry/objects
         :tao3k/kontinuum/compiler/contract-decoder/types
         :tao3k/kontinuum/compiler/contract-decoder/objects
-        :tao3k/kontinuum/compiler/live-evolution/objects)
+        :tao3k/kontinuum/compiler/evolution/objects)
 
 (export lower-tier-closure-and-capability-test)
 

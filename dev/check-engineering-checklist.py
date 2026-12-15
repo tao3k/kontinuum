@@ -286,6 +286,8 @@ def main() -> int:
     milestone_comment_hits = 0
     stale_mutex_comment_hits = 0
     digit_filenames = []
+    live_native_prod_filenames = []
+    rx_live_native_path = re.compile(r"(^|[/_.-])(live|native)([/_.-]|$)", re.I)
     std_imports_higher = []
     compiler_imports_higher = []
     profiles_imports_higher = []
@@ -389,7 +391,7 @@ def main() -> int:
     )
     rx_atomic_lifecycle_cluster_timeline_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
-        r"emmu-native-arena-closed\?-set!|"
+        r"emmu-direct-arena-closed\?-set!|"
         r"smt-native-index-closed\?-set!|"
         r"epoch-ring-closed\?-set!|"
         r"dram-offload-seq-committed\?-set!|"
@@ -617,6 +619,8 @@ def main() -> int:
                 p = os.path.join(root, f)
                 if re.search(r"[0-9]", rx_domain_digit_stem.sub("", f)) and f != "build.ss":
                     digit_filenames.append(p)
+                if rx_live_native_path.search(p):
+                    live_native_prod_filenames.append(p)
                 pkg = "/".join(p.split("/")[:2]) if p.count("/") >= 2 else p
                 if p.count("/") >= 2:
                     pkgs.add(pkg)
@@ -1253,7 +1257,7 @@ def main() -> int:
             slab_lifecycle_gossip_abduction_legacy_shackles.append((req_rel, "missing:file"))
 
     for req_rel, req_tokens in (
-        ("runtime/emmu-kv/epistemic-arena.ss", ("emmu-native-arena-closed?",)),
+        ("runtime/emmu-kv/epistemic-arena.ss", ("emmu-direct-arena-closed?",)),
         ("runtime/emmu-kv/spec-memo-index.ss", ("smt-native-index-closed?",)),
         ("runtime/emmu-kv/epoch-continuation-ring.ss", ("epoch-ring-closed-b",)),
         ("runtime/emmu-kv/tier-dram-bank.ss", ("dram-offload-seq-destroyed?", "dram-offload-seq-committed?")),
@@ -1421,7 +1425,7 @@ def main() -> int:
         (
             "runtime/concurrency/features/actor-dispatch-pool/pool.ss",
             (
-                "(force-object NativeActorDispatchPolicy.)",
+                "(force-object ActorDispatchPolicy.)",
                 "%pool-inc-reply-fault!",
                 "%pool-inc-shutdown-fault!",
                 "%fwd-inc-reply-fault!",
@@ -1431,19 +1435,19 @@ def main() -> int:
         ),
         (
             "server/actor-protocol/serving-convergence-turn.ss",
-            ("live-conv-shutdown-faults",),
+            ("serving-conv-shutdown-faults",),
         ),
         (
             "server/actor-protocol/serving-convergence-actor.ss",
             (
-                "(force-object LiveConvergenceActorCollector.)",
+                "(force-object ServingConvergenceActorCollector.)",
                 "shutdown-faults",
-                "telemetry-sink-record-slot! default-live-convergence-telemetry-sink 13 1",
+                "telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 13 1",
             ),
         ),
         (
             "runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime.ss",
-            ("(force-object NativeServingSupervisorPolicy.)",),
+            ("(force-object ServingSupervisorPolicy.)",),
         ),
         (
             "runtime/concurrency/features/topic-directory/types.ss",
@@ -1570,7 +1574,8 @@ def main() -> int:
     print(
         f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
         f"MILESTONE_CODE={milestone_code_hits} MILESTONE_COMMENTS={milestone_comment_hits} "
-        f"STALE_MUTEX_COMMENTS={stale_mutex_comment_hits} DIGIT_FILENAMES={len(digit_filenames)}"
+        f"STALE_MUTEX_COMMENTS={stale_mutex_comment_hits} DIGIT_FILENAMES={len(digit_filenames)} "
+        f"PROD_LIVE_NATIVE_FILENAMES={len(live_native_prod_filenames)}"
     )
 
     hard_failures = []
@@ -1923,6 +1928,10 @@ def main() -> int:
     if entropy_decode_legacy_shackles:
         hard_failures.append(
             f"ENTROPY_DECODE_LEGACY_SHACKLES={entropy_decode_legacy_shackles[:10]}"
+        )
+    if live_native_prod_filenames:
+        hard_failures.append(
+            f"PROD_LIVE_NATIVE_FILENAMES={live_native_prod_filenames[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

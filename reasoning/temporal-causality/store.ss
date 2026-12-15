@@ -41,7 +41,7 @@
         default-valid-time-domain
         default-knowledge-time-domain
         normalize-temporal-modality
-        make-live-temporal-axes
+        make-temporal-axes
         temporal-axes->hash
         make-live-fact-store
         canon-fact-id
@@ -107,7 +107,7 @@
    (else 'unknown)))
 
 ;;; Construct a real upstream `AgenticAILabTemporalAxes` POO object.
-(def (make-live-temporal-axes (identity : :string)
+(def (make-temporal-axes (identity : :string)
                               (vt : :fixnum)
                               (kt : :fixnum)
                               (vt-domain : :string := default-valid-time-domain)
@@ -720,7 +720,7 @@
                   (fact-store-temporal-log-snapshot fs))))
     (assess-bitemporal-cone-events
       receipt-id dep-keys sealed-axes query-axes events
-      canon-dep-key make-live-temporal-axes temporal-axes->hash
+      canon-dep-key make-temporal-axes temporal-axes->hash
       normalize-temporal-modality default-valid-time-domain default-knowledge-time-domain)))
 
 (def (temporal-cone-dirty? dep-keys
@@ -730,8 +730,8 @@
                            (query-kt : :fixnum)
                            (events : :list))
   => :boolean
-  (let* ((s-ax (make-live-temporal-axes "sealed" sealed-vt sealed-kt))
-         (q-ax (make-live-temporal-axes "query" query-vt query-kt))
+  (let* ((s-ax (make-temporal-axes "sealed" sealed-vt sealed-kt))
+         (q-ax (make-temporal-axes "query" query-vt query-kt))
          (dummy (make-live-fact-store))
          (rcpt (fact-store-assess-bitemporal-cone dummy "cone-pure" dep-keys s-ax q-ax events)))
     (eq? (hash-get rcpt "cone_dirty") #t)))
@@ -743,8 +743,8 @@
                              (query-vt : :fixnum)
                              (query-kt : :fixnum))
   => :boolean
-  (let* ((s-ax (make-live-temporal-axes "sealed" sealed-vt sealed-kt))
-         (q-ax (make-live-temporal-axes "query" query-vt query-kt))
+  (let* ((s-ax (make-temporal-axes "sealed" sealed-vt sealed-kt))
+         (q-ax (make-temporal-axes "query" query-vt query-kt))
          (rcpt (fact-store-assess-bitemporal-cone fs "cone-live" dep-keys s-ax q-ax)))
     (eq? (hash-get rcpt "cone_dirty") #t)))
 

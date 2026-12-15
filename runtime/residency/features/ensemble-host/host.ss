@@ -175,9 +175,9 @@
                  (fx= (atomic-fxbox-ref h.closed-b (memory-order acquire)) 0))
         (let ((hook (struct-atomic-ref ensemble-actor-host h disconnect-hook acquire))
               (dp   (struct-atomic-ref ensemble-actor-host h disconnect-pool acquire)))
-          (when (and (procedure? hook) (native-actor-dispatch-pool? dp))
-            (native-actor-dispatch-pool-submit-reply!
-              (:- dp native-actor-dispatch-pool)
+          (when (and (procedure? hook) (actor-dispatch-pool? dp))
+            (actor-dispatch-pool-submit-reply!
+              (:- dp actor-dispatch-pool)
               #f
               (lambda ()
                 (with-catch
@@ -569,16 +569,16 @@
     (when (and (procedure? hook)
                (not (struct-atomic-ref ensemble-actor-host s disconnect-pool acquire))
                (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))
-      (let ((cand (start-native-actor-dispatch-pool!
+      (let ((cand (start-actor-dispatch-pool!
                     'kont-peer-down-pool
                     workers: (resolve-adaptive-disconnect-workers))))
         (unless (and (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)
                      (eq? (struct-atomic-cas! ensemble-actor-host s disconnect-pool #f cand acquire-release) #f))
-          (native-actor-dispatch-pool-close! cand))
+          (actor-dispatch-pool-close! cand))
         (when (not (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))
           (let ((dp (struct-atomic-swap! ensemble-actor-host s disconnect-pool #f acquire-release)))
-            (when (native-actor-dispatch-pool? dp)
-              (native-actor-dispatch-pool-close! (:- dp native-actor-dispatch-pool)))))))))
+            (when (actor-dispatch-pool? dp)
+              (actor-dispatch-pool-close! (:- dp actor-dispatch-pool)))))))))
 (def (ensemble-host-disconnect-peer! (h : ensemble-actor-host) (peer-did : :string)) => :void
   (using (s h :- ensemble-actor-host)
     (let ((dv (concurrent-table-ref s.peer-data-lanes peer-did #f)))
@@ -663,5 +663,5 @@
           chs)
         (for-each (lambda (dn) (with-catch void (lambda () (host-ensemble-network-close! dn)))) dnets)
         (with-catch void (lambda () (host-ensemble-network-close! s.network)))
-        (when (native-actor-dispatch-pool? dp)
-          (native-actor-dispatch-pool-close! (:- dp native-actor-dispatch-pool)))))))
+        (when (actor-dispatch-pool? dp)
+          (actor-dispatch-pool-close! (:- dp actor-dispatch-pool)))))))

@@ -11,7 +11,7 @@
 ;;;   - Polymorphic `HostStorageCap.` `host-file-info-{type,size,mtime-s}` on
 ;;;     both hermetic VFS files & directories with virtual clock
 ;;;   - Polymorphic `HostTransportCap.` `host-http-client-response-{status,content,headers,text}`
-;;;     with `std/testing/live-suite-runner` (`live-http-request-json`) zero-network test
+;;;     with `std/testing/scenario-suite-runner` (`scenario-http-request-json`) zero-network test
 ;;;   - 12-Slice orthogonality & strict LIFO unwind on exception
 
 (import :std/test
@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/contracts/host-device-port-capability
         :tao3k/kontinuum/std/ops/hash-ops
-        :tao3k/kontinuum/std/testing/live-suite-runner
+        :tao3k/kontinuum/std/testing/scenario-suite-runner
         :tao3k/kontinuum/server/wire/http-json)
 
 (export total-http-entropy-storage-decoupling-test)
@@ -150,13 +150,13 @@
                       (make-hermetic-http-client-response 200 "{\"choices\":[{\"message\":{\"content\":\"42\"}}]}")))))
         (with-host-transport-capability ht
           (lambda ()
-            (let ((tgt (make-default-live-server-target base-url: "http://127.0.0.1:9999")))
-              (let-values (((st obj _dt) (live-http-request-json tgt "GET" "/health")))
+            (let ((tgt (make-default-scenario-server-target base-url: "http://127.0.0.1:9999")))
+              (let-values (((st obj _dt) (scenario-http-request-json tgt "GET" "/health")))
                 (check st => 200)
                 (check (hash-ref obj "status") => "ok")
                 (check (hash-ref obj "model") => "hermetic"))
               (let-values (((st2 obj2 _dt2)
-                            (live-http-request-json tgt "POST" "/v1/chat/completions"
+                            (scenario-http-request-json tgt "POST" "/v1/chat/completions"
                                                     (hash ("model" "hermetic")))))
                 (check st2 => 200)
                 (check (pair? (hash-ref obj2 "choices")) => #t)))))))

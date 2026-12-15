@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Ceiling XXXVI Unit & Loopback Live-Server Verification Suite
-;;; (`t/yanxu/Std/std-declarative-live-testing-suite-test.ss`):
-;;;   1. Sealed `:clan/poo/type` `StdTestingScopeType` + `LiveTestingSuiteEngineContract`
+;;; (`t/yanxu/Std/std-declarative-scenario-testing-suite-test.ss`):
+;;;   1. Sealed `:clan/poo/type` `StdTestingScopeType` + `ScenarioTestingSuiteEngineContract`
 ;;;      + `TemporalCausalitySuiteContract` (ZERO `Any`, ZERO C/FFI).
 ;;;   2. `REQ-DLTS-1`: Fail-closed closed 5-route OpenAI admissibility check.
 ;;;   3. `REQ-DLTS-2`: Zero-restart Dynamic Config JSON hot-sync into a watched
@@ -149,16 +149,16 @@
 
     (test-case "REQ-DLTS-5: Sealed StdTestingScopeType, LiveTestingSuiteEngine & Benchmarks.temporal-causality"
       (check (element? StdTestingScopeType (.@ Testing core exports)) => #t)
-      (check (element? LiveTestingSuiteEngineContract LiveTestingSuiteEngine.) => #t)
+      (check (element? ScenarioTestingSuiteEngineContract ScenarioTestingSuiteEngine.) => #t)
       (check (element? TemporalCausalitySuiteContract TemporalCausalityLiveSuite.) => #t)
       ;; Negative sealed: #t check
       (let ((rogue (.cc (.@ Testing core exports) forbidden-slot: 'nope)))
         (check (element? StdTestingScopeType rogue) => #f))
       ;; Checked-in real Temporal Causality fixture directory loads cleanly
-      (let ((manifest (load-live-fixture-suite +temporal-causality-fixture-dir+)))
-        (check (live-suite-manifest-suite-id manifest) => "temporal-causality-live-openai")
-        (check (length (live-suite-manifest-cases manifest)) => 6)
-        (check (map live-case-spec-case-id (live-suite-manifest-cases manifest))
+      (let ((manifest (load-scenario-fixture-suite +temporal-causality-fixture-dir+)))
+        (check (scenario-suite-manifest-suite-id manifest) => "temporal-causality-live-openai")
+        (check (length (scenario-suite-manifest-cases manifest)) => 6)
+        (check (map scenario-case-spec-case-id (scenario-suite-manifest-cases manifest))
                => '("Test1" "Test2" "Test3" "Test4" "Test5" "Test6"))))
 
     (test-case "REQ-DLTS-1: Closed 5-route OpenAI boundary rejects un-admitted routes fail-closed"
@@ -169,7 +169,7 @@
       (check (admitted-route-string? "/v1/completions") => #t)
       (check (admitted-route-string? "/admin/reset") => #f)
       (check (admitted-route-string? "/v1/embeddings") => #f)
-      (check-exception (assert-admitted-live-route! "/admin/reset") error?))
+      (check-exception (assert-admitted-scenario-route! "/admin/reset") error?))
 
     (test-case "REQ-DLTS-2/3/4: Zero-restart live HTTP/SSE + dynamic-config hot-sync + on-disk fixture hot-edit"
       (let* ((tmp-root (format "/tmp/kont-c36-unit-%a" (getpid)))
@@ -182,9 +182,9 @@
         (let ((httpd (%start-mock-openai-server! port cfg-dir)))
           (unwind-protect
             (let* ((orig-iface (read-file-string (path-expand "interface.ss" cfg-dir)))
-                   (target     (make-default-live-server-target base-url: base-url config-dir: cfg-dir)))
+                   (target     (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir)))
               ;; Scaffold native `.ss` suite + `dynamic-config.json` + 3 cases (HTTP, fact_updates + hot-config, SSE)
-              (scaffold-live-fixture-suite!
+              (scaffold-scenario-fixture-suite!
                 fx-dir
                 '(live-suite "loopback-tc-demo"
                    (title "Loopback Zero-Restart Demo")
@@ -228,13 +228,13 @@
                        (obj (kind json-eq) (path (list "sse_done")) (expected #t))
                        (obj (kind content-contains) (expected "Failover to Node C")))))))
               ;; Pass 1 against running server
-              (let ((rep1 (run-live-fixture-suite! target (load-live-fixture-suite fx-dir))))
-                (display (format-live-suite-report rep1))
-                (check (live-suite-report-passed? rep1) => #t)
-                (check (live-suite-report-total-cases rep1) => 3)
-                (check (live-suite-report-server-restarts rep1) => 0)
-                (check (live-suite-report-weight-reloads-delta rep1) => 0)
-                (check (element? LiveSuiteReportContract (live-suite-report->poo rep1)) => #t))
+              (let ((rep1 (run-scenario-fixture-suite! target (load-scenario-fixture-suite fx-dir))))
+                (display (format-scenario-suite-report rep1))
+                (check (scenario-suite-report-passed? rep1) => #t)
+                (check (scenario-suite-report-total-cases rep1) => 3)
+                (check (scenario-suite-report-server-restarts rep1) => 0)
+                (check (scenario-suite-report-weight-reloads-delta rep1) => 0)
+                (check (element? ScenarioSuiteReportContract (scenario-suite-report->poo rep1)) => #t))
               ;; Verify baseline `interface.ss` was cleanly restored on suite exit (no config leak!)
               (let ((after-iface (call-with-input-file (path-expand "interface.ss" cfg-dir) read))
                     (orig-form   (call-with-input-string orig-iface read)))
@@ -262,11 +262,11 @@
                        (dynamic-config-file "dynamic-config.json"))
                     p)))
               ;; Pass 2 against the EXACT SAME running server (zero restart!)
-              (let ((rep2 (run-live-fixture-suite! target (load-live-fixture-suite fx-dir))))
-                (check (live-suite-report-passed? rep2) => #t)
-                (check (live-suite-report-total-cases rep2) => 4)
-                (check (live-suite-report-server-restarts rep2) => 0)
-                (check (live-suite-report-weight-reloads-delta rep2) => 0)))
+              (let ((rep2 (run-scenario-fixture-suite! target (load-scenario-fixture-suite fx-dir))))
+                (check (scenario-suite-report-passed? rep2) => #t)
+                (check (scenario-suite-report-total-cases rep2) => 4)
+                (check (scenario-suite-report-server-restarts rep2) => 0)
+                (check (scenario-suite-report-weight-reloads-delta rep2) => 0)))
             (begin
               (with-catch void (lambda () (Server-stop! httpd)))
               (%rm-rf! tmp-root))))))))

@@ -44,7 +44,7 @@
   seed-real-rope-table-u8
   seed-real-u32-indices-u8
   audit-f32-output-buffer-u8
-  LiveMetalTapeActuator.
+  MetalTapeActuator.
   make-deterministic-mock-tape-actuator
   stage-tile-op-metal-msl
   pack-tile-op-dispatch-words!
@@ -241,7 +241,7 @@
 ;; 3. Live Apple Metal Blind-Tape Actuator & Data-Aware Deterministic Mock
 ;; ---------------------------------------------------------------------------
 
-(.def (LiveMetalTapeActuator. self [])
+(.def (MetalTapeActuator. self [])
   actuator-id:  'apple-metal-blind-tape
   is-healthy:   (lambda () (gpu-cap-is-healthy))
   compile-pso!: (lambda (msl-src fn-name) (gpu-cap-compile-pso! msl-src fn-name))
@@ -504,7 +504,7 @@
 ;; ---------------------------------------------------------------------------
 
 (def (make-metal-crucible-measure-fn
-       actuator:        (act LiveMetalTapeActuator.)
+       actuator:        (act MetalTapeActuator.)
        warmup-iters:    (warmup 1)
        timed-iters:     (iters 3)
        max-alloc-rot:   (max-rot 16)

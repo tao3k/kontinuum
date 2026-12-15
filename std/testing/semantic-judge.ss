@@ -24,7 +24,7 @@
         :std/encoding/json
         (only-in :clan/poo/object .def .@ .o)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
-        "live-suite-contract.ss")
+        "scenario-suite-contract.ss")
 
 (export
   (struct-out semantic-judge-config)
@@ -57,7 +57,7 @@
     "You are an impartial semantic entailment judge. Given a response and two candidate statements labeled option_zero and option_one, reply strictly with a JSON object: {\"winner\": 0 or 1, \"prob_zero\": float in [0,1], \"prob_one\": float in [0,1]} where prob_zero + prob_one = 1.0.")
 
 (defstruct semantic-judge-config
-  (judge-target            ;; live-server-target (independent from SUT when provided!)
+  (judge-target            ;; scenario-server-target (independent from SUT when provided!)
    judge-model             ;; string model identifier for judge endpoint
    judge-protocol          ;; 'kontinuum-decision-head | 'openai-chat-json | 'deterministic-oracle
    prompt-template         ;; POO prototype inheriting SemanticJudgePromptTemplate.
@@ -243,8 +243,8 @@
          (tpl      (semantic-judge-config-prompt-template cfg))
          (swap?    (semantic-judge-config-enforce-swap-consistency? cfg))
          (indep?   (or (eq? proto 'deterministic-oracle)
-                       (and (live-server-target? jtarget)
-                            (not (string=? (live-server-target-base-url jtarget) sut-base-url)))))
+                       (and (scenario-server-target? jtarget)
+                            (not (string=? (scenario-server-target-base-url jtarget) sut-base-url)))))
          (min-p    (or min-prob-opt 0.55))
          (min-m    (or min-margin-opt 0.08))
          (refute?  (or (eq? kind 'semantic-refutes) (eq? kind 'semantic-calibration-reject)))

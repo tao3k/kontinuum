@@ -6,7 +6,7 @@
 //      `:clan/poo/mop` `Std.Contracts`:
 //        - `LazyWaveHookCap.` (`runtime.lazy-wave-hook`)
 //        - `SparseExpertControllerCap.` (`runtime.sparse-expert-controller`)
-//        - `LiveWaveObserverCap.` (`residency.live-wave-observer`)
+//        - `WaveObserverCap.` (`residency.live-wave-observer`)
 //   2. 100% repo-wide declarative Yuanxu `build.ss` coverage across all 8 tiers
 //      (`PKG_MISSING_BUILD_SS=0` + `BUILD_SPEC_INTEGRITY_VIOLATIONS=0`).
 

@@ -12,7 +12,7 @@
         (only-in :clan/poo/object .@ .def .mix object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
-        (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
                  c4-ascent-analyze-table
                  c4-ascent-analysis-cycle-nodes
                  c4-ascent-analysis-invalidated-nodes
@@ -28,14 +28,14 @@
                  +emmu-native-phase-liquid+
                  +emmu-native-phase-symbolic+
                  +emmu-native-flag-dred-alive+
-                 emmu-native-arena-capacity
-                 emmu-native-arena-seq-ver
-                 emmu-native-arena-domain-tag
-                 emmu-native-arena-epoch-gen
-                 emmu-native-arena-ghost-sig
-                 emmu-native-arena-thermo-phase
-                 emmu-native-arena-shadow-price
-                 emmu-native-arena-flags
+                 emmu-direct-arena-capacity
+                 emmu-direct-arena-seq-ver
+                 emmu-direct-arena-domain-tag
+                 emmu-direct-arena-epoch-gen
+                 emmu-direct-arena-ghost-sig
+                 emmu-direct-arena-thermo-phase
+                 emmu-direct-arena-shadow-price
+                 emmu-direct-arena-flags
                  emmu-arena-create-native
                  emmu-planes-disjoint-native
                  emmu-publish-native!
@@ -134,10 +134,10 @@
    (shadow-price  : :flonum))
   final: #t)
 
-;; Live DELC-GraphKV Session backed by Dual-Plane `emmu-native-arena` (ZERO 1D Radix!)
+;; Live DELC-GraphKV Session backed by Dual-Plane `emmu-direct-arena` (ZERO 1D Radix!)
 (defstruct delc-graph-session
   ((mu                         : :t)
-   (arena                      : :t)       ;; `emmu-native-arena`
+   (arena                      : :t)       ;; `emmu-direct-arena`
    (capacity                   : :fixnum)
    (domain-tag                 : :fixnum)
    (dred-epoch                 : :fixnum)
@@ -299,8 +299,8 @@
       (let ((sl s.next-slot))
         (set! s.next-slot (fx+ s.next-slot 1))
         sl)
-      (let* ((fl-v (emmu-native-arena-flags s.arena))
-             (pr-v (emmu-native-arena-shadow-price s.arena))
+      (let* ((fl-v (emmu-direct-arena-flags s.arena))
+             (pr-v (emmu-direct-arena-shadow-price s.arena))
              (dead-victim
               (let lp ((i 0))
                 (cond
@@ -366,7 +366,7 @@
                     (set! s.symbolic-escapes (fx+ s.symbolic-escapes 1))
                     (when (fx= (emmu-firewall-quarantined-native s.arena) 1)
                       (set! s.quarantine-blocked-escapes (fx+ s.quarantine-blocked-escapes 1))))))
-              (let* ((price (f32vector-ref (emmu-native-arena-shadow-price s.arena) slot))
+              (let* ((price (f32vector-ref (emmu-direct-arena-shadow-price s.arena) slot))
                      (nd (make-delc-graph-node id stratum suffix? parents deps supersedes
                                                role slot hsp gsig hint text verified-us price)))
                 (hash-put! s.nodes id nd)
@@ -377,13 +377,13 @@
 ;; (NEVER self-hits liquid noise tails or recalls DRed-invalidated dead overrides!)
 (def (%delc-symbolic-ghost-scan (s : delc-graph-session) (query-sig : :u8vector) (max-ham : :fixnum))
   (let* ((a     s.arena)
-         (cap   (emmu-native-arena-capacity a))
-         (seq-v (emmu-native-arena-seq-ver a))
-         (dom-v (emmu-native-arena-domain-tag a))
-         (gen-v (emmu-native-arena-epoch-gen a))
-         (ph-v  (emmu-native-arena-thermo-phase a))
-         (fl-v  (emmu-native-arena-flags a))
-         (gs-v  (emmu-native-arena-ghost-sig a)))
+         (cap   (emmu-direct-arena-capacity a))
+         (seq-v (emmu-direct-arena-seq-ver a))
+         (dom-v (emmu-direct-arena-domain-tag a))
+         (gen-v (emmu-direct-arena-epoch-gen a))
+         (ph-v  (emmu-direct-arena-thermo-phase a))
+         (fl-v  (emmu-direct-arena-flags a))
+         (gs-v  (emmu-direct-arena-ghost-sig a)))
     (let lp ((i 0) (found? #f) (best-sl 0) (best-h 129) (best-nd #f))
       (if (fx>= i cap)
         (values found? best-sl (if found? best-h 128) best-nd)
@@ -578,7 +578,7 @@
                       (let ((nd (hash-get s.nodes did)))
                         (when (delc-graph-node? nd)
                           (let* ((sl (delc-graph-node-arena-slot nd))
-                                 (fl (u32vector-ref (emmu-native-arena-flags s.arena) sl)))
+                                 (fl (u32vector-ref (emmu-direct-arena-flags s.arena) sl)))
                             (when (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
                               (when (fx= (emmu-dred-invalidate-native! s.arena sl s.dred-epoch) 1)
                                 (set! dred-now (fx+ dred-now 1))
@@ -603,8 +603,8 @@
                       (hash-for-each
                         (lambda (_k nd)
                           (let* ((sl (delc-graph-node-arena-slot nd))
-                                 (ph (u8vector-ref (emmu-native-arena-thermo-phase s.arena) sl))
-                                 (pr (f32vector-ref (emmu-native-arena-shadow-price s.arena) sl)))
+                                 (ph (u8vector-ref (emmu-direct-arena-thermo-phase s.arena) sl))
+                                 (pr (f32vector-ref (emmu-direct-arena-shadow-price s.arena) sl)))
                             (when (fx= ph +emmu-native-phase-symbolic+)
                               (set! sym-tot (fx+ sym-tot 1)))
                             (if (fx<= (delc-graph-node-stratum nd) 3)

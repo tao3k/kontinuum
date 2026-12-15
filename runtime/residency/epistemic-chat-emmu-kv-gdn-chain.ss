@@ -79,13 +79,13 @@
            (act (:- (cdr (assq 'active-slots st)) :fixnum)))
       (fxmax 0 (fx- cap act)))))
 
-;; Reclaim unpinned DRed-invalidated `EMUU-KV` slots so neither `emmu-native-arena`
+;; Reclaim unpinned DRed-invalidated `EMUU-KV` slots so neither `emmu-direct-arena`
 ;; nor `gdn-lineage-pool` (`slot-cap = 8`) starves across multi-turn edits.
 (def (%reclaim-dred-gdn-slots! (ekv : epistemic-chat-ics-emmu-kv)) => :fixnum
   (let* ((ar  (epistemic-chat-ics-emmu-kv-arena ekv))
          (st  (atomic-box-ref (epistemic-chat-ics-emmu-kv-state-box ekv) (memory-order acquire)))
          (bs  (vector-ref st 0))
-         (dv  (emmu-native-arena-dred-inval ar))
+         (dv  (emmu-direct-arena-dred-inval ar))
          (cnt 0))
     (for-each
       (lambda (b)
@@ -236,7 +236,7 @@
        (chain-pairs : :list)
        (after-edges : :list)) => :void
   (let* ((ar   (epistemic-chat-ics-emmu-kv-arena ekv))
-         (dv   (emmu-native-arena-dred-inval ar))
+         (dv   (emmu-direct-arena-dred-inval ar))
          (st   (atomic-box-ref (epistemic-chat-ics-emmu-kv-state-box ekv) (memory-order acquire)))
          (dtag (ics-tenant-domain-tag-u32 tenant))
          (bs   (vector-ref st 0))

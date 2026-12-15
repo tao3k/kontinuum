@@ -398,7 +398,7 @@
     (%write-sse-borrowed!
       writer
       (lambda (buf)
-        (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+        (using (enc default-sse-encoder :- SseEncoderIface)
           (enc.encode-delta-into! buf 0 is-chat? req-id ts model-name choice-idx piece)))
       (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name choice-idx piece)))))
 
@@ -422,7 +422,7 @@
         (%write-sse-borrowed!
           writer
           (lambda (buf-h)
-            (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+            (using (enc default-sse-encoder :- SseEncoderIface)
               (enc.encode-tool-hdr-into! buf-h 0 req-id ts-h model-name choice-idx idx tc-id fname)))
           (lambda () (encode-live-sse-tool-hdr-u8 req-id ts-h model-name choice-idx idx tc-id fname)))
         (let ((alen (string-length fargs))
@@ -435,7 +435,7 @@
                 (%write-sse-borrowed!
                   writer
                   (lambda (buf-a)
-                    (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+                    (using (enc default-sse-encoder :- SseEncoderIface)
                       (enc.encode-tool-arg-into! buf-a 0 req-id ts-a model-name choice-idx idx seg)))
                   (lambda () (encode-live-sse-tool-arg-u8 req-id ts-a model-name choice-idx idx seg)))
                 (clp end))))))
@@ -444,7 +444,7 @@
 
 (def (write-sse-keepalive! writer)
   => :void
-  (let ((ka (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.keepalive-bytes))))
+  (let ((ka (using (enc default-sse-encoder :- SseEncoderIface) (enc.keepalive-bytes))))
     (host-transport-buffered-writer-write writer ka 0 (u8vector-length ka))
     (host-transport-buffered-writer-flush! writer)))
 
@@ -464,7 +464,7 @@
       (%write-sse-borrowed!
         writer
         (lambda (buf)
-          (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+          (using (enc default-sse-encoder :- SseEncoderIface)
             (enc.encode-meta-simple-into! buf 0 is-chat? req-id ts mstr choice-idx rstr)))
         (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts mstr choice-idx rstr))))
     (let* ((choice-obj
@@ -495,7 +495,7 @@
 
 (def (write-sse-done! writer)
   => :void
-  (let ((dn (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.done-bytes))))
+  (let ((dn (using (enc default-sse-encoder :- SseEncoderIface) (enc.done-bytes))))
     (host-transport-buffered-writer-write writer dn 0 (u8vector-length dn))
     (host-transport-buffered-writer-flush! writer)))
 

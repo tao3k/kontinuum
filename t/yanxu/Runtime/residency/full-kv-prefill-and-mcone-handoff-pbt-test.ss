@@ -5,7 +5,7 @@
 ;;; Adversarial PBT & Live Metal 3 Silicon Verification Suite for Full-KV Exact
 ;;; Chunked Prefill Coordination, `run-lm? = #f` Prefill Tail-Chunk Isolation,
 ;;; and Zero-Re-Prefill Live Single-Stream -> M-Cone (`is_tree = 2`) Handoff
-;;; (`t/yanxu/Runtime/residency/full-kv-prefill-and-live-mcone-handoff-pbt-test.ss`).
+;;; (`t/yanxu/Runtime/residency/full-kv-prefill-and-mcone-handoff-pbt-test.ss`).
 ;;;
 ;;; Verifies Lean 4 `FullKvPrefillAndLiveMconeHandoffSafety.lean`
 ;;; (`LeanPoo.C4.VerifiedOrder` + 12 theorems + `[RED-NEG-FK-1..6]`):

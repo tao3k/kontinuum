@@ -12,7 +12,7 @@
 ;;;     and pressure antitonicity (`compute-adaptive-coordinator-shards`,
 ;;;     `compute-adaptive-distiller-shards`, `resolve-adaptive-serving-mesh-shards`).
 ;;;   - Event-driven native `spawn-actor` burst drain + immediate stop sentinel
-;;;     (`spawn-native-event-burst-actor!` / `stop-native-event-burst-actor!`,
+;;;     (`spawn-event-burst-actor!` / `stop-event-burst-actor!`,
 ;;;     zero timed poll sleeps and zero dropped pre-stop messages).
 ;;;   - Native `spawn-actor` serving supervisors (`span-serving-actor`,
 ;;;     `mcone-hole-actor`, `bitplane-fastweight-actor`,
@@ -90,20 +90,20 @@
       (seed: 982)
       ((n (gen-fixnum-range 1 64)))
       (let* ((sum-b (make-atomic-fxbox 0))
-             (act   (spawn-native-event-burst-actor!
+             (act   (spawn-event-burst-actor!
                       'pbt-event-burst
                       (lambda (v)
                         (when (fixnum? v)
                           (atomic-fxbox-fetch-add! sum-b v (memory-order relaxed))))))
-             (th    (native-event-burst-actor-thread act)))
+             (th    (event-burst-actor-thread act)))
         (let lp ((i 1))
           (when (fx<= i n)
             (thread-send-fast! th i)
             (lp (fx+ i 1))))
-        (stop-native-event-burst-actor! act)
+        (stop-event-burst-actor! act)
         (let ((expected (fxquotient (fx* n (fx+ n 1)) 2)))
           (and (fx= (atomic-fxbox-ref sum-b (memory-order acquire)) expected)
-               (fx= (atomic-fxbox-ref (native-event-burst-actor-processed act) (memory-order acquire)) n))))))
+               (fx= (atomic-fxbox-ref (event-burst-actor-processed act) (memory-order acquire)) n))))))
 
   (complexity
     (complexity-law "adaptive-shard-sizing-o-const"
@@ -123,7 +123,7 @@
                 (lp (fx+ i 1)))))))))
 
   (benchmarks
-    (benchmark "native-event-burst-actor-send-and-drain"
+    (benchmark "event-burst-actor-send-and-drain"
       (spec)
       (warmup: 4)
       (iters: 32)
@@ -131,18 +131,18 @@
       (op: (_fx)
         (let* ((done (make-completion 'bench-burst-done))
                (cnt  (make-atomic-fxbox 0))
-               (act  (spawn-native-event-burst-actor!
+               (act  (spawn-event-burst-actor!
                        'bench-event-burst
                        (lambda (_m)
                          (when (fx= (fx+ (atomic-fxbox-fetch-add! cnt 1 (memory-order acquire-release)) 1) 16)
                            (completion-try-post! done #t)))))
-               (th   (native-event-burst-actor-thread act)))
+               (th   (event-burst-actor-thread act)))
           (let lp ((i 0))
             (when (fx< i 16)
               (thread-send-fast! th i)
               (lp (fx+ i 1))))
           (completion-wait! done)
-          (stop-native-event-burst-actor! act)
+          (stop-event-burst-actor! act)
           16)))
 
     (benchmark "serving-supervisor-stats-native-spawn-actor-rpc"
@@ -205,35 +205,35 @@
         (check (bitplane-fastweight-supervisor-closed? bfw) => #t)))
 
     (test-case "live-serving-convergence hardware-adaptive mesh, startup barrier, and Drain-Before-Stop"
-      (let ((lc (start-live-convergence-supervisor!)))
+      (let ((lc (start-serving-convergence-supervisor!)))
         (try
-          (let ((st (live-convergence-supervisor-stats lc)))
-            (check (fx>= (live-convergence-supervisor-shard-count lc) 1) => #t)
-            (check (fx>= (live-convergence-lane-b-shard-count lc) 1) => #t)
-            (check (fx<= (live-convergence-lane-b-shard-count lc)
-                         (live-convergence-supervisor-shard-count lc)) => #t)
+          (let ((st (serving-convergence-supervisor-stats lc)))
+            (check (fx>= (serving-convergence-supervisor-shard-count lc) 1) => #t)
+            (check (fx>= (serving-convergence-lane-b-shard-count lc) 1) => #t)
+            (check (fx<= (serving-convergence-lane-b-shard-count lc)
+                         (serving-convergence-supervisor-shard-count lc)) => #t)
             (check (fx> (%al/nassp st 'dispatch-workers 0) 0) => #t)
             (check (%al/nassp st 'lease-conserved? #f) => #t)
-            (let ((fm (live-convergence-on-fact-mutation! lc "fact-alpha" #f))
-                  (rw (live-convergence-guarded-rewind! lc 10 5 1)))
+            (let ((fm (serving-convergence-on-fact-mutation! lc "fact-alpha" #f))
+                  (rw (serving-convergence-guarded-rewind! lc 10 5 1)))
               (check (pair? fm) => #t)
               (check (boolean? rw) => #t)))
           (finally
-            (stop-live-convergence-supervisor! lc)))
-        (check (live-convergence-supervisor-closed? lc) => #t)))
+            (stop-serving-convergence-supervisor! lc)))
+        (check (serving-convergence-supervisor-closed? lc) => #t)))
 
     (test-case "event-driven burst actor exits immediately on sentinel with zero polling latency"
       (let* ((cnt (make-atomic-fxbox 0))
-             (act (spawn-native-event-burst-actor!
+             (act (spawn-event-burst-actor!
                     'unit-zero-poll-burst
                     (lambda (_m) (atomic-fxbox-fetch-add! cnt 1 (memory-order relaxed)))))
-             (th  (native-event-burst-actor-thread act)))
+             (th  (event-burst-actor-thread act)))
         (let lp ((i 0))
           (when (fx< i 256)
             (thread-send-fast! th i)
             (lp (fx+ i 1))))
         (let* ((t0 (##flonum->fixnum (fl* (time->seconds (current-time)) 1000.0)))
-               (_  (stop-native-event-burst-actor! act))
+               (_  (stop-event-burst-actor! act))
                (t1 (##flonum->fixnum (fl* (time->seconds (current-time)) 1000.0))))
           (check (atomic-fxbox-ref cnt (memory-order acquire)) => 256)
           ;; Immediate sentinel shutdown completes well under old 50ms poll sleep!

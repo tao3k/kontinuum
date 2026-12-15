@@ -101,7 +101,7 @@
 
 (def (compare-cross-tier-residency-migration!
        wave-spec
-       actuator:              (act LiveMetalTapeActuator.)
+       actuator:              (act MetalTapeActuator.)
        warmup-iters:          (warmup 1)
        timed-iters:           (iters 3)
        max-rot:               (max-rot 4)
@@ -202,7 +202,7 @@
 
 (def (compare-cross-tier-uma-migration!
        (moe-wave-spec SparseMoeGateUpDownWaveSpec.)
-       actuator:              (act LiveMetalTapeActuator.)
+       actuator:              (act MetalTapeActuator.)
        warmup-iters:          (warmup 1)
        timed-iters:           (iters 3)
        max-rot:               (max-rot 4)
@@ -218,7 +218,7 @@
 
 (def (compare-cold-bitplane-stream-migration!
        (bitplane-wave-spec ColdBitplaneStreamWaveSpec.)
-       actuator:              (act LiveMetalTapeActuator.)
+       actuator:              (act MetalTapeActuator.)
        warmup-iters:          (warmup 1)
        timed-iters:           (iters 3)
        max-rot:               (max-rot 4)
@@ -232,7 +232,7 @@
 
 (def (compare-packstore-async-pagein-migration!
        (packstore-wave-spec PackstoreAsyncPageInWaveSpec.)
-       actuator:              (act LiveMetalTapeActuator.)
+       actuator:              (act MetalTapeActuator.)
        warmup-iters:          (warmup 1)
        timed-iters:           (iters 3)
        max-rot:               (max-rot 4)
@@ -245,7 +245,7 @@
     staged-dma-gbps: dma-gbps staged-copy-launch-us: copy-ovh-us limits: lims))
 
 (def (compare-all-cross-tier-migrations!
-       actuator:     (act LiveMetalTapeActuator.)
+       actuator:     (act MetalTapeActuator.)
        warmup-iters: (warmup 1)
        timed-iters:  (iters 3)
        max-rot:      (max-rot 4)

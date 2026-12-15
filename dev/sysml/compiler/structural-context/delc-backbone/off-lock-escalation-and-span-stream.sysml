@@ -10,7 +10,7 @@ package KontinuumDelcOffLockEscalationAndSpanStream {
         doc /* REQ-DELC-66: L2 autoregressive escalation runs strictly as bounded
              * compute slices (<= 4 tokens under rt.mu) with ALL SSE socket I/O
              * strictly off-lock via EventLatch-backed decoupled-sse-channel;
-             * live-sse-span-emitter replaces write-mu with a wait-free CAS
+             * sse-span-emitter replaces write-mu with a wait-free CAS
              * single-drainer span queue; decision-head tier labels and session
              * ceilings derive portably from POO architecture profiles.
              */

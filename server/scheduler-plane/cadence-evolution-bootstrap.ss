@@ -31,11 +31,11 @@
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        (only-in :tao3k/kontinuum/std/contracts/live-evolution-controller-capability
-                 make-live-evolution-controller-capability
-                 register-live-evolution-controller-capability!
-                 unregister-live-evolution-controller-capability!
-                 active-live-evolution-controller-handle)
+        (only-in :tao3k/kontinuum/std/contracts/evolution-controller-capability
+                 make-evolution-controller-capability
+                 register-evolution-controller-capability!
+                 unregister-evolution-controller-capability!
+                 active-evolution-controller-handle)
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
@@ -75,7 +75,7 @@
     (kv-paged       . 20)))
 
 (def (live-server-evolution-controller)
-  (active-live-evolution-controller-handle))
+  (active-evolution-controller-handle))
 
 (def *cadence-evolution-enabled* (make-parameter #t))
 (def *cadence-async-enabled* (make-parameter #t))
@@ -502,14 +502,14 @@
                       actuator-every:           act-every
                       enable-crucible-cadence?: cruc-en?
                       wire-metrics?:            #t)))
-        (register-live-evolution-controller-capability!
-          (make-live-evolution-controller-capability 'server.cadence-evolution ctrl))
+        (register-evolution-controller-capability!
+          (make-evolution-controller-capability 'server.cadence-evolution ctrl))
         (install-live-cadence-orchestrator! orch register-live-wave-observer! async?: async?)
         orch))))
 
 ;; Strictly idempotent zero-leak teardown called BEFORE `c-kont-arena-destroy`.
 (def (shutdown-live-server-cadence-evolution!) => :void
-  (unregister-live-evolution-controller-capability!)
+  (unregister-evolution-controller-capability!)
   (reset-het-spillover-signal!)
   (shutdown-live-cadence-orchestrator!)
   (void))

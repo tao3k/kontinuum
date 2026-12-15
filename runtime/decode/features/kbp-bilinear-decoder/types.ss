@@ -9,11 +9,11 @@
         (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract))
 
 (export
-  (struct-out live-kbp-progressive-bitplane-decoder)
+  (struct-out kbp-progressive-bitplane-decoder)
   (interface-out KbpBilinearDecoderFactoryIface)
   DecodeKbpBilinearDecoderFeatureContract)
 
-(defstruct live-kbp-progressive-bitplane-decoder
+(defstruct kbp-progressive-bitplane-decoder
   ((kbp-pager          : :t)
    (x-f32              : :f32vector)
    (w-msb-f32          : :f32vector)

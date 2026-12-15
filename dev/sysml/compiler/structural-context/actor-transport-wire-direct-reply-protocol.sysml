@@ -23,7 +23,7 @@ package KontinuumActorTransportWireDirectReplyProtocol {
   }
 
   requirement def <'REQ-NATWDRP-1'> ZeroRawSpawnAcrossAllServerActorProtocol {
-    doc /* Every module under server/actor-protocol/ eliminates raw spawn/name and bare spawn calls, converging onto native spawn-actor, persistent native-actor-dispatch-pool, DirectReplyPeer, and structured :std/sync/nursery while preserving zero production condition variables and zero raw mutexes. */
+    doc /* Every module under server/actor-protocol/ eliminates raw spawn/name and bare spawn calls, converging onto native spawn-actor, persistent actor-dispatch-pool, DirectReplyPeer, and structured :std/sync/nursery while preserving zero production condition variables and zero raw mutexes. */
   }
 
   requirement def <'REQ-NATWDRP-2'> RemoteWireDirectReplyPeerExactOnceAndCrashWakeup {
@@ -35,7 +35,7 @@ package KontinuumActorTransportWireDirectReplyProtocol {
   }
 
   requirement def <'REQ-NATWDRP-4'> DrainBeforeStopDisconnectHookDispatchPool {
-    doc /* ensemble-actor-host routes peer disconnect hooks through a lazily initialized hardware-adaptive native-actor-dispatch-pool bounded by probe-adaptive-actor-hardware and drains all admitted hooks via native-actor-dispatch-pool-close! inside ensemble-host-close! before returning, eliminating post-close hook execution and unbounded disconnect thread storms. */
+    doc /* ensemble-actor-host routes peer disconnect hooks through a lazily initialized hardware-adaptive actor-dispatch-pool bounded by probe-adaptive-actor-hardware and drains all admitted hooks via actor-dispatch-pool-close! inside ensemble-host-close! before returning, eliminating post-close hook execution and unbounded disconnect thread storms. */
   }
 
   requirement def <'REQ-NATWDRP-5'> StructuredNurseryParallelDialAndTriplaneVerifiers {
@@ -43,7 +43,7 @@ package KontinuumActorTransportWireDirectReplyProtocol {
   }
 
   requirement def <'REQ-NATWDRP-6'> ZeroThreadRemoteHandleRaceQuorumAndCancelDispatch {
-    doc /* server/actor-protocol/cluster-race-quorum-dispatch.ss dispatches distributed tree-race shards, CALM k-of-n quorum calls, and fire-and-forget race cancellations over ensemble-actor-host remote Handles via zero-thread DirectReplyPeer and non-blocking connected-channel sends, with lazy persistent native-actor-dispatch-pool fallback for generic mock ActorHosts and zero spawn/name calls. */
+    doc /* server/actor-protocol/cluster-race-quorum-dispatch.ss dispatches distributed tree-race shards, CALM k-of-n quorum calls, and fire-and-forget race cancellations over ensemble-actor-host remote Handles via zero-thread DirectReplyPeer and non-blocking connected-channel sends, with lazy persistent actor-dispatch-pool fallback for generic mock ActorHosts and zero spawn/name calls. */
   }
 
   part contractInstance : ActorTransportWireDirectReplyContract;

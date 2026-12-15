@@ -119,7 +119,7 @@
     (when ehost
       (ensemble-host-set-disconnect-hook! ehost
         (lambda (peer-did) (mark-worker-down! cs peer-did))))
-    (let* ((dispatch-pool (start-native-actor-dispatch-pool! 'kont-cluster-dispatch actor-host: ahost))
+    (let* ((dispatch-pool (start-actor-dispatch-pool! 'kont-cluster-dispatch actor-host: ahost))
            (forward-single-hop!
             (lambda (in-reply require-0ulp? engine-msg)
               (let-values (((worker _aff _epar _ep)
@@ -130,7 +130,7 @@
                     in-reply)
                   (let ((wnode (cluster-worker-node-id worker))
                         (wpeer (cluster-worker-peer worker)))
-                    (unless (native-actor-direct-forward-reply!
+                    (unless (actor-direct-forward-reply!
                               wpeer engine-msg proto:/kontinuum-engine in-reply
                               timeout: 30.0
                               actor-host: ahost
@@ -142,7 +142,7 @@
                                                `((error . worker-disconnected)
                                                  (node-id . ,wnode)
                                                  (detail . ,d))))
-                      (native-actor-dispatch-pool-submit-reply!
+                      (actor-dispatch-pool-submit-reply!
                         dispatch-pool in-reply
                         (lambda ()
                           (let ((r (engine-actor-call wpeer engine-msg timeout: 30.0)))
@@ -219,7 +219,7 @@
                                  (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (dispatch-generate-to-cluster!
@@ -232,7 +232,7 @@
                                    per-slot-queue-ms prefill-ms-per-tok require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (dispatch-generate-placed!
@@ -264,7 +264,7 @@
                                    prefix-max-steps shard-configs max-repairs require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (dispatch-distributed-tree-race!
@@ -277,7 +277,7 @@
                                    prefix-max-steps shard-configs max-repairs require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (dispatch-distributed-tree-race!
@@ -289,7 +289,7 @@
                                  (['calm-quorum-dispatch required-k monotone? worker-msgs timeout-s require-0ulp? cancel-race-id]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (dispatch-calm-quorum!
@@ -301,7 +301,7 @@
                                    max-repairs cur-fact-rev cur-committed-pos cur-receipts next-gen require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (let ((req-0? (and require-0ulp? #t)))
@@ -341,7 +341,7 @@
                                  (['release-sessions sids]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (reclaim-sessions-across-cluster! cs sids))))
@@ -396,7 +396,7 @@
                                  (['route-fact-retract roots auto-abort?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (route-fact-retraction-partitioned!
@@ -440,7 +440,7 @@
                                    expert-ids cold-expert-ms bytes-per-block require-0ulp? auto-hibernate? priority]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (native-actor-dispatch-pool-submit-reply!
+                                    (actor-dispatch-pool-submit-reply!
                                       dispatch-pool in-reply
                                       (lambda ()
                                         (dispatch-pd-handoff!
@@ -494,7 +494,7 @@
                                            (workers . ,wstats))))
                                   (serve))
                                  ('stop
-                                  (native-actor-dispatch-pool-close! dispatch-pool)
+                                  (actor-dispatch-pool-close! dispatch-pool)
                                   (--> 'stopped)))))))
                     (if ahost
                       (parameterize ((current-actor-host ahost)) (serve-loop))

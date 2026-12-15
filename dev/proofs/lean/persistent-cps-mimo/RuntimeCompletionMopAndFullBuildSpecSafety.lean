@@ -10,7 +10,7 @@
           - `SparseExpertControllerCap.` (`runtime.sparse-expert-controller`):
             contract-checked `(Or StructRecordType Object)` controller publication
             replacing `*sparse-expert-controller-b*`, with explicit `#f` unregister.
-          - `LiveWaveObserverCap.` (`residency.live-wave-observer`): contract-checked
+          - `WaveObserverCap.` (`residency.live-wave-observer`): contract-checked
             hot-path wave observer replacing `*pkdt-wave-observer*`, guarded by strict
             `batchSize > 0 ∧ waveUs ≥ 0` domain admission and fail-closed rejection.
      2. Unbounded 100% repo-wide package `build.ss` completeness (`PKG_MISSING_BUILD_SS=0`)

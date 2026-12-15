@@ -32,7 +32,7 @@ module ics_multi_layer_progressive_emmu_kv_spec {
     Set(edited).union(s1)
   }
 
-  // `EMUU-KV` `emmu-native-arena` keyed by `(sectionId, disclosureLevel)` (1 = L1, 3 = L3)
+  // `EMUU-KV` `emmu-direct-arena` keyed by `(sectionId, disclosureLevel)` (1 = L1, 3 = L3)
   var cachedKeys: Set[(int, int)]
   var dredInvalidKeys: Set[(int, int)]
   var sectionVersion: int -> int
@@ -130,7 +130,7 @@ module ics_multi_layer_progressive_emmu_kv_spec {
         acc + (if (effectiveLevel(s, sibWake) == 3) RAW_BYTES.get(s) else L1_BYTES.get(s))
       )
       val rawB = docSecs.fold(0, (acc, s) => acc + RAW_BYTES.get(s))
-      // Publish misses into `emmu-native-arena` under exact `(sid, effectiveLevel)` key
+      // Publish misses into `emmu-direct-arena` under exact `(sid, effectiveLevel)` key
       all {
         cachedKeys' = cachedKeys.union(turnKeys),
         dredInvalidKeys' = dredInvalidKeys.exclude(turnKeys),

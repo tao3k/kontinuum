@@ -69,7 +69,7 @@
   ((peer                   : :t)       ;; LocalActor Peer
    (thread                 : :t)
    (fw-store-iface         : :t)       ;; SymbolicFastWeightStoreIface
-   (fw-store-raw           : live-symbolic-fastweight-store)
+   (fw-store-raw           : symbolic-fastweight-store)
    (moe-pruner-iface       : :t)       ;; MoEIntervalPrunerIface
    (lease-ledger-iface     : :t)       ;; LeaseLedgerIface
    (lease-ledger-raw       : resource-lease-ledger)
@@ -83,7 +83,7 @@
    (obs-slot               : :t)       ;; inline atomic bounded <=16 list of #(regime prompt output)
    (turns-slot             : :fixnum)  ;; inline atomic fixnum
    (closed-slot            : :fixnum)  ;; inline atomic fixnum (0=open, 1=closed)
-   (dispatch-pool          : :t))      ;; persistent native-actor-dispatch-pool
+   (dispatch-pool          : :t))      ;; persistent actor-dispatch-pool
   final: #t)
 
 (defstruct bitplane-fw-turn-request

@@ -289,7 +289,7 @@
                        (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
                        (host-thread-yield!))
                      (set-box! rem-box r)))
-                 (native-actor-direct-call (:- peer Peer) msg (:- proto :string)
+                 (actor-direct-call (:- peer Peer) msg (:- proto :string)
                                            timeout: (if (real? timeo) timeo 10.0))))
               (thunk)))))
     (if (pair? ctx-bindings)

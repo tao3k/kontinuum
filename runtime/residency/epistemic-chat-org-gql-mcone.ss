@@ -16,7 +16,7 @@
 ;;;
 ;;; Architectural Properties:
 ;;;   - Native POO + CLOS-MOP (`OrgGqlMconeCompiler.` extends `StructuralConeCompiler.`
-;;;     and `MconeLiveSubgoalEngine.`, inheriting `CausalIRKernel.` + `IndependentPCCVerifier.`
+;;;     and `MconeSubgoalEngine.`, inheriting `CausalIRKernel.` + `IndependentPCCVerifier.`
 ;;;     + constitutional `contract-and` guard: `prompt-injected? = #f`, `plan-llm-tokens = 0`,
 ;;;     `zero-ulp-exact? = #t`).
 ;;;   - Uses `agentic-ai-lab`'s real Org Elements AST & ISO GQL reachability (Rule 4d,
@@ -47,7 +47,7 @@
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
@@ -226,7 +226,7 @@
   type-tag:            "org-section"
   quote-delimited?:    #f)
 
-(.def (OrgGqlMconeCompiler. self [StructuralConeCompiler. MconeLiveSubgoalEngine.])
+(.def (OrgGqlMconeCompiler. self [StructuralConeCompiler. MconeSubgoalEngine.])
   feature-name:        'residency-org-gql-antichain-mcone-compiler
   implementation-name: 'poo-mop-zero-prompt-org-gql-emmu-kv-mcone-compiler
   zero-ulp-exact?:     #t
@@ -518,7 +518,7 @@
                                                                sid
                                                                (string-append "\n** " hdg " (" sid ")\n- "))))))
                                                  wsecs))
-                                     (rep   (execute-live-mcone-single-request!
+                                     (rep   (execute-mcone-single-request!
                                               prog tenc cur-pfx stems
                                               (lambda (ts) (model-session-decode-tokens->string sess ts))
                                               max-gen-per-hole: max-gen-per-hole
@@ -539,7 +539,7 @@
                                                         (set! tap-n (fx+ tap-n 1))))))
                                               gdn-pool-opt: (epistemic-chat-driver-mimo-gdn-pool drv)
                                               engine: compiler))
-                                     (houts (thought-mcone-live-report-hole-outputs rep))
+                                     (houts (thought-mcone-report-hole-outputs rep))
                                      (w-al  (map (lambda (s pr)
                                                    (let* ((sid (ics-org-section-slice-id s))
                                                           (out (assq (car pr) houts))
@@ -549,17 +549,17 @@
                                                                  (else ""))))
                                                      (cons sid (trim-ascii-str raw))))
                                                  wsecs stems))
-                                     (wtoks (thought-mcone-live-report-total-tokens rep)))
+                                     (wtoks (thought-mcone-report-total-tokens rep)))
                                 (when has-tap?
                                   (let ((cs (epistemic-chat-read-holographic-tap-coords! drv)))
                                     (when (pair? cs)
                                       (set! tap-obs (append cs tap-obs))
                                       (set! tap-n (fx+ tap-n 1)))))
-                                (set! tot-dms  (fl+ tot-dms (thought-mcone-live-report-decode-ms rep)))
+                                (set! tot-dms  (fl+ tot-dms (thought-mcone-report-decode-ms rep)))
                                 (set! tot-toks (fx+ tot-toks wtoks))
-                                (set! tot-nan  (fx+ tot-nan (thought-mcone-live-report-nan-count rep)))
+                                (set! tot-nan  (fx+ tot-nan (thought-mcone-report-nan-count rep)))
                                 (set! bpat-tok-sum (fl+ bpat-tok-sum
-                                                        (fl* (thought-mcone-live-report-bpat-gb rep)
+                                                        (fl* (thought-mcone-report-bpat-gb rep)
                                                              (exact->inexact wtoks))))
                                 (set! all-outs (append all-outs w-al))
                                 ;; Zero-Redundant-Base-Prefill Multi-Wave Causal `:AFTER:` Handoff

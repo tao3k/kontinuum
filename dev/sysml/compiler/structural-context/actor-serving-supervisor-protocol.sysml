@@ -30,7 +30,7 @@ package KontinuumActorServingSupervisorProtocol {
   }
 
   requirement def <'REQ-NASSP-3'> AtomicPreEnqueueAdmissionAndDrainBeforeCloseOrdering {
-    doc /* serving-convergence-actor, mcone-hole-actor, and bitplane-fastweight-actor dispatch concurrent turns and distillation RPCs through persistent native-actor-dispatch-pool instances whose packed (closed | in-flight) admission increments before enqueue and whose 4-step Drain-Before-Stop close completes before any lease ledger, epistemic backbone, distiller shard, or owned child supervisor teardown. */
+    doc /* serving-convergence-actor, mcone-hole-actor, and bitplane-fastweight-actor dispatch concurrent turns and distillation RPCs through persistent actor-dispatch-pool instances whose packed (closed | in-flight) admission increments before enqueue and whose 4-step Drain-Before-Stop close completes before any lease ledger, epistemic backbone, distiller shard, or owned child supervisor teardown. */
   }
 
   requirement def <'REQ-NASSP-4'> ModularizedServingSupervisorFacadesUnderSixFiftyLines {

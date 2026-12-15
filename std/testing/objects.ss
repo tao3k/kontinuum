@@ -18,15 +18,15 @@
         :tao3k/kontinuum/std/contracts/objects
         "types.ss"
         "property-bench.ss"
-        "live-suite-contract.ss"
-        "live-suite-runner.ss"
+        "scenario-suite-contract.ss"
+        "scenario-suite-runner.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
 
 (export
   (import: "types.ss")
   (import: "property-bench.ss")
-  (import: "live-suite-contract.ss")
-  (import: "live-suite-runner.ss")
+  (import: "scenario-suite-contract.ss")
+  (import: "scenario-suite-runner.ss")
   AlgorithmVerificationSpec.
   format-fixed-dec
   verify-spec-in-test-suite!)

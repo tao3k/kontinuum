@@ -21,7 +21,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-mcone-bridge)
@@ -91,7 +91,7 @@
              (flds   (.@ dag fields))
              (mholes (.@ dag meta-holes))
              (acts   (thought-holes->causal-actions mholes))
-             (cworld ((.@ MconeLiveSubgoalEngine. make-world) '(zero-ulp)))
+             (cworld ((.@ MconeSubgoalEngine. make-world) '(zero-ulp)))
              (_f     (causal-world-assert-fact! cworld 'prompt 'sealed 'true 0 100 'system-telemetry 'p))
              (_r     (causal-world-set-resource! cworld 'gpu-lanes 8))
              (cplan  (causal-plan-action-dag cworld acts 1 8.0))
@@ -190,9 +190,9 @@
         (check (vector->list mask2) => '(#t #f #f #t))))
 
     (test-case "6. Multiple-prototype POO composition onto `Temporal Causality` & `EpistemicChatMconeSession.`"
-      (check (.@ MconeLiveSubgoalEngine. zero-ulp-exact?) => #t)
-      (check (procedure? (.@ MconeLiveSubgoalEngine. make-world)) => #t)
-      (check (procedure? (.@ MconeLiveSubgoalEngine. verify-cert)) => #t)
-      (check (procedure? (.@ MconeLiveSubgoalEngine. cone-invalidates?)) => #t)
+      (check (.@ MconeSubgoalEngine. zero-ulp-exact?) => #t)
+      (check (procedure? (.@ MconeSubgoalEngine. make-world)) => #t)
+      (check (procedure? (.@ MconeSubgoalEngine. verify-cert)) => #t)
+      (check (procedure? (.@ MconeSubgoalEngine. cone-invalidates?)) => #t)
       (check (.@ EpistemicChatMconeSession. prompt-injected?) => #f)
       (check (procedure? (.@ EpistemicChatMconeSession. execute-schema-mcone-turn!)) => #t))))

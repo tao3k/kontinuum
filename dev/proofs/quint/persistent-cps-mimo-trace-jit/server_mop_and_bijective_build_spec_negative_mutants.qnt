@@ -6,7 +6,7 @@
 //      `server.decision-head-telemetry-provider`, fail-closed provider registration)
 //   2. `EpistemicLaneBObserverCap.` (`server.epistemic-lane-b-observers`, lock-free
 //      CAS copy-on-write observer set with symbol-ID uniqueness & symbol validation)
-//   3. `LiveEvolutionControllerCap.` (`server.live-evolution-controller`,
+//   3. `EvolutionControllerCap.` (`server.evolution-controller`,
 //      `(Or StructRecordType Object)` handle admissibility + `unwind-protect` restore)
 //   4. Bijective `build.ss` `spec:` Completeness (`BUILD_SPEC_UNLISTED_MODULES=0`)
 //

@@ -13,7 +13,7 @@
 (def BitplaneFastweightFeatureExports.
   (.o (feature := 'bitplane-fastweight)
       (make-bitplane-fastweight-regime-iface := make-bitplane-fastweight-regime-iface)
-      (make-live-symbolic-fastweight-store-iface := make-live-symbolic-fastweight-store-iface)
+      (make-symbolic-fastweight-store-iface := make-symbolic-fastweight-store-iface)
       (select-bitplane-precision-fast := select-bitplane-precision-fast)
       (admit-moe-expert-prune?-fast := admit-moe-expert-prune?-fast)
       (anti-unify-prompt-pair := anti-unify-prompt-pair)

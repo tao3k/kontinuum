@@ -18,7 +18,7 @@
 // Validate via:
 //   sysml -strict -no-record-cache -validate \
 //     -calc 'KontinuumActorNativeInferenceProtocols::Audit()' \
-//     project.sysml dev/sysml/compiler/structural-context/actor-native-inference-protocols.sysml
+//     project.sysml dev/sysml/compiler/structural-context/actor-inference-protocols.sysml
 package KontinuumActorNativeInferenceProtocols {
     private import ScalarValues::*;
     private import Kontinuum::KontinuumInvariant;

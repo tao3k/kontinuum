@@ -13,8 +13,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
-                 +q4-gpu-native-op-catalog+)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
+                 +q4-gpu-op-catalog+)
         :tao3k/kontinuum/kernel/tile-lang/objects)
 
 (export
@@ -236,7 +236,7 @@
 
 (def +q4-gpu-native-compute-ops+
   (filter (lambda (op) (not (eq? (.@ op op-kind) 'pack)))
-          +q4-gpu-native-op-catalog+))
+          +q4-gpu-op-catalog+))
 
 (def +q4-gpu-native-tile-descriptors+
   (tile-op-catalog-descriptors +q4-gpu-native-compute-ops+))

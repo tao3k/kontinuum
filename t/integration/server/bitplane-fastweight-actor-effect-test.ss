@@ -103,7 +103,7 @@
 (def (%make-capture-sse-emitter)
   (let* ((chunks (box '()))
          (bw (open-buffered-writer (Writer (make-wf-mem-sse-writer chunks)))))
-    (let-values (((em-if em-raw) (make-live-sse-span-emitter-iface bw 0)))
+    (let-values (((em-if em-raw) (make-sse-span-emitter-iface bw 0)))
       (values em-if em-raw
               (lambda ()
                 (BufferedWriter-flush bw)

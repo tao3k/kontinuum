@@ -6,13 +6,13 @@
 ;;; (`benchmarks/temporal-causality/objects.ss`, Ceiling XXXVI).
 ;;;
 ;;; Connects directly to an already-running OpenAI-compatible server via
-;;; `Std.Testing` (`live-suite-runner.ss`) with ZERO server restarts when
-;;; editing `fixtures/live-openai-temporal-causality/{suite.ss,dynamic-config.json,cases/*}`.
+;;; `Std.Testing` (`scenario-suite-runner.ss`) with ZERO server restarts when
+;;; editing `fixtures/openai-temporal-causality/{suite.ss,dynamic-config.json,cases/*}`.
 
 (import (only-in :clan/poo/object .def .mix .@ .call)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/std/testing/live-suite-contract
-        :tao3k/kontinuum/std/testing/live-suite-runner
+        :tao3k/kontinuum/std/testing/scenario-suite-contract
+        :tao3k/kontinuum/std/testing/scenario-suite-runner
         "types.ss"
         "complexity-ladder.ss")
 
@@ -24,7 +24,7 @@
   (import: "complexity-ladder.ss"))
 
 (def +temporal-causality-fixture-dir+
-  "benchmarks/temporal-causality/fixtures/live-openai-temporal-causality")
+  "benchmarks/temporal-causality/fixtures/openai-temporal-causality")
 
 (.def (TemporalCausalityLiveSuite. self [])
   suite-id: 'temporal-causality-live-suite
@@ -35,10 +35,10 @@
   protocol: 'openai
   load-manifest:
   (lambda ()
-    (load-live-fixture-suite (.@ self fixture-dir)))
+    (load-scenario-fixture-suite (.@ self fixture-dir)))
   run-against!:
   (lambda (target)
-    (run-live-fixture-suite! target (load-live-fixture-suite (.@ self fixture-dir)))))
+    (run-scenario-fixture-suite! target (load-scenario-fixture-suite (.@ self fixture-dir)))))
 
 (def (derive-temporal-causality-suite overlay)
   (let ((derived (.mix overlay TemporalCausalityLiveSuite.)))

@@ -10,7 +10,7 @@
 ;;; Unifies ALL five architectural planes into ONE closed-loop pure-Scheme engine:
 ;;;   1. `Runtime.InferenceContext` (`OrgContext`, `ISO GQL`, `HolographicCoRouting.`,
 ;;;      `ContextDecodeResonanceBus.`)
-;;;   2. `Runtime.EmmuKv` (`emmu-native-arena`, `DRed`, `lazy-overclock`,
+;;;   2. `Runtime.EmmuKv` (`emmu-direct-arena`, `DRed`, `lazy-overclock`,
 ;;;      `GgufExtentBacking.` real GGUF physical expert extents)
 ;;;   3. `Runtime.Decode` (`HolographicRouterTap.` 1-CB read-only GPU MoE router tap,
 ;;;      `CertifiedSuper32AttentionBank.` Law 7 continuous `InformationCertificate.`,

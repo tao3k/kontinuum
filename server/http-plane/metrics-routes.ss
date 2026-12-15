@@ -123,7 +123,7 @@
           (telemetry-prometheus-lines BitPlaneFastWeightEffectsCollector.)
           (telemetry-prometheus-lines BitPlaneFastWeightActorCollector.)
           (telemetry-prometheus-lines LiveSubstrateActuatorCollector.)
-          (telemetry-prometheus-lines LiveConvergenceActorCollector.)
+          (telemetry-prometheus-lines ServingConvergenceActorCollector.)
           (telemetry-prometheus-lines ResidencyWaveGuardCollector.)
           (telemetry-prometheus-lines HttpFiveTierRouterCollector.)
           (telemetry-prometheus-lines DeviceSpanActuatorCollector.)

@@ -21,11 +21,11 @@
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :tao3k/kontinuum/std/contracts/live-wave-observer-capability
-                 make-live-wave-observer-capability
-                 register-live-wave-observer-capability!
-                 unregister-live-wave-observer-capability!
-                 invoke-live-wave-observer-cap!)
+        (only-in :tao3k/kontinuum/std/contracts/wave-observer-capability
+                 make-wave-observer-capability
+                 register-wave-observer-capability!
+                 unregister-wave-observer-capability!
+                 invoke-wave-observer-cap!)
         :std/sync/threads
         :std/actor
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
@@ -369,13 +369,13 @@
 (def *pkdt-live-waves* (make-atomic-fxbox 0))
 
 ;; Register an optional zero-overhead fast-wave observer (e.g. `CadenceOrchestratorProto.`)
-;; via Tier-1 `:clan/poo/mop` `LiveWaveObserverCap.`, invoked alongside every live
+;; via Tier-1 `:clan/poo/mop` `WaveObserverCap.`, invoked alongside every live
 ;; `scheduler-core.ss` wave observation.
 (def (register-live-wave-observer! fn) => :void
-  (cond ((not fn) (unregister-live-wave-observer-capability!))
+  (cond ((not fn) (unregister-wave-observer-capability!))
         ((procedure? fn)
-         (register-live-wave-observer-capability!
-           (make-live-wave-observer-capability 'live-wave-observer fn)))
+         (register-wave-observer-capability!
+           (make-wave-observer-capability 'wave-observer fn)))
         (else (error "register-live-wave-observer!: expected procedure or #f" fn)))
   (void))
 
@@ -404,7 +404,7 @@
 
 ;; Lock-free hot-path wave observation for active Governor-Actor (`scheduler-core.ss`).
 (def (live-pareto-kdt-observe-wave! (batch-size : :fixnum) (wave-us : :fixnum)) => :fixnum
-  (invoke-live-wave-observer-cap! batch-size wave-us)
+  (invoke-wave-observer-cap! batch-size wave-us)
   (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (if (and (pareto-kdt-table? tbl) (fx> batch-size 0) (fx>= wave-us 0))
       (begin

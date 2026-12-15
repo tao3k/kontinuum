@@ -7,7 +7,7 @@
 ;;;
 ;;;   1. Multi-File Atomic Workspace Transaction (`make-tx-workspace`, `tx-workspace-write!`,
 ;;;      `tx-workspace-rollback!`, `tx-workspace-commit!`) with 64-bit FNV-1a digest checks.
-;;;   2. Universal Profile-Parameterized Live GPU Native Proposer (`NativeModelProposerEngine.`,
+;;;   2. Universal Profile-Parameterized Live GPU Native Proposer (`GpuModelProposerEngine.`,
 ;;;      `make-native-gpu-proposer-engine`): invokes `idwr-emmu-scope-generate-tokens!`
 ;;;      directly on the live EMMU Scope (CoW fork, 0 re-prefill, parent bit-intact) for ANY
 ;;;      `ModelProfile.` (`OpenJev4bDecisionProfile.`, `Qwen4MoeModelProfile.`, `Gemma4Moe26BModelProfile.`).
@@ -48,7 +48,7 @@
         tx-workspace-write!
         tx-workspace-rollback!
         tx-workspace-commit!
-        NativeModelProposerEngine.
+        GpuModelProposerEngine.
         make-native-gpu-proposer-engine
         RemoteFastRpcEvaluatorEngine.
         make-remote-fastrpc-evaluator-engine
@@ -234,7 +234,7 @@
 ;;; =========================================================================
 ;;; 2. Live GPU Profile-Parameterized Proposer & Remote TCP fast-rpc Evaluator
 ;;; =========================================================================
-(.def (NativeModelProposerEngine. self [ModelProposerEngine.])
+(.def (GpuModelProposerEngine. self [ModelProposerEngine.])
   engine-id:        'native-gpu-proposer
   role:             'proposer
   prompt-tokens:    (s32vector 1)
@@ -263,7 +263,7 @@
 (def (make-native-gpu-proposer-engine eid prof ptoks mapper
                                       max-new-tokens: (max-new 4)
                                       eos-token-id: (eos -1))
-  (.o (:: @ NativeModelProposerEngine.)
+  (.o (:: @ GpuModelProposerEngine.)
       engine-id: eid
       profile: prof
       prompt-tokens: ptoks

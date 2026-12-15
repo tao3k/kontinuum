@@ -260,7 +260,7 @@
                                     (cone-mask : :fixnum)
                                     (template-str : :string)
                                     (mcone-sup : mcone-hole-supervisor)
-                                    (conv-sup : live-convergence-supervisor)
+                                    (conv-sup : serving-convergence-supervisor)
                                     (make-sse-emitter-fn : :procedure)
                                     (watermark-fn : :procedure)
                                     (batched-actuator #f)
@@ -283,7 +283,7 @@
               (and (fx> n-holes 0) (not (residency-wave-budget-admit-gpu-wave? rbudget))))
         #f
         (let-values (((start-wep start-pep start-rep)
-                      (epistemic-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
+                      (epistemic-bridge-epochs (serving-convergence-supervisor-bridge conv-sup))))
           (let* ((mreg  (if (eq? regime-sym 'tool-call) MConeToolCallRegime. MConeCodingEditRegime.))
                  (dec-f (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) "")))
                  (act   (or batched-actuator
@@ -303,7 +303,7 @@
                          (ok?  (or (eq? st 'ok) (eq? st 'pure-skeleton)))
                          (txt  (mcone-turn-receipt-output-text mrec))
                          (wm   (:- (watermark-fn raw-em) :fixnum)))
-                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)
+                    (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 2 1)
                     (record-http-five-tier-metrics!
                       2 (fxmax (mcone-turn-receipt-total-tokens mrec) (%estimate-tokens txt))
                       (mcone-turn-receipt-gpu-waves mrec)
@@ -313,7 +313,7 @@
                     (when (and ok? (fx> (string-length txt) 0))
                       (when (procedure? on-distill-fn)
                         (with-catch void (lambda () (on-distill-fn 'stop txt))))
-                      (live-convergence-observe-completion-async!
+                      (serving-convergence-observe-completion-async!
                         conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
                     #t)))
               (let* ((mreq (make-mcone-turn-request
@@ -329,7 +329,7 @@
                   (begin
                     (write-json-fn
                       resp OK (make-openai-completion-json-payload req-id model-name is-chat? txt "stop"))
-                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)
+                    (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 2 1)
                     (record-http-five-tier-metrics!
                       2 (fxmax (mcone-turn-receipt-total-tokens mrec) (%estimate-tokens txt))
                       (mcone-turn-receipt-gpu-waves mrec)
@@ -339,7 +339,7 @@
                     (when (fx> (string-length txt) 0)
                       (when (procedure? on-distill-fn)
                         (with-catch void (lambda () (on-distill-fn 'stop txt))))
-                      (live-convergence-observe-completion-async!
+                      (serving-convergence-observe-completion-async!
                         conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
                     #t))))))))))
 
@@ -354,7 +354,7 @@
                                        (prompt-str : :string)
                                        (plan : turn-span-plan)
                                        (span-sup : span-kernel-supervisor)
-                                       (conv-sup : live-convergence-supervisor)
+                                       (conv-sup : serving-convergence-supervisor)
                                        (make-sse-emitter-fn : :procedure)
                                        (watermark-fn : :procedure)
                                        (wave-actuator #f)
@@ -371,7 +371,7 @@
           (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
     #f
     (let-values (((start-wep start-pep start-rep)
-                  (epistemic-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
+                  (epistemic-bridge-epochs (serving-convergence-supervisor-bridge conv-sup))))
       (let* ((reg-sym (turn-span-plan-regime-name plan))
              (cmask   (turn-span-plan-cone-mask plan))
              (dec-f   (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) ""))))
@@ -385,7 +385,7 @@
                      (srcpt (execute-span-turn-actor! span-sup sreq))
                      (txt   (span-turn-receipt-output-text srcpt))
                      (wm    (:- (watermark-fn raw-em) :fixnum)))
-                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)
+                (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 3 1)
                 (record-http-five-tier-metrics!
                   3 (fxmax (span-turn-receipt-total-tokens srcpt) (%estimate-tokens txt))
                   (span-turn-receipt-gpu-waves srcpt)
@@ -394,7 +394,7 @@
                   wm #f)
                 (when (and (fx= (span-turn-receipt-done-emitted-count srcpt) 1)
                            (fx> (string-length txt) 0))
-                  (live-convergence-observe-completion-async!
+                  (serving-convergence-observe-completion-async!
                     conv-sup reg-sym prompt-str txt cmask start-wep start-pep start-rep))
                 #t)))
           (let* ((sreq  (make-span-turn-request
@@ -410,7 +410,7 @@
                   resp OK (make-openai-completion-json-payload
                             req-id model-name is-chat? txt
                             (symbol->string (span-turn-receipt-finish-reason srcpt))))
-                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)
+                (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 3 1)
                 (record-http-five-tier-metrics!
                   3 (fxmax (span-turn-receipt-total-tokens srcpt) (%estimate-tokens txt))
                   (span-turn-receipt-gpu-waves srcpt)
@@ -418,15 +418,15 @@
                   (:- (span-turn-receipt-dram-bytes-saved srcpt) :fixnum)
                   0 #f)
                 (when (fx> (string-length txt) 0)
-                  (live-convergence-observe-completion-async!
+                  (serving-convergence-observe-completion-async!
                     conv-sup reg-sym prompt-str txt cmask start-wep start-pep start-rep))
                 #t))))))))
 
 ;; Unified direct 5-tier (`0 -> 1 -> 2 -> 3 -> 4`) HTTP OpenAI entrypoint:
-;; executes zero-hop `execute-live-convergence-turn-direct!` over the supervised
-;; `live-convergence-supervisor` with commit-barrier-protected SSE streaming or
+;; executes zero-hop `execute-serving-convergence-turn-direct!` over the supervised
+;; `serving-convergence-supervisor` with commit-barrier-protected SSE streaming or
 ;; non-streaming JSON and full 128B `still`-slab amplification telemetry.
-(def (serve-openai-five-tier-http-direct! (conv-sup : live-convergence-supervisor)
+(def (serve-openai-five-tier-http-direct! (conv-sup : serving-convergence-supervisor)
                                           resp
                                           (is-chat? : :boolean)
                                           (stream? : :boolean)
@@ -448,7 +448,7 @@
                                           (dense-turn-bytes : :fixnum := 20000000)
                                           (begin-sse-fn : :procedure := begin-sse-stream!)
                                           (write-json-fn : :procedure := write-json-response!))
-  => live-convergence-turn-receipt
+  => serving-convergence-turn-receipt
   (let* ((dec-f (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) "")))
          (eff-mt (fxmax 1 (fxmin 4096 max-tokens)))
          (lvec  (s64vector 4 200 100 1))
@@ -463,41 +463,41 @@
     (if stream?
       (let ((writer (begin-sse-fn resp)))
         (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
-          (let* ((treq (make-live-convergence-turn-request
+          (let* ((treq (make-serving-convergence-turn-request
                          req-id model-name is-chat? prompt-str regime-sym cone-mask
                          #t cold-bypass? eff-mt em-iface
                          dfa-oracle suffix-drafter kbp-decoder wave-actuator batched-actuator
                          dec-f '(-1) lvec dense-turn-bytes #t))
-                 (rcpt (execute-live-convergence-turn-direct! conv-sup treq))
-                 (txt  (live-convergence-turn-receipt-output-text rcpt))
+                 (rcpt (execute-serving-convergence-turn-direct! conv-sup treq))
+                 (txt  (serving-convergence-turn-receipt-output-text rcpt))
                  (wm   (:- (watermark-fn raw-em) :fixnum)))
             (record-http-five-tier-metrics!
-              (tier->slot (live-convergence-turn-receipt-tier-served rcpt))
-              (fxmax (live-convergence-turn-receipt-dfa-forced-tokens rcpt) (%estimate-tokens txt))
-              (live-convergence-turn-receipt-gpu-waves rcpt)
-              (live-convergence-turn-receipt-dram-bytes-read rcpt)
-              (live-convergence-turn-receipt-dram-bytes-saved rcpt)
+              (tier->slot (serving-convergence-turn-receipt-tier-served rcpt))
+              (fxmax (serving-convergence-turn-receipt-dfa-forced-tokens rcpt) (%estimate-tokens txt))
+              (serving-convergence-turn-receipt-gpu-waves rcpt)
+              (serving-convergence-turn-receipt-dram-bytes-read rcpt)
+              (serving-convergence-turn-receipt-dram-bytes-saved rcpt)
               wm
-              (eq? (live-convergence-turn-receipt-status rcpt) 'aborted-dred))
+              (eq? (serving-convergence-turn-receipt-status rcpt) 'aborted-dred))
             rcpt)))
-      (let* ((treq (make-live-convergence-turn-request
+      (let* ((treq (make-serving-convergence-turn-request
                      req-id model-name is-chat? prompt-str regime-sym cone-mask
                      #t cold-bypass? eff-mt (%make-sync-emitter-iface)
                      dfa-oracle suffix-drafter kbp-decoder wave-actuator batched-actuator
                      dec-f '(-1) lvec dense-turn-bytes #t))
-             (rcpt (execute-live-convergence-turn-direct! conv-sup treq))
-             (txt  (live-convergence-turn-receipt-output-text rcpt)))
-        (when (eq? (live-convergence-turn-receipt-status rcpt) 'ok)
+             (rcpt (execute-serving-convergence-turn-direct! conv-sup treq))
+             (txt  (serving-convergence-turn-receipt-output-text rcpt)))
+        (when (eq? (serving-convergence-turn-receipt-status rcpt) 'ok)
           (write-json-fn
             resp OK (make-openai-completion-json-payload req-id model-name is-chat? txt "stop")))
         (record-http-five-tier-metrics!
-          (tier->slot (live-convergence-turn-receipt-tier-served rcpt))
-          (fxmax (live-convergence-turn-receipt-dfa-forced-tokens rcpt) (%estimate-tokens txt))
-          (live-convergence-turn-receipt-gpu-waves rcpt)
-          (live-convergence-turn-receipt-dram-bytes-read rcpt)
-          (live-convergence-turn-receipt-dram-bytes-saved rcpt)
+          (tier->slot (serving-convergence-turn-receipt-tier-served rcpt))
+          (fxmax (serving-convergence-turn-receipt-dfa-forced-tokens rcpt) (%estimate-tokens txt))
+          (serving-convergence-turn-receipt-gpu-waves rcpt)
+          (serving-convergence-turn-receipt-dram-bytes-read rcpt)
+          (serving-convergence-turn-receipt-dram-bytes-saved rcpt)
           0
-          (eq? (live-convergence-turn-receipt-status rcpt) 'aborted-dred))
+          (eq? (serving-convergence-turn-receipt-status rcpt) 'aborted-dred))
         rcpt))))
 
 (def (%frame-seg (s : :string)) => :string

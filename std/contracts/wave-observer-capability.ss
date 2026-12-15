@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Tier-1 POO CLOS-MOP Live Wave Observer Capability Slice
-;;; (`std/contracts/live-wave-observer-capability.ss`).
+;;; (`std/contracts/wave-observer-capability.ss`).
 ;;;
 ;;; Replaces the raw `*pkdt-wave-observer*` atomic box in
 ;;; `runtime/residency/features/pareto-kdt-governor/governor.ss` with
@@ -25,63 +25,63 @@
         "capability-mop.ss")
 
 (export
-  LiveWaveObserverContract
-  LiveWaveObserverCap.
-  make-live-wave-observer-capability
-  live-wave-observer-capability?
-  register-live-wave-observer-capability!
-  unregister-live-wave-observer-capability!
-  active-live-wave-observer-capability
-  with-live-wave-observer-capability
-  invoke-live-wave-observer-cap!)
+  WaveObserverContract
+  WaveObserverCap.
+  make-wave-observer-capability
+  wave-observer-capability?
+  register-wave-observer-capability!
+  unregister-wave-observer-capability!
+  active-wave-observer-capability
+  with-wave-observer-capability
+  invoke-wave-observer-cap!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(define-type LiveWaveObserverContract
+(define-type WaveObserverContract
   (.mix (Record observe-wave!: [ProcedureType])
         CapabilitySliceContract))
 
-(.def (LiveWaveObserverCap. self [CapabilitySliceBase.])
-  feature-name: 'live-wave-observer-capability
+(.def (WaveObserverCap. self [CapabilitySliceBase.])
+  feature-name: 'wave-observer-capability
   slice-name:   'residency.live-wave-observer
-  .contract:    LiveWaveObserverContract)
+  .contract:    WaveObserverContract)
 
 (without-observation
   (lambda ()
-    (.defmethod (engine-capabilities (cap (prototype LiveWaveObserverCap.)))
+    (.defmethod (engine-capabilities (cap (prototype WaveObserverCap.)))
       (qualifier policy-append)
       '(clos-mop-live-wave-observer
         atomic-release-acquire-publication
         scoped-actor-isolation))))
 
-(def (make-live-wave-observer-capability (id : :symbol) %observe-wave!)
+(def (make-wave-observer-capability (id : :symbol) %observe-wave!)
   (let ((cap (.mix (.o provider-id:   id
                        registered?:   #t
                        observe-wave!: %observe-wave!)
-                   LiveWaveObserverCap.)))
+                   WaveObserverCap.)))
     (.call cap .validate!)
     cap))
 
-(def (live-wave-observer-capability? x) => :boolean
-  (capability-slice-instance? x LiveWaveObserverCap.))
+(def (wave-observer-capability? x) => :boolean
+  (capability-slice-instance? x WaveObserverCap.))
 
-(def (register-live-wave-observer-capability! cap)
-  (unless (live-wave-observer-capability? cap)
-    (error "register-live-wave-observer-capability!: expected LiveWaveObserverCap." cap))
+(def (register-wave-observer-capability! cap)
+  (unless (wave-observer-capability? cap)
+    (error "register-wave-observer-capability!: expected WaveObserverCap." cap))
   (register-capability-slice! 'residency.live-wave-observer cap))
 
-(def (unregister-live-wave-observer-capability!)
+(def (unregister-wave-observer-capability!)
   (unregister-capability-slice! 'residency.live-wave-observer))
 
-(def (active-live-wave-observer-capability)
+(def (active-wave-observer-capability)
   (active-capability-slice 'residency.live-wave-observer))
 
-(def (with-live-wave-observer-capability cap thunk)
-  (unless (live-wave-observer-capability? cap)
-    (error "with-live-wave-observer-capability: expected LiveWaveObserverCap." cap))
+(def (with-wave-observer-capability cap thunk)
+  (unless (wave-observer-capability? cap)
+    (error "with-wave-observer-capability: expected WaveObserverCap." cap))
   (with-capability-slice 'residency.live-wave-observer cap thunk))
 
-(def (invoke-live-wave-observer-cap! (batch-size : :fixnum) (wave-us : :fixnum)) => :void
+(def (invoke-wave-observer-cap! (batch-size : :fixnum) (wave-us : :fixnum)) => :void
   (when (and (fx> batch-size 0) (fx>= wave-us 0))
     (let ((cap (active-capability-slice 'residency.live-wave-observer)))
       (when cap

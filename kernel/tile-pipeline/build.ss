@@ -113,7 +113,7 @@
         "features/graph-ast/eagle-distill-tiles"
         "features/graph-ast/eagle-draft-tiles"
         "features/graph-ast/dflash-block-diffusion-tiles"
-        "features/graph-ast/gpu-native-quant-tiles"
+        "features/graph-ast/gpu-quant-tiles"
         "features/graph-ast/ordered-spine-fused-quant-tiles"
         "features/msl-staging/persistent-megakernel-q4gpu-ast"
         "features/msl-staging/persistent-megakernel-dual-occupancy-ast"

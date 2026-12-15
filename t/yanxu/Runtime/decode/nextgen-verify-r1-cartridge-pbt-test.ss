@@ -33,7 +33,7 @@
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine

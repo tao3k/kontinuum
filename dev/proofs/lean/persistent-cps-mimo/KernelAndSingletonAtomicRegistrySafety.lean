@@ -22,7 +22,7 @@ top-level directories (`22` modules / `30` bare `set!` top-level globals):
   4. Unbounded coherent catalog snapshot & descriptor registration preservation
      (`tile-dispatch-solver.ss`), paired snapshot atomic reset (`tile-op-spec-frontend`,
      `spec-egress-broker`, `emmu-unified-serving-plane`), and bounded FIFO memo
-     capacity induction (`compiler/stratum-graph-kv/ascent-live.ss`).
+     capacity induction (`compiler/stratum-graph-kv/ascent-engine.ss`).
   5. Unbounded unpublish-before-release handle safety (`device-evaluator.ss`,
      `emmu-graceful-drain-serving.ss`, `think-stream.ss`).
 

@@ -4,7 +4,7 @@
    Modular Lean 4 Formal Red-Blue Proofs built directly on `tao3k/lean-poo`
    (`LeanPoo.C4.VerifiedOrder`, `LeanPoo.Proof.Patch`, `LeanPoo.Proof.Batch`,
    `LeanPoo.Proof.Invalidation`) for Native `EMUU-KV` Non-Prefix Structural Slab
-   Reuse (`Runtime.EmmuKv` `emmu-native-arena` Plane-A Seqlock + `DRed` +
+   Reuse (`Runtime.EmmuKv` `emmu-direct-arena` Plane-A Seqlock + `DRed` +
    `SiliconPyramidalBridge` 1-CB Metal 3 Blit + `EpistemicChatIcsEmmuKv`):
      1. `LeanPoo.C4.VerifiedOrder` acyclic layering across `Runtime.InferenceContext`,
         `Runtime.EmmuKv` (`EmmuNativeArena`), and `EpistemicChatIcsEmmuKv`
@@ -206,7 +206,7 @@ theorem theorem_red_neg_97_strict_gdn_reorder_rejected :
 
 /-! ## 4. `EMUU-KV` Plane-A Seqlock `domain-tag` & `DRed` Bit-1 Gate (`[RED-NEG 98]`) -/
 
-/-- Models `emmu-native-arena` Plane-A still-pinned seqlock metadata + Lab scope. -/
+/-- Models `emmu-direct-arena` Plane-A still-pinned seqlock metadata + Lab scope. -/
 structure EmmuPlaneASlot where
   seqVer       : Nat   -- bit0 = writing, bit1 = DRed invalidated
   epochGen     : Nat   -- `> 0` when live

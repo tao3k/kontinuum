@@ -5,7 +5,7 @@
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/turn-span-compiler
 ;;; Feature:   Zero-Config Transparent OpenAI Request Decomposer, `Std.Cache`
 ;;;            Workspace Suffix-Automaton Store, Zero-Alloc `LiveSseSpanEmitter`
-;;;            (`SpanEmitterIface` over `LiveSseEncoderIface`), and Unified
+;;;            (`SpanEmitterIface` over `SseEncoderIface`), and Unified
 ;;;            Span-First Actor-Effect HTTP Entrypoint Bridge.
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`.
@@ -48,8 +48,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-buffered-writer-flush! host-transport-buffered-writer-write))
 
 (export
-  (struct-out live-sse-span-emitter)
-  make-live-sse-span-emitter-iface live-sse-emitter-done-count live-sse-emitter-flushed-watermark
+  (struct-out sse-span-emitter)
+  make-sse-span-emitter-iface live-sse-emitter-done-count live-sse-emitter-flushed-watermark
   decompose-openai-messages-cones default-workspace-suffix-cache WorkspaceSuffixCacheCollector.
   workspace-suffix-drafter-for-turn! compile-turn-span-plan-from-openai
   default-http-span-kernel-supervisor reset-default-http-span-kernel-supervisor!
@@ -60,8 +60,8 @@
   serve-openai-fastweight-turn-actor!
   default-http-bitplane-fw-supervisor reset-default-http-bitplane-fw-supervisor!
   serve-openai-bitplane-fw-turn-actor! try-match-openai-symbolic-fastweight
-  ensure-http-live-convergence-armed! default-http-live-convergence-supervisor
-  reset-default-http-live-convergence-supervisor! serve-openai-live-convergence-turn!
+  ensure-http-serving-convergence-armed! default-http-serving-convergence-supervisor
+  reset-default-http-serving-convergence-supervisor! serve-openai-serving-convergence-turn!
   (import: "http-five-tier-router.ss"))
 
 ;; ============================================================================
@@ -69,10 +69,10 @@
 ;; ============================================================================
 
 ;; REQ-DELC-66: Wait-free CAS-drained SSE span emitter (ZERO `write-mu` mutex!).
-(defstruct live-sse-span-emitter
+(defstruct sse-span-emitter
   (writer
    (span-drain     : lock-free-span-drain)
-   (encoder        : :t)              ;; `LiveSseEncoderIface`
+   (encoder        : :t)              ;; `SseEncoderIface`
    (wire-ring      : still-wire-ring)
    (choice-idx     : :fixnum)
    (done-b         : :t)              ;; atomic-fxbox exact-once DONE fence
@@ -81,11 +81,11 @@
    (flushed-toks-b : :t))             ;; atomic-fxbox monotonic SSE flushed watermark
   final: #t)
 
-(def (%live-sse-emit-borrowed! (e : live-sse-span-emitter)
+(def (%live-sse-emit-borrowed! (e : sse-span-emitter)
                                (encode-into-fn : :procedure)
                                (fallback-fn : :procedure)
                                (watermark-delta : :fixnum := 0)) => :fixnum
-  (using (em e :- live-sse-span-emitter)
+  (using (em e :- sse-span-emitter)
     (if (not (fx= (atomic-fxbox-ref em.done-b (memory-order acquire)) 0))
       0
       (lock-free-span-drain-submit!
@@ -124,7 +124,7 @@
                       (atomic-fxbox-fetch-add! em.flushed-toks-b watermark-delta (memory-order release))))
                   nb)))))))))
 
-(def (%live-sse-emit-delta! (self : live-sse-span-emitter)
+(def (%live-sse-emit-delta! (self : sse-span-emitter)
                             (req-id : :string)
                             model-name
                             (is-chat? : :boolean)
@@ -132,23 +132,23 @@
   (let ((tlen (string-length text)))
     (if (fx<= tlen 0)
       0
-      (using (e self :- live-sse-span-emitter)
+      (using (e self :- sse-span-emitter)
         (let ((ts   (now-epoch-s))
-              (enc  (:- e.encoder LiveSseEncoderIface))
+              (enc  (:- e.encoder SseEncoderIface))
               (dtok (fxmax 1 (fxquotient (fx+ tlen 3) 4))))
           (%live-sse-emit-borrowed!
             self
             (lambda (sbuf)
-              (using (le enc :- LiveSseEncoderIface)
+              (using (le enc :- SseEncoderIface)
                 (le.encode-delta-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx text)))
             (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name e.choice-idx text))
             dtok))))))
 
-(def (%live-sse-emit-tool! (self : live-sse-span-emitter)
+(def (%live-sse-emit-tool! (self : sse-span-emitter)
                            (req-id : :string)
                            (model-name : :string)
                            tcalls meta usage) => :fixnum
-  (using (e self :- live-sse-span-emitter)
+  (using (e self :- sse-span-emitter)
     (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
       0
       (lock-free-span-drain-submit!
@@ -164,20 +164,20 @@
                 (atomic-fxbox-fetch-add! e.flushed-toks-b 1 (memory-order release))
                 1))))))))
 
-(def (%live-sse-emit-final! (self : live-sse-span-emitter)
+(def (%live-sse-emit-final! (self : sse-span-emitter)
                             (req-id : :string)
                             (model-name : :string)
                             (is-chat? : :boolean)
                             reason meta usage) => :fixnum
-  (using (e self :- live-sse-span-emitter)
+  (using (e self :- sse-span-emitter)
     (let ((rstr (if (symbol? reason) (symbol->string reason) (if (string? reason) reason "stop"))))
       (if (and (not meta) (not usage))
         (let ((ts  (now-epoch-s))
-              (enc (:- e.encoder LiveSseEncoderIface)))
+              (enc (:- e.encoder SseEncoderIface)))
           (%live-sse-emit-borrowed!
             self
             (lambda (sbuf)
-              (using (le enc :- LiveSseEncoderIface)
+              (using (le enc :- SseEncoderIface)
                 (le.encode-meta-simple-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx rstr)))
             (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))
             0))
@@ -196,16 +196,16 @@
                     (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
                     1))))))))))
 
-(def (%live-sse-emit-done! (self : live-sse-span-emitter)) => :fixnum
-  (using (e self :- live-sse-span-emitter)
+(def (%live-sse-emit-done! (self : sse-span-emitter)) => :fixnum
+  (using (e self :- sse-span-emitter)
     (lock-free-span-drain-finish!
       e.span-drain
       (lambda ()
         (if (fx= (atomic-fxbox-swap! e.done-b 1 (memory-order acquire-release)) 0)
           (with-commit-barrier 'sse-wire-flush
             (lambda ()
-              (let* ((enc (:- e.encoder LiveSseEncoderIface))
-                     (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
+              (let* ((enc (:- e.encoder SseEncoderIface))
+                     (db  (using (le enc :- SseEncoderIface) (le.done-bytes)))
                      (dn  (u8vector-length db)))
                 (host-transport-buffered-writer-write e.writer db 0 dn)
                 (host-transport-buffered-writer-flush! e.writer)
@@ -214,27 +214,27 @@
                 dn)))
           0)))))
 
-(implement SpanEmitterIface live-sse-span-emitter
+(implement SpanEmitterIface sse-span-emitter
   (emit-delta!      %live-sse-emit-delta!)
   (emit-tool-delta! %live-sse-emit-tool!)
   (emit-final!      %live-sse-emit-final!)
   (emit-done!       %live-sse-emit-done!))
 
-(def (make-live-sse-span-emitter-iface writer
+(def (make-sse-span-emitter-iface writer
                                        (choice-idx : :fixnum := 0)
-                                       (encoder default-live-sse-encoder)
+                                       (encoder default-sse-encoder)
                                        (wire-ring default-live-sse-wire-ring))
-  (let ((raw (make-live-sse-span-emitter
+  (let ((raw (make-sse-span-emitter
                writer (create-lock-free-span-drain 4096) encoder wire-ring choice-idx
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (SpanEmitterIface raw) raw)))
 
-(def (live-sse-emitter-done-count (raw : live-sse-span-emitter)) => :fixnum
-  (:- (atomic-fxbox-ref (live-sse-span-emitter-done-b raw) (memory-order acquire)) :fixnum))
+(def (live-sse-emitter-done-count (raw : sse-span-emitter)) => :fixnum
+  (:- (atomic-fxbox-ref (sse-span-emitter-done-b raw) (memory-order acquire)) :fixnum))
 
-(def (live-sse-emitter-flushed-watermark (raw : live-sse-span-emitter)) => :fixnum
-  (:- (atomic-fxbox-ref (live-sse-span-emitter-flushed-toks-b raw) (memory-order acquire)) :fixnum))
+(def (live-sse-emitter-flushed-watermark (raw : sse-span-emitter)) => :fixnum
+  (:- (atomic-fxbox-ref (sse-span-emitter-flushed-toks-b raw) (memory-order acquire)) :fixnum))
 
 ;; ============================================================================
 ;; 2. Zero-Alloc String Scanners & 52-Bit Causal Cone Decomposer
@@ -533,7 +533,7 @@
                                        (on-distill-fn #f)
                                        (device-session-opener-opt #f))
   (let* ((dfa-oracle (if (and dfa-opt tok-opt (fx> vocab-size-opt 0))
-                       (let-values (((o _r) (make-live-dfa-substrate-oracle-iface
+                       (let-values (((o _r) (make-dfa-substrate-oracle-iface
                                               dfa-opt tok-opt vocab-size-opt 0 -1 16 4)))
                          o)
                        #f)))
@@ -553,9 +553,9 @@
         (begin
           (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
           (values #f plan summary))
-        (let* ((_armed (ensure-http-live-convergence-armed!))
+        (let* ((_armed (ensure-http-serving-convergence-armed!))
                (br     (default-epistemic-bridge))
-               (csup   (default-http-live-convergence-supervisor))
+               (csup   (default-http-serving-convergence-supervisor))
                (reg    (turn-span-plan-regime-name plan))
                (cmask  (turn-span-plan-cone-mask plan))
                (run-t3!
@@ -564,7 +564,7 @@
                                 (try-serve-openai-tier3-dfa-span!
                                   resp is-chat? stream? req-id model-name prompt-str
                                   plan (default-http-span-kernel-supervisor) csup
-                                  make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                  make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                   wave-actuator-opt decode-piece-fn-opt max-tokens 20000000
                                   begin-sse-stream! write-json-response! 0 '(-1) stop-seqs on-distill-fn)
                                 (and (device-session-opener-opt
@@ -582,7 +582,7 @@
                                              (try-serve-openai-tier3-dfa-span!
                                                resp is-chat? stream? req-id model-name prompt-str
                                                bpe-plan (default-http-span-kernel-supervisor) csup
-                                               make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                               make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                                (DeviceSpanSessionIface-wave-actuator dsess)
                                                (DeviceSpanSessionIface-decode-piece-fn dsess)
                                                max-tokens 20000000
@@ -608,11 +608,11 @@
                      (ans     (or (and (hash-table? msg) (json-get msg "content"))
                                   (and (hash-table? c0) (json-get c0 "text"))
                                   "")))
-                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 0 1)
+                (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 0 1)
                 (let-values (((toks wm)
                               (emit-openai-direct-response!
                                 resp is-chat? stream? req-id model-name ans
-                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                 payload)))
                   (record-http-five-tier-metrics! 0 toks 0 0 20000000 wm #f)
                   (values #t plan summary)))
@@ -625,11 +625,11 @@
                 (cond
                  ((and fw-ok? (fx= fw-rem 0))
                   (let ((ans (fastweight-match-result-instantiated-text (:- fw-hit fastweight-match-result))))
-                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 1 1)
+                    (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 1 1)
                     (let-values (((toks wm)
                                   (emit-openai-direct-response!
                                     resp is-chat? stream? req-id model-name ans
-                                    make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark)))
+                                    make-sse-span-emitter-iface live-sse-emitter-flushed-watermark)))
                       (record-http-five-tier-metrics! 1 toks 0 0 20000000 wm #f)
                       (values #t plan summary))))
                  ;; Tier 2: Partial Symbolic Fast-Weight (`residual-holes > 0`) or explicit `hole_template`
@@ -644,7 +644,7 @@
                                 (try-serve-openai-tier2-mcone!
                                   resp is-chat? stream? req-id model-name prompt-str
                                   reg cmask tpl (default-http-mcone-hole-supervisor) csup
-                                  make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                  make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                   batched-actuator-opt decode-piece-fn-opt
                                   begin-sse-stream! write-json-response! '(-1) on-distill-fn))
                                (else
@@ -655,7 +655,7 @@
                                            (try-serve-openai-tier2-mcone!
                                              resp is-chat? stream? req-id model-name prompt-str
                                              reg cmask tpl (default-http-mcone-hole-supervisor) csup
-                                             make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                             make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                              (DeviceSpanSessionIface-batched-actuator dsess)
                                              (DeviceSpanSessionIface-decode-piece-fn dsess)
                                              begin-sse-stream! write-json-response!
@@ -672,11 +672,11 @@
                   (let ((rcpt (serve-openai-five-tier-http-direct!
                                 csup resp is-chat? stream? req-id model-name prompt-str
                                 reg cmask 64 #f
-                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                 dfa-oracle (turn-span-plan-span-drafter plan)
                                 wave-actuator-opt batched-actuator-opt
                                 kbp-decoder-opt decode-piece-fn-opt)))
-                    (values (eq? (live-convergence-turn-receipt-status rcpt) 'ok) plan summary)))
+                    (values (eq? (serving-convergence-turn-receipt-status rcpt) 'ok) plan summary)))
                  (else
                   (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
                   (values #f plan summary))))))))))))
@@ -733,35 +733,35 @@
 (def serve-openai-bitplane-fw-turn-actor! serve-openai-fastweight-turn-actor!)
 
 ;; 7. Supervised HTTP 5-Tier Convergence Coordinator & Async Lane-B Bridge
-(def %http-live-conv-sup (make-atomic-box #f))
-(def (default-http-live-convergence-supervisor) => live-convergence-supervisor
-  (:- (%ensure-atomic-sup! %http-live-conv-sup
-        (lambda (x) (and (live-convergence-supervisor? x) (not (live-convergence-supervisor-closed? x))))
+(def %http-serving-conv-sup (make-atomic-box #f))
+(def (default-http-serving-convergence-supervisor) => serving-convergence-supervisor
+  (:- (%ensure-atomic-sup! %http-serving-conv-sup
+        (lambda (x) (and (serving-convergence-supervisor? x) (not (serving-convergence-supervisor-closed? x))))
         (lambda ()
           (let* ((br (default-epistemic-bridge)) (sp (default-http-span-kernel-supervisor))
-                 (wf (default-http-fastweight-supervisor)) (fresh (start-live-convergence-supervisor! br sp wf)))
-            (register-epistemic-lane-b-observer! 'http-live-convergence-lane-b
+                 (wf (default-http-fastweight-supervisor)) (fresh (start-serving-convergence-supervisor! br sp wf)))
+            (register-epistemic-lane-b-observer! 'http-serving-convergence-lane-b
               (lambda (prompt-str final-text cmask s-wep s-pep s-rep obj)
                 (let-values (((summary _cm _sh _fh _hh _ih _cc) (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
                   (let* ((reg (classify-serving-regime-fast DefaultSpanServingEngine. summary))
                          (reg-sym (:- (.@ reg regime-symbol) :symbol)))
-                    (live-convergence-observe-completion-async!
+                    (serving-convergence-observe-completion-async!
                       fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
             fresh))
-        stop-live-convergence-supervisor!)
-      live-convergence-supervisor))
+        stop-serving-convergence-supervisor!)
+      serving-convergence-supervisor))
 
-(def (ensure-http-live-convergence-armed!) => :boolean
-  (let ((cur (atomic-box-ref %http-live-conv-sup (memory-order acquire))))
-    (unless (and (live-convergence-supervisor? cur) (not (live-convergence-supervisor-closed? cur)))
-      (default-http-live-convergence-supervisor))
+(def (ensure-http-serving-convergence-armed!) => :boolean
+  (let ((cur (atomic-box-ref %http-serving-conv-sup (memory-order acquire))))
+    (unless (and (serving-convergence-supervisor? cur) (not (serving-convergence-supervisor-closed? cur)))
+      (default-http-serving-convergence-supervisor))
     #t))
 
-(def (reset-default-http-live-convergence-supervisor!) => :void
-  (%reset-atomic-sup! %http-live-conv-sup live-convergence-supervisor? stop-live-convergence-supervisor!
-    (lambda () (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b))))
-(def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor) (treq : live-convergence-turn-request)) => live-convergence-turn-receipt
-  (serve-live-convergence-turn! sup treq))
+(def (reset-default-http-serving-convergence-supervisor!) => :void
+  (%reset-atomic-sup! %http-serving-conv-sup serving-convergence-supervisor? stop-serving-convergence-supervisor!
+    (lambda () (unregister-epistemic-lane-b-observer! 'http-serving-convergence-lane-b))))
+(def (serve-openai-serving-convergence-turn! (sup : serving-convergence-supervisor) (treq : serving-convergence-turn-request)) => serving-convergence-turn-receipt
+  (serve-serving-convergence-turn! sup treq))
 
 (def (try-serve-openai-zero-gpu-under-pressure! req resp (is-chat? : :boolean)
                                                 (model-name : :string) (parsed-obj #f)) => :boolean
@@ -770,4 +770,4 @@
     (and (hash-table? obj)
          (serve-openai-zero-gpu-under-pressure-core!
            obj resp is-chat? model-name try-match-openai-symbolic-fastweight
-           make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark))))
+           make-sse-span-emitter-iface live-sse-emitter-flushed-watermark))))

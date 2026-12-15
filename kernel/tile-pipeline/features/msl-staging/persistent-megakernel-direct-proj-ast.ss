@@ -29,7 +29,7 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
                  +q4gpu-sa-stride+
                  +q4gpu-sb-stride+
                  emit-q4-gpu-unpack-ktrans-u2

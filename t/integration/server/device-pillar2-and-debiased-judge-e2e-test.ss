@@ -12,7 +12,7 @@
 ;;;             rejected fail-closed AND standard `OpenAiChatJsonJudge.` requires ZERO
 ;;;             Kontinuum-specific extensions.
 ;;;   - Part C: Live Metal `OpenJEV-4B Q4_0` execution of the PERSISTENT repo fixture
-;;;             directory `benchmarks/live-suites/delc-flight-ops/` with live paired-swap
+;;;             directory `benchmarks/scenario-suites/delc-flight-ops/` with live paired-swap
 ;;;             debiasing and negative calibration control (`0` restarts, `0` weight reloads).
 
 (import :std/test
@@ -27,10 +27,10 @@
         (only-in :tao3k/kontinuum/server/wire/http-json
                  read-request-json write-json-response! OK make-quiet-http-log-sink)
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
-        :tao3k/kontinuum/std/testing/live-suite-contract
-        :tao3k/kontinuum/std/testing/live-suite-fixture
+        :tao3k/kontinuum/std/testing/scenario-suite-contract
+        :tao3k/kontinuum/std/testing/scenario-suite-fixture
         :tao3k/kontinuum/std/testing/semantic-judge
-        :tao3k/kontinuum/std/testing/live-suite-runner)
+        :tao3k/kontinuum/std/testing/scenario-suite-runner)
 
 (export live-metal-pillar2-and-debiased-judge-e2e-test)
 
@@ -132,7 +132,7 @@
         (check (semantic-judge-outcome-independent-judge? out-biased) => #t))
 
       ;; 2. Standard `OpenAiChatJsonJudge.` (ZERO Kontinuum `decision_request`!) over independent URL!
-      (let* ((jtarget    (make-default-live-server-target base-url: "http://external-judge.local:9999"))
+      (let* ((jtarget    (make-default-scenario-server-target base-url: "http://external-judge.local:9999"))
              (oai-cfg    (make-default-semantic-judge-config
                            jtarget "gpt-4o-or-qwen-judge" 'openai-chat-json
                            SemanticJudgePromptTemplate. #t #f))
@@ -163,7 +163,7 @@
     (test-case "Part C: Dual-Port Independent Judge (SUT != Judge) on Live Metal + Persistent Fixture + Live OpenAiChatJsonJudge"
       (let ((mdir (or (getenv "KONTINUUM_OPENJEV_MODEL_DIR" #f)
                       "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/models/openjev-4b"))
-            (fix-dir "/tmp/kontinuum-c36/benchmarks/live-suites/delc-flight-ops"))
+            (fix-dir "/tmp/kontinuum-c36/benchmarks/scenario-suites/delc-flight-ops"))
         (if (not (and (string? mdir) (file-exists? mdir) (file-exists? fix-dir)))
           (displayln "SKIP: OpenJEV-4B model dir or persistent fixture dir not found")
           (let* ((port-sut   (fx+ 19950 (fxmodulo (getpid) 25)))
@@ -179,9 +179,9 @@
               ;; without ever incrementing SUT `/metrics`!
               (let* ((score-locked!
                       (lambda (state-s quest-s opts)
-                        (let ((head (live-decision-head-runtime-head rt))
-                              (sess (live-decision-head-runtime-sess rt))
-                              (mu   (live-decision-head-runtime-mu rt)))
+                        (let ((head (decision-head-runtime-head rt))
+                              (sess (decision-head-runtime-sess rt))
+                              (mu   (decision-head-runtime-mu rt)))
                           (mutex-lock! mu)
                           (unwind-protect
                             (decision-head-score-session! head sess state-s quest-s opts #f 1 1)
@@ -247,25 +247,25 @@
                           response-timeout: (IOTimeout 120)))))
                 (Server-start! httpd-judge)
                 (unwind-protect
-                  (let* ((sut-target   (make-default-live-server-target base-url: sut-url config-dir: cfg-dir))
-                         (judge-target (make-default-live-server-target base-url: judge-url))
+                  (let* ((sut-target   (make-default-scenario-server-target base-url: sut-url config-dir: cfg-dir))
+                         (judge-target (make-default-scenario-server-target base-url: judge-url))
                          (jcfg-dh      (make-default-semantic-judge-config
                                          judge-target "openjev-4b" 'kontinuum-decision-head
                                          SemanticJudgePromptTemplate. #t #f))
                          (jcfg-oai     (make-default-semantic-judge-config
                                          judge-target "openjev-4b" 'openai-chat-json
                                          SemanticJudgePromptTemplate. #t #f))
-                         (req0         (live-decision-head-runtime-req-count rt))
-                         (manifest     (load-live-fixture-suite fix-dir))
-                         (report       (run-live-fixture-suite! sut-target manifest judge-config: jcfg-dh))
-                         (req1         (live-decision-head-runtime-req-count rt))
-                         (rep-json     (live-suite-report->json-hash report)))
-                    (displayln (format-live-suite-report report))
-                    (check (live-suite-report-total-cases report) => 5)
-                    (check (live-suite-report-passed-cases report) => 5)
-                    (check (live-suite-report-server-restarts report) => 0)
-                    (check (live-suite-report-weight-reloads-delta report) => 0)
-                    (check (live-suite-report-passed? report) => #t)
+                         (req0         (decision-head-runtime-req-count rt))
+                         (manifest     (load-scenario-fixture-suite fix-dir))
+                         (report       (run-scenario-fixture-suite! sut-target manifest judge-config: jcfg-dh))
+                         (req1         (decision-head-runtime-req-count rt))
+                         (rep-json     (scenario-suite-report->json-hash report)))
+                    (displayln (format-scenario-suite-report report))
+                    (check (scenario-suite-report-total-cases report) => 5)
+                    (check (scenario-suite-report-passed-cases report) => 5)
+                    (check (scenario-suite-report-server-restarts report) => 0)
+                    (check (scenario-suite-report-weight-reloads-delta report) => 0)
+                    (check (scenario-suite-report-passed? report) => #t)
                     ;; Prove ZERO SUT metrics contamination: judge calls went to port-judge, NOT SUT!
                     (check (fx- req1 req0) => 0)
                     ;; Prove 100% independent judge + 100% S_2 swap consistency!
@@ -277,7 +277,7 @@
                       (check ji => je)
                       (check j-calls => (fx* 2 je)))
                     ;; Also verify LIVE TCP/HTTP `OpenAiChatJsonJudge.` (zero `decision_request`!) on real Metal!
-                    (let* ((post-fn (lambda (jt route payload) (live-http-request-json jt "POST" route payload)))
+                    (let* ((post-fn (lambda (jt route payload) (scenario-http-request-json jt "POST" route payload)))
                            (oai-out (evaluate-debiased-semantic-assertion
                                       jcfg-oai post-fn sut-url 'semantic-entails
                                       "The current active ceiling is 60m AGL and battery reserve is 35%."
@@ -292,5 +292,5 @@
                   (begin
                     (with-catch void (lambda () (Server-stop! httpd-judge)))
                     (with-catch void (lambda () (Server-stop! httpd-sut)))
-                    (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))
+                    (with-catch void (lambda () (decision-head-runtime-shutdown! rt)))
                     (%rm-rf! cfg-dir)))))))))))

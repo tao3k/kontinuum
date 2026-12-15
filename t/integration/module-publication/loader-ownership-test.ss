@@ -67,7 +67,7 @@
           tao3k/kontinuum/compiler/graph-ir/interface
           tao3k/kontinuum/compiler/stratum-graph-kv/interface
           tao3k/kontinuum/compiler/extension-registry/interface
-          tao3k/kontinuum/compiler/live-evolution/interface
+          tao3k/kontinuum/compiler/evolution/interface
           tao3k/kontinuum/kernel/tile-schedule/interface
           tao3k/kontinuum/kernel/tile-pipeline/interface
           tao3k/kontinuum/kernel/ring-buffer/interface

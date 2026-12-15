@@ -8,7 +8,7 @@
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Record Function. Symbol String Bool List Exactly)
-        :tao3k/kontinuum/std/testing/live-suite-contract)
+        :tao3k/kontinuum/std/testing/scenario-suite-contract)
 
 (export
   TemporalCausalitySuiteContract
@@ -21,8 +21,8 @@
                fixture-dir: [String]
                target-model: [String]
                protocol: [(Exactly 'openai)]
-               load-manifest: [(.cc Function. inputs: [] outputs: [LiveSuiteManifestStructType])]
-               run-against!: [(.cc Function. inputs: [LiveServerTargetStructType] outputs: [LiveSuiteReportStructType])])
+               load-manifest: [(.cc Function. inputs: [] outputs: [ScenarioSuiteManifestStructType])]
+               run-against!: [(.cc Function. inputs: [ScenarioServerTargetStructType] outputs: [ScenarioSuiteReportStructType])])
        identity: 'benchmarks/temporal-causality-suite
        sealed: #t))
 

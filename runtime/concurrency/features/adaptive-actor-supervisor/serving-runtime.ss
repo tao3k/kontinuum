@@ -6,16 +6,16 @@
 ;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Reusable hardware-adaptive native `:std/actor` serving supervisor primitives:
-;;;   - POO `NativeServingSupervisorPolicy.` (inherits `NativeActorDispatchPolicy.`)
+;;;   - POO `ServingSupervisorPolicy.` (inherits `ActorDispatchPolicy.`)
 ;;;     deriving coordinator and background distiller shard cardinality from live
 ;;;     host hardware telemetry (`probe-adaptive-actor-hardware`, zero hardcoded
 ;;;     core counts) and matching Lean 4 Section D bounds & pressure antitonicity.
 ;;;   - Native `(spawn-actor thunk '() name #f)` + eager `(actor-local-state)`
-;;;     event-driven burst actor (`spawn-native-event-burst-actor!` /
-;;;     `stop-native-event-burst-actor!`) using `(mailbox-take-deadline! #f)` +
+;;;     event-driven burst actor (`spawn-event-burst-actor!` /
+;;;     `stop-event-burst-actor!`) using `(mailbox-take-deadline! #f)` +
 ;;;     `(mailbox-take-nonblocking!)` burst drain and immediate `thread-send-fast!`
 ;;;     sentinel termination (zero timed poll sleeps).
-;;;   - Persistent `native-actor-dispatch-pool` factory for serving supervisors so
+;;;   - Persistent `actor-dispatch-pool` factory for serving supervisors so
 ;;;     all per-turn RPCs run with zero ephemeral thread spawns and atomic
 ;;;     pre-enqueue Drain-Before-Stop close ordering.
 ;;;
@@ -38,14 +38,14 @@
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
-  NativeServingSupervisorPolicy.
+  ServingSupervisorPolicy.
   compute-adaptive-coordinator-shards
   compute-adaptive-distiller-shards
   resolve-adaptive-serving-mesh-shards
   make-serving-supervisor-dispatch-pool
-  (struct-out native-event-burst-actor)
-  spawn-native-event-burst-actor!
-  stop-native-event-burst-actor!
+  (struct-out event-burst-actor)
+  spawn-event-burst-actor!
+  stop-event-burst-actor!
   (struct-out runtime-adaptive-actor-supervisor-adapter)
   make-adaptive-actor-supervisor-iface)
 
@@ -53,13 +53,13 @@
 ;; 1. POO Policy & Unbounded Hardware-Adaptive Shard Sizing
 ;; ============================================================================
 
-(.def (NativeServingSupervisorPolicy. self [NativeActorDispatchPolicy.])
+(.def (ServingSupervisorPolicy. self [ActorDispatchPolicy.])
   feature-name:                'actor-serving-supervisor-protocol
   max-coordinator-shards:      64
   max-distiller-shards:        32
   event-burst-drain-limit:     64)
 
-(force-object NativeServingSupervisorPolicy.)
+(force-object ServingSupervisorPolicy.)
 
 (def (%pressure-multiplier-num (pressure-pct : :fixnum)) => :fixnum
   (cond
@@ -93,7 +93,7 @@
 ;; Live hardware-adaptive coordinator + distiller shard tuple derived from
 ;; `probe-adaptive-actor-hardware` (zero hardcoded thread counts).
 (def (resolve-adaptive-serving-mesh-shards
-       (policy NativeServingSupervisorPolicy.)
+       (policy ServingSupervisorPolicy.)
        (hw-opt #f))
   (let* ((hw       (if (adaptive-hardware-sample? hw-opt)
                      (:- hw-opt adaptive-hardware-sample)
@@ -111,18 +111,18 @@
          (n-dist   (fxmin max-d (compute-adaptive-distiller-shards cores avail pressure max-c))))
     (values n-coord n-dist hw)))
 
-;; Factory for a persistent hardware-adaptive `native-actor-dispatch-pool`
+;; Factory for a persistent hardware-adaptive `actor-dispatch-pool`
 ;; owned by a serving supervisor (eliminating per-turn thread spawns).
 (def (make-serving-supervisor-dispatch-pool
        (name-prefix : :string)
-       (policy NativeServingSupervisorPolicy.)
+       (policy ServingSupervisorPolicy.)
        (hw-opt #f))
-  => native-actor-dispatch-pool
+  => actor-dispatch-pool
   (let ((wopt (if (adaptive-hardware-sample? hw-opt)
                 (let-values (((nc _nd _hw) (resolve-adaptive-serving-mesh-shards policy hw-opt)))
                   nc)
                 #f)))
-    (start-native-actor-dispatch-pool!
+    (start-actor-dispatch-pool!
       (string->symbol name-prefix)
       workers: wopt
       policy: policy)))
@@ -131,22 +131,22 @@
 ;; 2. Native Event-Driven Burst Actor (Zero Poll Sleep, Immediate Sentinel Stop)
 ;; ============================================================================
 
-(def +native-event-burst-stop-sentinel+ (gensym 'native-event-burst-stop))
+(def +event-burst-stop-sentinel+ (gensym 'native-event-burst-stop))
 
-(defstruct native-event-burst-actor
+(defstruct event-burst-actor
   ((thread    : :t)
    (stop-flag : :t)      ;; atomic-fxbox (0=open, 1=stopping)
    (processed : :t)      ;; atomic-fxbox
    (bursts    : :t))     ;; atomic-fxbox
   final: #t)
 
-(def (spawn-native-event-burst-actor!
+(def (spawn-event-burst-actor!
        (name : :t)
        (on-msg! : :procedure)
        actor-host:    (actor-host : :t := #f)
        register-name: (register-name : :t := #f)
        burst-limit:   (burst-limit : :fixnum := 64))
-  => native-event-burst-actor
+  => event-burst-actor
   (let* ((ready     (make-completion 'native-event-burst-ready))
          (stop-b    (make-atomic-fxbox 0))
          (proc-b    (make-atomic-fxbox 0))
@@ -160,13 +160,13 @@
             (completion-try-post! ready #t)
             (let outer ()
               (let ((first-msg (mailbox-take-deadline! #f)))
-                (unless (eq? first-msg +native-event-burst-stop-sentinel+)
+                (unless (eq? first-msg +event-burst-stop-sentinel+)
                   (atomic-fxbox-fetch-add! burst-b 1 (memory-order relaxed))
                   (let drain ((msg first-msg) (n 0))
-                    (unless (eq? msg +native-event-burst-stop-sentinel+)
+                    (unless (eq? msg +event-burst-stop-sentinel+)
                       (with-catch
                         (lambda (e)
-                          (display (string-append "[native-event-burst-actor] on-msg! fault: "
+                          (display (string-append "[event-burst-actor] on-msg! fault: "
                                                   (error-message e) "\n")
                                    (host-console-error-port)))
                         (lambda () (on-msg! msg)))
@@ -185,12 +185,12 @@
                    (run-loop)))
                '() name #f)))
     (completion-wait! ready)
-    (make-native-event-burst-actor th stop-b proc-b burst-b)))
+    (make-event-burst-actor th stop-b proc-b burst-b)))
 
-(def (stop-native-event-burst-actor! (act : native-event-burst-actor)) => :void
-  (using (a act :- native-event-burst-actor)
+(def (stop-event-burst-actor! (act : event-burst-actor)) => :void
+  (using (a act :- event-burst-actor)
     (when (fx= (atomic-fxbox-swap! a.stop-flag 1 (memory-order acquire-release)) 0)
-      (with-catch void (lambda () (thread-send-fast! a.thread +native-event-burst-stop-sentinel+))))
+      (with-catch void (lambda () (thread-send-fast! a.thread +event-burst-stop-sentinel+))))
     (with-catch void (lambda () (host-thread-join! a.thread))))
   (void))
 
@@ -230,11 +230,11 @@
 
 (defmethod {spawn-event-burst-actor! runtime-adaptive-actor-supervisor-adapter}
   (lambda (_self name handler)
-    (spawn-native-event-burst-actor! name handler)))
+    (spawn-event-burst-actor! name handler)))
 
 (defmethod {stop-event-burst-actor! runtime-adaptive-actor-supervisor-adapter}
   (lambda (_self actor)
-    (stop-native-event-burst-actor! actor)))
+    (stop-event-burst-actor! actor)))
 
 (def (make-adaptive-actor-supervisor-iface)
   (AdaptiveActorSupervisorIface (make-runtime-adaptive-actor-supervisor-adapter)))

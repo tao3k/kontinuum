@@ -50,7 +50,7 @@
     "kernel/tile-pipeline/features/graph-ast/coalesced-lmhead-mma-tiles.ss",
     "kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles.ss",
     "kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles.ss",
-    "kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss",
     "kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles.ss",
     "kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles.ss",
     "kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles.ss"

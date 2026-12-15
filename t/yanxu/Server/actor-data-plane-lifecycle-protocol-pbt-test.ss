@@ -12,7 +12,7 @@
 ;;;   2. Zero-mutex 16-shard lock-free `pd-slab-stage` concurrent put/take/purge.
 ;;;   3. Zero-mutex lock-free CAS sliding-window restart escalation on
 ;;;      `adaptive-actor-supervisor`.
-;;;   4. Zero-thread `DirectReplyPeer` + `Completion` `native-actor-direct-call`
+;;;   4. Zero-thread `DirectReplyPeer` + `Completion` `actor-direct-call`
 ;;;      leaving caller mailbox sentinel 100% untouched.
 ;;;   5. Hardware-adaptive `adaptive-data-plane-max-workers` & pressure antitonicity.
 
@@ -154,7 +154,7 @@
       (iters: 200)
       (setup: () (%make-echo-local-actor))
       (op: (peer)
-        (let ((r (native-actor-direct-call peer ['ping 42] "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0)))
+        (let ((r (actor-direct-call peer ['ping 42] "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0)))
           (unless (equal? r '(pong . 42)) (error "unexpected direct call reply" r)))))))
 
 (define-algorithm-test-suite actor-data-plane-lifecycle-spec-test
@@ -164,14 +164,14 @@
 (def actor-data-plane-lifecycle-protocol-pbt-test
   (test-suite "ActorDataPlaneLifecycleProtocol (REQ-NADPLP-1..6)"
 
-    (test-case "DirectReplyPeer native-actor-direct-call preserves caller mailbox sentinel"
+    (test-case "DirectReplyPeer actor-direct-call preserves caller mailbox sentinel"
       (let* ((peer (%make-echo-local-actor))
              (me   (current-thread)))
         (thread-send-fast! me '(caller-sentinel-untouched . 999))
-        (let* ((r1 (native-actor-direct-call peer ['ping 11] "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0))
-               (c2 (native-actor-direct-call-async peer ['ping 22] "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0))
+        (let* ((r1 (actor-direct-call peer ['ping 11] "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0))
+               (c2 (actor-direct-call-async peer ['ping 22] "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0))
                (r2 (completion-wait! c2))
-               (st (native-actor-direct-call peer 'stop "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0))
+               (st (actor-direct-call peer 'stop "/tao3k/kontinuum/nadplp-echo/v1" timeout: 2.0))
                (kept (mailbox-take-nonblocking!)))
           (check r1 => '(pong . 11))
           (check r2 => '(pong . 22))

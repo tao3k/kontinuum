@@ -11,7 +11,7 @@ Kontinuum's =Runtime.InferenceContext= directly reuses =tao3k/agentic-ai-lab='s
 =OrgContractSchema.= (POO/MOP =.defgeneric org-contract-schema-admit!=),
 =Org Elements= single-pass native projection (=org-scan-projection-document=),
 and =OrgContextLayer.= POO/L1-JSON DAG resolution (=resolve-org-context-layers=)
-to govern native =EMUU-KV= (=emmu-native-arena= Plane-A seqlock + hardware
+to govern native =EMUU-KV= (=emmu-direct-arena= Plane-A seqlock + hardware
 =domain-tag= + =DRed= causal invalidation + 1-CB Metal 3 physical slabs) with
 ZERO positional heuristics and ZERO arbitrary context-length caps.
 
@@ -33,7 +33,7 @@ ZERO positional heuristics and ZERO arbitrary context-length caps.
   [[file:star-session/session.layer.json][star-session/session.layer.json]]):
   Exercises =Mode 1A-Star= single-branch bounce across both hybrid GDN models
   (=OpenJEV-4B=) and pure-attention models (=Gemma-4-26B-A4B=), pinning the
-  Stratum-0 Anchor + active branch in =emmu-native-arena= + =gdn-lineage-pool=.
+  Stratum-0 Anchor + active branch in =emmu-direct-arena= + =gdn-lineage-pool=.
 - *Streaming Prose Discourse Subtree* ([[file:streaming-discourse/discourse.org][streaming-discourse/discourse.org]] +
   [[file:streaming-discourse/discourse.layer.json][streaming-discourse/discourse.layer.json]]):
   Combines Shannon Predictive Entropy =L0..L3= progressive disclosure

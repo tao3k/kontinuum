@@ -6,7 +6,7 @@
 ;;;   1. `REQ-IDWR-17` Tri-Plane Atomic Rewind C11 Contract Gate.
 ;;;   2. Single-mmap `PackStore` Tier-3 Park, Real 768-Head Content-Addressed Deduplication,
 ;;;      Zero-Syscall Recall (`restore-syscalls == 0`), Cross-Tenant Fail-Closed & DRed Compaction.
-;;;   3. Universal Live Metal GPU Token Generation (`NativeModelProposerEngine.`).
+;;;   3. Universal Live Metal GPU Token Generation (`GpuModelProposerEngine.`).
 ;;;   4. Full Tri-Plane Transactional Multi-File Synthesis (`run-triplane-epistemic-tx!`):
 ;;;      Live GPU Proposer + Live Loopback TCP `fast-rpc` Evaluator + Parallel `clang -Wall -Werror`
 ;;;      + `cbmc --z3` + `sysml -strict` Oracles + `:gerbil-ascent` CDCL Backjump +

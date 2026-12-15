@@ -290,12 +290,12 @@
            (%tc-json-resp #f 400 (hash ("error" "invalid_fallback_policy"))))
           ((and (string=? act-mode "hardware")
                 (string=? fb-pol-str "require-hardware")
-                (not (fx= ((.@ LiveMetalTapeActuator. is-healthy)) 1)))
+                (not (fx= ((.@ MetalTapeActuator. is-healthy)) 1)))
            (%tc-json-resp #f 422 (hash ("error" "metal_hardware_unavailable"))))
           (else
            (let* ((hw-live? (and (string=? act-mode "hardware")
-                                 (fx= ((.@ LiveMetalTapeActuator. is-healthy)) 1)))
-                  (eff-act  (if hw-live? LiveMetalTapeActuator. (make-deterministic-mock-tape-actuator)))
+                                 (fx= ((.@ MetalTapeActuator. is-healthy)) 1)))
+                  (eff-act  (if hw-live? MetalTapeActuator. (make-deterministic-mock-tape-actuator)))
                   (wspec    (.cc base-wspec
                                  batch-m: B dim-in: K-in dim-mid: N-mid dim-out: N-out
                                  shortlist-k: (fxmin short-k N-out)
@@ -368,7 +368,7 @@
                                      base-preset))
                           (spec2   (if (fx> (string-length cas-dir) 0) (.cc spec1 formal-cas-dir: cas-dir) spec1))
                           (act     (if (string=? act-mode "hardware")
-                                     LiveMetalTapeActuator.
+                                     MetalTapeActuator.
                                      (make-deterministic-mock-tape-actuator)))
                           (fb-pol  (if (string=? fb-pol-str "require-hardware")
                                      'require-hardware
@@ -549,11 +549,11 @@
            (%tc-json-resp #f 400 (hash ("error" "invalid_fallback_policy"))))
           ((and (string=? act-mode "hardware")
                 (string=? fb-pol-str "require-hardware")
-                (not (fx= ((.@ LiveMetalTapeActuator. is-healthy)) 1)))
+                (not (fx= ((.@ MetalTapeActuator. is-healthy)) 1)))
            (%tc-json-resp #f 422 (hash ("error" "metal_hardware_unavailable"))))
           (else
            (let* ((act    (if (string=? act-mode "hardware")
-                            LiveMetalTapeActuator.
+                            MetalTapeActuator.
                             (make-deterministic-mock-tape-actuator)))
                   (fb-pol (if (string=? fb-pol-str "require-hardware")
                             'require-hardware
@@ -581,7 +581,7 @@
            (%tc-json-resp #f 400 (hash ("error" "invalid_actuator_mode"))))
           (drill?
            (let* ((act  (if (string=? act-mode "hardware")
-                          LiveMetalTapeActuator.
+                          MetalTapeActuator.
                           (make-deterministic-mock-tape-actuator)))
                   (rcpt (run-crystallized-cold-and-hot-recovery-drill!
                           bdir actuator: act warmup-iters: 0 timed-iters: 1))

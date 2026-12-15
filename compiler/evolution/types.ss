@@ -56,7 +56,7 @@
         ContextGraphEnvelopeType
         CausalContextEnvelopeType
         CanonicalOpenAIGenerateRequestType
-        LiveEvolutionScopeType)
+        CompilerEvolutionScopeType)
 
 (defstruct producer-digest
   ((weights-id   : :fixnum)
@@ -368,7 +368,7 @@
          (or (not (hash-key? v "causal_context"))
              (element? CausalContextEnvelopeType (hash-get v "causal_context"))))))
 
-(define-type LiveEvolutionScopeType
+(define-type CompilerEvolutionScopeType
   (.cc (Record make-producer-digest: [(.cc Function. inputs: [Integer Integer Integer Integer] outputs: [ProducerDigestType])]
                make-candidate-envelope: [(.cc Function. inputs: [String Symbol Symbol Bool Integer Integer ProducerDigestType (List Integer)] outputs: [CandidateEnvelopeType])]
                make-kv-root-descriptor: [(.cc Function. inputs: [Integer ProducerDigestType Integer Bool] outputs: [KvRootDescriptorType])]
@@ -436,5 +436,5 @@
                marlin-dispatch-reconciliation-reconciled?: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Bool])]
                marlin-dispatch-reconciliation-reason: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Symbol])]
                marlin-dispatch-reconciliation-fencing-epoch: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Integer])])
-       identity: 'live-evolution/scope
+       identity: 'evolution/scope
        sealed: #t))

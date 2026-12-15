@@ -35,7 +35,7 @@
                  verify-agx-ticketed-ring-handoff
                  schedule-phase-split-mimo-wave)
         "device-program.ss"
-        "gpu-native-weight-arena.ss")
+        "gpu-weight-arena.ss")
 
 (export
   (struct-out mimo-dark-slot-scheduler)

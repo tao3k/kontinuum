@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 53 Production Integration Suite (`emmu-vm-live-actuator-and-drift-ttl-e2e-test.ss`):
+;;; Phase 53 Production Integration Suite (`emmu-vm-actuator-and-drift-ttl-e2e-test.ss`):
 ;;;   1. Live C11 `kont_emmu_vm_set_budget`: real `mmap` + `MADV_DONTNEED` + `mincore()`
 ;;;      hot budget resize, CRIT collapse (`new_budget = 0`), pinned-backbone preservation,
 ;;;      and tri-domain QSBR GPU fence race guard (`gpu_fence <= retire_epoch` refuses evict).

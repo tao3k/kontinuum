@@ -4,7 +4,7 @@
 ;;;
 ;;; PBT & Red-Team Verification for Native `EMUU-KV` Non-Prefix Structural Slab
 ;;; Reuse Bridge (`EpistemicChatIcsEmmuKv.` backed directly by `Runtime.EmmuKv`
-;;; `emmu-native-arena` Plane-A Seqlock + `domain-tag` + `DRed` + 1-CB Metal 3
+;;; `emmu-direct-arena` Plane-A Seqlock + `domain-tag` + `DRed` + 1-CB Metal 3
 ;;; `EMUU-KV` Slabs, `SiliconEmmuKvSlabReuseSafety.lean` Theorems 1..6 &
 ;;; `[RED-NEG 96..101]`):
 ;;;   - Uses hygienic `std/testing/org-syntax` `(org-document ... (org-section ...))`
@@ -78,7 +78,7 @@
              (plan-ab (epistemic-chat-emmu-kv-plan-org-turn pure-attn-ekv doc-ab))
              (plan-ba (epistemic-chat-emmu-kv-plan-org-turn pure-attn-ekv doc-ba))
              (plan-gdn (epistemic-chat-emmu-kv-plan-org-turn gdn-ekv doc-ba)))
-        ;; Verify REAL `emmu-native-arena` Plane-A/Plane-B disjointness!
+        ;; Verify REAL `emmu-direct-arena` Plane-A/Plane-B disjointness!
         (check (emmu-planes-disjoint-native (epistemic-chat-emmu-kv-arena pure-attn-ekv)) => 1)
         ;; Orgize single-pass scanner parses exactly 2 orthogonal sibling sections (ignores `*` in `#+begin_src`!)
         (check (length (ics-emmu-kv-turn-plan-canonical-sections plan-ab)) => 2)
@@ -115,7 +115,7 @@
              (secs (ics-parse-org-sections-lossless (epistemic-chat-ics-emmu-kv-plugin-reg ekv) doc))
              (anc-dig (ics-org-section-slice-content-digest (car secs)))
              (sec-dig (ics-org-section-slice-content-digest (cadr secs))))
-        ;; Publish directly into `emmu-native-arena` via `emmu-publish-native!` (500 B <= 1000 B cap)
+        ;; Publish directly into `emmu-direct-arena` via `emmu-publish-native!` (500 B <= 1000 B cap)
         (let ((bn-a (epistemic-chat-emmu-kv-publish-slot!
                       ekv t-a "sec-p" anc-dig sec-dig 1 '(1 2 3) 3 #f -1 500 pinned?: #t)))
           (check (ics-emmu-kv-slot-binding? bn-a) => #t)
@@ -139,7 +139,7 @@
           (let ((bn-u (epistemic-chat-emmu-kv-publish-slot!
                         ekv t-a "sec-p" anc-dig sec-dig 1 '(1 2 3) 3 #f -1 200 pinned?: #f)))
             (check (epistemic-chat-emmu-kv-dred-invalidate! ekv (ics-emmu-kv-slot-binding-slot-id bn-u) 2) => #t))
-          ;; Explicit close! evicts all slots & closes `emmu-native-arena` (`0` leaks!)
+          ;; Explicit close! evicts all slots & closes `emmu-direct-arena` (`0` leaks!)
           (check (epistemic-chat-emmu-kv-close! ekv) => 2)
           (let ((st (epistemic-chat-emmu-kv-stats ekv)))
             (check (cdr (assq 'used-slab-bytes st)) => 0)
@@ -266,7 +266,7 @@
             (check (< (ics-progressive-projection-receipt-disclosed-slice-bytes prec)
                       (ics-progressive-projection-receipt-raw-org-bytes prec)) => #t)
             (check (> (length (ics-progressive-projection-receipt-omission-receipt prec)) 0) => #t)
-            ;; Publish ALL base-knowledge slabs from East into `emmu-native-arena` (Anchor@L3 + base-physics@L1 + base-protocol@L1)
+            ;; Publish ALL base-knowledge slabs from East into `emmu-direct-arena` (Anchor@L3 + base-physics@L1 + base-protocol@L1)
             (let* ((anc-spec (car (filter (lambda (s) (fx= (ics-org-element-section-spec-emmu-stratum s) 0))
                                           (ics-progressive-projection-receipt-sections prec))))
                    (anc-dig  (ics-org-element-section-spec-content-digest anc-spec))

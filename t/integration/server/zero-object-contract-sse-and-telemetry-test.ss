@@ -8,7 +8,7 @@
 ;;;      ZERO `:clan/poo/types/object-contract` across all core planes and
 ;;;      ZERO `fx-counter` in the 5 migrated compute/scheduler hot modules.
 ;;;   2. Functional & RFC-8259 JSON round-trip parity across all 9 live SSE
-;;;      staged codecs, `LiveSseEncoderIface`, and live `http-json.ss` writers
+;;;      staged codecs, `SseEncoderIface`, and live `http-json.ss` writers
 ;;;      (`write-sse-chunk!`, `write-sse-tool-call-deltas!`,
 ;;;      `write-sse-meta-chunk!`, `write-sse-keepalive!`, `write-sse-done!`),
 ;;;      including oversized >8 KiB fail-closed fallback.
@@ -179,7 +179,7 @@
              (req-id (string-append "chatcmpl-pbt-" (number->string choice-idx))))
         (let-values (((slot-idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
           (unwind-protect
-            (let* ((len    (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+            (let* ((len    (using (enc default-sse-encoder :- SseEncoderIface)
                              (enc.encode-delta-into! buf 0 is-chat? req-id ts model choice-idx piece)))
                    (wire   (utf8->string (subu8vector buf 0 len)))
                    (frames (%split-sse-frames wire)))

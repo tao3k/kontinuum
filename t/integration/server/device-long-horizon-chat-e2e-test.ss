@@ -6,7 +6,7 @@
 ;;; (`t/integration/server/device-long-horizon-chat-e2e-test.ss`, `REQ-DELC-1..6`):
 ;;;   Exercises the true Post-Bandwidth DELC-GraphKV Epistemic MMU live on Metal
 ;;;   with ZERO 1D passive token-prefix caching (`uses_1d_radix_prefix == #f`):
-;;;     1. `compiler/stratum-graph-kv/ascent-live.ss` (`c4-ascent-analyze-table`:
+;;;     1. `compiler/stratum-graph-kv/ascent-engine.ss` (`c4-ascent-analyze-table`:
 ;;;        `dead_override`, `pic_eligible`, `invalidated`)
 ;;;     2. `runtime/emmu-kv/epistemic-arena.ss` + `runtime/emmu-kv/delc-graph-session.ss`
 ;;;        (Disjoint Plane-A/B arena, Split-Merkle `H_spine`, Verification-Work shadow
@@ -22,7 +22,7 @@
         :std/net/http/server
         :std/os/pid
         :tao3k/kontinuum/std/testing/semantic-judge
-        :tao3k/kontinuum/std/testing/live-suite-runner
+        :tao3k/kontinuum/std/testing/scenario-suite-runner
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)
 
@@ -92,11 +92,11 @@
             (bootstrap-serve-dynamic-config! cfg-dir)
             (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 4096)))
               (unwind-protect
-                (let* ((target (make-default-live-server-target base-url: base-url config-dir: cfg-dir))
+                (let* ((target (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir))
                        (jcfg   (make-default-semantic-judge-config
                                  target "openjev-4b" 'kontinuum-decision-head
                                  SemanticJudgePromptTemplate. #t #f))
-                       (post-fn (lambda (jt route payload) (live-http-request-json jt "POST" route payload)))
+                       (post-fn (lambda (jt route payload) (scenario-http-request-json jt "POST" route payload)))
                        (judge! (lambda (kind reply exp ctr)
                                  (let ((out (evaluate-debiased-semantic-assertion
                                               jcfg post-fn base-url kind reply exp ctr 0.50 0.02)))
@@ -131,7 +131,7 @@
                              (fast-cnl? (fx= tnum 17))
                              (next-hist (append history (list (hash ("role" "user") ("content" utxt))))))
                         (let-values (((st body ms)
-                                      (live-http-request-json
+                                      (scenario-http-request-json
                                         target "POST" "/v1/chat/completions"
                                         (hash ("model" "openjev-4b")
                                               ("enable_thinking" #f)
@@ -256,5 +256,5 @@
                   (displayln "\nLIVE_METAL_17_TURN_DELC_GRAPHKV_BILINGUAL_CHAT_OK"))
                 (begin
                   (with-catch void (lambda () (Server-stop! httpd)))
-                  (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))
+                  (with-catch void (lambda () (decision-head-runtime-shutdown! rt)))
                   (%rm-rf! tmp-root))))))))))

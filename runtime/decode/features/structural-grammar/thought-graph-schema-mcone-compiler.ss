@@ -18,7 +18,7 @@
 ;;;        open CLOS generics (`schema-field-stem`, `schema-field-extract`) extensible by
 ;;;        any downstream grammar/domain prototype without touching core compiler code.
 ;;;     2. Two Zero-Prompt Algebraic Frontends inheriting `[StructuralConeCompiler.
-;;;        MconeLiveSubgoalEngine.]` (which itself extends `[AlgorithmEngineBase.
+;;;        MconeSubgoalEngine.]` (which itself extends `[AlgorithmEngineBase.
 ;;;        CausalIRKernel. IndependentPCCVerifier.]` from `reasoning/temporal-causality`):
 ;;;          - `JsonSchemaMconeCompiler.`: compiles ANY standard JSON Schema object
 ;;;            (`{"type":"object","properties":{...}}` + optional `"x-depends-on"`)
@@ -47,7 +47,7 @@
         :tao3k/kontinuum/std/contracts/objects
         "../../device-program.ss"
         "thought-graph-ast.ss"
-        "thought-graph-mcone-live-engine.ss"
+        "thought-graph-mcone-engine.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
@@ -556,17 +556,17 @@
   zero-ulp-exact?: #t prompt-injected?: #f plan-llm-tokens: 0 plan-llm-ms: 0.0
   field-type-registry: SchemaFieldTypeRegistry. recurrent-lane-cap: 8 dense-lane-cap: 16)
 
-(.def (JsonSchemaMconeCompiler. self [StructuralConeCompiler. MconeLiveSubgoalEngine.])
+(.def (JsonSchemaMconeCompiler. self [StructuralConeCompiler. MconeSubgoalEngine.])
   feature-name: 'rfc0004-zero-prompt-json-schema-mcone-compiler
   implementation-name: 'poo-mop-json-schema-temporal-causality-mcone-compiler
   zero-ulp-exact?: #t prompt-injected?: #f)
 
-(.def (PooReactiveSchemaCompiler. self [StructuralConeCompiler. MconeLiveSubgoalEngine.])
+(.def (PooReactiveSchemaCompiler. self [StructuralConeCompiler. MconeSubgoalEngine.])
   feature-name: 'rfc0004-reactive-slot-observed-poo-schema-mcone-compiler
   implementation-name: 'poo-slot-observation-temporal-causality-mcone-compiler
   zero-ulp-exact?: #t prompt-injected?: #f)
 
-(.def (NaturalStreamForkCompiler. self [StructuralConeCompiler. MconeLiveSubgoalEngine.])
+(.def (NaturalStreamForkCompiler. self [StructuralConeCompiler. MconeSubgoalEngine.])
   feature-name: 'rfc0004-zero-prompt-natural-stream-fork-compiler
   implementation-name: 'read-only-natural-stream-structural-fork-compiler
   zero-ulp-exact?: #t prompt-injected?: #f)
@@ -611,7 +611,7 @@
                                 (cons (:- (.@ f hole-id) :symbol)
                                       (encode-fn (:- (.@ f stem-text) :string))))
                               fields))
-               (rep      (execute-live-mcone-single-request!
+               (rep      (execute-mcone-single-request!
                            prog tenc pfx-toks stems decode-fn
                            encode-text-fn: encode-fn
                            initial-source: (.@ dag thought-ast-src)
@@ -625,23 +625,23 @@
                            gdn-pool-opt: gdn-pool-opt
                            engine: compiler)))
           (let-values (((out-str fvals ok? next-st)
-                        (cone-assemble-output compiler dag (thought-mcone-live-report-hole-outputs rep))))
-            (let* ((mc-ms   (thought-mcone-live-report-elapsed-ms rep))
-                   (mc-dms  (thought-mcone-live-report-decode-ms rep))
-                   (mc-toks (thought-mcone-live-report-total-tokens rep))
+                        (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
+            (let* ((mc-ms   (thought-mcone-report-elapsed-ms rep))
+                   (mc-dms  (thought-mcone-report-decode-ms rep))
+                   (mc-toks (thought-mcone-report-total-tokens rep))
                    (tot-ms  (flmax 0.01 (fl+ (.@ dag compile-cpu-ms) mc-ms)))
                    (tps     (fl/ (fl* (exact->inexact mc-toks) 1000.0) tot-ms))
-                   (bpat    (thought-mcone-live-report-bpat-gb rep))
-                   (bpat-x  (thought-mcone-live-report-bpat-reduction-x rep))
+                   (bpat    (thought-mcone-report-bpat-gb rep))
+                   (bpat-x  (thought-mcone-report-bpat-reduction-x rep))
                    (gain?   (and (fx> mc-toks 0) (fl> tps serial-b1-ref-tps))))
               (.o (:: self [ConeExecReportBase.])
                   fallback-b1?: #f compile-cpu-ms: (.@ dag compile-cpu-ms)
                   schema-field-count: n-fields eff-lanes: eff-w
-                  wave-count: (thought-mcone-live-report-waves-executed rep)
+                  wave-count: (thought-mcone-report-waves-executed rep)
                   mcone-elapsed-ms: mc-ms mcone-decode-ms: mc-dms mcone-tokens: mc-toks
                   eff-tok-s: tps bpat-gb: bpat bpat-reduction-x: bpat-x
                   maxwell-net-gain?: gain? output-valid?: ok?
-                  nan-count: (thought-mcone-live-report-nan-count rep)
+                  nan-count: (thought-mcone-report-nan-count rep)
                   assembled-output: out-str field-values: fvals
                   field-state-proto: next-st live-report: rep))))))))
 

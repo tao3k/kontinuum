@@ -5,7 +5,7 @@
 ;;; 5-Backend Portable GPU-Native K-Major Pre-Transposed `Q4_0_GPU` Repack,
 ;;; Non-Transposed FP32 `0-ULP` Narrow-Batch MMA (`BM in {8, 16}`), Fused
 ;;; `Q4_0_GPU` `LM-Head` Argmax (`BN = 64/32`), and Fused Narrow `F32` Dual
-;;; Concat (`kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles.ss`, ADR-0246).
+;;; Concat (`kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss`, ADR-0246).
 ;;;
 ;;; Contiguous `1,152 B` (`9 x 128 B` cache-line-aligned, `0%` bloat) K-Major Tile:
 ;;;   For each `(tn in 0..ceil(N/32)-1, kp in 0..K/64-1)` tile (`tidx = tn*nk64 + kp`):
@@ -41,8 +41,8 @@
   Q4GpuRegGluOp.
   Q4GpuRegLmHeadOp.
   F32DualConcatLinearOp.
-  +q4-gpu-native-op-catalog+
-  emit-gpu-native-quant-tiles-ast)
+  +q4-gpu-op-catalog+
+  emit-gpu-quant-tiles-ast)
 
 (def +q4gpu-tile-n+           32)
 (def +q4gpu-tile-k+           64)
@@ -687,7 +687,7 @@
                            ((set! (ref Y (+ (* (call ulong (+ b0 (u ,m))) (call ulong tot)) (call ulong r))) sv)))))))
                  '(0 1 2 3))))))
 
-(def +q4-gpu-native-op-catalog+
+(def +q4-gpu-op-catalog+
   (list
     Q4GpuTilePackOp.
     (.cc Q4GpuRegLinearOp.  bm: 1  bn: 32 warps: 4 min-batch: 1 max-batch: 1)
@@ -706,5 +706,5 @@
     (.cc Q4GpuTileLmHeadOp. bm: 16 bn: 64 warps: 8 min-batch: 9 max-batch: 16)
     F32DualConcatLinearOp.))
 
-(def (emit-gpu-native-quant-tiles-ast (lowering MetalTileLowering.))
-  (emit-tile-op-catalog-ast +q4-gpu-native-op-catalog+ lowering))
+(def (emit-gpu-quant-tiles-ast (lowering MetalTileLowering.))
+  (emit-tile-op-catalog-ast +q4-gpu-op-catalog+ lowering))

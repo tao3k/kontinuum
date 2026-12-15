@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Top-Level Live Real-LLM Long-Horizon Benchmark (`OpenJEV-4B` on Apple Metal):
-;;; (`benchmarks/openjev-long-horizon-live-bench.ss`)
+;;; (`benchmarks/openjev-long-horizon-bench.ss`)
 ;;;
 ;;; Drives REAL `OpenJEV-4B` (`arch=qwen35`, 32L Hybrid GDN+GQA, Q4_0 / PTQ1_0)
 ;;; on live Apple Silicon Metal through Kontinuum's Unified 6-Plane Long-Horizon

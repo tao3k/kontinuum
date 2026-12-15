@@ -23,20 +23,20 @@
       scope-contract: StdTestingScopeType
       exports:
       (.o prototypes: (.o algorithm-verification-spec: impl.AlgorithmVerificationSpec.
-                          live-testing-suite-engine: impl.LiveTestingSuiteEngine.)
+                          live-testing-suite-engine: impl.ScenarioTestingSuiteEngine.)
           types: (.o complexity-class-symbol: impl.ComplexityClassSymbol
                      verification-spec-contract: impl.VerificationSpecContract
                      admitted-route-symbol: impl.AdmittedRouteSymbol
-                     live-server-target-contract: impl.LiveServerTargetContract
-                     live-suite-manifest-contract: impl.LiveSuiteManifestContract
-                     live-case-report-contract: impl.LiveCaseReportContract
-                     live-suite-report-contract: impl.LiveSuiteReportContract
-                     live-testing-suite-engine-contract: impl.LiveTestingSuiteEngineContract)
+                     scenario-server-target-contract: impl.ScenarioServerTargetContract
+                     scenario-suite-manifest-contract: impl.ScenarioSuiteManifestContract
+                     scenario-case-report-contract: impl.ScenarioCaseReportContract
+                     scenario-suite-report-contract: impl.ScenarioSuiteReportContract
+                     live-testing-suite-engine-contract: impl.ScenarioTestingSuiteEngineContract)
           normalize-complexity-class: impl.normalize-complexity-class
           verify-spec-in-test-suite!: impl.verify-spec-in-test-suite!
           admitted-route-string?: impl.admitted-route-string?
-          load-live-fixture-suite: impl.load-live-fixture-suite
-          run-live-fixture-suite!: impl.run-live-fixture-suite!
-          format-live-suite-report: impl.format-live-suite-report
-          run-live-fixture-suite-in-test-suite!: impl.run-live-fixture-suite-in-test-suite!))
+          load-scenario-fixture-suite: impl.load-scenario-fixture-suite
+          run-scenario-fixture-suite!: impl.run-scenario-fixture-suite!
+          format-scenario-suite-report: impl.format-scenario-suite-report
+          run-scenario-fixture-suite-in-test-suite!: impl.run-scenario-fixture-suite-in-test-suite!))
   features: (.o))

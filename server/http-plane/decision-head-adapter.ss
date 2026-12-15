@@ -77,12 +77,12 @@
       (write-json-response! resp OK payload)))
   (void))
 
-(def (%dh-gpu-admissible-now? (rt : live-decision-head-runtime)) => :boolean
+(def (%dh-gpu-admissible-now? (rt : decision-head-runtime)) => :boolean
   (let* ((rwg-bud (residency-wave-guard-snapshot-budget))
          (rwg-ok? (residency-wave-budget-admit-gpu-wave? rwg-bud))
          (mg-ok?  (memory-governor-admit-allowed?)))
-    (and (not (live-decision-head-runtime-hibernated? rt))
-         (and (live-decision-head-runtime-sess rt) #t)
+    (and (not (decision-head-runtime-hibernated? rt))
+         (and (decision-head-runtime-sess rt) #t)
          (wave-arbiter-gpu-admissible? mg-ok? rwg-ok? (not rwg-ok?)))))
 
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` `handle-generate`.
@@ -100,11 +100,11 @@
   (let ((dreq (and (hash-table? obj) (json-get obj "decision_request"))))
     (if (not (hash-table? dreq))
       #f
-      (let ((rt (if (live-decision-head-runtime? rt-opt)
+      (let ((rt (if (decision-head-runtime? rt-opt)
                   rt-opt
-                  (default-live-decision-head-runtime))))
-        (if (or (not (live-decision-head-runtime? rt))
-                (live-decision-head-runtime-closed? rt))
+                  (default-decision-head-runtime))))
+        (if (or (not (decision-head-runtime? rt))
+                (decision-head-runtime-closed? rt))
           (if zero-gpu-only?
             #f
             (begin
@@ -150,19 +150,19 @@
                      (%emit-decision-head-payload! resp is-chat? stream? req-id model-name payload writer)
                      #t)))))))))))
 
-;; Sealed 5-Route OpenAI Live HTTP Server Mux over `live-decision-head-runtime`.
+;; Sealed 5-Route OpenAI Live HTTP Server Mux over `decision-head-runtime`.
 ;; HTTP 400 validation failures increment `rejected-count` atomically without
 ;; acquiring `rt.mu` so invalid requests never stall behind GPU execution.
-(def (make-live-decision-head-http-mux (rt : live-decision-head-runtime))
+(def (make-live-decision-head-http-mux (rt : decision-head-runtime))
   (let ((seq (make-atomic-fxbox 0))
-        (mname (live-decision-head-runtime-model-name rt)))
+        (mname (decision-head-runtime-model-name rt)))
     (def (handle-health _req resp)
       (poll-serve-dynamic-config-throttled!)
       (write-json-response! resp OK
         (hash ("status" "ok")
               ("model" mname)
               ("admitted_routes" 5)
-              ("decision_head" (live-decision-head-runtime-telemetry rt)))))
+              ("decision_head" (decision-head-runtime-telemetry rt)))))
     (def (handle-models _req resp)
       (host-http-response-write! resp OK '(("Content-Type" . "application/json"))
                                  (encode-openai-model-list-json-u8 mname (now-epoch-s) "kontinuum")))
@@ -170,11 +170,11 @@
       (poll-serve-dynamic-config-throttled!)
       (write-json-response! resp OK
         (hash ("model" mname)
-              ("decision_head" (live-decision-head-runtime-telemetry rt)))))
+              ("decision_head" (decision-head-runtime-telemetry rt)))))
     (def (handle-gen (is-chat? : :boolean))
       (lambda (req resp)
         (poll-serve-dynamic-config-throttled!)
-        (if (live-decision-head-runtime-closed? rt)
+        (if (decision-head-runtime-closed? rt)
           (write-openai-error! resp Service-Unavailable
             "DecisionHead runtime is shut down"
             "server_error"
@@ -191,9 +191,9 @@
                      (sid     (json-get obj "session_id")))
                 (unless (or (try-serve-causal-ir-request!
                               resp is-chat? stream? req-id mname obj rt
-                              live-decision-head-runtime-head
-                              live-decision-head-runtime-sess
-                              live-decision-head-runtime-mu)
+                              decision-head-runtime-head
+                              decision-head-runtime-sess
+                              decision-head-runtime-mu)
                             (try-serve-decision-head-request! resp is-chat? stream? req-id mname obj sid rt))
                   (if (not (%dh-gpu-admissible-now? rt))
                     (begin
@@ -216,10 +216,10 @@
                                             (port-num : :fixnum)
                                             (dtype-req : :string := "q4_0")
                                             (max-seq : :fixnum := 4096))
-  (let ((rt (open-live-decision-head-runtime model-dir #f dtype-req max-seq)))
-    (unless (live-decision-head-runtime? rt)
+  (let ((rt (open-decision-head-runtime model-dir #f dtype-req max-seq)))
+    (unless (decision-head-runtime? rt)
       (error "start-live-decision-head-http-server!: failed to mount DecisionHead runtime" model-dir))
-    (set-default-live-decision-head-runtime! rt)
+    (set-default-decision-head-runtime! rt)
     (let ((httpd (host-http-server-start!
                    mux: (make-live-decision-head-http-mux rt)
                    log: (make-quiet-http-log-sink)
@@ -241,7 +241,7 @@
   score-bounds-valid?:    decision-head-score-bounds-valid?
   clamp-chat-slice-us:    decision-head-clamp-vsync-chat-slice-us
   encode-policy-state:    decision-head-runtime-policy-state-encode
-  telemetry:              (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
+  telemetry:              (lambda () (decision-head-runtime-telemetry (default-decision-head-runtime))))
 
 (defmethod/tracked (engine-contract-admissible? (eng (prototype DecisionHeadAdapterEngine.)) ctx)
   (qualifier contract-and)
@@ -288,7 +288,7 @@
 (.def (DecisionHeadTelemetryCollector. self [TelemetryCollectorBase.])
   feature-name:        'decision-head-adapter-telemetry
   implementation-name: 'atomic-decision-head-adapter-telemetry-collector
-  collect:             (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
+  collect:             (lambda () (decision-head-runtime-telemetry (default-decision-head-runtime))))
 
 (define-pipeline-stage DecisionHeadValidationStage. (GuardStageMixin.)
   (feature: 'decision-head-validation-stage)

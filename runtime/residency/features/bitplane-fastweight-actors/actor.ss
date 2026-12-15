@@ -10,7 +10,7 @@
 ;;; online symbolic fast-weight distillation kernel:
 ;;;   - Eliminates all 3 per-request thread spawns (`serve-turn`, `distill-rule`,
 ;;;     `distill-observation`) via a persistent hardware-adaptive
-;;;     `native-actor-dispatch-pool`.
+;;;     `actor-dispatch-pool`.
 ;;;   - Gates supervisor startup on an explicit `sup-ready` completion barrier.
 ;;;   - Executes strict 4-step Drain-Before-Stop before closing the lease ledger
 ;;;     and owned child M-Cone supervisor.
@@ -98,7 +98,7 @@
                                       (mcone-sup :? mcone-hole-supervisor := #f)
                                       (lease-totals : :list := '(65536 65536 4096 1024)))
   => bitplane-fw-kernel-supervisor
-  (let-values (((fw-iface fw-raw) (make-live-symbolic-fastweight-store-iface)))
+  (let-values (((fw-iface fw-raw) (make-symbolic-fastweight-store-iface)))
     (let* ((bb        (or backbone (epistemic-backbone-create)))
            (creg      (make-parked-continuation-registry))
            (ms        (or mcone-sup (start-mcone-hole-supervisor! backbone: bb)))
@@ -121,7 +121,7 @@
                     (<- protocol: proto:/kontinuum-bitplane-fastweight
                         (['serve-turn treq]
                          (let ((in-env @envelope))
-                           (native-actor-dispatch-pool-submit-reply!
+                           (actor-dispatch-pool-submit-reply!
                              dpool in-env
                              (lambda ()
                                (execute-bitplane-fw-turn-actor!
@@ -131,7 +131,7 @@
                          (loop))
                         (['distill-rule rule proposer endorser root-valid?]
                          (let ((in-env @envelope))
-                           (native-actor-dispatch-pool-submit-reply!
+                           (actor-dispatch-pool-submit-reply!
                              dpool in-env
                              (lambda ()
                                (%run-lane-b-distill-rule!
@@ -144,7 +144,7 @@
                          (loop))
                         (['distill-observation reg prompt out cmask prop endr]
                          (let ((in-env @envelope))
-                           (native-actor-dispatch-pool-submit-reply!
+                           (actor-dispatch-pool-submit-reply!
                              dpool in-env
                              (lambda ()
                                (%run-lane-b-distill-observation!
@@ -190,11 +190,11 @@
                                   (inv-cone-mask    . ,(:- (struct-atomic-ref bitplane-fw-kernel-supervisor sp inv-cone-slot acquire) :fixnum))
                                   (fastweight-rules . ,rc)
                                   (turns-processed  . ,(:- (struct-atomic-ref bitplane-fw-kernel-supervisor sp turns-slot acquire) :fixnum))
-                                  (dispatch-workers . ,(native-actor-dispatch-pool-worker-count dpool))
+                                  (dispatch-workers . ,(actor-dispatch-pool-worker-count dpool))
                                   (lease-conserved? . ,(lease-ledger-conserved? ledger)))))
                          (loop))
                         (['shutdown]
-                         (native-actor-dispatch-pool-close! dpool)
+                         (actor-dispatch-pool-close! dpool)
                          (struct-atomic-fx-set! bitplane-fw-kernel-supervisor sp closed-slot 1 release)
                          (--> 'shutdown-ok))))))
               '() 'kontinuum-bitplane-fastweight-supervisor #f))
@@ -208,15 +208,15 @@
       sup)))
 
 (def (bitplane-fw-kernel-call (sup : bitplane-fw-kernel-supervisor) msg (timeout-s : :real := 15.0))
-  (native-actor-direct-call (:- (bitplane-fw-kernel-supervisor-peer sup) Peer)
+  (actor-direct-call (:- (bitplane-fw-kernel-supervisor-peer sup) Peer)
                             msg proto:/kontinuum-bitplane-fastweight
                             timeout: timeout-s))
 
 (def (stop-bitplane-fw-kernel-supervisor! (sup : bitplane-fw-kernel-supervisor)) => :void
   (unless (bitplane-fw-kernel-supervisor-closed? sup)
     (let ((dpool (bitplane-fw-kernel-supervisor-dispatch-pool sup)))
-      (when (native-actor-dispatch-pool? dpool)
-        (native-actor-dispatch-pool-close! (:- dpool native-actor-dispatch-pool))))
+      (when (actor-dispatch-pool? dpool)
+        (actor-dispatch-pool-close! (:- dpool actor-dispatch-pool))))
     (with-catch (lambda (_e) (void))
                 (lambda () (bitplane-fw-kernel-call sup ['shutdown] 5.0)))
     (struct-atomic-fx-set! bitplane-fw-kernel-supervisor sup closed-slot 1 release)

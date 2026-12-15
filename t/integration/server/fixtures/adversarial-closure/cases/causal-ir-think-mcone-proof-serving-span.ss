@@ -119,7 +119,7 @@
              (lg  (mcone-hole-supervisor-lease-ledger sup)))
         (unwind-protect
           (let-values (((bw _cb) (%make-mem-bw)))
-            (let-values (((em _raw) (make-live-sse-span-emitter-iface bw 0)))
+            (let-values (((em _raw) (make-sse-span-emitter-iface bw 0)))
               (let* ((dag-ok  (decompose-turn-holes MConeHoleEngine. MConeCodingEditRegime.
                                 `((hole-template . "head {{HOLE:h0:identifier:4}} mid {{HOLE:h1:identifier:4}} tail")
                                   (dred-epoch . ,(epistemic-backbone-dred-epoch bb)))))
@@ -240,7 +240,7 @@
         (check (not (eq? sd5 sd6)) => #t))
       ;; 2. LiveSseSpanEmitter blocks ALL delta/final writes after [DONE]!
       (let-values (((bw cb) (%make-mem-bw)))
-        (let-values (((em-iface raw) (make-live-sse-span-emitter-iface bw 0)))
+        (let-values (((em-iface raw) (make-sse-span-emitter-iface bw 0)))
           (using (em em-iface :- SpanEmitterIface)
             (check (> (em.emit-delta! "req-1" "mock" #t "hello") 0) => #t)
             (check (> (em.emit-done!) 0) => #t)

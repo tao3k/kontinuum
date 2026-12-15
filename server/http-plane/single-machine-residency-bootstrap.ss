@@ -253,7 +253,7 @@
             (when old-mp  (with-catch void (lambda () (.call old-mp .close!))))))
         lh))))
 
-;; Gate `install-live-decision-head-runtime!` strictly through `MemoryFloorGovernor`.
+;; Gate `install-decision-head-runtime!` strictly through `MemoryFloorGovernor`.
 ;; Returns `(values rt-or-#f admitted? reason)`.
 (def (admit-and-install-aux-decision-track! (binding : single-machine-residency-binding)
                                             (model-dir : :string)
@@ -279,10 +279,10 @@
              (values #f #f 'aux-gguf-missing))
            (let* ((gbytes (if (fx> (%file-size-bytes-safe gguf) 0) (%file-size-bytes-safe gguf) (* 512 1024 1024)))
                   (aspec  (derive-aux-decision-floor-spec 'aux-decision gbytes gdn-slots max-seq))
-                  (rt     (install-live-decision-head-runtime!
+                  (rt     (install-decision-head-runtime!
                             model-dir decision-head dtype-req max-seq
                             floor-gov: fg model-spec: aspec)))
-             (if (live-decision-head-runtime? rt)
+             (if (decision-head-runtime? rt)
                (begin
                  ;; Register admitted aux track into `track-switcher` so single-active
                  ;; hibernation & shadow-preserved track switching see the live aux track!
@@ -290,8 +290,8 @@
                    (when (track-switch-coordinator? sw)
                      (track-switcher-register-track!
                        sw 'aux-decision 'aux
-                       (lambda () (live-decision-head-runtime-hibernate! rt))
-                       (lambda () (live-decision-head-runtime-rehydrate! rt))
+                       (lambda () (decision-head-runtime-hibernate! rt))
+                       (lambda () (decision-head-runtime-rehydrate! rt))
                        #f #f)))
                  (set! (single-machine-residency-binding-aux-admitted? binding) #t)
                  (set! (single-machine-residency-binding-aux-reason binding) 'admitted)

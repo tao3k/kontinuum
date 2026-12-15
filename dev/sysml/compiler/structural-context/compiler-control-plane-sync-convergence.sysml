@@ -14,7 +14,7 @@ package KontinuumCompilerControlPlaneSyncConvergence {
   private import ScalarValues::*;
 
   requirement def LiveEvolutionAtomicHandleAndOwnedAdmissionReq {
-    doc /* REQ-CCMS-1: `compiler/live-evolution/objects.ss` MUST replace all raw
+    doc /* REQ-CCMS-1: `compiler/evolution/objects.ss` MUST replace all raw
            `mutex-lock!`/`mutex-unlock!` calls in `admit-candidate-envelope!` and
            `epoch-store-recreate-worker!` with native `:std/sync/mutex-guard`
            `with-owned-mutex-wait` so solver faults or continuation escapes never
@@ -25,7 +25,7 @@ package KontinuumCompilerControlPlaneSyncConvergence {
   }
 
   requirement def WaitFreeDatalogDclAndContinuationEscapeSafetyReq {
-    doc /* REQ-CCMS-2: `compiler/stratum-graph-kv/ascent-live.ss`,
+    doc /* REQ-CCMS-2: `compiler/stratum-graph-kv/ascent-engine.ss`,
            `server/continuation-plane/continuation-demand-ascent.ss`, and
            `server/delimited-control/ascent-workflow-planner.ss` MUST replace all
            four unsynchronized bare-`set!` Datalog program caches

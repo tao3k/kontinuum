@@ -15,7 +15,7 @@
         :clan/poo/object
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/init
-        (only-in :tao3k/kontinuum/compiler/live-evolution/types
+        (only-in :tao3k/kontinuum/compiler/evolution/types
                  CanonicalClientRouteType
                  AdmittedServerRouteType
                  CanonicalOpenAIGenerateRequestType)

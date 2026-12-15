@@ -17,7 +17,7 @@
 ;;;     worker shards in `dispatch-distributed-tree-race!`, `dispatch-calm-quorum!`,
 ;;;     and `%dispatch-cancel-race-epoch!` via zero-thread `DirectReplyPeer`
 ;;;     callbacks + deterministic timeout waiter reclamation (and lazy persistent
-;;;     `native-actor-dispatch-pool` fallback for mock `ActorHost`s, ZERO `spawn/name`).
+;;;     `actor-dispatch-pool` fallback for mock `ActorHost`s, ZERO `spawn/name`).
 
 (import :std/actor
         :std/actor/state
@@ -51,18 +51,18 @@
 
 ;; Lazy persistent `actor-dispatch-pool` installed via lock-free inline CAS
 ;; on `cluster-state.fallback-pool` (zero raw mutexes, exact-once winner).
-(def (%cluster-fallback-pool! (s : cluster-state)) => native-actor-dispatch-pool
+(def (%cluster-fallback-pool! (s : cluster-state)) => actor-dispatch-pool
   (let ((cur (struct-atomic-ref cluster-state s fallback-pool acquire)))
-    (if (native-actor-dispatch-pool? cur)
-      (:- cur native-actor-dispatch-pool)
-      (let ((cand (start-native-actor-dispatch-pool!
+    (if (actor-dispatch-pool? cur)
+      (:- cur actor-dispatch-pool)
+      (let ((cand (start-actor-dispatch-pool!
                     'kont-cluster-remote-fallback
                     actor-host: s.actor-host)))
         (if (eq? (struct-atomic-cas! cluster-state s fallback-pool cur cand acquire-release) cur)
           cand
           (let ((again (struct-atomic-ref cluster-state s fallback-pool acquire)))
-            (native-actor-dispatch-pool-close! cand)
-            (:- again native-actor-dispatch-pool)))))))
+            (actor-dispatch-pool-close! cand)
+            (:- again actor-dispatch-pool)))))))
 
 (def (%cancel-tracked-waiters! (eh : ensemble-actor-host) (rnames : :vector)) => :void
   (let ((n (vector-length rnames)))
@@ -205,7 +205,7 @@
         (unless (ensemble-host-send-if-connected! eh env)
           (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))))
      (else
-      (native-actor-dispatch-pool-submit-reply!
+      (actor-dispatch-pool-submit-reply!
         (%cluster-fallback-pool! s)
         #f
         (lambda ()
@@ -338,7 +338,7 @@
                                       (when (string? rn)
                                         (vector-set! tracked-rnames idx rn)))))))
                              (else
-                              (native-actor-dispatch-pool-submit-reply!
+                              (actor-dispatch-pool-submit-reply!
                                 (%cluster-fallback-pool! s)
                                 #f
                                 (lambda ()
@@ -478,7 +478,7 @@
                               (when (string? rn)
                                 (vector-set! tracked-rnames i rn)))))))
                      (else
-                      (native-actor-dispatch-pool-submit-reply!
+                      (actor-dispatch-pool-submit-reply!
                         (%cluster-fallback-pool! s)
                         #f
                         (lambda ()

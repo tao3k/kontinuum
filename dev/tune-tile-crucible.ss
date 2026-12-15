@@ -178,7 +178,7 @@
 
 (def (%maybe-run-calibration-or-recovery! opt warmup iters mock? req-hw?)
   (let ((plat-sym (string->symbol (hash-get opt 'platform)))
-        (act      (if mock? (make-deterministic-mock-tape-actuator) LiveMetalTapeActuator.))
+        (act      (if mock? (make-deterministic-mock-tape-actuator) MetalTapeActuator.))
         (fb-pol   (if req-hw? 'require-hardware 'pareto-model-when-unavailable)))
     (cond
       ((hash-get opt 'capture-calibration)
@@ -221,11 +221,11 @@
         (if (or (hash-get opt 'measure-wave)
                 (hash-get opt 'compare-cross-tier)
                 (hash-get opt 'compare-all-tiers))
-      (let* ((hw-live?   (and (not mock?) (fx= ((.@ LiveMetalTapeActuator. is-healthy)) 1)))
+      (let* ((hw-live?   (and (not mock?) (fx= ((.@ MetalTapeActuator. is-healthy)) 1)))
              (_guard     (when (and req-hw? (not hw-live?))
                            (error "--require-hardware set but live Metal GPU blind-tape actuator is offline")))
              (act        (if hw-live?
-                           LiveMetalTapeActuator.
+                           MetalTapeActuator.
                            (make-deterministic-mock-tape-actuator)))
              (wp-name    (or (hash-get opt 'wave-preset) "decode-shortlist"))
              (wspec      (or (resolve-wave-timing-preset wp-name)
@@ -329,7 +329,7 @@
                               spec1))
                (act         (if mock?
                               (make-deterministic-mock-tape-actuator)
-                              LiveMetalTapeActuator.))
+                              MetalTapeActuator.))
                (fb-pol      (if req-hw? 'require-hardware 'pareto-model-when-unavailable))
                (adpt        (run-crucible-platform-adaptation!
                               spec2

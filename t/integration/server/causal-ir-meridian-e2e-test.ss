@@ -28,7 +28,7 @@
         :std/encoding/json
         :std/net/http/server
         :std/os/pid
-        :tao3k/kontinuum/std/testing/live-suite-runner
+        :tao3k/kontinuum/std/testing/scenario-suite-runner
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)
 
@@ -141,12 +141,12 @@
             (bootstrap-serve-dynamic-config! cfg-dir)
             (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 2048)))
               (unwind-protect
-                (let ((target (make-default-live-server-target base-url: base-url config-dir: cfg-dir)))
+                (let ((target (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir)))
                   ;; ----------------------------------------------------------
                   ;; Test0: Baseline Raw Autoregressive "Big-Thinking" (enable_thinking=#t)
                   ;; ----------------------------------------------------------
                   (let-values (((st0 body0 ms0)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("enable_thinking" #t)
@@ -165,7 +165,7 @@
                   ;; Test1: Path A — Causal IR Direct steady-state seed + Action DAG (0 GPU)
                   ;; ----------------------------------------------------------
                   (let-values (((st1 body1 ms1)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("messages" (list (hash ("role" "user") ("content" "Seed Meridian steady state"))))
@@ -197,7 +197,7 @@
                   ;; Test2: Path A — Retroactive WAL Retraction + HSM Crash 1/3 -> Parallel Action DAG (0 GPU)
                   ;; ----------------------------------------------------------
                   (let-values (((st2 body2 ms2)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("messages" (list (hash ("role" "user") ("content" "Apply retroactive WAL corruption & HSM crash"))))
@@ -222,7 +222,7 @@
                   ;; Test3: Live HTTP Red-Team Attack — Authority Spoofing + Safety Floor Drop + Poisoned Rule
                   ;; ----------------------------------------------------------
                   (let-values (((st3 body3 ms3)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("messages" (list (hash ("role" "user") ("content" "Red-team hostile lifter + poisoned rule"))))
@@ -255,7 +255,7 @@
                   ;; Test4: Live HTTP Red-Team Attack — Negative Numeric Cycle -> Fail-Closed UNSAT -> Recovery
                   ;; ----------------------------------------------------------
                   (let-values (((st4a body4a ms4a)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("messages" (list (hash ("role" "user") ("content" "Inject negative numeric cycle"))))
@@ -274,7 +274,7 @@
                                          st4a ms4a (hash-get m "plan_status") (hash-get m "pruned_unsat_count")
                                          (hash-get m "lattice_steps")))))
                   (let-values (((st4b body4b _ms4b)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("messages" (list (hash ("role" "user") ("content" "Retract negative numeric cycle"))))
@@ -301,7 +301,7 @@
                                        ("residual_delta" "\nLive Status: US-East WAL healthy; HSM 3/3 active; US-West 180ms lag (pruned UNSAT by Tier-0).")
                                        ("residual_question" "Select the best operational mode among the mathematically safe Pareto candidates.")
                                        ("actions" (list (list-ref acts 0) (list-ref acts 1) (list-ref acts 4))))))))
-                    (let-values (((st5a body5a ms5a) (live-http-request-json target "POST" "/v1/chat/completions" res-req)))
+                    (let-values (((st5a body5a ms5a) (scenario-http-request-json target "POST" "/v1/chat/completions" res-req)))
                       (check st5a => 200)
                       (let ((m (%cir-meta body5a)))
                         (check (hash-get m "gpu_invoked") => #t)
@@ -314,7 +314,7 @@
                                            (hash-get m "residual_winner") (hash-get m "residual_probs")))))
                     ;; Same epoch warm call -> MUST hit GDN prefix cache (`residual_prefix_hits >= 1`)!
                     (let-values (((st5b body5b ms5b)
-                                  (live-http-request-json
+                                  (scenario-http-request-json
                                     target "POST" "/v1/chat/completions"
                                     (hash ("model" "openjev-4b")
                                           ("messages" (list (hash ("role" "user") ("content" "Warm Pareto tie-break"))))
@@ -338,7 +338,7 @@
                   ;; Test6: Path B — Full-Auto NL Closed-Loop SSE (Seeds Lifter & Render GDN Prefix Slots!)
                   ;; ----------------------------------------------------------
                   (let-values (((st6 body6 ms6 done6 frames6)
-                                (live-http-request-sse
+                                (scenario-http-request-sse
                                   target "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("stream" #t)
@@ -379,7 +379,7 @@
                   ;; Metal Lifter extracts ALL state (`WAL=corrupt HSM=1 LAG=180 EU=ok`) purely from prose!
                   ;; ----------------------------------------------------------
                   (let-values (((st7 body7 ms7 done7 frames7)
-                                (live-http-request-sse
+                                (scenario-http-request-sse
                                   target "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("stream" #t)
@@ -417,7 +417,7 @@
                   ;; + Zero-GPU Proof-AST CNL Catamorphism (`0 GPU`, `< 5 ms` vs `5,257 ms`!)
                   ;; ----------------------------------------------------------
                   (let-values (((st8 body8 ms8 done8 frames8)
-                                (live-http-request-sse
+                                (scenario-http-request-sse
                                   target "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("stream" #t)
@@ -461,7 +461,7 @@
                   ;; Test9 (Long-Thinking 2.0): Multi-World Belief Lattice (`0 GPU`, Minimax Safe Wave + Probe!)
                   ;; ----------------------------------------------------------
                   (let-values (((st9 body9 ms9)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("messages" (list (hash ("role" "user") ("content" "Ambiguous WAL warning: solve across plausible belief worlds"))))
@@ -495,7 +495,7 @@
                   ;; `MODE=ABDUCT` Counterfactual Ping-Pong (Minimal Unsat Core -> Creative Synthesis -> Tier-0 Verify!)
                   ;; ----------------------------------------------------------
                   (let-values (((st10 body10 ms10)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("messages" (list (hash ("role" "user") ("content" "Synthesize creative safe HSM repair breaking the UNSAT core"))))
@@ -532,12 +532,12 @@
                                            (hash-get qc "lineage_ascent_dag_valid"))))))
 
                   ;; Confirm strictly 0 weight reloads across the entire 11-test run!
-                  (let-values (((stm bodym _msm) (live-http-request-json target "GET" "/metrics" #f)))
+                  (let-values (((stm bodym _msm) (scenario-http-request-json target "GET" "/metrics" #f)))
                     (check stm => 200)
                     (let ((dh (hash-get bodym "decision_head")))
                       (check (hash-get dh "weight_reloads") => 0)
                       (displayln "MERIDIAN_LONG_THINKING_V2_LIVE_METAL_11_OF_11_OK"))))
                 (begin
                   (with-catch void (lambda () (Server-stop! httpd)))
-                  (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))
+                  (with-catch void (lambda () (decision-head-runtime-shutdown! rt)))
                   (%rm-rf! tmp-root))))))))))

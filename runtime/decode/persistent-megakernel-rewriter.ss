@@ -39,7 +39,7 @@
         "device-program.ss"
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
-        "gpu-native-weight-arena.ss"
+        "gpu-weight-arena.ss"
         "persistent-megakernel-matcher.ss")
 
 (export

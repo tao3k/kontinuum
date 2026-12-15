@@ -89,10 +89,10 @@
 
           ;; 4. Live end-to-end server staging + CAS disk cache cold -> warm promotion
           (let* ((cdir ".cache/msl-staging-bench-adr0053")
-                 (evo1 (make-live-evolution-engine 16 4)))
+                 (evo1 (create-evolution-engine 16 4)))
             (evolution-engine-reset-worker! evo1)
             (let* ((s1   (stage-and-promote-model-kernels! eng model evo1 #t cdir))
-                   (evo2 (make-live-evolution-engine 16 4))
+                   (evo2 (create-evolution-engine 16 4))
                    (s2   (stage-and-promote-model-kernels! eng model evo2 #f cdir)))
               (unless (and (= (hash-get s1 "synthesized") 10)
                            (= (hash-get s1 "promoted") 10)

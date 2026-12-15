@@ -6,7 +6,7 @@ SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 `LeanPoo.Quint` POO Single-Source-of-Truth Specification for Native `EMUU-KV`
-Non-Prefix Structural Slab Reuse (`emmu-native-arena` Plane-A Seqlock + DRed +
+Non-Prefix Structural Slab Reuse (`emmu-direct-arena` Plane-A Seqlock + DRed +
 1-CB Metal Blit + `EpistemicChatIcsEmmuKv`):
 - Plane-A seqlock `domain-tag` tenant fence + DRed bit-1 invalidation +
   thermodynamic phase transitions (`free`/`plasma`/`liquid`/`crystalline`).

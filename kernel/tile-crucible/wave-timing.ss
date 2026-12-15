@@ -468,7 +468,7 @@
 
 (def (measure-operator-wave-boundary!
        wave-spec (sync-mode : :symbol)
-       actuator: (act LiveMetalTapeActuator.) warmup-iters: (warmup 1)
+       actuator: (act MetalTapeActuator.) warmup-iters: (warmup 1)
        timed-iters: (iters 3) max-rot: (max-rot 4) limits: (lims DefaultDistortionRiskLimits.))
   (let* ((B         (.@ wave-spec batch-m))    (K-in    (.@ wave-spec dim-in))
          (N-mid     (.@ wave-spec dim-mid))    (N-out   (.@ wave-spec dim-out))
@@ -580,7 +580,7 @@
 
 (def (compare-wave-boundary-modes!
        (wave-spec DefaultDecodeSubgraphWaveSpec.)
-       actuator:     (act LiveMetalTapeActuator.)
+       actuator:     (act MetalTapeActuator.)
        modes:        (modes '(completion-drain tile-lamport-overlap anti-preempt-delayed fused-in-register))
        warmup-iters: (warmup 1)
        timed-iters:  (iters 3)

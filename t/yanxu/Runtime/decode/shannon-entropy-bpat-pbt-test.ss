@@ -10,7 +10,7 @@
         (only-in :clan/poo/object .@ .call .cc)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
@@ -24,7 +24,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
@@ -111,12 +111,12 @@
       (check (= +q4gpu-tile-total-bytes+ (* (/ (* +q4gpu-tile-n+ +q4gpu-tile-k+) 32) 18)) => #t)
       (for-each
         (lambda (L)
-          (let ((ast (emit-gpu-native-quant-tiles-ast L)))
+          (let ((ast (emit-gpu-quant-tiles-ast L)))
             (check (= (length ast) 16) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       ;; Portable base lowering MUST emit zero vendor GPU tokens!
-      (let ((base-ast (emit-gpu-native-quant-tiles-ast TileLoweringBase.)))
+      (let ((base-ast (emit-gpu-quant-tiles-ast TileLoweringBase.)))
         (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
 
     (test-case "5. EAGLE-3 + 72 KiB 18K FR-Spec 5-backend lowering, budget guard & dedup (REQ-SEB-7/8)"
@@ -525,11 +525,11 @@
       ;; 5-backend portable lowering of `Q4GpuTileGluOp` (unified `256t` parallel `Wg`/`Wu` for `bm=8` & `bm=16`)
       (for-each
         (lambda (L)
-          (let ((ast (emit-gpu-native-quant-tiles-ast L)))
+          (let ((ast (emit-gpu-quant-tiles-ast L)))
             (check (> (length ast) 10) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
-      (check (%sexp-contains-sym? (emit-gpu-native-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      (check (%sexp-contains-sym? (emit-gpu-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
       ;; Non-recurrent `K=16..64` admitted vs recurrent `K=16/32/64` rejected (`> 512 MiB` UMA cap)
       (check (= +mimo-coalescer-max-streams-non-recurrent+ 64) => #t)
       (check (mimo-coalesce-plan-admissible? #f 16 17 80 2048) => #t)
@@ -612,7 +612,7 @@
       (check (%sexp-contains-sym? (emit-moe-gdn-decode-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
       (let* ((gdn-ast (emit-moe-gdn-decode-tiles-ast MetalTileLowering.))
              (gnames  (map cadr gdn-ast))
-             (q4-ast  (emit-gpu-native-quant-tiles-ast MetalTileLowering.))
+             (q4-ast  (emit-gpu-quant-tiles-ast MetalTileLowering.))
              (qnames  (map cadr q4-ast)))
         (check (and (memq 'mg_gdn_recurrence_narrow_b gnames) #t) => #t)
         (check (and (memq 'mg_gdn_recurrence_tree_narrow_b gnames) #t) => #t)

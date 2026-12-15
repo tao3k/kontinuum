@@ -88,8 +88,8 @@
          (rogue-did   "did:kontinuum:rogue-mallory")
          (trusted     (list beta-did gamma-did))
          (eff-act     (if (and (string=? act-mode "hardware")
-                               (fx= ((.@ LiveMetalTapeActuator. is-healthy)) 1))
-                        LiveMetalTapeActuator.
+                               (fx= ((.@ MetalTapeActuator. is-healthy)) 1))
+                        MetalTapeActuator.
                         (make-deterministic-mock-tape-actuator)))
          ;; 1. Node-Beta (`macos-apple-pro`, 32 KiB SRAM) crystallizes 3 Pareto operator families
          (beta-bdir   (path-expand "beta-apple-bundle" bundle-root))

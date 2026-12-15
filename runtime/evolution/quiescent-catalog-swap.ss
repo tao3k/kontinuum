@@ -181,7 +181,7 @@
     (let* ((mach0 (validate-machine-profile!
                     (or init-mach-opt (active-machine-profile))))
            (eng   (or eng-opt
-                      (make-live-evolution-engine 16 4 (default-noop-evolution-hw-actuator))))
+                      (create-evolution-engine 16 4 (default-noop-evolution-hw-actuator))))
            (fence (turn-config-fence-create gdn-cap #t +TQCE-PROJ-DFA+))
            (ep0   (hash-ref (evolution-engine-epoch-snapshot eng) "epoch_id" 1))
            (snap0 (%make-snapshot 1 (turn-config-fence-live-gen fence) ep0

@@ -4,7 +4,7 @@
 ;;;
 ;;; Pure-Scheme Cold-Arena K-Major `Q4_0_GPU` Weight Manager &
 ;;; Pareto `0-ULP` Multi-Op Fusion Rewriter
-;;; (`runtime/decode/gpu-native-weight-arena.ss`).
+;;; (`runtime/decode/gpu-weight-arena.ss`).
 ;;;
 ;;; Architectural Guarantees (Lean 4 Theorem 24 + Quint Red/Blue Verified):
 ;;;   - ZERO C/FFI edits, ZERO `c-ast`/`gpu-dsl` imports, ZERO `Any`, ZERO raw mutex.

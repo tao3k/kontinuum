@@ -325,7 +325,7 @@
         (let ((after-rf (cdr (assq 'reply-delivery-faults (adaptive-actor-telemetry-snapshot)))))
           (check (fx= after-rf (fx+ before-rf 1)) => #t)))
       ;; 3. Serving convergence telemetry snapshot exposes shutdown-faults
-      (check (pair? (assq 'shutdown-faults (live-convergence-telemetry-snapshot))) => #t)
+      (check (pair? (assq 'shutdown-faults (serving-convergence-telemetry-snapshot))) => #t)
       ;; 4. Concurrent 8-thread reads across all materialized concurrency/actor-protocol POO prototypes
       (let* ((errs (make-atomic-fxbox 0))
              (ths  (map (lambda (_i)
@@ -336,7 +336,7 @@
                                   (unless (and (eq? (.@ AdaptiveActorPolicy. scheduler-tier) 'p-core-optimal)
                                                (eq? (.@ AdaptiveActorTelemetryCollector. feature-name)
                                                     'adaptive-supervised-actor-protocol-telemetry)
-                                               (fx= (.@ NativeServingSupervisorPolicy. max-coordinator-shards) 64)
+                                               (fx= (.@ ServingSupervisorPolicy. max-coordinator-shards) 64)
                                                (eq? (.@ TopicDirectoryPolicyBase. feature-name) 'topic-directory)
                                                (eq? (.@ LockFreeCowTopicDirectoryPolicy. policy-id)
                                                     'lock-free-cow-topic-directory)
@@ -348,8 +348,8 @@
                                                     'compute-plane-three-lane-executor)
                                                (eq? (.@ ComputePlaneExecutorTelemetryCollector. feature-name)
                                                     'compute-plane-executor-telemetry)
-                                               (eq? (.@ LiveConvergenceActorCollector. feature-name)
-                                                    'live-convergence-actor-telemetry))
+                                               (eq? (.@ ServingConvergenceActorCollector. feature-name)
+                                                    'serving-convergence-actor-telemetry))
                                     (atomic-fxbox-fetch-add! errs 1 (memory-order acquire-release)))
                                   (lp (fx+ k 1)))))))
                         '(0 1 2 3 4 5 6 7))))

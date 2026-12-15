@@ -30,5 +30,5 @@
     'concurrency/actor-dispatch-pool-feature
     'actor-dispatch-pool
     'concurrency-actor-dispatch-pool
-    'concurrency-persistent-native-actor-dispatch-pool-and-direct-forward-reply
+    'concurrency-persistent-actor-dispatch-pool-and-direct-forward-reply
     required-export-slot: 'actor-dispatch-pool-iface))

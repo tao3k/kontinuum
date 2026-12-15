@@ -148,17 +148,17 @@
                                         (list (make-lsb-upgrade-request "pbt" 0 probe 1)))))))
                       (lsb-upgrade-result-final-tok (:- res lsb-upgrade-result)))))
                  (eff-f (compute-dfa-auto-spec-cap raw-f 16 16 4))
-                 (trace (make-live-convergence-trace-recorder-empty)))
-            (record-live-convergence-trace-event!
-              trace (make-live-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t))
-            (record-live-convergence-trace-event!
-              trace (make-live-convergence-trace-event
+                 (trace (make-serving-convergence-trace-recorder-empty)))
+            (record-serving-convergence-trace-event!
+              trace (make-serving-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t))
+            (record-serving-convergence-trace-event!
+              trace (make-serving-convergence-trace-event
                       'serve-tier 'tier-4-kbp-progressive eff-f 16 4 0
                       (fx- (msb-plane-probe-top-logit probe) (msb-plane-probe-runner-logit probe))
                       (msb-plane-probe-msb-err-bound probe)
                       0 (if skip? 0 2048) 0 #t 1 0 #t))
             (let-values (((ref-ok? _rsn)
-                          (verify-live-convergence-refinement-trace (live-convergence-trace-recorder-events trace))))
+                          (verify-serving-convergence-refinement-trace (serving-convergence-trace-recorder-events trace))))
               (and (fx= got-idx ref-idx)
                    (fx<= (fx* eff-f 4) 16)
                    ref-ok?)))))))
@@ -220,10 +220,10 @@
                    (msb-plane-probe-runner-logit pr)
                    (msb-plane-probe-msb-err-bound pr))
                  => #t)
-          (check (atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane1-upgrades-b dec-raw)
+          (check (atomic-fxbox-ref (kbp-progressive-bitplane-decoder-plane1-upgrades-b dec-raw)
                                    (memory-order acquire))
                  => 0)
-          (check (atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane0-recomp-b dec-raw)
+          (check (atomic-fxbox-ref (kbp-progressive-bitplane-decoder-plane0-recomp-b dec-raw)
                                    (memory-order acquire))
                  => 0)))
       ;; 1b. Ambiguous matrix triggers additive Plane-1 upgrade (0 Plane-0 recompute) & recovers flip!
@@ -249,7 +249,7 @@
             (check (lsb-upgrade-result-status lr) => 'ok)
             (check (lsb-upgrade-result-final-tok lr) => 1)
             (check (lsb-upgrade-result-final-text lr) => "exact_lsb_winner")
-            (check (atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-plane0-recomp-b dec-raw)
+            (check (atomic-fxbox-ref (kbp-progressive-bitplane-decoder-plane0-recomp-b dec-raw)
                                      (memory-order acquire))
                    => 0)))))
 
@@ -308,9 +308,9 @@
             (check (vector-ref rb 2) => 3)
             (check (vector-ref rb 3) => 3)))))
 
-    (test-case "4. Supervised 5-Tier live-convergence-supervisor (Tier 4 -> Tier 3 -> Tier 1 -> Tier 0)"
-      (reset-live-convergence-telemetry!)
-      (let ((sup (start-live-convergence-supervisor!)))
+    (test-case "4. Supervised 5-Tier serving-convergence-supervisor (Tier 4 -> Tier 3 -> Tier 1 -> Tier 0)"
+      (reset-serving-convergence-telemetry!)
+      (let ((sup (start-serving-convergence-supervisor!)))
         (unwind-protect
           (let-values (((dec-if dec-raw) (%make-separated-kbp-decoder)))
             (let-values (((w-if b-if _act-raw)
@@ -318,112 +318,112 @@
                             dec-if dec-raw #f #f #f #f 999 1)))
               ;; 4a. Tier 4: Cold novelty -> KBP progressive Plane-0 skip
               (let-values (((em4 raw4) (make-sync-buffer-span-emitter-iface)))
-                (let ((rc4 (serve-live-convergence-turn!
+                (let ((rc4 (serve-serving-convergence-turn!
                              sup
-                             (make-live-convergence-turn-request
+                             (make-serving-convergence-turn-request
                                "t4-1" "qwen-test" #t "Explain quantum topology"
                                'cold-novelty 1 #t #t 2 em4 #f #f dec-if w-if b-if
                                %decode-test-tok '(999) (s64vector 64 100 100 1) 20000000 #f))))
-                  (check (live-convergence-turn-receipt-tier-served rc4) => 'tier-4-kbp-progressive)
-                  (check (live-convergence-turn-receipt-kbp-plane1-skipped? rc4) => #t)
-                  (check (live-convergence-turn-receipt-plane0-recomp-ops rc4) => 0)
-                  (check (live-convergence-turn-receipt-done-emitted-count rc4) => 1)
-                  (check (live-convergence-turn-receipt-refinement-ok? rc4) => #t)
+                  (check (serving-convergence-turn-receipt-tier-served rc4) => 'tier-4-kbp-progressive)
+                  (check (serving-convergence-turn-receipt-kbp-plane1-skipped? rc4) => #t)
+                  (check (serving-convergence-turn-receipt-plane0-recomp-ops rc4) => 0)
+                  (check (serving-convergence-turn-receipt-done-emitted-count rc4) => 1)
+                  (check (serving-convergence-turn-receipt-refinement-ok? rc4) => #t)
                   (check (sync-buffer-emitter-done-count raw4) => 1)))
               ;; 4b. Tier 3: DFA forced-span -> jumps deterministic JSON tool-call prefix
               (let-values (((ora-if _ora-raw) (%make-json-tool-dfa-oracle 16 4))
                            ((em3 raw3) (make-sync-buffer-span-emitter-iface)))
-                (let ((rc3 (serve-live-convergence-turn!
+                (let ((rc3 (serve-serving-convergence-turn!
                              sup
-                             (make-live-convergence-turn-request
+                             (make-serving-convergence-turn-request
                                "t3-1" "qwen-test" #t "Call edit tool now"
                                'tool-call 2 #t #f 6 em3 ora-if #f dec-if w-if b-if
                                %decode-test-tok '(999) (s64vector 64 100 100 1) 20000000 #f))))
-                  (check (live-convergence-turn-receipt-tier-served rc3) => 'tier-3-dfa-span-first)
-                  (check (fx>= (live-convergence-turn-receipt-dfa-forced-tokens rc3) 4) => #t)
-                  (check (live-convergence-turn-receipt-done-emitted-count rc3) => 1)
-                  (check (live-convergence-turn-receipt-refinement-ok? rc3) => #t)
+                  (check (serving-convergence-turn-receipt-tier-served rc3) => 'tier-3-dfa-span-first)
+                  (check (fx>= (serving-convergence-turn-receipt-dfa-forced-tokens rc3) 4) => #t)
+                  (check (serving-convergence-turn-receipt-done-emitted-count rc3) => 1)
+                  (check (serving-convergence-turn-receipt-refinement-ok? rc3) => #t)
                   (check (sync-buffer-emitter-done-count raw3) => 1)))
               ;; 4b2. Tier 2: Partial symbolic fast-weight -> Wave E Space-Like M-Cone Batched Hole-Fill!
               (let-values (((lits2 slots2) (compile-fastweight-pattern "patch {{VAR:fn:ident}} body")))
                 (bitplane-fw-supervisor-distill-rule!
-                  (live-convergence-supervisor-bitplane-fw-sup sup)
+                  (serving-convergence-supervisor-bitplane-fw-sup sup)
                   (make-symbolic-fast-weight-rule
                     "partial-mcone-1" 'coding-edit lits2 slots2
                     "(def ({{BIND:fn}}) {{HOLE:body:identifier}})"
                     -1 10 20 1 2 1 (make-atomic-fxbox 0))
                   10 20 #t))
               (let-values (((em2 raw2) (make-sync-buffer-span-emitter-iface)))
-                (let ((rc2 (serve-live-convergence-turn!
+                (let ((rc2 (serve-serving-convergence-turn!
                              sup
-                             (make-live-convergence-turn-request
+                             (make-serving-convergence-turn-request
                                "t2-1" "qwen-test" #t "patch foo_handler body"
                                'coding-edit 2 #t #f 8 em2 #f #f dec-if w-if b-if
                                %decode-test-tok '(999) (s64vector 64 100 100 1) 20000000 #f))))
-                  (check (live-convergence-turn-receipt-tier-served rc2) => 'tier-2-fastweight-mcone)
-                  (check (live-convergence-turn-receipt-output-text rc2) => "(def (foo_handler) gamma)")
-                  (check (live-convergence-turn-receipt-done-emitted-count rc2) => 1)
-                  (check (live-convergence-turn-receipt-refinement-ok? rc2) => #t)
+                  (check (serving-convergence-turn-receipt-tier-served rc2) => 'tier-2-fastweight-mcone)
+                  (check (serving-convergence-turn-receipt-output-text rc2) => "(def (foo_handler) gamma)")
+                  (check (serving-convergence-turn-receipt-done-emitted-count rc2) => 1)
+                  (check (serving-convergence-turn-receipt-refinement-ok? rc2) => #t)
                   (check (sync-buffer-emitter-done-count raw2) => 1)))
               ;; 4c. Tier 1: Promote complete symbolic fast-weight via async Lane-B, then hit brand-new prompt with 0 GPU waves!
-              (let ((br (live-convergence-supervisor-bridge sup)))
+              (let ((br (serving-convergence-supervisor-bridge sup)))
                 (let-values (((wep pep rep) (epistemic-bridge-epochs br)))
-                  (check (live-convergence-observe-completion-async!
+                  (check (serving-convergence-observe-completion-async!
                            sup 'coding-edit
                            "Rename handler alpha_fn in src/alpha.ss"
                            "(define (alpha_fn) \"src/alpha.ss\")"
                            4 wep pep rep)
                          => #t)
-                  (check (live-convergence-observe-completion-async!
+                  (check (serving-convergence-observe-completion-async!
                            sup 'coding-edit
                            "Rename handler beta_fn in src/beta.ss"
                            "(define (beta_fn) \"src/beta.ss\")"
                            4 wep pep rep)
                          => #t)
-                  (let ((fl (live-convergence-flush-lane-b! sup)))
+                  (let ((fl (serving-convergence-flush-lane-b! sup)))
                     (check (cdr (assq 'admitted fl)) => 1)
                     (check (cdr (assq 'stale-rejected fl)) => 0))))
               (let-values (((em1 raw1) (make-sync-buffer-span-emitter-iface)))
-                (let ((rc1 (serve-live-convergence-turn!
+                (let ((rc1 (serve-serving-convergence-turn!
                              sup
-                             (make-live-convergence-turn-request
+                             (make-serving-convergence-turn-request
                                "t1-1" "qwen-test" #t
                                "Rename handler gamma_fn in src/gamma.ss"
                                'coding-edit 4 #t #f 16 em1 #f #f dec-if w-if b-if
                                %decode-test-tok '(999) (s64vector 64 100 100 1) 20000000 #f))))
-                  (check (live-convergence-turn-receipt-tier-served rc1) => 'tier-1-fastweight-full)
-                  (check (live-convergence-turn-receipt-output-text rc1) => "(define (gamma_fn) \"src/gamma.ss\")")
-                  (check (live-convergence-turn-receipt-gpu-waves rc1) => 0)
-                  (check (live-convergence-turn-receipt-dram-bytes-read rc1) => 0)
-                  (check (live-convergence-turn-receipt-done-emitted-count rc1) => 1)
+                  (check (serving-convergence-turn-receipt-tier-served rc1) => 'tier-1-fastweight-full)
+                  (check (serving-convergence-turn-receipt-output-text rc1) => "(define (gamma_fn) \"src/gamma.ss\")")
+                  (check (serving-convergence-turn-receipt-gpu-waves rc1) => 0)
+                  (check (serving-convergence-turn-receipt-dram-bytes-read rc1) => 0)
+                  (check (serving-convergence-turn-receipt-done-emitted-count rc1) => 1)
                   (check (sync-buffer-emitter-done-count raw1) => 1)))
               ;; 4d. Tier 0: Exact L0 short-circuit via bridge
-              (let* ((br (live-convergence-supervisor-bridge sup))
+              (let* ((br (serving-convergence-supervisor-bridge sup))
                      (p0 "Exact cached health query")
                      (h0 (epistemic-string-hash-unboxed p0)))
                 (epistemic-install-short-circuit!
                   br h0 0 8 (lambda (_c) "EXACT_L0_ANSWER") 777 777)
                 (let-values (((em0 raw0) (make-sync-buffer-span-emitter-iface)))
-                  (let ((rc0 (serve-live-convergence-turn!
+                  (let ((rc0 (serve-serving-convergence-turn!
                                sup
-                               (make-live-convergence-turn-request
+                               (make-serving-convergence-turn-request
                                  "t0-1" "qwen-test" #t p0 'coding-edit 8 #t #f 16
                                  em0 #f #f dec-if w-if b-if %decode-test-tok '(999)
                                  (s64vector 64 100 100 1) 20000000 #f))))
-                    (check (live-convergence-turn-receipt-tier-served rc0) => 'tier-0-l0-exact)
-                    (check (live-convergence-turn-receipt-output-text rc0) => "EXACT_L0_ANSWER")
-                    (check (live-convergence-turn-receipt-gpu-waves rc0) => 0)
-                    (check (live-convergence-turn-receipt-dram-bytes-read rc0) => 0)
+                    (check (serving-convergence-turn-receipt-tier-served rc0) => 'tier-0-l0-exact)
+                    (check (serving-convergence-turn-receipt-output-text rc0) => "EXACT_L0_ANSWER")
+                    (check (serving-convergence-turn-receipt-gpu-waves rc0) => 0)
+                    (check (serving-convergence-turn-receipt-dram-bytes-read rc0) => 0)
                     (check (sync-buffer-emitter-done-count raw0) => 1))))))
-          (stop-live-convergence-supervisor! sup))))
+          (stop-serving-convergence-supervisor! sup))))
 
     (test-case "5. End-to-end HTTP `make-epistemic-l2-distill-callback` -> Lane-B auto-distills unseen prompt!"
-      (reset-default-http-live-convergence-supervisor!)
+      (reset-default-http-serving-convergence-supervisor!)
       (reset-default-http-bitplane-fw-supervisor!)
       (reset-default-epistemic-bridge!)
       (unwind-protect
-        (let* ((sup (default-http-live-convergence-supervisor))
-               (br  (live-convergence-supervisor-bridge sup))
+        (let* ((sup (default-http-serving-convergence-supervisor))
+               (br  (serving-convergence-supervisor-bridge sup))
                (obj1 (hash ("fact_ids" '("fact/service-refactor"))
                            ("messages" (list (hash ("role" "user") ("content" "```scheme\n(def a 1)\n```"))))))
                (cb1 (make-epistemic-l2-distill-callback
@@ -435,7 +435,7 @@
           ;; Fire real HTTP completion callbacks
           (cb1 'stop "(export alpha_mod) ;; lib/alpha.ss")
           (cb2 'stop "(export beta_mod) ;; lib/beta.ss")
-          (let ((fl (live-convergence-flush-lane-b! sup)))
+          (let ((fl (serving-convergence-flush-lane-b! sup)))
             (check (fx>= (cdr (assq 'admitted fl)) 1) => #t))
           ;; Brand-new unseen prompt matches immediately with 0 GPU waves!
           (let ((hit (try-match-openai-symbolic-fastweight
@@ -449,17 +449,17 @@
                    "Refactor module omega_mod in lib/omega.ss")
                  => #f))
         (begin
-          (reset-default-http-live-convergence-supervisor!)
+          (reset-default-http-serving-convergence-supervisor!)
           (reset-default-http-bitplane-fw-supervisor!)
           (reset-default-epistemic-bridge!))))
 
     (test-case "6. Adversarial mid-flight fact mutation rejects stale HTTP Lane-B observation (zero poisoning)"
-      (reset-default-http-live-convergence-supervisor!)
+      (reset-default-http-serving-convergence-supervisor!)
       (reset-default-http-bitplane-fw-supervisor!)
       (reset-default-epistemic-bridge!)
       (unwind-protect
-        (let* ((sup (default-http-live-convergence-supervisor))
-               (br  (live-convergence-supervisor-bridge sup))
+        (let* ((sup (default-http-serving-convergence-supervisor))
+               (br  (serving-convergence-supervisor-bridge sup))
                (obj (hash ("fact_ids" '("fact/stale-guard"))))
                ;; Dispatch callbacks at epoch E
                (cb1 (make-epistemic-l2-distill-callback
@@ -470,12 +470,12 @@
           (epistemic-on-fact-mutation! br "fact/stale-guard" #f)
           (cb1 'stop "(patch foo_w \"ui/foo.ss\")")
           (cb2 'stop "(patch bar_w \"ui/bar.ss\")")
-          (let ((fl (live-convergence-flush-lane-b! sup)))
+          (let ((fl (serving-convergence-flush-lane-b! sup)))
             (check (cdr (assq 'admitted fl)) => 0)
             (check (cdr (assq 'stale-rejected fl)) => 2))
           (check (try-match-openai-symbolic-fastweight "Patch widget baz_w in ui/baz.ss") => #f))
         (begin
-          (reset-default-http-live-convergence-supervisor!)
+          (reset-default-http-serving-convergence-supervisor!)
           (reset-default-http-bitplane-fw-supervisor!)
           (reset-default-epistemic-bridge!))))
 
@@ -486,27 +486,27 @@
         (check (pair? (filter (lambda (ln) (string-contains ln "live_conv_")) lines)) => #t))
       ;; Adversarial refinement mutant rejections
       (let-values (((ok1 r1)
-                    (verify-live-convergence-refinement-trace
-                      (list (make-live-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
-                            (make-live-convergence-trace-event 'serve-tier 'tier-4-kbp-progressive 0 16 4 0 30 10 1 0 0 #t 1 0 #t)))))
+                    (verify-serving-convergence-refinement-trace
+                      (list (make-serving-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
+                            (make-serving-convergence-trace-event 'serve-tier 'tier-4-kbp-progressive 0 16 4 0 30 10 1 0 0 #t 1 0 #t)))))
         (check ok1 => #f)
         (check r1 => 'inv-kbp-zero-plane0-recompute-violated))
       (let-values (((ok2 r2)
-                    (verify-live-convergence-refinement-trace
-                      (list (make-live-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
-                            (make-live-convergence-trace-event 'serve-tier 'tier-4-kbp-progressive 0 16 4 0 30 10 0 4096 0 #t 1 0 #t)))))
+                    (verify-serving-convergence-refinement-trace
+                      (list (make-serving-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
+                            (make-serving-convergence-trace-event 'serve-tier 'tier-4-kbp-progressive 0 16 4 0 30 10 0 4096 0 #t 1 0 #t)))))
         (check ok2 => #f)
         (check r2 => 'inv-kbp-zero-plane1-when-separated-violated))
       (let-values (((ok3 r3)
-                    (verify-live-convergence-refinement-trace
-                      (list (make-live-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
-                            (make-live-convergence-trace-event 'serve-tier 'tier-3-dfa-span-first 8 16 4 0 0 0 0 0 0 #t 1 0 #t)))))
+                    (verify-serving-convergence-refinement-trace
+                      (list (make-serving-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
+                            (make-serving-convergence-trace-event 'serve-tier 'tier-3-dfa-span-first 8 16 4 0 0 0 0 0 0 #t 1 0 #t)))))
         (check ok3 => #f)
         (check r3 => 'inv-dfa-ple-queue-safe-violated))
       (let-values (((ok4 r4)
-                    (verify-live-convergence-refinement-trace
-                      (list (make-live-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
-                            (make-live-convergence-trace-event 'serve-tier 'tier-1-fastweight-full 0 16 4 0 0 0 0 0 5 #t 1 0 #t)))))
+                    (verify-serving-convergence-refinement-trace
+                      (list (make-serving-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
+                            (make-serving-convergence-trace-event 'serve-tier 'tier-1-fastweight-full 0 16 4 0 0 0 0 0 5 #t 1 0 #t)))))
         (check ok4 => #f)
         (check r4 => 'inv-lane-b-zero-stall-violated)))
 
@@ -565,20 +565,20 @@
         (check (registry-live-count creg) => 0))
       ;; 9b. First-class `'abort-dred` refinement accept & mutant rejection
       (let-values (((ok-ab r-ab)
-                    (verify-live-convergence-refinement-trace
-                      (list (make-live-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
-                            (make-live-convergence-trace-event 'abort-dred 'tier-4-kbp-progressive 0 16 4 0 5 10 0 0 0 #t 0 0 #t)))))
+                    (verify-serving-convergence-refinement-trace
+                      (list (make-serving-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
+                            (make-serving-convergence-trace-event 'abort-dred 'tier-4-kbp-progressive 0 16 4 0 5 10 0 0 0 #t 0 0 #t)))))
         (check ok-ab => #t)
         (check r-ab => 'refinement-ok))
       (let-values (((ok-mut r-mut)
-                    (verify-live-convergence-refinement-trace
-                      (list (make-live-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
-                            (make-live-convergence-trace-event 'abort-dred 'tier-4-kbp-progressive 0 16 4 0 5 10 0 0 0 #t 1 0 #t)))))
+                    (verify-serving-convergence-refinement-trace
+                      (list (make-serving-convergence-trace-event 'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)
+                            (make-serving-convergence-trace-event 'abort-dred 'tier-4-kbp-progressive 0 16 4 0 5 10 0 0 0 #t 1 0 #t)))))
         (check ok-mut => #f)
         (check r-mut => 'inv-aborted-dred-done-nonzero-violated))
       ;; 9c. Dynamic hardware-core coordinator sharding (`nshards == ##current-vm-processor-count`)
-      (let ((sup (start-live-convergence-supervisor!)))
+      (let ((sup (start-serving-convergence-supervisor!)))
         (unwind-protect
-          (check (live-convergence-supervisor-shard-count sup)
+          (check (serving-convergence-supervisor-shard-count sup)
                  => (fxmax 1 (##current-vm-processor-count)))
-          (stop-live-convergence-supervisor! sup))))))
+          (stop-serving-convergence-supervisor! sup))))))

@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/decode/gguf-mmap-store
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
         :tao3k/kontinuum/runtime/decode/device-wave-actuator)

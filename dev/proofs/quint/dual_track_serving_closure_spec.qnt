@@ -10,7 +10,7 @@
 //         physical rollback (`RT-126b`) and blocking mid-switch `register-track!` (`RT-126c`),
 //     (3) Concurrent Causal-IR Metal operator racing with `aux-decision` hibernation/rehydration
 //         & concave circuit-breaker trip (`RT-128`),
-//     (4) Concurrent `live-decision-head-runtime-shutdown!` / `rehydrate!` rollback /
+//     (4) Concurrent `decision-head-runtime-shutdown!` / `rehydrate!` rollback /
 //         `acquire-session-cache-locked!` null-session guard (`RT-129`),
 //     (5) Concurrent MoE `attach-primary-moe-lazy-residency!` atomic rebind before closing
 //         previous arbitrator (`RT-130`).

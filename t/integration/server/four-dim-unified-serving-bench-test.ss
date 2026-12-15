@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified 4-Dimensional End-to-End Live Apple Silicon Metal 3 Serving Benchmark
-;;; (`t/integration/server/four-dim-unified-live-serving-bench-test.ss`).
+;;; (`t/integration/server/four-dim-unified-serving-bench-test.ss`).
 ;;;
 ;;; Grounded in `dev/proofs/lean/persistent-cps-mimo/FourDimComposedServingSafety.lean`
 ;;; (`LeanPoo.C4.VerifiedOrder`, Theorems 1..14, `[RED-NEG 36..40]`):
@@ -44,7 +44,7 @@
         :tao3k/kontinuum/runtime/decode/gguf-mmap-store
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack

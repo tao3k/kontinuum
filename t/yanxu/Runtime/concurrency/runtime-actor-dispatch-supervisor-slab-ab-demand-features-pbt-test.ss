@@ -142,7 +142,7 @@
         (let ((act (AdaptiveActorSupervisorIface-spawn-event-burst-actor!
                      iface 'pbt-burst-actor (lambda (_ev) (void)))))
           (AdaptiveActorSupervisorIface-stop-event-burst-actor! iface act)
-          (check (native-event-burst-actor? act) => #t))))
+          (check (event-burst-actor? act) => #t))))
 
     (test-case "5. (emmu-kv +pd-slab-stage) PdSlabStageIface Treiber staging, take, and disconnect purge"
       (let* ((iface (make-pd-slab-stage-iface))

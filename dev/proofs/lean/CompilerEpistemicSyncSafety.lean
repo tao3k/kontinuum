@@ -4,7 +4,7 @@
 
   Formal Machine-Checked Safety Proofs for Kontinuum's Single-Authority
   Compiler Epistemic Sync Governor & Total Zero-Raw-Mutex Non-Server Stack
-  Closure (`compiler/stratum-graph-kv/`, `compiler/live-evolution/`,
+  Closure (`compiler/stratum-graph-kv/`, `compiler/evolution/`,
   `compiler/ascent-scheduler/`, `compiler/extension-registry/`).
 
   Zero imports, constructive proofs only, zero numeric public identifiers.

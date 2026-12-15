@@ -15,7 +15,7 @@
              => '(decline live-reuse-kv live-recompute-kv))
       (check (admissible-evolution-routes 'native-prod #f #t #t #t #t)
              => '(decline))
-      (let* ((eng  (make-live-evolution-engine 16 4 (default-noop-evolution-hw-actuator)))
+      (let* ((eng  (create-evolution-engine 16 4 (default-noop-evolution-hw-actuator)))
              (snap (evolution-engine-epoch-snapshot eng)))
         (check (hash-get snap "epoch_id") => 1)
         (check (hash-get snap "worker_healthy") => #t)

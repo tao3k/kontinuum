@@ -30,8 +30,8 @@
         :std/net/http/server
         (only-in :clan/poo/object .@)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/std/testing/live-suite-contract
-        :tao3k/kontinuum/std/testing/live-suite-runner
+        :tao3k/kontinuum/std/testing/scenario-suite-contract
+        :tao3k/kontinuum/std/testing/scenario-suite-runner
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         (only-in :tao3k/kontinuum/std/lease/types
                  lease-decision-admitted?
@@ -97,7 +97,7 @@
                  memory-governor-hard-headroom-mb)
         (only-in :tao3k/kontinuum/server/http-plane/decision-head-adapter
                  start-live-decision-head-http-server!
-                 live-decision-head-runtime-shutdown!))
+                 decision-head-runtime-shutdown!))
 
 (export live-metal-memory-floor-residency-redteam-e2e-test)
 
@@ -292,9 +292,9 @@
                  (base-url (format "http://127.0.0.1:%a" port)))
             (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 2048)))
               (unwind-protect
-                (let ((target (make-default-live-server-target base-url: base-url)))
+                (let ((target (make-default-scenario-server-target base-url: base-url)))
                   (let-values (((st body _ms)
-                                (live-http-request-json
+                                (scenario-http-request-json
                                   target "POST" "/v1/chat/completions"
                                   (hash ("model" "openjev-4b")
                                         ("epistemic_chat" #t)
@@ -317,5 +317,5 @@
                       (displayln "PART_B_LIVE_SINGLE_MODEL_METAL_RESIDENCY_FLOOR_OK"))))
                 (begin
                   (with-catch void (lambda () (Server-stop! httpd)))
-                  (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))
+                  (with-catch void (lambda () (decision-head-runtime-shutdown! rt)))
                   (delc-session-reset! rt))))))))))

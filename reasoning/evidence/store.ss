@@ -528,7 +528,7 @@
                         (%hget qcut "knowledge_time_domain")
                         default-knowledge-time-domain))
            (q-mod     (normalize-temporal-modality (and (hash-table? qcut) (%hget qcut "modality"))))
-           (q-axes    (make-live-temporal-axes
+           (q-axes    (make-temporal-axes
                         (string-append "query-" (number->string qdig))
                         qv qk q-vt-dom q-kt-dom q-mod q-mod))
            (live-cut  (%cut-string qv qk q-vt-dom q-kt-dom))
@@ -574,7 +574,7 @@
                                 (string=? (evidence-entry-contract-digest entry) cdig)))
                (s-axes     (if has-entry?
                              (using (e entry :- evidence-entry)
-                               (make-live-temporal-axes
+                               (make-temporal-axes
                                  (string-append "sealed-" (number->string qdig))
                                  e.sealed-vt e.sealed-kt
                                  e.sealed-vt-domain e.sealed-kt-domain

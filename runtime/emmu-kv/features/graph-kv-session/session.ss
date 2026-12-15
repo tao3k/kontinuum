@@ -13,7 +13,7 @@
         :std/sync/atomic
         :std/sync/concurrent
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope)

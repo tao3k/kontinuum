@@ -193,7 +193,7 @@
     (values state-a anchor-s delta-s question options flabels cone-msk
             min-conf seal-thr bypass? sid reset?)))
 
-(def (%build-fast-hit-openai-hash (rt : live-decision-head-runtime)
+(def (%build-fast-hit-openai-hash (rt : decision-head-runtime)
                                   (req-id : :string)
                                   (model-name : :string)
                                   (is-chat? : :boolean)
@@ -226,20 +226,20 @@
 ;; Returns `(values hit? slot-idx buf len)`. When `hit?` and `slot-idx >= 0`,
 ;; the caller owns the exclusive wire-ring lease and MUST release it with
 ;; `(still-wire-ring-release-slot! ring slot-idx)`.
-(def (try-encode-decision-head-l0-wire-into-ring! (rt : live-decision-head-runtime)
+(def (try-encode-decision-head-l0-wire-into-ring! (rt : decision-head-runtime)
                                                   (req-id : :string)
                                                   (model-name : :string)
                                                   (is-chat? : :boolean)
                                                   (dreq :~ hash-table?)
                                                   (req-session-id #f)
                                                   (ring default-decision-hit-wire-ring))
-  (if (or (live-decision-head-runtime-closed? rt)
+  (if (or (decision-head-runtime-closed? rt)
           (decision-head-validate-request dreq))
     (values #f -1 #f -1)
     (begin
       (decision-head-runtime-sync-policy-epoch! rt)
-      (let* ((head     (live-decision-head-runtime-head rt))
-             (dc       (live-decision-head-runtime-collapse-slab rt))
+      (let* ((head     (decision-head-runtime-head rt))
+             (dc       (decision-head-runtime-collapse-slab rt))
              (hinfo    (decision-head-info head))
              (hkind    (symbol->string (cdr (assq 'head-kind hinfo))))
              (hprof    (symbol->string (cdr (assq 'head-profile-id hinfo))))
@@ -276,20 +276,20 @@
 ;; Returns the certified OpenAI payload hash on L0 hit without acquiring `rt.mu`
 ;; or touching Metal/GPU, or `#f` on miss so callers can fail closed with HTTP 503
 ;; BEFORE committing HTTP 200 SSE headers under memory pressure / breaker OPEN.
-(def (try-evaluate-live-decision-head-zero-gpu! (rt : live-decision-head-runtime)
+(def (try-evaluate-live-decision-head-zero-gpu! (rt : decision-head-runtime)
                                                 (req-id : :string)
                                                 (model-name : :string)
                                                 (is-chat? : :boolean)
                                                 (dreq :~ hash-table?)
                                                 (req-session-id #f))
-  (if (or (live-decision-head-runtime-closed? rt)
+  (if (or (decision-head-runtime-closed? rt)
           (decision-head-validate-request dreq))
     #f
     (begin
       (decision-head-runtime-sync-policy-epoch! rt)
       (let* ((t-req0 (now-s))
-             (head   (live-decision-head-runtime-head rt))
-             (dc     (live-decision-head-runtime-collapse-slab rt))
+             (head   (decision-head-runtime-head rt))
+             (dc     (decision-head-runtime-collapse-slab rt))
              (hinfo  (decision-head-info head))
              (hkind  (symbol->string (cdr (assq 'head-kind hinfo)))))
         (let-values (((_state-a anchor-s delta-s question options flabels cone-msk
@@ -308,23 +308,23 @@
                   #f)))))))))
 
 ;; Pure socket-free live evaluator (Tier-Zero lock-free + Tier-One/Two owned-mutex).
-(def (evaluate-live-decision-head-request! (rt : live-decision-head-runtime)
+(def (evaluate-live-decision-head-request! (rt : decision-head-runtime)
                                            (req-id : :string)
                                            (model-name : :string)
                                            (is-chat? : :boolean)
                                            (dreq :~ hash-table?)
                                            (req-session-id #f)
                                            (sse-writer #f))
-  (when (live-decision-head-runtime-closed? rt)
-    (error "live-decision-head-runtime is shut down"))
+  (when (decision-head-runtime-closed? rt)
+    (error "decision-head-runtime is shut down"))
   (let ((verr (decision-head-validate-request dreq)))
     (when verr
       (decision-head-runtime-record-rejection! rt)
       (error verr)))
   (decision-head-runtime-sync-policy-epoch! rt)
   (let* ((t-req0 (now-s))
-         (head   (live-decision-head-runtime-head rt))
-         (dc     (live-decision-head-runtime-collapse-slab rt))
+         (head   (decision-head-runtime-head rt))
+         (dc     (decision-head-runtime-collapse-slab rt))
          (hinfo  (decision-head-info head))
          (hkind  (symbol->string (cdr (assq 'head-kind hinfo)))))
     (let-values (((state-a anchor-s delta-s question options flabels cone-msk
@@ -343,11 +343,11 @@
             ;; REQ-DELC-66: Stage 1 acquires `rt.mu` ONLY for L1 scoring & L0 seal,
             ;; releasing `rt.mu` BEFORE Stage 2 off-lock sliced L2 escalation & SSE I/O.
             (let ((phase1
-                   (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
-                     (when (live-decision-head-runtime-closed? rt)
-                       (error "live-decision-head-runtime is shut down"))
+                   (with-completion-fifo-gate (decision-head-runtime-mu rt)
+                     (when (decision-head-runtime-closed? rt)
+                       (error "decision-head-runtime is shut down"))
                      (decision-head-runtime-sync-policy-epoch! rt)
-                     (let* ((sess    (live-decision-head-runtime-sess rt))
+                     (let* ((sess    (decision-head-runtime-sess rt))
                             (pol-ep2 (epistemic-decision-collapse-policy-epoch dc))
                             (ckey2   (if (fx= pol-ep2 pol-ep) ckey
                                        (decision-collapse-canonical-key
@@ -360,7 +360,7 @@
                            (cons 'hit
                                  (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
                                                               t-req0 l0-win2 l0-p2 l0-txt2 l0-lvec2 l0-cone2 l0-wep2 l0-pol2))
-                           (if (or (live-decision-head-runtime-hibernated? rt) (not sess))
+                           (if (or (decision-head-runtime-hibernated? rt) (not sess))
                              (begin
                                (decision-head-runtime-record-rejection! rt)
                                (error "memory_budget_exceeded: aux DecisionHead track is hibernated"))
@@ -433,14 +433,14 @@
                                 (if auto-e?
                                   (decision-collapse-run-l2-escalation-sliced!
                                     (lambda (thunk)
-                                      (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
+                                      (with-completion-fifo-gate (decision-head-runtime-mu rt)
                                         (thunk)))
                                     (lambda ()
-                                      (if (or (live-decision-head-runtime-closed? rt)
-                                              (live-decision-head-runtime-hibernated? rt)
+                                      (if (or (decision-head-runtime-closed? rt)
+                                              (decision-head-runtime-hibernated? rt)
                                               (not (memory-governor-admit-allowed?)))
                                         #f
-                                        (live-decision-head-runtime-sess rt)))
+                                        (decision-head-runtime-sess rt)))
                                     pcache state-a question options win-opt win-p
                                     eval-wep eval-pol e-thk? e-max e-prompt
                                     sse-writer req-id model-name is-chat?)
@@ -498,7 +498,7 @@
 ;;     acquires `rt.mu` + GPU admission to generate pieces into a lock-free
 ;;     `decoupled-sse-channel`, releases `rt.mu`, and drains TCP SSE chunks +
 ;;     VSync `thread-yield!` strictly OFF `rt.mu`.
-(def (decision-head-generate-chat! (rt : live-decision-head-runtime)
+(def (decision-head-generate-chat! (rt : decision-head-runtime)
                                    (req-id : :string)
                                    (model-name : :string)
                                    (is-chat? : :boolean)
@@ -535,17 +535,17 @@
                               ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
                               ("usage" usage) ("kontinuum" kont))))))))))
          (phase1
-          (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
+          (with-completion-fifo-gate (decision-head-runtime-mu rt)
             (cond
-              ((live-decision-head-runtime-closed? rt)
+              ((decision-head-runtime-closed? rt)
                (cons 'io
                      (lambda ()
                        (write-openai-error! resp Service-Unavailable
                          "DecisionHead runtime is shut down"
                          "server_error"
                          "decision_head_shut_down"))))
-              ((or (live-decision-head-runtime-hibernated? rt)
-                   (not (live-decision-head-runtime-sess rt)))
+              ((or (decision-head-runtime-hibernated? rt)
+                   (not (decision-head-runtime-sess rt)))
                (decision-head-runtime-record-rejection! rt)
                (cons 'io
                      (lambda ()
@@ -555,13 +555,13 @@
                          "aux_track_hibernated"))))
               (else
                (let* ((_sync (decision-head-runtime-sync-policy-epoch! rt))
-                      (sess (live-decision-head-runtime-sess rt))
-                      (pcache  (and (string? sid-raw) (hash-get (live-decision-head-runtime-session-caches rt) sid-raw)))
-                      (dc      (live-decision-head-runtime-collapse-slab rt))
+                      (sess (decision-head-runtime-sess rt))
+                      (pcache  (and (string? sid-raw) (hash-get (decision-head-runtime-session-caches rt) sid-raw)))
+                      (dc      (decision-head-runtime-collapse-slab rt))
                       (ep-chat? (and (not pcache) (eq? (json-get obj "epistemic_chat") #t) (list? msgs)))
                       (proj (and ep-chat?
                                  (delc-session-execute-chat-request!
-                                   rt (live-decision-head-runtime-head rt) sess msgs obj)))
+                                   rt (decision-head-runtime-head rt) sess msgs obj)))
                       (cnl  (and (eq? (json-get obj "fast_audit_cnl") #t) (delc-turn-projection? proj)
                                  (delc-turn-projection-zero-gpu-cnl proj))))
                  (if (string? cnl)
@@ -620,10 +620,10 @@
              max-toks
              (lambda (channel cur-step)
                (let ((slice-t0 (now-s)))
-                 (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
-                   (let ((live-sess (live-decision-head-runtime-sess rt)))
-                     (if (or (live-decision-head-runtime-closed? rt)
-                             (live-decision-head-runtime-hibernated? rt)
+                 (with-completion-fifo-gate (decision-head-runtime-mu rt)
+                   (let ((live-sess (decision-head-runtime-sess rt)))
+                     (if (or (decision-head-runtime-closed? rt)
+                             (decision-head-runtime-hibernated? rt)
                              (not live-sess)
                              (not (memory-governor-admit-allowed?)))
                        (values #f #f 0)
@@ -636,7 +636,7 @@
                                  (let* ((now-t   (now-s))
                                         (elap-us (fxmax 1 (inexact->exact (flround (fl* (fl- now-t slice-t0) 1000000.0)))))
                                         (clamped (decision-head-clamp-vsync-chat-slice-us elap-us))
-                                        (last-us (live-decision-head-runtime-last-chat-slice-us rt))
+                                        (last-us (decision-head-runtime-last-chat-slice-us rt))
                                         (verdict (and (vsync-pre-wave-guard? vguard)
                                                       (vsync-pre-wave-admit! vguard clamped last-us #f)))
                                         (yield?  (or (fx> elap-us +dh-vsync-max-slice-us+)

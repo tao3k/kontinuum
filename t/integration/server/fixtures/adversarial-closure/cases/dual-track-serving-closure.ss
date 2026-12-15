@@ -195,7 +195,7 @@
     (test-case "RT-129: Unconditional hibernated-shutdown reclamation & null-session cache guard"
       (let* ((dc (epistemic-decision-collapse-create))
              (mu (make-mutex 'dh-rt-129))
-             (rt (make-live-decision-head-runtime
+             (rt (make-decision-head-runtime
                    "/tmp/mock-dh" "mock-dh" #f #f #f mu 4
                    (make-hash-table) '()
                    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -212,10 +212,10 @@
         (check (with-owned-mutex-wait mu
                  (decision-head-runtime-acquire-session-cache-locked! rt "sess-a" #f))
                => #f)
-        (check (hash-length (live-decision-head-runtime-session-caches rt)) => 0)
+        (check (hash-length (decision-head-runtime-session-caches rt)) => 0)
         ;; RT-129a: Shutdown while hibernated (`sess == #f`) MUST unconditionally clean up Causal-IR!
-        (live-decision-head-runtime-shutdown! rt)
-        (check (live-decision-head-runtime-closed? rt) => #t)
+        (decision-head-runtime-shutdown! rt)
+        (check (decision-head-runtime-closed? rt) => #t)
         (check (fx= (causal-ir-runtime-lifecycle rt) +cir-lifecycle-closed+) => #t)))
 
     (test-case "RT-130 & RT-131: DualTrackHeadroomOrchestrator C4 4-tier dispatch, 0-copy shadow switch & atomic arb-gen rebind"

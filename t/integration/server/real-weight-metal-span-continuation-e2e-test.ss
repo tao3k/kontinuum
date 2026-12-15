@@ -58,7 +58,7 @@
 (def (make-mem-sse-capture)
   (let* ((rw (make-mem-cap-w '()))
          (bw (open-buffered-writer (Writer rw) 4096)))
-    (let-values (((em-if em-raw) (make-live-sse-span-emitter-iface bw 0)))
+    (let-values (((em-if em-raw) (make-sse-span-emitter-iface bw 0)))
       (values em-if em-raw bw rw))))
 
 (def (%discover-openjev-paths)
@@ -294,7 +294,7 @@
                                             ("messages" (list (hash ("role" "user") ("content" code-prompt)))))
                                       'mock-resp #t "openjev-4b"
                                       (lambda (_p) #f)
-                                      make-live-sse-span-emitter-iface
+                                      make-sse-span-emitter-iface
                                       live-sse-emitter-flushed-watermark
                                       (lambda (_r) (error "no-sse"))
                                       (lambda (_r _st payload) (set! rescued-json payload)))))

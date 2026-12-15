@@ -9,7 +9,7 @@
 ;;; Composes `EpistemicChatSession.` with `JsonSchemaMconeCompiler.`,
 ;;; `PooReactiveSchemaCompiler.`, `ToolCallMconeCompiler.`,
 ;;; `Antlr4ProductMconeCompiler.`, `StreamingNaturalForkCompiler.`, and
-;;; `MconeLiveSubgoalEngine.` (which extends `CausalIRKernel.` &
+;;; `MconeSubgoalEngine.` (which extends `CausalIRKernel.` &
 ;;; `IndependentPCCVerifier.` from `reasoning/temporal-causality`) via native
 ;;; `:clan/poo/object` multiple-prototype precedence lists + `Std.Contracts` CLOS-MOP.
 ;;;
@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends
         "cross-turn-cartridge.ss"
@@ -236,35 +236,35 @@
         (lambda ()
           (epistemic-chat-invalidate-after-mcone! d))))))
 
-(.def (EpistemicChatMconeSession. @ [EpistemicChatSession. JsonSchemaMconeCompiler. MconeLiveSubgoalEngine.])
+(.def (EpistemicChatMconeSession. @ [EpistemicChatSession. JsonSchemaMconeCompiler. MconeSubgoalEngine.])
   feature-name:               'epistemic-chat-schema-temporal-causality-mcone-session
   implementation-name:        'poo-mop-zero-prompt-json-schema-mcone-chat-session
   zero-ulp-exact?:            #t
   prompt-injected?:           #f
   execute-schema-mcone-turn!: epistemic-chat-execute-schema-mcone-turn!)
 
-(.def (EpistemicChatPooReactiveMconeSession. @ [EpistemicChatSession. PooReactiveSchemaCompiler. MconeLiveSubgoalEngine.])
+(.def (EpistemicChatPooReactiveMconeSession. @ [EpistemicChatSession. PooReactiveSchemaCompiler. MconeSubgoalEngine.])
   feature-name:               'epistemic-chat-reactive-poo-schema-mcone-session
   implementation-name:        'poo-slot-observation-reactive-mcone-chat-session
   zero-ulp-exact?:            #t
   prompt-injected?:           #f
   execute-schema-mcone-turn!: epistemic-chat-execute-schema-mcone-turn!)
 
-(.def (EpistemicChatToolMconeSession. @ [EpistemicChatSession. ToolCallMconeCompiler. MconeLiveSubgoalEngine.])
+(.def (EpistemicChatToolMconeSession. @ [EpistemicChatSession. ToolCallMconeCompiler. MconeSubgoalEngine.])
   feature-name:               'epistemic-chat-parallel-tool-call-mcone-session
   implementation-name:        'poo-mop-zero-prompt-tool-call-mcone-chat-session
   zero-ulp-exact?:            #t
   prompt-injected?:           #f
   execute-schema-mcone-turn!: epistemic-chat-execute-schema-mcone-turn!)
 
-(.def (EpistemicChatAntlr4MconeSession. @ [EpistemicChatSession. Antlr4ProductMconeCompiler. MconeLiveSubgoalEngine.])
+(.def (EpistemicChatAntlr4MconeSession. @ [EpistemicChatSession. Antlr4ProductMconeCompiler. MconeSubgoalEngine.])
   feature-name:               'epistemic-chat-antlr4-product-mcone-session
   implementation-name:        'gerbil-parser-antlr4-product-mcone-chat-session
   zero-ulp-exact?:            #t
   prompt-injected?:           #f
   execute-schema-mcone-turn!: epistemic-chat-execute-schema-mcone-turn!)
 
-(.def (EpistemicChatNaturalForkSession. @ [EpistemicChatSession. StreamingNaturalForkCompiler. MconeLiveSubgoalEngine.])
+(.def (EpistemicChatNaturalForkSession. @ [EpistemicChatSession. StreamingNaturalForkCompiler. MconeSubgoalEngine.])
   feature-name:                'epistemic-chat-streaming-natural-prose-fork-session
   implementation-name:         'poo-mop-zero-prompt-streaming-natural-fork-chat-session
   zero-ulp-exact?:             #t

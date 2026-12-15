@@ -5,7 +5,7 @@
 ;;; Zero-Prompt POO + CLOS-MOP Algebraic Cone Frontends & Live Natural-Stream Fork
 ;;; (`runtime/decode/features/structural-grammar/thought-graph-cone-frontends.ss`).
 ;;;
-;;; Extends `StructuralConeCompiler.` + `MconeLiveSubgoalEngine.` (from
+;;; Extends `StructuralConeCompiler.` + `MconeSubgoalEngine.` (from
 ;;; `thought-graph-schema-mcone-compiler.ss`) purely through `:clan/poo/object`,
 ;;; `:clan/poo/mop`, `:clan/poo/object/slot-observation`, `:std/encoding/json`,
 ;;; and `:gerbil-parser/language-support/interface` — ZERO rigid `defstruct`s,
@@ -50,7 +50,7 @@
         (only-in "../../mimo-wave-coalescer.ss"
                  mimo-discover-min-kv-cap
                  mimo-live-root-reuse-admissible?)
-        "thought-graph-mcone-live-engine.ss"
+        "thought-graph-mcone-engine.ss"
         "thought-graph-schema-mcone-compiler.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
@@ -131,7 +131,7 @@
 ;; 2. `ToolCallMconeCompiler.` (Parallel Agent Tool Calls + Acyclic Causal DAG)
 ;; ============================================================================
 
-(.def (ToolCallMconeCompiler. self [StructuralConeCompiler. MconeLiveSubgoalEngine.])
+(.def (ToolCallMconeCompiler. self [StructuralConeCompiler. MconeSubgoalEngine.])
   feature-name:        'rfc0004-zero-prompt-tool-call-mcone-compiler
   implementation-name: 'poo-mop-parallel-tool-call-temporal-causality-mcone
   zero-ulp-exact?:     #t
@@ -214,7 +214,7 @@
 ;; 3. `Antlr4ProductMconeCompiler.` (Native `:gerbil-parser` Product Rules!)
 ;; ============================================================================
 
-(.def (Antlr4ProductMconeCompiler. self [StructuralConeCompiler. MconeLiveSubgoalEngine.])
+(.def (Antlr4ProductMconeCompiler. self [StructuralConeCompiler. MconeSubgoalEngine.])
   feature-name:        'rfc0004-zero-prompt-antlr4-product-mcone-compiler
   implementation-name: 'gerbil-parser-native-antlr4-product-mcone-compiler
   zero-ulp-exact?:     #t
@@ -450,7 +450,7 @@
   max-headings:     16
   probe-max-tokens: 96)
 
-(.def (StreamingNaturalForkCompiler. self [NaturalStreamForkCompiler. MconeLiveSubgoalEngine.])
+(.def (StreamingNaturalForkCompiler. self [NaturalStreamForkCompiler. MconeSubgoalEngine.])
   feature-name:        'rfc0004-live-streaming-zero-prompt-natural-fork-compiler
   implementation-name: 'poo-mop-reactive-streaming-natural-prose-mcone-compiler
   zero-ulp-exact?:     #t
@@ -553,7 +553,7 @@
                    (stems  (map (lambda (f) (cons (:- (.@ f hole-id) :symbol)
                                                   (encode-fn (:- (.@ f stem-text) :string))))
                                 fields))
-                   (rep    (execute-live-mcone-single-request!
+                   (rep    (execute-mcone-single-request!
                              prog tenc pfx stems decode-fn
                              encode-text-fn: encode-fn
                              initial-source: (.@ dag thought-ast-src)
@@ -563,24 +563,24 @@
                              gdn-pool-opt: gdn-pool-opt
                              engine: compiler)))
               (let-values (((md vals ok? next-st)
-                            (cone-assemble-output compiler dag (thought-mcone-live-report-hole-outputs rep))))
-                (let* ((mc-ms  (thought-mcone-live-report-elapsed-ms rep))
-                       (mc-dms (thought-mcone-live-report-decode-ms rep))
-                       (mc-tk  (thought-mcone-live-report-total-tokens rep))
+                            (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
+                (let* ((mc-ms  (thought-mcone-report-elapsed-ms rep))
+                       (mc-dms (thought-mcone-report-decode-ms rep))
+                       (mc-tk  (thought-mcone-report-total-tokens rep))
                        (tot-ms (flmax 0.01 (fl+ (.@ dag compile-cpu-ms) mc-ms)))
                        (tps    (fl/ (fl* (exact->inexact mc-tk) 1000.0) tot-ms))
-                       (bpat   (thought-mcone-live-report-bpat-gb rep))
-                       (bpat-x (thought-mcone-live-report-bpat-reduction-x rep)))
+                       (bpat   (thought-mcone-report-bpat-gb rep))
+                       (bpat-x (thought-mcone-report-bpat-reduction-x rep)))
                   (.o (:: self [ConeExecReportBase.])
                       fallback-b1?: #f trigger-kind: 'prompt-enumerated
                       prompt-digest-preserved?: (= d-before (%prompt-fnv-digest raw-prompt))
                       compile-cpu-ms: (.@ dag compile-cpu-ms)
                       schema-field-count: (length fields) eff-lanes: eff-w
-                      wave-count: (thought-mcone-live-report-waves-executed rep)
+                      wave-count: (thought-mcone-report-waves-executed rep)
                       mcone-elapsed-ms: mc-ms mcone-decode-ms: mc-dms mcone-tokens: mc-tk
                       eff-tok-s: tps bpat-gb: bpat bpat-reduction-x: bpat-x
                       maxwell-net-gain?: (and (fx> mc-tk 0) (fl> tps serial-b1-ref-tps))
-                      output-valid?: ok? nan-count: (thought-mcone-live-report-nan-count rep)
+                      output-valid?: ok? nan-count: (thought-mcone-report-nan-count rep)
                       assembled-output: md field-values: vals field-state-proto: next-st
                       live-report: rep)))))))
       ;; Trigger B: Stream unmodified `raw-prompt` at exact `B = 1`; fork LIVE if natural outline emerges!
@@ -631,7 +631,7 @@
                                          (encode-fn (string-append raw-prompt "\n\n" pfx-txt "\n"))))
                            (reused-b   (box #f))
                            (repref-b   (box (length pfx)))
-                           (rep        (execute-live-mcone-single-request!
+                           (rep        (execute-mcone-single-request!
                                          prog tenc pfx stems decode-fn
                                          encode-text-fn: encode-fn
                                          initial-source: (.@ dag thought-ast-src)
@@ -646,15 +646,15 @@
                                          gdn-pool-opt: gdn-pool-opt
                                          engine: compiler)))
                       (let-values (((md vals ok? next-st)
-                                    (%assemble-natural-markdown dag (thought-mcone-live-report-hole-outputs rep) pfx-txt)))
-                        (let* ((mc-ms   (thought-mcone-live-report-elapsed-ms rep))
-                               (mc-dms  (thought-mcone-live-report-decode-ms rep))
-                               (mc-tk   (thought-mcone-live-report-total-tokens rep))
+                                    (%assemble-natural-markdown dag (thought-mcone-report-hole-outputs rep) pfx-txt)))
+                        (let* ((mc-ms   (thought-mcone-report-elapsed-ms rep))
+                               (mc-dms  (thought-mcone-report-decode-ms rep))
+                               (mc-tk   (thought-mcone-report-total-tokens rep))
                                (tot-tk  (fx+ pfx-toks mc-tk))
                                (tot-ms  (flmax 0.01 (fl+ pfx-ms (fl+ (.@ dag compile-cpu-ms) mc-ms))))
                                (tps     (fl/ (fl* (exact->inexact tot-tk) 1000.0) tot-ms))
                                (bpat-w  (fl/ (fl+ (fl* b1-gb (exact->inexact pfx-toks))
-                                                  (fl* (thought-mcone-live-report-bpat-gb rep) (exact->inexact mc-tk)))
+                                                  (fl* (thought-mcone-report-bpat-gb rep) (exact->inexact mc-tk)))
                                              (exact->inexact (fxmax 1 tot-tk))))
                                (bpat-x  (fl/ b1-gb (flmax 0.001 bpat-w))))
                           (.o (:: self [ConeExecReportBase.])
@@ -664,12 +664,12 @@
                               re-prefill-tokens: (unbox repref-b)
                               compile-cpu-ms: (.@ dag compile-cpu-ms)
                               schema-field-count: (length fields) eff-lanes: eff-w
-                              wave-count: (thought-mcone-live-report-waves-executed rep)
+                              wave-count: (thought-mcone-report-waves-executed rep)
                               mcone-elapsed-ms: tot-ms mcone-decode-ms: (fl+ pfx-ms mc-dms)
                               mcone-tokens: tot-tk eff-tok-s: tps
                               bpat-gb: bpat-w bpat-reduction-x: bpat-x
                               maxwell-net-gain?: (and (fx> tot-tk 0) (fl> tps serial-b1-ref-tps))
-                              output-valid?: ok? nan-count: (fx+ nan-c (fx+ f-nan (thought-mcone-live-report-nan-count rep)))
+                              output-valid?: ok? nan-count: (fx+ nan-c (fx+ f-nan (thought-mcone-report-nan-count rep)))
                               assembled-output: md field-values: vals field-state-proto: next-st
                               live-report: rep))))))))))))))
 

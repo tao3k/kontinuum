@@ -9,7 +9,7 @@
 ;;;   2. `SparseExpertControllerCap.` (`std/contracts/sparse-expert-controller-capability.ss`)
 ;;;      + `runtime/inference-engine/execution-engine.ss` (`register-sparse-expert-controller!`,
 ;;;        `engine-sparse-expert-controller`)
-;;;   3. `LiveWaveObserverCap.` (`std/contracts/live-wave-observer-capability.ss`)
+;;;   3. `WaveObserverCap.` (`std/contracts/wave-observer-capability.ss`)
 ;;;      + `runtime/residency/features/pareto-kdt-governor/governor.ss`
 ;;;        (`register-live-wave-observer!`, `live-pareto-kdt-observe-wave!`)
 ;;;   4. 100% repo-wide declarative Yuanxu `build.ss` coverage across all 14 `runtime/*` packages.
@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/std/contracts/protocols engine-capabilities)
         :tao3k/kontinuum/std/contracts/lazy-wave-hook-capability
         :tao3k/kontinuum/std/contracts/sparse-expert-controller-capability
-        :tao3k/kontinuum/std/contracts/live-wave-observer-capability
+        :tao3k/kontinuum/std/contracts/wave-observer-capability
         (only-in :tao3k/kontinuum/runtime/inference-engine/execution-engine
                  register-lazy-wave-hook!
                  register-sparse-expert-controller!
@@ -116,20 +116,20 @@
             (register-sparse-expert-controller-capability! prev)
             (unregister-sparse-expert-controller-capability!)))))
 
-    (test-case "LiveWaveObserverCap. domain guard (batch > 0, wave_us >= 0), fail-closed & concurrent dispatch"
-      (let* ((prev (active-live-wave-observer-capability))
+    (test-case "WaveObserverCap. domain guard (batch > 0, wave_us >= 0), fail-closed & concurrent dispatch"
+      (let* ((prev (active-wave-observer-capability))
              (obs-count (make-atomic-fxbox 0))
              (obs-batch-sum (make-atomic-fxbox 0)))
         (unwind-protect
           (begin
-            (check (%raises? (lambda () (make-live-wave-observer-capability 'bad 'not-a-proc))) => #t)
+            (check (%raises? (lambda () (make-wave-observer-capability 'bad 'not-a-proc))) => #t)
             (check (%raises? (lambda () (register-live-wave-observer! "bad-obs"))) => #t)
-            (let ((cap (make-live-wave-observer-capability
+            (let ((cap (make-wave-observer-capability
                          'test-live-obs
                          (lambda (b w)
                            (atomic-fxbox-fetch-add! obs-count 1 (memory-order relaxed))
                            (atomic-fxbox-fetch-add! obs-batch-sum (fx+ b w) (memory-order relaxed))))))
-              (check (live-wave-observer-capability? cap) => #t)
+              (check (wave-observer-capability? cap) => #t)
               (check (pair? (memq 'clos-mop-live-wave-observer (engine-capabilities cap))) => #t)
               (register-live-wave-observer!
                 (lambda (b w)
@@ -155,10 +155,10 @@
               (check (atomic-fxbox-ref obs-batch-sum (memory-order acquire)) => 320)
               ;; Explicit #f unregistration
               (register-live-wave-observer! #f)
-              (check (active-live-wave-observer-capability) => #f)))
+              (check (active-wave-observer-capability) => #f)))
           (if prev
-            (register-live-wave-observer-capability! prev)
-            (unregister-live-wave-observer-capability!)))))
+            (register-wave-observer-capability! prev)
+            (unregister-wave-observer-capability!)))))
 
     (test-case "All 14 runtime/* packages own declarative Yuanxu build.ss specs"
       (let ((pkgs '("batch-coalescer" "concurrency" "config" "continuation"

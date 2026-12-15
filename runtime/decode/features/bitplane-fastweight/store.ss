@@ -29,7 +29,7 @@
   count-template-residual-holes
   anti-unify-prompt-pair
 
-  make-live-symbolic-fastweight-store-iface
+  make-symbolic-fastweight-store-iface
   fastweight-store-sev
   fastweight-store-mcde
   fastweight-store-dred-epoch
@@ -259,22 +259,22 @@
 ;; 2. Certified Online Symbolic Fast-Weight Store (SEV + MCDE Backed)
 ;; ============================================================================
 
-(def (fastweight-store-sev (st : live-symbolic-fastweight-store)) => sev-store
-  (live-symbolic-fastweight-store-sev st))
+(def (fastweight-store-sev (st : symbolic-fastweight-store)) => sev-store
+  (symbolic-fastweight-store-sev st))
 
-(def (fastweight-store-mcde (st : live-symbolic-fastweight-store)) => mcde-store
-  (live-symbolic-fastweight-store-mcde st))
+(def (fastweight-store-mcde (st : symbolic-fastweight-store)) => mcde-store
+  (symbolic-fastweight-store-mcde st))
 
-(def (fastweight-store-dred-epoch (st : live-symbolic-fastweight-store)) => :fixnum
-  (atomic-fxbox-ref (live-symbolic-fastweight-store-dred-epoch-box st) (memory-order acquire)))
+(def (fastweight-store-dred-epoch (st : symbolic-fastweight-store)) => :fixnum
+  (atomic-fxbox-ref (symbolic-fastweight-store-dred-epoch-box st) (memory-order acquire)))
 
-(def (fastweight-store-invalidated-cone-mask (st : live-symbolic-fastweight-store)) => :fixnum
-  (atomic-fxbox-ref (live-symbolic-fastweight-store-inv-cone-box st) (memory-order acquire)))
+(def (fastweight-store-invalidated-cone-mask (st : symbolic-fastweight-store)) => :fixnum
+  (atomic-fxbox-ref (symbolic-fastweight-store-inv-cone-box st) (memory-order acquire)))
 
-(implement SymbolicFastWeightStoreIface live-symbolic-fastweight-store
+(implement SymbolicFastWeightStoreIface symbolic-fastweight-store
   (match-prompt
     (lambda (self prompt-str regime-sym cur-epoch inv-cone-mask)
-      (using (st self :- live-symbolic-fastweight-store)
+      (using (st self :- symbolic-fastweight-store)
         (let* ((ps  (:- prompt-str :string))
                (rs  (:- regime-sym :symbol))
                (cep (:- cur-epoch :fixnum))
@@ -305,7 +305,7 @@
                   (lp (fx+ i 1))))))))))
   (distill-rule!
     (lambda (self rule-in proposer-in endorser-in root-valid-in)
-      (using (st self :- live-symbolic-fastweight-store)
+      (using (st self :- symbolic-fastweight-store)
         (let ((rule        (:- rule-in symbolic-fast-weight-rule))
               (proposer-id (:- proposer-in :fixnum))
               (endorser-id (:- endorser-in :fixnum))
@@ -359,7 +359,7 @@
                      (cons #f (if (symbol? res) res 'rejected-sev-refinement))))))))))))
   (invalidate-cone!
     (lambda (self new-ep-in cone-in)
-      (using (st self :- live-symbolic-fastweight-store)
+      (using (st self :- symbolic-fastweight-store)
         (let* ((new-epoch (:- new-ep-in :fixnum))
                (cone-mask (:- cone-in :fixnum))
                (eff-epoch (atomic-fxbox-max! st.dred-epoch-box new-epoch))
@@ -378,14 +378,14 @@
               :fixnum)))))
   (rule-count
     (lambda (self)
-      (using (st self :- live-symbolic-fastweight-store)
+      (using (st self :- symbolic-fastweight-store)
         (vector-length (:- (atomic-box-ref st.rules-box (memory-order acquire)) :vector))))))
 
-(def (make-live-symbolic-fastweight-store-iface (sev :? sev-store := #f)
+(def (make-symbolic-fastweight-store-iface (sev :? sev-store := #f)
                                                 (mcde :? mcde-store := #f))
   (let* ((s   (or sev (sev-store-create)))
          (m   (or mcde (mcde-store-create 32 16 50 45 65536)))
-         (raw (make-live-symbolic-fastweight-store
+         (raw (make-symbolic-fastweight-store
                 s m (make-atomic-box (vector)) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
                 (make-atomic-fxbox 1) (make-completion-fifo-gate 'live-fw-store))))
     (values (SymbolicFastWeightStoreIface raw) raw)))

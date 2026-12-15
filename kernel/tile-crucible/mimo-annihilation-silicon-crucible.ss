@@ -18,7 +18,7 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-annihilation-ast
                  emit-super-affine-annihilation-msl
                  emit-gqa-super-affine-annihilation-msl)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
                  Q4GpuTilePackOp.)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
                  emit-mimo-dark-slot-tiles-ast)

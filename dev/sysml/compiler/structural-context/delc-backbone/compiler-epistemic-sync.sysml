@@ -10,7 +10,7 @@ package KontinuumDelcCompilerEpistemicSync {
 
     requirement def <'REQ-DELC-39'> SingleAuthorityCompilerEpistemicSyncRequirement {
         doc /* Complete zero-raw-mutex convergence across ALL modules of `compiler/`
-             * (`compiler/live-evolution/`, `compiler/stratum-graph-kv/`,
+             * (`compiler/evolution/`, `compiler/stratum-graph-kv/`,
              * `compiler/ascent-scheduler/`, `compiler/extension-registry/`,
              * achieving `RAW_MUTEX_COMPILER = 0` and TOTAL ZERO raw mutexes across
              * the ENTIRE non-server repository `std/ + profiles/ + runtime/ +
@@ -23,13 +23,13 @@ package KontinuumDelcCompilerEpistemicSync {
              *     counter advancement, wait-free `acquire` `epoch-store-current`,
              *     wait-free `eval-active-sha` fault clearing, and escape-safe
              *     `with-owned-mutex-wait` worker recreation and candidate admission
-             *     (`compiler/live-evolution/objects.ss`).
+             *     (`compiler/evolution/objects.ss`).
              * (2) Acquire/release `atomic-box` lazy-once Ascent Datalog publication,
              *     wait-free immutable snapshot hash reads on memo hits, monotonic
              *     reset-epoch fencing rejecting stale post-reset insertions, bounded
              *     single-entry FIFO eviction eliminating 64-entry cache-wipe cliffs,
              *     and mathematically injective length-prefixed canonical EDB keys
-             *     (`compiler/stratum-graph-kv/ascent-live.ss`).
+             *     (`compiler/stratum-graph-kv/ascent-engine.ss`).
              * (3) Acquire/release cached Ascent program compilation with full
              *     transitive cycle and dead-override detection (`relations.ss`) plus
              *     fail-closed graph construction, self-cycle rejection, and finite

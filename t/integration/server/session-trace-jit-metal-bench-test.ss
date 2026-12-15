@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Apple Silicon Metal 3 E2E Verification & Benchmark for Non-Prefix
 ;;; Relocatable `TraceJitWaveBridge.` inside `EpistemicWaveDriver.`
-;;; (`t/integration/server/live-session-trace-jit-metal-bench-test.ss`).
+;;; (`t/integration/server/session-trace-jit-metal-bench-test.ss`).
 ;;;
 ;;; Grounded in `dev/proofs/lean/persistent-cps-mimo/LiveSessionTraceJitMimoClosure.lean`
 ;;; (`LeanPoo.C4.VerifiedOrder`, `LeanPoo.Proof`, Theorems 1..13, `[RED-NEG 46..50]`):
@@ -45,7 +45,7 @@
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/epistemic-trace-jit

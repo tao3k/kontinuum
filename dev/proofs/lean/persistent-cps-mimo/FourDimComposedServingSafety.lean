@@ -6,7 +6,7 @@
    `LeanPoo.Proof.Invalidation`) for Unified 4-Dimensional Composed Serving &
    Declarative C4 Rewriter Stack Composition
    (`runtime/decode/composable-rewriter-stack.ss` + `runtime/decode/device-wave-actuator.ss`
-   + `runtime/decode/gpu-native-weight-arena.ss`
+   + `runtime/decode/gpu-weight-arena.ss`
    + `runtime/residency/epistemic-chat-session.ss`).
 
    Proves:

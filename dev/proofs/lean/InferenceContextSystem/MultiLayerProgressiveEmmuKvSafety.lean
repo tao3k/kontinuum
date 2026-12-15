@@ -143,7 +143,7 @@ theorem red_neg_mlp1_child_anchor_shadowing_and_track_downgrade_blocked :
 
 /-! ## 3. Cross-Session Zero-Copy Ancestor Inheritance & Cross-Layer `:AFTER:` DRed -/
 
-/-- Plane-A `emmu-native-arena` entry for a section from an ancestor or child layer. -/
+/-- Plane-A `emmu-direct-arena` entry for a section from an ancestor or child layer. -/
 structure CrossSessionSlab where
   sectionId     : Nat
   ownerLayerId  : Nat
@@ -165,7 +165,7 @@ def planeASlabHit (s : CrossSessionSlab)
   (s.disclosureTag == reqDisc) &&
   (s.contentDigest == reqDigest)
 
-/-- Prefill tokens needed for a section when consulting `emmu-native-arena`. -/
+/-- Prefill tokens needed for a section when consulting `emmu-direct-arena`. -/
 def effectivePrefillTokens (s : CrossSessionSlab)
     (reqDom reqAnc reqDisc reqDigest : Nat) : Nat :=
   if planeASlabHit s reqDom reqAnc reqDisc reqDigest then 0 else s.tokenLen
@@ -367,7 +367,7 @@ private theorem nodup_filter_contains_le
 /-- Theorem MLP-5: For ANY scale-free corpus (`|V_Org| ∈ ℕ`) with unique `:ID:`s,
     Pyramidal / ISO-GQL wake-up strictly bounds active `L3` Stratum-1/2 slabs to
     `activeL3SiblingCount <= kCap`, AND disclosure-level tagging guarantees `L1` stubs
-    NEVER alias `L3` full slabs in `emmu-native-arena` (`0-ULP` protection). -/
+    NEVER alias `L3` full slabs in `emmu-direct-arena` (`0-ULP` protection). -/
 theorem thm_mlp5_bounded_active_l3_residency_and_disclosure_slab_isolation
     (secs : List ProgressiveOrgSection) (wakeIds : List Nat) (kCap : Nat)
     (hUnique : (secs.map (fun s => s.sectionId)).Nodup) :
@@ -424,7 +424,7 @@ theorem thm_mlp5_bounded_active_l3_residency_and_disclosure_slab_isolation
 /-- [RED-NEG-MLP-4]:
     a) Requesting wake-up on 5 sections under `kCap = 2` caps active `L3` slabs strictly
        at `2 <= kCap` (refuses unbounded GPU bloat).
-    b) An `L1` stub slab (`disclosureTag = 1`) in `emmu-native-arena` can NEVER satisfy
+    b) An `L1` stub slab (`disclosureTag = 1`) in `emmu-direct-arena` can NEVER satisfy
        an `L3` lookup (`disclosureTag = 3`), preventing silent `0-ULP` corruption. -/
 theorem red_neg_mlp4_unbounded_wakeup_capped_and_l1_l3_aliasing_blocked :
     let secs : List ProgressiveOrgSection := [

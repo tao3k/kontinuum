@@ -11,7 +11,7 @@
 ;;;     exposes `proto:/tao3k/kontinuum/engine/v1` via `:std/actor` (`LocalActor`
 ;;;     zero-hop `DirectReplyPeer` AND remote `:std/ensemble` `Handle`).
 ;;;   - Dispatches all blocking/async engine verbs onto a hardware-adaptive
-;;;     persistent `native-actor-dispatch-pool` with Drain-Before-Stop shutdown
+;;;     persistent `actor-dispatch-pool` with Drain-Before-Stop shutdown
 ;;;     (zero per-request thread spawning, pinned `current-actor-host`).
 ;;;   - Drives structured multi-branch continuation-tree fan-out natively over
 ;;;     `with-actor-context` (SRFI-226 continuation marks), `with-actor-nursery`,
@@ -219,7 +219,7 @@
            (_ (when rx-pool (pd-slab-stage-bind-pool! stage-id rx-pool)))
            (kv-th   (and eff-host (spawn-engine-kv-sink! eff-host aname stage-id s.linear-0ulp? shm-ring)))
            (ctrl-th (and eff-host (spawn-engine-ctrl-fast-lane! eff-host aname s.actor-rpc-calls ehost-opt expert-dir)))
-           (dispatch-pool (start-native-actor-dispatch-pool! 'kont-engine-dispatch actor-host: eff-host))
+           (dispatch-pool (start-actor-dispatch-pool! 'kont-engine-dispatch actor-host: eff-host))
            (ready-compl (make-completion 'engine-actor-ready))
            (th (spawn-actor
                  (lambda ()
@@ -266,7 +266,7 @@
                                   (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (with-actor-context
@@ -286,7 +286,7 @@
                                   (['release-sessions sids]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (release-sessions-and-await! s sids)
@@ -296,7 +296,7 @@
                                     prefix-max-steps forbidden-substr retract-first? max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (with-actor-context `((req-id . ,req-id)
@@ -312,7 +312,7 @@
                                   (['capture-portable-checkpoint req-id prompt-str dfa-regex ckpt-delim prefix-max-steps]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (with-actor-context `((req-id . ,req-id)
@@ -326,7 +326,7 @@
                                     max-repairs cur-fact-rev cur-committed-pos cur-receipts next-gen]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (with-actor-context `((linear-mode . ,s.linear-mode))
@@ -342,7 +342,7 @@
                                     prefix-max-steps branch-specs race-mode max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (with-actor-context `((req-id . ,req-id)
@@ -357,7 +357,7 @@
                                     prefix-max-steps branch-specs race-mode max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (with-actor-context `((race-id . ,race-id)
@@ -374,7 +374,7 @@
                                     max-toks dfa-regex ckpt-delim prefix-max-steps branch-specs race-mode max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (native-actor-dispatch-pool-submit-reply!
+                                     (actor-dispatch-pool-submit-reply!
                                        dispatch-pool in-reply
                                        (lambda ()
                                          (with-actor-context
@@ -428,7 +428,7 @@
                                                       (req-id . ,req-id) (blocks . ,nblk) (descriptor . ,desc))
                                                     (%live-pd-telemetry s)))
                                        (let ((in-reply @envelope))
-                                         (native-actor-dispatch-pool-submit-reply!
+                                         (actor-dispatch-pool-submit-reply!
                                            dispatch-pool in-reply
                                            (lambda ()
                                              (with-actor-context
@@ -487,7 +487,7 @@
                                                                 (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
                                                                 (max-toks . ,max-toks) (descriptor . ,desc))
                                                               (%live-pd-telemetry s))))
-                                               (native-actor-dispatch-pool-submit-reply!
+                                               (actor-dispatch-pool-submit-reply!
                                                  dispatch-pool in-reply
                                                  (lambda ()
                                                    (let-values (((s2 c2 b2)
@@ -519,7 +519,7 @@
                                            (let ((eff-ttl (fabric-residency-effective-ttl-ms
                                                             (%ea-al desc 'tool-ttl-ms 30000)
                                                             adm? madm? plvl)))
-                                             (native-actor-dispatch-pool-submit-reply!
+                                             (actor-dispatch-pool-submit-reply!
                                                dispatch-pool in-reply
                                                (lambda ()
                                                  (let-values (((sl rcnt rbytes)
@@ -569,7 +569,7 @@
                                                          (append out (%live-pd-telemetry s)))))))))))))
                                    (serve))
                                   ('stop
-                                   (native-actor-dispatch-pool-close! dispatch-pool)
+                                   (actor-dispatch-pool-close! dispatch-pool)
                                    (stop-engine-companion-thread! kv-th)
                                    (stop-engine-companion-thread! ctrl-th)
                                    (pd-slab-stage-purge-stage! stage-id)
@@ -586,14 +586,14 @@
       peer)))
 
 (def (engine-actor-call (peer : Peer) msg timeout: (timeo : :real := 30.0))
-  (let ((res (native-actor-direct-call peer msg proto:/kontinuum-engine timeout: timeo)))
+  (let ((res (actor-direct-call peer msg proto:/kontinuum-engine timeout: timeo)))
     (if (peer-disconnected-reply? res)
       (error "remote engine peer disconnected" (peer-disconnected-did res))
       res)))
 
 (def (engine-actor-call-async (peer : Peer) msg timeout: (timeo : :real := 30.0))
   => Completion
-  (native-actor-direct-call-async peer msg proto:/kontinuum-engine timeout: timeo))
+  (actor-direct-call-async peer msg proto:/kontinuum-engine timeout: timeo))
 
 ;;; Native `:std/actor` structured branch fan-out with SRFI-226 `with-actor-context`
 ;;; propagation and `with-actor-nursery` zero-orphan supervision.

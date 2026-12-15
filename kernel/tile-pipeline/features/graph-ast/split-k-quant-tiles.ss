@@ -15,7 +15,7 @@
 (import (only-in :clan/poo/object .def .@ .cc)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles)
 
 (export
   Q4GpuSplitKLinearOp.

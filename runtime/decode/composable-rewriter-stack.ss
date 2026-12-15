@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/contracts/objects
         "graph-dispatch-encoder.ss"
         "superstage-fusion-rewriter.ss"
-        "gpu-native-weight-arena.ss"
+        "gpu-weight-arena.ss"
         "super32-graph-rewriter.ss"
         "mimo-flash-rewriter.ss"
         "super-topm-rewriter.ss"

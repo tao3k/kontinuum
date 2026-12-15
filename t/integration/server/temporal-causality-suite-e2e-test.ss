@@ -8,7 +8,7 @@
 ;;; Starts ONE persistent real Apple Silicon Metal `OpenJEV-4B Q4_0` OpenAI
 ;;; HTTP/SSE server (or attaches to `KONTINUUM_LIVE_SERVER_URL` if already
 ;;; running!) and executes the checked-in declarative fixture suite
-;;; `benchmarks/temporal-causality/fixtures/live-openai-temporal-causality`:
+;;; `benchmarks/temporal-causality/fixtures/openai-temporal-causality`:
 ;;;   - Test1: Baseline causal grounding (`L1` -> `L0` seal)
 ;;;   - Test2: Unchanged world-epoch lock-free `L0` collapse hit (`0` GPU)
 ;;;   - Test3: Live bi-temporal `fact_updates` retraction (`world_epoch`++, `cone_blocks`++, `stale_serves=0`)
@@ -24,8 +24,8 @@
         :std/net/http/server
         :std/os/pid
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/std/testing/live-suite-contract
-        :tao3k/kontinuum/std/testing/live-suite-runner
+        :tao3k/kontinuum/std/testing/scenario-suite-contract
+        :tao3k/kontinuum/std/testing/scenario-suite-runner
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/benchmarks/temporal-causality/objects)
@@ -75,18 +75,18 @@
             (set-serve-dynamic-config-poll-stride! 1)
             (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 2048)))
               (unwind-protect
-                (let ((target (make-default-live-server-target base-url: base-url config-dir: cfg-dir)))
+                (let ((target (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir)))
                   ;; Pass 1: Execute checked-in `Benchmarks.temporal-causality` fixture suite (Test1..Test6)
-                  (let* ((manifest (load-live-fixture-suite +temporal-causality-fixture-dir+))
-                         (rep1     (run-live-fixture-suite! target manifest)))
-                    (display (format-live-suite-report rep1))
-                    (check (live-suite-report-passed? rep1) => #t)
-                    (check (live-suite-report-total-cases rep1) => 6)
-                    (check (live-suite-report-server-restarts rep1) => 0)
-                    (check (live-suite-report-weight-reloads-delta rep1) => 0)
-                    (check (element? LiveSuiteReportContract (live-suite-report->poo rep1)) => #t))
+                  (let* ((manifest (load-scenario-fixture-suite +temporal-causality-fixture-dir+))
+                         (rep1     (run-scenario-fixture-suite! target manifest)))
+                    (display (format-scenario-suite-report rep1))
+                    (check (scenario-suite-report-passed? rep1) => #t)
+                    (check (scenario-suite-report-total-cases rep1) => 6)
+                    (check (scenario-suite-report-server-restarts rep1) => 0)
+                    (check (scenario-suite-report-weight-reloads-delta rep1) => 0)
+                    (check (element? ScenarioSuiteReportContract (scenario-suite-report->poo rep1)) => #t))
                   ;; Pass 2: Author/modify a fresh fixture on disk while the SAME server stays up -> ZERO restart!
-                  (scaffold-live-fixture-suite!
+                  (scaffold-scenario-fixture-suite!
                     hot-fx
                     '(live-suite "temporal-causality-hot-edit-reverify"
                        (title "Zero-Restart On-Disk Fixture Mutation Pass")
@@ -121,13 +121,13 @@
                            (obj (kind json-eq) (path (list "kontinuum" "decision_head" "winner_index")) (expected 0))
                            (obj (kind metric-eq) (path (list "decision_head" "stale_serves")) (expected 0))
                            (obj (kind zero-weight-reloads)))))))
-                  (let ((rep2 (run-live-fixture-suite! target (load-live-fixture-suite hot-fx))))
-                    (display (format-live-suite-report rep2))
-                    (check (live-suite-report-passed? rep2) => #t)
-                    (check (live-suite-report-total-cases rep2) => 1)
-                    (check (live-suite-report-server-restarts rep2) => 0)
-                    (check (live-suite-report-weight-reloads-delta rep2) => 0)))
+                  (let ((rep2 (run-scenario-fixture-suite! target (load-scenario-fixture-suite hot-fx))))
+                    (display (format-scenario-suite-report rep2))
+                    (check (scenario-suite-report-passed? rep2) => #t)
+                    (check (scenario-suite-report-total-cases rep2) => 1)
+                    (check (scenario-suite-report-server-restarts rep2) => 0)
+                    (check (scenario-suite-report-weight-reloads-delta rep2) => 0)))
                 (begin
                   (with-catch void (lambda () (Server-stop! httpd)))
-                  (live-decision-head-runtime-shutdown! rt)
+                  (decision-head-runtime-shutdown! rt)
                   (%rm-rf! tmp-root))))))))))

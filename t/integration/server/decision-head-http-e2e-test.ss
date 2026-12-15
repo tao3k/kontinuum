@@ -168,9 +168,9 @@
              => #t)
       ;; Standard backbone models without a decision head keep zero overhead (`#f`)
       (when (file-exists? +qwen4-dir+)
-        (check (open-live-decision-head-runtime +qwen4-dir+) => #f))
+        (check (open-decision-head-runtime +qwen4-dir+) => #f))
       (when (file-exists? +gemma4-dir+)
-        (check (open-live-decision-head-runtime +gemma4-dir+) => #f)))
+        (check (open-decision-head-runtime +gemma4-dir+) => #f)))
 
     (test-case "2. Real OpenJEV-4B Live TCP HTTP/1.1 + SSE + Metal + M29 Promotion + Live Config Hot-Reload"
       (when (file-exists? (string-append +openjev-dir+ "/backbone-q4_0.gguf"))
@@ -520,7 +520,7 @@
                             (let* ((c-rec (live-decision-head-persist-l0! rt pack-dir)))
                               (check (decision-packstore-commit-receipt-ok? c-rec) => #t)
                               (check (>= (decision-packstore-commit-receipt-entries c-rec) 1) => #t)
-                              (epistemic-decision-collapse-reset! (live-decision-head-runtime-collapse-slab rt))
+                              (epistemic-decision-collapse-reset! (decision-head-runtime-collapse-slab rt))
                               (let ((h-rec (live-decision-head-hydrate-l0! rt pack-dir)))
                                 (check (decision-packstore-hydrate-receipt-ok? h-rec) => #t)
                                 (check (>= (decision-packstore-hydrate-receipt-hydrated-count h-rec) 1) => #t)
@@ -585,9 +585,9 @@
                                      " weight_reloads=" (hash-get dh "weight_reloads"))))))
                   (begin
                     (with-catch void (lambda () (Server-stop! httpd)))
-                    (live-decision-head-runtime-shutdown! rt)))
+                    (decision-head-runtime-shutdown! rt)))
                 ;; 2G. Post-shutdown zero-leak verification (`REQ-LDHS-3`)
-                (let ((post (live-decision-head-runtime-telemetry rt)))
+                (let ((post (decision-head-runtime-telemetry rt)))
                   (check (hash-get post "mounted") => #f)
                   (check (hash-get post "active_sessions") => 0)
                   (check (hash-get post "live_gdn_slots") => 0)

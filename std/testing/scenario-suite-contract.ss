@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Sealed `:clan/poo/type` Contracts for Declarative Live-Server Testing Suites
-;;; (`std/testing/live-suite-contract.ss`, Ceiling XXXVI).
+;;; (`std/testing/scenario-suite-contract.ss`, Ceiling XXXVI).
 ;;;
 ;;; Formal anchors:
 ;;;   - Design Spec: `docs/designs/declarative-live-testing-suite-architecture.org`
@@ -30,33 +30,33 @@
   OptionalHashType
   OptionalListType
   OptionalRealType
-  LiveServerTargetContract
-  LiveAssertionSpecContract
-  LiveCaseSpecContract
-  LiveSuiteManifestContract
-  LiveCaseReportContract
-  LiveSuiteReportContract
-  LiveTestingSuiteEngineContract
-  LiveServerTargetStructType
-  LiveSuiteManifestStructType
-  LiveSuiteReportStructType
-  LiveCaseReportStructType
-  LiveAssertionResultStructType
-  LiveCaseSpecStructType
-  (struct-out live-server-target)
-  (struct-out live-assertion-spec)
-  (struct-out live-case-spec)
-  (struct-out live-suite-manifest)
-  (struct-out live-assertion-result)
-  (struct-out live-case-report)
-  (struct-out live-suite-report)
+  ScenarioServerTargetContract
+  ScenarioAssertionSpecContract
+  ScenarioCaseSpecContract
+  ScenarioSuiteManifestContract
+  ScenarioCaseReportContract
+  ScenarioSuiteReportContract
+  ScenarioTestingSuiteEngineContract
+  ScenarioServerTargetStructType
+  ScenarioSuiteManifestStructType
+  ScenarioSuiteReportStructType
+  ScenarioCaseReportStructType
+  ScenarioAssertionResultStructType
+  ScenarioCaseSpecStructType
+  (struct-out scenario-server-target)
+  (struct-out scenario-assertion-spec)
+  (struct-out scenario-case-spec)
+  (struct-out scenario-suite-manifest)
+  (struct-out scenario-assertion-result)
+  (struct-out scenario-case-report)
+  (struct-out scenario-suite-report)
   admitted-route-string?
   route-string->symbol
   route-symbol->string
-  assert-admitted-live-route!
-  live-server-target->poo
-  live-case-report->poo
-  live-suite-report->poo)
+  assert-admitted-scenario-route!
+  scenario-server-target->poo
+  scenario-case-report->poo
+  scenario-suite-report->poo)
 
 ;; Closed 5-route OpenAI HTTP/SSE surface (zero ASCII digits in symbols).
 (define-type AdmittedRouteSymbol
@@ -130,38 +130,38 @@
 (def (admitted-route-string? path)
   (if (route-string->symbol path) #t #f))
 
-(def (assert-admitted-live-route! path)
+(def (assert-admitted-scenario-route! path)
   (let ((sym (route-string->symbol path)))
     (unless sym
       (error "REQ-DLTS-1 violation: route outside sealed 5-route OpenAI surface" path))
     sym))
 
-;; Typed structs for zero-overhead execution inside `live-suite-runner.ss`.
-(defstruct live-server-target
+;; Typed structs for zero-overhead execution inside `scenario-suite-runner.ss`.
+(defstruct scenario-server-target
   (base-url config-dir api-key timeout-sec require-zero-restarts?)
   final: #t)
 
-(defstruct live-assertion-spec
+(defstruct scenario-assertion-spec
   (kind path expected contrast min-val max-val description)
   final: #t)
 
-(defstruct live-case-spec
+(defstruct scenario-case-spec
   (case-id title objective model endpoint stream?
    prompt system-prompt messages conversation-id
    decision-request fact-updates dynamic-config-overlay
    extra-payload assertions tags)
   final: #t)
 
-(defstruct live-suite-manifest
+(defstruct scenario-suite-manifest
   (suite-id title description target-model protocol
    fixture-dir dynamic-config-path dynamic-config cases)
   final: #t)
 
-(defstruct live-assertion-result
+(defstruct scenario-assertion-result
   (kind description passed? expected observed message)
   final: #t)
 
-(defstruct live-case-report
+(defstruct scenario-case-report
   (case-id title objective model prompt-summary endpoint stream?
    http-status passed? latency-ms observed-content observed-tier
    observed-winner observed-probability world-epoch policy-epoch
@@ -169,52 +169,52 @@
    assertion-results error-message)
   final: #t)
 
-(defstruct live-suite-report
+(defstruct scenario-suite-report
   (suite-id title server-url target-model
    total-cases passed-cases failed-cases passed?
    server-restarts weight-reloads-delta total-latency-ms
    case-reports)
   final: #t)
 
-(define-type (LiveServerTargetStructType @ Type.)
-  identity: 'std/testing-live-server-target-struct
-  .element?: live-server-target?)
+(define-type (ScenarioServerTargetStructType @ Type.)
+  identity: 'std/testing-scenario-server-target-struct
+  .element?: scenario-server-target?)
 
-(define-type (LiveSuiteManifestStructType @ Type.)
-  identity: 'std/testing-live-suite-manifest-struct
-  .element?: live-suite-manifest?)
+(define-type (ScenarioSuiteManifestStructType @ Type.)
+  identity: 'std/testing-scenario-suite-manifest-struct
+  .element?: scenario-suite-manifest?)
 
-(define-type (LiveSuiteReportStructType @ Type.)
-  identity: 'std/testing-live-suite-report-struct
-  .element?: live-suite-report?)
+(define-type (ScenarioSuiteReportStructType @ Type.)
+  identity: 'std/testing-scenario-suite-report-struct
+  .element?: scenario-suite-report?)
 
-(define-type (LiveCaseReportStructType @ Type.)
-  identity: 'std/testing-live-case-report-struct
-  .element?: live-case-report?)
+(define-type (ScenarioCaseReportStructType @ Type.)
+  identity: 'std/testing-scenario-case-report-struct
+  .element?: scenario-case-report?)
 
-(define-type (LiveAssertionResultStructType @ Type.)
-  identity: 'std/testing-live-assertion-result-struct
-  .element?: live-assertion-result?)
+(define-type (ScenarioAssertionResultStructType @ Type.)
+  identity: 'std/testing-scenario-assertion-result-struct
+  .element?: scenario-assertion-result?)
 
-(define-type (LiveCaseSpecStructType @ Type.)
-  identity: 'std/testing-live-case-spec-struct
-  .element?: live-case-spec?)
+(define-type (ScenarioCaseSpecStructType @ Type.)
+  identity: 'std/testing-scenario-case-spec-struct
+  .element?: scenario-case-spec?)
 
 (define-type (LiveAssertionSpecStructType @ Type.)
-  identity: 'std/testing-live-assertion-spec-struct
-  .element?: live-assertion-spec?)
+  identity: 'std/testing-scenario-assertion-spec-struct
+  .element?: scenario-assertion-spec?)
 
 ;; Sealed `:clan/poo/type` Record Contracts (`REQ-DLTS-5`, ZERO `Any`).
-(define-type LiveServerTargetContract
+(define-type ScenarioServerTargetContract
   (.cc (Record base-url: [String]
                config-dir: [OptionalStringType]
                api-key: [OptionalStringType]
                timeout-sec: [PositiveInt]
                require-zero-restarts?: [Bool])
-       identity: 'std/testing-live-server-target
+       identity: 'std/testing-scenario-server-target
        sealed: #t))
 
-(define-type LiveAssertionSpecContract
+(define-type ScenarioAssertionSpecContract
   (.cc (Record kind: [AssertionKindSymbol]
                path: [OptionalListType]
                expected: [DomainValueType]
@@ -222,10 +222,10 @@
                min-val: [OptionalRealType]
                max-val: [OptionalRealType]
                description: [String])
-       identity: 'std/testing-live-assertion-spec
+       identity: 'std/testing-scenario-assertion-spec
        sealed: #t))
 
-(define-type LiveCaseSpecContract
+(define-type ScenarioCaseSpecContract
   (.cc (Record case-id: [String]
                title: [String]
                objective: [String]
@@ -241,10 +241,10 @@
                dynamic-config-overlay: [OptionalHashType]
                assertions: [(List LiveAssertionSpecStructType)]
                tags: [(List String)])
-       identity: 'std/testing-live-case-spec
+       identity: 'std/testing-scenario-case-spec
        sealed: #t))
 
-(define-type LiveSuiteManifestContract
+(define-type ScenarioSuiteManifestContract
   (.cc (Record suite-id: [String]
                title: [String]
                description: [String]
@@ -253,11 +253,11 @@
                fixture-dir: [String]
                dynamic-config-path: [OptionalStringType]
                dynamic-config: [OptionalHashType]
-               cases: [(List LiveCaseSpecStructType)])
-       identity: 'std/testing-live-suite-manifest
+               cases: [(List ScenarioCaseSpecStructType)])
+       identity: 'std/testing-scenario-suite-manifest
        sealed: #t))
 
-(define-type LiveCaseReportContract
+(define-type ScenarioCaseReportContract
   (.cc (Record case-id: [String]
                title: [String]
                objective: [String]
@@ -276,12 +276,12 @@
                stale-serves: [NonNegativeInt]
                weight-reloads: [NonNegativeInt]
                fact-projection-mode: [String]
-               assertion-results: [(List LiveAssertionResultStructType)]
+               assertion-results: [(List ScenarioAssertionResultStructType)]
                error-message: [OptionalStringType])
-       identity: 'std/testing-live-case-report
+       identity: 'std/testing-scenario-case-report
        sealed: #t))
 
-(define-type LiveSuiteReportContract
+(define-type ScenarioSuiteReportContract
   (.cc (Record suite-id: [String]
                title: [String]
                server-url: [String]
@@ -293,11 +293,11 @@
                server-restarts: [NonNegativeInt]
                weight-reloads-delta: [NonNegativeInt]
                total-latency-ms: [LiveRealType]
-               case-reports: [(List LiveCaseReportStructType)])
-       identity: 'std/testing-live-suite-report
+               case-reports: [(List ScenarioCaseReportStructType)])
+       identity: 'std/testing-scenario-suite-report
        sealed: #t))
 
-(define-type LiveTestingSuiteEngineContract
+(define-type ScenarioTestingSuiteEngineContract
   (.cc (.mix (Record feature-name: [(Exactly 'declarative-live-testing-suite)]
                      implementation-name: [Symbol]
                      complexity-class: [(Exactly 'O-linear)]
@@ -311,62 +311,62 @@
                      execute: [(.cc Function. inputs: [Object] outputs: [LifecycleResultType])]
                      specialize-for: [(.cc Function. inputs: [Object] outputs: [OptionalListType])]
                      admitted-route?: [(.cc Function. inputs: [String] outputs: [Bool])]
-                     load-fixture-suite: [(.cc Function. inputs: [String] outputs: [LiveSuiteManifestStructType])]
-                     run-live-suite!: [(.cc Function. inputs: [LiveServerTargetStructType LiveSuiteManifestStructType] outputs: [LiveSuiteReportStructType])]
-                     format-report: [(.cc Function. inputs: [LiveSuiteReportStructType] outputs: [String])])
+                     load-fixture-suite: [(.cc Function. inputs: [String] outputs: [ScenarioSuiteManifestStructType])]
+                     run-live-suite!: [(.cc Function. inputs: [ScenarioServerTargetStructType ScenarioSuiteManifestStructType] outputs: [ScenarioSuiteReportStructType])]
+                     format-report: [(.cc Function. inputs: [ScenarioSuiteReportStructType] outputs: [String])])
              EngineProtocolContract)
        identity: 'std/testing-live-suite-engine
        sealed: #t))
 
 ;; POO Record projections enforcing `sealed: #t` contracts on structs.
-(def (live-server-target->poo (t : live-server-target))
-  (let ((obj (.o base-url: (live-server-target-base-url t)
-                 config-dir: (live-server-target-config-dir t)
-                 api-key: (live-server-target-api-key t)
-                 timeout-sec: (live-server-target-timeout-sec t)
-                 require-zero-restarts?: (live-server-target-require-zero-restarts? t))))
-    (unless (element? LiveServerTargetContract obj)
-      (error "LiveServerTargetContract violation" obj))
+(def (scenario-server-target->poo (t : scenario-server-target))
+  (let ((obj (.o base-url: (scenario-server-target-base-url t)
+                 config-dir: (scenario-server-target-config-dir t)
+                 api-key: (scenario-server-target-api-key t)
+                 timeout-sec: (scenario-server-target-timeout-sec t)
+                 require-zero-restarts?: (scenario-server-target-require-zero-restarts? t))))
+    (unless (element? ScenarioServerTargetContract obj)
+      (error "ScenarioServerTargetContract violation" obj))
     obj))
 
-(def (live-case-report->poo (r : live-case-report))
-  (let ((obj (.o case-id: (live-case-report-case-id r)
-                 title: (live-case-report-title r)
-                 objective: (live-case-report-objective r)
-                 model: (live-case-report-model r)
-                 prompt-summary: (live-case-report-prompt-summary r)
-                 endpoint: (live-case-report-endpoint r)
-                 http-status: (live-case-report-http-status r)
-                 passed?: (live-case-report-passed? r)
-                 latency-ms: (live-case-report-latency-ms r)
-                 observed-content: (live-case-report-observed-content r)
-                 observed-tier: (live-case-report-observed-tier r)
-                 observed-winner: (live-case-report-observed-winner r)
-                 observed-probability: (live-case-report-observed-probability r)
-                 world-epoch: (live-case-report-world-epoch r)
-                 policy-epoch: (live-case-report-policy-epoch r)
-                 stale-serves: (live-case-report-stale-serves r)
-                 weight-reloads: (live-case-report-weight-reloads r)
-                 fact-projection-mode: (live-case-report-fact-projection-mode r)
-                 assertion-results: (live-case-report-assertion-results r)
-                 error-message: (live-case-report-error-message r))))
-    (unless (element? LiveCaseReportContract obj)
-      (error "LiveCaseReportContract violation" obj))
+(def (scenario-case-report->poo (r : scenario-case-report))
+  (let ((obj (.o case-id: (scenario-case-report-case-id r)
+                 title: (scenario-case-report-title r)
+                 objective: (scenario-case-report-objective r)
+                 model: (scenario-case-report-model r)
+                 prompt-summary: (scenario-case-report-prompt-summary r)
+                 endpoint: (scenario-case-report-endpoint r)
+                 http-status: (scenario-case-report-http-status r)
+                 passed?: (scenario-case-report-passed? r)
+                 latency-ms: (scenario-case-report-latency-ms r)
+                 observed-content: (scenario-case-report-observed-content r)
+                 observed-tier: (scenario-case-report-observed-tier r)
+                 observed-winner: (scenario-case-report-observed-winner r)
+                 observed-probability: (scenario-case-report-observed-probability r)
+                 world-epoch: (scenario-case-report-world-epoch r)
+                 policy-epoch: (scenario-case-report-policy-epoch r)
+                 stale-serves: (scenario-case-report-stale-serves r)
+                 weight-reloads: (scenario-case-report-weight-reloads r)
+                 fact-projection-mode: (scenario-case-report-fact-projection-mode r)
+                 assertion-results: (scenario-case-report-assertion-results r)
+                 error-message: (scenario-case-report-error-message r))))
+    (unless (element? ScenarioCaseReportContract obj)
+      (error "ScenarioCaseReportContract violation" obj))
     obj))
 
-(def (live-suite-report->poo (r : live-suite-report))
-  (let ((obj (.o suite-id: (live-suite-report-suite-id r)
-                 title: (live-suite-report-title r)
-                 server-url: (live-suite-report-server-url r)
-                 target-model: (live-suite-report-target-model r)
-                 total-cases: (live-suite-report-total-cases r)
-                 passed-cases: (live-suite-report-passed-cases r)
-                 failed-cases: (live-suite-report-failed-cases r)
-                 passed?: (live-suite-report-passed? r)
-                 server-restarts: (live-suite-report-server-restarts r)
-                 weight-reloads-delta: (live-suite-report-weight-reloads-delta r)
-                 total-latency-ms: (live-suite-report-total-latency-ms r)
-                 case-reports: (live-suite-report-case-reports r))))
-    (unless (element? LiveSuiteReportContract obj)
-      (error "LiveSuiteReportContract violation" obj))
+(def (scenario-suite-report->poo (r : scenario-suite-report))
+  (let ((obj (.o suite-id: (scenario-suite-report-suite-id r)
+                 title: (scenario-suite-report-title r)
+                 server-url: (scenario-suite-report-server-url r)
+                 target-model: (scenario-suite-report-target-model r)
+                 total-cases: (scenario-suite-report-total-cases r)
+                 passed-cases: (scenario-suite-report-passed-cases r)
+                 failed-cases: (scenario-suite-report-failed-cases r)
+                 passed?: (scenario-suite-report-passed? r)
+                 server-restarts: (scenario-suite-report-server-restarts r)
+                 weight-reloads-delta: (scenario-suite-report-weight-reloads-delta r)
+                 total-latency-ms: (scenario-suite-report-total-latency-ms r)
+                 case-reports: (scenario-suite-report-case-reports r))))
+    (unless (element? ScenarioSuiteReportContract obj)
+      (error "ScenarioSuiteReportContract violation" obj))
     obj))

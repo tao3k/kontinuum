@@ -8,9 +8,9 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("live-suite-contract"
-        "live-suite-fixture"
-        "live-suite-runner"
+      '("scenario-suite-contract"
+        "scenario-suite-fixture"
+        "scenario-suite-runner"
         "semantic-judge"
         "types"
         "property-bench"

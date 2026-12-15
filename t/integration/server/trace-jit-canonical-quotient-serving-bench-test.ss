@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Multi-Turn Non-Prefix `EpistemicTraceJit.` + `Canonical-Quotient-0-ULP`
 ;;; Dual-Syscall Serving E2E Benchmark & Byzantine Consensus Suite
-;;; (`t/integration/server/trace-jit-canonical-quotient-live-serving-bench-test.ss`).
+;;; (`t/integration/server/trace-jit-canonical-quotient-serving-bench-test.ss`).
 ;;;
 ;;; Proves end-to-end across Dimensions 1B & 4 (zero C/FFI, zero raw mutexes):
 ;;;   1. Post-compaction multi-turn serving with 0% prefix overlap fires live

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Single-Request (`K = 1`) Intra-Request `M-Cone` Parallel Subgoal Engine
-;;; (`runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine.ss`).
+;;; (`runtime/decode/features/structural-grammar/thought-graph-mcone-engine.ss`).
 ;;;
 ;;; Unified Single Source of Truth Architecture (RFC-0004 §3.4 + RFC-0005 Core Law
 ;;; + Lean Theorems 38 & 42):
@@ -49,17 +49,17 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
-  (struct-out thought-mcone-live-report)
+  (struct-out thought-mcone-report)
   build-disjoint-mcone-skeleton
   build-two-tier-mcone-dag-skeleton
   thought-holes->causal-actions
-  execute-live-mcone-single-request!
-  MconeLiveSubgoalEngine.)
+  execute-mcone-single-request!
+  MconeSubgoalEngine.)
 
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
 
-(defstruct thought-mcone-live-report
+(defstruct thought-mcone-report
   ((converged?                 : :boolean)
    (final-action               : :symbol)
    (final-source               : :string)
@@ -85,7 +85,7 @@
    (causal-world-kt            : :fixnum))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum#thought-mcone-live-report)
+  id: tao3k/kontinuum#thought-mcone-report)
 
 ;; Build deterministic pairwise-disjoint `thought-ast-hole` metadata (`1 << idx` cone bitmasks).
 (def (%build-disjoint-meta-holes (hole-ids : :list)) => :list
@@ -210,7 +210,7 @@
 ;; Execute ONE single (`K = 1`) user request whose `Thought-Graph-AST` decomposes into
 ;; `Temporal Causality`-certified multi-wave `M-Cone`s on live GPU silicon (`0 B` extra
 ;; weight DRAM, `100% 0-ULP` intra-wave vs solo `B = 1`, zero external drafters!).
-(def (execute-live-mcone-single-request!
+(def (execute-mcone-single-request!
        prog tenc prefix-toks (hole-stem-alist : :list) decode-toks-fn
        encode-text-fn:        (encode-text-fn #f)
        initial-source:        (initial-source #f)
@@ -227,8 +227,8 @@
        on-prefix-plan:        (on-prefix-plan #f)
        on-wave-complete:      (on-wave-complete #f)
        gdn-pool-opt:          (gdn-pool-opt #f)
-       engine:                (engine MconeLiveSubgoalEngine.))
-  => thought-mcone-live-report
+       engine:                (engine MconeSubgoalEngine.))
+  => thought-mcone-report
   (let* ((t0       (%now-ms))
          (hids     (map (lambda (pr) (:- (car pr) :symbol)) hole-stem-alist))
          (stem-ht  (let ((ht (make-hash-table-eq)))
@@ -288,7 +288,7 @@
                                 (fl/ bpat-gb-sum (exact->inexact toks-tot))
                                 b1-gb))
                      (bpat-x  (fl/ b1-gb (flmax 0.001 bpat-gb))))
-                (make-thought-mcone-live-report
+                (make-thought-mcone-report
                   conv? act fin-src synth waves-exec solved-tot max-w
                   dec-w-tot toks-tot wall-ms eff-dec tps bpat-gb bpat-x
                   0 nan-tot ordered fin-cut
@@ -475,7 +475,7 @@
                             (cons (cons h sol) pairs)
                             (cons (list hid txt tids) w-outs)))))))))))))
 
-(.def (MconeLiveSubgoalEngine. @ [AlgorithmEngineBase. CausalIRKernel. IndependentPCCVerifier.])
+(.def (MconeSubgoalEngine. @ [AlgorithmEngineBase. CausalIRKernel. IndependentPCCVerifier.])
   feature-name:             'rfc0004-k1-intra-request-mcone-parallel-subgoal-engine
   implementation-name:      'temporal-causality-pcc-banked-gdn-mcone-live-engine
   zero-ulp-exact?:          #t
@@ -483,4 +483,4 @@
   build-skeleton:           build-disjoint-mcone-skeleton
   build-two-tier-dag:       build-two-tier-mcone-dag-skeleton
   lower-causal-acts:        thought-holes->causal-actions
-  execute-request!:         execute-live-mcone-single-request!)
+  execute-request!:         execute-mcone-single-request!)

@@ -686,7 +686,7 @@
   (using (h handle :- epoch-handle)
     (let* ((actor (make-open-focus-actor
                     task-id
-                    '("kontinuum.live-evolution")
+                    '("kontinuum.compiler-evolution")
                     '(read-evidence execute-frontier)
                     scope-mode: 'project
                     shared-context-cut: h.epoch-id

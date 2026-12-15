@@ -153,7 +153,7 @@
             (check (b.admit-moe-prune? ProgressiveColdRegime. dec) => #t))
           (check (eq? BitPlaneFastWeightEngine. srv-bfm.BitPlaneFastWeightEngine.) => #t)
           (check (eq? anti-unify-prompt-pair srv-sfs.anti-unify-prompt-pair) => #t))
-        (let-values (((store-if store-raw) (make-live-symbolic-fastweight-store-iface)))
+        (let-values (((store-if store-raw) (make-symbolic-fastweight-store-iface)))
           (let ((rule (anti-unify-prompt-pair
                         "rename-rule" 'symbolic-fast-weight
                         "rename alpha to beta" "(rename alpha beta)"

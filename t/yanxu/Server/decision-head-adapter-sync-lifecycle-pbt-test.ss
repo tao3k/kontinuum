@@ -31,7 +31,7 @@
   (let* ((dc   (epistemic-decision-collapse-create))
          (proj (active-serve-fact-projection-mode 'dfa-constrained))
          (thk  (and (active-serve-enable-thinking? #t) #t)))
-    (make-live-decision-head-runtime
+    (make-decision-head-runtime
       "/tmp/pure-dh" "pure-dh-model" #f #f #f
       (make-completion-fifo-gate 'pure-dh-test-mu)
       max-sessions (make-hash-table) '()
@@ -127,8 +127,8 @@
           (when (fx< i n-rej)
             (decision-head-runtime-record-rejection! rt)
             (lp (fx+ i 1))))
-        (and (fx= (live-decision-head-runtime-req-count rt) (fx+ n-fast n-slow))
-             (fx= (live-decision-head-runtime-rejected-count rt) n-rej)))))
+        (and (fx= (decision-head-runtime-req-count rt) (fx+ n-fast n-slow))
+             (fx= (decision-head-runtime-rejected-count rt) n-rej)))))
 
   (complexity
     (law "firewall-and-vsync-clamp-are-O1" (spec)
@@ -196,13 +196,13 @@
 
     (test-case "cas-policy-sync-bumps-epoch-exact-once-per-transition"
       (let* ((rt  (make-pure-decision-head-runtime 4))
-             (dc  (live-decision-head-runtime-collapse-slab rt))
+             (dc  (decision-head-runtime-collapse-slab rt))
              (ep0 (epistemic-decision-collapse-policy-epoch dc)))
         ;; Same state -> zero bump
         (check (decision-head-runtime-sync-policy-epoch! rt) => #f)
         (check (epistemic-decision-collapse-policy-epoch dc) => ep0)
         ;; Force stale policy code to simulate a single transition observed twice
-        (atomic-fxbox-set! (live-decision-head-runtime-policy-state-box rt) 0 'release)
+        (atomic-fxbox-set! (decision-head-runtime-policy-state-box rt) 0 'release)
         (check (decision-head-runtime-sync-policy-epoch! rt) => #t)
         (check (epistemic-decision-collapse-policy-epoch dc) => (fx+ ep0 1))
         ;; Second call observes updated atomic code -> zero double-bump
@@ -211,12 +211,12 @@
 
     (test-case "fault-isolated-shutdown-and-closed-guards"
       (let ((rt (make-pure-decision-head-runtime 4)))
-        (check (live-decision-head-runtime-closed? rt) => #f)
+        (check (decision-head-runtime-closed? rt) => #f)
         ;; Shutting down runtime with #f head/sess must complete cleanly & idempotently
-        (live-decision-head-runtime-shutdown! rt)
-        (check (live-decision-head-runtime-closed? rt) => #t)
-        (live-decision-head-runtime-shutdown! rt)
-        (check (live-decision-head-runtime-closed? rt) => #t)
+        (decision-head-runtime-shutdown! rt)
+        (check (decision-head-runtime-closed? rt) => #t)
+        (decision-head-runtime-shutdown! rt)
+        (check (decision-head-runtime-closed? rt) => #t)
         ;; Fact fences return 0 after shutdown
         (check (live-decision-head-retract-facts! rt '("fact-a")) => 0)
         (check (live-decision-head-reverify-facts! rt '("fact-a") #t) => 0)

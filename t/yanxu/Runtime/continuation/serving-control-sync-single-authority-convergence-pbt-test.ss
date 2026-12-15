@@ -241,7 +241,7 @@
           (check (atomic-fxbox-ref ep-box (memory-order acquire)) => 163)
           (check (atomic-fxbox-ref cone-box (memory-order acquire)) => #b111111)))
       ;; 2B. Live SymbolicFastWeightStore under concurrent distill + match + lagging invalidate
-      (let-values (((fw-if fw-raw) (make-live-symbolic-fastweight-store-iface)))
+      (let-values (((fw-if fw-raw) (make-symbolic-fastweight-store-iface)))
         (using (fw fw-if :- SymbolicFastWeightStoreIface)
           (let ((r0 (make-symbolic-fast-weight-rule
                       "fw-r0" 'coding-edit '("fix") '() "ok" 1 1 2 1 #b0001 0 (make-atomic-fxbox 0))))

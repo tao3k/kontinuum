@@ -405,7 +405,7 @@
 (def (run-crystallized-cold-and-hot-recovery-drill!
        (bundle-dir : :string)
        platform-spec:   (plat-spec 'macos-apple-pro)
-       actuator:        (req-act LiveMetalTapeActuator.)
+       actuator:        (req-act MetalTapeActuator.)
        fallback-policy: (fb-policy 'pareto-model-when-unavailable)
        warmup-iters:    (warmup 0)
        timed-iters:     (iters 1))

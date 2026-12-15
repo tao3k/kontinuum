@@ -223,7 +223,7 @@
                            'recorded)
                          (tail: (fx-actor-rpc peer msg proto timeo)
                            (%shard-reduce-step! sup sh 1)
-                           (native-actor-direct-call (:- peer Peer) msg (:- proto :string)
+                           (actor-direct-call (:- peer Peer) msg (:- proto :string)
                                                      timeout: (if (real? timeo) timeo 10.0))))
                         (let serve ()
                           (<- protocol: proto:/kontinuum-adaptive-actor-pool
@@ -416,7 +416,7 @@
                (peer (and sh (struct-atomic-ref adaptive-actor-shard sh peer-slot acquire))))
           (when (LocalActor? peer)
             (with-catch void
-              (lambda () (native-actor-direct-call peer 'stop proto:/kontinuum-adaptive-actor-pool timeout: 2.0))))))
+              (lambda () (actor-direct-call peer 'stop proto:/kontinuum-adaptive-actor-pool timeout: 2.0))))))
       #t)
     #f))
 
@@ -519,7 +519,7 @@
                                       ex))
             (lambda ()
               (%unwrap-ok-reply
-                (native-actor-direct-call peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))))))))
+                (actor-direct-call peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))))))))
 
 (def (adaptive-actor-dispatch-call! (sup : adaptive-actor-supervisor)
                                     (thunk : :procedure)
@@ -553,7 +553,7 @@
                                       (adaptive-actor-shard-epoch sh)
                                       'shard-peer-unavailable)
               m sup))
-          (let ((compl (native-actor-direct-call-async peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))
+          (let ((compl (actor-direct-call-async peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))
             (make-adaptive-actor-future compl #f m sup)))))))
 
 (def (adaptive-actor-future-ready? (fut : adaptive-actor-future)) => :boolean

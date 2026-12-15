@@ -19,7 +19,7 @@
 ;;;      Plane-1 CLOS-MOP multi-dispatch + downstream `.mix` extension & Plane-2
 ;;;      lock-free atomic `clos-epoch-box-for` automatic invalidation.
 ;;;   4. Live `:std/actor` supervised `SpanKernelSupervisorActor` + `SpanTurnActor` +
-;;;      `LiveSseSpanEmitter` (`LiveSseEncoderIface` + `still-wire-ring`):
+;;;      `LiveSseSpanEmitter` (`SseEncoderIface` + `still-wire-ring`):
 ;;;      - Scenario A: Coding Edit R1 Forced + R2 Suffix Draft + R3 Neural 0-ULP parity
 ;;;        & post-bandwidth wave collapse (`effective-span-stride >= 3.0`, `nsr >= 0.65`)
 ;;;      - Scenario B: R0 certified sub-turn short-circuit (`gpu-waves == 0`, `nsr == 1.0`)
@@ -557,7 +557,7 @@
                        (suffix-drafter . ,sd)))))
         (unwind-protect
           (let-values (((bw ch-b) (%make-capture-bw)))
-            (let-values (((em-iface em-raw) (make-live-sse-span-emitter-iface bw 0)))
+            (let-values (((em-iface em-raw) (make-sse-span-emitter-iface bw 0)))
               (let* ((act  (%make-reference-wave-actuator seq 140))
                      (treq (make-span-turn-request
                              "chatcmpl-wavebc-coding" "qwen3-coder-30b" #t 32 1 0 plan
@@ -593,7 +593,7 @@
           (begin
             ;; 4B: R0 Certified Short-Circuit (0 GPU waves, NSR = 1.0)
             (let-values (((bw ch-b) (%make-capture-bw)))
-              (let-values (((em-iface em-raw) (make-live-sse-span-emitter-iface bw 0)))
+              (let-values (((em-iface em-raw) (make-sse-span-emitter-iface bw 0)))
                 (let* ((plan (compile-turn-span-plan DefaultSpanServingEngine. CodingEditRegime. '((cone-mask . 3))))
                        (act  (make-closure-wave-actuator-iface (lambda (_s _sn _d _dn _m) (error "R0 must not hit GPU"))))
                        (treq (make-span-turn-request
@@ -613,7 +613,7 @@
                     (check (live-sse-emitter-done-count em-raw) => 1)))))
             ;; 4C: Blue-R1 Cold-Novelty Zero-Cascade-Tax (0 R0/R1/R2 probes!)
             (let-values (((bw ch-b) (%make-capture-bw)))
-              (let-values (((em-iface em-raw) (make-live-sse-span-emitter-iface bw 0)))
+              (let-values (((em-iface em-raw) (make-sse-span-emitter-iface bw 0)))
                 (let* ((seq  (vector 0 1 2 3 4))
                        (plan (compile-turn-span-plan DefaultSpanServingEngine. ColdNoveltyRegime. '((cone-mask . 1))))
                        (act  (%make-reference-wave-actuator seq 380))

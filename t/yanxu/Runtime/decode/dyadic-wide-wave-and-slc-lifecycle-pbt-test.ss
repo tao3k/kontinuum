@@ -9,7 +9,7 @@
 ;;;
 ;;; Grounded in Lean 4 `DyadicWideWaveAndSlcLifecycleSafety.lean`
 ;;; (`LeanPoo.C4.VerifiedOrder` + 18 theorems + `[RED-NEG-DW-1..6]`):
-;;;   1. `Q4_0_GPU` (`gpu-native-weight-arena.ss`) 100% dyadic tape caching across
+;;;   1. `Q4_0_GPU` (`gpu-weight-arena.ss`) 100% dyadic tape caching across
 ;;;      `B = 8 -> 7 -> 6 -> 5` and `B = 4 -> 3` (`0` extra misses, exact patched
 ;;;      `B_imm` / `gx` / `gy` bytes in compiled tape, `[RED-NEG-DW-1]`).
 ;;;   2. `mimo-normalize-gdn-mask` bit-preservation & trailing-compaction
@@ -31,7 +31,7 @@
         :tao3k/kontinuum/runtime/decode/unified-wave-compiler
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
         :tao3k/kontinuum/runtime/decode/mimo-sparse-topm-driver
         :tao3k/kontinuum/runtime/decode/holographic-router-tap

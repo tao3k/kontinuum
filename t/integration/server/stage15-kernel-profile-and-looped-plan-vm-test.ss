@@ -158,7 +158,7 @@
                    (overlay-kernel-profile +kernel-profile-apple8-ptq1-raw+
                                            'apple8-ptq1-raw-custom)))
              (cache-dir (string-append "/tmp/kont-s15-stage-" (number->string (getpid))))
-             (evo (make-live-evolution-engine 16 4)))
+             (evo (create-evolution-engine 16 4)))
         (check (> d0 0) => #t)
         (check (not (= d0 d1)) => #t)
         ;; Verify CUDA SM89 & SM90 profiles synthesize & pass strict `-Wall -Wextra -Werror`
@@ -362,7 +362,7 @@
     (test-case "5. Stage XVIII/XIX Live Isolated Metal Subprocess Promotion: 5 SSM/Qwen3.5 + 6 Raw PTQ1_0 AMX + 8 Roofline CLUT/B1 PSOs"
       (when (= (c-kont-backend-available "metal") 1)
         (let* ((cache-dir (string-append "/tmp/kont-s19-stage-" (number->string (getpid))))
-               (evo       (make-live-evolution-engine 32 4)))
+               (evo       (create-evolution-engine 32 4)))
           (dynamic-wind
             void
             (lambda ()

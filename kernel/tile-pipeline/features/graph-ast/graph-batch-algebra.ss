@@ -19,7 +19,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/cegar-surgical-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
@@ -56,7 +56,7 @@
           (emit-cegar-surgical-tiles-ast)
           (emit-exact-lmhead-pruning-tiles-ast)
           (emit-zero-shift-hoisted-tiles-ast)
-          (emit-gpu-native-quant-tiles-ast)
+          (emit-gpu-quant-tiles-ast)
           (emit-split-k-quant-tiles-ast)
           (emit-ordered-spine-fused-quant-tiles-ast)
           (emit-mimo-dark-slot-tiles-ast)

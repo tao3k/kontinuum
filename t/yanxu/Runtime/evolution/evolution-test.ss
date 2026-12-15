@@ -77,7 +77,7 @@
 (def evolution-test
   (test-suite "Runtime.evolution four-plane engine admission"
     (test-case "admits certified managed-logic, blocks unverified native-prod, isolates native-eval"
-      (let* ((eng (make-live-evolution-engine 16 4))
+      (let* ((eng (create-evolution-engine 16 4))
              (p1 (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
              (r-ok (evolution-engine-admit!
                      eng
@@ -132,7 +132,7 @@
 
     (test-case "Live Metal PSO hot-swap, B=1==B=N invariance, input-buffer guard, and genesis rollback"
       (when (fx= (c-kont-metal-available) 1)
-        (let* ((eng (make-live-evolution-engine 16 4))
+        (let* ((eng (create-evolution-engine 16 4))
                (p1 (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16))))
           (evolution-engine-reset-worker! eng)
           (check (hash-get (evolution-engine-epoch-snapshot eng) "metal_pso_generation") => 0)

@@ -4,7 +4,7 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
 ;;; Feature:   Live Substrate Actuator Convergence Bridge:
-;;;              1. `live-dfa-substrate-oracle` (`SpanOracleIface`) bridging live
+;;;              1. `dfa-substrate-oracle` (`SpanOracleIface`) bridging live
 ;;;                 Byte-DFA jump-forward & PLE-bounded chunking + pure-Scheme
 ;;;                 deterministic transition tables;
 ;;;              2. `substrate-wave-actuator` implementing BOTH
@@ -42,9 +42,9 @@
   compute-dfa-auto-spec-cap
 
   ;; 2. Concrete Plane-3 Live Substrate Implementations
-  (struct-out live-dfa-substrate-oracle)
+  (struct-out dfa-substrate-oracle)
   live-dfa-oracle-max-chunk
-  make-live-dfa-substrate-oracle-iface
+  make-dfa-substrate-oracle-iface
   make-table-dfa-substrate-oracle-iface
   (struct-out substrate-wave-actuator)
   make-substrate-wave-actuator-ifaces
@@ -62,13 +62,13 @@
   admit-dfa-auto-spec-span?-fast
 
   ;; 4. Live Executable Quint Trace-Refinement Checker
-  (struct-out live-convergence-trace-event)
-  (struct-out live-convergence-trace-recorder)
-  make-live-convergence-trace-recorder-empty
-  record-live-convergence-trace-event!
-  live-convergence-trace-recorder-events
-  verify-live-convergence-refinement-trace
-  verify-live-convergence-turn-inline)
+  (struct-out serving-convergence-trace-event)
+  (struct-out serving-convergence-trace-recorder)
+  make-serving-convergence-trace-recorder-empty
+  record-serving-convergence-trace-event!
+  serving-convergence-trace-recorder-events
+  verify-serving-convergence-refinement-trace
+  verify-serving-convergence-turn-inline)
 
 ;; ============================================================================
 ;; 1. Pure Mathematical Oracle (`dfa_forced_span_ple_bounded_no_overflow`)
@@ -87,7 +87,7 @@
 ;; 2. Live Byte-DFA Forced-Span & Closed-Set Substrate Oracle (`SpanOracleIface`)
 ;; ============================================================================
 
-(defstruct live-dfa-substrate-oracle
+(defstruct dfa-substrate-oracle
   ((dfa            : :t)
    (tok            : :t)
    (vocab-size     : :fixnum)
@@ -104,23 +104,23 @@
    (max-chunk-b    : :t))
   final: #t)
 
-(def (live-dfa-oracle-max-chunk (o : live-dfa-substrate-oracle)) => :fixnum
-  (atomic-fxbox-ref (live-dfa-substrate-oracle-max-chunk-b o) (memory-order acquire)))
+(def (live-dfa-oracle-max-chunk (o : dfa-substrate-oracle)) => :fixnum
+  (atomic-fxbox-ref (dfa-substrate-oracle-max-chunk-b o) (memory-order acquire)))
 
-(def (%record-dfa-staged! (o : live-dfa-substrate-oracle) (k : :fixnum)) => :void
+(def (%record-dfa-staged! (o : dfa-substrate-oracle) (k : :fixnum)) => :void
   (when (fx> k 0)
-    (atomic-fxbox-fetch-add! (live-dfa-substrate-oracle-staged-spans-b o) 1 (memory-order relaxed))
-    (atomic-fxbox-fetch-add! (live-dfa-substrate-oracle-staged-toks-b o) k (memory-order relaxed))
-    (let ((mb (live-dfa-substrate-oracle-max-chunk-b o)))
+    (atomic-fxbox-fetch-add! (dfa-substrate-oracle-staged-spans-b o) 1 (memory-order relaxed))
+    (atomic-fxbox-fetch-add! (dfa-substrate-oracle-staged-toks-b o) k (memory-order relaxed))
+    (let ((mb (dfa-substrate-oracle-max-chunk-b o)))
       (when (fx> k (atomic-fxbox-ref mb (memory-order acquire)))
         (atomic-fxbox-set! mb k (memory-order release))))
-    (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 0 1)
-    (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 1 k))
+    (telemetry-sink-record-slot! default-substrate-telemetry-sink 0 1)
+    (telemetry-sink-record-slot! default-substrate-telemetry-sink 1 k))
   (void))
 
-(def (%live-dfa-probe-forced! (self : live-dfa-substrate-oracle) _cur-tok
+(def (%live-dfa-probe-forced! (self : dfa-substrate-oracle) _cur-tok
                               (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
-  (using (o self :- live-dfa-substrate-oracle)
+  (using (o self :- dfa-substrate-oracle)
     (let* ((vec-cap (fxmin cap (s32vector-length out-s32)))
            (eff-cap (compute-dfa-auto-spec-cap vec-cap vec-cap o.prefetch-q-cap o.cold-per-tok)))
       (cond
@@ -153,9 +153,9 @@
                  i)))))
         (else 0)))))
 
-(def (%live-dfa-probe-closed! (self : live-dfa-substrate-oracle) _cur-tok
+(def (%live-dfa-probe-closed! (self : dfa-substrate-oracle) _cur-tok
                               (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
-  (using (o self :- live-dfa-substrate-oracle)
+  (using (o self :- dfa-substrate-oracle)
     (let ((lim (fxmin 16 (fxmin cap (s32vector-length out-s32)))))
       (cond
         ((fx<= lim 0) 0)
@@ -177,8 +177,8 @@
              0)))
         (else 0)))))
 
-(def (%live-dfa-advance! (self : live-dfa-substrate-oracle) (tok-id : :fixnum)) => :void
-  (using (o self :- live-dfa-substrate-oracle)
+(def (%live-dfa-advance! (self : dfa-substrate-oracle) (tok-id : :fixnum)) => :void
+  (using (o self :- dfa-substrate-oracle)
     (cond
       ((procedure? o.step-fn)
        (let ((ns (:- (o.step-fn o.cur-state tok-id) :fixnum)))
@@ -189,24 +189,24 @@
            (set! o.cur-state (:- (cdr ent) :fixnum)))))))
   (void))
 
-(def (%live-dfa-reset! (self : live-dfa-substrate-oracle)) => :void
-  (set! (live-dfa-substrate-oracle-cur-state self)
-        (live-dfa-substrate-oracle-start-state self))
+(def (%live-dfa-reset! (self : dfa-substrate-oracle)) => :void
+  (set! (dfa-substrate-oracle-cur-state self)
+        (dfa-substrate-oracle-start-state self))
   (void))
 
-(implement SpanOracleIface live-dfa-substrate-oracle
+(implement SpanOracleIface dfa-substrate-oracle
   (probe-forced-span! %live-dfa-probe-forced!)
   (probe-closed-set!  %live-dfa-probe-closed!)
   (advance-token!     %live-dfa-advance!)
   (reset-oracle!      %live-dfa-reset!))
 
-(def (make-live-dfa-substrate-oracle-iface dfa tok (vocab-size : :fixnum)
+(def (make-dfa-substrate-oracle-iface dfa tok (vocab-size : :fixnum)
                                            (start-state : :fixnum := 0)
                                            (eos-id : :fixnum := -1)
                                            (prefetch-q-cap : :fixnum := 16)
                                            (cold-per-tok : :fixnum := 4)
                                            (step-fn #f))
-  (let ((raw (make-live-dfa-substrate-oracle
+  (let ((raw (make-dfa-substrate-oracle
                dfa tok vocab-size start-state start-state eos-id
                prefetch-q-cap cold-per-tok step-fn #f #f
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
@@ -219,7 +219,7 @@
                                             (prefetch-q-cap : :fixnum := 16)
                                             (cold-per-tok : :fixnum := 4)
                                             (step-fn #f))
-  (let ((raw (make-live-dfa-substrate-oracle
+  (let ((raw (make-dfa-substrate-oracle
                #f #f 0 start-state start-state eos-id
                prefetch-q-cap cold-per-tok step-fn forced-table closed-table
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
@@ -245,7 +245,7 @@
   (exec-coalesced-wave!
     (lambda (self sync-s32 sync-n draft-s32 draft-n mcde-ok?)
       (using (act self :- substrate-wave-actuator)
-        (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 6 1)
+        (telemetry-sink-record-slot! default-substrate-telemetry-sink 6 1)
         (if (procedure? act.native-wave-fn)
           (:- (act.native-wave-fn sync-s32 sync-n draft-s32 draft-n mcde-ok?) :vector)
           (let* ((step (atomic-fxbox-fetch-add! act.wave-step-box 1 (memory-order relaxed)))
@@ -259,12 +259,12 @@
             (let-values (((final-tok dram-b)
                           (if skip?
                             (begin
-                              (when (live-kbp-progressive-bitplane-decoder? act.kbp-raw)
+                              (when (kbp-progressive-bitplane-decoder? act.kbp-raw)
                                 (atomic-fxbox-fetch-add!
-                                  (live-kbp-progressive-bitplane-decoder-plane1-skips-b
-                                    (:- act.kbp-raw live-kbp-progressive-bitplane-decoder))
+                                  (kbp-progressive-bitplane-decoder-plane1-skips-b
+                                    (:- act.kbp-raw kbp-progressive-bitplane-decoder))
                                   1 (memory-order relaxed)))
-                              (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 3 1)
+                              (telemetry-sink-record-slot! default-substrate-telemetry-sink 3 1)
                               (values (msb-plane-probe-top-tok probe)
                                       (msb-plane-probe-msb-bytes probe)))
                             (let* ((lreq (make-lsb-upgrade-request "live-wave" step probe 1))
@@ -287,7 +287,7 @@
   (exec-batched-mcone-wave!
     (lambda (self hole-ids sync-vecs sync-lens draft-vecs draft-lens cone-masks batch-n-in mcde-flags)
       (using (act self :- substrate-wave-actuator)
-        (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 7 1)
+        (telemetry-sink-record-slot! default-substrate-telemetry-sink 7 1)
         (if (procedure? act.native-batch-fn)
           (:- (act.native-batch-fn hole-ids sync-vecs sync-lens draft-vecs draft-lens
                                    cone-masks batch-n-in mcde-flags)
@@ -311,7 +311,7 @@
                   (if (certify-msb-zero-ulp-skip? t1 t2 eb)
                     (begin
                       (set! msb-cnt (fx+ msb-cnt 1))
-                      (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 3 1))
+                      (telemetry-sink-record-slot! default-substrate-telemetry-sink 3 1))
                     (set! dirty (cons (cons i (make-lsb-upgrade-request "mcone-batch" i pr 1))
                                       dirty))))
                 (lp (fx+ i 1))))
@@ -489,7 +489,7 @@
 ;; 5. Live Executable Quint Trace-Refinement Checker
 ;; ============================================================================
 
-(defstruct live-convergence-trace-event
+(defstruct serving-convergence-trace-event
   ((kind               : :symbol)
    (tier-sym           : :symbol)
    (dfa-forced-len     : :fixnum)
@@ -507,44 +507,44 @@
    (lease-conserved?   : :boolean))
   final: #t)
 
-(def +live-convergence-trace-max-events+ 4096)
+(def +serving-convergence-trace-max-events+ 4096)
 
-(defstruct live-convergence-trace-recorder
+(defstruct serving-convergence-trace-recorder
   ((mu          : AtomicBox)
    (event-count : :fixnum)
    (events-b    : :t))
   final: #t)
 
-(def (make-live-convergence-trace-recorder-empty) => live-convergence-trace-recorder
-  (make-live-convergence-trace-recorder (make-completion-fifo-gate 'live-conv-trace) 0 (box '())))
+(def (make-serving-convergence-trace-recorder-empty) => serving-convergence-trace-recorder
+  (make-serving-convergence-trace-recorder (make-completion-fifo-gate 'serving-conv-trace) 0 (box '())))
 
-(def (record-live-convergence-trace-event! (rec : live-convergence-trace-recorder)
-                                           (ev : live-convergence-trace-event)) => :void
-  (using (r rec :- live-convergence-trace-recorder)
+(def (record-serving-convergence-trace-event! (rec : serving-convergence-trace-recorder)
+                                           (ev : serving-convergence-trace-event)) => :void
+  (using (r rec :- serving-convergence-trace-recorder)
     (with-completion-fifo-gate r.mu
-      (when (fx< r.event-count +live-convergence-trace-max-events+)
+      (when (fx< r.event-count +serving-convergence-trace-max-events+)
         (set-box! r.events-b (cons ev (unbox r.events-b)))
         (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 
-(def (live-convergence-trace-recorder-events (rec : live-convergence-trace-recorder)) => :list
-  (using (r rec :- live-convergence-trace-recorder)
+(def (serving-convergence-trace-recorder-events (rec : serving-convergence-trace-recorder)) => :list
+  (using (r rec :- serving-convergence-trace-recorder)
     (:- (with-completion-fifo-gate r.mu
           (reverse (unbox r.events-b)))
         :list)))
 
 (def (%trace-fail (rsn : :symbol))
-  (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 9 1)
+  (telemetry-sink-record-slot! default-substrate-telemetry-sink 9 1)
   (values #f rsn))
 
-(def (verify-live-convergence-refinement-trace (events : :list))
+(def (verify-serving-convergence-refinement-trace (events : :list))
   (let lp ((xs events) (admitted? #f) (tiers-served 0))
     (if (null? xs)
       (begin
-        (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 8 1)
+        (telemetry-sink-record-slot! default-substrate-telemetry-sink 8 1)
         (values #t 'refinement-ok))
-      (let ((ev (:- (car xs) live-convergence-trace-event)))
-        (using (e ev :- live-convergence-trace-event)
+      (let ((ev (:- (car xs) serving-convergence-trace-event)))
+        (using (e ev :- serving-convergence-trace-event)
           (cond
             ((not (fx= e.dfa-rejects 0)) (%trace-fail 'inv-dfa-forced-zero-rejects-violated))
             ((and (fx> e.dfa-prefetch-cap 0)
@@ -584,9 +584,9 @@
 
 ;; Zero-allocation (`0 B/op`) inline refinement verifier formally proven in
 ;; `ZeroWindLeaseConservationAndHttpTierRoutingSafety.lean` to be algebraically
-;; identical (`=`) to `(verify-live-convergence-refinement-trace (list ev-admit ev-end))`
+;; identical (`=`) to `(verify-serving-convergence-refinement-trace (list ev-admit ev-end))`
 ;; across all unbounded integer inputs.
-(def (verify-live-convergence-turn-inline (ev-kind : :symbol)
+(def (verify-serving-convergence-turn-inline (ev-kind : :symbol)
                                           (tier-sym : :symbol)
                                           (dfa-forced-len : :fixnum)
                                           (dfa-prefetch-cap : :fixnum)
@@ -617,7 +617,7 @@
        ((not (fx= live-actors 0))  (%trace-fail 'inv-zero-orphan-actors-violated))
        ((not lease-conserved?)     (%trace-fail 'inv-four-dim-lease-conserved-violated))
        (else
-        (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 8 1)
+        (telemetry-sink-record-slot! default-substrate-telemetry-sink 8 1)
         (values #t 'refinement-ok))))
     ((eq? ev-kind 'abort-dred)
      (cond
@@ -625,8 +625,8 @@
        ((not (fx= live-actors 0))  (%trace-fail 'inv-zero-orphan-actors-violated))
        ((not lease-conserved?)     (%trace-fail 'inv-four-dim-lease-conserved-violated))
        (else
-        (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 8 1)
+        (telemetry-sink-record-slot! default-substrate-telemetry-sink 8 1)
         (values #t 'refinement-ok))))
     (else
-     (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 8 1)
+     (telemetry-sink-record-slot! default-substrate-telemetry-sink 8 1)
      (values #t 'refinement-ok))))

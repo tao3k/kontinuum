@@ -4,14 +4,14 @@
 ;;;
 ;;; Official `:clan/poo/testing/property` PBT Suite (200 cases across 5
 ;;; properties) for Live Embedded `:gerbil-ascent` Semi-Naive Datalog C4
-;;; Graph-KV Analyzer (`compiler/stratum-graph-kv/ascent-live.ss`).
+;;; Graph-KV Analyzer (`compiler/stratum-graph-kv/ascent-engine.ss`).
 
 (import :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live)
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine)
 
 (export ascent-live-pbt-test)
 

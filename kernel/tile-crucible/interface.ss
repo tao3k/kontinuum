@@ -40,7 +40,7 @@
           (.o engine:                             impl.TileCrucibleEngine.
               spec-base:                          impl.TileCrucibleSpecBase.
               default-hardware:                   impl.DefaultCrucibleHardwareProfile.
-              live-metal-actuator:                impl.LiveMetalTapeActuator.
+              live-metal-actuator:                impl.MetalTapeActuator.
               formal-l1-domain:                   impl.TileFormalL1CacheDomain.
               invariant-l1-domain:                impl.TileInvariantL1CacheDomain.
               formal-unit-base:                   impl.FormalProofUnitBase.

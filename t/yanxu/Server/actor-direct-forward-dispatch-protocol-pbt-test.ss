@@ -104,7 +104,7 @@
       (seed: 980)
       ((n-reqs   (gen-fixnum-range 4 24))
        (n-faults (gen-fixnum-range 0 5)))
-      (let* ((pool (start-native-actor-dispatch-pool! 'pbt-pool workers: 4))
+      (let* ((pool (start-actor-dispatch-pool! 'pbt-pool workers: 4))
              (compls (make-vector n-reqs #f))
              (eff-f (fxmin n-faults n-reqs)))
         (let lp ((i 0))
@@ -113,7 +113,7 @@
                    (c (make-completion 'pbt-reply))
                    (fault? (fx< idx eff-f)))
               (vector-set! compls idx c)
-              (native-actor-dispatch-pool-submit-reply!
+              (actor-dispatch-pool-submit-reply!
                 pool #f
                 (lambda ()
                   (if fault?
@@ -124,11 +124,11 @@
                       (completion-try-post! c (fx* idx 3))
                       (fx* idx 3))))))
             (lp (fx+ i 1))))
-        (native-actor-dispatch-pool-close! pool)
+        (actor-dispatch-pool-close! pool)
         ;; Post-close admission must fail-closed.
-        (let* ((rej? (not (native-actor-dispatch-pool-submit-reply!
+        (let* ((rej? (not (actor-dispatch-pool-submit-reply!
                             pool #f (lambda () 'late))))
-               (st   (native-actor-dispatch-pool-stats pool))
+               (st   (actor-dispatch-pool-stats pool))
                (ok?  (let vlp ((i 0))
                        (if (fx>= i n-reqs)
                          #t
@@ -195,10 +195,10 @@
       (warmup: 200)
       (samples: 3)
       (setup: ()
-        (start-native-actor-dispatch-pool! 'bench-hot-pool workers: 4))
+        (start-actor-dispatch-pool! 'bench-hot-pool workers: 4))
       (op: (pool)
         (let ((c (make-completion 'bench-hot-done)))
-          (native-actor-dispatch-pool-submit-reply!
+          (actor-dispatch-pool-submit-reply!
             pool #f (lambda () (completion-try-post! c 42) 42))
           (completion-wait! c))))
 
@@ -222,7 +222,7 @@
 (def actor-direct-forward-dispatch-protocol-unit-test
   (test-suite "ActorDirectForwardDispatchProtocol adversarial unit tests"
     (test-case "concurrent drain-before-stop never drops in-flight replies and rejects post-close submits"
-      (let* ((pool    (start-native-actor-dispatch-pool! 'adv-drain workers: 4))
+      (let* ((pool    (start-actor-dispatch-pool! 'adv-drain workers: 4))
              (gate    (make-completion 'adv-release-gate))
              (entered (make-atomic-fxbox 0))
              (done-c  (make-vector 8 #f)))
@@ -231,7 +231,7 @@
             (let ((idx i)
                   (c (make-completion 'adv-item)))
               (vector-set! done-c idx c)
-              (check (native-actor-dispatch-pool-submit-reply!
+              (check (actor-dispatch-pool-submit-reply!
                        pool #f
                        (lambda ()
                          (atomic-fxbox-fetch-add! entered 1 (memory-order release))
@@ -248,15 +248,15 @@
         (let* ((close-done (make-completion 'adv-close-done))
                (closer (spawn-actor
                          (lambda ()
-                           (native-actor-dispatch-pool-close! pool)
+                           (actor-dispatch-pool-close! pool)
                            (completion-try-post! close-done #t))
                          '() 'adv-closer #f)))
           ;; Wait until closed bit is visible while work is still in flight
           (let clp ()
-            (unless (native-actor-dispatch-pool-closed? pool)
+            (unless (actor-dispatch-pool-closed? pool)
               (thread-yield!)
               (clp)))
-          (check (native-actor-dispatch-pool-submit-reply! pool #f (lambda () 'late)) => #f)
+          (check (actor-dispatch-pool-submit-reply! pool #f (lambda () 'late)) => #f)
           ;; Release the gate; all 8 in-flight tasks must settle BEFORE close finishes
           (completion-try-post! gate #t)
           (completion-wait! close-done)
@@ -265,7 +265,7 @@
             (when (fx< i 8)
               (check (completion-wait! (:- (vector-ref done-c i) Completion)) => (fx+ i 100))
               (vlp (fx+ i 1))))
-          (let ((st (native-actor-dispatch-pool-stats pool)))
+          (let ((st (actor-dispatch-pool-stats pool)))
             (check (%al/nadfdp st 'closed #f) => #t)
             (check (%al/nadfdp st 'in-flight -1) => 0)
             (check (%al/nadfdp st 'admitted -1) => 8)
@@ -300,28 +300,28 @@
         (check (fx<= nw 32) => #t)))
 
     (test-case "dispatch-pool and direct-forward account reply delivery faults atomically under malformed envelopes"
-      (let ((pool (start-native-actor-dispatch-pool! 'fault-acct-pool workers: 2)))
+      (let ((pool (start-actor-dispatch-pool! 'fault-acct-pool workers: 2)))
         (unwind-protect
           (begin
             ;; 1. Worker reply failure on malformed envelope increments reply-faults while draining inflight
-            (check (native-actor-dispatch-pool-submit-reply! pool 'not-an-envelope (lambda () 'ok)) => #t)
+            (check (actor-dispatch-pool-submit-reply! pool 'not-an-envelope (lambda () 'ok)) => #t)
             (let lp ((tries 0))
               (when (and (fx< tries 200)
-                         (fx< (%al/nadfdp (native-actor-dispatch-pool-stats pool) 'reply-faults 0) 1))
+                         (fx< (%al/nadfdp (actor-dispatch-pool-stats pool) 'reply-faults 0) 1))
                 (thread-yield!)
                 (lp (fx+ tries 1))))
-            (let ((st1 (native-actor-dispatch-pool-stats pool)))
+            (let ((st1 (actor-dispatch-pool-stats pool)))
               (check (%al/nadfdp st1 'settled-ok -1) => 1)
               (check (%al/nadfdp st1 'reply-faults -1) => 1)
               (check (%al/nadfdp st1 'in-flight -1) => 0))
             ;; 2. Closed pool rejection with malformed envelope accounts both rejected-closed and reply-faults
-            (native-actor-dispatch-pool-close! pool)
-            (check (native-actor-dispatch-pool-submit-reply! pool 'not-an-envelope (lambda () 'late)) => #f)
-            (let ((st2 (native-actor-dispatch-pool-stats pool)))
+            (actor-dispatch-pool-close! pool)
+            (check (actor-dispatch-pool-submit-reply! pool 'not-an-envelope (lambda () 'late)) => #f)
+            (let ((st2 (actor-dispatch-pool-stats pool)))
               (check (%al/nadfdp st2 'rejected-closed -1) => 1)
               (check (%al/nadfdp st2 'reply-faults -1) => 2)
               (check (%al/nadfdp st2 'shutdown-faults -1) => 0)))
-          (native-actor-dispatch-pool-close! pool)))
+          (actor-dispatch-pool-close! pool)))
       ;; 3. Direct-forward target accounts malformed-envelope reply fault exact-once & disconnect hook fault
       (let ((tgt (make-direct-forward-target-record 'not-an-envelope 99)))
         (direct-forward-invoke-callback! tgt 99 'reply-payload)
@@ -337,15 +337,15 @@
         (let ((st2 (direct-forward-target-stats tgt2)))
           (check (%al/nadfdp st2 'handled #f) => #t)
           (check (%al/nadfdp st2 'reply-faults -1) => 1)))
-      ;; 4. Materialized NativeActorDispatchPolicy. is safe under concurrent reads
+      ;; 4. Materialized ActorDispatchPolicy. is safe under concurrent reads
       (let* ((errs (make-atomic-fxbox 0))
              (ths  (map (lambda (_i)
                           (spawn
                             (lambda ()
                               (let lp ((k 0))
                                 (when (fx< k 100)
-                                  (unless (and (eq? (.@ NativeActorDispatchPolicy. scheduler-tier) 'p-core-optimal)
-                                               (fx= (.@ NativeActorDispatchPolicy. max-workers-cap) 32))
+                                  (unless (and (eq? (.@ ActorDispatchPolicy. scheduler-tier) 'p-core-optimal)
+                                               (fx= (.@ ActorDispatchPolicy. max-workers-cap) 32))
                                     (atomic-fxbox-fetch-add! errs 1 (memory-order acquire-release)))
                                   (lp (fx+ k 1)))))))
                         '(0 1 2 3 4 5 6 7))))

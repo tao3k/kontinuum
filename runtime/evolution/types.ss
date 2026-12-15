@@ -32,7 +32,7 @@
   .element?: quiescent-catalog-coordinator?)
 
 (define-type SelfEvolutionScopeType
-  (.cc (Record make-live-evolution-engine:
+  (.cc (Record create-evolution-engine:
                [(.cc Function. inputs: [Integer Integer] outputs: [EvolutionEngineType])]
                admissible-evolution-routes:
                [(.cc Function. inputs: [Symbol Bool Bool Bool Bool Bool] outputs: [(List Symbol)])]

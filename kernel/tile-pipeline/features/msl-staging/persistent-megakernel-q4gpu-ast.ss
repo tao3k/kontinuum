@@ -24,7 +24,7 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
                  emit-q4-gpu-unpack-ktrans-reg4))
 
 (export

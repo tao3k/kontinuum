@@ -6,7 +6,7 @@
 ;;;
 ;;; Native `EMUU-KV` Plane-A/Plane-B Store & Algebraic Gates connecting
 ;;; `Runtime.InferenceContext` directly onto Kontinuum's real `Runtime.EmmuKv`
-;;; (`emmu-native-arena` still-pinned wait-free seqlock + hardware `domain-tag`
+;;; (`emmu-direct-arena` still-pinned wait-free seqlock + hardware `domain-tag`
 ;;; tenant fence + `DRed` causal invalidation + `emmu-evict-slot-native!`).
 ;;;
 ;;; Formal Proofs: `SiliconEmmuKvSlabReuseSafety.lean` (Theorems 1..6 &
@@ -132,7 +132,7 @@
   transparent: #t
   final: #t)
 
-;; Binding pairing one live `emmu-native-arena` slot (`slot-id`) with its
+;; Binding pairing one live `emmu-direct-arena` slot (`slot-id`) with its
 ;; Metal 3 `EMUU-KV` physical slab (`ics-emmu-kv-slab`) and optional GDN slot.
 (defstruct ics-emmu-kv-slot-binding
   ((slot-id            : :fixnum)
@@ -192,7 +192,7 @@
 (defstruct epistemic-chat-ics-emmu-kv
   ((bridge-opt          : :t)
    (topology-opt        : :t)
-   (arena               : emmu-native-arena)
+   (arena               : emmu-direct-arena)
    (arena-cap           : :fixnum)
    (verify-track        : :symbol)
    (max-slab-bytes      : :integer)
@@ -275,13 +275,13 @@
 ;; ============================================================================
 
 ;; Double defense-in-depth (`Theorem 4` & `[RED-NEG 98]`):
-;;   1. Executes REAL lock-free `emmu-pcore-read-native` on `emmu-native-arena`
+;;   1. Executes REAL lock-free `emmu-pcore-read-native` on `emmu-direct-arena`
 ;;      Plane-A (seqlock evenness, `DRed` bit-1 == 0, u32 `domain-tag` fence,
 ;;      and 32-byte `h-spine` equality).
 ;;   2. Confirms full `(domain, principal, restriction, anchor)` isolation via
 ;;      `agentic-ai-lab` `kv-structural-admit` (`StructuralKvHitLattice.`).
 (def (epistemic-chat-emmu-kv-lookup-certified
-       (arena : emmu-native-arena)
+       (arena : emmu-direct-arena)
        (bindings : :list)
        (tenant : ics-tenant-scope)
        (anchor-dig : :string)
@@ -305,7 +305,7 @@
                 (let ((rc (emmu-pcore-read-native arena bn.slot-id req-dom 8 out-sp out-m4)))
                   (cond
                     ((fx= rc 0)
-                     (let ((dred? (not (= (u64vector-ref (emmu-native-arena-dred-inval arena) bn.slot-id) 0))))
+                     (let ((dred? (not (= (u64vector-ref (emmu-direct-arena-dred-inval arena) bn.slot-id) 0))))
                        (if dred?
                          (lp (cdr xs) trejs (fx+ drejs 1))
                          (lp (cdr xs) (fx+ trejs 1) drejs))))
@@ -328,9 +328,9 @@
        max-slab-bytes: (max-slab-bytes (* 512 1024 1024))
        topology-opt:   (topo-override #f)) => epistemic-chat-ics-emmu-kv
   (let* ((arena (emmu-arena-create-native arena-cap))
-         (_chk  (unless (and (emmu-native-arena? arena)
+         (_chk  (unless (and (emmu-direct-arena? arena)
                              (fx= (emmu-planes-disjoint-native arena) 1))
-                  (error "open-epistemic-chat-emmu-kv: emmu-native-arena init/disjointness failed")))
+                  (error "open-epistemic-chat-emmu-kv: emmu-direct-arena init/disjointness failed")))
          (topo  (or topo-override
                     (and (epistemic-chat-ics-bridge? bridge-opt)
                          (epistemic-chat-ics-bridge-topology-opt
@@ -340,7 +340,7 @@
       bridge-opt topo arena arena-cap verify-track max-slab-bytes reg
       (make-atomic-box (vector '() 0 0 0 0 0 0 0)))))
 
-(def (epistemic-chat-emmu-kv-arena (ekv : epistemic-chat-ics-emmu-kv)) => emmu-native-arena
+(def (epistemic-chat-emmu-kv-arena (ekv : epistemic-chat-ics-emmu-kv)) => emmu-direct-arena
   (epistemic-chat-ics-emmu-kv-arena ekv))
 
 (def (epistemic-chat-emmu-kv-bump-counter!
@@ -443,7 +443,7 @@
                         (else (lp (cdr xs)))))))
       (if (or (not hit)
               (ics-emmu-kv-slot-binding-pinned? hit)
-              (not (= (u64vector-ref (emmu-native-arena-dred-inval e.arena) slot-id) 0)))
+              (not (= (u64vector-ref (emmu-direct-arena-dred-inval e.arena) slot-id) 0)))
         #f
         (let ((rc (emmu-dred-invalidate-native! e.arena slot-id dred-epoch)))
           (if (fx= rc 1)

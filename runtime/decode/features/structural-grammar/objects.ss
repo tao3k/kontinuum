@@ -34,7 +34,7 @@
         "thought-graph-byzantine-capsule-mesh.ss"
         "thought-graph-e2e-decode-harness.ss"
         "thought-graph-cxl-rdma-ring.ss"
-        "thought-graph-mcone-live-engine.ss"
+        "thought-graph-mcone-engine.ss"
         "thought-graph-schema-mcone-compiler.ss"
         "thought-graph-cone-frontends.ss")
 
@@ -186,7 +186,7 @@
       (cxl-rdma-close-quiescent! := cxl-rdma-close-ring-quiescent!)
       (benchmark-cxl-rdma-capsule-rings := benchmark-cxl-rdma-capsule-ring-regimes)
       ;; Zero-Prompt POO/CLOS-MOP Algebraic Schema & Reactive `slot-observation` `M-Cone` Compiler
-      (mcone-live-engine := MconeLiveSubgoalEngine.)
+      (mcone-live-engine := MconeSubgoalEngine.)
       (schema-field-type-base := SchemaFieldType.)
       (schema-field-type-registry := SchemaFieldTypeRegistry.)
       (structural-cone-compiler := StructuralConeCompiler.)

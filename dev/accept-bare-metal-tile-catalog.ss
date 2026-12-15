@@ -8,7 +8,7 @@
 ;;; (`dev/accept-bare-metal-tile-catalog.ss`).
 ;;;
 ;;; Executes the complete bare-metal production acceptance chain in one command:
-;;;   1. Captures 6-wave + 3-tier EMMU blind-tape calibration on `LiveMetalTapeActuator.`
+;;;   1. Captures 6-wave + 3-tier EMMU blind-tape calibration on `MetalTapeActuator.`
 ;;;      (requiring live Apple Metal IOKit hardware when `--require-hardware` is set,
 ;;;      or falling back deterministically when `--allow-reference-fallback` is passed).
 ;;;   2. Drives 4-epoch Pareto promotion (`EpistemicSuperAttentionCrucible.`,
@@ -47,7 +47,7 @@
        bundle-dir:       (bundle-dir ".cache/crystallized-catalog-bundle")
        require-hardware?: (req-hw? #f)
        out-report-path:  (out-report #f))
-  (let ((hw-live? (fx= ((.@ LiveMetalTapeActuator. is-healthy)) 1)))
+  (let ((hw-live? (fx= ((.@ MetalTapeActuator. is-healthy)) 1)))
     (if (and req-hw? (not hw-live?))
       (let ((err-ht (hash ("ok" #f)
                           ("stage" "metal-hardware-preflight")
@@ -59,14 +59,14 @@
       (let* ((fb-pol   (if req-hw? 'require-hardware 'pareto-model-when-unavailable))
              (cal-snap (capture-hardware-wave-and-tier-calibration!
                          platform-spec:   'macos-apple-pro
-                         actuator:        LiveMetalTapeActuator.
+                         actuator:        MetalTapeActuator.
                          fallback-policy: fb-pol
                          warmup-iters:    1
                          timed-iters:     2))
              (drill    (run-crystallized-cold-and-hot-recovery-drill!
                          bundle-dir
                          platform-spec:   'macos-apple-pro
-                         actuator:        LiveMetalTapeActuator.
+                         actuator:        MetalTapeActuator.
                          fallback-policy: fb-pol
                          warmup-iters:    0
                          timed-iters:     1))

@@ -8,9 +8,9 @@
 ;;; Native `:std/actor` (`spawn-actor` + eager `actor-local-state`) supervisor
 ;;; facade for the Space-Like M-Cone parallel hole-filling kernel:
 ;;;   - Eliminates per-turn thread spawns via a persistent hardware-adaptive
-;;;     `native-actor-dispatch-pool` (`native-actor-dispatch-pool-submit-reply!`).
+;;;     `actor-dispatch-pool` (`actor-dispatch-pool-submit-reply!`).
 ;;;   - Closes the pre-increment `active-turns-b == 0` premature drain race by
-;;;     completing 4-step Drain-Before-Stop (`native-actor-dispatch-pool-close!`)
+;;;     completing 4-step Drain-Before-Stop (`actor-dispatch-pool-close!`)
 ;;;     before closing the lease ledger and epistemic backbone.
 
 (import "./types.ss"
@@ -96,9 +96,9 @@
             (cons 'lease-conserved?    (lease-ledger-conserved? sp.lease-ledger))
             (cons 'backbone-safe?      (epistemic-backbone-all-engines-safe? sp.backbone))
             (cons 'dred-epoch          (epistemic-backbone-dred-epoch sp.backbone))
-            (cons 'dispatch-workers    (if (native-actor-dispatch-pool? dpool)
-                                         (native-actor-dispatch-pool-worker-count
-                                           (:- dpool native-actor-dispatch-pool))
+            (cons 'dispatch-workers    (if (actor-dispatch-pool? dpool)
+                                         (actor-dispatch-pool-worker-count
+                                           (:- dpool actor-dispatch-pool))
                                          0))))))
 
 (def (%mcone-supervisor-close-resources! (sup : mcone-hole-supervisor)) => :void
@@ -107,8 +107,8 @@
   ;; 3. Exact-once ledger & backbone close.
   (using (sp sup :- mcone-hole-supervisor)
     (let ((dpool sp.dispatch-pool))
-      (when (native-actor-dispatch-pool? dpool)
-        (native-actor-dispatch-pool-close! (:- dpool native-actor-dispatch-pool))))
+      (when (actor-dispatch-pool? dpool)
+        (actor-dispatch-pool-close! (:- dpool actor-dispatch-pool))))
     (when (fx= (atomic-fxbox-ref sp.active-turns-b (memory-order acquire)) 0)
       (completion-try-post! sp.drain-comp #t))
     (completion-wait! sp.drain-comp)
@@ -153,7 +153,7 @@
                                   (--> (execute-mcone-turn-actor! sup (:- treq mcone-turn-request)))
                                   (serve))
                                 (let ((in-reply @envelope))
-                                  (native-actor-dispatch-pool-submit-reply!
+                                  (actor-dispatch-pool-submit-reply!
                                     dpool in-reply
                                     (lambda () (execute-mcone-turn-actor! sup (:- treq mcone-turn-request)))
                                     on-error: (lambda (e) (list 'error (error-message e)))
@@ -171,7 +171,7 @@
 (def (mcone-hole-call (sup : mcone-hole-supervisor) msg timeout: (timeo : :real := 30.0))
   (let ((peer (mcone-hole-supervisor-peer sup)))
     (unless peer (error "mcone-hole-supervisor peer not initialized"))
-    (native-actor-direct-call (:- peer Peer) msg proto:/kontinuum-mcone-hole timeout: timeo)))
+    (actor-direct-call (:- peer Peer) msg proto:/kontinuum-mcone-hole timeout: timeo)))
 
 (def (serve-mcone-turn-via-actor! (sup : mcone-hole-supervisor)
                                   (treq : mcone-turn-request)

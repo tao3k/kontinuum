@@ -19,7 +19,7 @@
   .element?: hash-table?)
 
 (define-type ReasoningEvolutionScopeType
-  (.cc (Record make-live-evolution-engine:
+  (.cc (Record create-evolution-engine:
                [(.cc Function. inputs: [Integer Integer] outputs: [ReasoningEvolutionEngineType])]
                admissible-evolution-routes:
                [(.cc Function. inputs: [Symbol Bool Bool Bool Bool Bool] outputs: [(List Symbol)])]

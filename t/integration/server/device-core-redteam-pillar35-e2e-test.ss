@@ -13,7 +13,7 @@
         :std/format
         :std/net/http/server
         :std/os/pid
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops
         :tao3k/kontinuum/runtime/emmu-kv/delc-jtms-superposition
@@ -23,9 +23,9 @@
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
-        :tao3k/kontinuum/std/testing/live-suite-contract
-        :tao3k/kontinuum/std/testing/live-suite-fixture
-        :tao3k/kontinuum/std/testing/live-suite-runner)
+        :tao3k/kontinuum/std/testing/scenario-suite-contract
+        :tao3k/kontinuum/std/testing/scenario-suite-fixture
+        :tao3k/kontinuum/std/testing/scenario-suite-runner)
 
 (export live-metal-core-redteam-pillar35-e2e-test)
 
@@ -96,7 +96,7 @@
             (check (emmu-cap-suspend-native ar 1 cap3) => 1)
             (check (emmu-dred-invalidate-native! ar 1 99) => 1)
             (check (emmu-deterministic-recall-native! ar 1 sp 501) => 0)
-            (let ((fl (u32vector-ref (emmu-native-arena-flags ar) 1)))
+            (let ((fl (u32vector-ref (emmu-direct-arena-flags ar) 1)))
               (check (fxand fl +emmu-native-flag-dred-alive+) => 0)
               (check (fxand fl +emmu-native-flag-verified+) => 0)
               (check (fxand fl +emmu-native-flag-phys-pinned+) => 0))
@@ -179,7 +179,7 @@
               (unwind-protect
                 (begin
                   ;; RT-3 live test on real Metal GDN Lineage Pool: atomic soft-limit + ABA expected-epoch guard!
-                  (let* ((pool (model-session-gdn-pool (live-decision-head-runtime-sess rt)))
+                  (let* ((pool (model-session-gdn-pool (decision-head-runtime-sess rt)))
                          (orig-lim (gdn-pool-soft-slot-limit pool)))
                     (let-values (((lim _dr) (gdn-pool-apply-config-limit! pool 2)))
                       (check lim => 2))
@@ -202,7 +202,7 @@
                     (gdn-pool-apply-config-limit! pool orig-lim))
 
                   ;; Live Std.Testing declarative zero-keyword suite (Robotics Flight-Controller domain)
-                  (scaffold-live-fixture-suite!
+                  (scaffold-scenario-fixture-suite!
                     fix-dir
                     `(live-suite "delc-core-redteam-pillar35-flight-ops"
                        (title "DELC-GraphKV Pillar 3/5 + Core Red-Team Flight-Controller Live Suite")
@@ -302,15 +302,15 @@
                                         (expected "The active altitude ceiling is 500m AGL and battery reserve is 5%.")
                                         (min 0.50) (min_margin 0.02))
                                    (obj (kind "zero-weight-reloads"))))))))
-                  (let* ((target   (make-default-live-server-target base-url: base-url config-dir: cfg-dir))
-                         (manifest (load-live-fixture-suite fix-dir))
-                         (report   (run-live-fixture-suite! target manifest)))
-                    (displayln (format-live-suite-report report))
-                    (check (live-suite-report-server-restarts report) => 0)
-                    (check (live-suite-report-weight-reloads-delta report) => 0)
-                    (check (live-suite-report-passed? report) => #t)
+                  (let* ((target   (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir))
+                         (manifest (load-scenario-fixture-suite fix-dir))
+                         (report   (run-scenario-fixture-suite! target manifest)))
+                    (displayln (format-scenario-suite-report report))
+                    (check (scenario-suite-report-server-restarts report) => 0)
+                    (check (scenario-suite-report-weight-reloads-delta report) => 0)
+                    (check (scenario-suite-report-passed? report) => #t)
                     (displayln "LIVE_METAL_CORE_REDTEAM_PILLAR35_E2E_OK")))
                 (begin
                   (with-catch void (lambda () (Server-stop! httpd)))
-                  (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))
+                  (with-catch void (lambda () (decision-head-runtime-shutdown! rt)))
                   (%rm-rf! tmp-root))))))))))

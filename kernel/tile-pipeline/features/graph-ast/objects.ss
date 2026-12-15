@@ -30,7 +30,7 @@
          'eagle-draft-tiles
          'epistemic-super-attn-tiles
          'exact-lmhead-pruning-tiles
-         'gpu-native-quant-tiles
+         'gpu-quant-tiles
          'graph-amx-algebra
          'graph-base-ops
          'graph-base-quant

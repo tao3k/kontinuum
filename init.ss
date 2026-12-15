@@ -291,7 +291,7 @@
     (contract-decoder)
     (extension-registry)
     (graph-ir)
-    (live-evolution)
+    (evolution)
     (stratum-graph-kv
       +compiler-sync-governor)
 

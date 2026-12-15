@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver
-        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
@@ -53,7 +53,7 @@
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-wy-fold
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-decode-hook
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
@@ -710,7 +710,7 @@
        (drv : epistemic-chat-driver) shared-prompt (subgoal-stems : :list)
        max-gen-per-hole: (max-gen-per-hole : :fixnum := 48)
        max-lanes:        (max-lanes : :fixnum := 0)
-       spec-opt:         (spec-opt #f)) => thought-mcone-live-report
+       spec-opt:         (spec-opt #f)) => thought-mcone-report
   (using (d drv :- epistemic-chat-driver)
     (pb-session-discard-pending-r1! d.wave-sess)
     (pb-session-flush! d.wave-sess #t)
@@ -731,7 +731,7 @@
            (rep     (dynamic-wind
                       void
                       (lambda ()
-                        (execute-live-mcone-single-request!
+                        (execute-mcone-single-request!
                           prog tenc prefix stems (lambda (toks) (model-session-decode-tokens->string d.sess toks))
                           spec-opt: spec-opt max-gen-per-hole: max-gen-per-hole
                           max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b
@@ -742,8 +742,8 @@
                       (lambda ()
                         (epistemic-chat-invalidate-after-mcone! d)))))
       (set! d.turn-seq (fx+ d.turn-seq 1))
-      (set! d.total-dec-ms (fl+ d.total-dec-ms (thought-mcone-live-report-decode-ms rep)))
-      (set! d.total-dec-toks (fx+ d.total-dec-toks (thought-mcone-live-report-total-tokens rep)))
+      (set! d.total-dec-ms (fl+ d.total-dec-ms (thought-mcone-report-decode-ms rep)))
+      (set! d.total-dec-toks (fx+ d.total-dec-toks (thought-mcone-report-total-tokens rep)))
       rep)))
 
 (def (epistemic-chat-stats (drv : epistemic-chat-driver)) => :list

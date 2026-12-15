@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Native Scheme S-Expression (`.ss`) & JSON (`.json`) Fixture Loader and
-;;; Zero-Restart Dynamic Config Overlay Sync (`std/testing/live-suite-fixture.ss`).
+;;; Zero-Restart Dynamic Config Overlay Sync (`std/testing/scenario-suite-fixture.ss`).
 ;;;
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, native S-expression
 ;;; `read`/`pretty-print` for `interface.ss` and `.ss` schemas.
@@ -11,7 +11,7 @@
 (import :std/encoding/json
         :std/format
         (only-in :clan/poo/type element?)
-        "live-suite-contract.ss"
+        "scenario-suite-contract.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-path-expand host-storage-read-file-string host-storage-rename-file host-storage-set-mtime-s!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid))
 
@@ -27,8 +27,8 @@
   %snapshot-config-dir
   %normalize-dynamic-config-domains
   %compose-interface-sexp
-  scaffold-live-fixture-suite!
-  load-live-fixture-suite)
+  scaffold-scenario-fixture-suite!
+  load-scenario-fixture-suite)
 
 (def %ls-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -214,7 +214,7 @@
                      (if (list? path) (format "%a %a" kind-s (json->string path)) kind-s))))
     (unless (element? AssertionKindSymbol kind)
       (error "unsupported live assertion kind" kind))
-    (make-live-assertion-spec kind path exp ctr minv maxv desc)))
+    (make-scenario-assertion-spec kind path exp ctr minv maxv desc)))
 
 (def (%parse-case-datum datum default-model fallback-id)
   (let* ((cid      (or (%hget datum "id") (%hget datum "case_id") fallback-id))
@@ -222,7 +222,7 @@
          (obj      (or (%hget datum "objective") (%hget datum "description") title))
          (model    (or (%hget datum "model") default-model))
          (ep-str   (or (%hget datum "endpoint") "/v1/chat/completions"))
-         (ep-sym   (assert-admitted-live-route! ep-str))
+         (ep-sym   (assert-admitted-scenario-route! ep-str))
          (stream?  (eq? (%hget datum "stream") #t))
          (prompt   (%hget datum "prompt" #f))
          (sysp     (%hget datum "system_prompt" #f))
@@ -240,7 +240,7 @@
          (asserts  (map %parse-assertion-datum raw-as))
          (tags     (let ((ts (%hget datum "tags")))
                      (cond ((list? ts) ts) ((string? ts) (list ts)) (else '())))))
-    (make-live-case-spec cid title obj model ep-sym stream?
+    (make-scenario-case-spec cid title obj model ep-sym stream?
                          prompt sysp msgs conv-id dreq fupd dcfg extra asserts tags)))
 
 (def (%list-sorted-case-files dir)
@@ -255,7 +255,7 @@
 
 ;; Dynamically load a fixture suite folder from disk (`suite.ss` or `suite.json`,
 ;; `dynamic-config.json`, and ordered `cases/*.{ss,json}`) with ZERO caching across runs.
-(def (load-live-fixture-suite (fixture-dir : :string))
+(def (load-scenario-fixture-suite (fixture-dir : :string))
   (let* ((fdir       (%strip-trailing-slash fixture-dir))
          (ss-path    (host-storage-path-expand "suite.ss" fdir))
          (js-path    (host-storage-path-expand "suite.json" fdir))
@@ -299,12 +299,12 @@
                     (let ((doc (%read-fixture-doc (host-storage-path-expand (car fs) cdir))))
                       (lp (cdr fs) (fx+ idx 1)
                           (cons (%parse-case-datum doc tmodel (format "Test%a" idx)) acc))))))))))
-    (make-live-suite-manifest sid title desc tmodel (string->symbol proto-s)
+    (make-scenario-suite-manifest sid title desc tmodel (string->symbol proto-s)
                               fdir dcfg-path dcfg cases)))
 
 ;; Scaffold a new declarative fixture suite folder on disk (`suite.ss` or `suite.json`,
 ;; `dynamic-config.json`, `cases/test-*.{ss,json}`).
-(def (scaffold-live-fixture-suite! (fixture-dir : :string)
+(def (scaffold-scenario-fixture-suite! (fixture-dir : :string)
                                    suite-doc
                                    dynamic-config-doc
                                    case-file-alist)

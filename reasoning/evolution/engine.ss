@@ -39,7 +39,7 @@
         (struct-out evolution-engine)
         default-noop-evolution-hw-actuator
         current-evolution-hw-actuator
-        make-live-evolution-engine
+        create-evolution-engine
         admissible-evolution-routes
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!
@@ -203,13 +203,13 @@
        acc))
     (else '(decline))))
 
-(def (make-live-evolution-engine (total-cells : :fixnum := 16)
+(def (create-evolution-engine (total-cells : :fixnum := 16)
                                  (peer-b-reserve : :fixnum := 4)
                                  (hw-actuator (or (current-evolution-hw-actuator)
                                                   (resolve-evolution-hw-actuator))))
   => evolution-engine
   (unless (evolution-hw-actuator-capability? hw-actuator)
-    (error "make-live-evolution-engine: expected EvolutionHwActuatorCap." hw-actuator))
+    (error "create-evolution-engine: expected EvolutionHwActuatorCap." hw-actuator))
   (.call hw-actuator .validate!)
   (let* ((init-prod (make-producer-digest 1 0 1 16))
          (init-h    (make-evolution-epoch-handle

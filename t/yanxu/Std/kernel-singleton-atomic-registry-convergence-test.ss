@@ -9,7 +9,7 @@
 ;;;   2. `tile-dispatch-solver`: concurrent wait-free `.descriptors` + flush coherence.
 ;;;   3. `tile-op-spec-frontend`: atomic paired snapshot reset (`table` + `hits`/`misses`).
 ;;;   4. `profiles/platforms/funcs`: wait-free acquire observers on universal/default profiles.
-;;;   5. `compiler/stratum-graph-kv/ascent-live`: paired `(table, order)` atomic reset.
+;;;   5. `compiler/stratum-graph-kv/ascent-engine`: paired `(table, order)` atomic reset.
 ;;;   6. `runtime/decode/{graph-dispatch-spec,oopp-wave-planner}`: atomic flonum/bool cells.
 ;;;   7. `runtime/residency/{kernel-staging,kv-slice-worker,spec-egress-broker}`: atomic cells
 ;;;      and paired stream-tail clear.
@@ -20,7 +20,7 @@
 (import :std/test
         :std/sync/completion
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/profiles/platforms/funcs
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend

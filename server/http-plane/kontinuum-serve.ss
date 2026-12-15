@@ -193,7 +193,7 @@
               ((and (thought-graph-request-enabled? obj)
                     (try-serve-openai-thought-graph-request!
                       resp obj is-chat? stream? rid s.model-name
-                      make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                      make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                       zero-gpu-only?: #t))
                (.call arb record-zero-gpu-rescue!)
                #t)
@@ -387,7 +387,7 @@
                                      ((and (thought-graph-request-enabled? eff-obj)
                                            (try-serve-openai-thought-graph-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name
-                                             make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark))
+                                             make-sse-span-emitter-iface live-sse-emitter-flushed-watermark))
                                       (when enable-thinking? (detach-req-ascent-think-stream! req-id))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((or (hash-table? inf-prog-obj) (hash-table? rlvr-obj))
@@ -683,7 +683,7 @@
            (_ (install-server-runtime-profile! st))
            (_ (start-kv-prefetch-worker!))
            (_ (install-server-dag! st))
-           (evo-engine (make-live-evolution-engine 16 4))
+           (evo-engine (create-evolution-engine 16 4))
            (staged-info (stage-server-kernels! st evo-engine))
            (_ (install-live-pareto-kdt-governor! active-backend (fx= det-flag 1)))
            (_ (set-ascent-think-effect-dispatcher! try-perform!))
@@ -737,7 +737,7 @@
                                      "x" (number->string (emmu-arena-ssm-capacity arena)))))
                 ("decision_head"
                  (and (decision-head? decision-head)
-                      (string-append (if (live-decision-head-runtime? dh-live-rt) "mounted"
+                      (string-append (if (decision-head-runtime? dh-live-rt) "mounted"
                                        (symbol->string (single-machine-residency-binding-aux-reason residency-bind)))
                                      " (mode=" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)) ")")))
                 ("ensemble"
@@ -752,7 +752,7 @@
                       shutdown-live-server-cadence-evolution!
                       (lambda () (shutdown-default-moe-strata! model))
                       shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
-                      shutdown-live-decision-head-runtime!
+                      shutdown-decision-head-runtime!
                       (lambda () (shutdown-single-machine-residency! residency-bind))
                       shutdown-live-pareto-kdt-governor! shutdown-spec-actor-pool! actor-exec-shutdown!
                       (lambda () (sweep-expired-sessions! st #t))

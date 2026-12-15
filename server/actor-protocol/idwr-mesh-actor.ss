@@ -406,7 +406,7 @@
   (when (not (##fx= (:- (struct-atomic-ref idwr-mesh-actor-handle hdl closed-slot acquire) :fixnum) 0))
     (raise (Error "idwr-mesh-actor-stopped")))
   (%unwrap-mesh-reply
-    (native-actor-direct-call (&idwr-mesh-actor-handle-peer hdl)
+    (actor-direct-call (&idwr-mesh-actor-handle-peer hdl)
                               (cons op args)
                               proto:/kontinuum-idwr-mesh
                               timeout: 300.0)))
@@ -417,7 +417,7 @@
     (let ((c (make-completion 'idwr-mesh-actor-stopped)))
       (completion-try-error! c (Error "idwr-mesh-actor-stopped"))
       c)
-    (native-actor-direct-call-async (&idwr-mesh-actor-handle-peer hdl)
+    (actor-direct-call-async (&idwr-mesh-actor-handle-peer hdl)
                                     (cons op args)
                                     proto:/kontinuum-idwr-mesh
                                     timeout: 300.0)))

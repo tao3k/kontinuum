@@ -252,7 +252,7 @@
                           "(def (const-answer) 42)"
                           (epistemic-backbone-dred-epoch (mcone-hole-supervisor-backbone sup))))
                        ((w get-sse) (%make-capture-sse-writer)))
-            (let-values (((em _raw) (make-live-sse-span-emitter-iface w 0))
+            (let-values (((em _raw) (make-sse-span-emitter-iface w 0))
                          ((act calls-b _mb) (%make-one-wave-batched-actuator (vector))))
               (let* ((treq (make-mcone-turn-request
                              "mcone-skel-0" "qwen-test" #t dag reg em act
@@ -307,7 +307,7 @@
                                 h1 (mcone-hole-dag-non-interfering? dag) dep
                                 (mcone-hole-dag-union-read-cone dag)
                                 (mcone-hole-dag-union-write-cone dag))))
-                    (let-values (((em _raw) (make-live-sse-span-emitter-iface w 0))
+                    (let-values (((em _raw) (make-sse-span-emitter-iface w 0))
                                  ((act calls-b max-b-b) (%make-one-wave-batched-actuator (vector 10 11 12 13))))
                       (let* ((treq (make-mcone-turn-request
                                      "mcone-4way" "qwen-test" #t dag1 reg em act

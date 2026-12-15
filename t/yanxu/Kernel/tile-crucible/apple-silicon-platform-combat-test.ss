@@ -7,7 +7,7 @@
 ;;;      for real Fused RMSNorm+SwiGLU & RoPE+Shortlist POO Tile Operators
 ;;;   2. 32-Word Blind Dispatch-Tape Packing with Cold-DRAM SLC Buffer Rotation
 ;;;      (`pack-tile-op-dispatch-words!` + `make-metal-crucible-measure-fn` +
-;;;      `LiveMetalTapeActuator.` online/fallback auto-probe)
+;;;      `MetalTapeActuator.` online/fallback auto-probe)
 ;;;   3. Mixed Lean 4 + Quint (`TileCrucibleCasCoherencyQuintUnit.`) FunFlow L2
 ;;;      CAS Byte-Exact Fingerprint Parity with `dev/verify-formal-funflow.ss`
 ;;;   4. End-to-End `run-crucible-platform-adaptation!` Combat Pipeline on
@@ -207,7 +207,7 @@
             (let* ((live-combat (run-crucible-platform-adaptation!
                                   FusedRmsNormSwiGluFfnCrucible.
                                   platform-spec:   'macos-apple-pro
-                                  actuator:        LiveMetalTapeActuator.
+                                  actuator:        MetalTapeActuator.
                                   warmup-iters:    1
                                   timed-iters:     2
                                   fallback-policy: 'pareto-model-when-unavailable))

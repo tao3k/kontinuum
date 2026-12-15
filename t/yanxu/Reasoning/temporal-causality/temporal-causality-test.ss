@@ -27,10 +27,10 @@
 
     (test-case "clock-domain mismatch & non-observed modality fail closed with SHA-256 cone receipt"
       (let* ((fs (make-live-fact-store))
-             (sa (make-live-temporal-axes "sealed-1" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
-             (qa-ok (make-live-temporal-axes "query-ok" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
-             (qa-diff-dom (make-live-temporal-axes "query-dom" 10 5 "broker-clock" "knowledge-clock" 'observed 'observed))
-             (qa-decl (make-live-temporal-axes "query-decl" 10 5 "valid-clock" "knowledge-clock" 'declared 'observed)))
+             (sa (make-temporal-axes "sealed-1" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
+             (qa-ok (make-temporal-axes "query-ok" 10 5 "valid-clock" "knowledge-clock" 'observed 'observed))
+             (qa-diff-dom (make-temporal-axes "query-dom" 10 5 "broker-clock" "knowledge-clock" 'observed 'observed))
+             (qa-decl (make-temporal-axes "query-decl" 10 5 "valid-clock" "knowledge-clock" 'declared 'observed)))
         (fact-store-upsert! fs "F1" #t #f #f 10 5)
         (let ((r-ok (fact-store-assess-bitemporal-cone fs "rcpt-ok" '("F1") sa qa-ok)))
           (check (hash-get r-ok "kind") => "agentic-ai-lab.temporal-causality.bitemporal-cone-receipt")

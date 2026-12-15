@@ -28,8 +28,8 @@ bench-suite scenario="all" model="qwen4-35b-a3b" dtype="": build-serve
 
 # Run any declarative fixture suite directly against an ALREADY-RUNNING server (ZERO restarts).
 [group('benchmark')]
-bench-live-suite fixture_dir="benchmarks/temporal-causality/fixtures/live-openai-temporal-causality" server_url="http://127.0.0.1:8080" config_dir=".data/config":
-    @{{ run_env }} gerbil env gxi -e '(import :tao3k/kontinuum/std/testing/live-suite-contract :tao3k/kontinuum/std/testing/live-suite-runner) (let* ((t (make-default-live-server-target base-url: "{{ server_url }}" config-dir: "{{ config_dir }}")) (m (load-live-fixture-suite "{{ fixture_dir }}")) (r (run-live-fixture-suite! t m))) (display (format-live-suite-report r)) (unless (live-suite-report-passed? r) (exit 1)))'
+bench-live-suite fixture_dir="benchmarks/temporal-causality/fixtures/openai-temporal-causality" server_url="http://127.0.0.1:8080" config_dir=".data/config":
+    @{{ run_env }} gerbil env gxi -e '(import :tao3k/kontinuum/std/testing/scenario-suite-contract :tao3k/kontinuum/std/testing/scenario-suite-runner) (let* ((t (make-default-scenario-server-target base-url: "{{ server_url }}" config-dir: "{{ config_dir }}")) (m (load-scenario-fixture-suite "{{ fixture_dir }}")) (r (run-scenario-fixture-suite! t m))) (display (format-scenario-suite-report r)) (unless (scenario-suite-report-passed? r) (exit 1)))'
 
 # Run standalone pure-Scheme POO Tile Crucible combat tuner, self-crystallizer & quiescent hot-swap verifier.
 [group('benchmark')]

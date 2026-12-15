@@ -7,7 +7,7 @@
 
   Covers three excised legacy planes:
     1. Native EMMU-KV single-source atomic lifecycle latches:
-       `emmu-native-arena`, `smt-native-index`, `epoch-ring`, and
+       `emmu-direct-arena`, `smt-native-index`, `epoch-ring`, and
        `dram-offload-seq` derive every closed/destroyed/committed predicate
        strictly from acquire-ordered atomic latches with zero non-atomic
        shadow boolean fields.

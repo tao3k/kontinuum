@@ -128,7 +128,7 @@
         (check (with-commit-barrier 'tier1-barrier (lambda () (current-commit-barrier-depth))) => 1)))
 
     (test-case "5. Decoupled reasoning/temporal-causality & reasoning/evolution/engine operate without runtime imports"
-      (let* ((eng  (make-live-evolution-engine))
+      (let* ((eng  (create-evolution-engine))
              (snap (evolution-engine-epoch-snapshot eng)))
         (check (hash-table? snap) => #t)
         (check (fixnum? (hash-get snap "epoch_id")) => #t))

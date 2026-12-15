@@ -395,7 +395,7 @@
     (test-case "5. Live Apple Metal 0-ULP Qualification & Atomic Promotion of Typed-AST 27B Q2T Kernels"
       (when (= (c-kont-backend-available "metal") 1)
         (c-kont-metal-rollback-psos)
-        (let* ((evo  (make-live-evolution-engine 16 4))
+        (let* ((evo  (create-evolution-engine 16 4))
                (cdir ".cache/msl-staging-test-q2t")
                (res  (stage-and-promote-27b-q2t-kernels! evo 512 8 cdir)))
           (dynamic-wind
@@ -411,7 +411,7 @@
     (test-case "6. Live Apple Metal 0-ULP Qualification (memcmp == 0) & Atomic Promotion of Raw PTQ1_0 2.5KiB TG-LUT Kernels"
       (when (= (c-kont-backend-available "metal") 1)
         (c-kont-metal-rollback-psos)
-        (let* ((evo  (make-live-evolution-engine 16 4))
+        (let* ((evo  (create-evolution-engine 16 4))
                (cdir ".cache/msl-staging-test-ptq1")
                (res  (stage-and-promote-kernel-profile!
                        +kernel-profile-apple8-ptq1-raw+ evo '((hidden . 512)) #t cdir 8 "metal")))

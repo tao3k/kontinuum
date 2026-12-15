@@ -5,7 +5,7 @@
 ;;; End-to-End Verification Suite for:
 ;;;   1. `ServingTelemetryProviderCap.` (`server/wire/metrics-hooks.ss`)
 ;;;   2. `EpistemicLaneBObserverCap.` (`server/http-plane/epistemic-short-circuit-adapter.ss`)
-;;;   3. `LiveEvolutionControllerCap.` (`server/scheduler-plane/cadence-evolution-bootstrap.ss`)
+;;;   3. `EvolutionControllerCap.` (`server/scheduler-plane/cadence-evolution-bootstrap.ss`)
 ;;;   4. Bijective `build.ss` `spec:` completeness across repaired packages.
 
 (import :std/test
@@ -13,7 +13,7 @@
         :tao3k/kontinuum/std/contracts/protocols
         :tao3k/kontinuum/std/contracts/serving-telemetry-provider-capability
         :tao3k/kontinuum/std/contracts/epistemic-lane-b-observer-capability
-        :tao3k/kontinuum/std/contracts/live-evolution-controller-capability
+        :tao3k/kontinuum/std/contracts/evolution-controller-capability
         (only-in :tao3k/kontinuum/server/wire/metrics-hooks
                  register-ensemble-health-provider!
                  current-ensemble-health-payload
@@ -133,39 +133,39 @@
           (unregister-epistemic-lane-b-observer-capability! 'test.lane-b.b))))
 
     (test-case "LiveEvolutionControllerCap algebraic handle admissibility and exception unwind"
-      (let ((prev (active-live-evolution-controller-capability)))
+      (let ((prev (active-evolution-controller-capability)))
         (unwind-protect
           (begin
-            (unregister-live-evolution-controller-capability!)
-            (check (active-live-evolution-controller-handle) => #f)
+            (unregister-evolution-controller-capability!)
+            (check (active-evolution-controller-handle) => #f)
             ;; Reject malformed scalars/vectors (ZERO Any)
-            (check (%raises? (lambda () (make-live-evolution-controller-capability 'bad.num 42))) => #t)
-            (check (%raises? (lambda () (make-live-evolution-controller-capability 'bad.str "ctrl"))) => #t)
-            (check (%raises? (lambda () (make-live-evolution-controller-capability 'bad.vec #(1 2)))) => #t)
+            (check (%raises? (lambda () (make-evolution-controller-capability 'bad.num 42))) => #t)
+            (check (%raises? (lambda () (make-evolution-controller-capability 'bad.str "ctrl"))) => #t)
+            (check (%raises? (lambda () (make-evolution-controller-capability 'bad.vec #(1 2)))) => #t)
             ;; Accept both StructRecordType and POO Object
             (let* ((st-ctrl  (make-mock-evo-controller 'evo-1 7))
                    (poo-ctrl (.o id: 'evo-poo epoch: 9))
-                   (st-cap   (make-live-evolution-controller-capability 'test.evo.struct st-ctrl))
-                   (poo-cap  (make-live-evolution-controller-capability 'test.evo.poo poo-ctrl)))
-              (check (live-evolution-controller-capability? st-cap) => #t)
-              (check (live-evolution-controller-capability? poo-cap) => #t)
+                   (st-cap   (make-evolution-controller-capability 'test.evo.struct st-ctrl))
+                   (poo-cap  (make-evolution-controller-capability 'test.evo.poo poo-ctrl)))
+              (check (evolution-controller-capability? st-cap) => #t)
+              (check (evolution-controller-capability? poo-cap) => #t)
               (check (and (memq 'clos-mop-live-evolution-controller (engine-capabilities st-cap)) #t) => #t)
-              (register-live-evolution-controller-capability! st-cap)
-              (check (eq? (active-live-evolution-controller-handle) st-ctrl) => #t)
+              (register-evolution-controller-capability! st-cap)
+              (check (eq? (active-evolution-controller-handle) st-ctrl) => #t)
               ;; Scoped override & exception unwind restores prior controller identically
-              (check (eq? (with-live-evolution-controller-capability poo-cap
-                            (lambda () (active-live-evolution-controller-handle)))
+              (check (eq? (with-evolution-controller-capability poo-cap
+                            (lambda () (active-evolution-controller-handle)))
                           poo-ctrl)
                      => #t)
-              (check (eq? (active-live-evolution-controller-handle) st-ctrl) => #t)
+              (check (eq? (active-evolution-controller-handle) st-ctrl) => #t)
               (check (%raises?
                        (lambda ()
-                         (with-live-evolution-controller-capability poo-cap
+                         (with-evolution-controller-capability poo-cap
                            (lambda () (error "boom-evo")))))
                      => #t)
-              (check (eq? (active-live-evolution-controller-handle) st-ctrl) => #t)
-              (unregister-live-evolution-controller-capability!)
-              (check (active-live-evolution-controller-handle) => #f)))
+              (check (eq? (active-evolution-controller-handle) st-ctrl) => #t)
+              (unregister-evolution-controller-capability!)
+              (check (active-evolution-controller-handle) => #f)))
           (if prev
-            (register-live-evolution-controller-capability! prev)
-            (unregister-live-evolution-controller-capability!)))))))
+            (register-evolution-controller-capability! prev)
+            (unregister-evolution-controller-capability!)))))))

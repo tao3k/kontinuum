@@ -115,15 +115,23 @@
   (let* ((eff-load (if (or (not gloadpath) (string=? gloadpath ""))
                      (string-append gpath "/smp-lib:" gpath "/smp-home/lib:" gpath "/lib")
                      gloadpath))
+         (cur-path (or (getenv "PATH" #f) "/usr/bin:/bin"))
+         (eff-path (string-append "/usr/bin:/bin:" cur-path))
+         (mac-tgt  (getenv "MACOSX_DEPLOYMENT_TARGET" #f))
          (drop '("SDKROOT" "DEVELOPER_DIR" "GERBIL_PATH" "GERBIL_LOADPATH"
-                 "GERBIL_HOME" "GERBIL_GSC" "DYLD_FALLBACK_LIBRARY_PATH"))
+                 "GERBIL_HOME" "GERBIL_GSC" "DYLD_FALLBACK_LIBRARY_PATH"
+                 "PATH" "MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin"))
          (base (map (lambda (kv) (string-append (car kv) "=" (cdr kv)))
                     (filter (lambda (kv) (not (member (car kv) drop)))
                             (get-environment-variables)))))
     (append base
-            (list (string-append "GERBIL_PATH=" gpath)
+            (list (string-append "PATH=" eff-path)
+                  (string-append "GERBIL_PATH=" gpath)
                   (string-append "GERBIL_LOADPATH=" eff-load)
-                  "COMPILER_PATH=/usr/bin"))))
+                  "COMPILER_PATH=/usr/bin")
+            (if (and (string? mac-tgt) (not (string=? mac-tgt "")))
+              (list (string-append "MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin=" mac-tgt))
+              '()))))
 
 (def (make-docs-task id req inputs timeout-s)
   (let* ((code-dig (funflow-canonical-sha256 (list id req)))

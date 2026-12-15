@@ -9,7 +9,7 @@
 ;;; Microbenchmark & Adversarial Sync-Safety Suite verifying five-tree
 ;;; zero-raw-mutex convergence (`REQ-CCMS-1..6`):
 ;;;   - Wait-free `:std/sync/atomic` DCL Datalog program caches and owned-mutex
-;;;     memo tables (`compiler/stratum-graph-kv/ascent-live.ss`,
+;;;     memo tables (`compiler/stratum-graph-kv/ascent-engine.ss`,
 ;;;     `server/continuation-plane/continuation-demand-ascent.ss`,
 ;;;     `server/delimited-control/ascent-workflow-planner.ss`).
 ;;;   - Atomic CAS-OR cone-mask invalidation (zero lost bits) and wait-free
@@ -33,7 +33,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
@@ -46,7 +46,7 @@
         :tao3k/kontinuum/server/idwr-mesh/objects)
 
 (def %bench-fw-iface
-  (let-values (((iface _raw) (make-live-symbolic-fastweight-store-iface)))
+  (let-values (((iface _raw) (make-symbolic-fastweight-store-iface)))
     iface))
 
 (.def (CompilerControlPlaneSyncEngine. @ [AlgorithmEngineBase.])
@@ -65,7 +65,7 @@
       (seed: 681)
       ((m-a (gen-fixnum-range 1 127))
        (m-b (gen-fixnum-range 1 127)))
-      (let-values (((iface raw) (make-live-symbolic-fastweight-store-iface)))
+      (let-values (((iface raw) (make-symbolic-fastweight-store-iface)))
         (SymbolicFastWeightStoreIface-invalidate-cone! iface 2 m-a)
         (SymbolicFastWeightStoreIface-invalidate-cone! iface 3 m-b)
         (let ((acc (fastweight-store-invalidated-cone-mask raw))
@@ -80,7 +80,7 @@
       (seed: 682)
       ((actor-id (gen-fixnum-range 1 64))
        (cone-bit (gen-fixnum-range 1 31)))
-      (let-values (((iface _raw) (make-live-symbolic-fastweight-store-iface)))
+      (let-values (((iface _raw) (make-symbolic-fastweight-store-iface)))
         (let-values (((lits slots) (compile-fastweight-pattern "solve {{VAR:x:ident}}")))
           (let* ((rule (make-symbolic-fast-weight-rule
                          "self-endorsed" 'fast lits slots "ans {{VAR:x}}"
@@ -140,7 +140,7 @@
         (check (with-owned-mutex-wait mu 'reacquired-ok) => 'reacquired-ok)))
 
     (test-case "8-Actor nursery CAS-OR cone invalidation retains all 8 distinct bits"
-      (let-values (((iface raw) (make-live-symbolic-fastweight-store-iface)))
+      (let-values (((iface raw) (make-symbolic-fastweight-store-iface)))
         (with-nursery
           (lambda (n)
             (let lp ((tid 0))

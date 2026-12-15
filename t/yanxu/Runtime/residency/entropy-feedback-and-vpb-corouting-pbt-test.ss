@@ -5,7 +5,7 @@
 ;;; Adversarial Hermetic Metal 3 Silicon PBT for Law 1 × Law 7 × Law 8 Autonomous
 ;;; In-Silicon Live Logit Entropy Sensing (`LogitEntropySensor.`, `kont_logit_entropy_b`)
 ;;; & Value-Per-Byte Multiplicative 3-Tier MoE Co-Routing (`2.0x / 1.35x / 1.0x`)
-;;; (`t/yanxu/Runtime/residency/live-entropy-feedback-and-vpb-corouting-pbt-test.ss`).
+;;; (`t/yanxu/Runtime/residency/entropy-feedback-and-vpb-corouting-pbt-test.ss`).
 ;;;
 ;;; Verifies on real Apple Silicon Metal 3 (100% hermetic, zero host paths!):
 ;;;   1. LE-2 & LE-3 & LE-5: Exact Block-Max Shannon Entropy `H_blk(b)` and Inter-Block

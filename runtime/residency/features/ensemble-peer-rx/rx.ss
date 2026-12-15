@@ -65,7 +65,7 @@
 ;; ============================================================================
 ;; Matches Lean 4 `adaptiveDisconnectWorkers` (`ActorTransportWireDirectReplyProtocolSafety.lean`).
 
-(.def (NativeTransportDisconnectPolicy. @ NativeActorDispatchPolicy.)
+(.def (NativeTransportDisconnectPolicy. @ ActorDispatchPolicy.)
   normal-max-workers: 4
   warn-max-workers:   2
   critical-workers:   1)

@@ -235,11 +235,11 @@
     ((_ suite-name title (target: target-expr) (fixture-dir: dir-expr))
      #'(def suite-name
          (test-suite title
-           (run-live-fixture-suite-in-test-suite! target-expr dir-expr))))
+           (run-scenario-fixture-suite-in-test-suite! target-expr dir-expr))))
     ((_ suite-name title (target: target-expr) (fixture-dir: dir-expr) (report-json: rpt-expr))
      #'(def suite-name
          (test-suite title
-           (run-live-fixture-suite-in-test-suite! target-expr dir-expr report-json-path: rpt-expr))))))
+           (run-scenario-fixture-suite-in-test-suite! target-expr dir-expr report-json-path: rpt-expr))))))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Standalone Hygienic Assertion Macros for Direct `:std/test` Usage

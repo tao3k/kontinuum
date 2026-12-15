@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live POO-lowered AOT Embedded `:gerbil-ascent` Semi-Naive Datalog Engine for C4
-;;; Graph-KV Compilation (`compiler/stratum-graph-kv/ascent-live.ss`):
+;;; Graph-KV Compilation (`compiler/stratum-graph-kv/ascent-engine.ss`):
 ;;;   Wires declarative Datalog relational analysis directly into live
 ;;;   `server/graph-kv-serve.ss` (`kontinuum-serve`) via compiled AOT lowering
 ;;;   dependencies:

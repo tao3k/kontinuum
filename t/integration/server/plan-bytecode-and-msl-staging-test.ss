@@ -120,7 +120,7 @@
                (arena (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
                (eng   (c-kont-engine-create "metal" m arena 4 32))
                (bctx  (c-kont-batch-ctx-create m 4 32))
-               (evo   (make-live-evolution-engine 16 4))
+               (evo   (create-evolution-engine 16 4))
                (cdir  "/tmp/kont-msl-staging-test"))
           (evolution-engine-reset-worker! evo)
           (check (c-kont-metal-pso-generation) => 0)

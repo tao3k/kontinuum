@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Actor-Fanout Server Unit Suite: Live Embedded `:gerbil-ascent` Semi-Naive
-;;; Datalog C4 Graph-KV Engine (`compiler/stratum-graph-kv/ascent-live.ss` +
+;;; Datalog C4 Graph-KV Engine (`compiler/stratum-graph-kv/ascent-engine.ss` +
 ;;; `server/emmu-kv-tiering-plane/graph-kv-serve.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session)
 

@@ -244,20 +244,20 @@
       (check (decision-head-sanitize-max-tokens 99999999 48) => 4096)
       (check (decision-head-sanitize-max-tokens 128.9 48) => 128)
       ;; Atomic singleton runtime & floor-governor binding round-trip
-      (let ((prev-rt (default-live-decision-head-runtime))
+      (let ((prev-rt (default-decision-head-runtime))
             (prev-fg (decision-head-runtime-floor-governor-binding)))
         (unwind-protect
           (let* ((fg (make-memory-floor-governor 16384 SingleMachineFiveGigFloorPolicy. live-avail-mib: 12000))
                  (spec (make-floor-model-spec 'aux-decision 'aux-decision 1024 512 256 2400)))
-            (set-default-live-decision-head-runtime! 'rt-sentinel)
-            (check (default-live-decision-head-runtime) => 'rt-sentinel)
+            (set-default-decision-head-runtime! 'rt-sentinel)
+            (check (default-decision-head-runtime) => 'rt-sentinel)
             (check (floor-admission-verdict-admitted? (floor-governor-admit-model! fg spec)) => #t)
             (decision-head-runtime-attach-floor-governor! fg 'aux-decision)
             (check (pair? (decision-head-runtime-floor-governor-binding)) => #t)
             (check (floor-governor-acquire-wave-borrow! fg 'model 'aux-decision) => #t)
             (check (floor-governor-release-wave-borrow! fg 'model 'aux-decision) => #t)
             (floor-governor-close! fg))
-          (set-default-live-decision-head-runtime! prev-rt)
+          (set-default-decision-head-runtime! prev-rt)
           (decision-head-runtime-attach-floor-governor! (and (pair? prev-fg) (car prev-fg))))))
 
     (test-case "RT-33: Single-authority MoE strata engine attributes fence skips accurately and freezes reclaim after close"

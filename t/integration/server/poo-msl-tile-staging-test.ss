@@ -92,7 +92,7 @@
               ;; Reclaim the 120 transient AST/MSL token streams before entering POO slot-layout admission
               ;; so Gambit-Multicore does not trigger mid-layout copying GC under default initial heap.
               (##gc)
-              (let* ((evo (make-live-evolution-engine 16 4)))
+              (let* ((evo (create-evolution-engine 16 4)))
                 (evolution-engine-reset-worker! evo)
                 (let ((sum (stage-and-promote-model-kernels!
                              eng model evo #t ".cache/msl-staging-test-adr0053")))

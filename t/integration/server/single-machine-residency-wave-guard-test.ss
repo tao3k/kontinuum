@@ -199,9 +199,9 @@
       (reset-residency-wave-guard-metrics!)
       (reset-http-five-tier-telemetry!)
       (let-values (((fg sw) (make-test-single-machine-floor 32768 22000)))
-        (let* ((conv-sup (start-live-convergence-supervisor!))
-               (br       (live-convergence-supervisor-bridge conv-sup))
-               (wf-sup   (live-convergence-supervisor-bitplane-fw-sup conv-sup))
+        (let* ((conv-sup (start-serving-convergence-supervisor!))
+               (br       (serving-convergence-supervisor-bridge conv-sup))
+               (wf-sup   (serving-convergence-supervisor-bitplane-fw-sup conv-sup))
                (gpu-calls (make-atomic-fxbox 0))
                (raw-wave-act
                 (make-closure-wave-actuator-iface
@@ -224,7 +224,7 @@
             (let ((g-dec (wrap-residency-guarded-kbp-decoder raw-dec fg 'primary-gen)))
               (with-cleanup-fast
                 (begin
-                  (stop-live-convergence-supervisor! conv-sup)
+                  (stop-serving-convergence-supervisor! conv-sup)
                   (residency-wave-guard-attach-floor-governor! #f)
                   (memory-governor-attach-floor-governor! #f)
                   (track-switcher-close! sw)
@@ -252,28 +252,28 @@
                     (check (atomic-fxbox-ref gpu-calls (memory-order acquire)) => 0))
                   ;; Tier-4 cold convergence turn MUST fail closed with 0 GPU waves & 0 DONE!
                   (let-values (((em-if _em-raw) (make-sync-buffer-span-emitter-iface)))
-                    (let* ((treq4 (make-live-convergence-turn-request
+                    (let* ((treq4 (make-serving-convergence-turn-request
                                     "crit-t4" "qwen-435b" #t "cold-gpu-prompt" 'cold-novelty
                                     1 #t #t 2 em-if #f #f g-dec g-wave-act g-batch-act
                                     (lambda (_t) "x") '(-1) (s64vector 4 200 100 1) 20000000 #t))
-                           (rc4   (execute-live-convergence-turn-direct! conv-sup treq4)))
-                      (check (live-convergence-turn-receipt-status rc4) => 'aborted-residency-pressure)
-                      (check (live-convergence-turn-receipt-gpu-waves rc4) => 0)
-                      (check (live-convergence-turn-receipt-done-emitted-count rc4) => 0)
-                      (check (live-convergence-turn-receipt-refinement-ok? rc4) => #t)
-                      (check (live-convergence-turn-receipt-lease-conserved? rc4) => #t)
+                           (rc4   (execute-serving-convergence-turn-direct! conv-sup treq4)))
+                      (check (serving-convergence-turn-receipt-status rc4) => 'aborted-residency-pressure)
+                      (check (serving-convergence-turn-receipt-gpu-waves rc4) => 0)
+                      (check (serving-convergence-turn-receipt-done-emitted-count rc4) => 0)
+                      (check (serving-convergence-turn-receipt-refinement-ok? rc4) => #t)
+                      (check (serving-convergence-turn-receipt-lease-conserved? rc4) => #t)
                       (check (atomic-fxbox-ref gpu-calls (memory-order acquire)) => 0)))
                   ;; MEANWHILE, Tier-1 zero-GPU fast-weight STILL SERVES cleanly under CRITICAL pressure!
                   (let-values (((em-if1 _em-raw1) (make-sync-buffer-span-emitter-iface)))
-                    (let* ((treq1 (make-live-convergence-turn-request
+                    (let* ((treq1 (make-serving-convergence-turn-request
                                     "crit-t1" "qwen-435b" #t p1 'coding-edit
                                     1 #t #f 16 em-if1 #f #f g-dec g-wave-act g-batch-act
                                     (lambda (_t) "") '(-1) (s64vector 4 200 100 1) 20000000 #t))
-                           (rc1   (execute-live-convergence-turn-direct! conv-sup treq1)))
-                      (check (live-convergence-turn-receipt-status rc1) => 'ok)
-                      (check (live-convergence-turn-receipt-tier-served rc1) => 'tier-1-fastweight-full)
-                      (check (live-convergence-turn-receipt-gpu-waves rc1) => 0)
-                      (check (live-convergence-turn-receipt-output-text rc1) => "def safe(): return 1")))
+                           (rc1   (execute-serving-convergence-turn-direct! conv-sup treq1)))
+                      (check (serving-convergence-turn-receipt-status rc1) => 'ok)
+                      (check (serving-convergence-turn-receipt-tier-served rc1) => 'tier-1-fastweight-full)
+                      (check (serving-convergence-turn-receipt-gpu-waves rc1) => 0)
+                      (check (serving-convergence-turn-receipt-output-text rc1) => "def safe(): return 1")))
                   ;; HTTP zero-GPU rescue path serves Tier-1 hit while rejecting GPU-needing cold prompt!
                   (let-values (((bw-ok raw-ok) (make-rwg-mem-bw)))
                     (let ((hit-obj  (hash ("messages" (list (hash ("role" "user") ("content" p1))))
@@ -283,14 +283,14 @@
                       (check (serve-openai-zero-gpu-under-pressure-core!
                                hit-obj bw-ok #t "qwen-435b"
                                (lambda (ps) (bitplane-fw-supervisor-match-fastweight wf-sup ps 'any))
-                               make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                               make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                (lambda (w) w))
                              => #t)
                       (check (string-contains? (rwg-mem-sink->string raw-ok) "def safe(): return 1") => #t)
                       (check (serve-openai-zero-gpu-under-pressure-core!
                                miss-obj bw-ok #t "qwen-435b"
                                (lambda (ps) (bitplane-fw-supervisor-match-fastweight wf-sup ps 'any))
-                               make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                               make-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                (lambda (w) w))
                              => #f)))
                   (let ((m (residency-wave-guard-metrics)))

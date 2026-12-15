@@ -15,7 +15,7 @@
             lock-free atomic CAS copy-on-write observer table keyed by symbol ID,
             replacing `%epistemic-lane-b-observers-mu` + `%epistemic-lane-b-observers`
             in `server/http-plane/epistemic-short-circuit-adapter.ss`.
-          - `LiveEvolutionControllerCap.` (`server.live-evolution-controller`):
+          - `EvolutionControllerCap.` (`server.evolution-controller`):
             contract-checked `(Or StructRecordType Object)` controller publication
             replacing non-atomic `(box #f)` `*live-server-evo-ctrl*` in
             `server/scheduler-plane/cadence-evolution-bootstrap.ss`.
@@ -186,7 +186,7 @@ theorem lane_b_observer_upsert_idempotent_and_unique
   simp only [upsertObserver, observerIds, List.map, List.nodup_cons]
   exact ⟨hIdNotInRem, hRemNodup⟩
 
-/-! ## Section 4: `LiveEvolutionControllerCap.` Handle Admissibility & Scoped Unwind -/
+/-! ## Section 4: `EvolutionControllerCap.` Handle Admissibility & Scoped Unwind -/
 
 inductive ControllerHandleKind where
   | structRecord (id : Nat)
@@ -214,7 +214,7 @@ def runWithScopedEvoController (prior : Option ControllerHandleKind)
   -- `unwind-protect` epilogue always restores `prior` regardless of `_bodyOutcome`
   prior
 
-/-- Theorem 4 (`LiveEvolutionControllerCap.`): Registration admits only
+/-- Theorem 4 (`EvolutionControllerCap.`): Registration admits only
     `(Or StructRecordType Object)` or explicit `#f` (`none`), rejecting malformed
     scalars fail-closed; scoped override restores `prior` identically on both
     normal completion and exception abort. -/

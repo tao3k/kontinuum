@@ -6,19 +6,19 @@
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
-(export LiveEvolution)
+(export CompilerEvolution)
 
-(.def LiveEvolution
-  identity: 'live-evolution
+(.def CompilerEvolution
+  identity: 'evolution
   tags: '(kontinuum
           kontinuum.layer.compiler
-          kontinuum.cap.live-evolution
+          kontinuum.cap.compiler-evolution
           kontinuum.cap.ascent-dusa
           kontinuum.cap.bitemporal-bypass
           kontinuum.assurance.batch-invariant)
   core:
   (.o admissions: (.o)
-      scope-contract: LiveEvolutionScopeType
+      scope-contract: CompilerEvolutionScopeType
       exports:
       (export-impl-slots impl.
         make-producer-digest

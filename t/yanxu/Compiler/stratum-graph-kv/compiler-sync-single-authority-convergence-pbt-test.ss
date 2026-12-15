@@ -47,11 +47,11 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/objects
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/interface
         :tao3k/kontinuum/compiler/stratum-graph-kv/interface
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/compiler/stratum-graph-kv/types
         :tao3k/kontinuum/compiler/stratum-graph-kv/objects
-        :tao3k/kontinuum/compiler/live-evolution/types
-        :tao3k/kontinuum/compiler/live-evolution/objects
+        :tao3k/kontinuum/compiler/evolution/types
+        :tao3k/kontinuum/compiler/evolution/objects
         :tao3k/kontinuum/compiler/ascent-scheduler/objects
         :tao3k/kontinuum/compiler/extension-registry/types
         :tao3k/kontinuum/compiler/extension-registry/objects)

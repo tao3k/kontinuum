@@ -370,7 +370,7 @@ Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors c
 - [[file:../../dev/proofs/quint/epistemic-mmu-poo-policy/epistemic_mmu_poo_policy.qnt][epistemic_mmu_poo_policy.qnt]]
 - [[file:../../dev/proofs/quint/epistemic_mmu_short_circuit_spec.qnt][epistemic_mmu_short_circuit_spec.qnt]]
 - [[file:../../dev/proofs/quint/gambit_zero_ffi_emmu_slab_spec.qnt][gambit_zero_ffi_emmu_slab_spec.qnt]]
-- [[file:../../compiler/live-evolution/objects.ss][objects.ss]]
+- [[file:../../compiler/evolution/objects.ss][objects.ss]]
 - [[file:../../runtime/concurrency/atomic.ss][atomic.ss]]
 - [[file:../../runtime/emmu-kv/emmu-slab-arena.ss][emmu-slab-arena.ss]]
 - [[file:../../runtime/emmu-kv/emmu-slab-storage.ss][emmu-slab-storage.ss]]

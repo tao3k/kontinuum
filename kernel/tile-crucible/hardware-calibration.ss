@@ -6,7 +6,7 @@
 ;;; Solver Calibration Solidification (`kernel/tile-crucible/hardware-calibration.ss`).
 ;;;
 ;;; Executes all 6 multi-operator wave presets + all 3 EMMU cross-residency-tier
-;;; migrations + anchor crucible sweeps through `LiveMetalTapeActuator.` (with
+;;; migrations + anchor crucible sweeps through `MetalTapeActuator.` (with
 ;;; fail-closed `require-hardware` bare-metal enforcement and explicit provenance
 ;;; tagging when macOS Seatbelt restricts IOKit), fits composite solver
 ;;; calibration coefficients, and atomically persists/reloads FNV-1a-sealed
@@ -172,7 +172,7 @@
 
 (def (capture-hardware-wave-and-tier-calibration!
        platform-spec:   (plat-spec 'macos-apple-pro)
-       actuator:        (req-act LiveMetalTapeActuator.)
+       actuator:        (req-act MetalTapeActuator.)
        fallback-policy: (fb-policy 'pareto-model-when-unavailable)
        warmup-iters:    (warmup 1)
        timed-iters:     (iters 2)

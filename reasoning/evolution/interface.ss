@@ -21,7 +21,7 @@
       scope-contract: ReasoningEvolutionScopeType
       exports:
       (export-impl-slots impl.
-        make-live-evolution-engine
+        create-evolution-engine
         admissible-evolution-routes
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!

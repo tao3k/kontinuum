@@ -38,7 +38,7 @@
               (begin (hash-put! seen s #t) (lp (cdr r) (cons s acc))))))))))
 
 (def (%event->upstream-entry ev (idx : :fixnum)
-                             canon-dep-key make-live-temporal-axes
+                             canon-dep-key make-temporal-axes
                              normalize-temporal-modality
                              default-vt-dom default-kt-dom)
   (cond
@@ -56,14 +56,14 @@
                (vmod (vector-ref ev 7))
                (kmod (vector-ref ev 8)))
           (values ek mid
-                  (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
+                  (make-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
                   (and (eq? vmod 'observed) (eq? kmod 'observed))))
         (let* ((ek (vector-ref ev 0))
                (ev-vt (vector-ref ev 1))
                (ev-kt (vector-ref ev 2))
                (mid (string-append "mut-" (number->string idx))))
           (values ek mid
-                  (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt)
+                  (make-temporal-axes (string-append "ax-" mid) ev-vt ev-kt)
                   #t)))))
    ((hash-table? ev)
     (let* ((raw-k (or (hash-get ev "id") (hash-get ev "subject_key")))
@@ -82,7 +82,7 @@
            (vmod (normalize-temporal-modality (or (hash-get ev "valid_time_modality") (hash-get ev "modality"))))
            (kmod (normalize-temporal-modality (or (hash-get ev "knowledge_time_modality") (hash-get ev "modality")))))
       (values ek mid
-              (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
+              (make-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
               (and (eq? vmod 'observed) (eq? kmod 'observed)))))
    (else (values #f #f #f #f))))
 
@@ -92,7 +92,7 @@
                                     query-axes
                                     (events : :list)
                                     canon-dep-key
-                                    make-live-temporal-axes
+                                    make-temporal-axes
                                     temporal-axes->hash
                                     normalize-temporal-modality
                                     default-vt-dom
@@ -128,7 +128,7 @@
                 ("runtime_executed" (.ref rcpt 'runtime-executed?))))
         (let-values (((ek mid maxes obs?)
                       (%event->upstream-entry (car rest) idx
-                        canon-dep-key make-live-temporal-axes
+                        canon-dep-key make-temporal-axes
                         normalize-temporal-modality default-vt-dom default-kt-dom)))
           (cond
            ((and (string? ek) (fx> (string-length ek) 0) maxes obs?)

@@ -234,7 +234,7 @@
           "compiler/contract-decoder/build.ss"
           "compiler/extension-registry/build.ss"
           "compiler/graph-ir/build.ss"
-          "compiler/live-evolution/build.ss"
+          "compiler/evolution/build.ss"
           "compiler/program-ir/build.ss"
           "compiler/stratum-graph-kv/build.ss"
           "models/gemma/build.ss"

@@ -37,18 +37,18 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor)
 
 (export
-  proto:/kontinuum-live-convergence
+  proto:/kontinuum-serving-convergence
   proto:/kontinuum-lane-b-distiller
-  default-live-convergence-telemetry-sink
-  (struct-out live-convergence-supervisor)
-  (struct-out live-convergence-turn-request)
-  (struct-out live-convergence-turn-receipt)
-  live-convergence-supervisor-closed?
-  live-convergence-observe-completion-async!
-  live-convergence-flush-lane-b!
+  default-serving-convergence-telemetry-sink
+  (struct-out serving-convergence-supervisor)
+  (struct-out serving-convergence-turn-request)
+  (struct-out serving-convergence-turn-receipt)
+  serving-convergence-supervisor-closed?
+  serving-convergence-observe-completion-async!
+  serving-convergence-flush-lane-b!
   %execute-five-tier-turn!)
 
-(def proto:/kontinuum-live-convergence "/tao3k/kontinuum/live-convergence/v1")
+(def proto:/kontinuum-serving-convergence "/tao3k/kontinuum/live-convergence/v1")
 (def proto:/kontinuum-lane-b-distiller "/tao3k/kontinuum/lane-b-distiller/v1")
 
 ;; Slots:
@@ -57,25 +57,25 @@
 ;;   6=lane-b-distill-admitted 7=lane-b-stale-rejected    8=dred-fact-evictions
 ;;   9=causal-rewind-evictions 10=refinement-ok          11=refinement-fail
 ;;  12=dred-aborted-turns     13=shutdown-faults
-(def default-live-convergence-telemetry-sink
+(def default-serving-convergence-telemetry-sink
   (make-still-telemetry-sink
     16
-    '(live-conv-tier0-l0-hits
-      live-conv-tier1-fastweight-hits
-      live-conv-tier2-mcone-hits
-      live-conv-tier3-dfa-span-turns
-      live-conv-tier4-kbp-prog-turns
-      live-conv-lane-b-async-enqueued
-      live-conv-lane-b-distill-admitted
-      live-conv-lane-b-stale-rejected
-      live-conv-dred-fact-evictions
-      live-conv-causal-rewind-evictions
-      live-conv-refinement-ok
-      live-conv-refinement-fail
-      live-conv-dred-aborted-turns
-      live-conv-shutdown-faults)))
+    '(serving-conv-tier0-l0-hits
+      serving-conv-tier1-fastweight-hits
+      serving-conv-tier2-mcone-hits
+      serving-conv-tier3-dfa-span-turns
+      serving-conv-tier4-kbp-prog-turns
+      serving-conv-lane-b-async-enqueued
+      serving-conv-lane-b-distill-admitted
+      serving-conv-lane-b-stale-rejected
+      serving-conv-dred-fact-evictions
+      serving-conv-causal-rewind-evictions
+      serving-conv-refinement-ok
+      serving-conv-refinement-fail
+      serving-conv-dred-aborted-turns
+      serving-conv-shutdown-faults)))
 
-(defstruct live-convergence-supervisor
+(defstruct serving-convergence-supervisor
   ((peer               : :t)                       ;; LocalActor Peer (shard 0 / control)
    (thread             : :t)
    (serve-peers        : :vector)                  ;; NCPU-sharded LocalActor Peers
@@ -100,10 +100,10 @@
    (lane-b-stale-box   : :t)                       ;; atomic-fxbox
    (lane-b-admit-box   : :t)                       ;; atomic-fxbox
    (closed-box         : :t)                       ;; atomic-fxbox
-   (dispatch-pool      : :t))                      ;; persistent native-actor-dispatch-pool
+   (dispatch-pool      : :t))                      ;; persistent actor-dispatch-pool
   final: #t)
 
-(defstruct live-convergence-turn-request
+(defstruct serving-convergence-turn-request
   ((req-id           : :string)
    (model-name       : :string)
    (is-chat?         : :boolean)
@@ -126,7 +126,7 @@
    (auto-distill?    : :boolean)) ;; fire non-blocking Lane-B distillation on completion
   final: #t)
 
-(defstruct live-convergence-turn-receipt
+(defstruct serving-convergence-turn-receipt
   ((req-id              : :string)
    (status              : :symbol)  ;; 'ok | 'aborted-dred | 'aborted-error
    (tier-served         : :symbol)  ;; 'tier-0-l0-exact | 'tier-1-fastweight-full | 'tier-2-fastweight-mcone | 'tier-3-dfa-span-first | 'tier-4-kbp-progressive
@@ -145,8 +145,8 @@
    (refinement-reason   : :symbol))
   final: #t)
 
-(def (live-convergence-supervisor-closed? (sup : live-convergence-supervisor)) => :boolean
-  (fx= (atomic-fxbox-ref (live-convergence-supervisor-closed-box sup) (memory-order acquire)) 1))
+(def (serving-convergence-supervisor-closed? (sup : serving-convergence-supervisor)) => :boolean
+  (fx= (atomic-fxbox-ref (serving-convergence-supervisor-closed-box sup) (memory-order acquire)) 1))
 
 (def (%conv-str-hash (s : :string)) => :fixnum
   (if (fx= (string-length s) 0)
@@ -163,7 +163,7 @@
   (void))
 
 ;; Non-blocking fire-and-forget NCPU-sharded Lane-B distillation cast (`0 us` Lane-A wait!)
-(def (live-convergence-observe-completion-async! (sup : live-convergence-supervisor)
+(def (serving-convergence-observe-completion-async! (sup : serving-convergence-supervisor)
                                                  (regime-sym : :symbol)
                                                  (prompt-str : :string)
                                                  (output-str : :string)
@@ -171,8 +171,8 @@
                                                  (start-wep : :fixnum)
                                                  (start-pep : :fixnum)
                                                  (start-rep : :fixnum)) => :boolean
-  (using (sp sup :- live-convergence-supervisor)
-    (if (or (live-convergence-supervisor-closed? sup)
+  (using (sp sup :- serving-convergence-supervisor)
+    (if (or (serving-convergence-supervisor-closed? sup)
             (fx<= (string-length prompt-str) 0)
             (fx<= (string-length output-str) 0))
       #f
@@ -180,7 +180,7 @@
              (idx (fxmodulo (atomic-fxbox-fetch-add! sp.lane-b-rr-box 1 (memory-order relaxed))
                             (vector-length lps))))
         (atomic-fxbox-fetch-add! sp.lane-b-enq-box 1 (memory-order relaxed))
-        (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 5 1)
+        (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 5 1)
         (-> (:- (vector-ref lps idx) Peer)
             (list 'distill-obs regime-sym prompt-str output-str cone-mask
                   start-wep start-pep start-rep)
@@ -188,17 +188,17 @@
         #t))))
 
 ;; Deterministic sync barrier across ALL Lane-B distiller shards (zero sleep flakes).
-(def (live-convergence-flush-lane-b! (sup : live-convergence-supervisor)
+(def (serving-convergence-flush-lane-b! (sup : serving-convergence-supervisor)
                                      (timeout-s : :real := 10.0)) => :list
-  (if (live-convergence-supervisor-closed? sup)
+  (if (serving-convergence-supervisor-closed? sup)
     '()
-    (let* ((lps (live-convergence-supervisor-lane-b-peers sup))
+    (let* ((lps (serving-convergence-supervisor-lane-b-peers sup))
            (n   (vector-length lps))
            (last-res '()))
       (let lp ((i 0))
         (when (fx< i n)
           (set! last-res
-                (:- (native-actor-direct-call (:- (vector-ref lps i) Peer)
+                (:- (actor-direct-call (:- (vector-ref lps i) Peer)
                                               (list 'flush)
                                               proto:/kontinuum-lane-b-distiller
                                               timeout: timeout-s)
@@ -210,11 +210,11 @@
 ;; 4. 5-Tier Escalation Execution Core
 ;; ============================================================================
 
-(def (%execute-five-tier-turn! (sup : live-convergence-supervisor)
-                               (tr : live-convergence-turn-request))
-  => live-convergence-turn-receipt
-  (using ((sp  sup :- live-convergence-supervisor)
-          (req tr  :- live-convergence-turn-request))
+(def (%execute-five-tier-turn! (sup : serving-convergence-supervisor)
+                               (tr : serving-convergence-turn-request))
+  => serving-convergence-turn-receipt
+  (using ((sp  sup :- serving-convergence-supervisor)
+          (req tr  :- serving-convergence-turn-request))
     (let* ((lg-if sp.lease-ledger-iface)
            (lvec  req.lease-vec-4d)
            (lkey  req.req-id))
@@ -278,7 +278,7 @@
                    (%emit-single-span-done! req.emitter req.req-id req.model-name req.is-chat? ans)
                    (unless (eq? (residency-wave-budget-pressure rbudget) 'nominal)
                      (residency-wave-guard-record-zero-gpu-save!))
-                   (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 0 1)))
+                   (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 0 1)))
 
                 ;; TIER 1: Complete Symbolic Fast-Weight (0 GPU waves, 0 DRAM — immune to pressure!)
                 ((eq? tier 'tier-1-fastweight-full)
@@ -291,7 +291,7 @@
                    (%emit-single-span-done! req.emitter req.req-id req.model-name req.is-chat? ans)
                    (unless (eq? (residency-wave-budget-pressure rbudget) 'nominal)
                      (residency-wave-guard-record-zero-gpu-save!))
-                   (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 1 1)))
+                   (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 1 1)))
 
                 ;; TIER 2..4 GPU-touching tiers: strictly guarded by single-machine RAII
                 ;; `residency-wave-guard-execute!` (borrow-fenced & desktop anti-stutter)!
@@ -319,7 +319,7 @@
                           (set! d-saved (fxmax 0 (fx- req.dense-turn-bytes d-read)))
                           (set! done-cnt (if (bitplane-fw-turn-receipt-done-emitted? rcpt) 1 0))
                           (set! t-status (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
-                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)))
+                          (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 2 1)))
 
                        ;; TIER 3: Byte-DFA Forced-Span + Workspace Suffix Span-First
                        ((eq? tier 'tier-3-dfa-span-first)
@@ -344,14 +344,14 @@
                           (set! dfa-toks (span-turn-receipt-r1-forced-tokens srcpt))
                           (set! dfa-max-chunk
                                 (let ((unw (and req.dfa-oracle (interface-instance-object req.dfa-oracle))))
-                                  (if (live-dfa-substrate-oracle? unw)
-                                    (live-dfa-oracle-max-chunk (:- unw live-dfa-substrate-oracle))
+                                  (if (dfa-substrate-oracle? unw)
+                                    (live-dfa-oracle-max-chunk (:- unw dfa-substrate-oracle))
                                     (if (fx> g-waves 0)
                                       (fxquotient (fx+ dfa-toks (fx- g-waves 1)) g-waves)
                                       dfa-toks))))
                           (set! done-cnt (span-turn-receipt-done-emitted-count srcpt))
                           (set! t-status (if (fx= done-cnt 1) 'ok 'aborted-error))
-                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)))
+                          (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 3 1)))
 
                        ;; TIER 4: Live KBP Bilinear Progressive Bit-Plane + MoE + Local Exit
                        (else
@@ -371,21 +371,21 @@
                           (set! p1-skip?  (and (fx> (bitplane-fw-turn-receipt-msb-skips wrcpt) 0)
                                                (fx= (bitplane-fw-turn-receipt-lsb-upgrades wrcpt) 0)))
                           (let ((unw-dec (and req.kbp-decoder (interface-instance-object req.kbp-decoder))))
-                            (if (live-kbp-progressive-bitplane-decoder? unw-dec)
-                              (let ((raw-dec (:- unw-dec live-kbp-progressive-bitplane-decoder)))
+                            (if (kbp-progressive-bitplane-decoder? unw-dec)
+                              (let ((raw-dec (:- unw-dec kbp-progressive-bitplane-decoder)))
                                 (when (fx> (bitplane-fw-turn-receipt-msb-skips wrcpt) 0)
                                   (live-kbp-decoder-record-plane1-skip!
                                     raw-dec (bitplane-fw-turn-receipt-msb-skips wrcpt)))
                                 (set! p0-recomp
                                       (atomic-fxbox-ref
-                                        (live-kbp-progressive-bitplane-decoder-plane0-recomp-b raw-dec)
+                                        (kbp-progressive-bitplane-decoder-plane0-recomp-b raw-dec)
                                         (memory-order acquire))))
                               (set! p0-recomp 0)))
                           (set! kbp-m     (if p1-skip? 30 5))
                           (set! kbp-e     10)
                           (set! done-cnt  (if (bitplane-fw-turn-receipt-done-emitted? wrcpt) 1 0))
                           (set! t-status  (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
-                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 4 1)))))
+                          (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 4 1)))))
                    (lambda (_deny-reason)
                      (set! out-txt "")
                      (set! g-waves 0)
@@ -401,7 +401,7 @@
                               (not l0-hit?)
                               (not fw-full?)
                               (fx> (string-length out-txt) 0)
-                              (live-convergence-observe-completion-async!
+                              (serving-convergence-observe-completion-async!
                                 sup req.regime-sym req.prompt-str out-txt req.cone-mask
                                 start-wep start-pep start-rep)))
                    (lcons?  (lease-ledger-conserved-fast? sp.lease-ledger-raw))
@@ -412,15 +412,15 @@
                                     (and (eq? tier 'tier-4-kbp-progressive) p1-skip?))
                               0 d-read)))
               (when (eq? t-status 'aborted-dred)
-                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 12 1))
+                (telemetry-sink-record-slot! default-serving-convergence-telemetry-sink 12 1))
               (let-values (((ref-ok? ref-rsn)
-                            (verify-live-convergence-turn-inline
+                            (verify-serving-convergence-turn-inline
                               ev-kind tier dfa-max-chunk 16 4 0
                               kbp-m kbp-e p0-recomp p1-chk 0 done-cnt 0 lcons?)))
                 (telemetry-sink-record-slot!
-                  default-live-convergence-telemetry-sink
+                  default-serving-convergence-telemetry-sink
                   (if ref-ok? 10 11) 1)
                 (atomic-fxbox-fetch-add! sp.turns-box 1 (memory-order relaxed))
-                (make-live-convergence-turn-receipt
+                (make-serving-convergence-turn-receipt
                   req.req-id t-status tier out-txt g-waves d-read d-saved dfa-toks
                   p1-skip? p0-recomp done-cnt 0 lcons? enq? ref-ok? ref-rsn)))))))))

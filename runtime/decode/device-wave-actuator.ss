@@ -32,7 +32,7 @@
                  device-gqa-super32-free!)
         "super32-graph-rewriter.ss"
         "super-topm-rewriter.ss"
-        "gpu-native-weight-arena.ss"
+        "gpu-weight-arena.ss"
         (only-in "mimo-wave-coalescer.ss"
                  mimo-coalescer-run-continuous-queue!
                  mimo-coalescer-run-heterogeneous-sessions!)

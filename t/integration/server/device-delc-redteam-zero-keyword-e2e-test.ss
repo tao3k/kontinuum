@@ -12,7 +12,7 @@
 ;;;             A3. Cross-tenant `(rt, domain-tag)` session & arena isolation
 ;;;             A4. Phase-4 symbolic ghost-scan isolation + quarantine logging
 ;;;             A5. Fail-closed `margin_bp < 1500` & unendorsed proposal rejection
-;;;   Part B: Declarative `Std.Testing` (`run-live-fixture-suite!`) multi-turn
+;;;   Part B: Declarative `Std.Testing` (`run-scenario-fixture-suite!`) multi-turn
 ;;;           OpenAI HTTP suite on REAL Metal `OpenJEV-4B` over an unseen
 ;;;           Kubernetes/Cluster-Ops domain with ZERO hardcoded domain keywords
 ;;;           and ZERO `content-contains` synonym lists — judged purely via
@@ -29,9 +29,9 @@
         :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
         :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
-        :tao3k/kontinuum/std/testing/live-suite-contract
-        :tao3k/kontinuum/std/testing/live-suite-fixture
-        :tao3k/kontinuum/std/testing/live-suite-runner)
+        :tao3k/kontinuum/std/testing/scenario-suite-contract
+        :tao3k/kontinuum/std/testing/scenario-suite-fixture
+        :tao3k/kontinuum/std/testing/scenario-suite-runner)
 
 (export live-metal-delc-redteam-zero-keyword-e2e-test)
 
@@ -185,7 +185,7 @@
                 (begin
                   ;; Scaffold a 100% declarative native Scheme `.ss` fixture suite on disk!
                   ;; ZERO `content-contains` keyword lists; uses `semantic-entails` / `semantic-refutes`!
-                  (scaffold-live-fixture-suite!
+                  (scaffold-scenario-fixture-suite!
                     fix-dir
                     `(live-suite "delc-zero-keyword-cluster-ops"
                        (title "Zero-Keyword DELC-GraphKV Cluster-Ops Multi-Turn Suite")
@@ -333,15 +333,15 @@
                                    (obj (kind "json-gte") (path (list "kontinuum" "delc_graph_kv" "nsr_silent_steps")) (min 1))
                                    (obj (kind "zero-weight-reloads") (description "Zero weight reloads across full suite"))))))))
                   ;; Execute the full declarative fixture suite via `Std.Testing`!
-                  (let* ((target   (make-default-live-server-target base-url: base-url config-dir: cfg-dir))
-                         (manifest (load-live-fixture-suite fix-dir))
-                         (report   (run-live-fixture-suite! target manifest)))
-                    (displayln (format-live-suite-report report))
-                    (check (live-suite-report-server-restarts report) => 0)
-                    (check (live-suite-report-weight-reloads-delta report) => 0)
-                    (check (live-suite-report-passed? report) => #t)
+                  (let* ((target   (make-default-scenario-server-target base-url: base-url config-dir: cfg-dir))
+                         (manifest (load-scenario-fixture-suite fix-dir))
+                         (report   (run-scenario-fixture-suite! target manifest)))
+                    (displayln (format-scenario-suite-report report))
+                    (check (scenario-suite-report-server-restarts report) => 0)
+                    (check (scenario-suite-report-weight-reloads-delta report) => 0)
+                    (check (scenario-suite-report-passed? report) => #t)
                     (displayln "LIVE_METAL_DELC_REDTEAM_ZERO_KEYWORD_STD_TESTING_E2E_OK")))
                 (begin
                   (with-catch void (lambda () (Server-stop! httpd)))
-                  (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))
+                  (with-catch void (lambda () (decision-head-runtime-shutdown! rt)))
                   (%rm-rf! tmp-root))))))))))

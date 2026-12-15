@@ -7,12 +7,12 @@
 ;;;      `c-kont-branch-rollback-check`, `c-kont-rollout-receipt-check`) expanded via
 ;;;      compile-time `defsyntax` macro (`csrc/ffi-model-props.ss`) and wired live
 ;;;      into `server/continuation-plane/continuation-vm.ss`.
-;;;   2. Process-wide compiled Datalog program cache in `compiler/stratum-graph-kv/ascent-live.ss`
+;;;   2. Process-wide compiled Datalog program cache in `compiler/stratum-graph-kv/ascent-engine.ss`
 ;;;      producing deterministic repeated semi-naive Datalog analysis.
 
 (import :std/test
         :tao3k/kontinuum/compiler/program-ir/core
-        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/continuation-plane/continuation-vm)

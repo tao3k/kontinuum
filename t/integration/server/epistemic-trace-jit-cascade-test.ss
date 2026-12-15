@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Decode Cascade End-to-End Integration & 5x Deterministic Repeatability
 ;;; Suite for Non-Prefix `EpistemicTraceJit.` + Byzantine `< 256 B` Gossip
-;;; (`t/integration/server/epistemic-trace-jit-live-cascade-test.ss`).
+;;; (`t/integration/server/epistemic-trace-jit-cascade-test.ss`).
 
 (import :std/test
         :tao3k/kontinuum/runtime/decode/epistemic-trace-jit

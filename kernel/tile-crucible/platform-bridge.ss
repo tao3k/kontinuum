@@ -204,7 +204,7 @@
 (def (run-crucible-platform-adaptation!
        crucible-spec
        platform-spec:    (plat-spec 'macos-apple-pro)
-       actuator:         (act LiveMetalTapeActuator.)
+       actuator:         (act MetalTapeActuator.)
        warmup-iters:     (warmup 1)
        timed-iters:      (iters 3)
        fallback-policy:  (fb-policy 'pareto-model-when-unavailable)
@@ -319,7 +319,7 @@
 (def (run-and-hotswap-crucible-platform!
        coord
        crucible-spec
-       actuator:            (act LiveMetalTapeActuator.)
+       actuator:            (act MetalTapeActuator.)
        warmup-iters:        (warmup 1)
        timed-iters:         (iters 3)
        fallback-policy:     (fb-policy 'pareto-model-when-unavailable)

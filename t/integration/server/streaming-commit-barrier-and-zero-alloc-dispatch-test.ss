@@ -98,39 +98,39 @@
             (atomic-fxbox-fetch-add! s.shift-blk-b 1 (memory-order relaxed))))
         (lambda ()
           (perform! 'probe-barrier-shift 'illegal-shift))))
-    (using (le (:- s.inner LiveSseEncoderIface) :- LiveSseEncoderIface)
+    (using (le (:- s.inner SseEncoderIface) :- SseEncoderIface)
       (le.encode-delta-into! dst off is-chat? req-id ts model-name choice-idx text))))
 
 (def (%probe-enc-tool-hdr! (self : barrier-probing-sse-encoder)
                            (dst : :u8vector) (off : :fixnum) (req-id : :string)
                            (ts : :fixnum) model-name (choice-idx : :fixnum)
                            (tool-idx : :fixnum) tool-id fn-name) => :fixnum
-  (using (le (:- (barrier-probing-sse-encoder-inner self) LiveSseEncoderIface) :- LiveSseEncoderIface)
+  (using (le (:- (barrier-probing-sse-encoder-inner self) SseEncoderIface) :- SseEncoderIface)
     (le.encode-tool-hdr-into! dst off req-id ts model-name choice-idx tool-idx tool-id fn-name)))
 
 (def (%probe-enc-tool-arg! (self : barrier-probing-sse-encoder)
                            (dst : :u8vector) (off : :fixnum) (req-id : :string)
                            (ts : :fixnum) model-name (choice-idx : :fixnum)
                            (tool-idx : :fixnum) arg-seg) => :fixnum
-  (using (le (:- (barrier-probing-sse-encoder-inner self) LiveSseEncoderIface) :- LiveSseEncoderIface)
+  (using (le (:- (barrier-probing-sse-encoder-inner self) SseEncoderIface) :- SseEncoderIface)
     (le.encode-tool-arg-into! dst off req-id ts model-name choice-idx tool-idx arg-seg)))
 
 (def (%probe-enc-meta! (self : barrier-probing-sse-encoder)
                        (dst : :u8vector) (off : :fixnum) (is-chat? : :boolean)
                        (req-id : :string) (ts : :fixnum) model-name
                        (choice-idx : :fixnum) (reason : :string)) => :fixnum
-  (using (le (:- (barrier-probing-sse-encoder-inner self) LiveSseEncoderIface) :- LiveSseEncoderIface)
+  (using (le (:- (barrier-probing-sse-encoder-inner self) SseEncoderIface) :- SseEncoderIface)
     (le.encode-meta-simple-into! dst off is-chat? req-id ts model-name choice-idx reason)))
 
 (def (%probe-enc-done (self : barrier-probing-sse-encoder)) => :u8vector
-  (using (le (:- (barrier-probing-sse-encoder-inner self) LiveSseEncoderIface) :- LiveSseEncoderIface)
+  (using (le (:- (barrier-probing-sse-encoder-inner self) SseEncoderIface) :- SseEncoderIface)
     (le.done-bytes)))
 
 (def (%probe-enc-keepalive (self : barrier-probing-sse-encoder)) => :u8vector
-  (using (le (:- (barrier-probing-sse-encoder-inner self) LiveSseEncoderIface) :- LiveSseEncoderIface)
+  (using (le (:- (barrier-probing-sse-encoder-inner self) SseEncoderIface) :- SseEncoderIface)
     (le.keepalive-bytes)))
 
-(implement LiveSseEncoderIface barrier-probing-sse-encoder
+(implement SseEncoderIface barrier-probing-sse-encoder
   (encode-delta-into!       %probe-enc-delta!)
   (encode-tool-hdr-into!    %probe-enc-tool-hdr!)
   (encode-tool-arg-into!    %probe-enc-tool-arg!)
@@ -245,9 +245,9 @@
       (let-values (((bw raw-sink) (make-mem-buffered-writer)))
         (let* ((depth-b (make-atomic-fxbox 0))
                (blk-b   (make-atomic-fxbox 0))
-               (probe-raw (make-barrier-probing-sse-encoder default-live-sse-encoder depth-b blk-b))
-               (probe-if  (LiveSseEncoderIface probe-raw)))
-          (let-values (((em-if em-raw) (make-live-sse-span-emitter-iface bw 0 probe-if)))
+               (probe-raw (make-barrier-probing-sse-encoder default-sse-encoder depth-b blk-b))
+               (probe-if  (SseEncoderIface probe-raw)))
+          (let-values (((em-if em-raw) (make-sse-span-emitter-iface bw 0 probe-if)))
             (check (live-sse-emitter-flushed-watermark em-raw) => 0)
             ;; Wrap inside an active full effect handler to prove continuation shift inside SSE write is BLOCKED!
             (let ((ht (make-effect-handler-table
@@ -278,8 +278,8 @@
               (check (not (string-contains wire "ILLEGAL_POST_DONE")) => #t))))))
 
     (test-case "3. Guarded causal rewind strictly enforces target >= max(sse-flushed-pos, tool-commit-floor)"
-      (let* ((sup (start-live-convergence-supervisor!))
-             (wf  (live-convergence-supervisor-bitplane-fw-sup sup)))
+      (let* ((sup (start-serving-convergence-supervisor!))
+             (wf  (serving-convergence-supervisor-bitplane-fw-sup sup)))
         (unwind-protect
           (begin
             (let-values (((lits slots) (compile-fastweight-pattern "solve {{VAR:x:ident}}")))
@@ -288,70 +288,70 @@
                             -1 10 20 1 1 0 (make-atomic-fxbox 0))))
                 (check (car (bitplane-fw-supervisor-distill-rule! wf rule 10 20 #t)) => #t)))
             ;; Rewind targeting pos=2 when sse-flushed-pos=6 MUST FAIL CLOSED (fast-weight stays alive!)
-            (check (live-convergence-guarded-rewind! sup 2 6 #xFF) => #f)
+            (check (serving-convergence-guarded-rewind! sup 2 6 #xFF) => #f)
             (check (fastweight-match-result?
                      (bitplane-fw-supervisor-match-fastweight wf "solve alpha" 'coding-edit))
                    => #t)
             ;; Rewind targeting pos=6 when sse-flushed-pos=6 MUST SUCCEED and evict overlapping rule!
-            (check (live-convergence-guarded-rewind! sup 6 6 #xFF) => #t)
+            (check (serving-convergence-guarded-rewind! sup 6 6 #xFF) => #t)
             (check (bitplane-fw-supervisor-match-fastweight wf "solve alpha" 'coding-edit) => #f))
-          (stop-live-convergence-supervisor! sup))))
+          (stop-serving-convergence-supervisor! sup))))
 
     (test-case "4. Direct-actor zero-hop execution & NCPU-sharded Lane-B triple-epoch fencing"
-      (let* ((sup (start-live-convergence-supervisor!))
-             (br  (live-convergence-supervisor-bridge sup))
+      (let* ((sup (start-serving-convergence-supervisor!))
+             (br  (serving-convergence-supervisor-bridge sup))
              (w-msb (f32vector 0.5 0.5 0.0 0.0  1.0 0.5 0.0 0.0  5.0 2.0 1.0 0.0  0.2 0.2 0.0 0.0))
              (w-lsb (f32vector 0.05 0.05 0.0 0.0  0.05 0.05 0.0 0.0  -0.05 0.0 0.0 0.0  0.05 0.05 0.0 0.0))
              (xvec  (f32vector 1.0 1.0 1.0 1.0))
              (vocab '#("a" "b" "gamma" "d")))
         (unwind-protect
           (begin
-            (check (fx>= (live-convergence-lane-b-shard-count sup) 1) => #t)
+            (check (fx>= (serving-convergence-lane-b-shard-count sup) 1) => #t)
             (epistemic-install-short-circuit!
               br (epistemic-string-hash-unboxed "direct-l0-prompt") 0 1 (lambda (_c) "DIRECT_L0_OK") 11 11)
             (let-values (((dec-if dec-raw) (make-bilinear-kbp-progressive-decoder-iface w-msb w-lsb xvec 4 4 vocab 2560 2048))
                          ((em-if _em-raw) (make-sync-buffer-span-emitter-iface)))
               (let-values (((w-if b-if _ar) (make-substrate-wave-actuator-ifaces dec-if dec-raw #f #f #f #f 999 1)))
-                (let ((rcpt (execute-live-convergence-turn-direct!
+                (let ((rcpt (execute-serving-convergence-turn-direct!
                               sup
-                              (make-live-convergence-turn-request
+                              (make-serving-convergence-turn-request
                                 "direct-1" "qwen" #t "direct-l0-prompt" 'coding-edit 1 #t #f 4
                                 em-if #f #f dec-if w-if b-if (lambda (_t) "gamma") '(999)
                                 (s64vector 4 4 4 1) 20000000 #f))))
-                  (check (live-convergence-turn-receipt-status rcpt) => 'ok)
-                  (check (live-convergence-turn-receipt-tier-served rcpt) => 'tier-0-l0-exact)
-                  (check (live-convergence-turn-receipt-output-text rcpt) => "DIRECT_L0_OK")
-                  (check (live-convergence-turn-receipt-refinement-ok? rcpt) => #t)
-                  (check (live-convergence-turn-receipt-lease-conserved? rcpt) => #t))))
+                  (check (serving-convergence-turn-receipt-status rcpt) => 'ok)
+                  (check (serving-convergence-turn-receipt-tier-served rcpt) => 'tier-0-l0-exact)
+                  (check (serving-convergence-turn-receipt-output-text rcpt) => "DIRECT_L0_OK")
+                  (check (serving-convergence-turn-receipt-refinement-ok? rcpt) => #t)
+                  (check (serving-convergence-turn-receipt-lease-conserved? rcpt) => #t))))
             ;; Feed 2 isomorphic clean completions through NCPU-sharded Lane-B, then 1 stale observation!
             (let-values (((wep pep rep) (epistemic-bridge-epochs br)))
-              (check (live-convergence-observe-completion-async!
+              (check (serving-convergence-observe-completion-async!
                        sup 'coding-edit "format file_a in repo" "FMT(file_a)" 2 wep pep rep) => #t)
-              (check (live-convergence-observe-completion-async!
+              (check (serving-convergence-observe-completion-async!
                        sup 'coding-edit "format file_b in repo" "FMT(file_b)" 2 wep pep rep) => #t)
               ;; Stale world epoch (wep - 1) MUST be rejected by sharded Lane-B!
-              (check (live-convergence-observe-completion-async!
+              (check (serving-convergence-observe-completion-async!
                        sup 'coding-edit "format stale_c in repo" "POISON" 2 (fx- wep 1) pep rep) => #t)
-              (let ((fl (live-convergence-flush-lane-b! sup 10.0)))
+              (let ((fl (serving-convergence-flush-lane-b! sup 10.0)))
                 (check (cdr (assq 'enqueued fl)) => 3)
                 (check (cdr (assq 'processed fl)) => 3)
                 (check (cdr (assq 'stale-rejected fl)) => 1)
                 (check (fx>= (cdr (assq 'admitted fl)) 1) => #t))
               ;; Turn 3 (unseen `file_z`) now hits Tier 1 Fast-Weight with 0 GPU waves!
               (let ((m (bitplane-fw-supervisor-match-fastweight
-                         (live-convergence-supervisor-bitplane-fw-sup sup)
+                         (serving-convergence-supervisor-bitplane-fw-sup sup)
                          "format file_z in repo" 'coding-edit)))
                 (check (fastweight-match-result? m) => #t)
                 (check (fastweight-match-result-instantiated-text (:- m fastweight-match-result))
                        => "FMT(file_z)"))))
-          (stop-live-convergence-supervisor! sup))))
+          (stop-serving-convergence-supervisor! sup))))
 
     (test-case "5. Live HTTP convergence auto-arms Lane-B distillation & DRED eviction"
-      (reset-default-http-live-convergence-supervisor!)
+      (reset-default-http-serving-convergence-supervisor!)
       (unwind-protect
         (let* ((obj-edit (hash ("messages" (list (hash ("role" "user") ("content" "```scheme\n(def x 1)\n```"))))))
-               (_arm     (ensure-http-live-convergence-armed!))
-               (sup      (default-http-live-convergence-supervisor))
+               (_arm     (ensure-http-serving-convergence-armed!))
+               (sup      (default-http-serving-convergence-supervisor))
                (cb1      (make-epistemic-l2-distill-callback
                            "lint module_one in pkg" #f 0.0 1 #f obj-edit))
                (cb2      (make-epistemic-l2-distill-callback
@@ -361,7 +361,7 @@
           ;; Simulate 2 verified L2 GPU completions feeding live HTTP callbacks
           (cb1 'stop "LINT_OK(module_one)" #f)
           (cb2 'stop "LINT_OK(module_two)" #f)
-          (let ((fl (live-convergence-flush-lane-b! sup 10.0)))
+          (let ((fl (serving-convergence-flush-lane-b! sup 10.0)))
             (check (fx>= (cdr (assq 'processed fl)) 2) => #t)
             (check (fx>= (cdr (assq 'admitted fl)) 1) => #t))
           ;; Brand-new unseen prompt `lint module_three in pkg` now hits Tier 1 in 0 GPU waves!
@@ -369,4 +369,4 @@
             (check (fastweight-match-result? m) => #t)
             (check (fastweight-match-result-instantiated-text (:- m fastweight-match-result))
                    => "LINT_OK(module_three)")))
-        (reset-default-http-live-convergence-supervisor!)))))
+        (reset-default-http-serving-convergence-supervisor!)))))

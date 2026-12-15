@@ -29,11 +29,11 @@
   make-epistemic-wire-scratch-u8
   build-epistemic-short-circuit-openai-walist
   ;; Native `:std/interface` Unboxed Live Streaming SSE Encoder (`0 B/op`, `0 GC`)
-  (interface-out LiveSseEncoderIface)
-  (struct-out staged-live-sse-encoder)
+  (interface-out SseEncoderIface)
+  (struct-out staged-sse-encoder)
   LiveSseWireCodecEngine.
   default-live-sse-wire-ring
-  default-live-sse-encoder
+  default-sse-encoder
   encode-live-sse-delta-batch!
   +sse-done-still-u8+
   +sse-keepalive-still-u8+
@@ -457,7 +457,7 @@
       hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)))
 
 ;; -------------------------------------------------------------------------
-;; 5. Zero-Alloc Live Streaming OpenAI SSE Wire Codecs & `LiveSseEncoderIface`
+;; 5. Zero-Alloc Live Streaming OpenAI SSE Wire Codecs & `SseEncoderIface`
 ;;    Replaces per-token heap hash-table + `json->string` churn in `http-json.ss`
 ;;    with compiled `Std.Codec` `still` byte-slice plans (`0 B/op`, `0 GC`).
 ;; -------------------------------------------------------------------------
@@ -739,7 +739,7 @@
     (live-text-meta-simple-sse-encode-u8 req-id created-s model-name choice-idx reason)))
 
 ;; Gerbil v0.19 native `:std/interface` unboxed hot-path SSE encoder vtable.
-(interface LiveSseEncoderIface
+(interface SseEncoderIface
   (encode-delta-into! dst off is-chat? req-id created-s model-name choice-idx piece) => :fixnum
   (encode-tool-hdr-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name) => :fixnum
   (encode-tool-arg-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg) => :fixnum
@@ -747,11 +747,11 @@
   (done-bytes) => :u8vector
   (keepalive-bytes) => :u8vector)
 
-(defstruct staged-live-sse-encoder
+(defstruct staged-sse-encoder
   ((ring : still-wire-ring))
   final: #t)
 
-(implement LiveSseEncoderIface staged-live-sse-encoder
+(implement SseEncoderIface staged-sse-encoder
   (encode-delta-into!
     (lambda (self dst off is-chat? req-id created-s model-name choice-idx piece)
       (encode-live-sse-delta-into! dst off is-chat? req-id created-s model-name choice-idx piece)))
@@ -769,14 +769,14 @@
   (keepalive-bytes
     (lambda (_self) (:- +sse-keepalive-still-u8+ :u8vector))))
 
-(def default-live-sse-encoder
-  (LiveSseEncoderIface (make-staged-live-sse-encoder default-live-sse-wire-ring)))
+(def default-sse-encoder
+  (SseEncoderIface (make-staged-sse-encoder default-live-sse-wire-ring)))
 
 (def (encode-live-sse-delta-batch! (buf : :u8vector) (iters : :fixnum)
                                    (is-chat? : :boolean) (req-id : :string)
                                    (created-s : :fixnum) model-name
                                    (choice-idx : :fixnum) (piece : :string)) => :fixnum
-  (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+  (using (enc default-sse-encoder :- SseEncoderIface)
     (let lp ((i 0) (acc 0))
       (if (fx>= i iters)
         acc
@@ -785,7 +785,7 @@
 
 (.def (LiveSseWireCodecEngine. self [AlgorithmEngineBase.])
   feature-name:        'live-sse-zero-alloc-wire-codec
-  implementation-name: 'staged-still-wire-ring-live-sse-encoder
+  implementation-name: 'staged-still-wire-ring-sse-encoder
   zero-ulp-exact?:     #t
-  encoder:             default-live-sse-encoder
+  encoder:             default-sse-encoder
   wire-ring:           default-live-sse-wire-ring)

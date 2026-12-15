@@ -5,13 +5,13 @@
 ;;; Yuanxu `objects` role for `Reasoning.evolution` (core bindings for
 ;;; `ReasoningEvolutionScopeType`; package module inventory lives in `build.ss`).
 (import (only-in "engine.ss"
-                 make-live-evolution-engine
+                 create-evolution-engine
                  admissible-evolution-routes
                  evolution-engine-epoch-snapshot
                  evolution-engine-reset-worker!
                  evolution-engine-admit!
                  default-noop-evolution-hw-actuator))
-(export make-live-evolution-engine
+(export create-evolution-engine
         admissible-evolution-routes
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!

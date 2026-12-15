@@ -223,7 +223,7 @@
                           (set-box! boom? #f)
                           (error "injected-rollback-reset-fault")))
                       (lambda () 0)))
-             (eng   (make-live-evolution-engine 16 4 hw))
+             (eng   (create-evolution-engine 16 4 hw))
              (threw? (with-catch (lambda (_) #t)
                                  (lambda () (evolution-engine-reset-worker! eng) #f))))
         (check threw? => #t)

@@ -32,7 +32,7 @@
   (struct-out fastweight-match-result)
   (struct-out bitplane-trace-event)
   (struct-out bitplane-trace-recorder)
-  (struct-out live-symbolic-fastweight-store)
+  (struct-out symbolic-fastweight-store)
   (struct-out bitplane-fastweight-regime-adapter)
 
   DecodeBitplaneFastweightFeatureContract)
@@ -153,7 +153,7 @@
    (events-b    : :t))
   final: #t)
 
-(defstruct live-symbolic-fastweight-store
+(defstruct symbolic-fastweight-store
   ((sev            : sev-store)
    (mcde           : mcde-store)
    (rules-box      : :t)
@@ -198,7 +198,7 @@
 (define-type DecodeBitplaneFastweightFeatureContract
   (.cc (Record feature: [(Exactly 'bitplane-fastweight)]
                make-bitplane-fastweight-regime-iface: [BitplaneFastweightProcType]
-               make-live-symbolic-fastweight-store-iface: [BitplaneFastweightProcType]
+               make-symbolic-fastweight-store-iface: [BitplaneFastweightProcType]
                select-bitplane-precision-fast: [BitplaneFastweightProcType]
                admit-moe-expert-prune?-fast: [BitplaneFastweightProcType]
                anti-unify-prompt-pair: [BitplaneFastweightProcType]

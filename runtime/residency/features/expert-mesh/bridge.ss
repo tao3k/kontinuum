@@ -427,7 +427,7 @@
                                              (inbox : federated-strategy-inbox)
                                              (on-ingested! #f))
   (let* ((ah  (ensemble-host-actor-host ehost))
-         (act (spawn-native-event-burst-actor!
+         (act (spawn-event-burst-actor!
                 'kont-fed-strat-gossip
                 (lambda (msg)
                   (when (and msg (raw-slab-message? msg)
@@ -438,15 +438,15 @@
                           (when (procedure? on-ingested!) (on-ingested! prop ok?)))))))
                 actor-host: ah
                 register-name: actor-name)))
-    (vector (native-event-burst-actor-thread act)
-            (native-event-burst-actor-stop-flag act)
+    (vector (event-burst-actor-thread act)
+            (event-burst-actor-stop-flag act)
             act)))
 
 (def (stop-federated-strategy-gossip-actor! hdl) => :void
   (cond
    ((and (vector? hdl) (fx>= (vector-length hdl) 3)
-         (native-event-burst-actor? (vector-ref hdl 2)))
-    (stop-native-event-burst-actor! (:- (vector-ref hdl 2) native-event-burst-actor)))
+         (event-burst-actor? (vector-ref hdl 2)))
+    (stop-event-burst-actor! (:- (vector-ref hdl 2) event-burst-actor)))
    ((and (vector? hdl) (fx>= (vector-length hdl) 2))
     (atomic-fxbox-set! (vector-ref hdl 1) 1 (memory-order release))
     (with-catch void (lambda () (host-thread-join! (vector-ref hdl 0))))))

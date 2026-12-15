@@ -190,4 +190,4 @@
 (def (make-runtime-evolution-engine (total-cells : :fixnum := 16)
                                     (peer-b-reserve : :fixnum := 4))
   => evolution-engine
-  (make-live-evolution-engine total-cells peer-b-reserve (make-metal-evolution-hw-actuator)))
+  (create-evolution-engine total-cells peer-b-reserve (make-metal-evolution-hw-actuator)))

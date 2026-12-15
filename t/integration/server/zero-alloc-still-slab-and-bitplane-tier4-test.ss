@@ -56,7 +56,7 @@
 (def (make-mem-sse-emitter)
   (let* ((raw-w (make-mem-sink-w '()))
          (bw    (open-buffered-writer (Writer raw-w) 4096)))
-    (let-values (((em-if em-raw) (make-live-sse-span-emitter-iface bw 0)))
+    (let-values (((em-if em-raw) (make-sse-span-emitter-iface bw 0)))
       (values em-if em-raw raw-w))))
 
 (def (%alloc-bytes-now) => :flonum
@@ -302,8 +302,8 @@
 
     (test-case "6. End-to-end Tier-4 live convergence accurately records Plane-1 skips, upgrades & 0 recompute"
       (reset-live-substrate-telemetry!)
-      (reset-live-convergence-telemetry!)
-      (let ((sup (start-live-convergence-supervisor!)))
+      (reset-serving-convergence-telemetry!)
+      (let ((sup (start-serving-convergence-supervisor!)))
         (try
           ;; Part A: Wide-margin fixture -> Plane-1 SKIPPED (0-ULP exact, 0 recompute)
           (let-values (((w-msb w-lsb x vocab) (%make-bilinear-fixture #f)))
@@ -313,20 +313,20 @@
                          ((em-if em-raw _rw) (make-mem-sse-emitter)))
               (let* ((noop-act (make-closure-wave-actuator-iface
                                  (lambda (_s _sn _d _dn _m) (vector 0 -1 0 #f 0))))
-                     (treq     (make-live-convergence-turn-request
+                     (treq     (make-serving-convergence-turn-request
                                  "tier4-skip-e2e" "qwen3.5" #t "cold novel prompt A"
                                  'cold-novelty 1 #f #t 1
                                  em-if #f #f dec-if noop-act #f
                                  (lambda (_id) "alpha") '(-1)
                                  (s64vector 256 64 32 16) 20000000 #f))
-                     (rcpt     (execute-live-convergence-turn-direct! sup treq))
+                     (rcpt     (execute-serving-convergence-turn-direct! sup treq))
                      (dst      (live-kbp-decoder-stats dec-raw)))
-                (check (live-convergence-turn-receipt-status rcpt) => 'ok)
-                (check (live-convergence-turn-receipt-tier-served rcpt) => 'tier-4-kbp-progressive)
-                (check (live-convergence-turn-receipt-kbp-plane1-skipped? rcpt) => #t)
-                (check (live-convergence-turn-receipt-plane0-recomp-ops rcpt) => 0)
-                (check (live-convergence-turn-receipt-refinement-ok? rcpt) => #t)
-                (check (live-convergence-turn-receipt-lease-conserved? rcpt) => #t)
+                (check (serving-convergence-turn-receipt-status rcpt) => 'ok)
+                (check (serving-convergence-turn-receipt-tier-served rcpt) => 'tier-4-kbp-progressive)
+                (check (serving-convergence-turn-receipt-kbp-plane1-skipped? rcpt) => #t)
+                (check (serving-convergence-turn-receipt-plane0-recomp-ops rcpt) => 0)
+                (check (serving-convergence-turn-receipt-refinement-ok? rcpt) => #t)
+                (check (serving-convergence-turn-receipt-lease-conserved? rcpt) => #t)
                 (check (live-sse-emitter-done-count em-raw) => 1)
                 (check (fx> (cdr (assq 'plane1-skips dst)) 0) => #t)
                 (check (cdr (assq 'plane0-recompute-ops dst)) => 0))))
@@ -338,31 +338,31 @@
                          ((em-if em-raw _rw) (make-mem-sse-emitter)))
               (let* ((noop-act (make-closure-wave-actuator-iface
                                  (lambda (_s _sn _d _dn _m) (vector 0 -1 0 #f 0))))
-                     (treq     (make-live-convergence-turn-request
+                     (treq     (make-serving-convergence-turn-request
                                  "tier4-up-e2e" "qwen3.5" #t "cold novel prompt B"
                                  'cold-novelty 1 #f #t 1
                                  em-if #f #f dec-if noop-act #f
                                  (lambda (_id) "beta") '(-1)
                                  (s64vector 256 64 32 16) 20000000 #f))
-                     (rcpt     (execute-live-convergence-turn-direct! sup treq))
+                     (rcpt     (execute-serving-convergence-turn-direct! sup treq))
                      (dst      (live-kbp-decoder-stats dec-raw)))
-                (check (live-convergence-turn-receipt-status rcpt) => 'ok)
-                (check (live-convergence-turn-receipt-tier-served rcpt) => 'tier-4-kbp-progressive)
-                (check (live-convergence-turn-receipt-kbp-plane1-skipped? rcpt) => #f)
-                (check (live-convergence-turn-receipt-plane0-recomp-ops rcpt) => 0)
-                (check (live-convergence-turn-receipt-output-text rcpt) => "beta")
-                (check (live-convergence-turn-receipt-refinement-ok? rcpt) => #t)
+                (check (serving-convergence-turn-receipt-status rcpt) => 'ok)
+                (check (serving-convergence-turn-receipt-tier-served rcpt) => 'tier-4-kbp-progressive)
+                (check (serving-convergence-turn-receipt-kbp-plane1-skipped? rcpt) => #f)
+                (check (serving-convergence-turn-receipt-plane0-recomp-ops rcpt) => 0)
+                (check (serving-convergence-turn-receipt-output-text rcpt) => "beta")
+                (check (serving-convergence-turn-receipt-refinement-ok? rcpt) => #t)
                 (check (live-sse-emitter-done-count em-raw) => 1)
                 (check (fx> (cdr (assq 'plane1-upgrades dst)) 0) => #t)
                 (check (cdr (assq 'plane0-recompute-ops dst)) => 0))))
           (let ((sub-snap (live-substrate-telemetry-snapshot))
-                (conv-snap (live-convergence-telemetry-snapshot)))
+                (conv-snap (serving-convergence-telemetry-snapshot)))
             (check (fx> (cdr (assq 'kbp-plane1-skips sub-snap)) 0) => #t)
             (check (fx> (cdr (assq 'kbp-plane1-upgrades sub-snap)) 0) => #t)
             (check (cdr (assq 'kbp-plane0-recompute-ops sub-snap)) => 0)
             (check (cdr (assq 'tier4-kbp-prog-turns conv-snap)) => 2))
           (finally
-            (stop-live-convergence-supervisor! sup)))))))
+            (stop-serving-convergence-supervisor! sup)))))))
 
 ;; ============================================================================
 ;; 2. Executable Std.Testing Spec (`O-const` + `0 GC` Zero-Alloc Seqlock Bench)

@@ -29,27 +29,27 @@
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-alive? host-thread-join!))
 
 (export
-  NativeActorDispatchPolicy.
-  native-actor-dispatch-pool
-  native-actor-dispatch-pool?
+  ActorDispatchPolicy.
+  actor-dispatch-pool
+  actor-dispatch-pool?
   direct-forward-target
   direct-forward-target?
   compute-adaptive-dispatch-workers
   resolve-adaptive-dispatch-workers
   local-actor-alive?
-  start-native-actor-dispatch-pool!
-  native-actor-dispatch-pool-closed?
-  native-actor-dispatch-pool-inflight
-  native-actor-dispatch-pool-worker-count
-  native-actor-dispatch-pool-stats
-  native-actor-dispatch-pool-submit-reply!
-  native-actor-dispatch-pool-close!
+  start-actor-dispatch-pool!
+  actor-dispatch-pool-closed?
+  actor-dispatch-pool-inflight
+  actor-dispatch-pool-worker-count
+  actor-dispatch-pool-stats
+  actor-dispatch-pool-submit-reply!
+  actor-dispatch-pool-close!
   make-direct-forward-target-record
   direct-forward-invoke-callback!
   direct-forward-target-stats
-  native-actor-direct-forward-reply!
-  native-actor-direct-call
-  native-actor-direct-call-async
+  actor-direct-forward-reply!
+  actor-direct-call
+  actor-direct-call-async
   (struct-out runtime-actor-dispatch-pool-adapter)
   make-actor-dispatch-pool-iface)
 
@@ -57,14 +57,14 @@
 ;; 1. POO Policy Prototype & Hardware-Adaptive Worker Cardinality
 ;; ============================================================================
 
-(.def (NativeActorDispatchPolicy. self)
+(.def (ActorDispatchPolicy. self)
   namespace:       'runtime/concurrency/features/actor-dispatch-pool
   feature:         'actor-direct-forward-dispatch-protocol
   scheduler-tier:  'p-core-optimal
   max-workers-cap: 32
   heterogeneous?:  #f)
 
-(force-object NativeActorDispatchPolicy.)
+(force-object ActorDispatchPolicy.)
 
 ;; Pure hardware-adaptive worker sizing matching Lean 4 Section D laws:
 ;; strictly >= 1, bounded by `[1, max(1, max-cap)]`, antitone in pressure.
@@ -85,7 +85,7 @@
          (raw     (fxquotient (fx* acores pscale) 4)))
     (fxmax 1 (fxmin eff-cap raw))))
 
-(def (resolve-adaptive-dispatch-workers policy: (pol : :t := NativeActorDispatchPolicy.))
+(def (resolve-adaptive-dispatch-workers policy: (pol : :t := ActorDispatchPolicy.))
   => :fixnum
   (let* ((hw      (probe-adaptive-actor-hardware))
          (max-cap (fxmax 1 (:- (.@ pol max-workers-cap) :fixnum)))
@@ -112,7 +112,7 @@
 
 ;; Packed `admission-state`: bit 0 = closed (0/1), bits 1.. = in-flight count.
 ;; Each hot atomic word is separated by 16 filler slots (128B cache-line isolation).
-(defstruct native-actor-dispatch-pool
+(defstruct actor-dispatch-pool
   ((name          : :symbol)
    (actor-host    : :t)
    (workers       : :vector)
@@ -131,79 +131,79 @@
    (shutdown-fault-count  :- :fixnum))
   final: #t)
 
-(def (%pool-inc-admitted! (p : native-actor-dispatch-pool)) => :void
+(def (%pool-inc-admitted! (p : actor-dispatch-pool)) => :void
   (let lp ()
-    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p admitted-count relaxed) :fixnum)))
-      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p admitted-count
+    (let ((cur (:- (struct-atomic-ref actor-dispatch-pool p admitted-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! actor-dispatch-pool p admitted-count
                                            cur (fx+ cur 1) relaxed) :fixnum)
                    cur)
         (lp))))
   (void))
 
-(def (%pool-inc-settled-ok! (p : native-actor-dispatch-pool)) => :void
+(def (%pool-inc-settled-ok! (p : actor-dispatch-pool)) => :void
   (let lp ()
-    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p settled-ok-count relaxed) :fixnum)))
-      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p settled-ok-count
+    (let ((cur (:- (struct-atomic-ref actor-dispatch-pool p settled-ok-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! actor-dispatch-pool p settled-ok-count
                                            cur (fx+ cur 1) relaxed) :fixnum)
                    cur)
         (lp))))
   (void))
 
-(def (%pool-inc-settled-err! (p : native-actor-dispatch-pool)) => :void
+(def (%pool-inc-settled-err! (p : actor-dispatch-pool)) => :void
   (let lp ()
-    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p settled-err-count relaxed) :fixnum)))
-      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p settled-err-count
+    (let ((cur (:- (struct-atomic-ref actor-dispatch-pool p settled-err-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! actor-dispatch-pool p settled-err-count
                                            cur (fx+ cur 1) relaxed) :fixnum)
                    cur)
         (lp))))
   (void))
 
-(def (%pool-inc-rejected! (p : native-actor-dispatch-pool)) => :void
+(def (%pool-inc-rejected! (p : actor-dispatch-pool)) => :void
   (let lp ()
-    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p rejected-closed-count relaxed) :fixnum)))
-      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p rejected-closed-count
+    (let ((cur (:- (struct-atomic-ref actor-dispatch-pool p rejected-closed-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! actor-dispatch-pool p rejected-closed-count
                                            cur (fx+ cur 1) relaxed) :fixnum)
                    cur)
         (lp))))
   (void))
 
-(def (%pool-inc-reply-fault! (p : native-actor-dispatch-pool)) => :void
+(def (%pool-inc-reply-fault! (p : actor-dispatch-pool)) => :void
   (let lp ()
-    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p reply-fault-count relaxed) :fixnum)))
-      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p reply-fault-count
+    (let ((cur (:- (struct-atomic-ref actor-dispatch-pool p reply-fault-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! actor-dispatch-pool p reply-fault-count
                                            cur (fx+ cur 1) relaxed) :fixnum)
                    cur)
         (lp))))
   (void))
 
-(def (%pool-inc-shutdown-fault! (p : native-actor-dispatch-pool)) => :void
+(def (%pool-inc-shutdown-fault! (p : actor-dispatch-pool)) => :void
   (let lp ()
-    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p shutdown-fault-count relaxed) :fixnum)))
-      (unless (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p shutdown-fault-count
+    (let ((cur (:- (struct-atomic-ref actor-dispatch-pool p shutdown-fault-count relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! actor-dispatch-pool p shutdown-fault-count
                                            cur (fx+ cur 1) relaxed) :fixnum)
                    cur)
         (lp))))
   (void))
 
-(def (%pool-next-worker-idx! (p : native-actor-dispatch-pool) (n : :fixnum)) => :fixnum
+(def (%pool-next-worker-idx! (p : actor-dispatch-pool) (n : :fixnum)) => :fixnum
   (let lp ()
-    (let* ((cur  (:- (struct-atomic-ref native-actor-dispatch-pool p rr-cursor relaxed) :fixnum))
+    (let* ((cur  (:- (struct-atomic-ref actor-dispatch-pool p rr-cursor relaxed) :fixnum))
            (next (if (fx>= cur 536870911) 0 (fx+ cur 1))))
-      (if (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p rr-cursor
+      (if (fx= (:- (struct-atomic-cas! actor-dispatch-pool p rr-cursor
                                        cur next relaxed) :fixnum)
                cur)
         (fxmodulo cur n)
         (lp)))))
 
 ;; Lock-free admission: fails closed immediately if bit 0 (closed) is set.
-(def (%pool-try-admit! (p : native-actor-dispatch-pool)) => :boolean
+(def (%pool-try-admit! (p : actor-dispatch-pool)) => :boolean
   (let lp ()
-    (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool p admission-state acquire) :fixnum)))
+    (let ((cur (:- (struct-atomic-ref actor-dispatch-pool p admission-state acquire) :fixnum)))
       (if (fx= (fxand cur 1) 1)
         (begin
           (%pool-inc-rejected! p)
           #f)
-        (if (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool p admission-state
+        (if (fx= (:- (struct-atomic-cas! actor-dispatch-pool p admission-state
                                          cur (fx+ cur 2) acquire-release) :fixnum)
                  cur)
           (begin
@@ -213,12 +213,12 @@
 
 ;; Lock-free release: decrements in-flight by 1 (packed -2); if closing and
 ;; hitting 0 in-flight (packed == 1), wakes the Drain-Before-Stop closer.
-(def (%pool-release-inflight! (p : native-actor-dispatch-pool)) => :void
-  (using (pl p :- native-actor-dispatch-pool)
+(def (%pool-release-inflight! (p : actor-dispatch-pool)) => :void
+  (using (pl p :- actor-dispatch-pool)
     (let lp ()
-      (let* ((cur  (:- (struct-atomic-ref native-actor-dispatch-pool pl admission-state acquire) :fixnum))
+      (let* ((cur  (:- (struct-atomic-ref actor-dispatch-pool pl admission-state acquire) :fixnum))
              (next (fx- cur 2)))
-        (if (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool pl admission-state
+        (if (fx= (:- (struct-atomic-cas! actor-dispatch-pool pl admission-state
                                          cur next acquire-release) :fixnum)
                  cur)
           (when (fx= next 1)
@@ -226,7 +226,7 @@
           (lp)))))
   (void))
 
-(def (%pool-execute-item! (p : native-actor-dispatch-pool) item) => :void
+(def (%pool-execute-item! (p : actor-dispatch-pool) item) => :void
   (when (dispatch-work-item? item)
     (using (it item :- dispatch-work-item)
       (unwind-protect
@@ -253,17 +253,17 @@
         (%pool-release-inflight! p))))
   (void))
 
-(def (start-native-actor-dispatch-pool! (name : :symbol)
+(def (start-actor-dispatch-pool! (name : :symbol)
                                         actor-host: (ahost : :t := #f)
                                         workers: (workers-opt :? :fixnum := #f)
-                                        policy: (pol : :t := NativeActorDispatchPolicy.))
-  => native-actor-dispatch-pool
+                                        policy: (pol : :t := ActorDispatchPolicy.))
+  => actor-dispatch-pool
   (let* ((nw    (if workers-opt
                   (fxmax 1 (:- workers-opt :fixnum))
                   (resolve-adaptive-dispatch-workers policy: pol)))
          (wvec  (make-vector nw #f))
          (rdys  (make-vector nw #f))
-         (pool  (make-native-actor-dispatch-pool
+         (pool  (make-actor-dispatch-pool
                   name ahost wvec nw (make-completion 'native-dispatch-pool-drain)
                   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
                   0
@@ -308,37 +308,37 @@
         (wlp (fx+ i 1))))
     pool))
 
-(def (native-actor-dispatch-pool-closed? (p : native-actor-dispatch-pool)) => :boolean
-  (fx= (fxand (:- (struct-atomic-ref native-actor-dispatch-pool p admission-state acquire) :fixnum) 1) 1))
+(def (actor-dispatch-pool-closed? (p : actor-dispatch-pool)) => :boolean
+  (fx= (fxand (:- (struct-atomic-ref actor-dispatch-pool p admission-state acquire) :fixnum) 1) 1))
 
-(def (native-actor-dispatch-pool-inflight (p : native-actor-dispatch-pool)) => :fixnum
+(def (actor-dispatch-pool-inflight (p : actor-dispatch-pool)) => :fixnum
   (fxarithmetic-shift-right
-    (:- (struct-atomic-ref native-actor-dispatch-pool p admission-state acquire) :fixnum)
+    (:- (struct-atomic-ref actor-dispatch-pool p admission-state acquire) :fixnum)
     1))
 
-(def (native-actor-dispatch-pool-stats (p : native-actor-dispatch-pool)) => :list
-  (using (pl p :- native-actor-dispatch-pool)
-    (let ((w (:- (struct-atomic-ref native-actor-dispatch-pool pl admission-state acquire) :fixnum)))
+(def (actor-dispatch-pool-stats (p : actor-dispatch-pool)) => :list
+  (using (pl p :- actor-dispatch-pool)
+    (let ((w (:- (struct-atomic-ref actor-dispatch-pool pl admission-state acquire) :fixnum)))
       `((workers . ,pl.worker-count)
         (closed . ,(fx= (fxand w 1) 1))
         (in-flight . ,(fxarithmetic-shift-right w 1))
-        (admitted . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl admitted-count acquire) :fixnum))
-        (settled-ok . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl settled-ok-count acquire) :fixnum))
-        (settled-err . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl settled-err-count acquire) :fixnum))
-        (rejected-closed . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl rejected-closed-count acquire) :fixnum))
-        (reply-faults . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl reply-fault-count acquire) :fixnum))
-        (shutdown-faults . ,(:- (struct-atomic-ref native-actor-dispatch-pool pl shutdown-fault-count acquire) :fixnum))))))
+        (admitted . ,(:- (struct-atomic-ref actor-dispatch-pool pl admitted-count acquire) :fixnum))
+        (settled-ok . ,(:- (struct-atomic-ref actor-dispatch-pool pl settled-ok-count acquire) :fixnum))
+        (settled-err . ,(:- (struct-atomic-ref actor-dispatch-pool pl settled-err-count acquire) :fixnum))
+        (rejected-closed . ,(:- (struct-atomic-ref actor-dispatch-pool pl rejected-closed-count acquire) :fixnum))
+        (reply-faults . ,(:- (struct-atomic-ref actor-dispatch-pool pl reply-fault-count acquire) :fixnum))
+        (shutdown-faults . ,(:- (struct-atomic-ref actor-dispatch-pool pl shutdown-fault-count acquire) :fixnum))))))
 
 ;; Submit a request-reply thunk to a persistent native `spawn-actor` worker.
 ;; Returns `#t` if admitted, `#f` if the pool is already closed (fail-closed,
 ;; sending `closed-reply` immediately when `envelope` is provided).
-(def (native-actor-dispatch-pool-submit-reply! (p : native-actor-dispatch-pool)
+(def (actor-dispatch-pool-submit-reply! (p : actor-dispatch-pool)
                                                envelope
                                                (thunk : :procedure)
                                                on-error: (on-error #f)
                                                closed-reply: (closed-reply '((error . dispatch-pool-closed))))
   => :boolean
-  (using (pl p :- native-actor-dispatch-pool)
+  (using (pl p :- actor-dispatch-pool)
     (if (%pool-try-admit! pl)
       (let* ((idx  (%pool-next-worker-idx! pl pl.worker-count))
              (th   (vector-ref pl.workers idx))
@@ -357,13 +357,13 @@
 ;;   2. Await `drain-compl` while `in-flight > 0` (zero lost in-flight replies).
 ;;   3. Signal `'stop` via `thread-send-fast!` to all persistent workers.
 ;;   4. Join all persistent workers cleanly.
-(def (native-actor-dispatch-pool-close! (p : native-actor-dispatch-pool)) => :void
-  (using (pl p :- native-actor-dispatch-pool)
+(def (actor-dispatch-pool-close! (p : actor-dispatch-pool)) => :void
+  (using (pl p :- actor-dispatch-pool)
     (let lp ()
-      (let ((cur (:- (struct-atomic-ref native-actor-dispatch-pool pl admission-state acquire) :fixnum)))
+      (let ((cur (:- (struct-atomic-ref actor-dispatch-pool pl admission-state acquire) :fixnum)))
         (unless (fx= (fxand cur 1) 1)
           (let ((closed-word (fxior cur 1)))
-            (if (fx= (:- (struct-atomic-cas! native-actor-dispatch-pool pl admission-state
+            (if (fx= (:- (struct-atomic-cas! actor-dispatch-pool pl admission-state
                                              cur closed-word acquire-release) :fixnum)
                      cur)
               (begin
@@ -491,7 +491,7 @@
 ;; Forward a single-hop request to an alive `LocalActor` with ZERO thread spawns
 ;; and ZERO intermediate dispatch-pool hops. Returns `#t` if forwarded directly,
 ;; `#f` if `target-peer` is remote (`Handle`) or terminated.
-(def (native-actor-direct-forward-reply! (target-peer : Peer)
+(def (actor-direct-forward-reply! (target-peer : Peer)
                                          msg
                                          (protocol : :string)
                                          orig-envelope
@@ -534,7 +534,7 @@
 ;; an `Envelope` whose `source` is a static zero-closure `DirectReplyPeer` bound
 ;; to a lock-free `Completion` via `thread-send-fast!` (0 caller-mailbox scan).
 ;; Remote `Handle` peers fall through transparently to `actor-call-async`.
-(def (native-actor-direct-call-async (peer : Peer) msg (protocol : :string)
+(def (actor-direct-call-async (peer : Peer) msg (protocol : :string)
                                      timeout: (timeo : :real := 30.0))
   => Completion
   (if (LocalActor? peer)
@@ -542,7 +542,7 @@
       (unless (local-actor-alive? la)
         (error "local actor terminated before direct call" protocol))
       (let* ((seq   (%next-direct-forward-seqno!))
-             (compl (make-completion 'native-actor-direct-call))
+             (compl (make-completion 'actor-direct-call))
              (rp    (DirectReplyPeer %direct-call-completion-cb compl protocol seq))
              (env   (Envelope source: rp
                               dest: la
@@ -559,10 +559,10 @@
 
 ;; Zero-thread synchronous direct call (`formal contract`) bypassing caller-mailbox
 ;; scanning via `%completion-wait-deadline!` (32-iter actor spin-before-park).
-(def (native-actor-direct-call (peer : Peer) msg (protocol : :string)
+(def (actor-direct-call (peer : Peer) msg (protocol : :string)
                                timeout: (timeo : :real := 30.0))
   (if (LocalActor? peer)
-    (let* ((compl (native-actor-direct-call-async peer msg protocol timeout: timeo))
+    (let* ((compl (actor-direct-call-async peer msg protocol timeout: timeo))
            (res   (%completion-wait-deadline! compl (%direct-call-deadline-fl timeo) %direct-call-timeout-sentinel)))
       (when (eq? res %direct-call-timeout-sentinel)
         (completion-try-abandon! compl)
@@ -585,27 +585,27 @@
 
 (defmethod {start-pool! runtime-actor-dispatch-pool-adapter}
   (lambda (_self name workers-opt)
-    (start-native-actor-dispatch-pool! name workers: workers-opt)))
+    (start-actor-dispatch-pool! name workers: workers-opt)))
 
 (defmethod {pool-closed? runtime-actor-dispatch-pool-adapter}
   (lambda (_self pool)
-    (native-actor-dispatch-pool-closed? pool)))
+    (actor-dispatch-pool-closed? pool)))
 
 (defmethod {pool-inflight runtime-actor-dispatch-pool-adapter}
   (lambda (_self pool)
-    (native-actor-dispatch-pool-inflight pool)))
+    (actor-dispatch-pool-inflight pool)))
 
 (defmethod {pool-worker-count runtime-actor-dispatch-pool-adapter}
   (lambda (_self pool)
-    (native-actor-dispatch-pool-worker-count pool)))
+    (actor-dispatch-pool-worker-count pool)))
 
 (defmethod {pool-stats runtime-actor-dispatch-pool-adapter}
   (lambda (_self pool)
-    (native-actor-dispatch-pool-stats pool)))
+    (actor-dispatch-pool-stats pool)))
 
 (defmethod {pool-close! runtime-actor-dispatch-pool-adapter}
   (lambda (_self pool)
-    (native-actor-dispatch-pool-close! pool)))
+    (actor-dispatch-pool-close! pool)))
 
 (defmethod {make-direct-forward-target runtime-actor-dispatch-pool-adapter}
   (lambda (_self orig-envelope expected-seqno)

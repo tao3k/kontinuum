@@ -171,7 +171,7 @@ def slotDredInvalidated (blast : List Nat) (sid : Nat) : Bool :=
   blast.contains sid
 
 /-- Theorem OC-3: Exact `O(blast_radius)` `DRed` causal invalidation:
-    1. Every edited node `u` is invalidated in `emmu-native-arena` (`bit-1 = 1`).
+    1. Every edited node `u` is invalidated in `emmu-direct-arena` (`bit-1 = 1`).
     2. Every direct or 2-hop `:AFTER:` causal dependent is invalidated (`0` stale ghosts).
     3. Every orthogonal sibling with no incoming causal edge from the edited cone
        remains `100%` resident (`slotDredInvalidated = false`). -/

@@ -9,7 +9,7 @@
 ;;; Formal Implementation Name: 'native-actor-sync-governed-compiler-epistemic-plane
 ;;;
 ;;; Single-authority governance coordinator unifying all synchronized compiler
-;;; planes (`compiler/stratum-graph-kv/`, `compiler/live-evolution/`,
+;;; planes (`compiler/stratum-graph-kv/`, `compiler/evolution/`,
 ;;; `compiler/ascent-scheduler/`, and `compiler/extension-registry/`) directly
 ;;; on native Gerbil Actor, `:std/sync/atomic`, and `completion-gate` with zero
 ;;; raw unguarded locks, zero C/FFI imports, zero `Any` types, and zero upward

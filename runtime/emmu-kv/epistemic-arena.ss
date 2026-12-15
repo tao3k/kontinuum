@@ -18,8 +18,8 @@
                  exec-residency-live-dram-restore-admit?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
-(export (struct-out emmu-native-arena)
-        emmu-native-arena-closed?
+(export (struct-out emmu-direct-arena)
+        emmu-direct-arena-closed?
         +emmu-native-phase-free+
         +emmu-native-phase-plasma+
         +emmu-native-phase-liquid+
@@ -65,7 +65,7 @@
 
 ;; Structurally disjoint still-pinned Plane-A (lock-free P-core seqlock) and
 ;; Plane-B (E-core mutable control) typed Gambit numeric vectors.
-(defstruct emmu-native-arena
+(defstruct emmu-direct-arena
   (mu
    capacity
    closed-b       ; atomic-fxbox (0=open, 1=closed exact-once fence)
@@ -98,7 +98,7 @@
 
 (defrules %with-arena-lock-fast ()
   ((_ a body ...)
-   (with-completion-fifo-gate (emmu-native-arena-mu a) body ...)))
+   (with-completion-fifo-gate (emmu-direct-arena-mu a) body ...)))
 
 (defrule (%with-arena-lock a thunk)
   (%with-arena-lock-fast a (thunk)))
@@ -146,8 +146,8 @@
         (when (fx< i capacity)
           (vector-set! sboxes i (make-atomic-fxbox 2))
           (lp (fx+ i 1))))
-      (make-emmu-native-arena
-       (make-completion-fifo-gate 'emmu-native-arena)
+      (make-emmu-direct-arena
+       (make-completion-fifo-gate 'emmu-direct-arena)
        capacity
        (make-atomic-fxbox 0)
        1
@@ -173,25 +173,25 @@
        (make-u64vector capacity 0)))))
 
 (def (emmu-arena-free-native! a)
-  (when (emmu-native-arena? a)
-    (when (fx= (atomic-fxbox-swap! (emmu-native-arena-closed-b a) 1 (memory-order acquire-release)) 0)
+  (when (emmu-direct-arena? a)
+    (when (fx= (atomic-fxbox-swap! (emmu-direct-arena-closed-b a) 1 (memory-order acquire-release)) 0)
       (%with-arena-lock-fast a
-        (emmu-native-arena-quarantined-set! a 1))))
+        (emmu-direct-arena-quarantined-set! a 1))))
   (void))
 
 (def (emmu-arena-closed-native? a) => :boolean
-  (if (not (emmu-native-arena? a))
+  (if (not (emmu-direct-arena? a))
     #t
-    (fx= (atomic-fxbox-ref (emmu-native-arena-closed-b a) (memory-order acquire)) 1)))
+    (fx= (atomic-fxbox-ref (emmu-direct-arena-closed-b a) (memory-order acquire)) 1)))
 
-(def (emmu-native-arena-closed? a) => :boolean
+(def (emmu-direct-arena-closed? a) => :boolean
   (emmu-arena-closed-native? a))
 
 ;; Plane A and Plane B are separate Gambit vector objects (strictly disjoint).
 (def (emmu-planes-disjoint-native a) => :fixnum
-  (if (and (emmu-native-arena? a)
+  (if (and (emmu-direct-arena? a)
            (not (emmu-arena-closed-native? a))
-           (not (eq? (emmu-native-arena-seq-ver a) (emmu-native-arena-flags a))))
+           (not (eq? (emmu-direct-arena-seq-ver a) (emmu-direct-arena-flags a))))
     1
     0))
 
@@ -199,10 +199,10 @@
                            (domain-tag : :fixnum) (token-len : :fixnum)
                            (max-rho-q16 : :fixnum) (segment-role : :fixnum)
                            (phys-slab-id : :fixnum) (scope-ckpt-id : :fixnum))
-  (if (or (not (emmu-native-arena? a))
+  (if (or (not (emmu-direct-arena? a))
           (emmu-arena-closed-native? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a))
+          (fx>= slot (emmu-direct-arena-capacity a))
           (not (u8vector? h-spine))
           (fx< (u8vector-length h-spine) 32)
           (fx<= domain-tag 0)
@@ -214,11 +214,11 @@
           (not (%emmu-u32-exact? scope-ckpt-id)))
     0
     (%with-arena-lock-fast a
-      (let ((ng (emmu-native-arena-next-gen a)))
+      (let ((ng (emmu-direct-arena-next-gen a)))
         (if (or (emmu-arena-closed-native? a) (>= ng #xFFFFFFFF))
           0
-          (let* ((seq-v (emmu-native-arena-seq-ver a))
-                 (sbox  (vector-ref (emmu-native-arena-seq-boxes a) slot))
+          (let* ((seq-v (emmu-direct-arena-seq-ver a))
+                 (sbox  (vector-ref (emmu-direct-arena-seq-boxes a) slot))
                  (seq0  (atomic-fxbox-ref sbox (memory-order relaxed)))
                  (base  (bitwise-and seq0 #xFFFFFFFC)))
             (if (not (= (bitwise-and seq0 1) 0))
@@ -228,9 +228,9 @@
                 (atomic-fxbox-set! sbox odd-v (memory-order release))
                 (u32vector-set! seq-v slot odd-v)
                 (atomic-fence (memory-order release))
-                (emmu-native-arena-next-gen-set! a (+ ng 1))
-                (subu8vector-move! h-spine 0 32 (emmu-native-arena-h-spine a) (fx* slot 32))
-                (let ((gs-dst (emmu-native-arena-ghost-sig a))
+                (emmu-direct-arena-next-gen-set! a (+ ng 1))
+                (subu8vector-move! h-spine 0 32 (emmu-direct-arena-h-spine a) (fx* slot 32))
+                (let ((gs-dst (emmu-direct-arena-ghost-sig a))
                       (goff   (fx* slot 16)))
                   (if (and (u8vector? ghost-sig) (fx>= (u8vector-length ghost-sig) 16))
                     (subu8vector-move! ghost-sig 0 16 gs-dst goff)
@@ -238,21 +238,21 @@
                       (when (fx< i 16)
                         (u8vector-set! gs-dst (fx+ goff i) 0)
                         (loop (fx+ i 1))))))
-                (u32vector-set! (emmu-native-arena-epoch-gen a) slot ng)
-                (u32vector-set! (emmu-native-arena-domain-tag a) slot domain-tag)
-                (u32vector-set! (emmu-native-arena-token-len a) slot (bitwise-and token-len #xFFFF))
-                (u32vector-set! (emmu-native-arena-max-rho-q16 a) slot (bitwise-and max-rho-q16 #xFFFF))
-                (u32vector-set! (emmu-native-arena-phys-slab-id a) slot phys-slab-id)
-                (u32vector-set! (emmu-native-arena-scope-ckpt-id a) slot scope-ckpt-id)
-                (u8vector-set!  (emmu-native-arena-segment-role a) slot (bitwise-and segment-role #xFF))
-                (u8vector-set!  (emmu-native-arena-thermo-phase a) slot +emmu-native-phase-liquid+)
-                (f32vector-set! (emmu-native-arena-shadow-price a) slot 1.0)
-                (u32vector-set! (emmu-native-arena-verified-us a) slot 0)
-                (u32vector-set! (emmu-native-arena-flags a) slot
+                (u32vector-set! (emmu-direct-arena-epoch-gen a) slot ng)
+                (u32vector-set! (emmu-direct-arena-domain-tag a) slot domain-tag)
+                (u32vector-set! (emmu-direct-arena-token-len a) slot (bitwise-and token-len #xFFFF))
+                (u32vector-set! (emmu-direct-arena-max-rho-q16 a) slot (bitwise-and max-rho-q16 #xFFFF))
+                (u32vector-set! (emmu-direct-arena-phys-slab-id a) slot phys-slab-id)
+                (u32vector-set! (emmu-direct-arena-scope-ckpt-id a) slot scope-ckpt-id)
+                (u8vector-set!  (emmu-direct-arena-segment-role a) slot (bitwise-and segment-role #xFF))
+                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-liquid+)
+                (f32vector-set! (emmu-direct-arena-shadow-price a) slot 1.0)
+                (u32vector-set! (emmu-direct-arena-verified-us a) slot 0)
+                (u32vector-set! (emmu-direct-arena-flags a) slot
                                 (bitwise-ior +emmu-native-flag-phys-pinned+
                                              +emmu-native-flag-dred-alive+))
-                (u64vector-set! (emmu-native-arena-dred-inval a) slot 0)
-                (u64vector-set! (emmu-native-arena-routing-sketch a) slot 0)
+                (u64vector-set! (emmu-direct-arena-dred-inval a) slot 0)
+                (u64vector-set! (emmu-direct-arena-routing-sketch a) slot 0)
                 (atomic-fence (memory-order release))
                 (u32vector-set! seq-v slot even-v)
                 (atomic-fxbox-set! sbox even-v (memory-order release))
@@ -261,16 +261,16 @@
 ;; Atomic seqlock slot eviction: marks Plane-A invalidated (bit1=1) and scrubs
 ;; domain, generation, flags, and thermodynamic phase to FREE.
 (def (emmu-evict-slot-native! a (slot : :fixnum))
-  (if (or (not (emmu-native-arena? a))
+  (if (or (not (emmu-direct-arena? a))
           (emmu-arena-closed-native? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-direct-arena-capacity a)))
     0
     (%with-arena-lock-fast a
       (if (emmu-arena-closed-native? a)
         0
-        (let* ((seq-v (emmu-native-arena-seq-ver a))
-               (sbox  (vector-ref (emmu-native-arena-seq-boxes a) slot))
+        (let* ((seq-v (emmu-direct-arena-seq-ver a))
+               (sbox  (vector-ref (emmu-direct-arena-seq-boxes a) slot))
                (seq0  (atomic-fxbox-ref sbox (memory-order relaxed)))
                (base  (bitwise-and seq0 #xFFFFFFFC))
                (odd-v (bitwise-ior base 3))
@@ -278,15 +278,15 @@
           (atomic-fxbox-set! sbox odd-v (memory-order release))
           (u32vector-set! seq-v slot odd-v)
           (atomic-fence (memory-order release))
-          (u32vector-set! (emmu-native-arena-epoch-gen a) slot 0)
-          (u32vector-set! (emmu-native-arena-domain-tag a) slot 0)
-          (u32vector-set! (emmu-native-arena-token-len a) slot 0)
-          (u32vector-set! (emmu-native-arena-max-rho-q16 a) slot 0)
-          (u32vector-set! (emmu-native-arena-flags a) slot 0)
-          (u8vector-set!  (emmu-native-arena-thermo-phase a) slot +emmu-native-phase-free+)
-          (f32vector-set! (emmu-native-arena-shadow-price a) slot 0.0)
-          (u64vector-set! (emmu-native-arena-dred-inval a) slot 1)
-          (u64vector-set! (emmu-native-arena-routing-sketch a) slot 0)
+          (u32vector-set! (emmu-direct-arena-epoch-gen a) slot 0)
+          (u32vector-set! (emmu-direct-arena-domain-tag a) slot 0)
+          (u32vector-set! (emmu-direct-arena-token-len a) slot 0)
+          (u32vector-set! (emmu-direct-arena-max-rho-q16 a) slot 0)
+          (u32vector-set! (emmu-direct-arena-flags a) slot 0)
+          (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-free+)
+          (f32vector-set! (emmu-direct-arena-shadow-price a) slot 0.0)
+          (u64vector-set! (emmu-direct-arena-dred-inval a) slot 1)
+          (u64vector-set! (emmu-direct-arena-routing-sketch a) slot 0)
           (atomic-fence (memory-order release))
           (u32vector-set! seq-v slot inv-v)
           (atomic-fxbox-set! sbox inv-v (memory-order release))
@@ -295,23 +295,23 @@
 ;; Truly lock-free P-core Plane-A seqlock reader (zero mutex, zero closures).
 (def (emmu-pcore-read-native a (slot : :fixnum) (req-domain : :fixnum)
                              (max-retries : :fixnum) out-sp out-meta4)
-  (if (or (not (emmu-native-arena? a))
+  (if (or (not (emmu-direct-arena? a))
           (emmu-arena-closed-native? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a))
+          (fx>= slot (emmu-direct-arena-capacity a))
           (fx<= req-domain 0)
           (not (u8vector? out-sp))
           (fx< (u8vector-length out-sp) 32)
           (not (u32vector? out-meta4))
           (fx< (u32vector-length out-meta4) 4))
     0
-    (let* ((sbox  (vector-ref (emmu-native-arena-seq-boxes a) slot))
+    (let* ((sbox  (vector-ref (emmu-direct-arena-seq-boxes a) slot))
            (limit (fxmax 1 (fxmin 64 max-retries)))
-           (hsp   (emmu-native-arena-h-spine a))
-           (gen-v (emmu-native-arena-epoch-gen a))
-           (dom-v (emmu-native-arena-domain-tag a))
-           (tok-v (emmu-native-arena-token-len a))
-           (rho-v (emmu-native-arena-max-rho-q16 a)))
+           (hsp   (emmu-direct-arena-h-spine a))
+           (gen-v (emmu-direct-arena-epoch-gen a))
+           (dom-v (emmu-direct-arena-domain-tag a))
+           (tok-v (emmu-direct-arena-token-len a))
+           (rho-v (emmu-direct-arena-max-rho-q16 a)))
       (let retry ((attempt 0))
         (if (or (fx>= attempt limit) (emmu-arena-closed-native? a))
           0
@@ -351,10 +351,10 @@
 (def (emmu-pricing-sweep-native! a (slot : :fixnum) (flops-k : :fixnum)
                                  (work-us : :fixnum) (bytes : :fixnum)
                                  (decay : :flonum) (gamma : :flonum))
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a))
+          (fx>= slot (emmu-direct-arena-capacity a))
           (fx< flops-k 0)
           (not (%emmu-u32-exact? work-us))
           (fx< bytes 0)
@@ -363,83 +363,83 @@
     0
     (%with-arena-lock a
       (lambda ()
-        (if (or (emmu-native-arena-closed? a)
-                (fx= (u8vector-ref (emmu-native-arena-thermo-phase a) slot) +emmu-native-phase-free+))
+        (if (or (emmu-direct-arena-closed? a)
+                (fx= (u8vector-ref (emmu-direct-arena-thermo-phase a) slot) +emmu-native-phase-free+))
           0
           (begin
-            (u32vector-set! (emmu-native-arena-verified-us a) slot work-us)
-            (f32vector-set! (emmu-native-arena-shadow-price a) slot
+            (u32vector-set! (emmu-direct-arena-verified-us a) slot work-us)
+            (f32vector-set! (emmu-direct-arena-shadow-price a) slot
                             (%shadow-price-f32 flops-k work-us bytes decay gamma))
             1))))))
 
 (def (emmu-dred-invalidate-native! a (slot : :fixnum) (dred-epoch : :fixnum))
-  (if (or (not (emmu-native-arena? a))
+  (if (or (not (emmu-direct-arena? a))
           (emmu-arena-closed-native? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a))
+          (fx>= slot (emmu-direct-arena-capacity a))
           (not (%emmu-u32-exact? dred-epoch)))
     0
     (%with-arena-lock-fast a
-      (let* ((seq-v (emmu-native-arena-seq-ver a))
-             (sbox  (vector-ref (emmu-native-arena-seq-boxes a) slot))
+      (let* ((seq-v (emmu-direct-arena-seq-ver a))
+             (sbox  (vector-ref (emmu-direct-arena-seq-boxes a) slot))
              (seq0  (atomic-fxbox-ref sbox (memory-order relaxed))))
         (if (or (emmu-arena-closed-native? a) (not (= (bitwise-and seq0 1) 0)))
           0
           (let ((base  (bitwise-and seq0 #xFFFFFFFC))
-                (fl    (u32vector-ref (emmu-native-arena-flags a) slot)))
+                (fl    (u32vector-ref (emmu-direct-arena-flags a) slot)))
             (let ((odd-v (bitwise-ior base 3))
                   (inv-v (bitwise-ior (bitwise-and (+ base 4) #xFFFFFFFF) 2)))
               (atomic-fxbox-set! sbox odd-v (memory-order release))
               (u32vector-set! seq-v slot odd-v)
               (atomic-fence (memory-order release))
-              (u64vector-set! (emmu-native-arena-dred-inval a) slot 1)
-              (u32vector-set! (emmu-native-arena-flags a) slot
+              (u64vector-set! (emmu-direct-arena-dred-inval a) slot 1)
+              (u32vector-set! (emmu-direct-arena-flags a) slot
                               (bitwise-and fl (bitwise-not
                                                 (bitwise-ior +emmu-native-flag-dred-alive+
                                                              +emmu-native-flag-verified+
                                                              +emmu-native-flag-phys-pinned+))))
-              (u32vector-set! (emmu-native-arena-dred-epoch a) slot dred-epoch)
+              (u32vector-set! (emmu-direct-arena-dred-epoch a) slot dred-epoch)
               (atomic-fence (memory-order release))
               (u32vector-set! seq-v slot inv-v)
               (atomic-fxbox-set! sbox inv-v (memory-order release))
               1)))))))
 
 (def (emmu-verify-milestone-native! a (slot : :fixnum))
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-direct-arena-capacity a)))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           0
-          (let ((ph (u8vector-ref (emmu-native-arena-thermo-phase a) slot))
-                (fl (u32vector-ref (emmu-native-arena-flags a) slot)))
+          (let ((ph (u8vector-ref (emmu-direct-arena-thermo-phase a) slot))
+                (fl (u32vector-ref (emmu-direct-arena-flags a) slot)))
             (if (or (not (fx= ph +emmu-native-phase-liquid+))
                     (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
               0
               (begin
-                (u32vector-set! (emmu-native-arena-flags a) slot
+                (u32vector-set! (emmu-direct-arena-flags a) slot
                                 (bitwise-ior fl +emmu-native-flag-verified+))
                 1))))))))
 
 (def (emmu-symbolic-escape-native! a (slot : :fixnum)
                                    (idwr-halt-confirmed : :fixnum)
                                    (nvme-block-id : :fixnum))
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a))
+          (fx>= slot (emmu-direct-arena-capacity a))
           (not (%emmu-u32-exact? nvme-block-id)))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (or (emmu-native-arena-closed? a)
-                (not (fx= (emmu-native-arena-quarantined a) 0)))
+        (if (or (emmu-direct-arena-closed? a)
+                (not (fx= (emmu-direct-arena-quarantined a) 0)))
           0
-          (let* ((ph (u8vector-ref (emmu-native-arena-thermo-phase a) slot))
-                 (fl (u32vector-ref (emmu-native-arena-flags a) slot))
+          (let* ((ph (u8vector-ref (emmu-direct-arena-thermo-phase a) slot))
+                 (fl (u32vector-ref (emmu-direct-arena-flags a) slot))
                  (alive? (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0)))
                  (ver?   (not (= (bitwise-and fl +emmu-native-flag-verified+) 0))))
             (if (and alive?
@@ -447,19 +447,19 @@
                      (fx= ph +emmu-native-phase-liquid+)
                      (not (fx= idwr-halt-confirmed 0)))
               (begin
-                (u32vector-set! (emmu-native-arena-phys-slab-id a) slot nvme-block-id)
-                (u8vector-set!  (emmu-native-arena-thermo-phase a) slot +emmu-native-phase-symbolic+)
-                (u32vector-set! (emmu-native-arena-flags a) slot
+                (u32vector-set! (emmu-direct-arena-phys-slab-id a) slot nvme-block-id)
+                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-symbolic+)
+                (u32vector-set! (emmu-direct-arena-flags a) slot
                                 (bitwise-and fl (bitwise-not +emmu-native-flag-phys-pinned+)))
                 1)
               0)))))))
 
 (def (emmu-deterministic-recall-native! a (slot : :fixnum) expected-h-spine
                                         (restored-slab-id : :fixnum))
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a))
+          (fx>= slot (emmu-direct-arena-capacity a))
           (not (u8vector? expected-h-spine))
           (fx< (u8vector-length expected-h-spine) 32)
           (not (%emmu-u32-exact? restored-slab-id)))
@@ -468,38 +468,38 @@
       (lambda ()
         (if (emmu-arena-closed-native? a)
           0
-          (let ((s0 (u32vector-ref (emmu-native-arena-seq-ver a) slot))
-                (ph (u8vector-ref (emmu-native-arena-thermo-phase a) slot))
-                (fl (u32vector-ref (emmu-native-arena-flags a) slot)))
+          (let ((s0 (u32vector-ref (emmu-direct-arena-seq-ver a) slot))
+                (ph (u8vector-ref (emmu-direct-arena-thermo-phase a) slot))
+                (fl (u32vector-ref (emmu-direct-arena-flags a) slot)))
             (if (and (= (bitwise-and s0 3) 0)
                      (fx= ph +emmu-native-phase-symbolic+)
                      (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
-                     (%u8-slice-eq? (emmu-native-arena-h-spine a) (fx* slot 32)
+                     (%u8-slice-eq? (emmu-direct-arena-h-spine a) (fx* slot 32)
                                     expected-h-spine 0 32))
               (begin
-                (u32vector-set! (emmu-native-arena-phys-slab-id a) slot restored-slab-id)
-                (u8vector-set!  (emmu-native-arena-thermo-phase a) slot +emmu-native-phase-liquid+)
-                (u32vector-set! (emmu-native-arena-flags a) slot
+                (u32vector-set! (emmu-direct-arena-phys-slab-id a) slot restored-slab-id)
+                (u8vector-set!  (emmu-direct-arena-thermo-phase a) slot +emmu-native-phase-liquid+)
+                (u32vector-set! (emmu-direct-arena-flags a) slot
                                 (bitwise-ior fl +emmu-native-flag-phys-pinned+))
                 1)
               0)))))))
 
 (def (emmu-cap-suspend-native a (slot : :fixnum) out-u32-3)
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a))
+          (fx>= slot (emmu-direct-arena-capacity a))
           (not (u32vector? out-u32-3))
           (fx< (u32vector-length out-u32-3) 3))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           0
-          (let ((s0  (u32vector-ref (emmu-native-arena-seq-ver a) slot))
-                (gen (u32vector-ref (emmu-native-arena-epoch-gen a) slot))
-                (dom (u32vector-ref (emmu-native-arena-domain-tag a) slot))
-                (fl  (u32vector-ref (emmu-native-arena-flags a) slot)))
+          (let ((s0  (u32vector-ref (emmu-direct-arena-seq-ver a) slot))
+                (gen (u32vector-ref (emmu-direct-arena-epoch-gen a) slot))
+                (dom (u32vector-ref (emmu-direct-arena-domain-tag a) slot))
+                (fl  (u32vector-ref (emmu-direct-arena-flags a) slot)))
             (if (or (not (= (bitwise-and s0 3) 0))
                     (fx= gen 0)
                     (fx= dom 0)
@@ -512,20 +512,20 @@
                 1))))))))
 
 (def (emmu-cap-resume-native a (slot : :fixnum) (cap-gen : :fixnum) (cap-dom : :fixnum))
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-direct-arena-capacity a)))
     -1
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           -1
-          (let ((s0   (u32vector-ref (emmu-native-arena-seq-ver a) slot))
-                (sgen (u32vector-ref (emmu-native-arena-epoch-gen a) slot))
-                (sdom (u32vector-ref (emmu-native-arena-domain-tag a) slot))
-                (fl   (u32vector-ref (emmu-native-arena-flags a) slot))
-                (ph   (u8vector-ref  (emmu-native-arena-thermo-phase a) slot)))
+          (let ((s0   (u32vector-ref (emmu-direct-arena-seq-ver a) slot))
+                (sgen (u32vector-ref (emmu-direct-arena-epoch-gen a) slot))
+                (sdom (u32vector-ref (emmu-direct-arena-domain-tag a) slot))
+                (fl   (u32vector-ref (emmu-direct-arena-flags a) slot))
+                (ph   (u8vector-ref  (emmu-direct-arena-thermo-phase a) slot)))
             (if (and (= (bitwise-and s0 3) 0)
                      (fx> cap-gen 0)
                      (fx> cap-dom 0)
@@ -536,43 +536,43 @@
               -1)))))))
 
 (def (emmu-firewall-rollback-native! a)
-  (if (not (emmu-native-arena? a))
+  (if (not (emmu-direct-arena? a))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           1
-          (let ((r (fx+ (emmu-native-arena-consecutive-rollbacks a) 1)))
-            (emmu-native-arena-consecutive-rollbacks-set! a r)
+          (let ((r (fx+ (emmu-direct-arena-consecutive-rollbacks a) 1)))
+            (emmu-direct-arena-consecutive-rollbacks-set! a r)
             (when (fx>= r 2)
-              (emmu-native-arena-quarantined-set! a 1))
-            (emmu-native-arena-quarantined a)))))))
+              (emmu-direct-arena-quarantined-set! a 1))
+            (emmu-direct-arena-quarantined a)))))))
 
 (def (emmu-firewall-quarantined-native a)
-  (if (not (emmu-native-arena? a))
+  (if (not (emmu-direct-arena? a))
     1
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           1
-          (emmu-native-arena-quarantined a))))))
+          (emmu-direct-arena-quarantined a))))))
 
 (def (emmu-firewall-reset-native! a)
-  (if (not (emmu-native-arena? a))
+  (if (not (emmu-direct-arena? a))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           0
           (begin
-            (emmu-native-arena-quarantined-set! a 0)
-            (emmu-native-arena-consecutive-rollbacks-set! a 0)
+            (emmu-direct-arena-quarantined-set! a 0)
+            (emmu-direct-arena-consecutive-rollbacks-set! a 0)
             1))))))
 
 ;; Truly lock-free P-core Plane-A 128-bit ghost-resonance scan (zero mutex, zero closures).
 (def (emmu-ghost-scan-native a query-sig (req-domain : :fixnum)
                              (max-hamming : :fixnum) out5)
-  (if (or (not (emmu-native-arena? a))
+  (if (or (not (emmu-direct-arena? a))
           (emmu-arena-closed-native? a)
           (not (u8vector? query-sig))
           (fx< (u8vector-length query-sig) 16)
@@ -582,11 +582,11 @@
           (not (u32vector? out5))
           (fx< (u32vector-length out5) 5))
     0
-    (let* ((cap    (emmu-native-arena-capacity a))
-           (sboxes (emmu-native-arena-seq-boxes a))
-           (dom-v  (emmu-native-arena-domain-tag a))
-           (gen-v  (emmu-native-arena-epoch-gen a))
-           (gs-v   (emmu-native-arena-ghost-sig a)))
+    (let* ((cap    (emmu-direct-arena-capacity a))
+           (sboxes (emmu-direct-arena-seq-boxes a))
+           (dom-v  (emmu-direct-arena-domain-tag a))
+           (gen-v  (emmu-direct-arena-epoch-gen a))
+           (gs-v   (emmu-direct-arena-ghost-sig a)))
       (let loop ((i 0) (found 0) (best-slot 0) (best-h 129) (best-gen 0))
         (if (emmu-arena-closed-native? a)
           0
@@ -614,40 +614,40 @@
                 (loop (fx+ i 1) found best-slot best-h best-gen)))))))))
 
 (def (emmu-vm-record-hit-native! a (slot : :fixnum) (expert-id : :fixnum))
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-direct-arena-capacity a)))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           0
-          (let* ((sk-v (emmu-native-arena-routing-sketch a))
+          (let* ((sk-v (emmu-direct-arena-routing-sketch a))
                  (cur  (u64vector-ref sk-v slot))
                  (bit  (arithmetic-shift 1 (bitwise-and expert-id 63))))
             (u64vector-set! sk-v slot (bitwise-ior cur bit))
             1))))))
 
 (def (emmu-arena-routing-sketch a (slot : :fixnum))
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (fx< slot 0)
-          (fx>= slot (emmu-native-arena-capacity a)))
+          (fx>= slot (emmu-direct-arena-capacity a)))
     0
     (%with-arena-lock a
       (lambda ()
-        (if (emmu-native-arena-closed? a)
+        (if (emmu-direct-arena-closed? a)
           0
-          (u64vector-ref (emmu-native-arena-routing-sketch a) slot))))))
+          (u64vector-ref (emmu-direct-arena-routing-sketch a) slot))))))
 
 ;; Closed-Loop Escape-Velocity Orchestrator (`REQ-EMMU-15..16`):
 ;; Pure Scheme orchestration calling `Std.Algorithms` `interval-pruner-prune!`
 ;; (`IntervalBoundPruner.`) — 0 C FFI!
 (def (emmu-escape-execute-native! a s32-slab qg16 qa-f32 p-u32 p-f64
                                   out-kept out-u32-14 out-f64-3)
-  (if (or (not (emmu-native-arena? a))
-          (emmu-native-arena-closed? a)
+  (if (or (not (emmu-direct-arena? a))
+          (emmu-direct-arena-closed? a)
           (not (u32vector? p-u32)) (fx< (u32vector-length p-u32) 18)
           (not (f64vector? p-f64)) (fx< (f64vector-length p-f64) 3)
           (not (u32vector? out-u32-14)) (fx< (u32vector-length out-u32-14) 14)
@@ -687,16 +687,16 @@
                ;; 1-2. Single atomic Plane-A + Firewall + Verified snapshot (eliminates 4-lock TOCTOU!)
                (snap (%with-arena-lock a
                        (lambda ()
-                         (if (emmu-native-arena-closed? a)
+                         (if (emmu-direct-arena-closed? a)
                            (vector 1 0 0 0)
-                           (let* ((q   (emmu-native-arena-quarantined a))
-                                  (cap (emmu-native-arena-capacity a)))
+                           (let* ((q   (emmu-direct-arena-quarantined a))
+                                  (cap (emmu-direct-arena-capacity a)))
                              (if (or (fx< slot 0) (fx>= slot cap))
                                (vector q 0 0 0)
-                               (let* ((s0  (u32vector-ref (emmu-native-arena-seq-ver a) slot))
-                                      (gen (u32vector-ref (emmu-native-arena-epoch-gen a) slot))
-                                      (dom (u32vector-ref (emmu-native-arena-domain-tag a) slot))
-                                      (fl  (u32vector-ref (emmu-native-arena-flags a) slot))
+                               (let* ((s0  (u32vector-ref (emmu-direct-arena-seq-ver a) slot))
+                                      (gen (u32vector-ref (emmu-direct-arena-epoch-gen a) slot))
+                                      (dom (u32vector-ref (emmu-direct-arena-domain-tag a) slot))
+                                      (fl  (u32vector-ref (emmu-direct-arena-flags a) slot))
                                       (ok? (and (= (bitwise-and s0 3) 0)
                                                 (fx> gen 0)
                                                 (fx= dom req-dom)

@@ -13,7 +13,7 @@
 //       (`0 -> 1`), `reply-waiters` map, and `waiter-live` counter.
 //   (B) Disconnect-hook Drain-Before-Stop race: `remove-peer-channel!` racing
 //       with `ensemble-host-close!` across `closed-b` flip, pool admission,
-//       in-flight execution, and `native-actor-dispatch-pool-close!`.
+//       in-flight execution, and `actor-dispatch-pool-close!`.
 //   (C) Structured `:std/sync/nursery` `K=3` parallel data-lane dial race:
 //       concurrent lane network open, channel install, sibling error trigger,
 //       nursery cancellation, and deterministic partial-dial rollback.
@@ -242,7 +242,7 @@ module actor_transport_wire_direct_reply_spec {
   }
 
   // Strict Drain-Before-Stop gate: `ensemble-host-close!` waits on
-  // `native-actor-dispatch-pool-close!` until `disconnectInFlight == 0`.
+  // `actor-dispatch-pool-close!` until `disconnectInFlight == 0`.
   action hostFinishCloseAfterDrain = all {
     hostClosedFlag,
     disconnectPoolClosed,

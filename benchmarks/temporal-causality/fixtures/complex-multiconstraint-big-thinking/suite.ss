@@ -15,5 +15,5 @@
     "cases/test-4-disjoint-eu-analytics-cone.ss"
     "cases/test-2-l0-orchestrator-poll.ss"
     "cases/test-5-cascading-hsm-lag-pareto.ss"
-    "cases/test-6-live-config-scheduling-swap.ss"
+    "cases/test-6-dynamic-config-scheduling-swap.ss"
     "cases/test-7-l1-l2-causal-escalation-sse.ss"))

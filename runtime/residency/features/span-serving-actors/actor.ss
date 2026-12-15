@@ -170,7 +170,7 @@
 (def (span-kernel-call (sup : span-kernel-supervisor) msg timeout: (timeo : :real := 30.0))
   (let ((peer (span-kernel-supervisor-peer sup)))
     (unless peer (error "span-kernel-supervisor peer not initialized"))
-    (native-actor-direct-call (:- peer Peer) msg proto:/kontinuum-span-kernel timeout: timeo)))
+    (actor-direct-call (:- peer Peer) msg proto:/kontinuum-span-kernel timeout: timeo)))
 
 (def (stop-span-kernel-supervisor! (sup : span-kernel-supervisor)) => :boolean
   (if (fx= (atomic-fxbox-swap! (span-kernel-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)

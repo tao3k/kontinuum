@@ -28,7 +28,7 @@
 (import (only-in :clan/poo/object .def .@ .cc .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
-        (only-in "./gpu-native-quant-tiles.ss"
+        (only-in "./gpu-quant-tiles.ss"
                  +q4gpu-sa-stride+
                  +q4gpu-sb-stride+
                  emit-q4-gpu-unpack-ktrans-u2))

@@ -6,7 +6,7 @@
 ;;;
 ;;; Native `EMUU-KV` Non-Prefix Structural Slab Execution Bridge connecting
 ;;; `Runtime.InferenceContext` (Orgize / ISO GQL / 5-Mode Structural Lattice)
-;;; DIRECTLY onto Kontinuum's real `Runtime.EmmuKv` (`emmu-native-arena`
+;;; DIRECTLY onto Kontinuum's real `Runtime.EmmuKv` (`emmu-direct-arena`
 ;;; Plane-A lock-free seqlock + `DRed` + `gdn-lineage-pool` + 1-CB Metal 3
 ;;; `EMUU-KV` physical slab blits).
 ;;;
@@ -777,7 +777,7 @@
 
 (.def (EpistemicChatIcsEmmuKv. self [AlgorithmEngineBase.])
   feature-name:           'residency-epistemic-chat-ics-native-emmu-kv
-  implementation-name:    'emmu-native-arena-seqlock-dred-and-metal-slab-bridge
+  implementation-name:    'emmu-direct-arena-seqlock-dred-and-metal-slab-bridge
   zero-ulp-exact?:        #t
   zero-prefix-shackle?:   #t
   backed-by-emmu-kv?:     #t

@@ -59,7 +59,7 @@
 (def (%make-sse-capture)
   (let* ((rw (make-mt-mem-cap-w '()))
          (bw (open-buffered-writer (Writer rw) 4096)))
-    (let-values (((em-if _em-raw) (make-live-sse-span-emitter-iface bw 0)))
+    (let-values (((em-if _em-raw) (make-sse-span-emitter-iface bw 0)))
       em-if)))
 
 (def (%discover-openjev-paths)

@@ -18,5 +18,5 @@
         "core"
         "context-algebra-ir"
         "agent-shield"
-        "ascent-live"
+        "ascent-engine"
         "relations")))

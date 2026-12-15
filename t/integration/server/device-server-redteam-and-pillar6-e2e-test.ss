@@ -14,7 +14,7 @@
 ;;;         single-flight key, wire-exact 284B mTLS tree graft, sliding burn-lease,
 ;;;         H20a >= 3.95x Sink-Tail compression, and CLOS-MOP `DelcZeroTrustEnsembleEngine.`).
 ;;; Part B: Live Apple M2 Pro Metal `OpenJEV-4B` HTTP server executing the persistent
-;;;         declarative fixture suite `benchmarks/live-suites/delc-flight-ops/suite.ss`
+;;;         declarative fixture suite `benchmarks/scenario-suites/delc-flight-ops/suite.ss`
 ;;;         and asserting live `pillar6_wire_bytes == 284` & `pillar6_kdf_kat_ok == #t`.
 
 (import :std/test
@@ -25,9 +25,9 @@
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/std/testing/live-suite-contract
-        :tao3k/kontinuum/std/testing/live-suite-fixture
-        :tao3k/kontinuum/std/testing/live-suite-runner
+        :tao3k/kontinuum/std/testing/scenario-suite-contract
+        :tao3k/kontinuum/std/testing/scenario-suite-fixture
+        :tao3k/kontinuum/std/testing/scenario-suite-runner
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
@@ -47,8 +47,8 @@
       "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/models/openjev-4b")))
 
 (def (%resolve-flight-ops-fix-dir)
-  (let ((p "/tmp/kontinuum-c36/benchmarks/live-suites/delc-flight-ops"))
-    (if (file-exists? p) p "benchmarks/live-suites/delc-flight-ops")))
+  (let ((p "/tmp/kontinuum-c36/benchmarks/scenario-suites/delc-flight-ops"))
+    (if (file-exists? p) p "benchmarks/scenario-suites/delc-flight-ops")))
 
 (def live-metal-server-redteam-and-pillar6-e2e-test
   (test-suite "Live Metal Server Red-Team (RT-6..RT-9) & DELC-GraphKV Pillar 6 E2E"
@@ -223,15 +223,15 @@
              (base-url  (format "http://127.0.0.1:%a" port)))
         (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 2048)))
           (unwind-protect
-            (let* ((target   (make-default-live-server-target base-url: base-url))
-                   (manifest (load-live-fixture-suite fix-dir))
-                   (report   (run-live-fixture-suite! target manifest)))
-              (displayln (format-live-suite-report report))
-              (check (live-suite-report-passed? report) => #t)
-              (check (live-suite-report-passed-cases report) => 5)
+            (let* ((target   (make-default-scenario-server-target base-url: base-url))
+                   (manifest (load-scenario-fixture-suite fix-dir))
+                   (report   (run-scenario-fixture-suite! target manifest)))
+              (displayln (format-scenario-suite-report report))
+              (check (scenario-suite-report-passed? report) => #t)
+              (check (scenario-suite-report-passed-cases report) => 5)
               ;; Verify live Pillar 6 telemetry emitted on live HTTP DELC turn!
               (let-values (((st body _ms)
-                            (live-http-request-json
+                            (scenario-http-request-json
                               target "POST" "/v1/chat/completions"
                               (hash ("model" "openjev-4b")
                                     ("epistemic_chat" #t)
@@ -253,5 +253,5 @@
               (displayln "LIVE_METAL_SERVER_REDTEAM_AND_PILLAR6_E2E_OK"))
             (begin
               (with-catch void (lambda () (Server-stop! httpd)))
-              (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))
+              (with-catch void (lambda () (decision-head-runtime-shutdown! rt)))
               (delc-session-reset! rt))))))))

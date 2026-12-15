@@ -23,7 +23,7 @@
       scope-contract: SelfEvolutionScopeType
       exports:
       (export-impl-slots impl.
-        make-live-evolution-engine
+        create-evolution-engine
         admissible-evolution-routes
         run-isolated-metal-eval
         evolution-engine-epoch-snapshot

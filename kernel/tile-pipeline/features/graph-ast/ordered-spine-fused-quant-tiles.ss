@@ -20,7 +20,7 @@
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats
-        "./gpu-native-quant-tiles.ss")
+        "./gpu-quant-tiles.ss")
 
 (export
   emit-rmsnorm-prologue-256
@@ -34,7 +34,7 @@
 
 ;; Canonical `Q4_0_GPU` unpackers (`emit-q4-gpu-unpack-ktrans-u2`,
 ;; `emit-q4-gpu-unpack-ktrans-reg4`) and strides (`+q4gpu-sa-stride+`,
-;; `+q4gpu-sb-stride+`) are imported directly from `./gpu-native-quant-tiles.ss`.
+;; `+q4gpu-sb-stride+`) are imported directly from `./gpu-quant-tiles.ss`.
 
 ;; Bit-exact 256-thread-equivalent `mg_rmsnorm_b` prologue computing `sInv[0..bm-1]`
 ;; using `sSh[bm * 8]` (`<= 128` floats) and 2 total barriers across all rows!

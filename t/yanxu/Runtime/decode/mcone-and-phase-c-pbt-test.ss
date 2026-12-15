@@ -15,7 +15,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-q4gpu-ast
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
         :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session)
 
@@ -94,8 +94,8 @@
           (g1 g2 g3 g4)
           (g1 g2 g3 g4 g5 g6 g7 g8)))
       ;; Verify POO object contracts are wired cleanly
-      (check (eq? (.@ MconeLiveSubgoalEngine. feature-name) 'rfc0004-k1-intra-request-mcone-parallel-subgoal-engine) => #t)
-      (check (eq? (.@ MconeLiveSubgoalEngine. zero-ulp-exact?) #t) => #t)
+      (check (eq? (.@ MconeSubgoalEngine. feature-name) 'rfc0004-k1-intra-request-mcone-parallel-subgoal-engine) => #t)
+      (check (eq? (.@ MconeSubgoalEngine. zero-ulp-exact?) #t) => #t)
       (check (procedure? (.@ EpistemicChatSession. execute-mcone-turn!)) => #t))
 
     (test-case "Canonical 3-tuple prewarm candidate lattice rejects non-canonical pairs and unknown profiles"

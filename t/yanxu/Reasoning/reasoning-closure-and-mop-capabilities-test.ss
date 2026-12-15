@@ -93,7 +93,7 @@
           true)
         (check (evolution-hw-cap-pso-generation) => 7)
         ;; Live evolution engine binds resolved CLOS-MOP actuator cleanly
-        (let* ((eng  (make-live-evolution-engine 16 4))
+        (let* ((eng  (create-evolution-engine 16 4))
                (snap (evolution-engine-epoch-snapshot eng))
                (rst  (evolution-engine-reset-worker! eng)))
           (check (hash-get snap "metal_pso_generation") => 7)
