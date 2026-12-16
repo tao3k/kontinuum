@@ -24,7 +24,7 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :clan/poo/object .o .@ .cc object?)
+        (only-in :clan/poo/object .o .@ .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
@@ -140,8 +140,10 @@
 
 (def (%compute-bundle-seal
        (plat-id : :symbol)
+       (epoch-count : :fixnum)
        (ov-json : :string)
        (cal-dig : :string)
+       (mfiles : :list)
        (mod-digs : :list)
        (cks : :list)
        (specs : :list))
@@ -150,13 +152,32 @@
     (call-with-output-string
       (lambda (p)
         (display (symbol->string plat-id) p) (display "|" p)
+        (display (number->string epoch-count) p) (display "|" p)
         (display ov-json p) (display "|" p)
         (display cal-dig p) (display "|" p)
+        (for-each (lambda (f) (display f p) (display "," p)) mfiles)
+        (display "|" p)
         (for-each (lambda (d) (display d p) (display "," p)) mod-digs)
         (display "|" p)
         (for-each (lambda (k) (display k p) (display "," p)) cks)
         (display "|" p)
         (for-each (lambda (s) (display s p) (display ";" p)) specs)))))
+
+(def (%safe-bundle-relpath? s) => :boolean
+  (if (and (string? s)
+           (fx> (string-length s) 0)
+           (not (string=? s "."))
+           (not (string=? s ".."))
+           (let ((n (string-length s)))
+             (let lp ((i 0))
+               (cond
+                ((fx>= i n) #t)
+                ((let ((c (string-ref s i)))
+                   (or (char=? c #\/) (char=? c #\\)
+                       (fx< (char->integer c) 32)))
+                 #f)
+                (else (lp (fx+ i 1)))))))
+    #t #f))
 
 (def (%string-list? xs) => :boolean
   (if (and (list? xs)
@@ -169,6 +190,16 @@
     #t
     #f))
 
+(def (%unique-string-list? xs) => :boolean
+  (if (and (%string-list? xs)
+           (let ((seen (make-hash-table)))
+             (let lp ((rs xs))
+               (cond
+                ((null? rs) #t)
+                ((hash-key? seen (car rs)) #f)
+                (else (hash-put! seen (car rs) #t) (lp (cdr rs)))))))
+    #t #f))
+
 ;; ---------------------------------------------------------------------------
 ;; 2. Crash-Atomic Multi-Epoch Crystallized Catalog Bundle Persistence
 ;; ---------------------------------------------------------------------------
@@ -177,6 +208,10 @@
        (adaptations : :list)
        (bundle-dir : :string)
        calibration-snapshot: (cal-snap-opt #f))
+  (unless (fx> (string-length bundle-dir) 0)
+    (error "persist-crystallized-catalog-bundle!: bundle-dir must be non-empty"))
+  (when (and cal-snap-opt (not (element? HardwareCalibrationSnapshotContract cal-snap-opt)))
+    (error "persist-crystallized-catalog-bundle!: invalid calibration-snapshot contract"))
   (unless (and (pair? adaptations)
                (let lp ((as adaptations))
                  (or (null? as)
@@ -228,35 +263,38 @@
            (mdigs*    (reverse mod-digs))
            (specs*    (reverse specs-acc))
            (cks*      (reverse cks-acc))
-           (b-seal    (%compute-bundle-seal plat-id ov-json cal-dig mdigs* cks* specs*))
-           (man-path  (host-storage-path-expand "catalog-manifest.json" bundle-dir))
-           (man-ht    (hash ("schema"                "dsl/crystallized-catalog-bundle")
-                            ("platform_id"           (symbol->string plat-id))
-                            ("epoch_count"           (length adaptations))
-                            ("calibration_file"      "hardware-calibration.json")
-                            ("calibration_digest"    cal-dig)
-                            ("dynamic_overlay_json"  ov-json)
-                            ("module_files"          mfiles*)
-                            ("module_digests"        mdigs*)
-                            ("promoted_content_keys" cks*)
-                            ("promoted_op_specs"     specs*)
-                            ("unique_op_count"       (length specs*))
-                            ("bundle_digest"         b-seal))))
-      (%atomic-write-file! man-path (json->string man-ht))
-      (let ((bdir bundle-dir))
-        (.o bundle-dir:            bdir
-            manifest-path:         man-path
-            calibration-path:      cal-path
-            platform-id:           plat-id
-            epoch-count:           (length adaptations)
-            module-paths:          mpaths*
-            module-digests:        mdigs*
-            promoted-op-specs:     specs*
-            promoted-content-keys: cks*
-            unique-op-count:       (length specs*)
-            dynamic-overlay-json:  ov-json
-            calibration-digest:    cal-dig
-            bundle-digest:         b-seal)))))
+           (ep-cnt    (length adaptations)))
+      (unless (pair? specs*)
+        (error "persist-crystallized-catalog-bundle!: adaptations produced zero promoted ops"))
+      (let* ((b-seal    (%compute-bundle-seal plat-id ep-cnt ov-json cal-dig mfiles* mdigs* cks* specs*))
+             (man-path  (host-storage-path-expand "catalog-manifest.json" bundle-dir))
+             (man-ht    (hash ("schema"                "dsl/crystallized-catalog-bundle")
+                              ("platform_id"           (symbol->string plat-id))
+                              ("epoch_count"           ep-cnt)
+                              ("calibration_file"      "hardware-calibration.json")
+                              ("calibration_digest"    cal-dig)
+                              ("dynamic_overlay_json"  ov-json)
+                              ("module_files"          mfiles*)
+                              ("module_digests"        mdigs*)
+                              ("promoted_content_keys" cks*)
+                              ("promoted_op_specs"     specs*)
+                              ("unique_op_count"       (length specs*))
+                              ("bundle_digest"         b-seal))))
+        (%atomic-write-file! man-path (json->string man-ht))
+        (let ((bdir bundle-dir))
+          (.o bundle-dir:            bdir
+              manifest-path:         man-path
+              calibration-path:      cal-path
+              platform-id:           plat-id
+              epoch-count:           ep-cnt
+              module-paths:          mpaths*
+              module-digests:        mdigs*
+              promoted-op-specs:     specs*
+              promoted-content-keys: cks*
+              unique-op-count:       (length specs*)
+              dynamic-overlay-json:  ov-json
+              calibration-digest:    cal-dig
+              bundle-digest:         b-seal))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 3. Fail-Closed Tamper-Evident Bundle Loader & Parity Auditor (Zero `eval`)
@@ -274,6 +312,8 @@
                       (equal? (hash-get ht "schema") "dsl/crystallized-catalog-bundle")))
           (values #f 'invalid-catalog-manifest-schema #f)
           (let* ((plat-str  (hash-get ht "platform_id"))
+                 (ep-cnt    (hash-get ht "epoch_count"))
+                 (u-op-cnt  (hash-get ht "unique_op_count"))
                  (cal-file  (hash-get ht "calibration_file"))
                  (cal-dig   (hash-get ht "calibration_digest"))
                  (ov-json   (hash-get ht "dynamic_overlay_json"))
@@ -282,13 +322,27 @@
                  (cks       (hash-get ht "promoted_content_keys"))
                  (specs     (hash-get ht "promoted_op_specs"))
                  (b-seal    (hash-get ht "bundle_digest")))
-            (if (not (and (string? plat-str) (string? cal-file) (string? cal-dig)
-                          (string? ov-json) (%string-list? mfiles) (%string-list? mdigs)
-                          (fx= (length mfiles) (length mdigs))
-                          (%string-list? cks) (%string-list? specs)
-                          (fx= (length cks) (length specs))
-                          (string? b-seal)))
-              (values #f 'malformed-catalog-manifest-fields #f)
+            (cond
+             ((not (and (string? plat-str) (fx> (string-length plat-str) 0)
+                        (fixnum? ep-cnt) (fx> ep-cnt 0)
+                        (fixnum? u-op-cnt) (fx> u-op-cnt 0)
+                        (string? cal-file) (fx> (string-length cal-file) 0)
+                        (string? cal-dig) (fx> (string-length cal-dig) 0)
+                        (string? ov-json)
+                        (%unique-string-list? mfiles) (%string-list? mdigs)
+                        (fx= (length mfiles) (length mdigs))
+                        (fx= ep-cnt (length mfiles))
+                        (%unique-string-list? cks) (%string-list? specs)
+                        (fx= (length cks) (length specs))
+                        (fx= u-op-cnt (length specs))
+                        (string? b-seal) (fx> (string-length b-seal) 0)))
+              (values #f 'malformed-catalog-manifest-fields #f))
+             ((not (and (%safe-bundle-relpath? cal-file)
+                        (let lp-p ((fs mfiles))
+                          (or (null? fs)
+                              (and (%safe-bundle-relpath? (car fs)) (lp-p (cdr fs)))))))
+              (values #f 'unsafe-catalog-manifest-path #f))
+             (else
               (let ((plat-id (string->symbol plat-str)))
                 (let-values (((cal-ok? cal-or-err)
                               (try-load-hardware-calibration-snapshot
@@ -304,7 +358,7 @@
                             (values #f 'crystallized-module-missing-or-corrupted #f)
                             (lp-m (cdr fs) (cdr ds) (cons mp mpaths))))
                         (let ((expected-seal (%compute-bundle-seal
-                                               plat-id ov-json cal-dig mdigs cks specs)))
+                                               plat-id ep-cnt ov-json cal-dig mfiles mdigs cks specs)))
                           (if (not (string=? b-seal expected-seal))
                             (values #f 'catalog-bundle-digest-mismatch #f)
                             (let-values (((mok? mach-or-err)
@@ -319,16 +373,16 @@
                                                   manifest-path:         man-path
                                                   calibration-path:      (host-storage-path-expand cal-file bundle-dir)
                                                   platform-id:           plat-id
-                                                  epoch-count:           (hash-get ht "epoch_count")
+                                                  epoch-count:           ep-cnt
                                                   module-paths:          (reverse mpaths)
                                                   module-digests:        mdigs
                                                   promoted-op-specs:     specs
                                                   promoted-content-keys: cks
-                                                  unique-op-count:       (length specs)
+                                                  unique-op-count:       u-op-cnt
                                                   dynamic-overlay-json:  ov-json
                                                   calibration-digest:    cal-dig
                                                   bundle-digest:         b-seal)))
-                                  (values #t mach-or-err bundle))))))))))))))))))
+                                  (values #t mach-or-err bundle)))))))))))))))))))
 
 (def (load-persisted-catalog->machine-profile
        (bundle-dir : :string)
@@ -341,7 +395,9 @@
     mach-or-err))
 
 (def (%cal-close? (a : :real) (b : :real)) => :boolean
-  (<= (abs (- (exact->inexact a) (exact->inexact b))) 0.0002))
+  (and (finite? a)
+       (finite? b)
+       (<= (abs (- (exact->inexact a) (exact->inexact b))) 0.0002)))
 
 (def (verify-machine-catalog-parity? mach-a mach-b) => :boolean
   (and (element? MachineProfileContract mach-a)
@@ -380,6 +436,11 @@
   (unless (quiescent-cap-coordinator? coord)
     (error "hot-recover-quiescent-coordinator-from-bundle!: invalid quiescent coordinator handle"
            coord))
+  (unless (and (fixnum? jitter-pct) (fx>= jitter-pct 0)
+               (fixnum? weights-id) (fx>= weights-id 0)
+               (fixnum? kv-toks) (fx>= kv-toks 0))
+    (error "hot-recover-quiescent-coordinator-from-bundle!: invalid recovery parameters"
+           jitter-pct weights-id kv-toks))
   (let-values (((ok? mach-or-err bundle)
                 (try-load-persisted-catalog->machine-profile
                   bundle-dir
@@ -533,6 +594,8 @@
 ;; ---------------------------------------------------------------------------
 
 (def (persisted-catalog-bundle->hash b)
+  (unless (element? PersistedCatalogBundleContract b)
+    (error "persisted-catalog-bundle->hash: invalid PersistedCatalogBundleContract"))
   (hash ("schema"                "dsl/crystallized-catalog-bundle")
         ("bundle_dir"            (.@ b bundle-dir))
         ("manifest_path"         (.@ b manifest-path))
@@ -547,6 +610,8 @@
         ("bundle_digest"         (.@ b bundle-digest))))
 
 (def (catalog-recovery-drill-receipt->hash r)
+  (unless (element? CatalogRecoveryDrillReceiptContract r)
+    (error "catalog-recovery-drill-receipt->hash: invalid CatalogRecoveryDrillReceiptContract"))
   (hash ("admitted"                     (.@ r admitted?))
         ("bundle_digest"                (.@ r bundle-digest))
         ("calibration_digest"           (.@ r calibration-digest))
@@ -570,3 +635,8 @@
 
 (def (catalog-recovery-drill-receipt->json r) => :string
   (:- (json->string (catalog-recovery-drill-receipt->hash r)) :string))
+
+;; Eagerly materialize module-level POO contracts for race-free concurrent reads.
+(for-each force-object
+          (list PersistedCatalogBundleContract
+                CatalogRecoveryDrillReceiptContract))

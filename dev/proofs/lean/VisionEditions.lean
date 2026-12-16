@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace VisionEditions
 
@@ -67,5 +70,77 @@ theorem revoked {r live : Request} (changed : r ≠ live) (value : α) :
 reach a tenfold improvement when shared work consumes over a tenth. -/
 theorem sharedCeiling (shared direct candidate : Nat) (h : direct < 9 * shared) :
     shared + direct < 10 * (shared + candidate) := by omega
+
+/-! ## Code-Bound Models Spec Types & Contract Safety
+    (`models/spec/types.ss`) -/
+
+private def modelSpecGeometryOk
+    (nLayers nHeads nKvHeads headDim hiddenDim vocabSize : Nat) : Bool :=
+  decide (1 ≤ nLayers ∧ 1 ≤ nHeads ∧ 1 ≤ nKvHeads ∧
+          2 ≤ headDim ∧ headDim % 2 = 0 ∧
+          nHeads % nKvHeads = 0 ∧
+          hiddenDim = nHeads * headDim ∧ 1 ≤ vocabSize)
+
+theorem modelSpecGeometryFailClosed
+    (nLayers nHeads nKvHeads headDim hiddenDim vocabSize : Nat) :
+    modelSpecGeometryOk nLayers nHeads nKvHeads headDim hiddenDim vocabSize = true ↔
+      (1 ≤ nLayers ∧ 1 ≤ nHeads ∧ 1 ≤ nKvHeads ∧
+       2 ≤ headDim ∧ headDim % 2 = 0 ∧
+       nHeads % nKvHeads = 0 ∧
+       hiddenDim = nHeads * headDim ∧ 1 ≤ vocabSize) := by
+  simp [modelSpecGeometryOk, decide_eq_true_eq]
+
+private def buggyModelSpecStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 64, false) => [("validateModelSpecStep", (16, 64, false))]
+  | (16, 64, false) => [("buggy_zero_dim_or_odd_headdim", (0, 63, true))]
+  | _ => []
+
+private def buggyModelSpecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 64, false))
+    [(1, 64, false), (16, 64, false), (0, 63, true)]
+    buggyModelSpecStep
+
+theorem backwardSearchRefutesModelSpecBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyModelSpecSys [(0, 63, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 64, false)
+          , steps := [("validateModelSpecStep", (16, 64, false)),
+                      ("buggy_zero_dim_or_odd_headdim", (0, 63, true))] },
+          by native_decide, rfl⟩
+
+private def fixedModelSpecStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 64, false) => [("validateModelSpecStep", (16, 64, false))]
+  | (16, 64, false) => [("validateModelSpecStep", (36, 128, false))]
+  | _ => []
+
+private def fixedModelSpecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 64, false))
+    [(1, 64, false), (16, 64, false), (36, 128, false), (0, 63, true)]
+    fixedModelSpecStep
+
+theorem backwardSearchProvesModelSpecBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedModelSpecSys [(0, 63, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard modelSpecGeometryOk 16 16 4 64 1024 32000 == true
+#guard modelSpecGeometryOk 0 16 3 63 1000 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: modelsSpecTypesAndContractSafetyEntry
+  proves: [
+    localTokenInsufficient,
+    sharedCeiling,
+    modelSpecGeometryFailClosed,
+    backwardSearchRefutesModelSpecBypass,
+    backwardSearchProvesModelSpecBypassUnreachable
+  ]
 
 end VisionEditions

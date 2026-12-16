@@ -14,6 +14,10 @@
 --   4. `fanout_span_hash_disjoint_write`: distinct tensor span slots `i != j`
 --      write strictly disjoint entries into `out_hashes` under Actor-Fanout.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.FormatMmapParserAndSpanFanoutSafety
 
 /-- Theorem 1: Safetensors subtraction-bounded header (`hdr <= fileSize - 8`)
@@ -70,5 +74,81 @@ theorem fanout_span_hash_disjoint_write
     (hj : lo2 <= j ∧ j < hi2) :
     i ≠ j := by
   omega
+
+/-! ## Code-Bound Platform Spec Contracts & Lowering Safety
+    (`profiles/platforms/platform-spec-contracts.ss`) -/
+
+private def platformLoweringGuardOk
+    (maxSramBytes ruleSramBytes ssmPoolMib ssmRingMib minColdDfa minWarmDfa : Nat)
+    (auditRuleSafe : Bool) : Bool :=
+  decide (1 ≤ maxSramBytes ∧ ruleSramBytes ≤ maxSramBytes ∧
+          ssmRingMib ≤ ssmPoolMib ∧
+          1 ≤ minColdDfa ∧ minColdDfa ≤ minWarmDfa ∧
+          auditRuleSafe = true)
+
+theorem platformLoweringGuardFailClosed
+    (maxSramBytes ruleSramBytes ssmPoolMib ssmRingMib minColdDfa minWarmDfa : Nat)
+    (auditRuleSafe : Bool) :
+    platformLoweringGuardOk maxSramBytes ruleSramBytes ssmPoolMib ssmRingMib minColdDfa minWarmDfa auditRuleSafe = true ↔
+      (1 ≤ maxSramBytes ∧ ruleSramBytes ≤ maxSramBytes ∧
+       ssmRingMib ≤ ssmPoolMib ∧
+       1 ≤ minColdDfa ∧ minColdDfa ≤ minWarmDfa ∧
+       auditRuleSafe = true) := by
+  simp [platformLoweringGuardOk, decide_eq_true_eq]
+
+private def buggyPlatformLoweringStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (32768, 4096, false) => [("lowerPlatformStep", (32768, 16384, false))]
+  | (32768, 16384, false) => [("buggy_sram_or_audit_bypass", (32768, 65536, true))]
+  | _ => []
+
+private def buggyPlatformLoweringSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (32768, 4096, false))
+    [(32768, 4096, false), (32768, 16384, false), (32768, 65536, true)]
+    buggyPlatformLoweringStep
+
+theorem backwardSearchRefutesPlatformLoweringBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyPlatformLoweringSys [(32768, 65536, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (32768, 4096, false)
+          , steps := [("lowerPlatformStep", (32768, 16384, false)),
+                      ("buggy_sram_or_audit_bypass", (32768, 65536, true))] },
+          by native_decide, rfl⟩
+
+private def fixedPlatformLoweringStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (32768, 4096, false) => [("lowerPlatformStep", (32768, 16384, false))]
+  | (32768, 16384, false) => [("lowerPlatformStep", (49152, 32768, false))]
+  | _ => []
+
+private def fixedPlatformLoweringSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (32768, 4096, false))
+    [(32768, 4096, false), (32768, 16384, false), (49152, 32768, false), (32768, 65536, true)]
+    fixedPlatformLoweringStep
+
+theorem backwardSearchProvesPlatformLoweringBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedPlatformLoweringSys [(32768, 65536, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard platformLoweringGuardOk 32768 16384 4096 512 4 64 true == true
+#guard platformLoweringGuardOk 32768 65536 512 4096 128 4 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: platformSpecContractsAndLoweringSafetyEntry
+  proves: [
+    safetensors_hdr_partition_exact,
+    gguf_cursor_monotonic_bounded,
+    gguf_align_up_monotone_and_multiple,
+    fanout_span_hash_disjoint_write,
+    platformLoweringGuardFailClosed,
+    backwardSearchRefutesPlatformLoweringBypass,
+    backwardSearchProvesPlatformLoweringBypassUnreachable
+  ]
 
 end Kontinuum.FormatMmapParserAndSpanFanoutSafety

@@ -13,7 +13,7 @@
 ;;;
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
-(import (only-in :clan/poo/object .def .o .mix)
+(import (only-in :clan/poo/object .def .o .mix force-object)
         (only-in :clan/poo/type define-type Record)
         "types.ss"
         "capability-mop.ss")
@@ -161,8 +161,22 @@
 
 ;; ── 2. Prototype Constructors & Predicates (`.mix` Derivation) ─────────────
 
+(def (%require-cap-provider-id! who id)
+  (unless (and (symbol? id) (fx> (string-length (symbol->string id)) 0))
+    (error who "provider-id must be non-empty symbol" id)))
+
+(def (%require-cap-procs! who procs)
+  (for-each
+    (lambda (p)
+      (unless (procedure? p)
+        (error who "capability handler slot must be a procedure" p)))
+    procs))
+
 (def (make-compiler-batch-exec-capability
        (id : :symbol) %ctx-create %ctx-destroy! %reset! %push-unmasked! %push! %exec! %result-token)
+  (%require-cap-provider-id! "make-compiler-batch-exec-capability" id)
+  (%require-cap-procs! "make-compiler-batch-exec-capability"
+                       (list %ctx-create %ctx-destroy! %reset! %push-unmasked! %push! %exec! %result-token))
   (.mix (.o provider-id:    id
             registered?:    #t
             ctx-create:     %ctx-create
@@ -178,6 +192,8 @@
   (capability-slice-instance? x CompilerBatchExecCap.))
 
 (def (make-compiler-bitset-capability (id : :symbol) %create %allow! %destroy!)
+  (%require-cap-provider-id! "make-compiler-bitset-capability" id)
+  (%require-cap-procs! "make-compiler-bitset-capability" (list %create %allow! %destroy!))
   (.mix (.o provider-id: id
             registered?: #t
             create:      %create
@@ -190,6 +206,9 @@
 
 (def (make-compiler-metal-eval-capability
        (id : :symbol) %avail %reset-w %healthy %comp-us %base-us %cand-us %eval-0ulp)
+  (%require-cap-provider-id! "make-compiler-metal-eval-capability" id)
+  (%require-cap-procs! "make-compiler-metal-eval-capability"
+                       (list %avail %reset-w %healthy %comp-us %base-us %cand-us %eval-0ulp))
   (.mix (.o provider-id:          id
             registered?:          #t
             metal-available:      %avail
@@ -205,6 +224,9 @@
   (capability-slice-instance? x CompilerMetalEvalCap.))
 
 (def (make-compiler-continuation-capability (id : :symbol) %reset-thunk %backtrack! %backtrack-effect?)
+  (%require-cap-provider-id! "make-compiler-continuation-capability" id)
+  (%require-cap-procs! "make-compiler-continuation-capability"
+                       (list %reset-thunk %backtrack! %backtrack-effect?))
   (.mix (.o provider-id:       id
             registered?:       #t
             reset-thunk:       %reset-thunk
@@ -217,6 +239,9 @@
 
 (def (make-compiler-recurrent-kv-capability
        (id : :symbol) %kv-pool? %make-init %fork %append %reclaim! %tokens %stats)
+  (%require-cap-provider-id! "make-compiler-recurrent-kv-capability" id)
+  (%require-cap-procs! "make-compiler-recurrent-kv-capability"
+                       (list %kv-pool? %make-init %fork %append %reclaim! %tokens %stats))
   (.mix (.o provider-id:        id
             registered?:        #t
             kv-pool?:           %kv-pool?
@@ -234,48 +259,68 @@
 ;; ── 3. Wait-Free Registry & Scoped Override Facade ─────────────────────────
 
 (def (register-compiler-batch-exec-capability! cap)
+  (unless (compiler-batch-exec-capability? cap)
+    (error "register-compiler-batch-exec-capability!: invalid CompilerBatchExecCap."))
   (register-capability-slice! 'compiler.batch-exec cap))
 (def (unregister-compiler-batch-exec-capability!)
   (unregister-capability-slice! 'compiler.batch-exec))
 (def (active-compiler-batch-exec-capability)
   (active-capability-slice 'compiler.batch-exec))
 (def (with-compiler-batch-exec-capability cap thunk)
+  (unless (and (compiler-batch-exec-capability? cap) (procedure? thunk))
+    (error "with-compiler-batch-exec-capability: invalid capability or thunk"))
   (with-capability-slice 'compiler.batch-exec cap thunk))
 
 (def (register-compiler-bitset-capability! cap)
+  (unless (compiler-bitset-capability? cap)
+    (error "register-compiler-bitset-capability!: invalid CompilerBitsetCap."))
   (register-capability-slice! 'compiler.bitset cap))
 (def (unregister-compiler-bitset-capability!)
   (unregister-capability-slice! 'compiler.bitset))
 (def (active-compiler-bitset-capability)
   (active-capability-slice 'compiler.bitset))
 (def (with-compiler-bitset-capability cap thunk)
+  (unless (and (compiler-bitset-capability? cap) (procedure? thunk))
+    (error "with-compiler-bitset-capability: invalid capability or thunk"))
   (with-capability-slice 'compiler.bitset cap thunk))
 
 (def (register-compiler-metal-eval-capability! cap)
+  (unless (compiler-metal-eval-capability? cap)
+    (error "register-compiler-metal-eval-capability!: invalid CompilerMetalEvalCap."))
   (register-capability-slice! 'compiler.metal-eval cap))
 (def (unregister-compiler-metal-eval-capability!)
   (unregister-capability-slice! 'compiler.metal-eval))
 (def (active-compiler-metal-eval-capability)
   (active-capability-slice 'compiler.metal-eval))
 (def (with-compiler-metal-eval-capability cap thunk)
+  (unless (and (compiler-metal-eval-capability? cap) (procedure? thunk))
+    (error "with-compiler-metal-eval-capability: invalid capability or thunk"))
   (with-capability-slice 'compiler.metal-eval cap thunk))
 
 (def (register-compiler-continuation-capability! cap)
+  (unless (compiler-continuation-capability? cap)
+    (error "register-compiler-continuation-capability!: invalid CompilerContinuationCap."))
   (register-capability-slice! 'compiler.continuation cap))
 (def (unregister-compiler-continuation-capability!)
   (unregister-capability-slice! 'compiler.continuation))
 (def (active-compiler-continuation-capability)
   (active-capability-slice 'compiler.continuation))
 (def (with-compiler-continuation-capability cap thunk)
+  (unless (and (compiler-continuation-capability? cap) (procedure? thunk))
+    (error "with-compiler-continuation-capability: invalid capability or thunk"))
   (with-capability-slice 'compiler.continuation cap thunk))
 
 (def (register-compiler-recurrent-kv-capability! cap)
+  (unless (compiler-recurrent-kv-capability? cap)
+    (error "register-compiler-recurrent-kv-capability!: invalid CompilerRecurrentKvCap."))
   (register-capability-slice! 'compiler.recurrent-kv cap))
 (def (unregister-compiler-recurrent-kv-capability!)
   (unregister-capability-slice! 'compiler.recurrent-kv))
 (def (active-compiler-recurrent-kv-capability)
   (active-capability-slice 'compiler.recurrent-kv))
 (def (with-compiler-recurrent-kv-capability cap thunk)
+  (unless (and (compiler-recurrent-kv-capability? cap) (procedure? thunk))
+    (error "with-compiler-recurrent-kv-capability: invalid capability or thunk"))
   (with-capability-slice 'compiler.recurrent-kv cap thunk))
 
 ;; ── 4. Fail-Closed Predicates, Handle Type & CLOS-MOP Blind Ops ────────────
@@ -293,23 +338,37 @@
     'kv-pool?))
 
 (def (compiler-cap-batch-ctx-create model max-batch max-seq-len)
+  (unless (and (fixnum? max-batch) (fx> max-batch 0)
+               (fixnum? max-seq-len) (fx> max-seq-len 0))
+    (error "compiler-cap-batch-ctx-create: max-batch and max-seq-len must be positive"
+           max-batch max-seq-len))
   (invoke-capability-slice 'compiler.batch-exec 'ctx-create model max-batch max-seq-len))
 (def (compiler-cap-batch-ctx-destroy! bctx)
   (invoke-capability-slice 'compiler.batch-exec 'ctx-destroy! bctx))
 (def (compiler-cap-batch-reset! bctx)
   (invoke-capability-slice 'compiler.batch-exec 'reset! bctx))
 (def (compiler-cap-batch-push-unmasked! bctx seq pos tok)
+  (unless (and (fixnum? pos) (fx>= pos 0) (fixnum? tok) (fx>= tok 0))
+    (error "compiler-cap-batch-push-unmasked!: pos and tok must be non-negative" pos tok))
   (invoke-capability-slice 'compiler.batch-exec 'push-unmasked! bctx seq pos tok))
 (def (compiler-cap-batch-push! bctx seq pos tok mask)
+  (unless (and (fixnum? pos) (fx>= pos 0) (fixnum? tok) (fx>= tok 0))
+    (error "compiler-cap-batch-push!: pos and tok must be non-negative" pos tok))
   (invoke-capability-slice 'compiler.batch-exec 'push! bctx seq pos tok mask))
 (def (compiler-cap-batch-exec! model bctx det-flag)
   (invoke-capability-slice 'compiler.batch-exec 'exec! model bctx det-flag))
 (def (compiler-cap-batch-result-token bctx idx)
+  (unless (and (fixnum? idx) (fx>= idx 0))
+    (error "compiler-cap-batch-result-token: idx must be non-negative" idx))
   (invoke-capability-slice 'compiler.batch-exec 'result-token bctx idx))
 
 (def (compiler-cap-bitset-create vocab-size)
+  (unless (and (fixnum? vocab-size) (fx> vocab-size 0))
+    (error "compiler-cap-bitset-create: vocab-size must be positive" vocab-size))
   (invoke-capability-slice 'compiler.bitset 'create vocab-size))
 (def (compiler-cap-bitset-allow! bs tok)
+  (unless (and (fixnum? tok) (fx>= tok 0))
+    (error "compiler-cap-bitset-allow!: tok must be non-negative" tok))
   (invoke-capability-slice 'compiler.bitset 'allow! bs tok))
 (def (compiler-cap-bitset-destroy! bs)
   (invoke-capability-slice 'compiler.bitset 'destroy! bs))
@@ -327,6 +386,13 @@
 (def (compiler-cap-metal-eval-last-candidate-us)
   (invoke-capability-slice 'compiler.metal-eval 'last-candidate-us))
 (def (compiler-cap-metal-eval-candidate-0ulp! op-kind msl-source fn-name dim batch-size)
+  (unless (and (symbol? op-kind)
+               (string? msl-source) (fx> (string-length msl-source) 0)
+               (string? fn-name) (fx> (string-length fn-name) 0)
+               (fixnum? dim) (fx> dim 0)
+               (fixnum? batch-size) (fx> batch-size 0))
+    (error "compiler-cap-metal-eval-candidate-0ulp!: invalid candidate parameters"
+           op-kind fn-name dim batch-size))
   (invoke-capability-slice 'compiler.metal-eval 'eval-candidate-0ulp!
                            op-kind msl-source fn-name dim batch-size))
 
@@ -344,6 +410,9 @@
 (def (compiler-cap-state-fork st)
   (invoke-capability-slice 'compiler.recurrent-kv 'state-fork st))
 (def (compiler-cap-state-append-token st tok)
+  (unless (or (and (fixnum? tok) (fx>= tok 0))
+              (and (string? tok) (fx> (string-length tok) 0)))
+    (error "compiler-cap-state-append-token: tok must be non-negative fixnum or non-empty string" tok))
   (invoke-capability-slice 'compiler.recurrent-kv 'state-append-token st tok))
 (def (compiler-cap-state-reclaim! st)
   (invoke-capability-slice 'compiler.recurrent-kv 'state-reclaim! st))
@@ -351,3 +420,12 @@
   (invoke-capability-slice 'compiler.recurrent-kv 'state-tokens st))
 (def (compiler-cap-kv-pool-stats pool)
   (invoke-capability-slice 'compiler.recurrent-kv 'kv-pool-stats pool))
+
+;; Eagerly materialize module-level contracts & prototypes for race-free concurrent reads.
+(for-each force-object
+          (list CompilerBatchExecContract    CompilerBatchExecCap.
+                CompilerBitsetContract       CompilerBitsetCap.
+                CompilerMetalEvalContract    CompilerMetalEvalCap.
+                CompilerContinuationContract CompilerContinuationCap.
+                CompilerRecurrentKvContract  CompilerRecurrentKvCap.
+                CompilerKvPoolHandleType))

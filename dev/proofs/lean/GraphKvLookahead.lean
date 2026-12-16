@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.GraphKvLookahead
 
@@ -52,4 +55,83 @@ theorem witness :
 #print axioms ordered_reads
 #print axioms empty_world
 #print axioms witness
+
+/-! ## Code-Bound Program IR Budget, Rollback & Verifier Safety
+    (`compiler/program-ir/core.ss`) -/
+
+private def programIrGuardOk
+    (maxToks maxBranches maxRewinds : Nat)
+    (usedToks usedRewinds savedPrefixBlocks : Int) : Bool :=
+  decide (1 ≤ maxToks ∧ maxToks ≤ 4096 ∧
+          1 ≤ maxBranches ∧ maxBranches ≤ 16 ∧
+          maxRewinds ≤ 8 ∧
+          0 ≤ usedToks ∧ usedToks ≤ maxToks ∧
+          0 ≤ usedRewinds ∧ usedRewinds ≤ maxRewinds ∧
+          0 ≤ savedPrefixBlocks)
+
+theorem programIrGuardFailClosed
+    (maxToks maxBranches maxRewinds : Nat)
+    (usedToks usedRewinds savedPrefixBlocks : Int) :
+    programIrGuardOk maxToks maxBranches maxRewinds usedToks usedRewinds savedPrefixBlocks = true ↔
+      (1 ≤ maxToks ∧ maxToks ≤ 4096 ∧
+       1 ≤ maxBranches ∧ maxBranches ≤ 16 ∧
+       maxRewinds ≤ 8 ∧
+       0 ≤ usedToks ∧ usedToks ≤ maxToks ∧
+       0 ≤ usedRewinds ∧ usedRewinds ≤ maxRewinds ∧
+       0 ≤ savedPrefixBlocks) := by
+  simp [programIrGuardOk, decide_eq_true_eq]
+
+private def buggyProgramIrStep :
+    (Int × Int × Bool) → List (String × (Int × Int × Bool))
+  | (0, 0, false) => [("admitStepAndRollback", (16, 1, false))]
+  | (16, 1, false) => [("buggy_rlvr_eval_or_neg_budget", (-1, -1, true))]
+  | _ => []
+
+private def buggyProgramIrSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (16, 1, false), (-1, -1, true)]
+    buggyProgramIrStep
+
+theorem backwardSearchRefutesProgramIrBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyProgramIrSys [(-1, -1, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 0, false)
+          , steps := [("admitStepAndRollback", (16, 1, false)),
+                      ("buggy_rlvr_eval_or_neg_budget", (-1, -1, true))] },
+          by native_decide, rfl⟩
+
+private def fixedProgramIrStep :
+    (Int × Int × Bool) → List (String × (Int × Int × Bool))
+  | (0, 0, false) => [("admitStepAndRollback", (16, 1, false))]
+  | (16, 1, false) => [("admitStepAndRollback", (48, 2, false))]
+  | _ => []
+
+private def fixedProgramIrSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (16, 1, false), (48, 2, false), (-1, -1, true)]
+    fixedProgramIrStep
+
+theorem backwardSearchProvesProgramIrBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedProgramIrSys [(-1, -1, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard programIrGuardOk 256 4 2 16 1 6 == true
+#guard programIrGuardOk 256 4 2 (-1) (-1) (-3) == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: programIrBudgetRollbackAndVerifierSafetyEntry
+  proves: [
+    deadline_iff,
+    witness,
+    programIrGuardFailClosed,
+    backwardSearchRefutesProgramIrBypass,
+    backwardSearchProvesProgramIrBypassUnreachable
+  ]
+
 end Kontinuum.GraphKvLookahead

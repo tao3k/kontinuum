@@ -1,0 +1,44 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "platform-spec-contracts-and-lowering-safety",
+  "name": "sram-ceiling-ssm-ring-overflow-or-audit-0ulp-false-bypass",
+  "depth": 2,
+  "initial": {
+    "maxSramBytes": 32768,
+    "ruleSramBytes": 4096,
+    "ssmPoolMib": 4096,
+    "ssmRingMib": 512,
+    "minBatchColdDfa": 4,
+    "minBatchWarmDfa": 64,
+    "auditRuleSafe": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "lowerPlatformStep",
+      "state": {
+        "maxSramBytes": 32768,
+        "ruleSramBytes": 16384,
+        "ssmPoolMib": 4096,
+        "ssmRingMib": 512,
+        "minBatchColdDfa": 4,
+        "minBatchWarmDfa": 64,
+        "auditRuleSafe": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_sram_or_audit_bypass",
+      "state": {
+        "maxSramBytes": 32768,
+        "ruleSramBytes": 65536,
+        "ssmPoolMib": 512,
+        "ssmRingMib": 4096,
+        "minBatchColdDfa": 128,
+        "minBatchWarmDfa": 4,
+        "auditRuleSafe": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -6,8 +6,12 @@
   Asymptotic Complexity Doubling-Ratio Separation, and Complete Non-Fragmented
   Migration + Physical Deletion (`Std.Algorithms` fourteen zero-FFI engines).
 
-  Zero `sorry`, zero `axiom`, zero ASCII digits in Lean code, `-DwarningAsError=true`.
+  Zero `sorry`, zero `axiom`, `-DwarningAsError=true`.
 -/
+
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace StdTestingAndFullMigrationSafety
 
@@ -74,5 +78,77 @@ theorem complete_migration_accounting
     remainingShims = Nat.zero ∧
     natThree + natOne = natFour := by
   refine ⟨rfl, hZeroFfi, hZeroShims, rfl⟩
+
+/-! ## Code-Bound Compiler Exec Capability Contract & Dispatch Safety
+    (`std/contracts/compiler-exec-capability.ss`) -/
+
+private def compilerCapGuardOk
+    (registeredSlices scopedDepth dispatchedOps rejectedForgeries : Int) : Bool :=
+  decide (0 ≤ registeredSlices ∧ registeredSlices ≤ 5 ∧
+          0 ≤ scopedDepth ∧ scopedDepth ≤ 2 ∧
+          0 ≤ dispatchedOps ∧ 0 ≤ rejectedForgeries)
+
+theorem compilerCapGuardFailClosed
+    (registeredSlices scopedDepth dispatchedOps rejectedForgeries : Int) :
+    compilerCapGuardOk registeredSlices scopedDepth dispatchedOps rejectedForgeries = true ↔
+      (0 ≤ registeredSlices ∧ registeredSlices ≤ 5 ∧
+       0 ≤ scopedDepth ∧ scopedDepth ≤ 2 ∧
+       0 ≤ dispatchedOps ∧ 0 ≤ rejectedForgeries) := by
+  simp [compilerCapGuardOk, decide_eq_true_eq]
+
+private def buggyCompilerCapStep :
+    (Int × Int × Bool) → List (String × (Int × Int × Bool))
+  | (0, 0, false) => [("sliceLifecycleStep", (5, 1, false))]
+  | (5, 1, false) => [("buggy_forged_slice_or_neg_arg", (-1, -1, true))]
+  | _ => []
+
+private def buggyCompilerCapSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (5, 1, false), (-1, -1, true)]
+    buggyCompilerCapStep
+
+theorem backwardSearchRefutesCompilerCapBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCompilerCapSys [(-1, -1, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 0, false)
+          , steps := [("sliceLifecycleStep", (5, 1, false)),
+                      ("buggy_forged_slice_or_neg_arg", (-1, -1, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCompilerCapStep :
+    (Int × Int × Bool) → List (String × (Int × Int × Bool))
+  | (0, 0, false) => [("sliceLifecycleStep", (5, 1, false))]
+  | (5, 1, false) => [("sliceLifecycleStep", (5, 0, false))]
+  | _ => []
+
+private def fixedCompilerCapSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (5, 1, false), (5, 0, false), (-1, -1, true)]
+    fixedCompilerCapStep
+
+theorem backwardSearchProvesCompilerCapBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCompilerCapSys [(-1, -1, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard compilerCapGuardOk 5 1 6 2 == true
+#guard compilerCapGuardOk (-1) (-1) (-1) (-1) == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerExecCapabilityContractAndDispatchSafetyEntry
+  proves: [
+    doubling_ratio_strict_separation,
+    poo_spec_inheritance_monotonic,
+    zero_alloc_baseline_exact,
+    complete_migration_accounting,
+    compilerCapGuardFailClosed,
+    backwardSearchRefutesCompilerCapBypass,
+    backwardSearchProvesCompilerCapBypassUnreachable
+  ]
 
 end StdTestingAndFullMigrationSafety

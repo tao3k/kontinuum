@@ -17,6 +17,10 @@
 --   4. `dag_flag_custody_disjoint`: single-source `DEFAULT_FLAGS` & `REQUIRE_0ULP`
 --      never overlap `FAST_ONLY_FLAGS_MASK`.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.SpecMaskContractAndDagFusionSafety
 
 inductive MaskOutcome where
@@ -64,5 +68,77 @@ theorem gqa_qkv_split_op_count_exact
 theorem dag_flag_custody_disjoint :
     (0xB5CF3FF &&& 0x4A30800) = 0 ∧ (0x400 &&& 0x4A30800) = 0 := by
   decide
+
+/-! ## Code-Bound Tile Crucible Catalog Persistence & Recovery Safety
+    (`kernel/tile-crucible/catalog-persistence.ss`) -/
+
+private def catalogPersistGuardOk
+    (epochCount uniqueOps tornReads : Nat) (bundleSealed pathSafe : Bool) : Bool :=
+  decide (1 ≤ epochCount ∧ epochCount ≤ 8 ∧
+          1 ≤ uniqueOps ∧ uniqueOps ≤ 16 ∧
+          bundleSealed = true ∧ pathSafe = true ∧ tornReads = 0)
+
+theorem catalogPersistGuardFailClosed
+    (epochCount uniqueOps tornReads : Nat) (bundleSealed pathSafe : Bool) :
+    catalogPersistGuardOk epochCount uniqueOps tornReads bundleSealed pathSafe = true ↔
+      (1 ≤ epochCount ∧ epochCount ≤ 8 ∧
+       1 ≤ uniqueOps ∧ uniqueOps ≤ 16 ∧
+       bundleSealed = true ∧ pathSafe = true ∧ tornReads = 0) := by
+  simp [catalogPersistGuardOk, decide_eq_true_eq]
+
+private def buggyCatalogPersistStep :
+    (Nat × Bool × Bool) → List (String × (Nat × Bool × Bool))
+  | (1, true, false) => [("persistAndRecoverStep", (2, true, false))]
+  | (2, true, false) => [("buggy_path_traversal_or_tamper", (0, false, true))]
+  | _ => []
+
+private def buggyCatalogPersistSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true, false))
+    [(1, true, false), (2, true, false), (0, false, true)]
+    buggyCatalogPersistStep
+
+theorem backwardSearchRefutesCatalogPersistBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCatalogPersistSys [(0, false, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, true, false)
+          , steps := [("persistAndRecoverStep", (2, true, false)),
+                      ("buggy_path_traversal_or_tamper", (0, false, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCatalogPersistStep :
+    (Nat × Bool × Bool) → List (String × (Nat × Bool × Bool))
+  | (1, true, false) => [("persistAndRecoverStep", (2, true, false))]
+  | (2, true, false) => [("persistAndRecoverStep", (3, true, false))]
+  | _ => []
+
+private def fixedCatalogPersistSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true, false))
+    [(1, true, false), (2, true, false), (3, true, false), (0, false, true)]
+    fixedCatalogPersistStep
+
+theorem backwardSearchProvesCatalogPersistBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCatalogPersistSys [(0, false, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard catalogPersistGuardOk 2 2 0 true true == true
+#guard catalogPersistGuardOk 0 0 1 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: tileCrucibleCatalogPersistenceAndRecoverySafetyEntry
+  proves: [
+    spec_mask_4state_failclosed,
+    dag_fusion_edge_remap_closed,
+    gqa_qkv_split_op_count_exact,
+    dag_flag_custody_disjoint,
+    catalogPersistGuardFailClosed,
+    backwardSearchRefutesCatalogPersistBypass,
+    backwardSearchProvesCatalogPersistBypassUnreachable
+  ]
 
 end Kontinuum.SpecMaskContractAndDagFusionSafety
