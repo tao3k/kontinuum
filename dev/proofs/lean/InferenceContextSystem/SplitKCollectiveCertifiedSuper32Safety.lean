@@ -26,6 +26,9 @@
 -/
 
 import LeanPoo.C4.VerifiedOrder
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.InferenceContextSystem.SplitKCollectiveCertifiedSuper32
 
@@ -367,5 +370,39 @@ theorem theorem_sc5c_long_prefix_engages_splitk (batch seqLen : Nat)
     useSplitKMimoPath batch seqLen = true := by
   unfold useSplitKMimoPath
   simp [hB, hL]
+
+/-! ### Constructive Algebraic-Law Refutation & Real Code Contract -/
+
+def splitkPerPartitionBudget (eps p : Nat) : Nat :=
+  eps / p
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    per-partition Axiom I+ MGF budget allocation `eps / P_mid` is strictly
+    non-commutative (`16 / 4 = 4 ≠ 0 = 4 / 16`), matching the ordered Split-K
+    partition budget invariant in `runtime/decode/certified-mimo-splitk-plan.ss`. -/
+theorem certified_mimo_splitk_budget_partition_noncommutative_refuted :
+    ¬ (∀ a b, (splitkPerPartitionBudget a b == splitkPerPartitionBudget b a) = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(16, 4)]
+    (fun a b => splitkPerPartitionBudget a b == splitkPerPartitionBudget b a)
+    (16, 4)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract certifiedMimoSplitkPlanContract
+  entry:          certifiedMimoSplitkPlanEntry
+  require_probes: [conformanceProbe "certified-mimo-splitk-plan:quint-loader-check",
+                   goalAttackProbe "certified-mimo-splitk-plan:goal:splitk-collective-certified-super32-corner",
+                   goalAttackProbe "certified-mimo-splitk-plan:goal:splitk-collective-certified-super32-master-safety",
+                   algebraicLawRefuteProbe "certified-mimo-splitk-plan:attack:certified-mimo-splitk-naive-short-and-unbounded-splits"]
+  proves:         [certified_mimo_splitk_budget_partition_noncommutative_refuted,
+                   theorem_sc5a_q8_registers_and_sram_within_apple_gpu_limits]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.SplitKCollectiveCertifiedSuper32

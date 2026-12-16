@@ -36,7 +36,8 @@
       "epistemic-direct-mount-fanout",
       "epistemic-causal-world-bridge",
       "epistemic-multi-stratum-composition",
-      "epistemic-radix-batch-tenant"
+      "epistemic-radix-batch-tenant",
+      "think-deduction"
     ]
   }
 }

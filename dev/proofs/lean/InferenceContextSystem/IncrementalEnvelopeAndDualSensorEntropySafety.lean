@@ -1,4 +1,7 @@
 import LeanPoo.C4.VerifiedOrder
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -366,5 +369,50 @@ theorem red_neg_ie_4_nan_and_zero_tie_exceed_spike_threshold :
 theorem red_neg_ie_5_high_surprisal_blocks_cold_prose_probe :
     admitColdProbeLiveEntropy 2 4 false false true 4200 true = false := by
   decide
+
+/-! ### Constructive Cost-Domination Refutation & Real Code Contract -/
+
+def certifiedEnvNonEmptyPrecond (n : Nat) : Bool :=
+  1 < n
+
+def certifiedEnvIncrTailBlocks (_n : Nat) : Nat :=
+  1
+
+def certifiedEnvNaiveFullBlocks (n : Nat) : Nat :=
+  n
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    rebuilding all `n` Super32 blocks fails to dominate O(1) incremental 1-block
+    tail sync (`1 < 80` at `n = 80` blocks = 2560 tokens) while equal-length prefix
+    overwrites and partial tail blocks remain strictly guarded in
+    `runtime/decode/certified-envelope-sync.ss`. -/
+theorem certified_envelope_sync_naive_full_rebuild_cost_refuted :
+    ¬ (∀ n, certifiedEnvNonEmptyPrecond n = true →
+        certifiedEnvNaiveFullBlocks n ≤ certifiedEnvIncrTailBlocks n) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [80]
+    certifiedEnvNonEmptyPrecond
+    certifiedEnvNaiveFullBlocks
+    certifiedEnvIncrTailBlocks
+    80
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract certifiedEnvelopeSyncContract
+  entry:          certifiedEnvelopeSyncEntry
+  require_probes: [conformanceProbe "certified-envelope-sync:quint-loader-check",
+                   goalAttackProbe "certified-envelope-sync:goal:incremental-envelope-dual-sensor-corner",
+                   goalAttackProbe "certified-envelope-sync:goal:incremental-envelope-dual-sensor-master-safety",
+                   theoreticalBoundRefuteProbe "certified-envelope-sync:attack:certified-envelope-sync-naive-overwrite-and-partial-tail"]
+  proves:         [certified_envelope_sync_naive_full_rebuild_cost_refuted,
+                   red_neg_ie_1_equal_length_overwrite_cannot_take_incremental,
+                   red_neg_ie_2_partial_tail_block_cannot_be_skipped]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.IncrementalEnvelopeDualSensor

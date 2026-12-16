@@ -115,7 +115,11 @@
                "naive-raw-kv-concat-and-stale-cone-match-law25-policy"
                "naive-arrival-batch-and-cross-tenant-reuse-dominate-radix-c4"
                "naive-sequential-concat-preserves-orthogonal-sibling-commutativity"
-               "naive-f32-inflation-matches-prepacked-q8-simd-tile-bytes"))
+               "naive-f32-inflation-matches-prepacked-q8-simd-tile-bytes"
+               "naive-early-close-and-uncertified-projection-match-bitemporal-deduction"
+               "naive-incremental-sync-skips-prefix-overwrite-and-partial-tail-block"
+               "naive-unbounded-splitk-and-short-seq-admission-match-mimo-plan"
+               "naive-double-release-and-split-brain-takeover-match-credit-stock"))
      +EXT4-SHARD+)
     (else #f)))
 

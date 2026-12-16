@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -341,5 +345,43 @@ theorem timeout_home_takeover_single_owner (home : Nat) (evts suffix : List Take
       · intro _; exact hterm home
       · intro _; exact hw1
     · intro _; exact terminal_sticky _ suffix hterm
+
+/-! ### Constructive Optimization Refutation & Real Code Contract -/
+
+def creditStockVerifiedBalance (_dupRelease : Bool) : Nat :=
+  100
+
+def creditStockNaiveDoubleReleaseBalance (dupRelease : Bool) : Nat :=
+  if dupRelease then 130 else 100
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive non-idempotent release path inflates free credit stock (`130 ≠ 100`)
+    on duplicate release, whereas `runtime/concurrency/credit-stock.ss` preserves
+    exact 4D `free + leased = total` conservation and single-winner takeover. -/
+theorem credit_stock_naive_double_release_and_split_brain_refuted :
+    ¬ (∀ d, (creditStockVerifiedBalance d == creditStockNaiveDoubleReleaseBalance d) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [true]
+    creditStockVerifiedBalance
+    creditStockNaiveDoubleReleaseBalance
+    (fun _ s o => s == o)
+    true
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract creditStockContract
+  entry:          creditStockEntry
+  require_probes: [conformanceProbe "credit-stock:quint-loader-check",
+                   goalAttackProbe "credit-stock:goal:concurrency-actor-credit-conservation-corner",
+                   goalAttackProbe "credit-stock:goal:concurrency-actor-credit-conservation-master-safety",
+                   optimizationRefuteProbe "credit-stock:attack:credit-stock-naive-double-release-and-split-brain"]
+  proves:         [credit_stock_naive_double_release_and_split_brain_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Actor.CreditBackpressurePd

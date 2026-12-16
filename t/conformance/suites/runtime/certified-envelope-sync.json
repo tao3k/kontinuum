@@ -1,0 +1,36 @@
+{
+  "name": "certified-envelope-sync",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "main": "ics_incremental_envelope_dual_sensor_spec",
+  "sources": [
+    "runtime/decode/certified-envelope-sync.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/certified-envelope-sync-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "incremental-envelope-dual-sensor-corner",
+      "predicate": "fullBuilds >= 1 and incrBuilds >= 1 and prefixOverwriteBypassErr == 0 and partialBlockSkipErr == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "incremental-envelope-dual-sensor-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "certified-envelope-sync-naive-overwrite-and-partial-tail"
+    }
+  ]
+}

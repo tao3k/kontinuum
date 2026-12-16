@@ -23,7 +23,11 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multi-stratum-composition-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-radix-batch-tenant-policy
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
-        :tao3k/kontinuum/std/ops/simd-kernels)
+        :tao3k/kontinuum/std/ops/simd-kernels
+        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+        :tao3k/kontinuum/runtime/decode/certified-envelope-sync
+        :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
+        :tao3k/kontinuum/runtime/concurrency/credit-stock)
 
 ;; Witness #69 (`causal-abduction-loop`):
 ;; Naive argmax belief-world selection executes divergent action safe only in the
@@ -399,6 +403,122 @@
         (displayln "[WITNESS-UNREJECTED] got-q8=" got-q8 " got-f32=" got-f32)
         (exit 0)))))
 
+;; Witness #81 (`think-deduction`):
+;; Naive early think close under uncertified projection, open frontier with
+;; contradictions, or net-negative gain is rejected by real `ascent-deduce-certified-think-state`,
+;; and high-churn retraction is rejected by `ascent-use-dred-incremental?`.
+(def (replay-think-deduction-naive-early-close-and-uncertified wit)
+  (let* ((mode (string->symbol (jref wit "projectionMode")))
+         (est  (jint (jref wit "estRemaining")))
+         (inj  (jint (jref wit "injectCost")))
+         (ans  (jint (jref wit "answerOverhead")))
+         (aff  (jint (jref wit "affectedEdges")))
+         (ctrk (jint (jref wit "cTrack")))
+         (tot  (jint (jref wit "totalEdges")))
+         (sp   (make-ascent-think-spec '((s p0 v)) '((p0 p1)) '((p1 bad)) '((s p1 v))))
+         (v1   (ascent-deduce-certified-think-state sp '() mode 50 1 1))
+         (v2   (ascent-deduce-certified-think-state sp '() 'decision-head 50 1 1 #f #f #f))
+         (v3   (ascent-deduce-certified-think-state sp '() 'decision-head est inj ans))
+         (dred (ascent-use-dred-incremental? aff ctrk tot)))
+    (if (and (eq? (ascent-think-verdict-action v1) 'uncertified-projection-blocked)
+             (eq? (ascent-think-verdict-action v2) 'await-frontier-closed)
+             (eq? (ascent-think-verdict-action v3) 'net-negative-short-circuit-blocked)
+             (not dred))
+      (begin
+        (displayln "[WITNESS-REJECTED] think-deduction actions="
+                   (list (ascent-think-verdict-action v1)
+                         (ascent-think-verdict-action v2)
+                         (ascent-think-verdict-action v3))
+                   " dred=" dred)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] v1=" (ascent-think-verdict-action v1)
+                   " v2=" (ascent-think-verdict-action v2)
+                   " v3=" (ascent-think-verdict-action v3) " dred=" dred)
+        (exit 0)))))
+
+;; Witness #82 (`certified-envelope-sync`):
+;; Equal-length prefix overwrite MUST trigger `'full-rebuild`, and partial tail
+;; block `3503 -> 3520` MUST sync `[109 .. 110)` (1 tail block < 110 full blocks).
+(def (replay-certified-envelope-sync-naive-overwrite-and-partial wit)
+  (let* ((opos (jint (jref wit "overwritePos")))
+         (cpep (jint (jref wit "curPrefixEpoch")))
+         (epep (jint (jref wit "envPrefixEpoch")))
+         (pidx (jint (jref wit "partialIndexed")))
+         (ppos (jint (jref wit "partialPos")))
+         (sb   (jint (jref wit "expectedStartBlk")))
+         (eb   (jint (jref wit "expectedEndBlk")))
+         (r1   (plan-incremental-env-sync opos opos cpep epep 8 7 1 1))
+         (r2   (plan-incremental-env-sync pidx ppos 1 1 9 7 1 1)))
+    (if (and (eq? r1 'full-rebuild)
+             (pair? r2)
+             (fx= (car r2) sb)
+             (fx= (cdr r2) eb)
+             (fx< (fx- (cdr r2) (car r2)) eb))
+      (begin
+        (displayln "[WITNESS-REJECTED] certified-envelope-sync overwrite=" r1 " tail=" r2)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] r1=" r1 " r2=" r2)
+        (exit 0)))))
+
+;; Witness #83 (`certified-mimo-splitk-plan`):
+;; Short sequence `< 1024` and `B = 0` are rejected by `certified-mimo-use-splitk?`,
+;; while exact & middle split selectors stay bounded by `maxMidSplits` and `maxTotalSplits`.
+(def (replay-certified-mimo-splitk-naive-short-and-unbounded wit)
+  (let* ((sseq (jint (jref wit "shortSeqLen")))
+         (lseq (jint (jref wit "longSeqLen")))
+         (nmid (jint (jref wit "nMid")))
+         (nkv  (jint (jref wit "nKv")))
+         (gsz  (jint (jref wit "gsize")))
+         (b    (jint (jref wit "batch")))
+         (hd   (jint (jref wit "headDim")))
+         (maxm (jint (jref wit "maxMidSplits")))
+         (maxt (jint (jref wit "maxTotalSplits")))
+         (u1   (certified-mimo-use-splitk? b sseq))
+         (u2   (certified-mimo-use-splitk? 0 lseq))
+         (pm   (certified-mimo-select-mid-splits nmid nkv gsz b hd))
+         (pe   (certified-mimo-select-exact-splits lseq nkv gsz b hd)))
+    (if (and (not u1) (not u2)
+             (fx>= pm 1) (fx<= pm maxm)
+             (fx>= pe 1) (fx<= pe maxt)
+             (fx<= (fx+ pm 1) maxt))
+      (begin
+        (displayln "[WITNESS-REJECTED] certified-mimo-splitk-plan short=" u1
+                   " pm=" pm " pe=" pe)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] u1=" u1 " u2=" u2 " pm=" pm " pe=" pe)
+        (exit 0)))))
+
+;; Witness #84 (`credit-stock`):
+;; Double release is idempotent (preserves `free + leased = total`) and late
+;; completion after single-winner takeover is strictly blocked.
+(def (replay-credit-stock-naive-double-release-and-split-brain wit)
+  (let* ((lg   (new-credit-ledger 8))
+         (cap  (make-stock-4d (jint (jref wit "capHost")) (jint (jref wit "capDev"))
+                              (jint (jref wit "capBatch")) (jint (jref wit "capKv"))))
+         (need (make-stock-4d (jint (jref wit "needHost")) (jint (jref wit "needDev"))
+                              (jint (jref wit "needBatch")) (jint (jref wit "needKv"))))
+         (_    (credit-ledger-set-capacity! lg "n1" cap)))
+    (let-values (((ls _v) (credit-lease-acquire! lg "n1" "r1" need)))
+      (let* ((rel1 (credit-lease-release! lg ls))
+             (rel2 (credit-lease-release! lg ls))
+             (cons? (credit-ledger-all-conserved? lg))
+             (tr   (new-takeover-tracker 8)))
+        (flight-register! tr "f-dup" "node-dead" 1 'd)
+        (let* ((tk   (flight-try-takeover! tr "f-dup" "node-dead" "node-live" 2))
+               (late (flight-try-complete! tr "f-dup" "node-dead")))
+          (if (and rel1 (not rel2) cons? tk (not late))
+            (begin
+              (displayln "[WITNESS-REJECTED] credit-stock double-rel=" rel2
+                         " conserved=" cons? " late-complete=" late)
+              (exit 1))
+            (begin
+              (displayln "[WITNESS-UNREJECTED] rel1=" rel1 " rel2=" rel2
+                         " cons=" cons? " tk=" tk " late=" late)
+              (exit 0))))))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -426,6 +546,14 @@
        (replay-context-algebra-ir-naive-noncommutative-sibling wit))
       ((string=? prop "naive-f32-inflation-matches-prepacked-q8-simd-tile-bytes")
        (replay-simd-kernels-naive-unpacked-quant-and-stride wit))
+      ((string=? prop "naive-early-close-and-uncertified-projection-match-bitemporal-deduction")
+       (replay-think-deduction-naive-early-close-and-uncertified wit))
+      ((string=? prop "naive-incremental-sync-skips-prefix-overwrite-and-partial-tail-block")
+       (replay-certified-envelope-sync-naive-overwrite-and-partial wit))
+      ((string=? prop "naive-unbounded-splitk-and-short-seq-admission-match-mimo-plan")
+       (replay-certified-mimo-splitk-naive-short-and-unbounded wit))
+      ((string=? prop "naive-double-release-and-split-brain-takeover-match-credit-stock")
+       (replay-credit-stock-naive-double-release-and-split-brain wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT4] " prop)
        (exit 0)))))

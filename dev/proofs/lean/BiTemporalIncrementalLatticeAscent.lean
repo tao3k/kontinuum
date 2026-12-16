@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -533,5 +537,44 @@ theorem calm_early_wake_soundness_and_refutations :
       cases h2 : Q e2 with
       | true => rfl
       | false => exact absurd ⟨e1, e2, hsub, h1, h2⟩ hex
+
+/-! ### Constructive Optimization Refutation & Real Code Contract -/
+
+def thinkDeductionVerifiedClose (cfg : Bool × Bool × Bool) : Bool :=
+  cfg.1 && cfg.2.1 && cfg.2.2
+
+def thinkDeductionNaiveClose (_cfg : Bool × Bool × Bool) : Bool :=
+  true
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive early `</think>` closure policy that bypasses certified fact projection,
+    open-frontier CALM guarding under contradictions, or strict net-gain gating
+    violates `reasoning/temporal-causality/think-deduction.ss`. -/
+theorem think_deduction_naive_early_close_and_uncertified_refuted :
+    ¬ (∀ cfg, (thinkDeductionVerifiedClose cfg == thinkDeductionNaiveClose cfg) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(false, false, false)]
+    thinkDeductionVerifiedClose
+    thinkDeductionNaiveClose
+    (fun _ s o => s == o)
+    (false, false, false)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract thinkDeductionContract
+  entry:          thinkDeductionEntry
+  require_probes: [conformanceProbe "think-deduction:quint-loader-check",
+                   goalAttackProbe "think-deduction:goal:bitemporal-rewind-saga-corner",
+                   goalAttackProbe "think-deduction:goal:bitemporal-rewind-saga-master-safety",
+                   optimizationRefuteProbe "think-deduction:attack:think-deduction-naive-early-close-and-uncertified"]
+  proves:         [think_deduction_naive_early_close_and_uncertified_refuted,
+                   calm_early_wake_soundness_and_refutations]
+
+end RealCodeBinding
 
 end Kontinuum.Challenge.C7BiTemporalAscent

@@ -495,6 +495,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "simd-kernels:goal:cpu-simd-frontier-quant-unpack-corner",
                      goalAttackProbe "simd-kernels:goal:cpu-simd-frontier-quant-master-safety",
                      theoreticalBoundRefuteProbe "simd-kernels:attack:simd-kernels-naive-unpacked-quant-and-stride"]
+  bind: thinkDeductionProtocol entry: thinkDeductionEntry
+    require_probes: [conformanceProbe "think-deduction:quint-loader-check",
+                     goalAttackProbe "think-deduction:goal:bitemporal-rewind-saga-corner",
+                     goalAttackProbe "think-deduction:goal:bitemporal-rewind-saga-master-safety",
+                     optimizationRefuteProbe "think-deduction:attack:think-deduction-naive-early-close-and-uncertified"]
+  bind: certifiedEnvelopeSyncProtocol entry: certifiedEnvelopeSyncEntry
+    require_probes: [conformanceProbe "certified-envelope-sync:quint-loader-check",
+                     goalAttackProbe "certified-envelope-sync:goal:incremental-envelope-dual-sensor-corner",
+                     goalAttackProbe "certified-envelope-sync:goal:incremental-envelope-dual-sensor-master-safety",
+                     theoreticalBoundRefuteProbe "certified-envelope-sync:attack:certified-envelope-sync-naive-overwrite-and-partial-tail"]
+  bind: certifiedMimoSplitkPlanProtocol entry: certifiedMimoSplitkPlanEntry
+    require_probes: [conformanceProbe "certified-mimo-splitk-plan:quint-loader-check",
+                     goalAttackProbe "certified-mimo-splitk-plan:goal:splitk-collective-certified-super32-corner",
+                     goalAttackProbe "certified-mimo-splitk-plan:goal:splitk-collective-certified-super32-master-safety",
+                     algebraicLawRefuteProbe "certified-mimo-splitk-plan:attack:certified-mimo-splitk-naive-short-and-unbounded-splits"]
+  bind: creditStockProtocol entry: creditStockEntry
+    require_probes: [conformanceProbe "credit-stock:quint-loader-check",
+                     goalAttackProbe "credit-stock:goal:concurrency-actor-credit-conservation-corner",
+                     goalAttackProbe "credit-stock:goal:concurrency-actor-credit-conservation-master-safety",
+                     optimizationRefuteProbe "credit-stock:attack:credit-stock-naive-double-release-and-split-brain"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExt

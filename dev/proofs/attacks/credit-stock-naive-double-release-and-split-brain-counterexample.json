@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "credit-stock",
+  "kind": "optimization-refinement",
+  "property": "naive-double-release-and-split-brain-takeover-match-credit-stock",
+  "witness": {
+    "capHost": 200,
+    "capDev": 100,
+    "capBatch": 4,
+    "capKv": 32,
+    "needHost": 30,
+    "needDev": 40,
+    "needBatch": 1,
+    "needKv": 10
+  },
+  "expected": "naive non-idempotent double release inflates free stock and late completion after takeover succeeds",
+  "actual": "credit-lease-release! blocks duplicate release preserving free+leased=total conservation while flight-try-complete! fails closed after flight-try-takeover! claims single-winner ownership"
+}

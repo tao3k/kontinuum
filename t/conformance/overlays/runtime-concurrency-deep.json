@@ -54,7 +54,10 @@
       "tile-geometry-plans-and-recurrent-safety",
       "tile-mma-warp-grid-and-register-stream-safety",
       "tool-call-compiler-contract-safety",
-      "context-algebra-ir"
+      "context-algebra-ir",
+      "certified-envelope-sync",
+      "certified-mimo-splitk-plan",
+      "credit-stock"
     ]
   }
 }
