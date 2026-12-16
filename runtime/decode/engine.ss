@@ -21,7 +21,8 @@
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-                 trace-jit-graft-budget trace-jit-observe-admissible?)
+                 trace-jit-graft-budget trace-jit-observe-admissible?
+                 speculative-cold-suffix-min-n speculative-cold-suffix-wave-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
                  silicon-entropy-sanitize-mbits entropy-feedback-govern-gamma)
         (only-in :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
@@ -64,7 +65,7 @@
   next-governor-gamma
   ;; Pluggable Multi-Platform Backend & Engine Lifecycle
   (struct-out decode-backend)
-  decode-backend-recurrent?
+  decode-backend-recurrent? decode-backend-has-moe?
   decode-backend-update-lmhead-seeds!
   decode-backend-pruner-stats
   decode-backend-enable-certified-moe-sparse! decode-backend-disable-certified-moe-sparse! decode-backend-moe-sparse-stats
@@ -205,11 +206,7 @@
   final: #t
   id: tao3k/kontinuum#decode-backend)
 
-(defstruct %backend-meta
-  ((recurrent? : :boolean)
-   (has-ple?   : :boolean)
-   actuator)
-  final: #t)
+(defstruct %backend-meta ((recurrent? : :boolean) (has-moe? : :boolean) (has-ple? : :boolean) actuator) final: #t)
 
 (def +backend-meta-gate+  (make-completion-fifo-gate 'decode-backend-meta))
 (def +backend-meta-table+ (make-hash-table-eq weak-keys: #t))
@@ -218,13 +215,9 @@
   (with-completion-fifo-gate +backend-meta-gate+
     (hash-get +backend-meta-table+ bk)))
 
-(def (decode-backend-recurrent? bk)
-  (let ((m (%backend-meta-ref bk)))
-    (and m (%backend-meta-recurrent? m))))
-
-(def (decode-backend-has-ple? bk)
-  (let ((m (%backend-meta-ref bk)))
-    (and m (%backend-meta-has-ple? m))))
+(def (decode-backend-recurrent? bk) (let ((m (%backend-meta-ref bk))) (and m (%backend-meta-recurrent? m))))
+(def (decode-backend-has-moe? bk)   (let ((m (%backend-meta-ref bk))) (and m (%backend-meta-has-moe? m))))
+(def (decode-backend-has-ple? bk)   (let ((m (%backend-meta-ref bk))) (and m (%backend-meta-has-ple? m))))
 
 (def (decode-backend-update-lmhead-seeds! bk tok-list)
   (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
@@ -267,6 +260,7 @@
          (pref-sn? (profile-prefer-snap-over-ro-gdn? prof))
          (inl-sn?  (and (.@ actuator inline-recur-snap?) #t))
          (has-rec? (.call actuator .has-recurrent?))
+         (has-moe? (and (.has? actuator .has-moe?) (.call actuator .has-moe?)))
          (has-ple? (.call actuator .has-ple?))
          ;; Zero-Blit Tree-WY GDN unlocks EmmuKvBranchingTree. on GDN models without PLE!
          (kvp      (or kv-proto (if (and has-rec? has-ple?) EmmuKvLinearChain. EmmuKvBranchingTree.)))
@@ -335,7 +329,7 @@
      eos-ids)))
       (with-completion-fifo-gate +backend-meta-gate+
         (hash-put! +backend-meta-table+ bk
-                   (make-%backend-meta (and has-rec? #t) (and has-ple? #t) actuator)))
+                   (make-%backend-meta (and has-rec? #t) (and has-moe? #t) (and has-ple? #t) actuator)))
       bk))))
 
 ;; -------------------------------------------------------------------------
@@ -390,7 +384,7 @@
            (gov  (if (entropy-tree-governor? egov)
                    egov
                    (create-entropy-tree-governor
-                     2380000000.0 #f (decode-backend-recurrent? backend)))))
+                     2380000000.0 (decode-backend-has-moe? backend) (decode-backend-recurrent? backend)))))
       (make-%decode-engine strat backend (make-suffix-drafter smin smax 8192) ig
                            (make-s32vector (max 1 mb) 0) (make-s32vector (max 1 mb) -1)
                            (make-s32vector (max 1 mb) 0) 0 0 (make-empty-hot-suffix 0)
@@ -418,27 +412,14 @@
 (def (%eos? tok eos-ids)
   (and (pair? eos-ids) (memv tok eos-ids) #t))
 
-;; Confidence-gated zero-regret suffix minimum n-gram floor & probe cap:
-;;   - When Native MTP is attached & enabled, raise the suffix floor to `>= 4`-gram
-;;     so English/prose 2-grams and 3-grams never interrupt high-accuracy MTP (`B=2..3`),
-;;     while exact code/editing repeats (`>= 4`-gram) still jump immediately to wide waves!
-;;   - Without Native MTP, starts at `max(smin, 3)` on a cold stream so coding/editing
-;;     hits on the first 3-gram, while 2 consecutive cold misses jump to `6`-gram lockout.
+;; Pure SSOT Maxwell's Demon cold-suffix anchor floor (`SAC-37`).
 (def (%effective-suffix-min-n (eng : %decode-engine))
-  (let* ((strat    (%decode-engine-strategy eng))
-         (bk       (%decode-engine-backend eng))
-         (has-mtp? (and (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk) #t))
-         (smin     (.@ strat suffix-min-n))
-         (smax     (.@ strat suffix-max-n))
-         (streak   (%decode-engine-suffix-miss-streak eng))
-         (cold?    (= (%decode-engine-suffix-hits eng) 0))
-         (base     (cond
-                     (has-mtp? (max smin 4))
-                     (cold?    (max smin 3))
-                     (else     smin))))
-    (if (and cold? (>= streak 2))
-      (min smax (max 6 (+ base (* 2 streak))))
-      (min smax (+ base streak)))))
+  (let* ((strat (%decode-engine-strategy eng)) (bk (%decode-engine-backend eng)))
+    (speculative-cold-suffix-min-n
+      (.@ strat suffix-min-n) (.@ strat suffix-max-n)
+      (and (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk) #t)
+      (decode-backend-recurrent? bk) (decode-backend-has-moe? bk)
+      (%decode-engine-suffix-hits eng) (%decode-engine-suffix-miss-streak eng))))
 
 (def (%effective-suffix-cap (eng : %decode-engine) (cap-g : :fixnum))
   (let ((hits   (%decode-engine-suffix-hits eng))
@@ -678,8 +659,14 @@
                    ;; EntropyTreeGovernor cold-probe gate: collapse negative-ROI cold
                    ;; short-match suffix probes cleanly to `B* = 1`.
                    (cold-ok?      (or (<= raw-B 1) (not used-suffix?)
-                                      (entropy-governor-admit-cold-probe?
-                                        egov eff-mn raw-B (> (%decode-engine-suffix-hits eng) 0) #f)))
+                                      (and (entropy-governor-admit-cold-probe?
+                                             egov eff-mn raw-B (> (%decode-engine-suffix-hits eng) 0) #f)
+                                           (speculative-cold-suffix-wave-admissible?
+                                             raw-B eff-mn rec? (decode-backend-has-moe? bk)
+                                             (%decode-engine-suffix-hits eng)
+                                             (entropy-tree-governor-live-h-valid? egov)
+                                             (inexact->exact (round (* (entropy-tree-governor-live-h-ewma egov) 1000.0)))
+                                             (inexact->exact (round (* (entropy-governor-tau-for-width egov raw-B) 1000.0)))))))
                    (dlen          (if cold-ok? raw-dlen 0))
                    (B             (if cold-ok? raw-B 1)))
             (if (= B 1)

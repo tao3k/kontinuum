@@ -219,9 +219,9 @@
                        (rewriter-stack-upgrade-deferred-arena!
                          c4 prog tenc 0 avail 8192 allow-sync-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
                (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
-               (_pw  (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: allow-sync-pack? gdn-pool-opt: pool))
                (act  (make-metal-wave-actuator prog))
                (_prn (slot-natural-fork-enable-pruner-quiescent! act 0 avail 8192))
+               (_pw  (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
                (b    (make-actuator-decode-backend act (model-session-eos-ids rt) (model-session-mtp-draft-fn rt) #f
                        (lambda (na lslot . rest) (apply model-session-mtp-advance! rt na lslot rest)) #f #f use-span?)))
           (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)

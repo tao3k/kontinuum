@@ -30,7 +30,8 @@
                  turn-allow-sync-arena-pack?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  deferred-arena-upgrade-admissible?
-                 lightweight-accel-floor-ram-mb)
+                 lightweight-accel-floor-ram-mb
+                 dense-pvm-live-profile)
         (only-in :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
                  certified-attention-upgrade-admissible?
                  entropy-sensor-attach-admissible?)
@@ -290,8 +291,10 @@
                             (display-exception e (host-console-error-port))
                             #f)
                           (lambda ()
-                            (let ((b (persistent-megakernel-bank-create!
-                                       prog q4gpu-arena: q4ar)))
+                            (let* ((prof (dense-pvm-live-profile #t has-moe?))
+                                   (b    (and (not (eq? prof 'disabled))
+                                              (persistent-megakernel-bank-create!
+                                                prog profile: prof q4gpu-arena: q4ar))))
                               (when (persistent-megakernel-bank? b)
                                 (c4-rewriter-stack-set-pvm! stack tenc b))
                               b))))))
@@ -350,8 +353,10 @@
                                              (display-exception e (host-console-error-port))
                                              #f)
                                            (lambda ()
-                                             (let ((b (persistent-megakernel-bank-create!
-                                                        prog q4gpu-arena: q4ar)))
+                                             (let* ((prof (dense-pvm-live-profile #t has-moe?))
+                                                    (b    (and (not (eq? prof 'disabled))
+                                                               (persistent-megakernel-bank-create!
+                                                                 prog profile: prof q4gpu-arena: q4ar))))
                                                (when (persistent-megakernel-bank? b)
                                                  (c4-rewriter-stack-set-pvm! stack tenc b))
                                                b))))))

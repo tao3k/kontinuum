@@ -11,6 +11,8 @@
 
 (import (only-in :clan/poo/object .o .@ .call)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-os-telemetry-u64!)
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 exact-pruner-wave-admissible?)
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
@@ -234,6 +236,7 @@
           (lambda ()
             (let ((p (or (atomic-box-ref prn-box)
                          (let ((np (exact-lmhead-pruner-create prog)))
+                           (when np (exact-lmhead-pruner-warmup-psos! np))
                            (and np (atomic-box-update! prn-box (lambda (cur) (or cur np))))))))
               (if p
                 (begin
@@ -263,6 +266,7 @@
           (lambda ((active-k 4) (strict-0ulp? #t))
             (let ((p (or (atomic-box-ref prn-box)
                          (let ((np (exact-lmhead-pruner-create prog)))
+                           (when np (exact-lmhead-pruner-warmup-psos! np))
                            (and np (atomic-box-update! prn-box (lambda (cur) (or cur np))))))))
               (if (not p)
                 #f
@@ -563,6 +567,7 @@
         .set-pos!:         (lambda (np) (gpu-prog-set-pos! prog np))
         .max-seq:          (lambda () (gpu-prog-max-seq prog))
         .has-recurrent?:   (lambda () (gpu-prog-has-recurrent? prog))
+        .has-moe?:         (lambda () (gpu-program-has-moe? prog))
         .has-ple?:         (lambda () (gpu-prog-has-ple? prog))
         .begin-wave!:      (lambda (toks n save-rec plan-u8 _epoch)
                              (let ((p (and (atomic-box-ref prn-on?) (atomic-box-ref prn-box))))
@@ -583,8 +588,9 @@
                                  (super32-layer-bank-prepare-wave!
                                    (:- s32 super32-layer-bank) (fx+ bp 1) bn tenc: tenc)))
                              (let ((p (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
-                               (if (and p (= lm 1) (= hi nops) (>= bn 1) (<= bn 8)
-                                        (< (graph-tape-encoder-shortlist-buf-id tenc) 0))
+                               (if (exact-pruner-wave-admissible?
+                                     (and p #t) (= lm 1) (= hi nops) bn
+                                     (>= (graph-tape-encoder-shortlist-buf-id tenc) 0))
                                  (let ((t0 (if (< lo (- nops 1))
                                              (graph-tape-submit-range! tenc lo (- nops 1) bn bp 0 akb)
                                              -1)))

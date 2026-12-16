@@ -42,7 +42,11 @@
   spine-slab-mt-anchor-spill-admissible?
   slot-prewarm-pruner-upgrade-needed?
   stratum-graph-cone-admissible?
-  agent-shield-turns-projection-admissible?)
+  agent-shield-turns-projection-admissible?
+  speculative-cold-suffix-min-n
+  speculative-cold-suffix-wave-admissible?
+  exact-pruner-wave-admissible?
+  dense-pvm-live-profile)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -651,3 +655,81 @@
        (fx<= spine-char-len out-char-len)
        (fx>= volatile-relocated 0)
        (fx>= late-sys-relocated 0)))
+
+;; Constitutional `54.02` Maxwell's Demon Cold-Suffix Floor (`SAC-37`):
+;; On a cold stream (`hits == 0`), recurrent GDN (`has-rec?`) and routed MoE
+;; (`has-moe?`) models pay elevated replay / coupon-collector wave cost (`tau >= 2.0x`),
+;; so cold suffix anchors start at `max(smin, 4)` (matching native MTP) and jump
+;; immediately to `6`-gram lockout on the FIRST cold miss (`streak >= 1`), while
+;; proven verbatim repetition (`hits > 0`) drops straight back to `smin`.
+(def (speculative-cold-suffix-min-n
+       (smin : :fixnum)
+       (smax : :fixnum)
+       (has-mtp? : :boolean)
+       (has-rec? : :boolean)
+       (has-moe? : :boolean)
+       (hits : :fixnum)
+       (streak : :fixnum)) => :fixnum
+  (let* ((lo   (fxmax 1 smin))
+         (hi   (fxmax lo smax))
+         (st   (fxmax 0 streak))
+         (cold? (fx<= hits 0))
+         (heavy? (or has-rec? has-moe?))
+         (base (cond
+                 ((or has-mtp? (and cold? heavy?)) (fxmax lo 4))
+                 (cold?                            (fxmax lo 3))
+                 (else                             lo))))
+    (if (and cold? (or (and heavy? (fx>= st 1)) (fx>= st 2)))
+      (fxmin hi (fxmax 6 (fx+ base (fx* 2 st))))
+      (fxmin hi (fx+ base st)))))
+
+;; Constitutional `54.02` Shannon Predictive Entropy & Maxwell's Demon Cold-Probe
+;; Gate (`SAC-38`): eliminates negative-ROI cold speculative suffix probes on
+;; high-surprisal prose (`live-h-mbits > 2500`, i.e., `> 2.50 bits`) or when
+;; recurrent/MoE observed relative wave cost exceeds `2.40x` (`obs-tau-milli > 2400`),
+;; while unconditionally preserving `B <= 1`, hot verbatim streaks (`hits > 0`),
+;; and strong `>= 6`-gram verbatim anchors.
+(def (speculative-cold-suffix-wave-admissible?
+       (cand-width : :fixnum)
+       (match-len : :fixnum)
+       (has-rec? : :boolean)
+       (has-moe? : :boolean)
+       (hits : :fixnum)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (obs-tau-milli : :fixnum)) => :boolean
+  (cond
+    ((or (fx<= cand-width 1) (fx> hits 0) (fx>= match-len 6))
+     #t)
+    ((and live-h-valid? (fx> live-h-mbits 2500))
+     #f)
+    ((and (or has-rec? has-moe?) (fx> obs-tau-milli 2400))
+     #f)
+    (else #t)))
+
+;; Constitutional `54.02` Exact Bitplane LM-Head Pruner Wave-Shape Guard (`SAC-39`):
+;; restricts `WaveActuator.` `.submit-op-range!` interception strictly to `B == 1`
+;; (eliminating the `B >= 2` 2-CB split and speculative survivor explosion where
+;; `survivors` jumps from `~29` to `> 17,000` on routed MoE verify-tree waves).
+(def (exact-pruner-wave-admissible?
+       (pruner-ready? : :boolean)
+       (run-lmhead? : :boolean)
+       (at-graph-end? : :boolean)
+       (batch-b : :fixnum)
+       (shortlist-active? : :boolean)) => :boolean
+  (and pruner-ready?
+       run-lmhead?
+       at-graph-end?
+       (fx= batch-b 1)
+       (not shortlist-active?)))
+
+;; Constitutional `54.02` Dense Live Persistent-Megakernel Profile Selector (`SAC-40`):
+;; mandates `'direct-proj` (`4,096 B` SRAM direct-grid + wide `B in [3..64]`
+;; barrier-free `RMSNorm + Tri-Proj QKV`) on dense `Q4_0_GPU` stacks, prohibiting
+;; `'full-pvm` auto-attachment that regresses dense `B = 1` latency.
+(def (dense-pvm-live-profile
+       (q4gpu-attached? : :boolean)
+       (has-moe? : :boolean)) => :symbol
+  (if (and q4gpu-attached? (not has-moe?))
+    'direct-proj
+    'disabled))

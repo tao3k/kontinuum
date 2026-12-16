@@ -704,4 +704,33 @@
             (check (>= (hash-get tel "dred_nodes_defeated") 2) => #t)
             (check (>= (hash-get tel "dred_cone_rejects") 1) => #t)
             (check (hash-get tel "shielded_requests") => 2)
-            (check (>= (hash-get tel "volatile_blocks_relocated") 2) => #t)))))))
+            (check (>= (hash-get tel "volatile_blocks_relocated") 2) => #t)))))
+
+    (test-case "18. SAC-37..40 live B=1 & M-Cone decode efficiency invariants (Maxwell cold-suffix, B=1-only pruner, direct-proj dense PVM)"
+      ;; SAC-37: cold recurrent/MoE anchors start at >= 4-gram and lock to >= 6-gram on first miss; hot restores smin
+      (check (speculative-cold-suffix-min-n 3 16 #f #t #f 0 0) => 4)
+      (check (speculative-cold-suffix-min-n 3 16 #f #f #t 0 0) => 4)
+      (check (speculative-cold-suffix-min-n 3 16 #f #t #f 0 1) => 6)
+      (check (speculative-cold-suffix-min-n 3 16 #f #f #t 0 1) => 6)
+      (check (speculative-cold-suffix-min-n 3 16 #f #t #f 1 0) => 3)
+      (check (speculative-cold-suffix-min-n 3 16 #f #f #f 0 0) => 3)
+      (check (speculative-cold-suffix-min-n 3 16 #f #f #f 0 2) => 7)
+      (check (speculative-cold-suffix-min-n 3 5 #f #t #f 0 2) => 5)
+      ;; SAC-38: Maxwell's Demon cold-probe gate blocks high-surprisal / high-tau prose while preserving B=1, hot, and >=6-gram
+      (check (speculative-cold-suffix-wave-admissible? 1 3 #t #t 0 #t 4500 5000) => #t)
+      (check (speculative-cold-suffix-wave-admissible? 5 3 #t #f 0 #t 3200 1800) => #f)
+      (check (speculative-cold-suffix-wave-admissible? 4 3 #f #t 0 #f 0 3500) => #f)
+      (check (speculative-cold-suffix-wave-admissible? 5 4 #t #f 0 #f 0 2401) => #f)
+      (check (speculative-cold-suffix-wave-admissible? 5 4 #t #f 0 #f 0 2000) => #t)
+      (check (speculative-cold-suffix-wave-admissible? 5 6 #t #t 0 #t 4500 5000) => #t)
+      (check (speculative-cold-suffix-wave-admissible? 5 3 #t #t 1 #t 4500 5000) => #t)
+      ;; SAC-39: ExactBitplaneLmHeadPruner .submit-op-range! strictly B == 1 without shortlist
+      (check (exact-pruner-wave-admissible? #t #t #t 1 #f) => #t)
+      (check (exact-pruner-wave-admissible? #t #t #t 2 #f) => #f)
+      (check (exact-pruner-wave-admissible? #t #t #t 5 #f) => #f)
+      (check (exact-pruner-wave-admissible? #t #t #t 1 #t) => #f)
+      (check (exact-pruner-wave-admissible? #f #t #t 1 #f) => #f)
+      ;; SAC-40: Live dense Q4_0_GPU selects 'direct-proj (never 'full-pvm); MoE/unattached -> 'disabled
+      (check (dense-pvm-live-profile #t #f) => 'direct-proj)
+      (check (dense-pvm-live-profile #t #t) => 'disabled)
+      (check (dense-pvm-live-profile #f #f) => 'disabled))))
