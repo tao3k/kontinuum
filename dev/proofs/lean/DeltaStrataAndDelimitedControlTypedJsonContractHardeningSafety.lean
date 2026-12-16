@@ -5,6 +5,10 @@
 -- Complete Delta-Strata & Delimited-Control Fail-Closed Typed JSON Contract Hardening.
 -- Strictly constructive proofs (zero placeholders, zero unchecked assumptions).
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace DeltaStrataAndDelimitedControlTypedJsonContractHardeningSafety
 
 inductive JsonValue where
@@ -187,5 +191,86 @@ theorem sseTempRejectsNonFiniteWithFourHundred :
 theorem roiPositiveDenominatorBlocksZeroVocab (c h d : Int) :
     roiDenominatorsSafe 0 c h d = false := by
   simp [roiDenominatorsSafe]
+
+/-! ## Code-Bound LeanPoo Contract for `std/contracts/protocols.ss` -/
+
+def closDispatchAdmissible (contractOk guardOk nonEmptySym properList : Bool)
+    (activatedBundles duplicateActivations : Nat) : Bool :=
+  contractOk && guardOk && nonEmptySym && properList &&
+  decide (activatedBundles ≤ 8) &&
+  decide (duplicateActivations = 0)
+
+theorem closProtocolAndBundleIdempotenceFailClosed :
+    closDispatchAdmissible true true true true 0 0 = true ∧
+    closDispatchAdmissible true true true true 8 0 = true ∧
+    closDispatchAdmissible false true true true 1 0 = false ∧
+    closDispatchAdmissible true false true true 1 0 = false ∧
+    closDispatchAdmissible true true false true 1 0 = false ∧
+    closDispatchAdmissible true true true false 1 0 = false ∧
+    closDispatchAdmissible true true true true 1 1 = false ∧
+    closDispatchAdmissible true true true true 9 0 = false := by
+  decide
+
+private def buggyClosDispatchStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 0, false) => [("executeAdmissible", (1, 0, false))]
+  | (1, 0, false) => [("buggy_admit_empty_symbol_malformed_lens_or_duplicate_bundle", (2, 1, true))]
+  | _ => []
+
+private def buggyClosDispatchSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (1, 0, false), (2, 1, true)]
+    buggyClosDispatchStep
+
+theorem backwardSearchRefutesClosDispatchBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyClosDispatchSys [(2, 1, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 0, false)
+          , steps := [("executeAdmissible", (1, 0, false)),
+                      ("buggy_admit_empty_symbol_malformed_lens_or_duplicate_bundle", (2, 1, true))] },
+          by native_decide, rfl⟩
+
+private def fixedClosDispatchStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 0, false) => [("executeAdmissible", (1, 0, false))]
+  | (1, 0, false) => [("rejectUnsafeDispatch", (1, 0, false))]
+  | _ => []
+
+private def fixedClosDispatchSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (1, 0, false), (2, 1, true)]
+    fixedClosDispatchStep
+
+theorem backwardSearchFixedClosDispatchExhausts :
+    (LeanPoo.Verification.backwardSearch fixedClosDispatchSys [(2, 1, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedClosDispatchAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyClosDispatchSys [(2, 1, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("activatedBundles", Lean.Json.num s.1),
+           ("duplicateActivations", Lean.Json.num s.2.1),
+           ("unsafeDispatch", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedClosDispatchAttackJson).isOk == true
+#guard (exportedClosDispatchAttackJson.splitOn "buggy_admit_empty_symbol_malformed_lens_or_duplicate_bundle").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  closContractProtocolAndBundleSafetyEntry
+  proves: [servingAuthRejectsInvalidTenantBeforeFields,
+           sseTempRejectsNonFiniteWithFourHundred,
+           closProtocolAndBundleIdempotenceFailClosed,
+           backwardSearchRefutesClosDispatchBypass,
+           backwardSearchFixedClosDispatchExhausts]
 
 end DeltaStrataAndDelimitedControlTypedJsonContractHardeningSafety

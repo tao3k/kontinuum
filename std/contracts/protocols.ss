@@ -264,7 +264,14 @@
 ;; 4. Reactive Slot-Read Causal-Cone Lenses & Idempotent Bundle Registry
 ;; ============================================================================
 
+(def (%nonempty-symbol? s) => :boolean
+  (if (and (symbol? s) (fx> (string-length (symbol->string s)) 0))
+    #t
+    #f))
+
 (def (trace-slot-dependencies thunk)
+  (unless (procedure? thunk)
+    (error "trace-slot-dependencies: thunk must be a procedure" thunk))
   (let ((rev-keys '()))
     (let ((val (call-with-slot-read-observer
                  (lambda (sr)
@@ -275,10 +282,24 @@
       (values val (reverse rev-keys)))))
 
 (def (derive-prototype-with-lens proto (slot-key : :symbol) new-val)
+  (unless (object? proto)
+    (error "derive-prototype-with-lens: target must be a POO object" proto))
+  (unless (%nonempty-symbol? slot-key)
+    (error "derive-prototype-with-lens: slot-key must be a non-empty symbol" slot-key))
   (let ((lx (slot-lens slot-key)))
     (.call lx .set new-val proto)))
 
 (def (derive-prototype-with-slots proto (kv-alist : :list))
+  (unless (object? proto)
+    (error "derive-prototype-with-slots: target must be a POO object" proto))
+  (let check ((xs kv-alist))
+    (cond
+      ((null? xs) #t)
+      ((not (pair? xs))
+       (error "derive-prototype-with-slots: kv-alist must be a proper list" kv-alist))
+      ((not (and (pair? (car xs)) (%nonempty-symbol? (caar xs))))
+       (error "derive-prototype-with-slots: each entry must be (nonempty-symbol . val)" (car xs)))
+      (else (check (cdr xs)))))
   (let lp ((cur proto) (pairs kv-alist))
     (if (null? pairs)
       cur
@@ -287,11 +308,15 @@
             (cdr pairs))))))
 
 (def (causal-cone-affected? (dep-keys : :list) (mutated-keys : :list)) => :boolean
-  (let lp ((ms mutated-keys))
-    (cond
-      ((null? ms) #f)
-      ((memq (car ms) dep-keys) #t)
-      (else (lp (cdr ms))))))
+  (if (let lp ((ms mutated-keys))
+        (cond
+          ((null? ms) #f)
+          ((not (pair? ms))
+           (error "causal-cone-affected?: mutated-keys must be a proper list" mutated-keys))
+          ((memq (car ms) dep-keys) #t)
+          (else (lp (cdr ms)))))
+    #t
+    #f))
 
 (def ReactiveConfigLensMixin.
   (let ((%trace trace-slot-dependencies)
@@ -338,6 +363,11 @@
       release-now!)))
 
 (def (activate-contract-bundle-once! (bundle-id : :symbol) generic-binding bundle) => :boolean
+  (unless (%nonempty-symbol? bundle-id)
+    (error "activate-contract-bundle-once!: bundle-id must be a non-empty symbol" bundle-id))
+  (unless (and generic-binding bundle)
+    (error "activate-contract-bundle-once!: generic-binding and bundle must be non-false"
+           bundle-id generic-binding bundle))
   (if (memq bundle-id (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire)))
     #f
     (%call-with-bundle-registry-gate

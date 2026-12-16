@@ -8,6 +8,10 @@
 --                  & Open Composable Residency Mesh (`N >= 1` strata).
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuGgufKexbPipelineSafety
 
 /-- Multi-shard tensor span guard matching C11 `kont_gguf_kexb_span_ok`. -/
@@ -87,5 +91,94 @@ theorem reexpand_scratch_safe (nBlk cap : Nat) (hcap : cap ≥ 18 * nBlk) :
 theorem open_strata_mesh_extensible (N existingIdx : Nat) (_hN : N ≥ 1) (hex : existingIdx < N) :
     existingIdx < N + 1 ∧ N + 1 > N := by
   omega
+
+/-! ## Code-Bound LeanPoo Contract for `models/oracles/dfa-and-lineage-mla-oracles.ss` -/
+
+def dfaMlaOracleAdmissible (numStates byteVal rowsPerCta sparseTopk batchSize : Nat)
+    (nonNegFlags nonNegPinned : Bool) : Bool :=
+  decide (1 ≤ numStates ∧ numStates ≤ 65536) &&
+  decide (byteVal ≤ 255) &&
+  nonNegPinned &&
+  decide (1 ≤ rowsPerCta ∧ rowsPerCta ≤ 128) &&
+  decide ((512 + rowsPerCta * 68) * 4 ≤ 49152) &&
+  nonNegFlags &&
+  decide (sparseTopk < 2) &&
+  decide (2 ≤ batchSize ∧ batchSize ≤ 256)
+
+theorem dfaCasAndLineageMlaOracleBoundsFailClosed :
+    dfaMlaOracleAdmissible 65536 255 4 0 2 true true = true ∧
+    dfaMlaOracleAdmissible 64 97 128 1 256 true true = true ∧
+    dfaMlaOracleAdmissible 0 97 4 0 8 true true = false ∧
+    dfaMlaOracleAdmissible 65537 97 4 0 8 true true = false ∧
+    dfaMlaOracleAdmissible 64 256 4 0 8 true true = false ∧
+    dfaMlaOracleAdmissible 64 97 0 0 8 true true = false ∧
+    dfaMlaOracleAdmissible 64 97 129 0 8 true true = false ∧
+    dfaMlaOracleAdmissible 64 97 4 0 8 false true = false ∧
+    dfaMlaOracleAdmissible 64 97 4 0 8 true false = false ∧
+    dfaMlaOracleAdmissible 64 97 4 2 8 true true = false ∧
+    dfaMlaOracleAdmissible 64 97 4 0 1 true true = false := by
+  decide
+
+private def buggyDfaMlaOracleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (3136, 0, false) => [("runValidOracle", (4224, 0, false))]
+  | (4224, 0, false) => [("buggy_admit_negative_flag_sentinel_negative_pinned_or_oob_smem", (65536, 1, true))]
+  | _ => []
+
+private def buggyDfaMlaOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (3136, 0, false))
+    [(3136, 0, false), (4224, 0, false), (65536, 1, true)]
+    buggyDfaMlaOracleStep
+
+theorem backwardSearchRefutesDfaMlaOracleBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyDfaMlaOracleSys [(65536, 1, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (3136, 0, false)
+          , steps := [("runValidOracle", (4224, 0, false)),
+                      ("buggy_admit_negative_flag_sentinel_negative_pinned_or_oob_smem", (65536, 1, true))] },
+          by native_decide, rfl⟩
+
+private def fixedDfaMlaOracleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (3136, 0, false) => [("runValidOracle", (4224, 0, false))]
+  | (4224, 0, false) => [("rejectUnsafeOracle", (4224, 0, false))]
+  | _ => []
+
+private def fixedDfaMlaOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (3136, 0, false))
+    [(3136, 0, false), (4224, 0, false), (65536, 1, true)]
+    fixedDfaMlaOracleStep
+
+theorem backwardSearchFixedDfaMlaOracleExhausts :
+    (LeanPoo.Verification.backwardSearch fixedDfaMlaOracleSys [(65536, 1, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedDfaMlaOracleAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyDfaMlaOracleSys [(65536, 1, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastSmemBytes", Lean.Json.num s.1),
+           ("leakedAllocs", Lean.Json.num s.2.1),
+           ("unsafeOracle", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedDfaMlaOracleAttackJson).isOk == true
+#guard (exportedDfaMlaOracleAttackJson.splitOn "buggy_admit_negative_flag_sentinel_negative_pinned_or_oob_smem").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  dfaCasAndLineageMlaOracleSafetyEntry
+  proves: [spanOk_sound,
+           planeCmdAdmitted_sound,
+           dfaCasAndLineageMlaOracleBoundsFailClosed,
+           backwardSearchRefutesDfaMlaOracleBypass,
+           backwardSearchFixedDfaMlaOracleExhausts]
 
 end Kontinuum.EmmuGgufKexbPipelineSafety

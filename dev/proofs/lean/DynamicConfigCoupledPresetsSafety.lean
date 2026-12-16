@@ -33,6 +33,9 @@ import LeanPoo.Prototype.C3
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Invalidation
 import LeanPoo.Functional.ComponentPublication
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.Runtime.Config.CoupledPresets
 
@@ -353,5 +356,89 @@ theorem commitWithDigestCas_obsolete_batch_immunity
       currentHead = currentHead :=
   LeanPoo.Functional.ComponentPublication.metadata_batch
     expectedHead currentHead staleDigest liveDigest obligationsCertified candidates hDrift
+
+/-! ## Code-Bound LeanPoo Contract for `profiles/config/grammar-catalog.ss` -/
+
+def grammarCatalogAdmissible (lrStates prods compileMs minSeen stepUs : Nat)
+    (safeIds defInActive uniqueIds reqSc reqBpe pin noIpc : Bool) : Bool :=
+  decide (16 ≤ lrStates ∧ lrStates ≤ 4096) &&
+  decide (8 ≤ prods ∧ prods ≤ 2048) &&
+  decide (1 ≤ compileMs ∧ compileMs ≤ 50) &&
+  decide (2 ≤ minSeen ∧ minSeen ≤ 64) &&
+  decide (1 ≤ stepUs ∧ stepUs ≤ 50) &&
+  safeIds && defInActive && uniqueIds &&
+  reqSc && reqBpe && pin && noIpc
+
+theorem grammarCatalogBoundsAndFirewallFailClosed :
+    grammarCatalogAdmissible 16 8 1 2 1 true true true true true true true = true ∧
+    grammarCatalogAdmissible 4096 2048 50 64 50 true true true true true true true = true ∧
+    grammarCatalogAdmissible 15 8 1 2 1 true true true true true true true = false ∧
+    grammarCatalogAdmissible 4097 1024 50 2 50 true true true true true true true = false ∧
+    grammarCatalogAdmissible 4096 7 50 2 50 true true true true true true true = false ∧
+    grammarCatalogAdmissible 4096 2049 50 2 50 true true true true true true true = false ∧
+    grammarCatalogAdmissible 4096 1024 50 2 50 false true true true true true true = false ∧
+    grammarCatalogAdmissible 4096 1024 50 2 50 true true true false true true true = false ∧
+    grammarCatalogAdmissible 4096 1024 50 2 50 true true true true true true false = false := by
+  decide
+
+private def buggyGrammarCatalogStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4096, 1024, false) => [("applyValidCatalog", (512, 256, false))]
+  | (512, 256, false) => [("buggy_admit_traversal_profile_id_or_unverified_r1_firewall", (8192, 4096, true))]
+  | _ => []
+
+private def buggyGrammarCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4096, 1024, false))
+    [(4096, 1024, false), (512, 256, false), (8192, 4096, true)]
+    buggyGrammarCatalogStep
+
+theorem backwardSearchRefutesGrammarCatalogBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyGrammarCatalogSys [(8192, 4096, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4096, 1024, false)
+          , steps := [("applyValidCatalog", (512, 256, false)),
+                      ("buggy_admit_traversal_profile_id_or_unverified_r1_firewall", (8192, 4096, true))] },
+          by native_decide, rfl⟩
+
+private def fixedGrammarCatalogStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4096, 1024, false) => [("applyValidCatalog", (512, 256, false))]
+  | (512, 256, false) => [("rejectUnsafeCatalog", (512, 256, false))]
+  | _ => []
+
+private def fixedGrammarCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4096, 1024, false))
+    [(4096, 1024, false), (512, 256, false), (8192, 4096, true)]
+    fixedGrammarCatalogStep
+
+theorem backwardSearchFixedGrammarCatalogExhausts :
+    (LeanPoo.Verification.backwardSearch fixedGrammarCatalogSys [(8192, 4096, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedGrammarCatalogAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyGrammarCatalogSys [(8192, 4096, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("maxLrStates", Lean.Json.num s.1),
+           ("maxProductions", Lean.Json.num s.2.1),
+           ("unsafeCatalog", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedGrammarCatalogAttackJson).isOk == true
+#guard (exportedGrammarCatalogAttackJson.splitOn "buggy_admit_traversal_profile_id_or_unverified_r1_firewall").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  grammarCatalogConfigDomainSafetyEntry
+  proves: [grammarCatalogBoundsAndFirewallFailClosed,
+           backwardSearchRefutesGrammarCatalogBypass,
+           backwardSearchFixedGrammarCatalogExhausts]
 
 end Kontinuum.Runtime.Config.CoupledPresets

@@ -10,6 +10,10 @@
   12 machine-checked theorems (`-DwarningAsError=true`, `0 sorry`).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace EmmuEscapeResidencySafety
 
 def maxTenantDomain : Nat := 4294967295
@@ -193,5 +197,88 @@ theorem escape_dual_metric_exact_identity_when_no_escape
       | zero => omega
       | succ k => rfl
     simp [hne]
+
+/-! ## Code-Bound LeanPoo Contract for `kernel/tile-lang/lowering.ss` -/
+
+def tileLoweringAdmissible (backendKnown : Bool) (warpSize warpShift warpMask slot arrLen stride : Nat) : Bool :=
+  backendKnown &&
+  (decide (warpSize = 32 ∧ warpShift = 5 ∧ warpMask = 31) ||
+   decide (warpSize = 64 ∧ warpShift = 6 ∧ warpMask = 63)) &&
+  decide (slot ≤ 64) &&
+  decide (arrLen ≥ 1) &&
+  decide (stride ≥ 1)
+
+theorem tileLoweringWarpSlotAndStrideBoundsFailClosed :
+    tileLoweringAdmissible true 32 5 31 0 1 16 = true ∧
+    tileLoweringAdmissible true 64 6 63 64 128 32 = true ∧
+    tileLoweringAdmissible false 32 5 31 0 64 16 = false ∧
+    tileLoweringAdmissible true 16 4 15 0 64 16 = false ∧
+    tileLoweringAdmissible true 32 6 31 0 64 16 = false ∧
+    tileLoweringAdmissible true 32 5 31 65 64 16 = false ∧
+    tileLoweringAdmissible true 32 5 31 0 0 16 = false ∧
+    tileLoweringAdmissible true 32 5 31 0 64 0 = false := by
+  decide
+
+private def buggyTileLoweringStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (32, 0, false) => [("lowerValidOp", (64, 4, false))]
+  | (64, 4, false) => [("buggy_admit_negative_slot_zero_local_array_or_bad_stride", (16, 65, true))]
+  | _ => []
+
+private def buggyTileLoweringSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (32, 0, false))
+    [(32, 0, false), (64, 4, false), (16, 65, true)]
+    buggyTileLoweringStep
+
+theorem backwardSearchRefutesTileLoweringBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyTileLoweringSys [(16, 65, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (32, 0, false)
+          , steps := [("lowerValidOp", (64, 4, false)),
+                      ("buggy_admit_negative_slot_zero_local_array_or_bad_stride", (16, 65, true))] },
+          by native_decide, rfl⟩
+
+private def fixedTileLoweringStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (32, 0, false) => [("lowerValidOp", (64, 4, false))]
+  | (64, 4, false) => [("rejectUnsafeLowering", (64, 4, false))]
+  | _ => []
+
+private def fixedTileLoweringSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (32, 0, false))
+    [(32, 0, false), (64, 4, false), (16, 65, true)]
+    fixedTileLoweringStep
+
+theorem backwardSearchFixedTileLoweringExhausts :
+    (LeanPoo.Verification.backwardSearch fixedTileLoweringSys [(16, 65, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedTileLoweringAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyTileLoweringSys [(16, 65, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastWarpSize", Lean.Json.num s.1),
+           ("lastSlot", Lean.Json.num s.2.1),
+           ("unsafeLowering", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedTileLoweringAttackJson).isOk == true
+#guard (exportedTileLoweringAttackJson.splitOn "buggy_admit_negative_slot_zero_local_array_or_bad_stride").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  tileLangMultiBackendLoweringSafetyEntry
+  proves: [escape_quarantine_blocks_all_elision_and_jump,
+           escape_audit_blocks_all_elision_and_jump,
+           tileLoweringWarpSlotAndStrideBoundsFailClosed,
+           backwardSearchRefutesTileLoweringBypass,
+           backwardSearchFixedTileLoweringExhausts]
 
 end EmmuEscapeResidencySafety

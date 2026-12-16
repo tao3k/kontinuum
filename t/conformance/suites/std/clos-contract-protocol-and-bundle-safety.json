@@ -1,0 +1,36 @@
+{
+  "name": "clos-contract-protocol-and-bundle-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/clos_contract_protocol_and_bundle_safety_spec.qnt",
+  "main": "clos_contract_protocol_and_bundle_safety_spec",
+  "sources": [
+    "std/contracts/protocols.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeDispatch' = if (rejectedCount < 0) true else unsafeDispatch,",
+    "mutant": "unsafeDispatch' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "clos-lifecycle-lens-and-bundle-corner",
+      "predicate": "executedCount >= 2 and rejectedCount >= 2 and activatedBundles >= 1 and duplicateActivations == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-guard-bypass-or-duplicate-bundle-activation",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-bundle-id-guard-bypass-or-duplicate-activation",
+      "traceFile": "dev/proofs/attacks/clos-contract-protocol-and-bundle-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

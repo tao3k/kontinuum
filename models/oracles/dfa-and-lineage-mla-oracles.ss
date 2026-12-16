@@ -52,20 +52,29 @@
                             piece)
   => :fixnum
   (cond
-    ((or (fx< state 0) (fx>= state num-states)) -1)
+    ((or (fx<= num-states 0)
+         (fx> num-states +oracle-dfa-max-states+)
+         (fx< state 0)
+         (fx>= state num-states)
+         (fx< token-id 0)
+         (fx< eos-id 0))
+     -1)
     ((fx= token-id eos-id) (if (accept-fn state) state -1))
     (non-eos-special? -1)
-    ((or (not (pair? piece))) -1)
+    ((not (pair? piece)) -1)
     (else
      (let lp ((s state) (bs piece))
        (cond
          ((null? bs) s)
-         ((fx< s 0) -1)
+         ((or (not (pair? bs)) (fx< s 0)) -1)
          (else
-          (let ((ns (:- (trans-fn s (car bs)) :fixnum)))
-            (if (or (fx< ns 0) (fx>= ns num-states))
+          (let ((b (car bs)))
+            (if (not (and (fixnum? b) (fx>= b 0) (fx<= b 255)))
               -1
-              (lp ns (cdr bs))))))))))
+              (let ((ns (:- (trans-fn s b) :fixnum)))
+                (if (or (fx< ns 0) (fx>= ns num-states))
+                  -1
+                  (lp ns (cdr bs))))))))))))
 
 ;;; Compute the exact list of allowed token IDs for `state` over `vocab-vec`
 ;;; (vector of `#(piece-bytes non-eos-special?)`), matching `kont_dfa_get_state_mask`.
@@ -76,16 +85,26 @@
                                       (eos-id : :fixnum)
                                       (vocab-vec : :vector))
   => :list
-  (let ((n (vector-length vocab-vec)))
-    (let lp ((id 0) (acc '()))
-      (if (fx>= id n)
-        (reverse acc)
-        (let* ((ent (vector-ref vocab-vec id))
-               (piece (vector-ref ent 0))
-               (sp? (vector-ref ent 1))
-               (ns (oracle-dfa-step-token num-states trans-fn accept-fn
-                                          state id eos-id sp? piece)))
-          (lp (fx+ id 1) (if (fx>= ns 0) (cons id acc) acc)))))))
+  (if (or (fx<= num-states 0)
+          (fx> num-states +oracle-dfa-max-states+)
+          (fx< state 0)
+          (fx>= state num-states)
+          (fx< eos-id 0))
+    '()
+    (let ((n (vector-length vocab-vec)))
+      (let lp ((id 0) (acc '()))
+        (if (fx>= id n)
+          (reverse acc)
+          (let ((ent (vector-ref vocab-vec id)))
+            (unless (and (vector? ent)
+                         (fx>= (vector-length ent) 2)
+                         (boolean? (vector-ref ent 1)))
+              (error "oracle-dfa-state-allowed-tokens: malformed vocab entry" id ent))
+            (let* ((piece (vector-ref ent 0))
+                   (sp? (vector-ref ent 1))
+                   (ns (oracle-dfa-step-token num-states trans-fn accept-fn
+                                              state id eos-id sp? piece)))
+              (lp (fx+ id 1) (if (fx>= ns 0) (cons id acc) acc)))))))))
 
 ;;; Simulate `k` concurrent lock-free CAS mask publishers racing on the same
 ;;; cold state `(state, req-vocab)` against a pinned DFA `(pinned-vocab, cur-owner)`.
@@ -98,7 +117,7 @@
                                  (existing-owner : :fixnum)
                                  (racers : :fixnum))
   (cond
-    ((or (fx<= req-vocab 0) (fx<= racers 0))
+    ((or (fx< pinned-vocab 0) (fx<= req-vocab 0) (fx<= racers 0))
      (values 'invalid -1 0 0))
     ((and (fx> pinned-vocab 0) (not (fx= pinned-vocab req-vocab)))
      (values 'vocab-mismatch -1 0 0))
@@ -114,6 +133,8 @@
 ;;; in `csrc/backends/cuda/cuda_lineage_mla.cuh` (strictly independent of r_kv, d_rope, seq_len).
 (def (oracle-cuda-lineage-mla-smem-bytes (rows-per-cta : :fixnum))
   => :fixnum
+  (unless (and (fx> rows-per-cta 0) (fx<= rows-per-cta 128))
+    (error "oracle-cuda-lineage-mla-smem-bytes: rows-per-cta must be in [1, 128]" rows-per-cta))
   (fx* (fx+ 512 (fx* rows-per-cta 68)) 4))
 
 ;;; Pure-Scheme reference predicate matching `kont_dag_cuda_lineage_mla` (`kont_dag_desc.h`).
@@ -122,7 +143,10 @@
                                        (batch-size : :fixnum)
                                        (sparse-topk-blocks : :fixnum))
   => :boolean
-  (and (not (= (bitwise-and flags bit-lin-mla) 0))
+  (and (>= flags 0)
+       (> bit-lin-mla 0)
+       (not (= (bitwise-and flags bit-lin-mla) 0))
+       (fx>= sparse-topk-blocks 0)
        (fx< sparse-topk-blocks 2)
        (fx>= batch-size 2)
        (fx<= batch-size 256)))
@@ -132,15 +156,22 @@
 (def (oracle-cuda-lineage-mla-saved-slabs (groups : :list))
   => :integer
   (let lp ((xs groups) (acc 0))
-    (if (null? xs)
-      acc
-      (let* ((g (car xs))
-             (cnt (car g))
-             (sh  (cdr g)))
-        (lp (cdr xs)
-            (if (and (>= cnt 2) (>= sh 4))
-              (+ acc (* (- cnt 1) sh))
-              acc))))))
+    (cond
+      ((null? xs) acc)
+      ((not (pair? xs))
+       (error "oracle-cuda-lineage-mla-saved-slabs: groups must be a proper list" groups))
+      (else
+       (let ((g (car xs)))
+         (unless (and (pair? g)
+                      (integer? (car g)) (>= (car g) 0)
+                      (integer? (cdr g)) (>= (cdr g) 0))
+           (error "oracle-cuda-lineage-mla-saved-slabs: invalid (cnt . sh) group" g))
+         (let ((cnt (car g))
+               (sh  (cdr g)))
+           (lp (cdr xs)
+               (if (and (>= cnt 2) (>= sh 4))
+                 (+ acc (* (- cnt 1) sh))
+                 acc))))))))
 
 ;;; Checked Safetensors span validation for merged MLA `kv_a_proj_with_mqa.weight`.
 (def (oracle-st-mla-kva-span-valid? (s0 : :integer)

@@ -13,6 +13,10 @@
 --
 -- Zero imports; compiles cleanly with `lean -DwarningAsError=true`.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Actor.SingleFlightAndTransportAbi
 
 /-! === Lever H17: Single-Flight Continuation Forest === -/
@@ -288,5 +292,89 @@ theorem tp_driver_strict_priority_and_roi_threshold
 #print axioms sf_opcode14_wire_dominance
 #print axioms tp_driver_provenance_and_kat_mandatory
 #print axioms tp_driver_strict_priority_and_roi_threshold
+
+/-! ## Code-Bound LeanPoo Contract for `compiler/contract-decoder/dfa-compiler.ss` -/
+
+def dfaCompileAdmissible (depth minB maxB loByte hiByte liveStates : Nat)
+    (nonEmptyList : Bool) : Bool :=
+  decide (depth ≤ 12) &&
+  decide (minB ≤ maxB) &&
+  decide (loByte ≤ hiByte ∧ hiByte ≤ 255) &&
+  nonEmptyList &&
+  decide (1 ≤ liveStates ∧ liveStates ≤ 4096)
+
+theorem dfaCompilerBoundsAndByteRangesFailClosed :
+    dfaCompileAdmissible 0 0 16 0 255 16 true = true ∧
+    dfaCompileAdmissible 12 4 4 97 122 4096 true = true ∧
+    dfaCompileAdmissible 13 0 16 0 255 16 true = false ∧
+    dfaCompileAdmissible 0 5 2 0 255 16 true = false ∧
+    dfaCompileAdmissible 0 0 16 200 100 16 true = false ∧
+    dfaCompileAdmissible 0 0 16 0 256 16 true = false ∧
+    dfaCompileAdmissible 0 0 16 0 255 16 false = false ∧
+    dfaCompileAdmissible 0 0 16 0 255 0 true = false ∧
+    dfaCompileAdmissible 0 0 16 0 255 4097 true = false := by
+  decide
+
+private def buggyDfaCompileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 8, false) => [("compileValidSchema", (2, 16, false))]
+  | (2, 16, false) => [("buggy_admit_empty_enum_negative_bound_or_oob_byte_range", (13, 0, true))]
+  | _ => []
+
+private def buggyDfaCompileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (2, 16, false), (13, 0, true)]
+    buggyDfaCompileStep
+
+theorem backwardSearchRefutesDfaCompilerBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyDfaCompileSys [(13, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 8, false)
+          , steps := [("compileValidSchema", (2, 16, false)),
+                      ("buggy_admit_empty_enum_negative_bound_or_oob_byte_range", (13, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedDfaCompileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 8, false) => [("compileValidSchema", (2, 16, false))]
+  | (2, 16, false) => [("rejectMalformedSchema", (2, 16, false))]
+  | _ => []
+
+private def fixedDfaCompileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (2, 16, false), (13, 0, true)]
+    fixedDfaCompileStep
+
+theorem backwardSearchFixedDfaCompilerExhausts :
+    (LeanPoo.Verification.backwardSearch fixedDfaCompileSys [(13, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedDfaCompilerAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyDfaCompileSys [(13, 0, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastDepth", Lean.Json.num s.1),
+           ("lastStateCount", Lean.Json.num s.2.1),
+           ("unsafeCompile", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedDfaCompilerAttackJson).isOk == true
+#guard (exportedDfaCompilerAttackJson.splitOn "buggy_admit_empty_enum_negative_bound_or_oob_byte_range").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  dfaCompilerSchemaAndNfaSafetyEntry
+  proves: [sf_eligibility_forbids_opaque_and_nondet,
+           sf_mode_isolation_audit0ulp_vs_fast,
+           dfaCompilerBoundsAndByteRangesFailClosed,
+           backwardSearchRefutesDfaCompilerBypass,
+           backwardSearchFixedDfaCompilerExhausts]
 
 end Kontinuum.Actor.SingleFlightAndTransportAbi

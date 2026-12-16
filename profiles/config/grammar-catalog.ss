@@ -13,7 +13,7 @@
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO raw mutex, ZERO `Any`.
 
-(import (only-in :clan/poo/object .def .@)
+(import (only-in :clan/poo/object .def .@ object?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         "types.ss")
 
@@ -57,16 +57,45 @@
     #t
     #f))
 
+(def (%safe-grammar-id-lead-char? (c : :char)) => :boolean
+  (if (or (and (char>=? c #\a) (char<=? c #\z))
+          (and (char>=? c #\A) (char<=? c #\Z))
+          (and (char>=? c #\0) (char<=? c #\9)))
+    #t
+    #f))
+
+(def (%safe-grammar-id-char? (c : :char)) => :boolean
+  (if (or (%safe-grammar-id-lead-char? c)
+          (char=? c #\-)
+          (char=? c #\_)
+          (char=? c #\.))
+    #t
+    #f))
+
 (def (%valid-grammar-id-symbol? s) => :boolean
   (if (and (symbol? s)
-           (let ((str (symbol->string s)))
-             (and (fx> (string-length str) 0)
-                  (fx<= (string-length str) 96))))
+           (let* ((str (symbol->string s))
+                  (len (string-length str)))
+             (and (fx> len 0)
+                  (fx<= len 96)
+                  (%safe-grammar-id-lead-char? (string-ref str 0))
+                  (let lp ((i 0))
+                    (cond
+                      ((fx>= i len) #t)
+                      ((not (%safe-grammar-id-char? (string-ref str i))) #f)
+                      ((and (char=? (string-ref str i) #\.)
+                            (fx< (fx+ i 1) len)
+                            (char=? (string-ref str (fx+ i 1)) #\.))
+                       #f)
+                      (else (lp (fx+ i 1))))))))
     #t
     #f))
 
 (def (validate-grammar-catalog-proto! proto)
-  (let ((def-id   (.@ proto default-grammar-id))
+  (unless (object? proto)
+    (error "GrammarCatalog: prototype must be a POO object" proto))
+  (let ((prof-id  (.@ proto profile-id))
+        (def-id   (.@ proto default-grammar-id))
         (act-ids  (.@ proto active-grammar-ids))
         (max-st   (.@ proto max-lr-states))
         (max-pr   (.@ proto max-productions))
@@ -78,8 +107,10 @@
         (req-bpe? (.@ proto require-bpe-roundtrip-for-r1-hard))
         (pin?     (.@ proto turn-pin-grammar-snapshot))
         (no-ipc?  (.@ proto zero-hot-path-ipc)))
+    (unless (%valid-grammar-id-symbol? prof-id)
+      (error "GrammarCatalog: profile-id must be a safe canonical symbol" prof-id))
     (unless (%valid-grammar-id-symbol? def-id)
-      (error "GrammarCatalog: default-grammar-id must be a non-empty symbol" def-id))
+      (error "GrammarCatalog: default-grammar-id must be a non-empty safe symbol" def-id))
     (unless (and (list? act-ids) (pair? act-ids) (fx<= (length act-ids) 64))
       (error "GrammarCatalog: active-grammar-ids must be a non-empty list of <= 64 grammar symbols"
              act-ids))
