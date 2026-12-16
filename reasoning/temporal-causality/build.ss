@@ -26,6 +26,7 @@
         "epistemic-causal-cut"
         "epistemic-causal-admission-gate"
         "epistemic-context-drafter"
+        "epistemic-fact-skeleton-drafter"
         "epistemic-bpat-unified-coordinator"
         "epistemic-scale-free-closure-policy"
         "epistemic-delta-sediment-policy"

@@ -15,6 +15,7 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-context-drafter
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-fact-skeleton-drafter
         "device-program.ss"
         "exact-lmhead-pruner.ss"
         "trace-jit-wave-bridge.ss")
@@ -26,6 +27,9 @@
   epistemic-context-bridge-clear-corpus!
   epistemic-context-bridge-seed-prompt!
   epistemic-context-bridge-seed-grounded-nodes!
+  epistemic-context-bridge-seed-focal-facts!
+  epistemic-context-bridge-set-thought-delimiters!
+  epistemic-context-bridge-begin-turn!
   epistemic-context-bridge-seed-pruner!
   epistemic-context-bridge-propose-wave!
   epistemic-context-bridge-observe-committed!
@@ -35,10 +39,11 @@
   EpistemicContextWaveBridge.)
 
 (defstruct epistemic-context-wave-bridge
-  ((drafter    : epistemic-context-drafter)
-   (vocab-size : :fixnum)
-   (pruner-opt : :t)
-   (pruner-seeds-applied : :fixnum))
+  ((drafter      : epistemic-context-drafter)
+   (vocab-size   : :fixnum)
+   (pruner-opt   : :t)
+   (pruner-seeds-applied : :fixnum)
+   (fact-drafter : epistemic-fact-skeleton-drafter))
   transparent: #t
   final: #t)
 
@@ -56,17 +61,30 @@
          (drafter (create-epistemic-context-drafter
                     fp active-tenant: active-tenant
                     has-rec?: has-r? has-moe?: has-m?
-                    rarity-cap: rarity-cap max-chain: max-chain)))
+                    rarity-cap: rarity-cap max-chain: max-chain))
+         (fdrafter (create-epistemic-fact-skeleton-drafter
+                     active-tenant: active-tenant
+                     has-rec?: has-r? has-moe?: has-m?)))
     (make-epistemic-context-wave-bridge
       drafter vsz
       (and (exact-lmhead-pruner? pruner-opt) pruner-opt)
-      0)))
+      0 fdrafter)))
 
 (def (epistemic-context-bridge-clear-corpus! (br : epistemic-context-wave-bridge)) => :void
-  (epistemic-context-drafter-clear-corpus! (epistemic-context-wave-bridge-drafter br)))
+  (epistemic-context-drafter-clear-corpus! (epistemic-context-wave-bridge-drafter br))
+  (epistemic-fact-skeleton-reset! (epistemic-context-wave-bridge-fact-drafter br)))
 
 (def (epistemic-context-bridge-reset! (br : epistemic-context-wave-bridge)) => :void
-  (epistemic-context-drafter-reset! (epistemic-context-wave-bridge-drafter br)))
+  (epistemic-context-drafter-reset! (epistemic-context-wave-bridge-drafter br))
+  (epistemic-fact-skeleton-reset! (epistemic-context-wave-bridge-fact-drafter br)))
+
+(def (epistemic-context-bridge-begin-turn! (br : epistemic-context-wave-bridge)) => :void
+  (epistemic-fact-skeleton-begin-turn! (epistemic-context-wave-bridge-fact-drafter br)))
+
+(def (epistemic-context-bridge-set-thought-delimiters!
+       (br : epistemic-context-wave-bridge) (open-tok : :fixnum) (close-tok : :fixnum)) => :void
+  (epistemic-fact-skeleton-set-thought-delimiters!
+    (epistemic-context-wave-bridge-fact-drafter br) open-tok close-tok))
 
 ;; Push sanitized `< V` rare-entity + recent context seeds into `ExactBitplaneLmHeadPruner.`
 ;; (`Theorems CD-3b/3c`: raises lower bound `gamma <= max_v z_v` without EVER pruning true argmax!).
@@ -116,19 +134,51 @@
                       (vector-ref v 3))))
           (lp (cdr xs) (if ok? (fx+ admitted 1) admitted)))))))
 
+;; Law 34 (`FG-1c`): Seed defeat-fenced & tenant-fenced focal Org/GQL fact spans
+;; `(list (vector tenant focal? defeated? shadowed? raw-text) ...)` into `FactSkeletonDrafter.`!
+(def (epistemic-context-bridge-seed-focal-facts!
+       (br : epistemic-context-wave-bridge)
+       (active-tenant : :string)
+       (focal-specs : :list)
+       (encode-fn : :procedure)
+       clear-prev?: (clear-prev? : :boolean := #t)) => :fixnum
+  (using (b br :- epistemic-context-wave-bridge)
+    (when clear-prev? (epistemic-fact-skeleton-reset! b.fact-drafter))
+    (set! (epistemic-fact-skeleton-drafter-active-tenant b.fact-drafter) active-tenant)
+    (let lp ((xs focal-specs) (admitted 0))
+      (if (null? xs)
+        admitted
+        (let* ((v (:- (car xs) :vector))
+               (ok? (epistemic-fact-skeleton-index-focal-node!
+                      b.fact-drafter
+                      (:- (vector-ref v 0) :string)
+                      (:- (vector-ref v 1) :boolean)
+                      (:- (vector-ref v 2) :boolean)
+                      (:- (vector-ref v 3) :boolean)
+                      (:- (vector-ref v 4) :string)
+                      encode-fn)))
+          (lp (cdr xs) (if ok? (fx+ admitted 1) admitted)))))))
+
 (def (epistemic-context-bridge-propose-wave! (br : epistemic-context-wave-bridge)
                                              (cur-tok : :fixnum)
                                              (out-toks : :s32vector)
                                              (out-pars : :s32vector)
                                              (wave-cap : :fixnum))
-  (epistemic-context-drafter-propose-tree!
-    (epistemic-context-wave-bridge-drafter br) cur-tok out-toks out-pars wave-cap))
+  (using (b br :- epistemic-context-wave-bridge)
+    (let-values (((fn fbr fsrc)
+                  (epistemic-fact-skeleton-propose-tree!
+                    b.fact-drafter cur-tok out-toks out-pars wave-cap)))
+      (if (fx> fn 1)
+        (values fn fbr 2 fsrc)
+        (epistemic-context-drafter-propose-tree!
+          b.drafter cur-tok out-toks out-pars wave-cap)))))
 
 (def (epistemic-context-bridge-observe-committed! (br : epistemic-context-wave-bridge)
                                                   (proposed-n : :fixnum)
                                                   (out-accepted : :s32vector)
                                                   (n-acc : :fixnum)) => :void
   (using (b br :- epistemic-context-wave-bridge)
+    (epistemic-fact-skeleton-observe-committed! b.fact-drafter out-accepted n-acc)
     (epistemic-context-drafter-record-outcome! b.drafter proposed-n n-acc out-accepted)
     (do ((i 0 (fx+ i 1))) ((fx>= i n-acc))
       (epistemic-context-drafter-observe-token! b.drafter (s32vector-ref out-accepted i))))
@@ -144,7 +194,8 @@
 (def (epistemic-context-bridge-stats (br : epistemic-context-wave-bridge)) => :list
   (using (b br :- epistemic-context-wave-bridge)
     (cons (cons 'pruner-seeds-applied b.pruner-seeds-applied)
-          (epistemic-context-drafter-stats b.drafter))))
+          (cons (cons 'fact-skeleton (epistemic-fact-skeleton-stats b.fact-drafter))
+                (epistemic-context-drafter-stats b.drafter)))))
 
 (.def (EpistemicContextWaveBridge. self [AlgorithmEngineBase.])
   feature-name:        'law15-epistemic-context-wave-bridge
