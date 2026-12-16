@@ -259,8 +259,28 @@
                                  (finally
                                    (with-catch %record-serve-fault! (lambda () (host-port-close! conn))))))
                               (else
-                               (let ((f (ensure-gw!)))
-                                 ((vector-ref f 2) (vector-ref f 0) conn (car req) (cadr req) (caddr req)))))))))))
+                               (with-catch
+                                 (lambda (e)
+                                   (%record-serve-fault! e)
+                                   (let* ((os   (open-output-string))
+                                          (_    (display-exception e os))
+                                          (body (json->string (hash ("error" (get-output-string os)))))
+                                          (bu8  (string->utf8 body))
+                                          (hdr  (string->utf8
+                                                  (string-append
+                                                    "HTTP/1.1 500 Internal Server Error\r\n"
+                                                    "Content-Type: application/json\r\n"
+                                                    "Content-Length: " (number->string (u8vector-length bu8)) "\r\n"
+                                                    "Connection: close\r\n\r\n"))))
+                                     (with-catch %record-serve-fault!
+                                       (lambda ()
+                                         (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
+                                         (host-port-write-subu8vector! bu8 0 (u8vector-length bu8) conn)
+                                         (force-output conn)))
+                                     (with-catch %record-serve-fault! (lambda () (host-port-close! conn)))))
+                                 (lambda ()
+                                   (let ((f (ensure-gw!)))
+                                     ((vector-ref f 2) (vector-ref f 0) conn (car req) (cadr req) (caddr req)))))))))))))
                 (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1)
                   (lp)))))))
       (completion-wait! accept-rdy)

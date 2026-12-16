@@ -28,6 +28,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/profiles/platforms/platform-profile
+        (only-in :tao3k/kontinuum/std/algorithms/serve-startup-budget-policy
+                 machine-catalog-id-canonical-symbol)
         "./types.ss")
 
 (export
@@ -207,10 +209,11 @@
           mach)))))
 
 (def (solve-machine-tile mach op-kind dtype B N K (sxhalf? #t) (require-0ulp-body? #t))
-  (let ((ops-ext (.@ mach ops)))
+  (let* ((ops-ext (.@ mach ops))
+         (cat-id  (machine-catalog-id-canonical-symbol (.@ mach platform-id) (object-revision mach))))
     (solve-tile-dispatch-plan-for-catalog
       (.@ mach hardware)
-      (list (.@ mach platform-id) (object-revision mach))
+      cat-id
       (.@ ops-ext descriptors)
       (.@ ops-ext calibration)
       op-kind dtype B N K sxhalf? require-0ulp-body?)))

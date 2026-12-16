@@ -24,6 +24,8 @@
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
+        (only-in :tao3k/kontinuum/std/algorithms/serve-startup-budget-policy
+                 uma-zero-ghost-wait-should-reject-now?)
         :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
@@ -245,9 +247,8 @@
                 ;; swap/pressure spike, waiting 300s in a FIFO queue cannot be unblocked by
                 ;; any peer lease release — fail closed immediately with exact diagnostics!
                 (no-peer-headroom?
-                  (and at-fifo-head? (not pres-bad?) (not swap-bad?)
-                       (fx= al-res 0) (fx= al-prim 0)
-                       (or live-blk? kv-blk?))))
+                  (uma-zero-ghost-wait-should-reject-now?
+                    at-fifo-head? pres-bad? swap-bad? al-res al-prim live-blk? kv-blk?)))
            (make-host-uma-admission-verdict
              (if (and can-wait? (not no-peer-headroom?)) 'queue-fifo-wait 'reject-timeout)
              rsn pool-proj cap-mib res-mib al-res al-prim 0)))))))

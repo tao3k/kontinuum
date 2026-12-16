@@ -195,6 +195,7 @@
         "tool-effect-and-causal-handoff"
         "turn-quiescent-config-governor"
         "chat-turn-lifecycle-policy"
+        "serve-startup-budget-policy"
         "cold-boot-and-mmap-prefill-policy"
         "breaker-birth-and-sse-framing-policy"
         "serving-acceleration-policy"
