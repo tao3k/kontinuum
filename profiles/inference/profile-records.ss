@@ -34,6 +34,7 @@
         kernel-op->code
         kernel-dtype->code
         kernel-regime->code
+        kernel-dispatch-rule-valid?
         pack-kernel-dispatch-rules-u32
         kernel-dispatch-table-digest-fnv64)
 
@@ -220,6 +221,23 @@
     ((audit) 2)
     (else    0)))
 
+(def (%u32-fixnum? v) => :boolean
+  (if (and (fixnum? v) (fx>= v 0) (<= v +prof-u32-mask+)) #t #f))
+
+(def (kernel-dispatch-rule-valid? kr) => :boolean
+  (if (not (kernel-dispatch-rule? kr))
+    #f
+    (using (r kr :- kernel-dispatch-rule)
+      (if (and (symbol? r.op) (symbol? r.dtype) (symbol? r.regime)
+               (%u32-fixnum? r.min-b) (%u32-fixnum? r.max-b)
+               (%u32-fixnum? r.min-n) (%u32-fixnum? r.max-n)
+               (%u32-fixnum? r.sram-bytes) (%u32-fixnum? r.kernel-slot-id)
+               (fx>= r.min-b 1) (fx<= r.min-b r.max-b)
+               (fx>= r.min-n 1) (fx<= r.min-n r.max-n)
+               (boolean? r.audit-0ulp-ok?)
+               (string? r.kernel-name) (fx> (string-length r.kernel-name) 0))
+        #t #f))))
+
 ;;; Pack a list of `kernel-dispatch-rule` into a flat `u32vector` (8 words/rule)
 ;;; matching `kont_kernel_dispatch_install_u32` in `csrc/core/profile_dispatch.c`.
 (def (pack-kernel-dispatch-rules-u32 (rules : :list))
@@ -227,6 +245,8 @@
          (vec (make-u32vector (fx* n 8) 0)))
     (let lp ((rs rules) (i 0))
       (unless (null? rs)
+        (unless (kernel-dispatch-rule-valid? (car rs))
+          (error "pack-kernel-dispatch-rules-u32: invalid kernel-dispatch-rule" (car rs)))
         (using (kr (car rs) :- kernel-dispatch-rule)
           (let* ((off (fx* i 8))
                  (w0  (bitwise-ior (bitwise-and (kernel-op->code kr.op) #xFFFF)
@@ -249,6 +269,8 @@
                                          (max-sram-bytes : :fixnum)
                                          (require-0ulp? : :boolean))
   => :integer
+  (unless (%u32-fixnum? max-sram-bytes)
+    (error "kernel-dispatch-table-digest-fnv64: max-sram-bytes must be a uint32 fixnum" max-sram-bytes))
   (let* ((n  (length rules))
          (h0 +prof-fnv64-offset+)
          (h1 (prof-fnv64-mix-u32 h0 +kdt-magic+))
@@ -259,17 +281,20 @@
     (let lp ((rs rules) (h h5))
       (if (null? rs)
         (if (= h 0) 1 h)
-        (using (kr (car rs) :- kernel-dispatch-rule)
-          (let* ((w0 (bitwise-ior (bitwise-and (kernel-op->code kr.op) #xFFFF)
-                                  (arithmetic-shift (bitwise-and (kernel-dtype->code kr.dtype) #xFFFF) 16)))
-                 (w1 (bitwise-ior (bitwise-and (kernel-regime->code kr.regime) #xFF)
-                                  (arithmetic-shift (if kr.audit-0ulp-ok? 1 0) 8)))
-                 (a0 (prof-fnv64-mix-u32 h  w0))
-                 (a1 (prof-fnv64-mix-u32 a0 w1))
-                 (a2 (prof-fnv64-mix-u32 a1 kr.min-b))
-                 (a3 (prof-fnv64-mix-u32 a2 kr.max-b))
-                 (a4 (prof-fnv64-mix-u32 a3 kr.min-n))
-                 (a5 (prof-fnv64-mix-u32 a4 kr.max-n))
-                 (a6 (prof-fnv64-mix-u32 a5 kr.sram-bytes))
-                 (a7 (prof-fnv64-mix-u32 a6 kr.kernel-slot-id)))
-            (lp (cdr rs) a7)))))))
+        (begin
+          (unless (kernel-dispatch-rule-valid? (car rs))
+            (error "kernel-dispatch-table-digest-fnv64: invalid kernel-dispatch-rule" (car rs)))
+          (using (kr (car rs) :- kernel-dispatch-rule)
+            (let* ((w0 (bitwise-ior (bitwise-and (kernel-op->code kr.op) #xFFFF)
+                                    (arithmetic-shift (bitwise-and (kernel-dtype->code kr.dtype) #xFFFF) 16)))
+                   (w1 (bitwise-ior (bitwise-and (kernel-regime->code kr.regime) #xFF)
+                                    (arithmetic-shift (if kr.audit-0ulp-ok? 1 0) 8)))
+                   (a0 (prof-fnv64-mix-u32 h  w0))
+                   (a1 (prof-fnv64-mix-u32 a0 w1))
+                   (a2 (prof-fnv64-mix-u32 a1 kr.min-b))
+                   (a3 (prof-fnv64-mix-u32 a2 kr.max-b))
+                   (a4 (prof-fnv64-mix-u32 a3 kr.min-n))
+                   (a5 (prof-fnv64-mix-u32 a4 kr.max-n))
+                   (a6 (prof-fnv64-mix-u32 a5 kr.sram-bytes))
+                   (a7 (prof-fnv64-mix-u32 a6 kr.kernel-slot-id)))
+              (lp (cdr rs) a7))))))))

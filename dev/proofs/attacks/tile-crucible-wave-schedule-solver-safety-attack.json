@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-crucible-wave-schedule-solver-safety",
+  "name": "negative-sram-nan-dimension-or-spoofed-failover-bypass",
+  "depth": 2,
+  "initial": {
+    "dpsDisjoint": true,
+    "sramBytes": 16384,
+    "icacheOps": 24,
+    "slcSpilled": false,
+    "failoverTail": 0,
+    "driftBps": 10000,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "solveValidWave",
+      "state": {
+        "dpsDisjoint": true,
+        "sramBytes": 24576,
+        "icacheOps": 36,
+        "slcSpilled": false,
+        "failoverTail": 5,
+        "driftBps": 10000,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_negative_sram_nan_or_spoofed_failover",
+      "state": {
+        "dpsDisjoint": false,
+        "sramBytes": -1024,
+        "icacheOps": -4,
+        "slcSpilled": true,
+        "failoverTail": 20,
+        "driftBps": -500,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

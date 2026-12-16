@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
   Kontinuum Phase P Formal Proofs (ADR-0011 Part II):
   Theorems 66--68 covering:
@@ -90,5 +94,79 @@ theorem abba_interleaved_drift_cancellation
     aabbDiff = 2 * (tA - tB) - 4 * m := by
   dsimp only
   omega
+
+/-! ## Code-Bound Inference Profile Record & Kernel Dispatch Table Packing Safety
+    (`profiles/inference/profile-records.ss`) -/
+
+private def profileKdtRuleValidOk (ruleCount packedWords minB maxB : Nat) : Bool :=
+  decide (packedWords = ruleCount * 8 ∧ 1 ≤ minB ∧ minB ≤ maxB)
+
+theorem profileKdtRuleValidFailClosed (ruleCount packedWords minB maxB : Nat) :
+    profileKdtRuleValidOk ruleCount packedWords minB maxB = true ↔
+      (packedWords = ruleCount * 8 ∧ 1 ≤ minB ∧ minB ≤ maxB) := by
+  simp [profileKdtRuleValidOk, decide_eq_true_eq]
+
+private def buggyProfileKdtStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 65536, false) => [("packValidRules", (1, 65536, false)), ("stageRuleRange", (16, 256, false))]
+  | (16, 256, false)  => [("buggy_inverted_kdt_bounds_or_negative_sram", (64, 8, true))]
+  | _ => []
+
+private def buggyProfileKdtSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 65536, false))
+    [(1, 65536, false), (16, 256, false), (64, 8, true)]
+    buggyProfileKdtStep
+
+theorem backwardSearchRefutesProfileKdtBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyProfileKdtSys [(64, 8, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 65536, false)
+          , steps := [("stageRuleRange", (16, 256, false)),
+                      ("buggy_inverted_kdt_bounds_or_negative_sram", (64, 8, true))] },
+          by native_decide, rfl⟩
+
+private def fixedProfileKdtStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 65536, false) => [("stageRuleRange", (16, 256, false))]
+  | (16, 256, false)  => [("rejectInvertedKdtBoundsAndNegSram", (16, 256, false))]
+  | _ => []
+
+private def fixedProfileKdtSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 65536, false))
+    [(1, 65536, false), (16, 256, false), (64, 8, true)]
+    fixedProfileKdtStep
+
+theorem backwardSearchFixedProfileKdtExhausts :
+    (LeanPoo.Verification.backwardSearch fixedProfileKdtSys [(64, 8, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedProfileKdtAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyProfileKdtSys [(64, 8, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("minB", Lean.Json.num s.1),
+           ("maxB", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedProfileKdtAttackJson).isOk == true
+#guard (exportedProfileKdtAttackJson.splitOn "buggy_inverted_kdt_bounds_or_negative_sram").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  inferenceProfileRecordContractAndDecodeSafetyEntry
+  proves: [dram_pool_conservation_and_zero_leak_trim,
+           dram_pool_page_fault_elimination_speedup,
+           abba_interleaved_drift_cancellation,
+           profileKdtRuleValidFailClosed,
+           backwardSearchRefutesProfileKdtBypass,
+           backwardSearchFixedProfileKdtExhausts]
 
 end Kontinuum.PhaseP

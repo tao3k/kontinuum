@@ -1,0 +1,36 @@
+{
+  "name": "tile-crucible-wave-schedule-solver-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_crucible_wave_schedule_solver_safety_spec.qnt",
+  "main": "tile_crucible_wave_schedule_solver_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/wave-schedule-solver.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sramBytes < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dps-disjoint-slc-spill-and-failover-witness-corner",
+      "predicate": "dpsDisjoint and slcSpilled and failoverTail >= 5 and driftBps >= 10000 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-negative-sram-nan-or-spoofed-failover-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-sram-nan-dimension-or-spoofed-failover-bypass",
+      "traceFile": "dev/proofs/attacks/tile-crucible-wave-schedule-solver-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

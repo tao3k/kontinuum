@@ -1,0 +1,36 @@
+{
+  "name": "inference-profile-record-contract-and-decode-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/inference_profile_record_contract_and_decode_safety_spec.qnt",
+  "main": "inference_profile_record_contract_and_decode_safety_spec",
+  "sources": [
+    "profiles/inference/profile-records.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (maxSramBytes < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "packed-kdt-rules-and-nonzero-fnv64-digest-corner",
+      "predicate": "ruleCount >= 2 and packedWords == ruleCount * 8 and maxSramBytes >= 16384 and digestNonZero and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-inverted-kdt-bounds-or-negative-sram-digest-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "inverted-kdt-bounds-negative-slot-or-empty-name-bypass",
+      "traceFile": "dev/proofs/attacks/inference-profile-record-contract-and-decode-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

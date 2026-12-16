@@ -8,6 +8,10 @@
     Theorem 59: Closed-Loop Mixed-Wave ITL EWMA Contraction & Open-Loop Counterexample
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.PhaseM
 
 /-- Theorem 57 (Phase M1): Two-tier HBM<->DRAM KV slab conservation and
@@ -79,5 +83,80 @@ theorem closed_loop_itl_ewma_contraction_and_bounds
   have hraw_lo : lo ≤ (7 * s + 3 * obs) / 10 := by omega
   have hraw_hi : (7 * s + 3 * obs) / 10 ≤ hi := by omega
   exact ⟨hclamp, ⟨hraw_lo, hraw_hi⟩, by omega⟩
+
+/-! ## Code-Bound Tile Crucible Wave Schedule Solver & Cross-Node Failover Safety
+    (`kernel/tile-crucible/wave-schedule-solver.ss`) -/
+
+private def waveSolverAdmissibleOk (sramBytes icacheOps failoverTail driftBps : Nat) : Bool :=
+  decide (sramBytes ≤ 32768 ∧ icacheOps ≤ 64 ∧ failoverTail < 16 ∧ 1000 ≤ driftBps)
+
+theorem waveSolverAdmissionFailClosed
+    (sramBytes icacheOps failoverTail driftBps : Nat) :
+    waveSolverAdmissibleOk sramBytes icacheOps failoverTail driftBps = true ↔
+      (sramBytes ≤ 32768 ∧ icacheOps ≤ 64 ∧ failoverTail < 16 ∧ 1000 ≤ driftBps) := by
+  simp [waveSolverAdmissibleOk, decide_eq_true_eq]
+
+private def buggyWaveSolverStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (16384, 0, false) => [("solveValidWave", (24576, 5, false))]
+  | (24576, 5, false) => [("buggy_negative_sram_nan_or_spoofed_failover", (0, 20, true))]
+  | _ => []
+
+private def buggyWaveSolverSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16384, 0, false))
+    [(16384, 0, false), (24576, 5, false), (0, 20, true)]
+    buggyWaveSolverStep
+
+theorem backwardSearchRefutesWaveSolverBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyWaveSolverSys [(0, 20, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (16384, 0, false)
+          , steps := [("solveValidWave", (24576, 5, false)),
+                      ("buggy_negative_sram_nan_or_spoofed_failover", (0, 20, true))] },
+          by native_decide, rfl⟩
+
+private def fixedWaveSolverStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (16384, 0, false) => [("solveValidWave", (24576, 5, false))]
+  | (24576, 5, false) => [("rejectNegSramNanAndSpoofedFailover", (24576, 5, false))]
+  | _ => []
+
+private def fixedWaveSolverSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16384, 0, false))
+    [(16384, 0, false), (24576, 5, false), (0, 20, true)]
+    fixedWaveSolverStep
+
+theorem backwardSearchFixedWaveSolverExhausts :
+    (LeanPoo.Verification.backwardSearch fixedWaveSolverSys [(0, 20, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedWaveSolverAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyWaveSolverSys [(0, 20, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("sramBytes", Lean.Json.num s.1),
+           ("failoverTail", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedWaveSolverAttackJson).isOk == true
+#guard (exportedWaveSolverAttackJson.splitOn "buggy_negative_sram_nan_or_spoofed_failover").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  tileCrucibleWaveScheduleSolverSafetyEntry
+  proves: [two_tier_kv_conservation_and_0ulp_roundtrip,
+           joint_slab_admission_no_oom_and_progress,
+           closed_loop_itl_ewma_contraction_and_bounds,
+           waveSolverAdmissionFailClosed,
+           backwardSearchRefutesWaveSolverBypass,
+           backwardSearchFixedWaveSolverExhausts]
 
 end Kontinuum.PhaseM

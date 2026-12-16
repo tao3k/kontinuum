@@ -14,6 +14,7 @@
         "semantic-judge"
         "types"
         "property-bench"
+        "conformance-funflow"
         "objects"
         "org-syntax"
         "macros"

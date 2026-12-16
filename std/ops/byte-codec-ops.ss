@@ -10,7 +10,7 @@
 ;;; so optimizations landed in `Std.Ops` automatically benefit `std/algorithms/`,
 ;;; `runtime/inference-engine/`, and `server/idwr-mesh/` with zero code duplication.
 
-(import (only-in :clan/poo/object .def .o .@ .call)
+(import (only-in :clan/poo/object .def .o .@ .call force-object)
         (only-in :clan/poo/mop .defgeneric)
         (only-in :std/encoding/utf8
                  utf8-encode utf8-decode utf8-decoded-length
@@ -102,8 +102,9 @@
                (lambda () thunk #f))))
 
 (def (next-pow2 (n : :fixnum) (cap : :fixnum))
-  (let lp ((p 1024))
-    (if (or (fx>= p n) (fx>= p cap)) (min p cap) (lp (fxarithmetic-shift-left p 1)))))
+  (let ((c (fxmax 1 cap)))
+    (let lp ((p 1024))
+      (if (or (fx>= p n) (fx>= p c)) (min p c) (lp (fxarithmetic-shift-left p 1))))))
 
 ;;; ============================================================================
 ;;; 2. UTF-8 & Hex Codecs (Delegated Directly to `:std/encoding/{utf8,hex}`)
@@ -125,45 +126,50 @@
                       (try (fx+ d 1)))))))))
 
 (def (utf8-complete-prefix-len (u8 : :u8vector) (len : :fixnum))
-  (let lp ((pos 0))
-    (if (fx>= pos len) len
-      (let ((bad (%utf8-catch-offset (utf8-decoded-length u8 pos len))))
-        (cond
-          ((not bad) len)
-          ((%utf8-truncated-tail? u8 bad len) bad)
-          (else (lp (fx+ bad 1))))))))
+  (let ((lim (fxmin (fxmax 0 len) (##u8vector-length u8))))
+    (let lp ((pos 0))
+      (if (fx>= pos lim) lim
+        (let ((bad (%utf8-catch-offset (utf8-decoded-length u8 pos lim))))
+          (cond
+            ((not bad) lim)
+            ((%utf8-truncated-tail? u8 bad lim) bad)
+            (else (lp (fx+ bad 1)))))))))
 
 (def (utf8-decode-slice (u8 : :u8vector) (start : :fixnum) (end : :fixnum)) => :string
-  (if (fx>= start end) ""
-    (with-catch
-      (lambda (e)
-        (if (not (utf8-error? e)) (raise e)
-          (let ((out (open-output-string)))
-            (let lp ((p start))
-              (when (fx< p end)
-                (let ((bad (%utf8-catch-offset (display (utf8-decode u8 p end) out))))
-                  (when bad
-                    (when (fx> bad p) (display (utf8-decode u8 p bad) out))
-                    (write-char #\xFFFD out)
-                    (lp (fx+ bad 1))))))
-            (get-output-string out))))
-      (lambda () (utf8-decode u8 start end)))))
+  (let* ((u8len (##u8vector-length u8))
+         (s (fxmax 0 start))
+         (e (fxmin end u8len)))
+    (if (fx>= s e) ""
+      (with-catch
+        (lambda (ex)
+          (if (not (utf8-error? ex)) (raise ex)
+            (let ((out (open-output-string)))
+              (let lp ((p s))
+                (when (fx< p e)
+                  (let ((bad (%utf8-catch-offset (display (utf8-decode u8 p e) out))))
+                    (when bad
+                      (when (fx> bad p) (display (utf8-decode u8 p bad) out))
+                      (write-char #\xFFFD out)
+                      (lp (fx+ bad 1))))))
+              (get-output-string out))))
+        (lambda () (utf8-decode u8 s e))))))
 
 ;; Decode one UTF-8 scalar from `u8[pos..end)`; returns `(values cp consumed)`.
 (def (utf8-step-codepoint (u8 : :u8vector) (pos : :fixnum) (end : :fixnum))
-  (if (fx>= pos end) (values 0 0)
-    (let ((b0 (##u8vector-ref u8 pos)))
-      (if (fx< b0 #x80)
-        (values b0 1)
-        (let ((w (cond ((fx< b0 #xC2) 1) ((fx< b0 #xE0) 2) ((fx< b0 #xF0) 3) ((fx<= b0 #xF4) 4) (else 1))))
-          (if (and (fx> w 1) (fx<= (fx+ pos w) end)
-                   (not (%utf8-catch-offset (utf8-decoded-length u8 pos (fx+ pos w)))))
-            (values (char->integer (string-ref (utf8-decode u8 pos (fx+ pos w)) 0)) w)
-            (values b0 1)))))))
+  (let ((lim (fxmin end (##u8vector-length u8))))
+    (if (or (fx< pos 0) (fx>= pos lim)) (values 0 0)
+      (let ((b0 (##u8vector-ref u8 pos)))
+        (if (fx< b0 #x80)
+          (values b0 1)
+          (let ((w (cond ((fx< b0 #xC2) 1) ((fx< b0 #xE0) 2) ((fx< b0 #xF0) 3) ((fx<= b0 #xF4) 4) (else 1))))
+            (if (and (fx> w 1) (fx<= (fx+ pos w) lim)
+                     (not (%utf8-catch-offset (utf8-decoded-length u8 pos (fx+ pos w)))))
+              (values (char->integer (string-ref (utf8-decode u8 pos (fx+ pos w)) 0)) w)
+              (values b0 1))))))))
 
 ;; Decode one UTF-8 codepoint at offset 0 of `u8[0..min(len, |u8|))` with strict
-;; continuation-byte checks `(b & 0xC0) == 0x80`; returns `(values 0 0)` on empty
-;; and `(values c0 1)` on invalid/truncated bytes.
+;; RFC 3629 continuation, overlong, surrogate, and <= U+10FFFF checks;
+;; returns `(values 0 0)` on empty and `(values c0 1)` on invalid/truncated bytes.
 (def (utf8-decode-cp-at (u8 : :u8vector) (len : :fixnum))
   (let ((eff (fxmin (fxmax 0 len) (##u8vector-length u8))))
     (if (fx<= eff 0)
@@ -171,41 +177,49 @@
       (let ((c0 (##u8vector-ref u8 0)))
         (cond
           ((fx< c0 #x80) (values c0 1))
-          ((and (fx= (fxand c0 #xE0) #xC0) (fx>= eff 2)
+          ((and (fx>= c0 #xC2) (fx<= c0 #xDF) (fx>= eff 2)
                 (fx= (fxand (##u8vector-ref u8 1) #xC0) #x80))
            (values (fxior (fxarithmetic-shift-left (fxand c0 #x1F) 6)
                           (fxand (##u8vector-ref u8 1) #x3F)) 2))
-          ((and (fx= (fxand c0 #xF0) #xE0) (fx>= eff 3)
+          ((and (fx>= c0 #xE0) (fx<= c0 #xEF) (fx>= eff 3)
                 (fx= (fxand (##u8vector-ref u8 1) #xC0) #x80)
                 (fx= (fxand (##u8vector-ref u8 2) #xC0) #x80))
-           (values (fxior (fxarithmetic-shift-left (fxand c0 #x0F) 12)
-                          (fxarithmetic-shift-left (fxand (##u8vector-ref u8 1) #x3F) 6)
-                          (fxand (##u8vector-ref u8 2) #x3F)) 3))
-          ((and (fx= (fxand c0 #xF8) #xF0) (fx>= eff 4)
+           (let ((cp (fxior (fxarithmetic-shift-left (fxand c0 #x0F) 12)
+                            (fxarithmetic-shift-left (fxand (##u8vector-ref u8 1) #x3F) 6)
+                            (fxand (##u8vector-ref u8 2) #x3F))))
+             (if (and (fx>= cp #x800)
+                      (not (and (fx>= cp #xD800) (fx<= cp #xDFFF))))
+               (values cp 3)
+               (values c0 1))))
+          ((and (fx>= c0 #xF0) (fx<= c0 #xF4) (fx>= eff 4)
                 (fx= (fxand (##u8vector-ref u8 1) #xC0) #x80)
                 (fx= (fxand (##u8vector-ref u8 2) #xC0) #x80)
                 (fx= (fxand (##u8vector-ref u8 3) #xC0) #x80))
-           (values (fxior (fxarithmetic-shift-left (fxand c0 #x07) 18)
-                          (fxarithmetic-shift-left (fxand (##u8vector-ref u8 1) #x3F) 12)
-                          (fxarithmetic-shift-left (fxand (##u8vector-ref u8 2) #x3F) 6)
-                          (fxand (##u8vector-ref u8 3) #x3F)) 4))
+           (let ((cp (fxior (fxarithmetic-shift-left (fxand c0 #x07) 18)
+                            (fxarithmetic-shift-left (fxand (##u8vector-ref u8 1) #x3F) 12)
+                            (fxarithmetic-shift-left (fxand (##u8vector-ref u8 2) #x3F) 6)
+                            (fxand (##u8vector-ref u8 3) #x3F))))
+             (if (and (fx>= cp #x10000) (fx<= cp #x10FFFF))
+               (values cp 4)
+               (values c0 1))))
           (else (values c0 1)))))))
 
 ;; Count trailing incomplete UTF-8 sequence bytes (`0..3`) at the end of `u8[0..tot)`.
 (def (utf8-trailing-incomplete-bytes (u8 : :u8vector) (tot : :fixnum)) => :fixnum
-  (if (fx<= tot 0)
-    0
-    (let lp ((k 1))
-      (if (or (fx> k 3) (fx> k tot))
-        0
-        (let ((b (##u8vector-ref u8 (fx- tot k))))
-          (cond
-            ((fx< b #x80) 0)
-            ((fx= (fxand b #xC0) #x80) (lp (fx+ k 1)))
-            ((fx= (fxand b #xE0) #xC0) (if (fx< k 2) k 0))
-            ((fx= (fxand b #xF0) #xE0) (if (fx< k 3) k 0))
-            ((fx= (fxand b #xF8) #xF0) (if (fx< k 4) k 0))
-            (else 0)))))))
+  (let ((eff (fxmin (fxmax 0 tot) (##u8vector-length u8))))
+    (if (fx<= eff 0)
+      0
+      (let lp ((k 1))
+        (if (or (fx> k 3) (fx> k eff))
+          0
+          (let ((b (##u8vector-ref u8 (fx- eff k))))
+            (cond
+              ((fx< b #x80) 0)
+              ((fx= (fxand b #xC0) #x80) (lp (fx+ k 1)))
+              ((and (fx>= b #xC2) (fx<= b #xDF)) (if (fx< k 2) k 0))
+              ((and (fx>= b #xE0) (fx<= b #xEF)) (if (fx< k 3) k 0))
+              ((and (fx>= b #xF0) (fx<= b #xF4)) (if (fx< k 4) k 0))
+              (else 0))))))))
 
 ;; 256-entry precomputed `<0xNN>` SentencePiece fallback tags via `:std/encoding/hex`.
 (def *spm-hex-tags*
@@ -266,6 +280,11 @@
 
 (def (u8-hex-encode-into! (src : :u8vector) (src-off : :fixnum) (len : :fixnum)
                           (dst : :u8vector) (dst-off : :fixnum)) => :fixnum
+  (when (or (fx< src-off 0) (fx< len 0) (fx< dst-off 0)
+            (> (+ src-off len) (##u8vector-length src))
+            (> (+ dst-off (* len 2)) (##u8vector-length dst)))
+    (error "u8-hex-encode-into!: slice out of bounds"
+           src-off len (##u8vector-length src) dst-off (##u8vector-length dst)))
   (let lp ((i 0))
     (when (fx< i len)
       (let ((b (##u8vector-ref src (fx+ src-off i)))
@@ -323,11 +342,16 @@
 
 (def (decode-byte-level-into! (src : :u8vector) (off : :fixnum) (len : :fixnum)
                               (dst : :u8vector) (doff : :fixnum))
+  (when (or (fx< off 0) (fx< len 0) (fx< doff 0)
+            (> (+ off len) (##u8vector-length src))
+            (> (+ doff len) (##u8vector-length dst)))
+    (error "decode-byte-level-into!: slice out of bounds"
+           off len (##u8vector-length src) doff (##u8vector-length dst)))
   (let ((end (fx+ off len)))
     (let lp ((p off) (w doff))
       (if (fx>= p end) (fx- w doff)
         (let-values (((cp adv) (utf8-step-codepoint src p end)))
-          (let ((mb (and (fx< cp 512) (##s16vector-ref *gpt2-cp->byte* cp))))
+          (let ((mb (and (fx>= cp 0) (fx< cp 512) (##s16vector-ref *gpt2-cp->byte* cp))))
             (if (and mb (fx>= mb 0))
               (begin (##u8vector-set! dst w mb) (lp (fx+ p adv) (fx+ w 1)))
               (begin (subu8vector-move! src p (fx+ p adv) dst w)
@@ -345,20 +369,28 @@
 ;;; ============================================================================
 
 (def (u8-slice=? (a : :u8vector) (ao : :fixnum) (b : :u8vector) (bo : :fixnum) (len : :fixnum)) => :boolean
-  (let lp ((k 0))
-    (cond ((fx>= k len) #t)
-          ((fx= (##u8vector-ref a (fx+ ao k)) (##u8vector-ref b (fx+ bo k))) (lp (fx+ k 1)))
-          (else #f))))
+  (if (or (fx< ao 0) (fx< bo 0) (fx< len 0)
+          (> (+ ao len) (##u8vector-length a))
+          (> (+ bo len) (##u8vector-length b)))
+    #f
+    (let lp ((k 0))
+      (cond ((fx>= k len) #t)
+            ((fx= (##u8vector-ref a (fx+ ao k)) (##u8vector-ref b (fx+ bo k))) (lp (fx+ k 1)))
+            (else #f)))))
 
 (def (u8-find-byte (buf : :u8vector) (start : :fixnum) (end : :fixnum) (b : :fixnum))
-  (let lp ((i start))
-    (cond ((fx>= i end) #f)
-          ((fx= (##u8vector-ref buf i) b) i)
-          (else (lp (fx+ i 1))))))
+  (if (or (fx< start 0) (fx> end (##u8vector-length buf)) (fx>= start end))
+    #f
+    (let lp ((i start))
+      (cond ((fx>= i end) #f)
+            ((fx= (##u8vector-ref buf i) b) i)
+            (else (lp (fx+ i 1)))))))
 
 (def (u8-find-sub (buf : :u8vector) (start : :fixnum) (end : :fixnum) (pat : :u8vector))
   (let ((plen (##u8vector-length pat)))
-    (if (or (fx= plen 0) (fx> (fx+ start plen) end)) #f
+    (if (or (fx< start 0) (fx> end (##u8vector-length buf))
+            (fx= plen 0) (> (+ start plen) end))
+      #f
       (let ((lim (fx- end plen)) (p0 (##u8vector-ref pat 0)))
         (let lp ((i start))
           (cond ((fx> i lim) #f)
@@ -387,12 +419,18 @@
         (lp (fx+ i 1) (fxand (##fxwrap* (fxxor h (##u8vector-ref bv i)) +fnv32-prime+) mask))))))
 
 (def (fnv32-u8-slice (u8 : :u8vector) (off : :fixnum) (len : :fixnum)) => :fixnum
+  (when (or (fx< off 0) (fx< len 0) (> (+ off len) (##u8vector-length u8)))
+    (error "fnv32-u8-slice: slice out of bounds" off len (##u8vector-length u8)))
   (let ((end (fx+ off len)))
     (let lp ((i off) (h #x811c9dc5))
       (if (fx>= i end) (if (fx= h 0) 1 h)
         (lp (fx+ i 1) (%fnv32-step h (##u8vector-ref u8 i)))))))
 
 (def (fnv32-u8-pair (u8 : :u8vector) (ao : :fixnum) (al : :fixnum) (bo : :fixnum) (bl : :fixnum)) => :fixnum
+  (when (or (fx< ao 0) (fx< al 0) (fx< bo 0) (fx< bl 0)
+            (> (+ ao al) (##u8vector-length u8))
+            (> (+ bo bl) (##u8vector-length u8)))
+    (error "fnv32-u8-pair: slice out of bounds" ao al bo bl (##u8vector-length u8)))
   (let ((ae (fx+ ao al)) (be (fx+ bo bl)))
     (let lp1 ((i ao) (h #x811c9dc5))
       (if (fx< i ae)
@@ -467,39 +505,48 @@
 ;;; ============================================================================
 
 (def (bpe-merge-small! ma mb mr mo mmask ids n out-s32 out-pos cap)
-  (let ((pr (make-u32vector n +still-hash-empty+)) (pm (make-u32vector n 0)))
-    (do ((i 0 (fx+ i 1))) ((fx>= (fx+ i 1) n))
-      (let-values (((r m) (still-merge-get ma mb mr mo mmask (##s32vector-ref ids i) (##s32vector-ref ids (fx+ i 1)))))
-        (##u32vector-set! pr i r) (##u32vector-set! pm i m)))
-    (let lp ((cur-n n))
-      (let ((np (fx- cur-n 1)))
-        (let scan ((i 0) (br +still-hash-empty+) (bp -1))
-          (if (fx>= i np)
-            (if (or (fx< cur-n 2) (fx< bp 0))
-              (let ((em (min cur-n (fx- cap out-pos))))
-                (do ((k 0 (fx+ k 1))) ((fx>= k em) em)
-                  (##s32vector-set! out-s32 (fx+ out-pos k) (##s32vector-ref ids k))))
-              (begin
-                (##s32vector-set! ids bp (##u32vector-ref pm bp))
-                (do ((j (fx+ bp 1) (fx+ j 1))) ((fx>= (fx+ j 1) cur-n))
-                  (##s32vector-set! ids j (##s32vector-ref ids (fx+ j 1))))
-                (do ((j (fx+ bp 1) (fx+ j 1))) ((fx>= (fx+ j 1) np))
-                  (##u32vector-set! pr j (##u32vector-ref pr (fx+ j 1)))
-                  (##u32vector-set! pm j (##u32vector-ref pm (fx+ j 1))))
-                (let ((nn (fx- cur-n 1)))
-                  (when (fx> bp 0)
-                    (let-values (((r m) (still-merge-get ma mb mr mo mmask (##s32vector-ref ids (fx- bp 1)) (##s32vector-ref ids bp))))
-                      (##u32vector-set! pr (fx- bp 1) r) (##u32vector-set! pm (fx- bp 1) m)))
-                  (when (fx< (fx+ bp 1) nn)
-                    (let-values (((r m) (still-merge-get ma mb mr mo mmask (##s32vector-ref ids bp) (##s32vector-ref ids (fx+ bp 1)))))
-                      (##u32vector-set! pr bp r) (##u32vector-set! pm bp m)))
-                  (lp nn))))
-            (let ((r (##u32vector-ref pr i)))
-              (if (fx< r br) (scan (fx+ i 1) r i) (scan (fx+ i 1) br bp)))))))))
+  (if (or (fx<= n 0) (fx< out-pos 0) (fx>= out-pos cap)
+          (fx> n (s32vector-length ids))
+          (fx> cap (s32vector-length out-s32)))
+    0
+    (let ((pr (make-u32vector n +still-hash-empty+)) (pm (make-u32vector n 0)))
+      (do ((i 0 (fx+ i 1))) ((fx>= (fx+ i 1) n))
+        (let-values (((r m) (still-merge-get ma mb mr mo mmask (##s32vector-ref ids i) (##s32vector-ref ids (fx+ i 1)))))
+          (##u32vector-set! pr i r) (##u32vector-set! pm i m)))
+      (let lp ((cur-n n))
+        (let ((np (fx- cur-n 1)))
+          (let scan ((i 0) (br +still-hash-empty+) (bp -1))
+            (if (fx>= i np)
+              (if (or (fx< cur-n 2) (fx< bp 0))
+                (let ((em (min cur-n (fx- cap out-pos))))
+                  (do ((k 0 (fx+ k 1))) ((fx>= k em) em)
+                    (##s32vector-set! out-s32 (fx+ out-pos k) (##s32vector-ref ids k))))
+                (begin
+                  (##s32vector-set! ids bp (##u32vector-ref pm bp))
+                  (do ((j (fx+ bp 1) (fx+ j 1))) ((fx>= (fx+ j 1) cur-n))
+                    (##s32vector-set! ids j (##s32vector-ref ids (fx+ j 1))))
+                  (do ((j (fx+ bp 1) (fx+ j 1))) ((fx>= (fx+ j 1) np))
+                    (##u32vector-set! pr j (##u32vector-ref pr (fx+ j 1)))
+                    (##u32vector-set! pm j (##u32vector-ref pm (fx+ j 1))))
+                  (let ((nn (fx- cur-n 1)))
+                    (when (fx> bp 0)
+                      (let-values (((r m) (still-merge-get ma mb mr mo mmask (##s32vector-ref ids (fx- bp 1)) (##s32vector-ref ids bp))))
+                        (##u32vector-set! pr (fx- bp 1) r) (##u32vector-set! pm (fx- bp 1) m)))
+                    (when (fx< (fx+ bp 1) nn)
+                      (let-values (((r m) (still-merge-get ma mb mr mo mmask (##s32vector-ref ids bp) (##s32vector-ref ids (fx+ bp 1)))))
+                        (##u32vector-set! pr bp r) (##u32vector-set! pm bp m)))
+                    (lp nn))))
+              (let ((r (##u32vector-ref pr i)))
+                (if (fx< r br) (scan (fx+ i 1) r i) (scan (fx+ i 1) br bp))))))))))
 
 (def (bpe-merge-nodes-heap! ma mb mr mo mmask ntok nprev nnext nver n out-s32 out-pos cap)
   (cond
-    ((or (fx<= n 0) (fx>= out-pos cap)) 0)
+    ((or (fx<= n 0) (fx< out-pos 0) (fx>= out-pos cap)
+         (fx> n (s32vector-length ntok))
+         (fx> n (s32vector-length nprev))
+         (fx> n (s32vector-length nnext))
+         (fx> n (u32vector-length nver))
+         (fx> cap (s32vector-length out-s32))) 0)
     ((fx= n 1) (##s32vector-set! out-s32 out-pos (##s32vector-ref ntok 0)) 1)
     (else
      (##s32vector-set! nnext (fx- n 1) -1)
@@ -581,6 +628,10 @@
 ;;; 6. Admitted POO Prototype Hierarchy (`Std.Ops`)
 ;;; ============================================================================
 
+(def %byte-codec-fnv32-string fnv32-string)
+(def %byte-codec-u32->hex8 u32->hex8)
+(def %byte-codec-u64->hex16 u64->hex16)
+
 (.def (ByteCodecOps. @ AlgorithmEngineBase.)
   feature-name:        'byte-codec-ops
   implementation-name: 'poo-mop-byte-codec-ops
@@ -590,7 +641,7 @@
   .decode:             (lambda (x) x)
   .hash:               fnv32-u8-slice
   ct-equal?:           u8-ct-equal?
-  fnv32-string:        fnv32-string)
+  fnv32-string:        %byte-codec-fnv32-string)
 
 (.def (Utf8CodecOps. @ ByteCodecOps.)
   implementation-name: 'stdlib-utf8-codec-ops
@@ -614,8 +665,8 @@
   decode-fixed:        hex-decode-fixed
   decode-safe:         hex-decode-safe
   nibble-safe:         hex-nibble-safe
-  u32->hex8:           u32->hex8
-  u64->hex16:          u64->hex16
+  u32->hex8:           %byte-codec-u32->hex8
+  u64->hex16:          %byte-codec-u64->hex16
   f32->hex-be:         f32vector->hex-be
   hex-be->f32:         hex-be->f32vector
   encode-into!:        u8-hex-encode-into!
@@ -644,3 +695,11 @@
   engine-id:           'binary-min-heap-ops
   merge-small!:        bpe-merge-small!
   merge-heap!:         bpe-merge-nodes-heap!)
+
+;; Eagerly materialize module-level POO prototypes for race-free multi-processor reads.
+(force-object ByteCodecOps.)
+(force-object Utf8CodecOps.)
+(force-object HexCodecOps.)
+(force-object ByteLevelCodecOps.)
+(force-object StillIndexOps.)
+(force-object BinaryMinHeapOps.)

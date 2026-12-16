@@ -137,10 +137,12 @@
     mask))
 
 (def (oracle-special-first-mask-has? (mask : :vector) (b : :fixnum)) => :boolean
-  (let* ((u (fxand b #xff))
-         (w (fxarithmetic-shift-right u 6))
-         (bit (fxand u 63)))
-    (not (= (bitwise-and (vector-ref mask w) (arithmetic-shift 1 bit)) 0))))
+  (if (not (fx= (vector-length mask) 4))
+    #f
+    (let* ((u (fxand b #xff))
+           (w (fxarithmetic-shift-right u 6))
+           (bit (fxand u 63)))
+      (not (= (bitwise-and (vector-ref mask w) (arithmetic-shift 1 bit)) 0)))))
 
 (def (%u8-prefix-at? (hay : :u8vector) (pos : :fixnum) (needle : :u8vector)) => :boolean
   (let ((nlen (u8vector-length needle))
@@ -158,8 +160,15 @@
 ;;; Returns a list of `(cons 'special str)` or `(cons 'bytes len)` segments
 ;;; whose total byte length equals `(u8vector-length bytes)`.
 (def (oracle-bpe-split-specials (bytes : :u8vector) (specials : :list)) => :list
-  (let* ((mask (oracle-special-first-mask-build specials))
-         (sp-pairs (map (lambda (s) (cons s (string->utf8 s))) specials))
+  (let* ((valid-specials
+          (let flp ((xs specials) (acc '()))
+            (cond
+              ((null? xs) (reverse acc))
+              ((and (string? (car xs)) (fx> (string-length (car xs)) 0))
+               (flp (cdr xs) (cons (car xs) acc)))
+              (else (flp (cdr xs) acc)))))
+         (mask (oracle-special-first-mask-build valid-specials))
+         (sp-pairs (map (lambda (s) (cons s (string->utf8 s))) valid-specials))
          (len (u8vector-length bytes))
          (out '())
          (seg-start 0))
@@ -219,6 +228,9 @@
 
 ;;; Exact bijective trit extraction from 28-byte `PTQ1_0` block (`cu_q2t_ptq1_trit_q_at`).
 (def (oracle-ptq1-trit-q-at (bp : :u8vector) (idx : :fixnum)) => :fixnum
+  (when (or (fx< (u8vector-length bp) 28) (fx< idx 0) (fx>= idx 128))
+    (error "oracle-ptq1-trit-q-at: block must be >= 28 bytes and idx in [0, 127]"
+           (u8vector-length bp) idx))
   (let-values (((b n)
                 (cond
                   ((fx< idx 80)
@@ -238,6 +250,9 @@
 ;;; Repack one 28-byte `PTQ1_0` block into `(cons words-vec scale-f16-u16)` where
 ;;; `words-vec` holds 8 exact 32-bit integers (`q in {0, 1, 2}` at 2 bits each).
 (def (oracle-ptq1-to-q2t-repack-block (bp : :u8vector))
+  (when (fx< (u8vector-length bp) 28)
+    (error "oracle-ptq1-to-q2t-repack-block: block must be >= 28 bytes"
+           (u8vector-length bp)))
   (let ((words (make-vector 8 0))
         (scale-u16 (fxior (u8vector-ref bp 26)
                           (fxarithmetic-shift-left (u8vector-ref bp 27) 8))))
@@ -256,6 +271,10 @@
 ;;; Exact canonical 128-weight Split-SoA Q2T block dot product matching
 ;;; `cu_q2t_dot16_f32` + scale multiplication in `cuda_q2t_fast.cuh`.
 (def (oracle-q2t-block-dot-f32 (words : :vector) (scale-u16 : :fixnum) (x128 : :vector)) => :flonum
+  (when (or (not (fx= (vector-length words) 8))
+            (fx< (vector-length x128) 128))
+    (error "oracle-q2t-block-dot-f32: requires 8 code words and >= 128 activations"
+           (vector-length words) (vector-length x128)))
   (let ((scale (oracle-f16-bits->f32 scale-u16)))
     (let wlp ((w 0) (blk-sum 0.0))
       (if (fx= w 8)
@@ -292,12 +311,14 @@
                                        (head-v : :fixnum)
                                        (conv-k : :fixnum))
   => :fixnum
-  (let* ((dk (fx* n-k-heads head-k))
-         (dv (fx* n-heads head-v))
-         (dqkv (fx+ (fx* 2 dk) dv))
-         (conv-elems (if (fx> conv-k 1) (fx* (fx- conv-k 1) dqkv) 0))
-         (state-elems (fx* (fx* n-heads head-k) head-v)))
-    (oracle-align64 (fx* (fx+ conv-elems state-elems) 4))))
+  (if (or (fx< n-heads 0) (fx< n-k-heads 0) (fx< head-k 0) (fx< head-v 0) (fx< conv-k 0))
+    0
+    (let* ((dk (fx* n-k-heads head-k))
+           (dv (fx* n-heads head-v))
+           (dqkv (fx+ (fx* 2 dk) dv))
+           (conv-elems (if (fx> conv-k 1) (fx* (fx- conv-k 1) dqkv) 0))
+           (state-elems (fx* (fx* n-heads head-k) head-v)))
+      (oracle-align64 (fx* (fx+ conv-elems state-elems) 4)))))
 
 ;;; Matches `kont_hybrid_ssm_recompute_slab_layout` total 64B-aligned slab bytes
 ;;; across `n-ssm` DeltaNet slots and `n-gqa` GQA slots (including looped passes).
@@ -307,8 +328,11 @@
                                    (tokens-per-block : :fixnum)
                                    (kv-slot-bytes : :fixnum))
   => :fixnum
-  (let ((gqa-layer-b (oracle-align64 (fx* tokens-per-block kv-slot-bytes))))
-    (fx+ (fx* n-ssm ssm-snap-bytes) (fx* n-gqa gqa-layer-b))))
+  (if (or (fx< n-ssm 0) (fx< ssm-snap-bytes 0) (fx< n-gqa 0)
+          (fx< tokens-per-block 0) (fx< kv-slot-bytes 0))
+    0
+    (let ((gqa-layer-b (oracle-align64 (fx* tokens-per-block kv-slot-bytes))))
+      (fx+ (fx* n-ssm ssm-snap-bytes) (fx* n-gqa gqa-layer-b)))))
 
 ;;; FastCommodity FP16 Gated DeltaNet recurrent state byte size (exact 2x HBM BW halving
 ;;; relative to FP32 `4 * H * Dk * Dv` while keeping recurrence arithmetic in FP32).
@@ -316,7 +340,9 @@
                                  (head-k : :fixnum)
                                  (head-v : :fixnum))
   => :fixnum
-  (fx* (fx* (fx* n-heads head-k) head-v) 2))
+  (if (or (fx< n-heads 0) (fx< head-k 0) (fx< head-v 0))
+    0
+    (fx* (fx* (fx* n-heads head-k) head-v) 2)))
 
 ;;; Fail-closed CUDA Split-SoA Q2T & FP16 GDN State Compute DAG predicates
 ;;; mirroring `kont_dag_cuda_ptq1_q2t_allowed` and `kont_dag_cuda_gdn_state_f16_allowed`.
@@ -324,14 +350,18 @@
                                     (dtype : :fixnum)
                                     (cols : :fixnum))
   => :boolean
-  (and (not (= (bitwise-and flags 1048576) 0))
-       (fx= dtype 11)
-       (fx>= cols 128)
-       (fx= (fxand cols 127) 0)))
+  (if (and (>= flags 0)
+           (not (= (bitwise-and flags 1048576) 0))
+           (fx= dtype 11)
+           (fx>= cols 128)
+           (fx= (fxand cols 127) 0))
+    #t #f))
 
 (def (oracle-cuda-gdn-state-f16-allowed? (flags : :integer)
                                          (deterministic-gemm? : :boolean))
   => :boolean
-  (and (not deterministic-gemm?)
-       (= (bitwise-and flags 1024) 0)
-       (not (= (bitwise-and flags 2097152) 0))))
+  (if (and (>= flags 0)
+           (not deterministic-gemm?)
+           (= (bitwise-and flags 1024) 0)
+           (not (= (bitwise-and flags 2097152) 0)))
+    #t #f))

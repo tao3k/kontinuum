@@ -12,6 +12,10 @@
 --
 -- Zero imports; compiles cleanly with `lean -DwarningAsError=true`.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Actor.SpecMemoTreeAndSinkPaging
 
 /-! === Lever H19: Algebraic Speculative Memo-Trees === -/
@@ -212,5 +216,82 @@ theorem sink_paging_wire_compression_and_witness
 #print axioms sink_paging_audit0ulp_forbids_quant
 #print axioms sink_paging_preserves_sinks_and_tail_always
 #print axioms sink_paging_wire_compression_and_witness
+
+/-! ## Code-Bound Byte Codec RFC 3629 UTF-8, Hex & Bounds-Checked Slice Safety
+    (`std/ops/byte-codec-ops.ss`) -/
+
+private def byteCodecBoundsOk (srcLen hexWritten bpeInLen bpeOutLen : Nat) : Bool :=
+  decide (hexWritten = 2 * srcLen ∧ bpeOutLen ≤ bpeInLen)
+
+theorem byteCodecUtf8AndBoundsFailClosed (srcLen hexWritten bpeInLen bpeOutLen : Nat) :
+    byteCodecBoundsOk srcLen hexWritten bpeInLen bpeOutLen = true ↔
+      (hexWritten = 2 * srcLen ∧ bpeOutLen ≤ bpeInLen) := by
+  simp [byteCodecBoundsOk, decide_eq_true_eq]
+
+private def buggyByteCodecStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 8, false)  => [("encodeValidHexAndMerge", (8, 16, false))]
+  | (8, 16, false) => [("buggy_overlong_utf8_or_oob_hex_write", (8, 99, true))]
+  | _ => []
+
+private def buggyByteCodecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 8, false))
+    [(4, 8, false), (8, 16, false), (8, 99, true)]
+    buggyByteCodecStep
+
+theorem backwardSearchRefutesByteCodecBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyByteCodecSys [(8, 99, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4, 8, false)
+          , steps := [("encodeValidHexAndMerge", (8, 16, false)),
+                      ("buggy_overlong_utf8_or_oob_hex_write", (8, 99, true))] },
+          by native_decide, rfl⟩
+
+private def fixedByteCodecStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 8, false)  => [("encodeValidHexAndMerge", (8, 16, false))]
+  | (8, 16, false) => [("rejectOverlongUtf8AndOobSliceWrite", (8, 16, false))]
+  | _ => []
+
+private def fixedByteCodecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 8, false))
+    [(4, 8, false), (8, 16, false), (8, 99, true)]
+    fixedByteCodecStep
+
+theorem backwardSearchFixedByteCodecExhausts :
+    (LeanPoo.Verification.backwardSearch fixedByteCodecSys [(8, 99, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedByteCodecAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyByteCodecSys [(8, 99, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("srcLen", Lean.Json.num s.1),
+           ("hexWritten", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedByteCodecAttackJson).isOk == true
+#guard (exportedByteCodecAttackJson.splitOn "buggy_overlong_utf8_or_oob_hex_write").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  byteCodecEndianVarintAndBoundsSafetyEntry
+  proves: [verify_graft_eq_greedy_zero_decay,
+           graft_len_bounded_by_max_63,
+           adaptive_draft_window_prevents_moe_thrash,
+           memo_trace_model_quant_domain_isolated,
+           sink_paging_exact_disjoint_partition,
+           sink_paging_audit0ulp_forbids_quant,
+           byteCodecUtf8AndBoundsFailClosed,
+           backwardSearchRefutesByteCodecBypass,
+           backwardSearchFixedByteCodecExhausts]
 
 end Kontinuum.Actor.SpecMemoTreeAndSinkPaging

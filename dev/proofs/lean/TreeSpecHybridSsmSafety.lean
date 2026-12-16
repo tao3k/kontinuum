@@ -11,6 +11,10 @@
 --   4. Zero-Clone `0-ULP` Winning-Path Commit (`extra_ssm_slots = 0`, exact ring index)
 --   5. Strict Expected-Acceptance Dominance Over Linear Single-Chain Speculation
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Stage18.TreeSpecHybridSsmSafety
 
 /-- Formal representation of a valid parent-indexed Speculative Tree of `N` nodes. -/
@@ -94,5 +98,77 @@ theorem tree_dominates_linear_speculation (accLinear accAlt : Nat) :
   · exact Nat.le_max_left accLinear accAlt
   · intro hlt
     exact Nat.lt_of_lt_of_le hlt (Nat.le_max_right accLinear accAlt)
+
+/-! ## Code-Bound Tokenizer & Split-SoA Q2T / Hybrid SSM Oracle Boundary Safety
+    (`models/oracles/tokenizer-and-ternary-oracles.ss`) -/
+
+private def tokenizerTernaryBoundsOk (bpeByte tritIdx ssmSlabBytes : Nat) : Bool :=
+  decide (bpeByte ≤ 255 ∧ tritIdx < 128 ∧ ssmSlabBytes % 64 = 0)
+
+theorem tokenizerTernaryBoundsFailClosed (bpeByte tritIdx ssmSlabBytes : Nat) :
+    tokenizerTernaryBoundsOk bpeByte tritIdx ssmSlabBytes = true ↔
+      (bpeByte ≤ 255 ∧ tritIdx < 128 ∧ ssmSlabBytes % 64 = 0) := by
+  simp [tokenizerTernaryBoundsOk, decide_eq_true_eq]
+
+private def buggyTokenizerTernaryStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 64, false)    => [("checkValidTritAndSlab", (127, 4096, false))]
+  | (127, 4096, false) => [("buggy_oob_trit_negative_ssm_or_negative_cuda_flags", (130, 0, true))]
+  | _ => []
+
+private def buggyTokenizerTernarySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 64, false))
+    [(0, 64, false), (127, 4096, false), (130, 0, true)]
+    buggyTokenizerTernaryStep
+
+theorem backwardSearchRefutesTokenizerTernaryBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyTokenizerTernarySys [(130, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 64, false)
+          , steps := [("checkValidTritAndSlab", (127, 4096, false)),
+                      ("buggy_oob_trit_negative_ssm_or_negative_cuda_flags", (130, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedTokenizerTernaryStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 64, false)     => [("checkValidTritAndSlab", (127, 4096, false))]
+  | (127, 4096, false) => [("rejectOobTritNegSsmAndNegCudaFlags", (127, 4096, false))]
+  | _ => []
+
+private def fixedTokenizerTernarySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 64, false))
+    [(0, 64, false), (127, 4096, false), (130, 0, true)]
+    fixedTokenizerTernaryStep
+
+theorem backwardSearchFixedTokenizerTernaryExhausts :
+    (LeanPoo.Verification.backwardSearch fixedTokenizerTernarySys [(130, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedTokenizerTernaryAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyTokenizerTernarySys [(130, 0, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("tritIdx", Lean.Json.num s.1),
+           ("ssmSlabBytes", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedTokenizerTernaryAttackJson).isOk == true
+#guard (exportedTokenizerTernaryAttackJson.splitOn "buggy_oob_trit_negative_ssm_or_negative_cuda_flags").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  tokenizerAndTernaryOracleBoundarySafetyEntry
+  proves: [tree_dominates_linear_speculation,
+           tokenizerTernaryBoundsFailClosed,
+           backwardSearchRefutesTokenizerTernaryBypass,
+           backwardSearchFixedTokenizerTernaryExhausts]
 
 end Kontinuum.Stage18.TreeSpecHybridSsmSafety

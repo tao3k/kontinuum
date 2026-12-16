@@ -22,7 +22,7 @@
 (import :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
         :std/list/walist
-        (only-in :clan/poo/object .def .o .@ .cc .call .has? object?)
+        (only-in :clan/poo/object .def .o .@ .cc .call .has? object? force-object)
         (only-in :clan/poo/type define-type Record Symbol Bool Or Exactly List)
         (only-in :clan/poo/number Real)
         :tao3k/kontinuum/std/contracts/types)
@@ -122,14 +122,19 @@
 ;; 2. Linear DPS Concurrency Disjointness & 4 MiB SLC Relay Spill Physics
 ;; ---------------------------------------------------------------------------
 
+(def (%finite-real? x) => :boolean
+  (if (and (real? x) (finite? x)) #t #f))
+
 (def (%to-fl x) => :flonum
+  (unless (%finite-real? x)
+    (error "wave-schedule-solver: expected finite real" x))
   (:- (if (flonum? x) x (exact->inexact x)) :flonum))
 
 (def (%round-3 (v : :flonum)) => :flonum
   (:- (fl/ (flround (fl* v 1000.0)) 1000.0) :flonum))
 
 (def (%obj? v) => :boolean
-  (or (hash-table? v) (WAList? v) (list? v)))
+  (if (or (hash-table? v) (WAList? v) (pair? v)) #t #f))
 
 (def (%get tbl (kstr : :string) (ksym : :symbol) default)
   (cond
@@ -145,13 +150,26 @@
        (if p1 (cdr p1) (let ((p2 (assq ksym tbl))) (if p2 (cdr p2) default)))))
     (else default)))
 
+(def (%range-valid? r) => :boolean
+  (if (and (pair? r)
+           (fixnum? (car r)) (fixnum? (cdr r))
+           (fx>= (car r) 0) (fx>= (cdr r) 0))
+    #t #f))
+
+(def (%ranges-all-valid? (xs : :list)) => :boolean
+  (let lp ((rs xs)) => :boolean
+    (cond
+      ((null? rs) #t)
+      ((%range-valid? (car rs)) (lp (cdr rs)))
+      (else #f))))
+
 (def (%range-pair-disjoint? (r1 : :pair) (r2 : :pair)) => :boolean
   (let ((o1 (car r1)) (l1 (cdr r1))
         (o2 (car r2)) (l2 (cdr r2)))
-    (and (fixnum? o1) (fixnum? l1) (fixnum? o2) (fixnum? l2)
-         (fx>= o1 0) (fx>= l1 0) (fx>= o2 0) (fx>= l2 0)
-         (or (fx<= (fx+ o1 l1) o2)
-             (fx<= (fx+ o2 l2) o1)))))
+    (if (and (%range-valid? r1) (%range-valid? r2)
+             (or (<= (+ o1 l1) o2)
+                 (<= (+ o2 l2) o1)))
+      #t #f)))
 
 (def (%ranges-all-disjoint? (xs : :list) (ys : :list)) => :boolean
   (let outer ((as xs)) => :boolean
@@ -169,11 +187,16 @@
                                    (aux-reads   : :list)
                                    (aux-writes  : :list))
   => :boolean
-  (and (pair? main-writes)
-       (pair? aux-writes)
-       (%ranges-all-disjoint? main-writes aux-reads)
-       (%ranges-all-disjoint? main-writes aux-writes)
-       (%ranges-all-disjoint? aux-writes main-reads)))
+  (if (and (pair? main-writes)
+           (pair? aux-writes)
+           (%ranges-all-valid? main-reads)
+           (%ranges-all-valid? main-writes)
+           (%ranges-all-valid? aux-reads)
+           (%ranges-all-valid? aux-writes)
+           (%ranges-all-disjoint? main-writes aux-reads)
+           (%ranges-all-disjoint? main-writes aux-writes)
+           (%ranges-all-disjoint? aux-writes main-reads))
+    #t #f))
 
 (def (compute-wave-relay-latency-us
        (mid-bytes        : :fixnum)
@@ -183,14 +206,18 @@
        barrier-us:       (barrier-us 1.2)
        tlb-spill-us:     (tlb-spill-us 4.5)
        hot-weight-bytes: (hot-w-bytes 0))
-  (let* ((mb      (fxmax 0 mid-bytes))
+  (when (or (fx< mid-bytes 0) (fx<= slc-bytes 0)
+            (not (fixnum? hot-w-bytes)) (fx< hot-w-bytes 0))
+    (error "compute-wave-relay-latency-us: invalid negative or non-positive byte parameters"
+           mid-bytes slc-bytes hot-w-bytes))
+  (let* ((mb      mid-bytes)
          (cap     (fxmax 65536 slc-bytes))
-         (hw-b    (fxmax 0 hot-w-bytes))
+         (hw-b    hot-w-bytes)
          (b-slc   (flmax 10.0 (%to-fl bw-slc-gbps)))
          (b-dram  (flmax 5.0  (%to-fl bw-dram-gbps)))
          (bar-u   (flmax 0.0  (%to-fl barrier-us)))
          (sp-u    (flmax 0.0  (%to-fl tlb-spill-us)))
-         (spill?  (fx> (fx+ mb hw-b) cap)))
+         (spill?  (> (+ mb hw-b) cap)))
     (if (fx= mb 0)
       (values 0.0 #f)
       (if (not spill?)
@@ -252,6 +279,14 @@
         27.2)
       :flonum))
 
+(def (%rejected-wave-plan (wid : :symbol) (why : :symbol))
+  (.o wave-id: wid admitted?: #f reason: why
+      winner-main-topology: 'split-2stage winner-aux-schedule: 'serial-aux
+      winner-sync-mode: 'completion-drain slc-spilled?: #f
+      co-schedule-net-gain-us: 0.0 winner-wave-us: 1.0
+      split-serial-baseline-us: 1.0 saved-vs-split-serial-us: 0.0
+      bpat-bytes-per-token: 1.0 chunked-m-slices: 1 candidates: '()))
+
 (def (solve-wave-schedule-plan
        wave-spec
        hw-profile:                (hw-opt #f)
@@ -259,25 +294,51 @@
        dps-disjoint?:             (dps-ok? #t)
        launch-overhead-us:        (launch-us 2.4)
        limits:                    (lims WaveSolverLimits.))
-  (let* ((wid        (if (.has? wave-spec wave-id) (.@ wave-spec wave-id) 'unnamed-wave))
-         (B          (fxmax 1 (.@ wave-spec batch-m)))
-         (K-in       (fxmax 1 (.@ wave-spec dim-in)))
-         (D-mid      (fxmax 1 (.@ wave-spec dim-mid)))
-         (D-out      (fxmax 1 (.@ wave-spec dim-out)))
-         (D-aux      (fxmax 1 (if (.has? wave-spec aux-dim-out) (.@ wave-spec aux-dim-out) 64)))
-         (short-k    (fxmax 1 (if (.has? wave-spec shortlist-k) (.@ wave-spec shortlist-k) D-out)))
-         (ov-stat    (if (.has? wave-spec overlap-sufficient-stat)
-                       (.@ wave-spec overlap-sufficient-stat) 'full-tile))
-         (slc-b      (fxmax 65536 (if (.has? wave-spec slc-bytes) (.@ wave-spec slc-bytes) 4194304)))
-         (ptier      (if (.has? wave-spec prod-tier) (.@ wave-spec prod-tier) 'hot-gpu))
-         (ctier      (if (.has? wave-spec cons-tier) (.@ wave-spec cons-tier) 'hot-gpu))
-         (pcow?      (and (.has? wave-spec prod-cow?) (.@ wave-spec prod-cow?) #t))
-         (ccow?      (and (.has? wave-spec cons-cow?) (.@ wave-spec cons-cow?) #t))
-         (sram-b     (if (.has? wave-spec combined-sram-bytes) (.@ wave-spec combined-sram-bytes) 24576))
-         (icache-ops (if (.has? wave-spec combined-icache-ops) (.@ wave-spec combined-icache-ops) 36))
-         (thrash-us  (flmax 0.0 (%to-fl
-                                  (if (.has? wave-spec concurrent-sm-thrash-us)
-                                    (.@ wave-spec concurrent-sm-thrash-us) 6.5))))
+  (if (or (not (object? wave-spec))
+          (not (object? lims))
+          (not (%finite-real? launch-us))
+          (< launch-us 0.0))
+    (%rejected-wave-plan 'invalid-wave 'invalid-wave-spec)
+    (let* ((wid        (if (.has? wave-spec wave-id) (.@ wave-spec wave-id) 'unnamed-wave))
+           (raw-B      (and (.has? wave-spec batch-m) (.@ wave-spec batch-m)))
+           (raw-K      (and (.has? wave-spec dim-in)  (.@ wave-spec dim-in)))
+           (raw-Dm     (and (.has? wave-spec dim-mid) (.@ wave-spec dim-mid)))
+           (raw-Do     (and (.has? wave-spec dim-out) (.@ wave-spec dim-out)))
+           (raw-Da     (if (.has? wave-spec aux-dim-out) (.@ wave-spec aux-dim-out) 64))
+           (raw-sk     (if (.has? wave-spec shortlist-k) (.@ wave-spec shortlist-k) raw-Do))
+           (raw-slc    (if (.has? wave-spec slc-bytes) (.@ wave-spec slc-bytes) 4194304))
+           (raw-sram   (if (.has? wave-spec combined-sram-bytes) (.@ wave-spec combined-sram-bytes) 24576))
+           (raw-icache (if (.has? wave-spec combined-icache-ops) (.@ wave-spec combined-icache-ops) 36))
+           (raw-thrash (if (.has? wave-spec concurrent-sm-thrash-us)
+                         (.@ wave-spec concurrent-sm-thrash-us) 6.5)))
+      (if (not (and (symbol? wid)
+                    (fixnum? raw-B)      (fx> raw-B 0)
+                    (fixnum? raw-K)      (fx> raw-K 0)
+                    (fixnum? raw-Dm)     (fx> raw-Dm 0)
+                    (fixnum? raw-Do)     (fx> raw-Do 0)
+                    (fixnum? raw-Da)     (fx> raw-Da 0)
+                    (fixnum? raw-sk)     (fx> raw-sk 0)
+                    (fixnum? raw-slc)    (fx> raw-slc 0)
+                    (fixnum? raw-sram)   (fx>= raw-sram 0)
+                    (fixnum? raw-icache) (fx>= raw-icache 0)
+                    (%finite-real? raw-thrash) (>= raw-thrash 0.0)))
+        (%rejected-wave-plan (if (symbol? wid) wid 'invalid-wave) 'invalid-wave-dimensions)
+        (let* ((B          raw-B)
+               (K-in       raw-K)
+               (D-mid      raw-Dm)
+               (D-out      raw-Do)
+               (D-aux      raw-Da)
+               (short-k    raw-sk)
+               (ov-stat    (if (.has? wave-spec overlap-sufficient-stat)
+                             (.@ wave-spec overlap-sufficient-stat) 'full-tile))
+               (slc-b      (fxmax 65536 raw-slc))
+               (ptier      (if (.has? wave-spec prod-tier) (.@ wave-spec prod-tier) 'hot-gpu))
+               (ctier      (if (.has? wave-spec cons-tier) (.@ wave-spec cons-tier) 'hot-gpu))
+               (pcow?      (and (.has? wave-spec prod-cow?) (.@ wave-spec prod-cow?) #t))
+               (ccow?      (and (.has? wave-spec cons-cow?) (.@ wave-spec cons-cow?) #t))
+               (sram-b     raw-sram)
+               (icache-ops raw-icache)
+               (thrash-us  (flmax 0.0 (%to-fl raw-thrash)))
          (prod-op    (and (.has? wave-spec producer-op) (.@ wave-spec producer-op)))
          (cons-op    (and (.has? wave-spec consumer-op) (.@ wave-spec consumer-op)))
          (fus-op     (and (.has? wave-spec fused-op) (.@ wave-spec fused-op)))
@@ -307,7 +368,9 @@
                        (ceiling (* (%to-fl (%op-staged-w aux-op))
                                    (%to-fl D-aux) (%to-fl K-in)
                                    (%op-dtype-bytes aux-op 'q8_0)))))
-         (codebook-ok? (and (fx<= sram-b (.@ lims max-sram-bytes))
+         (codebook-ok? (and (fx>= sram-b 0)
+                            (fx>= icache-ops 0)
+                            (fx<= sram-b (.@ lims max-sram-bytes))
                             (fx<= icache-ops (.@ lims max-icache-ops))))
          (fuse-adm?  (and fused-valid? (object? fus-op) (eq? ptier ctier)
                           (not (and pcow? ccow?)) codebook-ok?))
@@ -450,17 +513,21 @@
             saved-vs-split-serial-us: (%round-3 (flmax 0.0 (%to-fl (- base-u win-u))))
             bpat-bytes-per-token: (.@ win bpat-bytes-per-token)
             chunked-m-slices: (.@ win chunked-m-slices)
-            candidates: cands)))))
+            candidates: cands))))))))
 
 (.def (WaveScheduleSolver. self [])
   limits: WaveSolverLimits.
   .co-schedule-admissible?:
     (lambda (wave (dps-disjoint? #t))
-      (let ((lim (.@ self limits)))
-        (and dps-disjoint?
-             (not (and (.@ wave prod-cow?) (.@ wave cons-cow?)))
-             (fx<= (.@ wave combined-sram-bytes) (.@ lim max-sram-bytes))
-             (fx<= (.@ wave combined-icache-ops) (.@ lim max-icache-ops)))))
+      (if (not (object? wave))
+        #f
+        (let ((lim (.@ self limits))
+              (sram (.@ wave combined-sram-bytes))
+              (ic (.@ wave combined-icache-ops)))
+          (and dps-disjoint?
+               (not (and (.@ wave prod-cow?) (.@ wave cons-cow?)))
+               (fixnum? sram) (fx>= sram 0) (fx<= sram (.@ lim max-sram-bytes))
+               (fixnum? ic) (fx>= ic 0) (fx<= ic (.@ lim max-icache-ops))))))
   .relay-latency-us:
     (lambda (wave mid-bytes bw-slc-gbps bw-dram-gbps)
       (compute-wave-relay-latency-us
@@ -479,25 +546,29 @@
 ;; ---------------------------------------------------------------------------
 
 (def (validate-cross-node-failover-witness spec (lims WaveSolverLimits.))
-  (if (not (%obj? spec))
+  (if (or (not (%obj? spec)) (not (object? lims)))
     (.o admitted?: #f reason: 'invalid-failover-spec
         consistency-tier: 'homogeneous-audit-0ulp
         replayed-tail-tokens: 0 bitwise-exact?: #f)
-    (let* ((same-hw?  (and (%get spec "same_silicon_backend" 'same-silicon-backend #t) #t))
+    (let* ((raw-same  (%get spec "same_silicon_backend"      'same-silicon-backend #t))
            (tail-toks (%get spec "replayed_tail_tokens"      'replayed-tail-tokens 0))
            (mem-diff  (%get spec "memcmp_diff_bytes"         'memcmp-diff-bytes 0))
            (margin-m  (%get spec "logit_margin_milli"        'logit-margin-milli 50))
            (hw-eps-m  (%get spec "hw_eps_milli"              'hw-eps-milli 8))
-           (reanch?   (and (%get spec "tie_reanchored"       'tie-reanchored #f) #t))
+           (raw-reanch (%get spec "tie_reanchored"           'tie-reanchored #f))
            (lnz-m     (%get spec "ln_z_drift_milli"          'ln-z-drift-milli 0))
            (risk-m    (%get spec "risk_milli_nats"           'risk-milli-nats 0))
            (max-tail  (if (.has? lims max-failover-tail-toks)
                         (.@ lims max-failover-tail-toks) 16))
+           (same-hw?  (eq? raw-same #t))
+           (reanch?   (eq? raw-reanch #t))
            (tier      (if same-hw?
                         'homogeneous-audit-0ulp
                         'heterogeneous-tier-c-envelope)))
       (cond
-        ((not (and (fixnum? tail-toks) (fx>= tail-toks 0)
+        ((not (and (boolean? raw-same)
+                   (boolean? raw-reanch)
+                   (fixnum? tail-toks) (fx>= tail-toks 0)
                    (fixnum? mem-diff)  (fx>= mem-diff 0)
                    (fixnum? margin-m)  (fx>= margin-m 0)
                    (fixnum? hw-eps-m)  (fx>= hw-eps-m 0)
@@ -539,9 +610,17 @@
        clock-ratio-bps:   (clk-bps 10000)
        power-cap-ratio-bps:(pwr-bps 10000))
   => :fixnum
-  (let* ((obs   (fxmax 1 ewma-us))
-         (exp0  (fxmax 1 expected-us))
-         (c-eff (fxmax 1000 (fxmin 15000 clk-bps)))
+  (when (or (fx<= ewma-us 0) (fx<= expected-us 0)
+            (not (fixnum? clk-bps)) (fx<= clk-bps 0)
+            (not (fixnum? pwr-bps)) (fx<= pwr-bps 0))
+    (error "compute-normalized-pareto-drift-bps: latency and ratio inputs must be positive"
+           ewma-us expected-us clk-bps pwr-bps))
+  (let* ((c-eff (fxmax 1000 (fxmin 15000 clk-bps)))
          (p-eff (fxmax 1000 (fxmin 15000 pwr-bps)))
          (env-b (fxmin c-eff p-eff)))
-    (fxquotient (fx* obs env-b) exp0)))
+    (:- (quotient (* ewma-us env-b) expected-us) :fixnum)))
+
+;; Eagerly materialize module-level POO prototypes so concurrent multi-processor
+;; threads never race on lazy effective-slots computation.
+(force-object WaveSolverLimits.)
+(force-object WaveScheduleSolver.)
