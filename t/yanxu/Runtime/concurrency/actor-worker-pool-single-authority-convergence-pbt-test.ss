@@ -425,5 +425,17 @@
                   (fallback-lens (make-s32vector 2 -1)))
               (actor-pool-stage-spec-drafts! pool jobs fallback-drafts fallback-lens 0)
               (check (s32vector-ref fallback-lens 1) => 3)
-              (check (s32vector-ref fallback-drafts 16) => 30)))
+              (check (s32vector-ref fallback-drafts 16) => 30))
+            ;; Stride larger than min worker scratch (`16`) MUST allocate fresh cap buffer instead of overflowing `sbuf`
+            (let* ((tiny-pool (create-actor-worker-pool 2 16))
+                   (wide-hist (s32vector 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 1 2))
+                   (wide-jobs (vector (vector wide-hist 24 20 0 #f)))
+                   (wide-out  (make-s32vector 24 0))
+                   (wide-lens (make-s32vector 1 -1)))
+              (unwind-protect
+                (begin
+                  (actor-pool-stage-spec-drafts! tiny-pool wide-jobs wide-out wide-lens 20)
+                  (check (s32vector-ref wide-lens 0) => 16)
+                  (check (s32vector-ref wide-out 15) => 18))
+                (actor-worker-pool-close! tiny-pool))))
           (actor-worker-pool-close! pool))))))

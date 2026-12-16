@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -491,5 +495,48 @@ theorem red_neg_zp7_super32_switch_inside_swa_window_rejected
     simp [swaWindowSound, hSwa]
     omega
   simp [directZeroReprefillAdmissible, hswaF]
+
+/-! ## Constructive Refutation of Naive Direct Super32 Blinding Over GDN & Inside SWA Window -/
+
+/-- Exact Law 20 direct-blinding admissibility gate matching
+    `reasoning/temporal-causality/epistemic-zero-reprefill-prewarm-policy.ss`
+    (`zero-reprefill-compute-switch-plan`): requires non-GDN (`hasGdn == 0`),
+    SWA soundness (`hasSwa == 0 ∨ minExclDist >= swaWindow`), and cert floor (`certRank >= 1`). -/
+def zeroReprefillDirectGate (p : Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (hasGdn, hasSwa, minExclDist, swaWindow, certRank) := p
+  (hasGdn == 0) && ((hasSwa == 0) || (minExclDist >= swaWindow)) && (certRank >= 1)
+
+/-- Naive direct hardware blinding ignores recurrent GDN state, SWA window overlap, and cert floor. -/
+def naiveDirectBlindingGate (_p : Nat × Nat × Nat × Nat × Nat) : Bool := true
+
+/-- Constructive `AlgorithmicRefutation`: at `(hasGdn=1, hasSwa=1, minExclDist=2, swaWindow=10, certRank=0)`,
+    naive direct blinding falsely admits silent bleed while real Law 20 policy fails closed. -/
+theorem epistemic_zero_reprefill_naive_gdn_direct_and_swa_bleed_refuted :
+    ¬ (∀ x, (zeroReprefillDirectGate x == naiveDirectBlindingGate x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(1, 1, 2, 10, 0)]
+    zeroReprefillDirectGate
+    naiveDirectBlindingGate
+    (fun _ s o => s == o)
+    (1, 1, 2, 10, 0)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicZeroReprefillPrewarmContract
+  entry:          epistemicZeroReprefillPrewarmEntry
+  require_probes: [conformanceProbe "epistemic-zero-reprefill-prewarm:quint-loader-check",
+                   goalAttackProbe "epistemic-zero-reprefill-prewarm:goal:zero-reprefill-focal-hop-and-prewarm-corner",
+                   goalAttackProbe "epistemic-zero-reprefill-prewarm:goal:zero-reprefill-focal-prewarm-master-safety",
+                   optimizationRefuteProbe "epistemic-zero-reprefill-prewarm:attack:epistemic-zero-reprefill-naive-gdn-and-swa-bleed"]
+  proves:         [red_neg_zp6_cold_wave0_recompile_or_stale_bank_rejected,
+                   red_neg_zp7_super32_switch_inside_swa_window_rejected,
+                   epistemic_zero_reprefill_naive_gdn_direct_and_swa_bleed_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.ZeroReprefillFocalSwitchAndPrewarmSafety

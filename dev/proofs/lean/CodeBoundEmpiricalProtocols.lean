@@ -605,9 +605,29 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "device-slab-lifecycle-and-reclaim-safety:goal:slab-alloc-retire-reset-and-exact-once-reclaim-corner",
                      goalAttackProbe "device-slab-lifecycle-and-reclaim-safety:goal:zero-uaf-double-reclaim-or-slab-overflow",
                      backwardRefuteProbe "device-slab-lifecycle-and-reclaim-safety:attack:device-slab-reclaim-while-live-or-double-free"]
+  bind: epistemicZeroReprefillPrewarmProtocol entry: epistemicZeroReprefillPrewarmEntry
+    require_probes: [conformanceProbe "epistemic-zero-reprefill-prewarm:quint-loader-check",
+                     goalAttackProbe "epistemic-zero-reprefill-prewarm:goal:zero-reprefill-focal-hop-and-prewarm-corner",
+                     goalAttackProbe "epistemic-zero-reprefill-prewarm:goal:zero-reprefill-focal-prewarm-master-safety",
+                     optimizationRefuteProbe "epistemic-zero-reprefill-prewarm:attack:epistemic-zero-reprefill-naive-gdn-and-swa-bleed"]
+  bind: residencyVmProtocol entry: residencyVmEntry
+    require_probes: [conformanceProbe "residency-vm:quint-loader-check",
+                     goalAttackProbe "residency-vm:goal:vm-residency-pressure-and-ckpt-corner",
+                     goalAttackProbe "residency-vm:goal:vm-residency-master-safety",
+                     optimizationRefuteProbe "residency-vm:attack:residency-vm-naive-outward-evict-and-pinned-qsbr-breach"]
+  bind: csrGraphProtocol entry: csrGraphEntry
+    require_probes: [conformanceProbe "csr-graph:quint-loader-check",
+                     goalAttackProbe "csr-graph:goal:speculative-dfa-step-corner",
+                     goalAttackProbe "csr-graph:goal:speculative-dfa-master-safety",
+                     algebraicLawRefuteProbe "csr-graph:attack:csr-graph-naive-cyclic-topo-and-forward-parent"]
+  bind: vocabBitsetProtocol entry: vocabBitsetEntry
+    require_probes: [conformanceProbe "vocab-bitset:quint-loader-check",
+                     goalAttackProbe "vocab-bitset:goal:dfa-vocab-fanout-corner",
+                     goalAttackProbe "vocab-bitset:goal:dfa-vocab-master-safety",
+                     algebraicLawRefuteProbe "vocab-bitset:attack:vocab-bitset-naive-unmasked-tail-and-nan-argmax"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Seventeen Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Twenty-One Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

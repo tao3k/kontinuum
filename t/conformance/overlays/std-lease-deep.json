@@ -43,7 +43,12 @@
       "interval-pruner",
       "utf-bpe-normalizer",
       "quant-codecs",
-      "moe-exfold-tripath"
+      "moe-exfold-tripath",
+      "certificate-morph-and-swap-guard",
+      "global-mixed-atomic-struct-and-latch-ordering-safety",
+      "residency-vm",
+      "csr-graph",
+      "vocab-bitset"
     ]
   }
 }

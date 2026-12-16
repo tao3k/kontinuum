@@ -384,4 +384,41 @@
           (check (pair? (abduction-report-rejection-reasons arep)) => #t)
           ;; Certified 2-Wave Breakthrough Plan!
           (check (fx>= (length (abduction-report-breakthrough-waves arep)) 2) => #t)
-          (displayln (causal-plan-render-cnl base-plan #f arep)))))))
+          (displayln (causal-plan-render-cnl base-plan #f arep)))
+        ;; 3. Authority-gated Kleene unknown clearing, lifter interval guard, and lattice upper-bound narrowing
+        (let ((kw (create-causal-world '())))
+          (check (causal-world-assert-fact! kw 'probe-n 'probe-p 'unknown 0 10 'system-telemetry 'src-u) => 'admitted)
+          (check (and (assoc '(unknown-fact probe-n probe-p) (causal-world-open-assumptions-list kw)) #t) => #t)
+          ;; Untrusted NL lifter hypothesis (rank < SIGNED-POLICY) must NOT clear open unknown-fact!
+          (check (causal-world-assert-fact! kw 'probe-n 'probe-p 'true 0 10 'nl-lifter-hypothesis 'src-nl) => 'authority-conflict-blocked)
+          (check (and (assoc '(unknown-fact probe-n probe-p) (causal-world-open-assumptions-list kw)) #t) => #t)
+          ;; Lower-authority resolution of a non-conflicting unknown slot also must NOT clear open unknown-fact!
+          (let ((kw2 (create-causal-world '())))
+            (causal-world-assert-fact! kw2 'p2 'q2 'unknown 0 10 'nl-lifter-hypothesis 'nl-u)
+            (check (and (assoc '(unknown-fact p2 q2) (causal-world-open-assumptions-list kw2)) #t) => #t)
+            (causal-world-assert-fact! kw2 'p2 'q2 'true 0 10 'nl-lifter-hypothesis 'nl-t)
+            (check (and (assoc '(unknown-fact p2 q2) (causal-world-open-assumptions-list kw2)) #t) => #t)
+            (causal-world-assert-fact! kw2 'p2 'q2 'true 0 10 'signed-policy 'sp-t)
+            (check (assoc '(unknown-fact p2 q2) (causal-world-open-assumptions-list kw2)) => #f))
+          ;; Lifter patch must admit valid vt0 < vt1 and reject inverted vt0 >= vt1
+          (let ((lres (causal-world-apply-lifter-patch!
+                        kw
+                        '((constraints . ())
+                          (facts . ((lift-ok p-ok true 10 20)
+                                    (lift-bad p-bad true 20 10)))
+                          (assumptions . ())))))
+            (check (cdr (assq 'authority-conflicts-blocked lres)) => 1)
+            (check (causal-world-query-fact kw 'lift-ok 'p-ok 15) => 'true)
+            (check (and (assoc '(invalid-lifter-interval lift-bad p-bad) (causal-world-open-assumptions-list kw)) #t) => #t))
+          ;; Difference constraint `x <= y + 5` narrows ONLY `x.hi` (100 -> 25) while `y.lo` stays 0,
+          ;; so `steps` MUST be >= 1 (mutating `fx< new-lhi (cdr pl)` skips narrowing and yields 0 steps)!
+          (causal-world-set-lattice-var! kw 'x 0 100)
+          (causal-world-set-lattice-var! kw 'y 0 20)
+          (causal-world-add-diff-constraint! kw 'x 'y 5)
+          (let-values (((st steps) (causal-world-propagate-lattice! kw 16)))
+            (check st => 'sat)
+            (check (fx>= steps 1) => #t))
+          ;; Tightening `x.lo` to 30 now exposes UNSAT against narrowed `x.hi = 25`
+          (causal-world-set-lattice-var! kw 'x 30 100)
+          (let-values (((st2 _steps2) (causal-world-propagate-lattice! kw 16)))
+            (check st2 => 'unsat)))))))

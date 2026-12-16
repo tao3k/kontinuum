@@ -12,6 +12,10 @@
   Verified with `lean -DwarningAsError=true` (`0 sorryAx`, 10 theorems).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.SingleHostCsrDfaAndVectorExpLogprobsSafety
 
 /-- DFA first-byte bucket admission (`row0[b] >= 0`). -/
@@ -122,5 +126,48 @@ theorem m15c_dfa_state_bounds_failclosed (st : Int) (numStates : Nat)
     (hValid : 0 ≤ st ∧ st < numStates) :
     st.toNat < numStates := by
   omega
+
+/-! ## Constructive Refutation of Naive Unverified Cyclic Topo & Forward-Parent Tree Acceptance -/
+
+/-- Exact rooted DAG parent-ordering check matching `std/algorithms/csr-graph.ss`
+    (`csr-tree-parent-array-valid?`): for node `idx > 0`, `parent < idx` strictly. -/
+def csrStrictParentCheck (p : Nat × Nat × Nat) : Bool :=
+  let (idx, parentIdx, cycleDetected) := p
+  (cycleDetected == 0) && (parentIdx < idx)
+
+/-- Naive tree check accepts any in-range parent (`parent < nNodes`) and skips SCC cycle rejection. -/
+def naiveRelaxedParentCheck (p : Nat × Nat × Nat) : Bool :=
+  let (_idx, parentIdx, _cycleDetected) := p
+  parentIdx < 3
+
+/-- Constructive `AlgorithmicRefutation`: at `(idx=1, parentIdx=2, cycleDetected=1)`,
+    naive relaxed validation falsely admits forward parent & cycle while real `csr-graph` fails closed. -/
+theorem csr_graph_naive_cyclic_topo_and_forward_parent_refuted :
+    ¬ (∀ x, (csrStrictParentCheck x == naiveRelaxedParentCheck x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(1, 2, 1)]
+    csrStrictParentCheck
+    naiveRelaxedParentCheck
+    (fun _ s o => s == o)
+    (1, 2, 1)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract csrGraphContract
+  entry:          csrGraphEntry
+  require_probes: [conformanceProbe "csr-graph:quint-loader-check",
+                   goalAttackProbe "csr-graph:goal:speculative-dfa-step-corner",
+                   goalAttackProbe "csr-graph:goal:speculative-dfa-master-safety",
+                   algebraicLawRefuteProbe "csr-graph:attack:csr-graph-naive-cyclic-topo-and-forward-parent"]
+  proves:         [m15c_spsc_dfa_states_disjoint_slices,
+                   m15c_dfa_state_bounds_failclosed,
+                   csr_graph_naive_cyclic_topo_and_forward_parent_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.SingleHostCsrDfaAndVectorExpLogprobsSafety

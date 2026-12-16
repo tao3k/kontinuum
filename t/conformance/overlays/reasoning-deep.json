@@ -21,7 +21,10 @@
       "long-horizon-lineage-coordinator",
       "overclock-pareto-calibration",
       "bitemporal-cone-eval",
-      "long-horizon-resumable-coordinator"
+      "long-horizon-resumable-coordinator",
+      "bitemporal-causal-ir-adversarial",
+      "proto-ascent-tc-dynamic-dsl",
+      "epistemic-zero-reprefill-prewarm"
     ]
   }
 }

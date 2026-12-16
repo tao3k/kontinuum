@@ -2,9 +2,31 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Second modular extension included by `t/conformance/algorithmic-witness-replay.ss`
-;;; (Witnesses #34+: Law 18 delta-chunk/inter-wave hologram, Axiom III+ conformal
-;;; risk semiring, and ADR-0246 Shannon entropy tree governor).
+;;; Second lazy witness replay shard (Witnesses #34-#48) loaded on demand by
+;;; `t/conformance/algorithmic-witness-replay.ss` (kept modular and < 800 LOC).
+
+(import "./witness-replay-common"
+        :std/misc/ports
+        (only-in :clan/poo/object .@ .o .+ .call)
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-delta-sediment-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+        :tao3k/kontinuum/std/algorithms/byte-dfa
+        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
+        :tao3k/kontinuum/std/algorithms/epistemic-governor
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-compaction-focal-policy
+        :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
+        :tao3k/kontinuum/std/ops/runtime-paths
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/reasoning/lineage/lineage-registry
+        :tao3k/kontinuum/reasoning/lineage/federated-lineage
+        :tao3k/kontinuum/std/algorithms/stratified-quant
+        :tao3k/kontinuum/std/algorithms/epistemic-fabric-codec
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
+        :tao3k/kontinuum/reasoning/evolution/overclock-pareto
+        :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
+        :tao3k/kontinuum/reasoning/temporal-causality/store)
 
 ;; Witness #34 (Law 18 DeltaSedimentChainPolicy + InterWaveHologramTransferPolicy):
 ;; Naive policy rewrites historical base bytes, admits cross-chunk zombies, bleeds
@@ -649,3 +671,40 @@
         (displayln "[WITNESS-UNREJECTED] retro=" retro-real? " future=" future-real?
                    " dirty=" (hash-get rcpt "cone_dirty"))
         (exit 0)))))
+
+(register-witness-shard-dispatch!
+  (lambda (prop wit exp act)
+    (cond
+      ((string=? prop "naive-delta-sediment-rewrites-historical-base-and-bleeds-interwave-tenant-hologram")
+       (replay-delta-sediment-historical-rewrite-and-cross-tenant wit))
+      ((string=? prop "naive-max-risk-dogmatic-halt-ignores-additive-boole-union-and-ood-saturation")
+       (replay-conformal-semiring-naive-max-risk wit))
+      ((string=? prop "naive-unbounded-observer-and-high-surprisal-wide-probe-worsen-bpat")
+       (replay-entropy-governor-maxwell-demon-observer-breach wit))
+      ((string=? prop "naive-byte-out-degree-one-jump-preserves-bpe-zero-ulp")
+       (replay-byte-dfa-naive-out-degree-one-bpe-split wit))
+      ((string=? prop "naive-federated-oracle-admits-multihop-relay-inner-smuggling-and-lineage-cycles")
+       (replay-ascent-lineage-multihop-smuggling-and-cycle wit))
+      ((string=? prop "naive-eager-jit-slc-cascade-and-unbounded-slice-preserve-positive-roi")
+       (replay-epistemic-governor-negative-roi-and-double-tax wit))
+      ((string=? prop "naive-uncompacted-chain-and-base-rewrite-preserve-law-compaction-safety")
+       (replay-delta-compaction-naive-uncompacted-and-bleed wit))
+      ((string=? prop "naive-uncoalesced-expert-reads-and-full-wave-tail-dominate-cegar-planner")
+       (replay-lossless-gemv-naive-uncoalesced-and-full-tail wit))
+      ((string=? prop "naive-federated-import-accepts-tampered-digest-and-mutated-frozen-slots")
+       (replay-federated-lineage-tampered-digest-and-frozen-slot wit))
+      ((string=? prop "naive-uniform-fp16-and-undirected-rounding-dominate-stratified-quant")
+       (replay-stratified-quant-naive-uniform-fp16-and-undirected wit))
+      ((string=? prop "naive-fabric-capsule-accepts-cyclic-parents-and-tampered-mac")
+       (replay-fabric-codec-cyclic-parent-and-tampered-mac wit))
+      ((string=? prop "naive-flat-unsealed-chain-matches-bounded-subhorizon-drift-and-zero-dead-reads")
+       (replay-long-horizon-flat-unsealed-drift-and-dead-branch wit))
+      ((string=? prop "naive-unamortized-raw-survival-selector-matches-bw-amortized-plas-reshaper")
+       (replay-plas-reshaper-naive-unamortized-and-unsorted wit))
+      ((string=? prop "naive-uncapped-sybil-and-non-ulp-selector-matches-custody-safe-pareto-lcb")
+       (replay-pareto-uncapped-sybil-and-non-ulp-custody wit))
+      ((string=? prop "naive-single-axis-valid-time-filter-matches-bitemporal-cone-dominance")
+       (replay-bitemporal-cone-single-axis-and-unobserved-bypass wit))
+      (else
+       (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT2] " prop)
+       (exit 0)))))

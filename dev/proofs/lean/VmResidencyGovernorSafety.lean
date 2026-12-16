@@ -15,6 +15,9 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.VmResidencyZeroLegacySafety
 
@@ -365,5 +368,50 @@ theorem vm_residency_patch_batch_fold_sound
     (patches : List (Patch VmResidencySlot VmResidencySlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+/-! ## Constructive Refutation of Naive Outward Eviction & Pinned/QSBR-Skip Breaches -/
+
+/-- Exact QSBR + pinned-backbone + SLC UI-headroom residency gate matching
+    `std/algorithms/residency-vm.ss` (`residency-evict-admitted?`,
+    `slc-partition-within-quota?`). -/
+def residencyVmSafeEvictAndQuota (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (pinned, cpuEp, gpuEp, retireEp, slcSum, chipSlc) := p
+  (pinned == 0) && (cpuEp > retireEp) && (gpuEp > retireEp) &&
+    (slcSum <= 24) && (chipSlc >= slcSum + 8)
+
+/-- Naive eviction ignores pinned immunity, stale QSBR epochs, and the 8 MiB SLC UI headroom floor. -/
+def naiveResidencyVmGate (p : Nat × Nat × Nat × Nat × Nat × Nat) : Bool :=
+  let (_pinned, _cpuEp, gpuEp, retireEp, slcSum, chipSlc) := p
+  (gpuEp > retireEp) && (slcSum <= chipSlc)
+
+/-- Constructive `AlgorithmicRefutation`: at `(pinned=1, cpuEp=4, gpuEp=6, retireEp=5, slcSum=27, chipSlc=32)`,
+    naive eviction admits pinned/stale-QSBR eviction and SLC headroom breach while real `residency-vm` rejects both. -/
+theorem residency_vm_naive_outward_evict_and_pinned_qsbr_breach_refuted :
+    ¬ (∀ x, (residencyVmSafeEvictAndQuota x == naiveResidencyVmGate x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(1, 4, 6, 5, 27, 32)]
+    residencyVmSafeEvictAndQuota
+    naiveResidencyVmGate
+    (fun _ s o => s == o)
+    (1, 4, 6, 5, 27, 32)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract residencyVmContract
+  entry:          residencyVmEntry
+  require_probes: [conformanceProbe "residency-vm:quint-loader-check",
+                   goalAttackProbe "residency-vm:goal:vm-residency-pressure-and-ckpt-corner",
+                   goalAttackProbe "residency-vm:goal:vm-residency-master-safety",
+                   optimizationRefuteProbe "residency-vm:attack:residency-vm-naive-outward-evict-and-pinned-qsbr-breach"]
+  proves:         [vm_backbone_zero_gpu_immune_while_cold_gpu_blocked,
+                   vm_residency_patch_batch_fold_sound,
+                   residency_vm_naive_outward_evict_and_pinned_qsbr_breach_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.VmResidencyZeroLegacySafety

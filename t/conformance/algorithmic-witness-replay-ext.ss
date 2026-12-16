@@ -2,8 +2,39 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Extended `leanpoo.counterexample.v1` witness replay handlers included by
+;;; Extended lazy witness replay shard #1 (Witnesses #12-#33) loaded on demand by
 ;;; `t/conformance/algorithmic-witness-replay.ss` (kept modular and < 800 LOC).
+
+(import "./witness-replay-common"
+        (only-in :clan/poo/object .@ .o .+ .call)
+        :tao3k/kontinuum/std/algorithms/graph-diff-morphism
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-worklist-dred
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
+        :tao3k/kontinuum/reasoning/evidence/confidence-gradient
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
+        :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
+        :tao3k/kontinuum/std/lease/execution-residency-governor
+        :tao3k/kontinuum/std/lease/sparse-expert-residency
+        :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-context-drafter
+        :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
+        :tao3k/kontinuum/std/algorithms/epistemic-sync-governor
+        :tao3k/kontinuum/std/lease/residency-headroom
+        :tao3k/kontinuum/std/ops/event-latch-ops
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-scale-free-closure-policy
+        :tao3k/kontinuum/std/algorithms/still-ring-slab
+        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor)
 
 (def (replay-graph-diff-overlap wit)
   (let* ((na    (jref wit "nodeA"))
@@ -637,3 +668,54 @@
       (begin
         (displayln "[WITNESS-UNREJECTED] gdn=" r-gdn " ep1=" ep1 " ins=" ins-s " srv-d=" srv-d " srv-s=" srv-s)
         (exit 0)))))
+
+(register-witness-shard-dispatch!
+  (lambda (prop wit exp act)
+    (cond
+      ((string=? prop "graph-diff-overlapping-write-conflict")
+       (replay-graph-diff-overlap wit))
+      ((string=? prop "sediment-naive-ttl-eviction")
+       (replay-sediment-naive-ttl wit))
+      ((string=? prop "worklist-dred-cyclic-zombie")
+       (replay-worklist-dred-cycle wit))
+      ((string=? prop "pareto-goodhart-rank0")
+       (replay-pareto-goodhart wit exp act))
+      ((string=? prop "naive-eager-flat-mount-preserves-gpu-kv-budget")
+       (replay-causal-cut-naive-recency wit))
+      ((string=? prop "right-affine-operator-composition-is-commutative")
+       (replay-epistemic-affine-commutativity wit))
+      ((string=? prop "naive-static-oversubscribe-preserves-memory-floor-and-pinning-reserve")
+       (replay-memory-floor-oversubscribe wit))
+      ((string=? prop "naive-single-pass-overdelete-preserves-alt-supported-workaround")
+       (replay-memory-blind-overdelete wit))
+      ((string=? prop "naive-mvcc-read-preserves-ephemeral-whatif-branch-isolation")
+       (replay-mvcc-whatif-committed-leak wit))
+      ((string=? prop "naive-sink-tail-eviction-satisfies-ratio-floor-and-lease-conservation")
+       (replay-fabric-naive-sink-tail-evict wit))
+      ((string=? prop "naive-unguarded-exec-admit-under-high-pressure-and-stale-token-release")
+       (replay-exec-residency-high-pressure-stale wit))
+      ((string=? prop "naive-flat-eviction-preserves-pinned-experts-and-budget-under-pressure")
+       (replay-sparse-expert-naive-pinned-evict wit))
+      ((string=? prop "naive-handoff-and-rewind-skip-compensation-and-irreversible-floor")
+       (replay-joint-tool-ghost-handoff-floor wit))
+      ((string=? prop "naive-unfenced-drafter-indexes-zombie-foreign-and-crossmodel-trajectories")
+       (replay-epistemic-drafter-zombie-crossmodel wit))
+      ((string=? prop "naive-offload-router-upgrades-cold-p1-and-starves-prefill-on-cpu")
+       (replay-hybrid-offload-naive-cold-p1 wit))
+      ((string=? prop "naive-std-sync-admits-symlink-oversize-and-negative-vm-offset-budget")
+       (replay-std-sync-symlink-neg-offset wit))
+      ((string=? prop "naive-residency-guard-admits-under-warn-second-primary-and-low-reserve")
+       (replay-residency-headroom-naive-warn-aux wit))
+      ((string=? prop "naive-event-latch-loses-signal-or-blocks-after-close")
+       (replay-event-latch-lost-wakeup-and-close wit))
+      ((string=? prop "naive-unified-coordinator-admits-unconfined-moe-stale-epoch-and-foreign-bundle")
+       (replay-unified-bpat-unconfined-moe-and-crossmodel wit))
+      ((string=? prop "naive-scale-free-policy-relaxes-few-global-layer-floor-and-reads-full-manifest")
+       (replay-scale-free-calm-floor-breach-and-full-manifest wit))
+      ((string=? prop "naive-still-ring-misaligns-stride-and-overwrites-full-ring")
+       (replay-still-ring-unaligned-stride-and-overflow wit))
+      ((string=? prop "naive-coherent-lease-serves-dirty-slot-cone-and-wipes-warm-epoch-on-resource-edit")
+       (replay-coherent-lease-naive-unaligned-and-stale-commit wit))
+      (else
+       (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT1] " prop)
+       (exit 0)))))

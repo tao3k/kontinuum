@@ -409,16 +409,50 @@
                    (_  (emmu-slab-write-bytes! pa b0 (make-u8vector +bpb+ 11) 0 +bpb+))
                    (_  (emmu-slab-write-bytes! pa b1 (make-u8vector +bpb+ 22) 0 +bpb+))
                    (toks (make-u32vector (fx* 2 +tpb+) 7))
-                   (kbuf (make-u8vector 64 0)))
+                   (kbuf (make-u8vector 64 0))
+                   (hit-u32 (make-u32vector 1 0)))
               (unless (and (fx= (emmu-disk-store-derive-chain-keys! pst toks +tpb+ "m0" kbuf 0) 0)
                            (fx= (emmu-disk-store-derive-chain-keys! pst toks +tpb+ "m0" kbuf 2) 1)
-                           (fx= (emmu-disk-store-put-seq-prefix! pst pseq toks +tpb+ "m0") 1))
-                (error "CONFORMANCE_DISK_PREFIX_CHAIN_BOUND_MISMATCH")))
+                           (fx= (emmu-disk-store-put-seq-prefix! pst pseq toks (fx* 2 +tpb+) "m0") 2))
+                (error "CONFORMANCE_DISK_PREFIX_CHAIN_BOUND_MISMATCH"))
+              ;; Load prefix capped at `n-toks = +tpb+` (1 block) with `max-blocks = 2` when 2 blocks exist on disk
+              ;; -> `(fxmin 2 1) = 1` vs mutated `(fxmax 2 1) = 2`!
+              (let ((lseq (emmu-disk-store-load-prefix! pst pa 2 toks +tpb+ "m0" hit-u32)))
+                (unless (and (emmu-seq? lseq)
+                             (fx= (u32vector-ref hit-u32 0) 1)
+                             (fx= (emmu-seq-block-count lseq) 1))
+                  (when lseq (emmu-seq-release-all! lseq))
+                  (error "CONFORMANCE_DISK_LOAD_PREFIX_MAX_BLOCKS_CLAMP_FAILED"
+                         (u32vector-ref hit-u32 0)))
+                (emmu-seq-release-all! lseq)))
             (begin
               (emmu-seq-release-all! pseq)
               (emmu-disk-store-destroy! pst)
               (emmu-arena-destroy! pa)
               (rm-rf! pdir)))))
+      ;; Tight max-bytes quota probe: fits 1 entry with 0 evictions, 2nd distinct entry triggers >= 1 eviction
+      (let* ((edir (string-append "/tmp/kont-disk-evict-" tag))
+             (ea   (emmu-arena-create 4 +bpb+))
+             (eb0  (emmu-slab-alloc! ea))
+             (_    (emmu-slab-write-bytes! ea eb0 (make-u8vector +bpb+ 31) 0 +bpb+))
+             (eseq (emmu-seq-assemble-from-blocks ea 1 (s32vector eb0) 1))
+             (est  (emmu-disk-store-create edir (fx+ +entry-bytes+ 64) +bpb+ 1 0 +tpb+)))
+        (create-directory* edir)
+        (unwind-protect
+          (begin
+            (unless (and (fx= (emmu-disk-store-put-block-keyed! est eseq 0 (mk-key-u8 0) 0) 1)
+                         (fx= (emmu-disk-store-evictions est) 0)
+                         (fx= (emmu-disk-store-put-block-keyed! est eseq 0 (mk-key-u8 1) 0) 1)
+                         (fx>= (emmu-disk-store-evictions est) 1)
+                         (fx<= (emmu-disk-store-used-bytes est) (fx+ +entry-bytes+ 64)))
+              (error "CONFORMANCE_DISK_LRU_QUOTA_EVICTION_FAILED"
+                     (emmu-disk-store-evictions est)
+                     (emmu-disk-store-used-bytes est))))
+          (begin
+            (emmu-seq-release-all! eseq)
+            (emmu-disk-store-destroy! est)
+            (emmu-arena-destroy! ea)
+            (rm-rf! edir))))
       (unless (and (fx= (emmu-arena-bench-cow-ops 4) 4)
                    (engine-contract-admissible? EmmuKvTierDiskStoreEngine.
                      `((max-bytes . ,+max-bytes+) (bytes-per-block . ,+bpb+)))

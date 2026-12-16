@@ -19,7 +19,13 @@
       "emmu-kv-branch-steal-table",
       "emmu-seqlock-directory-atomic-hydrate",
       "epistemic-trace-jit-gossip",
-      "geometric-wave-horizon"
+      "geometric-wave-horizon",
+      "adaptive-supervised-actor",
+      "concurrency-pool-actor-teardown",
+      "fiber-continuation-actor-executor",
+      "emmu-kv-tier-dram-bank",
+      "emmu-kv-tier-disk-store",
+      "global-poo-slot-atomic-cell"
     ]
   }
 }

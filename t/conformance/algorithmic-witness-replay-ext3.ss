@@ -2,9 +2,23 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Third modular extension included by `t/conformance/algorithmic-witness-replay.ss`
-;;; (Witnesses #49+: diamond-suffix salvage, MoE spine shaper, suffix automaton
-;;; drafter, and long-horizon resumable coordinator refutation handlers).
+;;; Third lazy witness replay shard (Witnesses #49+) loaded on demand by
+;;; `t/conformance/algorithmic-witness-replay.ss` (kept modular and < 800 LOC).
+
+(import "./witness-replay-common"
+        (only-in :clan/poo/object .@ .o .+ .call)
+        :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
+        :tao3k/kontinuum/std/algorithms/moe-spine-shaper
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
+        :tao3k/kontinuum/std/algorithms/interval-pruner
+        :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
+        :tao3k/kontinuum/std/algorithms/quant-codecs
+        :tao3k/kontinuum/std/lease/moe-exfold-tripath
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-zero-reprefill-prewarm-policy
+        :tao3k/kontinuum/std/algorithms/residency-vm
+        :tao3k/kontinuum/std/algorithms/csr-graph
+        :tao3k/kontinuum/std/algorithms/vocab-bitset)
 
 ;; Witness #49 (`diamond-suffix-salvage`):
 ;; Naive DFS visits shared root 5x and enables approx KV reuse whenever cosine >= thresh,
@@ -320,3 +334,154 @@
         (displayln "[WITNESS-UNREJECTED] p-cold=" p-cold " mx-fi=" mx-fi
                    " fi-blk=" fi-blk " z-fold=" z-fold)
         (exit 0)))))
+
+;; Witness #57 (`epistemic-zero-reprefill-prewarm`):
+;; Naive direct Super32 blinding over recurrent-GDN or inside an active SWA window
+;; or with weakened cert rank (< 1 for L_global <= 5) causes silent bleed.
+;; Real Law 20 policy routes GDN -> `'isolated-cut-fallback`, SWA-inside ->
+;; `'zero-reprefill-emmu-slab-switch`, and weak cert rank -> `'rejected`.
+(def (replay-zero-reprefill-naive-gdn-and-swa-bleed wit)
+  (let* ((sp-toks (jint (jref wit "spineRawToks")))
+         (ea-toks (jint (jref wit "entARawToks")))
+         (eb-toks (jint (jref wit "entBRawToks")))
+         (swa-win (jint (jref wit "swaWindow")))
+         (w-cert  (jint (jref wit "weakCertRank")))
+         (g-lay   (jint (jref wit "globalLayers")))
+         (lo      (zero-reprefill-plan-aligned-layout
+                    ZeroReprefillFocalSwitchPolicy. "__spine__" sp-toks
+                    (list (list "sec-a" ea-toks #f) (list "sec-b" eb-toks #f)) 0 #f))
+         (sw-gdn  (zero-reprefill-evaluate-switch
+                    ZeroReprefillFocalSwitchPolicy. lo '("sec-a") #t #t g-lay 2 #f 0 0))
+         (sw-swa  (zero-reprefill-evaluate-switch
+                    ZeroReprefillFocalSwitchPolicy. lo '("sec-b") #f #t g-lay 1 #t swa-win 0))
+         (sw-crt  (zero-reprefill-evaluate-switch
+                    ZeroReprefillFocalSwitchPolicy. lo '("sec-a") #f #t g-lay w-cert #f 0 0))
+         (m-gdn   (zero-reprefill-switch-plan-dispatch-mode sw-gdn))
+         (m-swa   (zero-reprefill-switch-plan-dispatch-mode sw-swa))
+         (m-crt   (zero-reprefill-switch-plan-dispatch-mode sw-crt)))
+    (if (and (eq? m-gdn 'isolated-cut-fallback)
+             (eq? m-swa 'zero-reprefill-emmu-slab-switch)
+             (eq? m-crt 'rejected))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-zero-reprefill-prewarm fenced gdn=" m-gdn
+                   " swa-inside=" m-swa " weak-cert=" m-crt)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] gdn=" m-gdn " swa=" m-swa " crt=" m-crt)
+        (exit 0)))))
+
+;; Witness #58 (`residency-vm`):
+;; Naive VM evictor evicts pinned backbone or stale-QSBR slots and allows SLC quota > 24 MiB.
+;; Real `residency-vm` enforces inward alignment, rejects pinned & un-fenced QSBR evictions,
+;; and rejects SLC partition exceeding 24 MiB / < 8 MiB UI headroom.
+(def (replay-residency-vm-naive-outward-and-qsbr wit)
+  (let* ((off    (jint (jref wit "offset")))
+         (blen   (jint (jref wit "byteLen")))
+         (ps     (jint (jref wit "pageSize")))
+         (cpu-ep (jint (jref wit "cpuSafeEpoch")))
+         (gpu-ep (jint (jref wit "gpuFenceEpoch")))
+         (ret-ep (jint (jref wit "retireEpoch")))
+         (tlb    (jint (jref wit "tlbMib")))
+         (lat    (jint (jref wit "latticeMib")))
+         (cor    (jint (jref wit "coreMib")))
+         (slc    (jint (jref wit "chipSlcMib")))
+         (lo     (residency-inward-lo off ps))
+         (hi     (residency-inward-hi (fx+ off blen) ps))
+         (pin-ok (residency-evict-admitted? #t 100 100 ret-ep #t))
+         (qsb-ok (residency-evict-admitted? #f cpu-ep gpu-ep ret-ep #t))
+         (slc-ok (slc-partition-within-quota? tlb lat cor slc)))
+    (if (and (fx>= lo off)
+             (fx<= hi (fx+ off blen))
+             (not pin-ok)
+             (not qsb-ok)
+             (not slc-ok))
+      (begin
+        (displayln "[WITNESS-REJECTED] residency-vm enforced inward=[" lo "," hi "] rejected pinned="
+                   pin-ok " stale-qsbr=" qsb-ok " slc-quota=" slc-ok)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] lo=" lo " hi=" hi " pin=" pin-ok " qsb=" qsb-ok " slc=" slc-ok)
+        (exit 0)))))
+
+;; Witness #59 (`csr-graph`):
+;; Naive scheduler emits topo order on a cyclic graph and admits forward parent pointers.
+;; Real `csr-graph` fails closed on cycles and rejects `parent[i] >= i` trees.
+(def (replay-csr-graph-naive-cycle-and-parent wit)
+  (let* ((n     (jint (jref wit "nNodes")))
+         (raw-e (jref wit "cycleEdges"))
+         (raw-p (jref wit "badParentVec"))
+         (edges (map (lambda (e) (cons (jint (car e)) (jint (cadr e)))) raw-e))
+         (pvec  (list->vector (map jint raw-p)))
+         (g     (csr-build-dag n edges))
+         (acyc? (csr-dag-acyclic? g))
+         (topo  (csr-dag-topo-order g))
+         (tree? (csr-tree-parent-array-valid? pvec)))
+    (if (and (not acyc?) (not topo) (not tree?))
+      (begin
+        (displayln "[WITNESS-REJECTED] csr-graph rejected cyclic DAG acyc=" acyc?
+                   " topo=" topo " forward-parent-tree=" tree?)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] acyc=" acyc? " topo=" topo " tree=" tree?)
+        (exit 0)))))
+
+;; Witness #60 (`vocab-bitset`):
+;; Naive bitset leaves upper tail bits set (`popcount = 128 != 70`) and naive argmax picks
+;; banned high-logit token or NaN. Real `vocab-bitset` masks tail bits (`popcount = 70`),
+;; rejects OOB token `70`, and selects allowed finite token `67`.
+(def (replay-vocab-bitset-naive-tail-and-nan wit)
+  (let* ((vsz   (jint (jref wit "vocabSize")))
+         (ban-t (jint (jref wit "bannedHighTok")))
+         (ok-t  (jint (jref wit "allowedBestTok")))
+         (nan-t (jint (jref wit "nanTok")))
+         (bs    (vocab-bitset-create vsz))
+         (lg    (make-f32vector (fx+ vsz 2) -5.0)))
+    (vocab-bitset-set-all! bs)
+    (let ((pop-all (vocab-bitset-popcount bs))
+          (oob-alw (vocab-bitset-allows? bs vsz)))
+      (vocab-bitset-clear-all! bs)
+      (vocab-bitset-allow! bs ok-t)
+      (vocab-bitset-allow! bs nan-t)
+      (f32vector-set! lg ban-t 99.0)
+      (f32vector-set! lg ok-t 3.5)
+      (f32vector-set! lg nan-t +nan.0)
+      (let ((picked (vocab-bitset-apply-and-argmax-f32 bs lg vsz)))
+        (if (and (fx= pop-all vsz) (fx= oob-alw 0) (fx= picked ok-t))
+          (begin
+            (displayln "[WITNESS-REJECTED] vocab-bitset masked tail popcount=" pop-all
+                       " oob=" oob-alw " finite-masked-argmax=" picked)
+            (exit 1))
+          (begin
+            (displayln "[WITNESS-UNREJECTED] pop=" pop-all " oob=" oob-alw " picked=" picked)
+            (exit 0)))))))
+
+(register-witness-shard-dispatch!
+  (lambda (prop wit exp act)
+    (cond
+      ((string=? prop "naive-dfs-and-approx-kv-reuse-match-c4-diamond-zero-ulp-salvage")
+       (replay-diamond-suffix-naive-dfs-and-approx-zero-ulp wit))
+      ((string=? prop "naive-wide-fork-moe-drafter-beats-b1-and-respects-union-cap")
+       (replay-moe-spine-naive-wide-fork-union-blowup wit))
+      ((string=? prop "naive-short-match-and-unmerged-trie-match-longest-prefix-suffix-drafter")
+       (replay-suffix-automaton-naive-short-match-and-dup-trie wit))
+      ((string=? prop "naive-stale-branch-and-unverified-drift-match-six-plane-resumable-coordinator")
+       (replay-long-horizon-resumable-naive-stale-branch-and-drift wit))
+      ((string=? prop "naive-inward-fp16-rounding-and-1x-margin-gate-preserve-zero-ulp-attention")
+       (replay-interval-pruner-naive-inward-and-margin wit))
+      ((string=? prop "naive-stateless-byte-mask-and-greedy-split-preserve-utf8-phase-and-maximal-munch")
+       (replay-utf-bpe-naive-mid-utf8-and-unbounded-coalesce wit))
+      ((string=? prop "naive-fp8-overflow-nan-and-unclamped-e8m0-preserve-finite-quantization")
+       (replay-quant-codecs-naive-nan-overflow-and-e8m0 wit))
+      ((string=? prop "naive-unprotected-exfold-and-uncapped-fanin-preserve-spine-and-audit-zero-ulp")
+       (replay-moe-exfold-naive-spine-fold-and-fanin wit))
+      ((string=? prop "naive-direct-super32-blinding-over-gdn-and-inside-swa-window-is-bleed-free")
+       (replay-zero-reprefill-naive-gdn-and-swa-bleed wit))
+      ((string=? prop "naive-outward-eviction-and-unpinned-qsbr-skip-preserve-vm-residency-safety")
+       (replay-residency-vm-naive-outward-and-qsbr wit))
+      ((string=? prop "naive-unverified-topo-and-forward-parent-tree-preserve-dag-soundness")
+       (replay-csr-graph-naive-cycle-and-parent wit))
+      ((string=? prop "naive-unmasked-tail-word-and-nan-argmax-preserve-vocab-bitset-safety")
+       (replay-vocab-bitset-naive-tail-and-nan wit))
+      (else
+       (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT3] " prop)
+       (exit 0)))))

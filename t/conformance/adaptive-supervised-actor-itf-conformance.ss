@@ -130,10 +130,15 @@
     (assert-eq! 'max-inf-exact (adaptive-actor-plan-max-inflight p0)
                 (* (adaptive-actor-plan-shard-count p0) (adaptive-actor-plan-mailbox-capacity p0)))
     (assert-eq! 'wave-size-exact (adaptive-actor-plan-wave-size p0) 256)
+    (assert-eq! 'plan-avail-mib-preserved (adaptive-actor-plan-avail-mib p0) 8192)
+    (let ((p-lowq (compute-adaptive-actor-plan 4 4 8192 64 2)))
+      (assert-true! 'plan-min-quantum-floor (>= (adaptive-actor-plan-reduction-quantum p-lowq) 16)))
     (let ((hw (probe-adaptive-actor-hardware)))
       (assert-true! 'hw-cache-line-bounded
         (and (>= (adaptive-hardware-sample-cacheline-bytes hw) 64)
-             (< (adaptive-hardware-sample-cacheline-bytes hw) 256))))
+             (< (adaptive-hardware-sample-cacheline-bytes hw) 256)))
+      (when (> (adaptive-hardware-sample-total-cores hw) (adaptive-hardware-sample-pcores hw))
+        (assert-true! 'hw-ecores-positive (> (adaptive-hardware-sample-ecores hw) 0))))
     (assert-true! 'plan-alist (pair? (adaptive-actor-plan->alist p0)))
     (assert-true! 'plan-iface (and (make-adaptive-actor-plan-iface) #t)))
   ;; Coordinator / distiller sizing antitonicity, memory-bound clamp & serving-mesh resolver
@@ -148,8 +153,13 @@
     (let-values (((nc nd _hw)
                   (resolve-adaptive-serving-mesh-shards
                     ServingSupervisorPolicy.
-                    (make-adaptive-hardware-sample 4 4 8 4096 16384 4096 64 0))))
-      (assert-true! 'resolve-mesh-avail-not-crushed (and (>= nc 2) (>= nd 1)))))
+                    (make-adaptive-hardware-sample 4 4 8 4096 16384 4096 64 0)))
+                 ((nc1 _nd1 _hw1)
+                  (resolve-adaptive-serving-mesh-shards
+                    ServingSupervisorPolicy.
+                    (make-adaptive-hardware-sample 1 0 1 4096 16384 4096 64 0))))
+      (assert-true! 'resolve-mesh-avail-not-crushed (and (>= nc 2) (>= nd 1)))
+      (assert-eq! 'resolve-mesh-1core-min-clamp nc1 1)))
   (let* ((seen  (make-atomic-fxbox 0))
          (gate  (make-completion 'burst-gate))
          (armed (make-completion 'burst-armed))
@@ -205,12 +215,48 @@
           (let ((snap (adaptive-actor-telemetry-snapshot)))
             (assert-eq! 'task-tel-delta (- (cdr (assq 'casts-admitted snap)) before-c) 7)
             (assert-eq! 'shard-tel-delta (- (cdr (assq 'bp-reroutes snap)) before-r) 3)))
-        ;; Exercise backpressure reroute handler directly (`actor-types.ss`)
+        ;; Exercise backpressure reroute + yield-and-retry handlers, quantum reset & rpc-yield (`actor-types.ss`)
         (let* ((before-rr (adaptive-actor-supervisor-reroutes-total sup))
                (act (with-adaptive-actor-backpressure-handler sup
                       (lambda () (perform fx-actor-backpressure 0 8 8 0)))))
           (assert-true! 'bp-reroute-pair (and (pair? act) (eq? (car act) 'reroute) (not (= (cdr act) 0))))
           (assert-eq! 'bp-reroute-count (adaptive-actor-supervisor-reroutes-total sup) (+ before-rr 1)))
+        (let ((red-seq (with-adaptive-actor-effects sup
+                         (lambda ()
+                           (list (actor-reduce-step! 1)
+                                 (actor-reduce-step! 1)
+                                 (actor-reduce-step! 1)))
+                         quantum: 2)))
+          (assert-eq! 'reduce-quantum-reset red-seq '(ok yielded ok)))
+        (let ((y0 (cdr (assq 'yields-total (adaptive-actor-supervisor-stats sup)))))
+          (with-catch void
+            (lambda ()
+              (with-adaptive-actor-effects sup
+                (lambda () (perform fx-actor-rpc #f 'ping "p" 0.01))
+                quantum: 1)))
+          (assert-true! 'rpc-effect-yields (> (cdr (assq 'yields-total (adaptive-actor-supervisor-stats sup))) y0)))
+        (let ((sup-yr (start-adaptive-actor-supervisor!
+                        hardware-sample: (make-adaptive-hardware-sample 2 2 4 4096 16384 4096 64 0)
+                        overload-policy: 'yield-and-retry)))
+          (unwind-protect
+            (let ((r0 (with-adaptive-actor-backpressure-handler sup-yr
+                        (lambda () (perform fx-actor-backpressure 0 8 8 0))))
+                  (r4 (with-adaptive-actor-backpressure-handler sup-yr
+                        (lambda () (perform fx-actor-backpressure 0 8 8 4)))))
+              (assert-eq! 'bp-yield-retry-ok r0 '(retry . 0))
+              (assert-eq! 'bp-yield-retry-shed (actor-backpressure-shed? r4) #t))
+            (stop-adaptive-actor-supervisor! sup-yr)))
+        ;; Power-of-two-choices shard picker MUST distribute across >1 shard thread when `nsh > 1`
+        (let* ((ths (vector->list
+                      (adaptive-actor-dispatch-batch!
+                        sup
+                        (let mk ((k 0) (acc '()))
+                          (if (>= k 16) acc (mk (+ k 1) (cons (lambda () (current-thread)) acc)))))))
+               (uniq (let lp ((xs ths) (u '()))
+                       (cond ((null? xs) u)
+                             ((memq (car xs) u) (lp (cdr xs) u))
+                             (else (lp (cdr xs) (cons (car xs) u)))))))
+          (assert-true! 'p2c-uses-multiple-shards (>= (length uniq) 2)))
         (let ((cast-c (make-completion 'cast-ok)))
           (assert-eq! 'cast-ok
             (adaptive-actor-dispatch-cast! sup (lambda () (completion-try-post! cast-c 'done)))
@@ -239,7 +285,15 @@
           (assert-true! 'stats-alist (pair? st))
           (assert-true! 'max-inflight-tracked (>= (adaptive-actor-supervisor-max-inflight sup) 1))
           (assert-eq! 'rescale-clamps-to-max-shards (adaptive-actor-plan-shard-count big-pl) max-sh))
-        (assert-true! 'sup-iface (and (make-adaptive-actor-supervisor-iface) #t)))
+        (assert-true! 'sup-iface (and (make-adaptive-actor-supervisor-iface) #t))
+        ;; Verify `stop-adaptive-actor-supervisor!` actually stops shard actors (`supervisor.ss` stop loop)
+        (let* ((sup-stop (make-trace-supervisor 'one-for-one))
+               (sh-th    (adaptive-actor-dispatch-call! sup-stop (lambda () (current-thread)))))
+          (assert-eq! 'stop-sub-first (stop-adaptive-actor-supervisor! sup-stop) #t)
+          (assert-true! 'stop-terminates-shard-thread
+            (not (eq? (with-catch (lambda (_e) 'terminated)
+                        (lambda () (thread-join! sh-th 2.0 'still-alive)))
+                      'still-alive)))))
       (begin
         (assert-eq! 'stop-first (stop-adaptive-actor-supervisor! sup) #t)
         (assert-eq! 'stop-second (stop-adaptive-actor-supervisor! sup) #f)

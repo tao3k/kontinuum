@@ -87,6 +87,23 @@
             (check drained => 2)
             (check (map (lambda (o) (suspended-fiber-id (car o))) outs) => '(1 2)))
           (check (FiberContinuationLaneIface-suspended-count iface sched) => 0))
+        ;; Higher-priority suspended fiber MUST drain BEFORE lower-priority fiber when `max-resume = 1`
+        (let-values (((st-lo _f-lo)
+                      (FiberContinuationLaneIface-run-fiber!
+                        iface sched 0
+                        (lambda () (actor-exec-maybe-preempt-on-pressure! sched 2 0) 'low-prio)))
+                     ((st-hi _f-hi)
+                      (FiberContinuationLaneIface-run-fiber!
+                        iface sched 2
+                        (lambda () (actor-exec-maybe-preempt-on-pressure! sched 2 0) 'high-prio))))
+          (check st-lo => 'suspended)
+          (check st-hi => 'suspended)
+          (let-values (((dr1 outs1) (actor-exec-drain-mem-preempted! sched 0 1))
+                       ((dr2 outs2) (actor-exec-drain-mem-preempted! sched 0 1)))
+            (check dr1 => 1)
+            (check dr2 => 1)
+            (check (suspended-fiber-priority (caar outs1)) => 2)
+            (check (suspended-fiber-priority (caar outs2)) => 0)))
         (let ((m (FiberContinuationLaneIface-metrics iface)))
           (check (list? m) => #t)
           (check (> (cdr (assoc "lane_c_yields" m)) 0) => #t)
@@ -131,7 +148,17 @@
               (check (> cb-hits 0) => #t)
               (let ((h (actor-exec-submit-overlap! 8 (lambda (_tid _sb _lo _hi) (void)) 0 ov-w)))
                 (check (actor-exec-await-overlap! h) => 1)
-                (check last-req-w => ov-w)))
+                (check last-req-w => ov-w))
+              ;; Zero effective workers from residency hook MUST still clamp via `(fxmax 1 eff-w)` to >= 1 worker
+              (actor-exec-register-residency-policy!
+                (lambda () (values #t #t 1))
+                (lambda (_req-w _a _m _p) 0)
+                (lambda (_tag _a _m _p) #t)
+                (lambda () (void)))
+              (let* ((ran 0)
+                     (h0 (actor-exec-submit-overlap! 4 (lambda (_tid _sb lo hi) (set! ran (+ ran (- hi lo)))) 0 2)))
+                (check (actor-exec-await-overlap! h0) => 1)
+                (check ran => 4)))
             (actor-exec-register-residency-policy!
               (lambda () (values #t #t 0))
               (lambda (req-w _a _m _p) req-w)
@@ -147,7 +174,12 @@
               (check (actor-exec-start-io-lanes! ov-lanes) => ov-lanes)))
           (actor-exec-shutdown-io-lanes!))
         (let ((m (ActorExecutorIface-metrics iface)))
-          (check (or (hash-table? m) (pair? m)) => #t))))
+          (check (or (hash-table? m) (pair? m)) => #t)
+          (let ((ws-cnt (if (hash-table? m)
+                          (or (hash-get m "lane_a_ws_waves") 0)
+                          (let ((p (assoc "lane_a_ws_waves" m)))
+                            (if p (cdr p) 0)))))
+            (check (> ws-cnt 0) => #t)))))
 
     (test-case "4. Retired compute-plane worker files are physically deleted"
       (for-each

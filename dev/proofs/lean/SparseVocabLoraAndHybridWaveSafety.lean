@@ -35,6 +35,10 @@
         rejection + master composition across the full 4-stage unified hybrid wave.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.Phase60.SparseVocabLoraAndHybridWaveSafety
 
 /-- Exact integer model of low-rank dot product for row `v`: `scale * bDotA v`. -/
@@ -233,5 +237,48 @@ theorem phase60_master_hybrid_wave_composition
   · exact multilayer_peft_additive_norm_budget perLayerCap layers hAll
   · exact (peft_transactional_rollback_zero_leak curNorm bundleNorm cap false hCur).2.1 rfl
   · simp [verifySealedBundle, hTamper]
+
+/-! ## Constructive Refutation of Naive Unmasked Tail Word & Unchecked NaN/Banned Argmax -/
+
+/-- Exact tail-masked vocabulary popcount and finite masked-token admissibility matching
+    `std/algorithms/vocab-bitset.ss` (`vocab-bitset-set-all!`, `vocab-bitset-apply-and-argmax-f32`). -/
+def vocabBitsetMaskedCandidateAdmissible (p : Nat × Nat × Nat × Nat) : Bool :=
+  let (tokId, vocabSize, bitAllowed, isFinite) := p
+  (tokId < vocabSize) && (bitAllowed == 1) && (isFinite == 1)
+
+/-- Naive unmasked bitset argmax admits any token below padded word width (`128`) or ignores finite/mask check. -/
+def naiveUnmaskedArgmaxAdmissible (p : Nat × Nat × Nat × Nat) : Bool :=
+  let (tokId, _vocabSize, _bitAllowed, _isFinite) := p
+  tokId < 128
+
+/-- Constructive `AlgorithmicRefutation`: at `(tokId=70, vocabSize=70, bitAllowed=0, isFinite=0)`,
+    naive unmasked word scan falsely admits OOB/banned/NaN token while real `vocab-bitset` rejects it. -/
+theorem vocab_bitset_naive_unmasked_tail_and_nan_argmax_refuted :
+    ¬ (∀ x, (vocabBitsetMaskedCandidateAdmissible x == naiveUnmaskedArgmaxAdmissible x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(70, 70, 0, 0)]
+    vocabBitsetMaskedCandidateAdmissible
+    naiveUnmaskedArgmaxAdmissible
+    (fun _ s o => s == o)
+    (70, 70, 0, 0)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract vocabBitsetContract
+  entry:          vocabBitsetEntry
+  require_probes: [conformanceProbe "vocab-bitset:quint-loader-check",
+                   goalAttackProbe "vocab-bitset:goal:dfa-vocab-fanout-corner",
+                   goalAttackProbe "vocab-bitset:goal:dfa-vocab-master-safety",
+                   algebraicLawRefuteProbe "vocab-bitset:attack:vocab-bitset-naive-unmasked-tail-and-nan-argmax"]
+  proves:         [peft_transactional_rollback_zero_leak,
+                   bf16_upper16_roundtrip_exact,
+                   vocab_bitset_naive_unmasked_tail_and_nan_argmax_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Phase60.SparseVocabLoraAndHybridWaveSafety
