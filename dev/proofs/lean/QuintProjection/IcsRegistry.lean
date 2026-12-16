@@ -31,12 +31,13 @@ import QuintProjection.IcsScaleFreeAutonomousClosureSpec
 import QuintProjection.IcsDeltaChunkInterWaveHoloSpec
 import QuintProjection.IcsDeltaCompactionFocalIsolationSpec
 import QuintProjection.IcsZeroReprefillFocalPrewarmSpec
+import QuintProjection.IcsZeroRecompileDyadicTieredUmaSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (32/32 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (33/33 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -171,6 +172,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_zero_reprefill_focal_prewarm_spec.qnt"
       "ics_zero_reprefill_focal_prewarm_spec"
-      (fun _ => IcsZeroReprefillFocalPrewarm.artifact) ]
+      (fun _ => IcsZeroReprefillFocalPrewarm.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_zero_recompile_dyadic_tiered_uma_spec.qnt"
+      "ics_zero_recompile_dyadic_tiered_uma_spec"
+      (fun _ => IcsZeroRecompileDyadicTieredUma.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

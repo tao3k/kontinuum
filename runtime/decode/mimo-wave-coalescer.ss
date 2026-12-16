@@ -369,7 +369,8 @@
 ;; waves, ZERO dummy decode tokens, and preserves `gpu-prog-pos` identically (`0` KV mutation!).
 (def (mimo-coalescer-prewarm-tapes!
        prog tenc (dyadic-widths : :list)
-       gdn-pool-opt: (gdn-pool-opt #f)) => :fixnum
+       gdn-pool-opt:        (gdn-pool-opt #f)
+       with-decode-mode-fn: (with-mode-fn #f)) => :fixnum
   (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
     (if (or (fx<= nops 0) (null? dyadic-widths))
       0
@@ -377,6 +378,8 @@
              (max-w    (apply fxmax (map (lambda (w) (fxmax 1 (:- w :fixnum))) dyadic-widths)))
              (old-save (gpu-program-wave-save-recur-in? prog))
              (old-ro   (gpu-program-wave-gdn-readonly? prog))
+             (run-m    (lambda (rlm? lin? bw pos-h th)
+                         (if (procedure? with-mode-fn) (with-mode-fn rlm? lin? bw pos-h th) (th))))
              (compiled 0))
         (let* ((pre-cap (fxmax 512 (fxmax (gpu-prog-batch-cap prog) max-w)))
                (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
@@ -395,46 +398,45 @@
             (lambda ()
               (set! (gpu-program-wave-save-recur-in? prog) #f)
               (set! (gpu-program-wave-gdn-readonly? prog) 0)
-              ;; Compile non-banked dyadic prefill classes (`run-lm? = #f`) under BOTH
-              ;; standard (`#f`) and exact (`#t`) prefill-audit tracks so `with-six-law-oopp-context`
-              ;; Org mounting & Wave-1 `:AFTER:` handoff prefill hit 100% cached dispatch tapes!
               (let ((old-pa (prefill-audit-exact?)))
                 (dynamic-wind
                   void
                   (lambda ()
-                    (for-each
-                      (lambda (pb)
-                        (set-prefill-audit-exact! #f)
-                        (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
-                        (set-prefill-audit-exact! #t)
-                        (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
-                        (set! compiled (fx+ compiled 2)))
-                      pf-bs))
+                    (run-m #f #f 64 0
+                      (lambda ()
+                        (for-each
+                          (lambda (pb)
+                            (set-prefill-audit-exact! #f)
+                            (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                            (set-prefill-audit-exact! #t)
+                            (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                            (set! compiled (fx+ compiled 2)))
+                          pf-bs))))
                   (lambda () (set-prefill-audit-exact! old-pa))))
-              ;; Compile active `C4RewriterStack` / non-banked decode widths (`run-lm? = #t`).
               (for-each
                 (lambda (b)
                   (let ((bw (fxmax 1 (:- b :fixnum))))
-                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
-                    (set! compiled (fx+ compiled 1))))
+                    (run-m #t #f bw 256 (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0) (set! compiled (fx+ compiled 1))))
+                    (when (procedure? with-mode-fn)
+                      (run-m #t #f bw 1088 (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops bw 1088 #t 0) (set! compiled (fx+ compiled 1))))
+                      (run-m #t #f bw 1536 (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops bw 1536 #t 0) (set! compiled (fx+ compiled 1)))))
+                    (when (and (fx= bw 1) (procedure? with-mode-fn))
+                      (run-m #t #t 1 256 (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops 1 256 #t 0) (set! compiled (fx+ compiled 1)))))))
                 dyadic-widths)
-              ;; On recurrent-GDN models, also compile pooled `BankedGdnPool.` `bank-sig`-keyed
-              ;; `mimo-gdn-bank` decode templates (`run-lm? = #t`) with ZERO cache flush!
               (when (and has-rec? (banked-gdn-pool? gdn-pool-opt) (fx> max-w 1))
-                (let-values (((bk _hit?)
-                              (banked-gdn-pool-acquire!
-                                (:- gdn-pool-opt banked-gdn-pool)
-                                prog (fxmin max-w +mimo-coalescer-max-streams+)
-                                %mimo-gdn-bank-alloc %mimo-gdn-bank-free!)))
+                (let-values (((bk _hit?) (banked-gdn-pool-acquire! (:- gdn-pool-opt banked-gdn-pool) prog (fxmin max-w +mimo-coalescer-max-streams+) %mimo-gdn-bank-alloc %mimo-gdn-bank-free!)))
                   (when bk
-                    (set! rw-hdl (%mimo-gdn-bank-install-rewriter!
-                                   tenc bk (make-atomic-box #xFF) #xFF))
-                    (for-each
-                      (lambda (b)
-                        (let ((bw (fxmax 1 (:- b :fixnum))))
-                          (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
-                          (set! compiled (fx+ compiled 1))))
-                      dyadic-widths)))))
+                    ;; Capture `Super32`'s prefill-normalized `rw-tag` (`#f #f 1 1`) inside `run-m`
+                    ;; so `mimo-gdn-bank`'s wrapped tag matches live Wave-0/Wave-1 `M-Cone` 100%!
+                    (run-m #f #f 64 0
+                      (lambda ()
+                        (set! rw-hdl (%mimo-gdn-bank-install-rewriter! tenc bk (make-atomic-box #xFF) #xFF))
+                        (for-each (lambda (b) (let ((bw (fxmax 1 (:- b :fixnum))))
+                                                (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
+                                                (set! compiled (fx+ compiled 1))))
+                                  dyadic-widths)
+                        (%mimo-gdn-bank-restore-rewriter! tenc rw-hdl)
+                        (set! rw-hdl #f)))))))
             (lambda ()
               (when rw-hdl (%mimo-gdn-bank-restore-rewriter! tenc rw-hdl))
               (set! (gpu-program-wave-save-recur-in? prog) old-save)

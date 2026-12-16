@@ -130,6 +130,7 @@
   model-session-turn-boundary-tokens
   model-session-continue-encoded-with-anchor!
   model-session-prefill-delta!
+  with-prefill-chunk-cap
   model-session-inject-tokens!
   model-session-attach-gdn-pool!
   model-session-gdn-pool
@@ -140,6 +141,8 @@
 
 (def current-enable-thinking? (make-parameter #t))
 (def *prefill-chunk-size* (make-parameter 2048))
+(def (with-prefill-chunk-cap cap thunk)
+  (parameterize ((*prefill-chunk-size* (max 1 (min 64 cap)))) (thunk)))
 
 (def (mg-meta-str store key (default-val ""))
   (gguf-mmap-store-meta-str store key default-val))

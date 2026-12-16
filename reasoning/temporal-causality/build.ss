@@ -31,6 +31,7 @@
         "epistemic-delta-sediment-policy"
         "epistemic-compaction-focal-policy"
         "epistemic-zero-reprefill-prewarm-policy"
+        "epistemic-dyadic-tiered-uma-policy"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"

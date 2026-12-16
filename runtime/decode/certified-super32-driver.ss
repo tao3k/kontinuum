@@ -41,10 +41,12 @@
   certified-super32-bank-invalidate-envelopes!
   certified-super32-bank-sync-range!
   certified-super32-bank-sync-full!
+  certified-super32-bank-acknowledge-prefix-rewind!
   certified-super32-bank-reset-silicon-stats!
   certified-super32-bank-read-silicon-stats!
   certified-super32-bank-prepare-step!
   certified-super32-bank-auto-pre-submit!
+  certified-super32-bank-sync-rw-tag!
   certified-super32-bank-install-rewriter!
   certified-super32-bank-restore-rewriter!
   with-certified-super32-rewriter
@@ -411,14 +413,17 @@
 
 (def (certified-super32-bank-sync-full! (bank : certified-super32-bank) (seq-len : :fixnum)) => :boolean
   (certified-super32-bank-sync-range! bank 0 0 seq-len #t))
-
-(def (%refresh-bank-tail-epochs! (b : certified-super32-bank) (cur-ep : :fixnum)
-                                 (cur-cep : :fixnum) (cur-pep : :fixnum)) => :void
+(def (certified-super32-bank-acknowledge-prefix-rewind! (bank : certified-super32-bank) (res-len : :fixnum)) => :void
+  (using (b bank :- certified-super32-bank)
+    (let ((ep (gpu-prog-emuu-kv-write-epoch b.prog)) (cep (gpu-prog-emuu-kv-compaction-epoch b.prog)) (pep (gpu-prog-emuu-kv-prefix-epoch b.prog)))
+      (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length b.layers)))
+        (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
+          (set! s.indexed-n-kv (fxmin s.indexed-n-kv res-len)) (set! s.env-epoch ep) (set! s.env-compaction-epoch cep) (set! s.env-prefix-epoch pep)))))
+  (void))
+(def (%refresh-bank-tail-epochs! (b : certified-super32-bank) (cur-ep : :fixnum) (cur-cep : :fixnum) (cur-pep : :fixnum)) => :void
   (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length b.layers)))
     (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
-      (set! s.env-epoch cur-ep)
-      (set! s.env-compaction-epoch cur-cep)
-      (set! s.env-prefix-epoch cur-pep)))
+      (set! s.env-epoch cur-ep) (set! s.env-compaction-epoch cur-cep) (set! s.env-prefix-epoch cur-pep)))
   (void))
 
 (def (certified-super32-bank-reset-silicon-stats! (bank : certified-super32-bank)) => :void
@@ -496,11 +501,9 @@
              (hist-blks  (if (fx> pos0 0) (fxarithmetic-shift-right pos0 5) 0))
              (hist-end   (fxarithmetic-shift-left hist-blks 5))
              (seq-len    (fx+ pos0 B)))
-        ;; Prevent tape-cache aliasing when `B = 1` transitions between linear decode
-        ;; and trailing-compacted `eff-K = 1` `M-Cone` (`is_tree = 2`).
+        ;; Mode-tagged `rw-tag` update (`Law 21 Theorem ZR-1b`): ZERO `graph-tape-invalidate-tapes!` wipes!
         (when (and (fx= B 1) (not (eq? lin-b1? b.last-b1-linear?)))
-          (set! b.last-b1-linear? lin-b1?)
-          (graph-tape-invalidate-tapes! tenc))
+          (set! b.last-b1-linear? lin-b1?))
         (if lin-b1?
           (let ((allow-sk?
                   (and uses-env? (fx> nl 0)
@@ -538,14 +541,31 @@
             (set! b.active-pos0 pos0)
             (set! b.active-batch B)
             (%write-certified-wave-ctrl! b pos0 hist-blks B seq-len allow-sk?)))
-        ;; Update Split-K tier state; invalidate tape ONLY on coarse Split-K tier transitions.
+        ;; Update Split-K tier state & sync `rw-tag` in-place (ZERO `graph-tape-invalidate-tapes!`).
         (when (and (fx> nl 0) (certified-mimo-splitk-bundle? b.splitk-bundle))
           (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
-            (when (certified-mimo-bundle-prepare-wave!
-                    (:- b.splitk-bundle certified-mimo-splitk-bundle) B seq-len hist-blks
-                    b.sink-blocks b.local-blocks s0.h-q s0.h-kv s0.head-dim)
-              (graph-tape-invalidate-tapes! tenc))))
-        (set! b.auto-waves (fx+ b.auto-waves 1)))))
+            (certified-mimo-bundle-prepare-wave!
+              (:- b.splitk-bundle certified-mimo-splitk-bundle) B seq-len hist-blks
+              b.sink-blocks b.local-blocks s0.h-q s0.h-kv s0.head-dim)))
+        (certified-super32-bank-sync-rw-tag! bank tenc #t)
+        (set! b.auto-waves (fx+ b.auto-waves 1))))
+    (when (and (not b.freed?) (not run-lm?))
+      (certified-super32-bank-sync-rw-tag! bank tenc #f)))
+  (void))
+
+(def (certified-super32-bank-sync-rw-tag! (bank : certified-super32-bank) (tenc : graph-tape-encoder) (run-lm? : :boolean)) => :void
+  (using (b bank :- certified-super32-bank)
+    (let ((cur (graph-tape-encoder-op-rewriter tenc)))
+      (when (and cur (pair? (car cur)) (eq? (caar cur) 'certified-super32-bank))
+        (let* ((ct   (car cur)) (ptag (if (fx>= (length ct) 8) (list-ref ct 7) (list-ref ct 3)))
+               (mb   (and run-lm? (certified-mimo-splitk-bundle? b.splitk-bundle) (:- b.splitk-bundle certified-mimo-splitk-bundle)))
+               (sk?  (and mb (certified-mimo-splitk-bundle-active-splitk? mb)))
+               (lin? (and run-lm? (fx= b.active-batch 1) b.last-b1-linear?))
+               (nt   (list 'certified-super32-bank (vector-length b.layers) b.wave-ctrl-buf-id
+                           lin? sk?
+                           (if sk? (certified-mimo-splitk-bundle-active-p-ex mb) 1)
+                           (if sk? (certified-mimo-splitk-bundle-active-p-mid mb) 1) ptag)))
+          (unless (equal? ct nt) (graph-tape-set-op-rewriter! tenc nt (cdr cur)))))))
   (void))
 
 ;; Install 1-CB unified Certified Super32 op-rewriter + pre-submit hook.
@@ -570,6 +590,7 @@
         (list 'certified-super32-bank
               (vector-length b.layers)
               b.wave-ctrl-buf-id
+              #f #f 1 1
               (and prev-op (car prev-op)))
         (lambda (i op B emit-tg! rem)
           (let ((kind (u32vector-ref op 0)))
@@ -751,29 +772,18 @@
           (set! fb (fx+ fb s.full-env-builds))
           (set! iu (fx+ iu s.incr-env-updates))
           (set! rb (fx+ rb s.env-blocks-rebuilt))))
-      `((certificate         . ,(.@ b.certificate kind))
-        (eps-mass-bound      . ,(.@ b.certificate eps-mass-bound))
-        (global-layers       . ,n)
-        (active-seq-len      . ,b.active-seq-len)
-        (active-pos0         . ,b.active-pos0)
-        (active-batch        . ,b.active-batch)
-        (auto-waves          . ,b.auto-waves)
-        (rewritten-waves     . ,rw)
-        (batched-rewrites    . ,b.batch-rewrites)
-        (bypass-waves        . ,bp)
-        (full-env-builds     . ,fb)
-        (incr-env-updates    . ,iu)
-        (env-blocks-rebuilt      . ,rb)
-        (splitk-exact-waves      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
-                                      (certified-mimo-splitk-bundle-exact-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
-        (splitk-collective-waves . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
-                                      (certified-mimo-splitk-bundle-coll-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
-        (splitk-active-p-ex      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
-                                      (certified-mimo-splitk-bundle-active-p-ex (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
-        (splitk-active-p-mid     . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
-                                      (certified-mimo-splitk-bundle-active-p-mid (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
-        (splitk-scratch-bytes    . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
-                                      (certified-mimo-splitk-bundle-scratch-bytes (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
+      `((certificate             . ,(.@ b.certificate kind))
+        (eps-mass-bound          . ,(.@ b.certificate eps-mass-bound))
+        (global-layers           . ,n) (active-seq-len . ,b.active-seq-len)
+        (active-pos0             . ,b.active-pos0) (active-batch . ,b.active-batch)
+        (auto-waves              . ,b.auto-waves) (rewritten-waves . ,rw)
+        (batched-rewrites        . ,b.batch-rewrites) (bypass-waves . ,bp)
+        (full-env-builds         . ,fb) (incr-env-updates . ,iu) (env-blocks-rebuilt . ,rb)
+        (splitk-exact-waves      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-exact-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
+        (splitk-collective-waves . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-coll-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
+        (splitk-active-p-ex      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-active-p-ex (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
+        (splitk-active-p-mid     . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-active-p-mid (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
+        (splitk-scratch-bytes    . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-scratch-bytes (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
         (freed?                  . ,b.freed?)))))
 
 (.def CertifiedSuper32AttentionBank.
