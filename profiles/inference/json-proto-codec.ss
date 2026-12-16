@@ -86,7 +86,9 @@
 (def *json-proto-codec-fault-count* (make-atomic-fxbox 0))
 (def (json-proto-codec-fault-count) => :fixnum (atomic-fxbox-ref *json-proto-codec-fault-count* (memory-order acquire)))
 (def (reset-json-proto-codec-fault-count!) => :void (atomic-fxbox-set! *json-proto-codec-fault-count* 0 (memory-order release)) (void))
-(def (%json-proto-codec-record-fault! _e) (atomic-fxbox-fetch-add! *json-proto-codec-fault-count* 1 (memory-order relaxed)) (void))
+(def (%json-proto-codec-record-fault! _e)
+  (atomic-fxbox-fetch-add! *json-proto-codec-fault-count* 1 (memory-order acquire-release))
+  (void))
 
 (def %jp-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -292,6 +294,9 @@
   (let ((slots (.ref contract 'effective-slots)))
     (make-object
      slots: (map (lambda (key)
+                   (unless (string? key)
+                     (error "json-proto: expected string key in JSON object"
+                            (list 'source source) (list 'key key)))
                    (let ((slot (string->symbol key)))
                      (unless (.slot? slots slot)
                        (error "json-proto: unknown slot for Contract"
@@ -324,7 +329,7 @@
                         ((%record-type? elem-type) (and (object? (car xs)) (lp (cdr xs))))
                         ((and (object? elem-type) (.slot? elem-type '.element?))
                          (and (element? elem-type (car xs)) (lp (cdr xs))))
-                        (else (lp (cdr xs)))))))))
+                        (else #f)))))))
     (.o kind: 'list
         elem: elem-type
         .element?: pred
@@ -445,6 +450,9 @@
 
 ;; Incremental POO `Record` contract extension via `(.+ ...)`.
 (def (record-extend parent-contract extra-contract)
+  (unless (and (%record-type? parent-contract) (%record-type? extra-contract))
+    (error "json-proto: record-extend requires two record contracts"
+           parent-contract extra-contract))
   (.o kind: 'record
       proto: #t
       effective-slots: (.+ (.ref parent-contract 'effective-slots)

@@ -13,6 +13,11 @@
   Zero `sorry`, zero custom axioms (`lean -DwarningAsError=true`).
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.TileGeometryAlgebraSafety
 
 -- =========================================================================
@@ -417,5 +422,93 @@ theorem chunk_recurrent_state_conservation
   have hId : (1 : Int) * sInit + 0 = sInit := by omega
   rw [hId] at h
   exact h
+
+-- =========================================================================
+-- Part 8: Live Code-Bound Contract (`kernel/tile-lang/geometry-layout.ss`)
+-- =========================================================================
+
+def isPow2Nat (n : Nat) : Bool :=
+  decide (n > 0 ∧ (n &&& (n - 1)) = 0)
+
+def coopPlanPow2Admitted (threads rows cols vecElems : Nat) : Bool :=
+  if threads > 0 ∧ rows > 0 ∧ cols > 0 ∧ isPow2Nat vecElems then
+    let tRow := cols / vecElems
+    decide (cols % vecElems = 0 ∧ tRow > 0 ∧ isPow2Nat tRow = true ∧
+            threads % tRow = 0 ∧ threads / tRow > 0)
+  else false
+
+theorem zero_vec_elems_always_rejected (threads rows cols : Nat) :
+    coopPlanPow2Admitted threads rows cols 0 = false := by
+  unfold coopPlanPow2Admitted isPow2Nat
+  simp
+
+theorem non_pow2_threads_per_row_six_rejected :
+    coopPlanPow2Admitted 120 16 24 4 = false := by
+  decide
+
+private def buggyTileGeomStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (16, 16, 0) => [("configure_valid_plan_1", (32, 16, 0))]
+  | (32, 16, 0) => [("configure_valid_plan_2", (8, 16, 0))]
+  | (8, 16, 0)  => [("buggy_admit_non_pow2_t_row_6", (16, 6, 1))]
+  | _ => []
+
+private def buggyTileGeomSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 16, 0))
+    [(16, 16, 0), (32, 16, 0), (8, 16, 0), (16, 6, 1)]
+    buggyTileGeomStep
+
+theorem backward_search_refutes_non_pow2_t_row_misindex :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyTileGeomSys [(16, 6, 1)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (16, 16, 0)
+          , steps := [("configure_valid_plan_1", (32, 16, 0)),
+                      ("configure_valid_plan_2", (8, 16, 0)),
+                      ("buggy_admit_non_pow2_t_row_6", (16, 6, 1))] },
+          by native_decide, rfl⟩
+
+private def fixedTileGeomStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (16, 16, 0) => [("configure_valid_plan_1", (32, 16, 0))]
+  | (32, 16, 0) => [("configure_valid_plan_2", (8, 16, 0))]
+  | (8, 16, 0)  => [("reject_non_pow2_t_row_6", (8, 16, 0))]
+  | _ => []
+
+private def fixedTileGeomSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 16, 0))
+    [(16, 16, 0), (32, 16, 0), (8, 16, 0), (16, 6, 1)]
+    fixedTileGeomStep
+
+theorem backward_search_fixed_tile_geom_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedTileGeomSys [(16, 6, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedTileGeomAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyTileGeomSys [(16, 6, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("rows", Lean.Json.num s.1),
+           ("threadsPerRow", Lean.Json.num s.2.1),
+           ("roundTripMismatches", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedTileGeomAttackJson).isOk == true
+#guard (exportedTileGeomAttackJson.splitOn "buggy_admit_non_pow2_t_row_6").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  tileGeometryLayoutSafetyEntry
+  proves: [chunk_recurrent_state_conservation,
+           zero_vec_elems_always_rejected,
+           non_pow2_threads_per_row_six_rejected,
+           backward_search_refutes_non_pow2_t_row_misindex,
+           backward_search_fixed_tile_geom_exhausts]
 
 end Kontinuum.TileGeometryAlgebraSafety

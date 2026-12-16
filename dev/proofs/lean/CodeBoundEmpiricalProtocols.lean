@@ -655,9 +655,39 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "epistemic-annihilation-config-safety:goal:four-dimensional-enabled-envelope-corner",
                      goalAttackProbe "epistemic-annihilation-config-safety:goal:zero-unsafe-annihilation-config-admission",
                      backwardRefuteProbe "epistemic-annihilation-config-safety:attack:below-floor-cutoff-or-disabled-0ulp-guard"]
+  bind: blueprintPortContractSafetyProtocol entry: blueprintPortContractSafetyEntry
+    require_probes: [boundaryKillProbe "blueprint-port-contract-safety:port-residency-dps-and-dangling-bounds",
+                     concurrencyKillProbe "blueprint-port-contract-safety:concurrent-8thread-dag-verify-storm",
+                     goalAttackProbe "blueprint-port-contract-safety:goal:fused-dps-and-explicit-migration-corner",
+                     goalAttackProbe "blueprint-port-contract-safety:goal:zero-silent-cross-tier-or-dispatch-drift",
+                     backwardRefuteProbe "blueprint-port-contract-safety:attack:negative-saved-dispatch-or-dangling-cross-tier-admit"]
+  bind: tileGeometryLayoutSafetyProtocol entry: tileGeometryLayoutSafetyEntry
+    require_probes: [boundaryKillProbe "tile-geometry-layout-safety:affine-layout-pow2-coop-bijection-and-ir",
+                     concurrencyKillProbe "tile-geometry-layout-safety:concurrent-8thread-coop-encode-decode-storm",
+                     goalAttackProbe "tile-geometry-layout-safety:goal:multi-pass-bank-conflict-free-coop-plan-corner",
+                     goalAttackProbe "tile-geometry-layout-safety:goal:zero-roundtrip-mismatch-or-bank-conflict",
+                     backwardRefuteProbe "tile-geometry-layout-safety:attack:non-pow2-threads-per-row-shift-misindex"]
+  bind: loopedDepthConfigAndSlotSafetyProtocol entry: loopedDepthConfigAndSlotSafetyEntry
+    require_probes: [boundaryKillProbe "looped-depth-config-and-slot-safety:config-finite-hadamard-and-slot-bounds",
+                     concurrencyKillProbe "looped-depth-config-and-slot-safety:concurrent-8thread-slot-and-slab-storm",
+                     goalAttackProbe "looped-depth-config-and-slot-safety:goal:four-pass-watermark-escalation-and-slot-corner",
+                     goalAttackProbe "looped-depth-config-and-slot-safety:goal:zero-slot-collision-or-invalid-looped-config",
+                     backwardRefuteProbe "looped-depth-config-and-slot-safety:attack:negative-hadamard-or-nonfinite-omega-admit"]
+  bind: jsonProtoCodecContractSafetyProtocol entry: jsonProtoCodecContractSafetyEntry
+    require_probes: [boundaryKillProbe "json-proto-codec-contract-safety:scalars-enums-lists-extend-and-compose",
+                     concurrencyKillProbe "json-proto-codec-contract-safety:concurrent-8thread-decode-and-fault-storm",
+                     goalAttackProbe "json-proto-codec-contract-safety:goal:extended-contract-and-override-compose-corner",
+                     goalAttackProbe "json-proto-codec-contract-safety:goal:zero-invalid-json-proto-decode-admission",
+                     backwardRefuteProbe "json-proto-codec-contract-safety:attack:unknown-slot-or-untyped-list-bypass"]
+  bind: hashOpsPrefixAndChecksumSafetyProtocol entry: hashOpsPrefixAndChecksumSafetyEntry
+    require_probes: [boundaryKillProbe "hash-ops-prefix-and-checksum-safety:fnv64-prefix-clamp-and-crc32c-bounds",
+                     concurrencyKillProbe "hash-ops-prefix-and-checksum-safety:concurrent-8thread-hash-and-crc-storm",
+                     goalAttackProbe "hash-ops-prefix-and-checksum-safety:goal:clamped-output-capacity-and-invalid-reject-corner",
+                     goalAttackProbe "hash-ops-prefix-and-checksum-safety:goal:zero-prefix-hash-oob-write",
+                     backwardRefuteProbe "hash-ops-prefix-and-checksum-safety:attack:prefix-blocks-oob-write-or-negative-offset"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Twenty-Six Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Thirty-One Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

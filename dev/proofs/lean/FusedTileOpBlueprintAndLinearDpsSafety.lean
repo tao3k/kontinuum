@@ -14,6 +14,11 @@
   Zero `sorry`, zero custom axioms (`lean -DwarningAsError=true`).
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.FusedTileOpBlueprintAndLinearDpsSafety
 
 -- =========================================================================
@@ -431,5 +436,91 @@ theorem ast_port_bijection_no_ghost_buffer
     (hEmitted : bufId ∈ emitted) :
     bufId ∈ declared :=
   hBij bufId hEmitted
+
+-- =========================================================================
+-- Part 8: Live Code-Bound Contract (`blueprint-port-contract.ss`)
+-- =========================================================================
+
+def dispatchAccountingAdmitted (unfused fused saved : Int) : Bool :=
+  decide (unfused ≥ 0 ∧ fused ≥ 0 ∧ saved ≥ 0 ∧ fused ≤ unfused ∧ unfused - fused = saved)
+
+theorem negative_saved_dispatch_always_rejected (unfused fused saved : Int)
+    (hNeg : saved < 0) :
+    dispatchAccountingAdmitted unfused fused saved = false := by
+  unfold dispatchAccountingAdmitted
+  have h : ¬ (unfused ≥ 0 ∧ fused ≥ 0 ∧ saved ≥ 0 ∧ fused ≤ unfused ∧ unfused - fused = saved) := by omega
+  simp [h]
+
+theorem fused_exceeding_unfused_always_rejected (unfused fused saved : Int)
+    (hGt : fused > unfused) :
+    dispatchAccountingAdmitted unfused fused saved = false := by
+  unfold dispatchAccountingAdmitted
+  have h : ¬ (unfused ≥ 0 ∧ fused ≥ 0 ∧ saved ≥ 0 ∧ fused ≤ unfused ∧ unfused - fused = saved) := by omega
+  simp [h]
+
+private def buggyBlueprintPortStep :
+    (Nat × Int × Nat) → List (String × (Nat × Int × Nat))
+  | (1, 0, 0) => [("add_dps_fused_node", (2, 1, 0))]
+  | (2, 1, 0) => [("add_cow_migrated_node", (3, 1, 0))]
+  | (3, 1, 0) => [("buggy_admit_negative_saved_and_dangling_edge", (3, -3, 1))]
+  | _ => []
+
+private def buggyBlueprintPortSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, 0))
+    [(1, 0, 0), (2, 1, 0), (3, 1, 0), (3, -3, 1)]
+    buggyBlueprintPortStep
+
+theorem backward_search_refutes_negative_saved_or_dangling_edge :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyBlueprintPortSys [(3, -3, 1)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (1, 0, 0)
+          , steps := [("add_dps_fused_node", (2, 1, 0)),
+                      ("add_cow_migrated_node", (3, 1, 0)),
+                      ("buggy_admit_negative_saved_and_dangling_edge", (3, -3, 1))] },
+          by native_decide, rfl⟩
+
+private def fixedBlueprintPortStep :
+    (Nat × Int × Nat) → List (String × (Nat × Int × Nat))
+  | (1, 0, 0) => [("add_dps_fused_node", (2, 1, 0))]
+  | (2, 1, 0) => [("add_cow_migrated_node", (3, 1, 0))]
+  | (3, 1, 0) => [("reject_negative_saved_and_dangling_edge", (3, 1, 0))]
+  | _ => []
+
+private def fixedBlueprintPortSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, 0))
+    [(1, 0, 0), (2, 1, 0), (3, 1, 0), (3, -3, 1)]
+    fixedBlueprintPortStep
+
+theorem backward_search_fixed_blueprint_port_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedBlueprintPortSys [(3, -3, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedBlueprintPortAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyBlueprintPortSys [(3, -3, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("nodeCount", Lean.Json.num s.1),
+           ("savedDispatches", Lean.Json.num s.2.1),
+           ("silentCrossTier", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedBlueprintPortAttackJson).isOk == true
+#guard (exportedBlueprintPortAttackJson.splitOn "buggy_admit_negative_saved_and_dangling_edge").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  blueprintPortContractSafetyEntry
+  proves: [ast_port_bijection_no_ghost_buffer,
+           negative_saved_dispatch_always_rejected,
+           fused_exceeding_unfused_always_rejected,
+           backward_search_refutes_negative_saved_or_dangling_edge,
+           backward_search_fixed_blueprint_port_exhausts]
 
 end Kontinuum.FusedTileOpBlueprintAndLinearDpsSafety

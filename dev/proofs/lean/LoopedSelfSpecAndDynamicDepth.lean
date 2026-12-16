@@ -28,6 +28,11 @@
         and SRFI-226 dynamic depth (`t_1 < t_3`, `f_1 > 0`).
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace KontinuumLoopedSelfSpecDynamicDepth
 
 -- 1. O(1) zero-refold pass switching (T_target -> 1 -> T_target)
@@ -171,5 +176,108 @@ theorem dynamic_depth_and_lineage_speedup_dominance
   have hmul : nEasy * t1Ms < nEasy * t3Ms := Nat.mul_lt_mul_of_pos_left hFast hEasy
   have hdist : (nEasy + nHard) * t3Ms = nEasy * t3Ms + nHard * t3Ms := Nat.add_mul nEasy nHard t3Ms
   omega
+
+-- 7. Live Code-Bound Contract (`models/looped-depth/objects.ss`)
+def loopedConfigAdmitted (coreStart coreEnd maxPasses activePasses hadamardBlock : Int)
+    (finiteNonNegParams : Bool) : Bool :=
+  decide (coreStart ≥ 0 ∧ coreEnd > coreStart ∧
+          maxPasses ≥ 1 ∧ maxPasses ≤ 8 ∧
+          activePasses ≥ 1 ∧ activePasses ≤ maxPasses ∧
+          hadamardBlock ≥ 0 ∧ finiteNonNegParams = true)
+
+theorem negative_hadamard_block_always_rejected
+    (cs ce mp ap hb : Int) (fin : Bool) (hNeg : hb < 0) :
+    loopedConfigAdmitted cs ce mp ap hb fin = false := by
+  unfold loopedConfigAdmitted
+  have h : ¬ (cs ≥ 0 ∧ ce > cs ∧ mp ≥ 1 ∧ mp ≤ 8 ∧ ap ≥ 1 ∧ ap ≤ mp ∧ hb ≥ 0 ∧ fin = true) := by omega
+  simp [h]
+
+theorem nonfinite_looped_params_always_rejected
+    (cs ce mp ap hb : Int) :
+    loopedConfigAdmitted cs ce mp ap hb false = false := by
+  unfold loopedConfigAdmitted
+  simp
+
+theorem looped_total_slots_covers_all_segments
+    (nLayers coreStart coreEnd maxPasses : Nat)
+    (hOrd : coreStart < coreEnd) (hBound : coreEnd ≤ nLayers) (hPass : maxPasses ≥ 1) :
+    let nc := coreEnd - coreStart
+    let coda := nLayers - coreEnd
+    coreStart + maxPasses * nc + coda = nLayers + (maxPasses - 1) * nc := by
+  dsimp only
+  have hMul : maxPasses * (coreEnd - coreStart) =
+      (maxPasses - 1) * (coreEnd - coreStart) + (coreEnd - coreStart) := by
+    have h1 : (maxPasses - 1) + 1 = maxPasses := by omega
+    calc
+      maxPasses * (coreEnd - coreStart) = ((maxPasses - 1) + 1) * (coreEnd - coreStart) := by rw [h1]
+      _ = (maxPasses - 1) * (coreEnd - coreStart) + 1 * (coreEnd - coreStart) := Nat.add_mul _ _ _
+      _ = (maxPasses - 1) * (coreEnd - coreStart) + (coreEnd - coreStart) := by rw [Nat.one_mul]
+  omega
+
+private def buggyLoopedStepClean :
+    (Nat × Nat × Int × Nat) → List (String × (Nat × Nat × Int × Nat))
+  | (64, 0, 1024, 0) => [("configure_looped_32", (32, 1, 128, 0))]
+  | (32, 1, 128, 0)  => [("escalate_watermark_3", (32, 2, 128, 0))]
+  | (32, 2, 128, 0)  => [("buggy_admit_negative_hadamard_and_oob_core", (32, 3, -128, 1))]
+  | _ => []
+
+private def buggyLoopedSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Int × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 0, 1024, 0))
+    [(64, 0, 1024, 0), (32, 1, 128, 0), (32, 2, 128, 0), (32, 3, -128, 1)]
+    buggyLoopedStepClean
+
+theorem backward_search_refutes_negative_hadamard_or_oob_core :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyLoopedSys [(32, 3, -128, 1)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (64, 0, 1024, 0)
+          , steps := [("configure_looped_32", (32, 1, 128, 0)),
+                      ("escalate_watermark_3", (32, 2, 128, 0)),
+                      ("buggy_admit_negative_hadamard_and_oob_core", (32, 3, -128, 1))] },
+          by native_decide, rfl⟩
+
+private def fixedLoopedStep :
+    (Nat × Nat × Int × Nat) → List (String × (Nat × Nat × Int × Nat))
+  | (64, 0, 1024, 0) => [("configure_looped_32", (32, 1, 128, 0))]
+  | (32, 1, 128, 0)  => [("escalate_watermark_3", (32, 2, 128, 0))]
+  | (32, 2, 128, 0)  => [("reject_negative_hadamard_and_oob_core", (32, 2, 128, 0))]
+  | _ => []
+
+private def fixedLoopedSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Int × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 0, 1024, 0))
+    [(64, 0, 1024, 0), (32, 1, 128, 0), (32, 2, 128, 0), (32, 3, -128, 1)]
+    fixedLoopedStep
+
+theorem backward_search_fixed_looped_depth_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedLoopedSys [(32, 3, -128, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedLoopedAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyLoopedSys [(32, 3, -128, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("nLayers", Lean.Json.num s.1),
+           ("hadamardBlock", Lean.Json.num s.2.2.1),
+           ("slotCollisions", Lean.Json.num s.2.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedLoopedAttackJson).isOk == true
+#guard (exportedLoopedAttackJson.splitOn "buggy_admit_negative_hadamard_and_oob_core").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  loopedDepthConfigAndSlotSafetyEntry
+  proves: [decoupled_ssm_cross_block_spec_rewind_preservation,
+           negative_hadamard_block_always_rejected,
+           nonfinite_looped_params_always_rejected,
+           looped_total_slots_covers_all_segments,
+           backward_search_refutes_negative_hadamard_or_oob_core,
+           backward_search_fixed_looped_depth_exhausts]
 
 end KontinuumLoopedSelfSpecDynamicDepth

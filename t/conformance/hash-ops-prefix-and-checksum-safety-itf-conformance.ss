@@ -1,0 +1,170 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Executable ITF + Attack-Replay + Boundary + 8-Thread Concurrency Oracle
+;;; binding `dev/proofs/quint/hash_ops_prefix_and_checksum_safety_spec.qnt` to
+;;; REAL `std/ops/hash-ops.ss`.
+
+(import :std/sync/threads
+        :std/misc/ports
+        (only-in :std/encoding/json/util read-json json->alist)
+        :tao3k/kontinuum/std/ops/hash-ops)
+
+(include "itf-harness.ss")
+
+(def (itf-int x) (jint x))
+(def (jstr st key) (let ((v (jref st key))) (if (string? v) v "")))
+
+(def (throws? thunk)
+  (with-catch (lambda (_e) #t) (lambda () (thunk) #f)))
+
+(def (replay-one-itf-trace! path)
+  (let* ((doc (call-with-input-string (read-file-string path) read-json)))
+    (if (equal? (jstr doc "schema") "leanpoo.attack-trace.v1")
+      (run-attack-doc! doc)
+      (let ((states (jlist (jref doc "states"))))
+        (assert-true! 'non-empty-states (and (list? states) (pair? states)))
+        (for-each
+          (lambda (st)
+            (let* ((tcap (itf-int (jref st "tokCap")))
+                   (ocap (itf-int (jref st "outCap")))
+                   (toff (itf-int (jref st "tokOff")))
+                   (tlen (itf-int (jref st "tokLen")))
+                   (tpb (itf-int (jref st "tpb")))
+                   (ooff (itf-int (jref st "outOff")))
+                   (stride (itf-int (jref st "blkStride")))
+                   (q-nb (itf-int (jref st "blocksWritten")))
+                   (q-oob (itf-int (jref st "oobWrites")))
+                   (toks (make-s32vector tcap 7))
+                   (out (make-u64vector ocap 0))
+                   (nb (fnv64-prefix-blocks-s32! toks toff tlen tpb 12345 out ooff stride)))
+              (assert-eq! 'itf-zero-oob 0 q-oob)
+              (assert-eq! 'itf-nb nb q-nb)
+              (let lp ((k 0))
+                (when (fx< k ocap)
+                  (when (or (fx< k ooff) (fx>= k (fx+ ooff nb)))
+                    (assert-eq! 'itf-untouched-slot (u64vector-ref out k) 0))
+                  (lp (fx+ k 1))))))
+          states)))))
+
+(def (run-boundary-probes!)
+  ;; 1. SplitMix64 & fmix64
+  (let-values (((r next) (splitmix64-step 0)))
+    (assert-true! 'sm64-u64 (and (>= r 0) (<= r +u64-mask+)))
+    (assert-eq! 'sm64-next next +sm64-gamma+))
+  (let-values (((u _n) (splitmix64-uniform-open01 42)))
+    (assert-true! 'sm64-open01 (and (> u 0.0) (< u 1.0))))
+  (assert-eq! 'fmix64-zero (fmix64 0) 0)
+  (assert-true! 'fmix64-nonzero (> (fmix64 1) 0))
+  ;; 2. FNV-1a 64-bit split-limb vs byte-by-byte parity & range/seed bounds
+  (let* ((bv (string->bytes "123456789"))
+         (h-fast (fnv64-u8vector bv))
+         (h-ref (let lp ((i 0) (h +fnv64-offset+))
+                  (if (fx>= i (u8vector-length bv)) h
+                    (lp (fx+ i 1) (fnv64-mix-u8 h (u8vector-ref bv i)))))))
+    (assert-eq! 'fnv-u8-parity h-fast h-ref)
+    (assert-eq! 'fnv-str-parity (fnv64-string "123456789") h-ref)
+    ;; Empty range masks oversized/negative seed to 64 bits
+    (assert-eq! 'fnv-empty-neg-seed (fnv64-u8vector-range bv 2 2 -1) +u64-mask+)
+    (assert-true! 'fnv-oob-start (throws? (lambda () (fnv64-u8vector-range bv -1 2))))
+    (assert-true! 'fnv-oob-end (throws? (lambda () (fnv64-u8vector-range bv 0 100)))))
+  ;; 3. f32vector NaN canonicalization & empty seed mask, u32vector, int-vector, dual-lane-128
+  (let* ((fv1 (f32vector 1.0 +nan.0 -2.5))
+         (fv2 (f32vector 1.0 +nan.0 -2.5))
+         (fv-empty (make-f32vector 0)))
+    (assert-eq! 'fnv-f32-det (fnv64-f32vector-seeded fv1) (fnv64-f32vector-seeded fv2))
+    (assert-eq! 'fnv-f32-empty-mask (fnv64-f32vector-seeded fv-empty -1) +u64-mask+)
+    (assert-true! 'fnv-u32-pos (> (fnv64-u32vector (u32vector 1 2 3)) 0))
+    (assert-eq! 'fnv-le-exact
+      (fnv64-mix-le-bytes +fnv64-offset+ #x01020304 4)
+      (fnv64-u8vector (u8vector 4 3 2 1)))
+    (assert-true! 'fnv-le-diff (not (= (fnv64-mix-int-le +fnv64-offset+ 42) +fnv64-offset+)))
+    (assert-true! 'fnv-intv-salted (not (= (fnv64-int-vector-salted "a" #(1 2))
+                                           (fnv64-int-vector-salted "b" #(1 2)))))
+    (let-values (((la lb) (fnv64-dual-lane-128 "kontinuum" 777 3 13)))
+      (assert-true! 'dual-lane-diff (not (= la lb)))))
+  ;; 4. Prefix-block Merkle salt isolation & bounds clamping
+  (let ((toks (s32vector 10 20 30 40 50 60 70 80))
+        (out1 (make-u64vector 2 0))
+        (out2 (make-u64vector 2 0)))
+    (assert-eq! 'pfx-nb1 (fnv64-prefix-blocks-s32! toks 0 8 4 111 out1 0 4) 2)
+    (assert-eq! 'pfx-nb2 (fnv64-prefix-blocks-s32! toks 0 8 4 222 out2 0 4) 2)
+    (assert-true! 'pfx-salt-isol (not (= (u64vector-ref out1 0) (u64vector-ref out2 0))))
+    (assert-eq! 'pfx-neg-toff (fnv64-prefix-blocks-s32! toks -1 8 4 111 out1 0 2) 0)
+    (assert-eq! 'pfx-neg-ooff (fnv64-prefix-blocks-s32! toks 0 8 4 111 out1 -1 2) 0)
+    (assert-eq! 'pfx-oob-ooff (fnv64-prefix-blocks-s32! toks 0 8 4 111 out1 2 2) 0))
+  ;; 5. Castagnoli CRC32C known check value ("123456789" -> #xE3069283), 4-lane digest, random-bytes bounds
+  (let* ((bv9 (string->bytes "123456789"))
+         (bv40 (make-u8vector 40 77))
+         (bv12 (make-u8vector 12 33))
+         (bv3 (make-u8vector 3 5)))
+    (assert-eq! 'crc32c-standard-vec (crc32c-u8vector bv9) #xE3069283)
+    (assert-eq! 'crc32c-sub-len (crc32c-u8vector bv9 9) #xE3069283)
+    (assert-true! 'crc32c-oob-start (throws? (lambda () (crc32c-subu8vector bv9 -1 4))))
+    (assert-true! 'crc32c-oob-end (throws? (lambda () (crc32c-subu8vector bv9 0 99))))
+    (assert-true! 'crc4-40 (not (= (crc32c-4lane-digest64 bv40) (crc32c-4lane-digest64 bv40 31))))
+    (assert-true! 'crc4-12 (not (= (crc32c-4lane-digest64 bv12) (crc32c-4lane-digest64 bv3))))
+    (assert-eq! 'rand-4 (u8vector-length (random-bytes 4)) 4)
+    (assert-true! 'rand-neg-rej (throws? (lambda () (random-bytes -1)))))
+  (displayln "[REFUTE-PROBE] kind=boundary id=hash-ops-prefix-and-checksum-safety:fnv64-prefix-clamp-and-crc32c-bounds"))
+
+(def (run-concurrency-probes!)
+  (let* ((bv (string->bytes "123456789"))
+         (toks (s32vector 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16))
+         (threads
+           (map (lambda (tid)
+                  (spawn
+                    (lambda ()
+                      (let ((out (make-u64vector 4 0)))
+                        (let lp ((i 0))
+                          (when (fx< i 80)
+                            (assert-eq! 'conc-crc (crc32c-u8vector bv) #xE3069283)
+                            (assert-eq! 'conc-pfx (fnv64-prefix-blocks-s32! toks 0 16 4 tid out 0 4) 4)
+                            (assert-true! 'conc-digest (> (crc32c-4lane-digest64 bv) 0))
+                            (lp (fx+ i 1))))))))
+                '(0 1 2 3 4 5 6 7))))
+    (for-each thread-join! threads))
+  (displayln "[REFUTE-PROBE] kind=concurrency id=hash-ops-prefix-and-checksum-safety:concurrent-8thread-hash-and-crc-storm"))
+
+(def (run-attack-doc! doc)
+  (let ((steps (jlist (jref doc "steps"))))
+    (for-each
+      (lambda (step)
+        (let* ((st (jref step "state"))
+               (tcap (itf-int (jref st "tokCap")))
+               (ocap (itf-int (jref st "outCap")))
+               (toff (itf-int (jref st "tokOff")))
+               (ooff (itf-int (jref st "outOff")))
+               (claimed (itf-int (jref st "blocksWritten")))
+               (toks (make-s32vector tcap 7))
+               (out (make-u64vector ocap 0))
+               (actual (fnv64-prefix-blocks-s32! toks toff tcap 4 999 out ooff 4)))
+          (when (not (fx= actual claimed))
+            (emit-refute-probe! "backward-refute" "hash-ops-prefix-and-checksum-safety:attack:prefix-blocks-oob-write-or-negative-offset")
+            (displayln "CONFORMANCE-ATTACK-REJECTED actual=" actual " claimed=" claimed)
+            (exit 1))))
+      steps)
+    (displayln "CONFORMANCE-ATTACK-UNEXPECTED-ACCEPT")
+    (exit 0)))
+
+(def (run-attack-trace! path)
+  (run-attack-doc! (call-with-input-string (read-file-string path) read-json)))
+
+(def (main . args)
+  (cond
+   ((and (pair? args) (equal? (car args) "--attack-trace") (pair? (cdr args)))
+    (run-attack-trace! (cadr args)))
+   ((and (pair? args) (equal? (car args) "--batch-traces") (pair? (cdr args)))
+    (for-each replay-one-itf-trace! (cdr args))
+    (run-boundary-probes!)
+    (run-concurrency-probes!)
+    (displayln "CONFORMANCE-OK"))
+   ((pair? args)
+    (for-each replay-one-itf-trace! args)
+    (run-boundary-probes!)
+    (run-concurrency-probes!)
+    (displayln "CONFORMANCE-OK"))
+   (else
+    (displayln "Usage: gxi hash-ops-prefix-and-checksum-safety-itf-conformance.ss <trace.itf.json>")
+    (exit 2))))

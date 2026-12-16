@@ -95,6 +95,9 @@
             (< active-passes 1) (> active-passes max-passes)
             (< entry-rank 0) (< mixer-rank 0) (< lora-rank 0)
             (< coda-lora-layers 0)
+            (not (finite? lora-alpha)) (< lora-alpha 0)
+            (not (finite? loop-cd-omega)) (< loop-cd-omega 0)
+            (< hadamard-block 0)
             (and (> hadamard-block 0)
                  (not (= (bitwise-and hadamard-block (- hadamard-block 1)) 0))))
     (error "invalid looped recurrent depth config"
@@ -143,6 +146,9 @@
                                (tokens-per-block : :fixnum)
                                (kv-dtype : :symbol))
   => :fixnum
+  (when (or (<= kv-dim 0) (<= tokens-per-block 0))
+    (error "looped-hybrid-slab-bytes: kv-dim and tokens-per-block must be positive"
+           kv-dim tokens-per-block))
   (let* ((sched (deltanet-ssm-config-layer-schedule ssm-cfg))
          (n-layers (string-length sched))
          (cs (looped-depth-config-core-start loop-cfg))

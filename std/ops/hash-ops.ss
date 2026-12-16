@@ -153,21 +153,25 @@
 ;; Zero-bignum 2x32-bit split-limb FNV-1a 64-bit over `bv[start .. end)`.
 (def (fnv64-u8vector-range (bv : :u8vector) (start : :fixnum) (end : :fixnum)
                            (seed +fnv64-offset+))
-  (cond
-   ((fx>= start end) seed)
-   (+fnv64-fixnum-fast?+
-    (let ((hi0 (bitwise-and (arithmetic-shift seed -32) +u32-mask+))
-          (lo0 (bitwise-and seed +u32-mask+)))
-      (let lp ((i start) (hi hi0) (lo lo0))
-        (if (fx>= i end)
-          (bitwise-ior (arithmetic-shift hi 32) lo)
-          (%fnv64-limb-step hi lo (u8vector-ref bv i) (nh nl)
-            (lp (fx+ i 1) nh nl))))))
-   (else
-    (let lp ((i start) (h seed))
-      (if (fx>= i end)
-        h
-        (lp (fx+ i 1) (fnv64-mix-u8 h (u8vector-ref bv i))))))))
+  (let ((n (u8vector-length bv)))
+    (when (or (fx< start 0) (fx> end n))
+      (error "fnv64-u8vector-range: range out of bounds" start end n))
+    (let ((s (bitwise-and seed +u64-mask+)))
+      (cond
+       ((fx>= start end) s)
+       (+fnv64-fixnum-fast?+
+        (let ((hi0 (bitwise-and (arithmetic-shift s -32) +u32-mask+))
+              (lo0 (bitwise-and s +u32-mask+)))
+          (let lp ((i start) (hi hi0) (lo lo0))
+            (if (fx>= i end)
+              (bitwise-ior (arithmetic-shift hi 32) lo)
+              (%fnv64-limb-step hi lo (u8vector-ref bv i) (nh nl)
+                (lp (fx+ i 1) nh nl))))))
+       (else
+        (let lp ((i start) (h s))
+          (if (fx>= i end)
+            h
+            (lp (fx+ i 1) (fnv64-mix-u8 h (u8vector-ref bv i))))))))))
 
 (def (fnv64-u8vector (bv : :u8vector) (seed +fnv64-offset+))
   (fnv64-u8vector-range bv 0 (u8vector-length bv) seed))
@@ -181,12 +185,13 @@
 ;; Zero-bignum 2x32-bit split-limb IEEE-754 FNV-1a 64-bit with canonical NaN (`#x7FC00000`).
 ;; Proven bit-exact mod 2^64 (`SplitLimbFnvSealingSafety.lean`); shared across all planes.
 (def (fnv64-f32vector-seeded (v : :f32vector) (seed +fnv64-offset+))
-  (let ((n (f32vector-length v)))
+  (let ((n (f32vector-length v))
+        (s (bitwise-and seed +u64-mask+)))
     (cond
-     ((fx= n 0) seed)
+     ((fx= n 0) s)
      (+fnv64-fixnum-fast?+
-      (let ((hi0 (bitwise-and (arithmetic-shift seed -32) +u32-mask+))
-            (lo0 (bitwise-and seed +u32-mask+)))
+      (let ((hi0 (bitwise-and (arithmetic-shift s -32) +u32-mask+))
+            (lo0 (bitwise-and s +u32-mask+)))
         (let lp ((i 0) (hi hi0) (lo lo0))
           (if (fx>= i n)
             (bitwise-ior (arithmetic-shift hi 32) lo)
@@ -238,9 +243,15 @@
                                (out-hashes : :u64vector)
                                (out-off : :fixnum)
                                (blk-stride : :fixnum)) => :fixnum
-  (let ((nb (if (or (fx<= tpb 0) (fx<= blk-stride 0) (fx<= tok-len 0))
-              0
-              (fxmin (fxquotient tok-len tpb) blk-stride))))
+  (let* ((tcap (s32vector-length all-toks-s32))
+         (ocap (u64vector-length out-hashes))
+         (nb (if (or (fx<= tpb 0) (fx<= blk-stride 0) (fx<= tok-len 0)
+                     (fx< tok-off 0) (fx>= tok-off tcap)
+                     (fx< out-off 0) (fx>= out-off ocap))
+               0
+               (let ((avail-toks (fxmin tok-len (fx- tcap tok-off)))
+                     (avail-out  (fxmin blk-stride (fx- ocap out-off))))
+                 (fxmin (fxquotient avail-toks tpb) avail-out)))))
     (when (fx> nb 0)
       (let ((h0 (bitwise-and (bitwise-xor +fnv64-offset+ salt) +u64-mask+)))
         (let blp ((b 0) (h h0))
@@ -297,10 +308,13 @@
       acc)))
 
 (def (crc32c-subu8vector (buf : :u8vector) (start : :fixnum) (end : :fixnum)) => :fixnum
-  (let lp ((i start) (crc #xFFFFFFFF))
-    (if (fx>= i end)
-      (:- (bitwise-xor crc #xFFFFFFFF) :fixnum)
-      (lp (fx+ i 1) (crc32c-step-u8 crc (u8vector-ref buf i))))))
+  (let ((n (u8vector-length buf)))
+    (when (or (fx< start 0) (fx> end n))
+      (error "crc32c-subu8vector: range out of bounds" start end n))
+    (let lp ((i start) (crc #xFFFFFFFF))
+      (if (fx>= i end)
+        (:- (bitwise-xor crc #xFFFFFFFF) :fixnum)
+        (lp (fx+ i 1) (crc32c-step-u8 crc (u8vector-ref buf i)))))))
 
 (def (crc32c-u8vector (buf : :u8vector) (len : :fixnum := -1)) => :fixnum
   (let ((n (if (fx< len 0) (u8vector-length buf) (fxmin len (u8vector-length buf)))))
@@ -331,6 +345,8 @@
 ;; ============================================================================
 
 (def (random-bytes (len : :fixnum)) => :u8vector
+  (when (fx< len 0)
+    (error "random-bytes: length must be non-negative" len))
   (host-entropy-bytes len))
 
 (def %ho-sha256 sha256)

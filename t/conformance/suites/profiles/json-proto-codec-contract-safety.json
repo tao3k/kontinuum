@@ -1,0 +1,36 @@
+{
+  "name": "json-proto-codec-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/json_proto_codec_contract_safety_spec.qnt",
+  "main": "json_proto_codec_contract_safety_spec",
+  "sources": [
+    "profiles/inference/json-proto-codec.ss"
+  ],
+  "fault": {
+    "anchor": "invalidDecodeViolations' = if (r < 1 or r > 3) invalidDecodeViolations + 1 else invalidDecodeViolations,",
+    "mutant": "invalidDecodeViolations' = invalidDecodeViolations + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "extended-contract-and-override-compose-corner",
+      "predicate": "extendedSlots >= 5 and workers == 12 and regimeCode == 3 and invalidDecodeViolations == 0 and unknownSlotRejects >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-invalid-json-proto-decode-admission",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unknown-slot-or-untyped-list-bypass",
+      "traceFile": "dev/proofs/attacks/json-proto-codec-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

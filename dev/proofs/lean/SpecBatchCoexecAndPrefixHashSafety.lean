@@ -16,6 +16,11 @@
   Zero external imports; verified under `lean -DwarningAsError=true` with 0 sorry.
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.SpecBatchCoexecAndPrefixHash
 
 /-- Theorem 1 (ADR-0046): Coalesced speculative batch Pass 1 packing with
@@ -94,5 +99,106 @@ theorem prefix_block_merkle_lcp_bounds_and_scope_isolation
   · induction as with
     | nil => rfl
     | cons x xs ih => simp [prefixLcp, ih]; omega
+
+/-- Clamped prefix-block write count matching `std/ops/hash-ops.ss`
+    `fnv64-prefix-blocks-s32!`. -/
+def clampedPrefixBlocks (tokCap outCap tokOff tokLen tpb outOff blkStride : Nat) : Nat :=
+  if tpb = 0 ∨ blkStride = 0 ∨ tokLen = 0 ∨ tokOff ≥ tokCap ∨ outOff ≥ outCap then 0
+  else
+    let availToks := min tokLen (tokCap - tokOff)
+    let availOut  := min blkStride (outCap - outOff)
+    min (availToks / tpb) availOut
+
+/-- Theorem 5: Clamped prefix-block hashing never writes past `outCap` or reads
+    past `tokCap` for any buffer sizes, offsets, and strides. -/
+theorem clamped_prefix_blocks_never_overflows_buffers
+    (tokCap outCap tokOff tokLen tpb outOff blkStride : Nat) :
+    let nb := clampedPrefixBlocks tokCap outCap tokOff tokLen tpb outOff blkStride
+    (nb = 0 ∨ (tokOff + nb * tpb ≤ tokCap ∧ outOff + nb ≤ outCap)) := by
+  unfold clampedPrefixBlocks
+  split
+  · left; rfl
+  · rename_i hNot
+    right
+    dsimp only
+    have hTokLt : tokOff < tokCap := by omega
+    have hOutLt : outOff < outCap := by omega
+    have hNbOut : min (min tokLen (tokCap - tokOff) / tpb) (min blkStride (outCap - outOff)) ≤ outCap - outOff := by
+      exact Nat.le_trans (Nat.min_le_right _ _) (Nat.min_le_right _ _)
+    have hNbDiv : min (min tokLen (tokCap - tokOff) / tpb) (min blkStride (outCap - outOff)) ≤
+        (tokCap - tokOff) / tpb := by
+      have h1 := Nat.min_le_left (min tokLen (tokCap - tokOff) / tpb) (min blkStride (outCap - outOff))
+      have h2 := Nat.div_le_div_right (c := tpb) (Nat.min_le_right tokLen (tokCap - tokOff))
+      exact Nat.le_trans h1 h2
+    have hMulLe : min (min tokLen (tokCap - tokOff) / tpb) (min blkStride (outCap - outOff)) * tpb ≤ tokCap - tokOff := by
+      have h1 := Nat.mul_le_mul_right tpb hNbDiv
+      have h2 : ((tokCap - tokOff) / tpb) * tpb ≤ tokCap - tokOff := by
+        rw [Nat.mul_comm]; exact Nat.mul_div_le (tokCap - tokOff) tpb
+      exact Nat.le_trans h1 h2
+    omega
+
+private def buggyPrefixHashStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 4, 0) => [("hash_window_1", (1, 3, 0))]
+  | (1, 3, 0) => [("hash_window_clamped", (6, 2, 0))]
+  | (6, 2, 0) => [("buggy_unclamped_oob_write", (6, 4, 1))]
+  | _ => []
+
+private def buggyPrefixHashSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 4, 0))
+    [(0, 4, 0), (1, 3, 0), (6, 2, 0), (6, 4, 1)]
+    buggyPrefixHashStep
+
+theorem backward_search_refutes_prefix_hash_oob_write :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyPrefixHashSys [(6, 4, 1)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (0, 4, 0)
+          , steps := [("hash_window_1", (1, 3, 0)),
+                      ("hash_window_clamped", (6, 2, 0)),
+                      ("buggy_unclamped_oob_write", (6, 4, 1))] },
+          by native_decide, rfl⟩
+
+private def fixedPrefixHashStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 4, 0) => [("hash_window_1", (1, 3, 0))]
+  | (1, 3, 0) => [("hash_window_clamped", (6, 2, 0))]
+  | (6, 2, 0) => [("clamp_prefix_write_within_outcap", (6, 2, 0))]
+  | _ => []
+
+private def fixedPrefixHashSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 4, 0))
+    [(0, 4, 0), (1, 3, 0), (6, 2, 0), (6, 4, 1)]
+    fixedPrefixHashStep
+
+theorem backward_search_fixed_prefix_hash_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedPrefixHashSys [(6, 4, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedPrefixHashAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyPrefixHashSys [(6, 4, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("outOff", Lean.Json.num s.1),
+           ("blocksWritten", Lean.Json.num s.2.1),
+           ("oobWrites", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedPrefixHashAttackJson).isOk == true
+#guard (exportedPrefixHashAttackJson.splitOn "buggy_unclamped_oob_write").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  hashOpsPrefixAndChecksumSafetyEntry
+  proves: [prefix_block_merkle_lcp_bounds_and_scope_isolation,
+           clamped_prefix_blocks_never_overflows_buffers,
+           backward_search_refutes_prefix_hash_oob_write,
+           backward_search_fixed_prefix_hash_exhausts]
 
 end Kontinuum.SpecBatchCoexecAndPrefixHash

@@ -53,6 +53,8 @@
            parts))))
 
 (def (%iota-step (n : :fixnum) (step : :fixnum)) => :list
+  (when (fx<= step 0)
+    (error "%iota-step: step must be positive" n step))
   (let lp ((i 0) (acc '()))
     (if (fx>= i n) (reverse acc) (lp (fx+ i step) (cons i acc)))))
 
@@ -117,11 +119,15 @@
 (defmethod {:init! coop-copy-plan}
   (lambda (self (threads : :fixnum) (rows : :fixnum)
                 (cols : :fixnum) (vec-elems : :fixnum := 4))
+    (unless (and (fx> threads 0) (fx> rows 0) (fx> cols 0) (fx> vec-elems 0)
+                 (fx= (fxand vec-elems (fx- vec-elems 1)) 0))
+      (error "make-coop-copy-plan: non-bijective cooperative partition"
+             threads rows cols vec-elems))
     (let* ((t-row  (fxquotient cols vec-elems))
            (r-pass (if (fx> t-row 0) (fxquotient threads t-row) 0)))
-      (unless (and (fx> threads 0) (fx> rows 0) (fx> cols 0) (fx> vec-elems 0)
-                   (fx= (fxmodulo cols vec-elems) 0)
+      (unless (and (fx= (fxmodulo cols vec-elems) 0)
                    (fx> t-row 0)
+                   (fx= (fxand t-row (fx- t-row 1)) 0)
                    (fx= (fxmodulo threads t-row) 0)
                    (fx> r-pass 0))
         (error "make-coop-copy-plan: non-bijective cooperative partition"
@@ -143,14 +149,21 @@
 
 ;; Exact Lean 4 bijection helpers (`coop_stage_partition_{left,right}_inverse`)
 (def (coop-copy-encode (plan : coop-copy-plan) (r : :fixnum) (v : :fixnum))
-  (let ((rp (coop-copy-plan-rows-per-pass plan))
-        (tr (coop-copy-plan-threads-per-row plan)))
+  (let ((rows (coop-copy-plan-rows plan))
+        (rp   (coop-copy-plan-rows-per-pass plan))
+        (tr   (coop-copy-plan-threads-per-row plan)))
+    (when (or (fx< r 0) (fx>= r rows) (fx< v 0) (fx>= v tr))
+      (error "coop-copy-encode: coordinate out of bounds" r v rows tr))
     (values (fxquotient r rp)
             (fx+ (fx* (fxmodulo r rp) tr) v))))
 
 (def (coop-copy-decode (plan : coop-copy-plan) (pass : :fixnum) (tid : :fixnum))
-  (let ((rp (coop-copy-plan-rows-per-pass plan))
-        (tr (coop-copy-plan-threads-per-row plan)))
+  (let ((np  (coop-copy-plan-num-passes plan))
+        (act (coop-copy-plan-active-threads plan))
+        (rp  (coop-copy-plan-rows-per-pass plan))
+        (tr  (coop-copy-plan-threads-per-row plan)))
+    (when (or (fx< pass 0) (fx>= pass np) (fx< tid 0) (fx>= tid act))
+      (error "coop-copy-decode: pass/tid out of bounds" pass tid np act))
     (values (fx+ (fx* pass rp) (fxquotient tid tr))
             (fxmodulo tid tr))))
 

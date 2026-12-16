@@ -13,6 +13,11 @@ Zero Mathlib, zero private theorems, zero placeholders, zero ASCII digits
 in theorem names. Verified with `lean -DwarningAsError=true`.
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.JsonProtoFullProfiles
 
 /-- Canonical L1 JSON prototype owner counts (`REQ-JPROTO-11..15`). -/
@@ -355,5 +360,91 @@ theorem dirty_closure_preserved_by_touch_and_rebuild (st : BuildState)
     left
     simpa using hge
   · simpa [h] using hs o
+
+def jsonProtoDecodeAdmitted (slotDeclared stringKey elemTyped finiteReal : Bool) : Bool :=
+  slotDeclared && stringKey && elemTyped && finiteReal
+
+theorem undeclared_slot_always_rejected (sk et fr : Bool) :
+    jsonProtoDecodeAdmitted false sk et fr = false := by
+  rfl
+
+theorem untyped_list_element_always_rejected (sd sk fr : Bool) :
+    jsonProtoDecodeAdmitted sd sk false fr = false := by
+  cases sd <;> cases sk <;> cases fr <;> rfl
+
+theorem non_string_json_key_always_rejected (sd et fr : Bool) :
+    jsonProtoDecodeAdmitted sd false et fr = false := by
+  cases sd <;> cases et <;> cases fr <;> rfl
+
+theorem non_finite_proto_real_always_rejected (sd sk et : Bool) :
+    jsonProtoDecodeAdmitted sd sk et false = false := by
+  cases sd <;> cases sk <;> cases et <;> rfl
+
+private def buggyJsonProtoStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 1, 0)  => [("compose_override_workers", (8, 2, 0))]
+  | (8, 2, 0)  => [("extend_contract_slot", (8, 3, 0))]
+  | (8, 3, 0)  => [("buggy_admit_unknown_slot_and_nonfinite_real", (8, 9, 1))]
+  | _ => []
+
+private def buggyJsonProtoSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 1, 0))
+    [(4, 1, 0), (8, 2, 0), (8, 3, 0), (8, 9, 1)]
+    buggyJsonProtoStep
+
+theorem backward_search_refutes_unknown_slot_or_nonfinite_real :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyJsonProtoSys [(8, 9, 1)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (4, 1, 0)
+          , steps := [("compose_override_workers", (8, 2, 0)),
+                      ("extend_contract_slot", (8, 3, 0)),
+                      ("buggy_admit_unknown_slot_and_nonfinite_real", (8, 9, 1))] },
+          by native_decide, rfl⟩
+
+private def fixedJsonProtoStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 1, 0) => [("compose_override_workers", (8, 2, 0))]
+  | (8, 2, 0) => [("extend_contract_slot", (8, 3, 0))]
+  | (8, 3, 0) => [("reject_unknown_slot_and_nonfinite_real", (8, 3, 0))]
+  | _ => []
+
+private def fixedJsonProtoSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 1, 0))
+    [(4, 1, 0), (8, 2, 0), (8, 3, 0), (8, 9, 1)]
+    fixedJsonProtoStep
+
+theorem backward_search_fixed_json_proto_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedJsonProtoSys [(8, 9, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedJsonProtoAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyJsonProtoSys [(8, 9, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("workers", Lean.Json.num s.1),
+           ("regimeCode", Lean.Json.num s.2.1),
+           ("invalidDecodeViolations", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedJsonProtoAttackJson).isOk == true
+#guard (exportedJsonProtoAttackJson.splitOn "buggy_admit_unknown_slot_and_nonfinite_real").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  jsonProtoCodecContractSafetyEntry
+  proves: [dirty_closure_preserved_by_touch_and_rebuild,
+           undeclared_slot_always_rejected,
+           untyped_list_element_always_rejected,
+           non_string_json_key_always_rejected,
+           non_finite_proto_real_always_rejected,
+           backward_search_refutes_unknown_slot_or_nonfinite_real,
+           backward_search_fixed_json_proto_exhausts]
 
 end Kontinuum.JsonProtoFullProfiles
