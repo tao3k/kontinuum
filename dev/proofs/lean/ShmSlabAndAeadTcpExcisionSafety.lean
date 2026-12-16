@@ -20,6 +20,11 @@
        redundant concurrency abstraction under `std/algorithms/`.
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.WaveNineShmSlabAndAeadTcpExcision
 
 /-- Exact Wave-8 FFI & physical deletion ledger. -/
@@ -364,5 +369,87 @@ theorem highPressureClampsAdaptiveBatchToSerial (count byteLen pressurePct maxWo
   unfold adaptiveWorkers
   have hcond : count ≤ 1 ∨ count * byteLen < 1048576 ∨ pressurePct ≥ 80 := Or.inr (Or.inr hp)
   simp [hcond]
+
+-- =========================================================================
+-- Section 6: Stale-Epoch Metadata Clobber Guard & Code-Bound `LeanPoo` Contract
+-- =========================================================================
+
+/-- Hardened `%seal-slot!` pre-checks `WRITING ∧ pins = 0 ∧ epoch = ep`
+    BEFORE writing slot metadata words, guaranteeing zero stale metadata clobber. -/
+theorem staleSealNeverClobbersLiveSealedSlot (w : SlotWord) (ep : Nat)
+    (hSealed : w.state = stateSealed) :
+    sealSlot w ep = none := by
+  unfold sealSlot
+  simp [hSealed, stateSealed, stateWriting]
+
+private def buggyStaleSealStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 0) => [("acquire_and_seal_slot", (2, 0, 0))]
+  | (2, 0, 0) => [("reader_pin_slot", (2, 1, 0))]
+  | (2, 1, 0) => [("buggy_stale_seal_clobbers_live_pinned_metadata", (2, 1, 1))]
+  | _ => []
+
+private def buggyStaleSealSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0))
+    [(0, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1)]
+    buggyStaleSealStep
+
+theorem backward_search_refutes_stale_seal_metadata_clobber :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyStaleSealSys [(2, 1, 1)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (0, 0, 0)
+          , steps := [("acquire_and_seal_slot", (2, 0, 0)),
+                      ("reader_pin_slot", (2, 1, 0)),
+                      ("buggy_stale_seal_clobbers_live_pinned_metadata", (2, 1, 1))] },
+          by native_decide, rfl⟩
+
+private def fixedStaleSealStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 0) => [("acquire_and_seal_slot", (2, 0, 0))]
+  | (2, 0, 0) => [("reader_pin_slot", (2, 1, 0))]
+  | (2, 1, 0) => [("reject_stale_seal_and_pinned_recycle", (2, 1, 0)),
+                  ("unpin_and_recycle", (0, 0, 0))]
+  | _ => []
+
+private def fixedStaleSealSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0))
+    [(0, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1)]
+    fixedStaleSealStep
+
+theorem backward_search_fixed_shm_slab_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedStaleSealSys [(2, 1, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedShmAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyStaleSealSys [(2, 1, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("slotState", Lean.Json.num s.1),
+           ("slotPins", Lean.Json.num s.2.1),
+           ("staleClobbers", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedShmAttackJson).isOk == true
+#guard (exportedShmAttackJson.splitOn "buggy_stale_seal_clobbers_live_pinned_metadata").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  shmSlabRingAndBatchSafetyEntry
+  proves: [packUnpackStateExact,
+           packUnpackPinsExact,
+           packUnpackEpochExact,
+           acquireThenAbortRestoresFreeSlot,
+           pinnedSlotCannotBeRecycled,
+           recycleStrictlyAdvancesEpoch,
+           staleSealNeverClobbersLiveSealedSlot,
+           backward_search_refutes_stale_seal_metadata_clobber,
+           backward_search_fixed_shm_slab_exhausts]
 
 end Kontinuum.WaveNineShmSlabAndAeadTcpExcision

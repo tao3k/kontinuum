@@ -51,6 +51,7 @@
                                             (peer-reserve : :fixnum)
                                             (peer-protected? : :boolean)) => :boolean
   (and healthy?
+       (fx>= current-epoch 0)
        (fx= expected-epoch current-epoch)
        (fx>= extra-ws 0)
        (fx>= free-cells 0)
@@ -62,7 +63,8 @@
 ;; Monotonic reset-epoch fence rejecting stale post-reset Datalog memo inserts.
 (def (compiler-sync-memo-insert-admitted? (observed-epoch : :fixnum)
                                           (current-epoch : :fixnum)) => :boolean
-  (fx= observed-epoch current-epoch))
+  (and (fx>= current-epoch 0)
+       (fx= observed-epoch current-epoch)))
 
 ;; Bounded single-entry FIFO memo capacity evolution (zero full-table wipe cliff).
 (def (compiler-sync-fifo-size-after-insert (cur-size : :fixnum)
@@ -174,7 +176,7 @@
         (wf?     (%csync-ctx-get ctx 'wait-free-memo-hits? #t))
         (fenced? (%csync-ctx-get ctx 'oracle-acquire-release? #t)))
     (and (fixnum? raw-mu) (fx= raw-mu 0)
-         (fixnum? depth) (fx<= depth +compiler-sync-max-lock-depth+)
+         (fixnum? depth) (fx>= depth 0) (fx<= depth +compiler-sync-max-lock-depth+)
          (boolean? wf?) wf?
          (boolean? fenced?) fenced?)))
 

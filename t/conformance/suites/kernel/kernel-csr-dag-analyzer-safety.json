@@ -1,0 +1,36 @@
+{
+  "name": "kernel-csr-dag-analyzer-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_csr_dag_analyzer_safety_spec.qnt",
+  "main": "kernel_csr_dag_analyzer_safety_spec",
+  "sources": [
+    "kernel/tile-schedule/graph-dag-analyzer.ss"
+  ],
+  "fault": {
+    "anchor": "cycleDetected'  = if (parentIdx >= nodeCount) cycleDetected + 1 else cycleDetected,",
+    "mutant": "cycleDetected'  = cycleDetected + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "multi-node-certified-tree-and-dirty-cone-corner",
+      "predicate": "nodeCount >= 4 and reachableCount == nodeCount and dirtyConeSize >= 2 and cycleDetected == 0 and oobAccesses == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-cycle-or-truncated-buffer-oob",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cyclic-spec-tree-or-truncated-buffer-oob",
+      "traceFile": "dev/proofs/attacks/kernel-csr-dag-analyzer-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

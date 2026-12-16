@@ -625,9 +625,39 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "vocab-bitset:goal:dfa-vocab-fanout-corner",
                      goalAttackProbe "vocab-bitset:goal:dfa-vocab-master-safety",
                      algebraicLawRefuteProbe "vocab-bitset:attack:vocab-bitset-naive-unmasked-tail-and-nan-argmax"]
+  bind: shmSlabRingAndBatchSafetyProtocol entry: shmSlabRingAndBatchSafetyEntry
+    require_probes: [boundaryKillProbe "shm-slab-ring-and-batch-safety:slot-word-metadata-clobber-and-batch-bounds",
+                     concurrencyKillProbe "shm-slab-ring-and-batch-safety:concurrent-8thread-pin-seal-recycle-storm",
+                     goalAttackProbe "shm-slab-ring-and-batch-safety:goal:seal-pin-retire-recycle-and-epoch-advance-corner",
+                     goalAttackProbe "shm-slab-ring-and-batch-safety:goal:zero-stale-clobber-or-uaf-recycle",
+                     backwardRefuteProbe "shm-slab-ring-and-batch-safety:attack:stale-epoch-seal-clobber-or-pinned-uaf-recycle"]
+  bind: compilerSyncGovernorSafetyProtocol entry: compilerSyncGovernorSafetyEntry
+    require_probes: [boundaryKillProbe "compiler-sync-governor-safety:epoch-fifo-oracle-and-clos-contract-bounds",
+                     concurrencyKillProbe "compiler-sync-governor-safety:concurrent-8thread-admission-and-clos-storm",
+                     goalAttackProbe "compiler-sync-governor-safety:goal:publish-epoch-fifo-cap-and-oracle-corner",
+                     goalAttackProbe "compiler-sync-governor-safety:goal:zero-negative-epoch-stale-memo-or-torn-oracle",
+                     backwardRefuteProbe "compiler-sync-governor-safety:attack:negative-epoch-or-stale-memo-bypass"]
+  bind: kernelCsrDagAnalyzerSafetyProtocol entry: kernelCsrDagAnalyzerSafetyEntry
+    require_probes: [boundaryKillProbe "kernel-csr-dag-analyzer-safety:spec-tree-bounds-and-critical-path",
+                     concurrencyKillProbe "kernel-csr-dag-analyzer-safety:concurrent-8thread-dag-and-cert-storm",
+                     goalAttackProbe "kernel-csr-dag-analyzer-safety:goal:multi-node-certified-tree-and-dirty-cone-corner",
+                     goalAttackProbe "kernel-csr-dag-analyzer-safety:goal:zero-cycle-or-truncated-buffer-oob",
+                     backwardRefuteProbe "kernel-csr-dag-analyzer-safety:attack:cyclic-spec-tree-or-truncated-buffer-oob"]
+  bind: decisionHeadProfileContractSafetyProtocol entry: decisionHeadProfileContractSafetyEntry
+    require_probes: [boundaryKillProbe "decision-head-profile-contract-safety:geometry-finite-temp-and-dir-resolve",
+                     concurrencyKillProbe "decision-head-profile-contract-safety:concurrent-8thread-derive-and-fault-storm",
+                     goalAttackProbe "decision-head-profile-contract-safety:goal:derived-override-and-fault-accounting-corner",
+                     goalAttackProbe "decision-head-profile-contract-safety:goal:zero-invalid-geometry-or-nonfinite-calibration",
+                     backwardRefuteProbe "decision-head-profile-contract-safety:attack:indivisible-heads-or-infinite-temperature-admit"]
+  bind: epistemicAnnihilationConfigSafetyProtocol entry: epistemicAnnihilationConfigSafetyEntry
+    require_probes: [boundaryKillProbe "epistemic-annihilation-config-safety:four-dim-envelope-and-mandatory-0ulp-bounds",
+                     concurrencyKillProbe "epistemic-annihilation-config-safety:concurrent-8thread-layer-compose-storm",
+                     goalAttackProbe "epistemic-annihilation-config-safety:goal:four-dimensional-enabled-envelope-corner",
+                     goalAttackProbe "epistemic-annihilation-config-safety:goal:zero-unsafe-annihilation-config-admission",
+                     backwardRefuteProbe "epistemic-annihilation-config-safety:attack:below-floor-cutoff-or-disabled-0ulp-guard"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Twenty-One Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Twenty-Six Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

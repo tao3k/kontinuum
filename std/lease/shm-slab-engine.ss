@@ -160,7 +160,8 @@
                        (slot-bytes : :fixnum) (create? : :boolean))
   (let ((out (make-u64vector 2 0)))
     (if create?
-      (if (or (fx<= n-slots 0) (fx> n-slots +shm-max-slots+)
+      (if (or (fx< region-id 0)
+              (fx<= n-slots 0) (fx> n-slots +shm-max-slots+)
               (fx<= slot-bytes 0) (fx> slot-bytes +shm-max-slot-bytes+))
         #f
         (let* ((meta (+ +shm-hdr-bytes+ (* n-slots +shm-slot-bytes-meta+)))
@@ -269,14 +270,17 @@
   (let* ((off (%slot-meta-off sl))
          (exp (%pack-word +shm-state-writing+ 0 ep))
          (des (%pack-word +shm-state-sealed+ 0 ep)))
-    (%store-u64! h (+ off 8) (%pack-u32-pair len stream-id))
-    (%store-u64! h (+ off 16) (%pack-u32-pair block-idx (if has-dig? +shm-flag-has-digest+ 0)))
-    (%store-u64! h (+ off 24) dig)
-    (if (= (%cas-u64! h off exp des) exp)
+    (if (not (= (%load-u64 h off) exp))
+      #f
       (begin
-        (%fetch-add-u64! h 48 1)
-        #t)
-      #f)))
+        (%store-u64! h (+ off 8) (%pack-u32-pair len stream-id))
+        (%store-u64! h (+ off 16) (%pack-u32-pair block-idx (if has-dig? +shm-flag-has-digest+ 0)))
+        (%store-u64! h (+ off 24) dig)
+        (if (= (%cas-u64! h off exp des) exp)
+          (begin
+            (%fetch-add-u64! h 48 1)
+            #t)
+          #f)))))
 
 (def (shm-engine-write-seal! (h : shm-ring-handle) (sl : :fixnum) ep
                              (src : :u8vector) (len : :fixnum)
@@ -375,7 +379,7 @@
               (not (= (%word-epoch w) want-ep)))
         -1
         (let ((plen (%u64-lo (%load-u64 h (+ off 8)))))
-          (if (or (fx> plen h.slot-bytes) (fx> plen max-len))
+          (if (or (fx< plen 0) (fx> plen h.slot-bytes) (fx> plen max-len))
             -1
             (let ((ok? (if (fx> plen 0)
                          (%memcpy-ok? ((shm-mmap-ops-memcpy-fn h.ops)
@@ -400,7 +404,9 @@
               (if (= prev w) #t (lp prev)))))))))
 
 (def (shm-engine-unpin! (h : shm-ring-handle) (sl : :fixnum) (mode : :fixnum)) => :boolean
-  (if (or (not (%handle-open? h)) (fx< sl 0) (fx>= sl h.n-slots))
+  (if (or (not (%handle-open? h))
+          (fx< sl 0) (fx>= sl h.n-slots)
+          (fx< mode +shm-unpin-only+) (fx> mode +shm-unpin-recycle+))
     #f
     (let ((off (%slot-meta-off sl)))
       (let lp ((w (%load-u64 h off)))
@@ -473,7 +479,7 @@
               (not (= (%word-epoch w) want-ep)))
         -1
         (let ((plen (%u64-lo (%load-u64 h (+ off 8)))))
-          (if (or (fx> plen h.slot-bytes) (fx> plen max-len))
+          (if (or (fx< plen 0) (fx> plen h.slot-bytes) (fx> plen max-len))
             -1
             (let ((ok? (if (fx> plen 0)
                          (%copy-ok? ((shm-mmap-ops-copy-u8-fn h.ops)
@@ -497,7 +503,7 @@
           (let* ((plen (%u64-lo (%load-u64 h (+ off 8))))
                  (flags (%u64-hi (%load-u64 h (+ off 16))))
                  (stored-dig (%load-u64 h (+ off 24))))
-            (if (or (fx> plen h.slot-bytes)
+            (if (or (fx< plen 0) (fx> plen h.slot-bytes)
                     (and (not (fx= (fxand flags +shm-flag-has-digest+) 0))
                          (not (= stored-dig want-dig))))
               #f
@@ -611,7 +617,9 @@
 (def (shm-engine-consume-batch! (h : shm-ring-handle) (count : :fixnum) entries-u64
                                 (audit? : :boolean) (unpin-mode : :fixnum)) => :fixnum
   (if (or (not (%handle-open? h))
-          (fx<= count 0) (< (u64vector-length entries-u64) (fx* count 4)))
+          (fx<= count 0)
+          (fx< unpin-mode +shm-unpin-only+) (fx> unpin-mode +shm-unpin-recycle+)
+          (< (u64vector-length entries-u64) (fx* count 4)))
     0
     (let lp ((i 0) (ok 0))
       (if (fx>= i count)

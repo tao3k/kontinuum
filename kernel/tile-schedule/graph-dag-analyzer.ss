@@ -107,21 +107,23 @@
              (sol (solve-tile-dispatch-plan
                     profile (op-dag-node-op-kind nd) (op-dag-node-weight-dtype nd)
                     B (op-dag-node-n-dim nd) (op-dag-node-k-dim nd) sxhalf? #t))
-             ;; Non-GEMM elementwise/norm ops priced by memory transfer rate (~2*B*N*4B / rate)
-             (us  (if sol
-                    (tile-dispatch-plan-estimated-us sol)
-                    (/ (* 8.0 (exact->inexact B) (exact->inexact (max 1 (op-dag-node-n-dim nd))) 1e-3)
-                       (exact->inexact (max 1 (.@ profile bandwidth-gbps)))))))
+              ;; Non-GEMM elementwise/norm ops priced by memory transfer rate (~2*B*N*4B / rate)
+              (us  (if sol
+                     (tile-dispatch-plan-estimated-us sol)
+                     (/ (* 8.0 (exact->inexact (max 1 B)) (exact->inexact (max 1 (op-dag-node-n-dim nd))) 1e-3)
+                        (exact->inexact (max 1 (.@ profile bandwidth-gbps)))))))
         (vector-set! wvec i us)))
     (let* ((cp-vec (scc-critical-path-weights part wvec))
            (topo   (scc-partition-topo-order part))
            (tot-us (let lp ((i 0) (mx 0.0))
                      (if (fx>= i (vector-length cp-vec)) mx
                        (lp (fx+ i 1) (max mx (exact->inexact (vector-ref cp-vec i)))))))
-           (bn-pair (let lp ((i 0) (bi 0) (bu -1.0))
-                      (if (fx>= i n) (cons bi bu)
-                        (let ((u (vector-ref wvec i)))
-                          (if (> u bu) (lp (fx+ i 1) i u) (lp (fx+ i 1) bi bu)))))))
+           (bn-pair (if (fx= n 0)
+                      (cons 0 0.0)
+                      (let lp ((i 0) (bi 0) (bu -1.0))
+                        (if (fx>= i n) (cons bi bu)
+                          (let ((u (vector-ref wvec i)))
+                            (if (> u bu) (lp (fx+ i 1) i u) (lp (fx+ i 1) bi bu))))))))
       (make-critical-path-report
         'csr-dag-analyzer
         'csr-tarjan-scc-critical-path-and-dirty-cone
@@ -138,7 +140,10 @@
 ;; O(N) CSR certification for speculative parent trees (`pars-s32`, `n-nodes`):
 ;; proves DAG acyclicity AND that every node `0..n-1` is reachable from root `0`.
 (def (certify-spec-tree-csr pars-s32 (n-nodes : :fixnum)) => :boolean
-  (if (or (fx<= n-nodes 0) (not (fx= (s32vector-ref pars-s32 0) -1)))
+  (if (or (fx<= n-nodes 0)
+          (not (s32vector? pars-s32))
+          (fx> n-nodes (s32vector-length pars-s32))
+          (not (fx= (s32vector-ref pars-s32 0) -1)))
     #f
     (let* ((children (make-vector n-nodes '()))
            (ids (let lp ((i 0) (acc '()))

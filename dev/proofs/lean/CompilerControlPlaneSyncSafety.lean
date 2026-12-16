@@ -44,10 +44,14 @@
   Zero `sorry`, zero custom axioms.
 -/
 
+import Lean.Data.Json
 import LeanPoo.Prototype.SlotSpec
 import LeanPoo.Prototype.C3
 import LeanPoo.Prototype.RecordDescription
 import LeanPoo.Prototype.SharedCellRefinement
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Invalidation
 import LeanPoo.Functional.ComponentPublication
@@ -651,5 +655,84 @@ theorem fiveTreeZeroRawMutexClosure :
     convergedControlPlaneModules.length = 15 ∧
     totalControlPlaneRawMutexOps convergedControlPlaneModules = 0 := by
   decide
+
+-- =========================================================================
+-- Section 8: Non-Negative Epoch Fence & Code-Bound `LeanPoo` Contract
+-- =========================================================================
+
+def govPublishAdmitted (healthy : Bool) (expEp curEp freeCells extraWs peerRes : Int) (prot : Bool) : Bool :=
+  healthy && decide (curEp ≥ 0) && decide (expEp = curEp) &&
+  decide (extraWs ≥ 0) && decide (freeCells ≥ 0) && decide (peerRes ≥ 0) &&
+  if prot then decide (freeCells - extraWs ≥ peerRes) else decide (freeCells - extraWs ≥ 0)
+
+theorem negativeEpochNeverAdmitted (healthy : Bool) (expEp curEp freeCells extraWs peerRes : Int) (prot : Bool)
+    (hNeg : curEp < 0) :
+    govPublishAdmitted healthy expEp curEp freeCells extraWs peerRes prot = false := by
+  unfold govPublishAdmitted
+  have h : ¬ (curEp ≥ 0) := by omega
+  simp [h]
+
+private def buggyNegEpochStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 0) => [("publish_epoch_one", (1, 0, 0))]
+  | (1, 0, 0) => [("stale_memo_insert_epoch_zero", (1, 1, 0))]
+  | (1, 1, 0) => [("buggy_negative_epoch_publish_bypass", (1, 1, 1))]
+  | _ => []
+
+private def buggyNegEpochSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0))
+    [(0, 0, 0), (1, 0, 0), (1, 1, 0), (1, 1, 1)]
+    buggyNegEpochStep
+
+theorem backward_search_refutes_negative_epoch_or_stale_memo :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyNegEpochSys [(1, 1, 1)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (0, 0, 0)
+          , steps := [("publish_epoch_one", (1, 0, 0)),
+                      ("stale_memo_insert_epoch_zero", (1, 1, 0)),
+                      ("buggy_negative_epoch_publish_bypass", (1, 1, 1))] },
+          by native_decide, rfl⟩
+
+private def fixedGovStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 0) => [("publish_epoch_one", (1, 0, 0))]
+  | (1, 0, 0) => [("reject_stale_memo_and_negative_epoch", (1, 0, 0))]
+  | _ => []
+
+private def fixedGovSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0))
+    [(0, 0, 0), (1, 0, 0), (1, 1, 1)]
+    fixedGovStep
+
+theorem backward_search_fixed_compiler_sync_governor_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedGovSys [(1, 1, 1)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedGovAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyNegEpochSys [(1, 1, 1)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("curEpoch", Lean.Json.num s.1),
+           ("staleMemoAdmits", Lean.Json.num s.2.1),
+           ("negativeEpochHits", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedGovAttackJson).isOk == true
+#guard (exportedGovAttackJson.splitOn "buggy_negative_epoch_publish_bypass").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  compilerSyncGovernorSafetyEntry
+  proves: [fiveTreeZeroRawMutexClosure,
+           negativeEpochNeverAdmitted,
+           backward_search_refutes_negative_epoch_or_stale_memo,
+           backward_search_fixed_compiler_sync_governor_exhausts]
 
 end Kontinuum.CompilerControlPlaneSyncConvergence

@@ -33,8 +33,22 @@
   +default-mlp-verifier-tensor-bindings+
   derive-decision-head-profile
   decision-head-profile-binding
-  resolve-decision-head-profile-from-dir decision-head-profile-fault-count reset-decision-head-profile-fault-count!)
-(def *decision-head-profile-fault-count* (make-atomic-fxbox 0)) (def (decision-head-profile-fault-count) => :fixnum (atomic-fxbox-ref *decision-head-profile-fault-count* (memory-order acquire))) (def (reset-decision-head-profile-fault-count!) => :void (atomic-fxbox-set! *decision-head-profile-fault-count* 0 (memory-order release)) (void)) (def (%decision-head-profile-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *decision-head-profile-fault-count* 1 (memory-order relaxed)) #f)
+  resolve-decision-head-profile-from-dir
+  decision-head-profile-fault-count
+  reset-decision-head-profile-fault-count!)
+
+(def *decision-head-profile-fault-count* (make-atomic-fxbox 0))
+
+(def (decision-head-profile-fault-count) => :fixnum
+  (atomic-fxbox-ref *decision-head-profile-fault-count* (memory-order acquire)))
+
+(def (reset-decision-head-profile-fault-count!) => :void
+  (atomic-fxbox-set! *decision-head-profile-fault-count* 0 (memory-order release))
+  (void))
+
+(def (%decision-head-profile-record-fault-false! _e) => :boolean
+  (atomic-fxbox-fetch-add! *decision-head-profile-fault-count* 1 (memory-order acquire-release))
+  #f)
 
 (define-type DecisionHeadKindSymbol
   (Or (Exactly 'option-set-interactor-bilinear)
@@ -50,7 +64,7 @@
   .element?: (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0)))))
 
 (define-type (PosRealType @ Type.)
-  .element?: (lambda (v) (and (real? v) (> v 0.0))))
+  .element?: (lambda (v) (and (real? v) (finite? v) (> v 0.0))))
 
 (define-type (TensorBindingsAlistType @ Type.)
   .element?: (lambda (v)
@@ -232,7 +246,7 @@
             (set! patch (cons (cons 'activation (string->symbol as)) patch)))))
       (when (hash-table? cal-obj)
         (let ((t (hash-get cal-obj "temperature")))
-          (when (and (real? t) (> t 0.0))
+          (when (and (real? t) (finite? t) (> t 0.0))
             (set! patch (cons (cons 'temperature (exact->inexact t)) patch)))))
       (if (null? patch)
         base-prof

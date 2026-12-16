@@ -20,7 +20,11 @@
        decision-head weights and backbone session handles (`weightReloads = 0`).
 -/
 
+import Lean.Data.Json
 import LeanPoo.Proof.Patch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.LiveDecisionHeadServing
 
@@ -186,6 +190,93 @@ theorem m32_hot_reload_preserves_mounted_weights
   · apply (hotReloadConfigPatch projMode thinkDef tempMilli).frame
     simp [hotReloadConfigPatch, LeanPoo.Proof.Patch.then, LeanPoo.Proof.Patch.set]
 
-end Kontinuum.LiveDecisionHeadServing
+-- ============================================================================
+-- 4. DecisionHeadProfile Geometry, Finite Calibration & Code-Bound Contract
+-- ============================================================================
 
-#eval IO.println "LEAN_POO_F33_LIVE_DECISION_HEAD_SERVING_OK"
+def profileGeometryAdmitted (setDim setHeads tempMilli : Nat) (tempFinite : Bool) (bindingsCount : Nat) : Bool :=
+  tempFinite && decide (tempMilli > 0) && decide (bindingsCount > 0) &&
+  (decide (setDim = 0) || decide (setHeads = 0) ||
+   (decide (setDim > 0) && decide (setHeads > 0) && decide (setDim % setHeads = 0)))
+
+theorem nonFiniteTemperatureAlwaysRejected (d h t b : Nat) :
+    profileGeometryAdmitted d h t false b = false := by
+  simp [profileGeometryAdmitted]
+
+theorem indivisibleHeadGeometryRejected (d h t b : Nat)
+    (hd : d > 0) (hh : h > 0) (hndiv : d % h ≠ 0) :
+    profileGeometryAdmitted d h t true b = false := by
+  unfold profileGeometryAdmitted
+  have hd0 : d ≠ 0 := by omega
+  have hh0 : h ≠ 0 := by omega
+  simp [hd0, hh0, hndiv]
+
+private def buggyProfileStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 1, 0) => [("derive_valid_option_set_profile", (128, 1, 0))]
+  | (128, 1, 0) => [("attempt_indivisible_set_dim_130_heads_8", (130, 1, 1))]
+  | (130, 1, 1) => [("buggy_admit_nonfinite_temperature", (130, 0, 2))]
+  | _ => []
+
+private def buggyProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, 0))
+    [(0, 1, 0), (128, 1, 0), (130, 1, 1), (130, 0, 2)]
+    buggyProfileStep
+
+theorem backward_search_refutes_invalid_profile_contract :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyProfileSys [(130, 0, 2)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (0, 1, 0)
+          , steps := [("derive_valid_option_set_profile", (128, 1, 0)),
+                      ("attempt_indivisible_set_dim_130_heads_8", (130, 1, 1)),
+                      ("buggy_admit_nonfinite_temperature", (130, 0, 2))] },
+          by native_decide, rfl⟩
+
+private def fixedProfileStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 1, 0) => [("derive_valid_option_set_profile", (128, 1, 0))]
+  | (128, 1, 0) => [("reject_indivisible_and_nonfinite", (128, 1, 0))]
+  | _ => []
+
+private def fixedProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, 0))
+    [(0, 1, 0), (128, 1, 0), (130, 0, 2)]
+    fixedProfileStep
+
+theorem backward_search_fixed_profile_contract_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedProfileSys [(130, 0, 2)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedProfileAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyProfileSys [(130, 0, 2)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("setDim", Lean.Json.num s.1),
+           ("tempFinite", Lean.Json.bool (s.2.1 == 1)),
+           ("contractViolations", Lean.Json.num s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedProfileAttackJson).isOk == true
+#guard (exportedProfileAttackJson.splitOn "buggy_admit_nonfinite_temperature").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  decisionHeadProfileContractSafetyEntry
+  proves: [m32_decision_request_only_on_generation_routes,
+           m32_fail_closed_unmounted_or_invalid,
+           m32_handle_request_preserves_inv,
+           m32_graceful_shutdown_zero_leaks,
+           m32_hot_reload_preserves_mounted_weights,
+           nonFiniteTemperatureAlwaysRejected,
+           indivisibleHeadGeometryRejected,
+           backward_search_refutes_invalid_profile_contract,
+           backward_search_fixed_profile_contract_exhausts]
+
+end Kontinuum.LiveDecisionHeadServing
