@@ -385,6 +385,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "spherical-cone-gumbel:goal:zero-graph-pruning-step-corner",
                      goalAttackProbe "spherical-cone-gumbel:goal:zero-graph-pruning-master-safety",
                      algebraicLawRefuteProbe "spherical-cone-gumbel:attack:spherical-cone-naive-strict-prune-and-unbounded-gumbel"]
+  bind: epistemicPrefixFloorTieredDiskProtocol entry: epistemicPrefixFloorTieredDiskEntry
+    require_probes: [conformanceProbe "epistemic-prefix-floor-tiered-disk:quint-loader-check",
+                     goalAttackProbe "epistemic-prefix-floor-tiered-disk:goal:prefix-floor-and-three-tier-disk-corner",
+                     goalAttackProbe "epistemic-prefix-floor-tiered-disk:goal:prefix-floor-three-tier-master-safety",
+                     optimizationRefuteProbe "epistemic-prefix-floor-tiered-disk:attack:epistemic-prefix-floor-naive-ceil-and-corrupt-mount"]
+  bind: epistemicCausalLookaheadPrefetchProtocol entry: epistemicCausalLookaheadPrefetchEntry
+    require_probes: [conformanceProbe "epistemic-causal-lookahead-prefetch:quint-loader-check",
+                     goalAttackProbe "epistemic-causal-lookahead-prefetch:goal:streaming-kontslb-and-lookahead-hit-corner",
+                     goalAttackProbe "epistemic-causal-lookahead-prefetch:goal:streaming-kontslb-lookahead-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-causal-lookahead-prefetch:attack:epistemic-lookahead-naive-prealloc-and-defeated-promote"]
+  bind: epistemicGqlOrgSymbioticProtocol entry: epistemicGqlOrgSymbioticEntry
+    require_probes: [conformanceProbe "epistemic-gql-org-symbiotic:quint-loader-check",
+                     goalAttackProbe "epistemic-gql-org-symbiotic:goal:folded-tree-symbiotic-enrichment-corner",
+                     goalAttackProbe "epistemic-gql-org-symbiotic:goal:folded-tree-symbiotic-master-safety",
+                     algebraicLawRefuteProbe "epistemic-gql-org-symbiotic:attack:epistemic-symbiotic-naive-cycle-and-low-auth-override"]
+  bind: shermanMorrisonRlsProtocol entry: shermanMorrisonRlsEntry
+    require_probes: [conformanceProbe "sherman-morrison-rls:quint-loader-check",
+                     goalAttackProbe "sherman-morrison-rls:goal:nonlinear-coupling-collapse-and-discovery-corner",
+                     goalAttackProbe "sherman-morrison-rls:goal:nonlinear-coupling-master-safety",
+                     algebraicLawRefuteProbe "sherman-morrison-rls:attack:sherman-morrison-naive-unclamped-and-asymmetric-cov"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExt

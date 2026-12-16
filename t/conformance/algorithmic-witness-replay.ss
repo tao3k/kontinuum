@@ -95,7 +95,11 @@
                "naive-unchunked-prefill-and-active-focal-eviction-preserve-zero-recompile-and-uma-cap"
                "naive-short-order-and-unclamped-score-match-longest-order-engram-prior"
                "naive-serial-latency-and-unclamped-vsync-slice-satisfy-roofline-and-frame-margin"
-               "naive-strict-gt-cone-prune-and-untruncated-gumbel-preserve-zero-ulp-argmax"))
+               "naive-strict-gt-cone-prune-and-untruncated-gumbel-preserve-zero-ulp-argmax"
+               "naive-midblock-ceil-and-corrupt-disk-fence-preserve-envelope-and-zero-trust"
+               "naive-corrupt-prealloc-and-defeated-prefetch-preserve-zero-alloc-and-gpu-zero"
+               "naive-cycle-edge-and-low-authority-override-preserve-symbiotic-dag-law"
+               "naive-unclamped-forgetting-and-asymmetric-covariance-preserve-rls-pd-law"))
      +EXT3-SHARD+)
     (else #f)))
 

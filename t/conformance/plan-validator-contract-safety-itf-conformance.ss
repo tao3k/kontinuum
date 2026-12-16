@@ -136,6 +136,12 @@
         (assert-true! 'ctx-q-allow-1 (and (memv 1 (cdr spec-allow)) #t))
         (assert-true! 'ctx-q-allow-2 (and (memv 2 (cdr spec-allow)) #t))
         (assert-eq! 'ctx-q-ban-after-exact (car spec-full) 'ban)))
+    ;; Empty valid-quotes fallback bans the next offending digit directly (L470)
+    (let ((spec-empty-valids
+            (compute-contextual-banned-digits
+              (list (list 'stale-quote "Q-9876" '())) "Q-98")))
+      (assert-eq! 'ctx-empty-valids-tag (car spec-empty-valids) 'ban)
+      (assert-true! 'ctx-empty-valids-bans-7 (and (memv 7 (cdr spec-empty-valids)) #t)))
     ;; Cumulative budget exceeded + contextual rule + banned digit 1 for 1800 vs 150
     (let* ((v-cum (validate-plan-text c "{\"price\":90}\n{\"price\":80}"))
            (v-big (validate-plan-text c "{\"tool\":\"book_flight\",\"price\":1800}"))

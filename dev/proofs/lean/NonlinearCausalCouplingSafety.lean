@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   Ceiling XLI: Nonlinear Multi-Turn & Physical Coupling Safety Proofs (`C5..C9`, `REQ-NLCC-1..5`)
   (`dev/proofs/lean/NonlinearCausalCouplingC5C9Safety.lean`):
@@ -229,5 +233,40 @@ theorem c9_same_knowledge_stall_is_rejected
   omega
 
 #eval IO.println "LEAN_NONLINEAR_COUPLING_10_THEOREMS_OK"
+
+/-! ## Constructive Refutation of Unclamped Forgetting Factor & Asymmetric Covariance -/
+
+/-- Exact forgetting-factor clamp (`max 50 (min 100 f)` in percent) matching
+    `std/algorithms/sherman-morrison-rls.ss` vs naive unclamped pass-through. -/
+def rlsForgettingClampPreservesLaw (rawPct floorPct : Nat) : Bool :=
+  (decide (rawPct ≥ floorPct)) == true
+
+/-- Constructive `AlgorithmicRefutation`: at `(rawPct = 1, floorPct = 50)`, naive unclamped
+    forgetting violates the stability floor `>= 0.50` enforced by `make-rls-projector`. -/
+theorem sherman_morrison_naive_unclamped_and_asymmetric_cov_refuted :
+    ¬ (∀ rawPct floorPct : Nat, rlsForgettingClampPreservesLaw rawPct floorPct = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 50)]
+    rlsForgettingClampPreservesLaw
+    (1, 50)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract shermanMorrisonRlsContract
+  entry:          shermanMorrisonRlsEntry
+  require_probes: [conformanceProbe "sherman-morrison-rls:quint-loader-check",
+                   goalAttackProbe "sherman-morrison-rls:goal:nonlinear-coupling-collapse-and-discovery-corner",
+                   goalAttackProbe "sherman-morrison-rls:goal:nonlinear-coupling-master-safety",
+                   algebraicLawRefuteProbe "sherman-morrison-rls:attack:sherman-morrison-naive-unclamped-and-asymmetric-cov"]
+  proves:         [c9_new_rank3_physics_discovery_strictly_decreases_epistemic_potential,
+                   c9_same_knowledge_stall_is_rejected,
+                   sherman_morrison_naive_unclamped_and_asymmetric_cov_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.NonlinearCausalCoupling

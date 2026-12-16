@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-causal-lookahead-prefetch",
+  "kind": "theoretical-bound",
+  "property": "naive-corrupt-prealloc-and-defeated-prefetch-preserve-zero-alloc-and-gpu-zero",
+  "witness": {
+    "declaredLen": 65536,
+    "fileBytes": 65600,
+    "maxSlabBytes": 131072,
+    "liveGen": 5,
+    "graphEpoch": 3
+  },
+  "expected": {
+    "corruptHeaderAdmitted": false,
+    "corruptAllocBytes": 0,
+    "defeatedPromoteDecision": "reject-stale-or-defeated",
+    "speculativeGpuBytes": 0
+  },
+  "actual": {
+    "naiveCorruptAllocBytes": 65536,
+    "naiveSpeculativeGpuBytes": 65536
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.InferenceContextSystem.StreamingKontslbCausalLookahead",
+    "leanTheorem": "epistemic_lookahead_naive_prealloc_and_defeated_promote_refuted"
+  }
+}

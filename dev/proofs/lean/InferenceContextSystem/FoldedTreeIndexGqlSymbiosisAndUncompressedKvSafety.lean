@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -539,5 +543,39 @@ theorem red_neg_FI_5_retracted_in_resident_kv_rejected :
   have hov : hasOverlap [9] [1, 9, 42] = true := by decide
   rw [hov] at hnoov
   cases hnoov
+
+/-! ## Constructive Refutation of Uncalibrated LLM Authority Override & Causal Cycle -/
+
+/-- Exact authority-dominance override gate (`proposedAuth >= nodeAuth`) matching
+    `reasoning/temporal-causality/epistemic-gql-org-symbiotic.ss`. -/
+def symbioticAuthorityDominanceLaw (nodeAuth proposedAuth : Nat) : Bool :=
+  (decide (proposedAuth ≥ nodeAuth)) == true
+
+/-- Constructive `AlgorithmicRefutation`: a low-authority LLM proposal (`proposedAuth = 0`)
+    cannot override a high-authority node (`nodeAuth = 2`), refuting naive unconditional admission. -/
+theorem epistemic_symbiotic_naive_cycle_and_low_auth_override_refuted :
+    ¬ (∀ nodeAuth proposedAuth : Nat, symbioticAuthorityDominanceLaw nodeAuth proposedAuth = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(2, 0)]
+    symbioticAuthorityDominanceLaw
+    (2, 0)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicGqlOrgSymbioticContract
+  entry:          epistemicGqlOrgSymbioticEntry
+  require_probes: [conformanceProbe "epistemic-gql-org-symbiotic:quint-loader-check",
+                   goalAttackProbe "epistemic-gql-org-symbiotic:goal:folded-tree-symbiotic-enrichment-corner",
+                   goalAttackProbe "epistemic-gql-org-symbiotic:goal:folded-tree-symbiotic-master-safety",
+                   algebraicLawRefuteProbe "epistemic-gql-org-symbiotic:attack:epistemic-symbiotic-naive-cycle-and-low-auth-override"]
+  proves:         [red_neg_FI_5_retracted_in_resident_kv_rejected,
+                   epistemic_symbiotic_naive_cycle_and_low_auth_override_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.Law9B

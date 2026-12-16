@@ -1,0 +1,28 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "sherman-morrison-rls",
+  "kind": "algebraic-law",
+  "property": "naive-unclamped-forgetting-and-asymmetric-covariance-preserve-rls-pd-law",
+  "witness": {
+    "inDim": 2,
+    "outDim": 1,
+    "badForgettingScaled": 1,
+    "badRegScaled": 0,
+    "xScaled": [20, 10],
+    "yScaled": [50]
+  },
+  "expected": {
+    "clampedForgettingMin": 50,
+    "pSymmetric": true,
+    "pDiagPositive": true,
+    "updatesAfterOneStep": 1
+  },
+  "actual": {
+    "naiveForgetting": 1,
+    "naiveAsymmetricDrift": 1
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.NonlinearCausalCoupling",
+    "leanTheorem": "sherman_morrison_naive_unclamped_and_asymmetric_cov_refuted"
+  }
+}

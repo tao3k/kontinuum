@@ -25,7 +25,10 @@
       "bitemporal-causal-ir-adversarial",
       "proto-ascent-tc-dynamic-dsl",
       "epistemic-zero-reprefill-prewarm",
-      "epistemic-dyadic-tiered-uma"
+      "epistemic-dyadic-tiered-uma",
+      "epistemic-prefix-floor-tiered-disk",
+      "epistemic-causal-lookahead-prefetch",
+      "epistemic-gql-org-symbiotic"
     ]
   }
 }

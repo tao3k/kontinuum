@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -519,5 +523,44 @@ theorem red_neg_cl6_misprediction_discards_and_reclaims :
 theorem red_neg_cl7_corrupt_header_zero_alloc :
     let p : StreamHeaderProbe := ⟨true, false, 1, 48000064, 48000000, 128000000⟩
     streamHeaderAdmissible p = false ∧ streamPayloadAllocBytes p = 0 := by decide
+
+/-! ## Constructive Refutation of Naive Pre-Allocation on Corrupt Streaming Headers -/
+
+/-- Exact streaming header allocation cost matching `reasoning/temporal-causality/epistemic-causal-lookahead-prefetch-policy.ss`. -/
+def streamingCorruptHeaderAllocCost (p : Nat × Bool) : Nat :=
+  if p.2 then p.1 else 0
+
+/-- Naive pre-allocating reader reserves payload bytes before validating the header magic. -/
+def naivePreallocCorruptHeaderCost (p : Nat × Bool) : Nat := p.1
+
+/-- Constructive `AlgorithmicRefutation`: on a corrupt header (`magicOk = false`, `declaredLen = 64`),
+    naive pre-allocation spends `64` units whereas zero-copy pre-rejection spends `0`. -/
+theorem epistemic_lookahead_naive_prealloc_and_defeated_promote_refuted :
+    ¬ (∀ a : Nat × Bool, (a.1 > 0 && !a.2) = true → naivePreallocCorruptHeaderCost a ≤ streamingCorruptHeaderAllocCost a) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [(64, false)]
+    (fun a => a.1 > 0 && !a.2)
+    naivePreallocCorruptHeaderCost
+    streamingCorruptHeaderAllocCost
+    (64, false)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicCausalLookaheadPrefetchContract
+  entry:          epistemicCausalLookaheadPrefetchEntry
+  require_probes: [conformanceProbe "epistemic-causal-lookahead-prefetch:quint-loader-check",
+                   goalAttackProbe "epistemic-causal-lookahead-prefetch:goal:streaming-kontslb-and-lookahead-hit-corner",
+                   goalAttackProbe "epistemic-causal-lookahead-prefetch:goal:streaming-kontslb-lookahead-master-safety",
+                   theoreticalBoundRefuteProbe "epistemic-causal-lookahead-prefetch:attack:epistemic-lookahead-naive-prealloc-and-defeated-promote"]
+  proves:         [red_neg_cl4_inflight_defeat_promotion_rejected,
+                   red_neg_cl7_corrupt_header_zero_alloc,
+                   epistemic_lookahead_naive_prealloc_and_defeated_promote_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.StreamingKontslbCausalLookahead

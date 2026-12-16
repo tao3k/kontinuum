@@ -22,7 +22,13 @@
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
-        :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel)
+        :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-prefix-floor-tiered-disk-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-lookahead-prefetch-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-symbiotic
+        :tao3k/kontinuum/std/algorithms/sherman-morrison-rls)
 
 ;; Witness #49 (`diamond-suffix-salvage`):
 ;; Naive DFS visits shared root 5x and enables approx KV reuse whenever cosine >= thresh,
@@ -563,6 +569,120 @@
         (displayln "[WITNESS-UNREJECTED] survs=" survs " tr=" tr)
         (exit 0)))))
 
+;; Witness #65 (`epistemic-prefix-floor-tiered-disk`):
+;; Naive ceil rounding `ceil(75/32) = 3` claims block 2 is clean (`noop`) and admits corrupt fences.
+;; Real Law 22 policy computes `safe-blks = 2`, plans `'incr-range [2..3)`, and rejects corrupt/GDN-missing fences.
+(def (replay-prefix-floor-naive-ceil-and-corrupt wit)
+  (let* ((idx-n (jint (jref wit "indexedNkv")))
+         (flr   (jint (jref wit "validPrefixFloor")))
+         (pos0  (jint (jref wit "pos0")))
+         (pep   (jint (jref wit "prefixEp")))
+         (wep   (jint (jref wit "writeEp")))
+         (cep   (jint (jref wit "compEp")))
+         (ereq  (jint (jref wit "expectedRecurBufs")))
+         (plan  (prefix-floor-plan-env-sync idx-n flr pos0 pep pep wep wep cep cep))
+         (q-gdn (make-tier-disk-live-query "m1" 7 "fp16" "t1" 5 "e1" "sha" #t ereq))
+         (f-bad (make-tier-disk-slab-fence "m1" 7 "fp16" "t1" 5 "e1" "sha" #f #f ereq))
+         (f-gdn (make-tier-disk-slab-fence "m1" 7 "fp16" "t1" 5 "e1" "sha" #t #f 0)))
+    (if (and (fx= (prefix-floor-env-plan-safe-blks plan) 2)
+             (eq? (prefix-floor-env-plan-action plan) 'incr-range)
+             (fx= (prefix-floor-env-plan-start-blk plan) 2)
+             (fx= (prefix-floor-env-plan-end-blk plan) 3)
+             (not (tier-disk-fence-admissible? f-bad q-gdn))
+             (not (tier-disk-fence-admissible? f-gdn q-gdn)))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-prefix-floor-tiered-disk action="
+                   (prefix-floor-env-plan-action plan) " safe-blks=" (prefix-floor-env-plan-safe-blks plan))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] plan=" plan)
+        (exit 0)))))
+
+;; Witness #66 (`epistemic-causal-lookahead-prefetch`):
+;; Naive streaming prefetcher allocates payload before header check (`65536 > 0`) and admits defeated prefetch.
+;; Real Law 23 policy allocates `0 B` on corrupt header and rejects defeated prefetch with `speculative-gpu-bytes = 0`.
+(def (replay-lookahead-naive-prealloc-and-defeated wit)
+  (let* ((dlen (jint (jref wit "declaredLen")))
+         (fbyt (jint (jref wit "fileBytes")))
+         (mcap (jint (jref wit "maxSlabBytes")))
+         (lgen (jint (jref wit "liveGen")))
+         (gep  (jint (jref wit "graphEpoch")))
+         (hdr  (streaming-kslab-header-admit
+                 (make-stream-kslab-header-probe #t #f 1 fbyt dlen mcap)))
+         (f    (make-causal-prefetch-fence-record
+                 lgen "m1" 7 "fp16" "t1" gep "e-next" "sha1" #t #t 48 dlen 0))
+         (q    (make-tier-disk-live-query "m1" 7 "fp16" "t1" gep "e-next" "sha1" #t 48))
+         (prom (causal-lookahead-evaluate-promotion 'ready f lgen q #t)))
+    (if (and (not (stream-kslab-header-decision-admit? hdr))
+             (= (stream-kslab-header-decision-alloc-bytes hdr) 0)
+             (eq? (causal-prefetch-promotion-plan-decision prom) 'reject-stale-or-defeated)
+             (= (causal-prefetch-promotion-plan-speculative-gpu-bytes prom) 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-causal-lookahead-prefetch corrupt-alloc=0 promote="
+                   (causal-prefetch-promotion-plan-decision prom))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] hdr=" hdr " prom=" prom)
+        (exit 0)))))
+
+;; Witness #67 (`epistemic-gql-org-symbiotic`):
+;; Naive uncalibrated LLM enrichment admits a causal back-edge cycle and a low-auth override on a high-auth node.
+;; Real Law 9B calibrator rejects both (`admitted=0`, `rejected=2`) with exact constitutional reasons.
+(def (replay-symbiotic-naive-cycle-and-auth wit)
+  (let* ((n-auth (jint (jref wit "nodeAuthority")))
+         (p-auth (jint (jref wit "proposedAuthority")))
+         (act-b  (jint (jref wit "activeBranch")))
+         (n1 (make-epistemic-org-node
+               "n-root" #f "sub-a" 1 1 "Root" '("root") '() '() '() '() #t
+               +EPISTEMIC-MODE-COMMITTED+ 0 1 1000 1 n-auth "t-s" 100 50 25 '()))
+         (n2 (make-epistemic-org-node
+               "n-leaf" "n-root" "sub-a" 2 1 "Leaf" '("leaf") '() '() '() '() #t
+               +EPISTEMIC-MODE-COMMITTED+ 0 1 1000 1 0 "t-s" 100 50 25 '()))
+         (e1 (make-epistemic-lateral-edge "n-root" "n-leaf" 'causes +EPISTEMIC-MODE-COMMITTED+ 0 1 1000 1))
+         (ht (let ((h (make-hash-table))) (hash-put! h "n-root" n1) (hash-put! h "n-leaf" n2) h))
+         (idx (epistemic-build-org-graph-index (make-epistemic-org-graph (list n1 n2) (list e1) ht)))
+         (ctx (make-epistemic-mvcc-query-ctx 10 10 act-b "t-s" 4))
+         (props (list (make-llm-enrichment-proposal 'add-lateral-edge "n-leaf" "n-root" 'causes #f p-auth "llm")
+                      (make-llm-enrichment-proposal 'add-prop "n-root" #f "k" "v" p-auth "llm"))))
+    (let-values (((_g _i rc) (symbiotic-machine-calibrate-enrichments props idx ctx)))
+      (let ((reasons (map cdr (symbiotic-enrichment-calibration-receipt-rejected-with-reasons rc))))
+        (if (and (fx= (symbiotic-enrichment-calibration-receipt-admitted-count rc) 0)
+                 (fx= (symbiotic-enrichment-calibration-receipt-rejected-count rc) 2)
+                 (and (memq 'scc-causal-cycle-rejected reasons) #t)
+                 (and (memq 'authority-dominance-rejected reasons) #t))
+          (begin
+            (displayln "[WITNESS-REJECTED] epistemic-gql-org-symbiotic rejected=" reasons)
+            (exit 1))
+          (begin
+            (displayln "[WITNESS-UNREJECTED] rc=" rc)
+            (exit 0)))))))
+
+;; Witness #68 (`sherman-morrison-rls`):
+;; Naive unclamped forgetting (`0.01`) and asymmetric covariance update corrupt PD symmetry.
+;; Real Sherman-Morrison RLS clamps forgetting >= 0.5, maintains exact symmetry P[0,1] == P[1,0] & PD floor.
+(def (replay-sherman-morrison-naive-unclamped-and-asym wit)
+  (let* ((d     (jint (jref wit "inDim")))
+         (m     (jint (jref wit "outDim")))
+         (bf    (/ (exact->inexact (jint (jref wit "badForgettingScaled"))) 100.0))
+         (breg  (/ (exact->inexact (jint (jref wit "badRegScaled"))) 100.0))
+         (xs    (list->f64vector (map (lambda (v) (/ (exact->inexact (jint v)) 10.0)) (jref wit "xScaled"))))
+         (ys    (list->f64vector (map (lambda (v) (/ (exact->inexact (jint v)) 10.0)) (jref wit "yScaled"))))
+         (st    (make-rls-projector d m forgetting: bf reg-lambda: breg))
+         (_err  (rls-projector-update! st xs ys))
+         (P     (rls-projector-state-P st)))
+    (if (and (fl>= (rls-projector-state-forgetting st) 0.5)
+             (fl= (f64vector-ref P 1) (f64vector-ref P 2))
+             (fl>= (f64vector-ref P 0) 1.0e-6)
+             (fl>= (f64vector-ref P 3) 1.0e-6)
+             (fx= (rls-projector-state-updates st) 1))
+      (begin
+        (displayln "[WITNESS-REJECTED] sherman-morrison-rls clamped forgetting="
+                   (rls-projector-state-forgetting st) " P[0,1]=" (f64vector-ref P 1))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] forgetting=" (rls-projector-state-forgetting st))
+        (exit 0)))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -598,6 +718,14 @@
        (replay-pareto-overlap-naive-serial-and-vsync wit))
       ((string=? prop "naive-strict-gt-cone-prune-and-untruncated-gumbel-preserve-zero-ulp-argmax")
        (replay-spherical-cone-naive-strict-and-gumbel wit))
+      ((string=? prop "naive-midblock-ceil-and-corrupt-disk-fence-preserve-envelope-and-zero-trust")
+       (replay-prefix-floor-naive-ceil-and-corrupt wit))
+      ((string=? prop "naive-corrupt-prealloc-and-defeated-prefetch-preserve-zero-alloc-and-gpu-zero")
+       (replay-lookahead-naive-prealloc-and-defeated wit))
+      ((string=? prop "naive-cycle-edge-and-low-authority-override-preserve-symbiotic-dag-law")
+       (replay-symbiotic-naive-cycle-and-auth wit))
+      ((string=? prop "naive-unclamped-forgetting-and-asymmetric-covariance-preserve-rls-pd-law")
+       (replay-sherman-morrison-naive-unclamped-and-asym wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT3] " prop)
        (exit 0)))))

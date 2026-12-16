@@ -378,7 +378,7 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      backwardRefuteProbe "global-atomic-fxbox-and-lexical-cas-rmw:attack:fxbox-xor-lost-digest-race"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Forty Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Forty-Four Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

@@ -107,6 +107,16 @@
     (assert-true! 'crc4-12 (not (= (crc32c-4lane-digest64 bv12) (crc32c-4lane-digest64 bv3))))
     (assert-eq! 'rand-4 (u8vector-length (random-bytes 4)) 4)
     (assert-true! 'rand-neg-rej (throws? (lambda () (random-bytes -1)))))
+  ;; 6. Split-limb f32vector FNV-1a seeded hash + canonical NaN
+  (let* ((fv-a (f32vector 1.0 -2.5 +nan.0))
+         (fv-b (f32vector 1.0 -2.5 (- +nan.0)))
+         (fv-0 (f32vector))
+         (ha (fnv64-f32vector-seeded fv-a))
+         (hb (fnv64-f32vector-seeded fv-b))
+         (h0 (fnv64-f32vector-seeded fv-0)))
+    (assert-true! 'f32-hash-nonempty (not (= ha h0)))
+    (assert-eq! 'f32-hash-canon-nan ha hb)
+    (assert-true! 'f32-hash-seed-sensitive (not (= ha (fnv64-f32vector-seeded fv-a 12345)))))
   (displayln "[REFUTE-PROBE] kind=boundary id=hash-ops-prefix-and-checksum-safety:fnv64-prefix-clamp-and-crc32c-bounds"))
 
 (def (run-concurrency-probes!)

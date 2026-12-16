@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -603,5 +607,44 @@ theorem red_neg_pf_7_gdn_missing_recur_bufs_rejected :
     let qOpenJev  : Tier2LiveQuery := ⟨101, 9, 1, 1, 5, 10, 888, true, 48⟩
     tier2FenceAdmissible fAttnOnly qOpenJev = false := by
   decide
+
+/-! ## Constructive Refutation of Naive Mid-Block Ceil Rounding & Corrupt Disk Mount -/
+
+/-- Exact floor Super-block count matching `reasoning/temporal-causality/epistemic-prefix-floor-tiered-disk-policy.ss`. -/
+def prefixFloorSafeBlockCount (toks : Nat) : Nat := toks / 32
+
+/-- Naive ceiling Super-block count falsely treats a partially dirty tail block as clean. -/
+def naiveCeilSafeBlockCount (toks : Nat) : Nat := (toks + 31) / 32
+
+/-- Constructive `AlgorithmicRefutation`: at `validPrefixFloor = 75`, floor gives `2` safe blocks
+    (forcing incremental rebuild of block `2`), whereas naive ceil over-claims `3` clean blocks. -/
+theorem epistemic_prefix_floor_naive_ceil_and_corrupt_mount_refuted :
+    ¬ (∀ x, (prefixFloorSafeBlockCount x == naiveCeilSafeBlockCount x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [75]
+    prefixFloorSafeBlockCount
+    naiveCeilSafeBlockCount
+    (fun _ s o => s == o)
+    75
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicPrefixFloorTieredDiskContract
+  entry:          epistemicPrefixFloorTieredDiskEntry
+  require_probes: [conformanceProbe "epistemic-prefix-floor-tiered-disk:quint-loader-check",
+                   goalAttackProbe "epistemic-prefix-floor-tiered-disk:goal:prefix-floor-and-three-tier-disk-corner",
+                   goalAttackProbe "epistemic-prefix-floor-tiered-disk:goal:prefix-floor-three-tier-master-safety",
+                   optimizationRefuteProbe "epistemic-prefix-floor-tiered-disk:attack:epistemic-prefix-floor-naive-ceil-and-corrupt-mount"]
+  proves:         [red_neg_pf_5_foreign_model_and_tamper_rejected,
+                   red_neg_pf_6_defeated_slab_rejected,
+                   red_neg_pf_7_gdn_missing_recur_bufs_rejected,
+                   epistemic_prefix_floor_naive_ceil_and_corrupt_mount_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.PrefixFloorAndDiskTierSlab
