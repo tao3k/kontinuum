@@ -2,10 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
+;;; Stateless Compiler Interface for `Compiler.StratumGraphKv`.
+;;; Stateful Graph-EMMU-KV lifecycle lives exclusively in `runtime/emmu-kv/`.
 (import (only-in :clan/poo/object .def .o)
-        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "core.ss" core.)
+        (prefix-in "ascent-engine.ss" ascent.))
 (export StratumGraphKv)
 
 (.def StratumGraphKv
@@ -18,19 +20,12 @@
   (.o admissions: (.o)
       scope-contract: StratumGraphKvScopeType
       exports:
-      (export-impl-slots impl.
-        create-c4-ctx-graph
-        c4-graph-add-node!
-        c4-graph-override-node!
-        c4-graph-compile-view
-        c4-graph-invalidated-nodes
-        c4-graph-pic-eligible-nodes
-        c4-graph-analyze-relations
-        c4-graph-plan-transition
-        c4-graph-epoch-rebase!
-        c4-sexpr->canonical-string
-        c4-render-node-wire
-        c4-view-stratum-prefixes
-        c4-optimal-rebase-threshold
-        c4-graph-view-stats))
+      (.o sexpr->canonical-string:    core.c4-sexpr->canonical-string
+          fnv1a-64-string:            core.c4-fnv1a-64-string
+          render-node-wire-fields:    core.c4-render-node-wire-fields
+          linearize-node-table:       core.c4-linearize-node-table
+          transitive-invalidated-ids: core.c4-transitive-invalidated-ids
+          pic-eligible-ids:           core.c4-pic-eligible-ids
+          epoch-rebase-node-table:    core.c4-epoch-rebase-node-table
+          ascent-analyze-table:       ascent.c4-ascent-analyze-table))
   features: '(compiler-sync-governor))

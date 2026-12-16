@@ -1,0 +1,23 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "target": "substrate-isa-caps-port-capability-safety",
+  "attack": "isa-truncation-forged-manifest-or-nonzero-policy-bypass",
+  "states": [
+    {
+      "roleMask": 15,
+      "policyBits": 0,
+      "isaMask": 1024,
+      "poolThreads": 4,
+      "kTileBlks": 4,
+      "unsafeObserved": false
+    },
+    {
+      "roleMask": 0,
+      "policyBits": 3,
+      "isaMask": -1,
+      "poolThreads": 0,
+      "kTileBlks": 0,
+      "unsafeObserved": true
+    }
+  ]
+}

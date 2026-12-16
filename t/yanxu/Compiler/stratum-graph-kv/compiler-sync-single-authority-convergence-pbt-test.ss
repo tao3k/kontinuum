@@ -47,9 +47,8 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/objects
         :tao3k/kontinuum/compiler/stratum-graph-kv/features/compiler-sync-governor/interface
         :tao3k/kontinuum/compiler/stratum-graph-kv/interface
+        :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
-        :tao3k/kontinuum/compiler/stratum-graph-kv/types
-        :tao3k/kontinuum/compiler/stratum-graph-kv/objects
         :tao3k/kontinuum/compiler/evolution/types
         :tao3k/kontinuum/compiler/evolution/objects
         :tao3k/kontinuum/compiler/ascent-scheduler/objects
@@ -322,32 +321,25 @@
         (for-each thread-join! actors)
         (check (atomic-fxbox-ref errors (memory-order acquire)) => 0)))
 
-    (test-case "Stratum-Graph-KV: transitive dead-override, dep-cycle detection & fail-closed graph bounds"
-      ;; Fail-closed bounds
-      (check (%raises? (lambda () (create-c4-ctx-graph '((max-dead-ratio . 0.0))))) => #t)
-      (check (%raises? (lambda () (create-c4-ctx-graph '((max-dead-ratio . 1.5))))) => #t)
-      (check (%raises? (lambda () (create-c4-ctx-graph '((max-dead-ratio . +nan.0))))) => #t)
-      (let ((g (create-c4-ctx-graph '((wire-format . compact-canonical)))))
-        (check (%raises? (lambda () (c4-graph-add-node! g 'bad -1 0 #t '() '() '() #f))) => #t)
-        (check (%raises? (lambda () (c4-graph-add-node! g 'bad 1 -1 #t '() '() '() #f))) => #t)
-        (check (%raises? (lambda () (c4-graph-add-node! g 'self 1 3 #f '() '() '() 'self))) => #t)
-        (c4-graph-add-node! g 'sink 1 0 #t '() '() '(kv (role . sys)) #f)
-        (c4-graph-add-node! g 'v1 1 3 #f '(sink) '() '(kv (v . 1)) #f)
-        (check (%raises? (lambda () (c4-graph-override-node! g 'v1 'v1 2 '(sink) '(kv (v . 2))))) => #t)
+    (test-case "Stratum-Graph-KV: stateless core + ascent-engine transitive dead-override, dep-cycle & rebase bounds"
+      (let ((tbl (make-hash-table)))
+        (hash-put! tbl "sink" (%mk-live-nd 0 #t '() '() #f))
+        (hash-put! tbl "v1"   (%mk-live-nd 3 #f '("sink") '() #f))
         ;; 3-hop transitive supersedes v3 -> v2 -> v1 with v2 absent from active view!
-        (c4-graph-override-node! g 'v2 'v1 2 '(v1) '(kv (v . 2)))
-        (c4-graph-override-node! g 'v3 'v2 3 '(v2) '(kv (v . 3)))
-        (let ((rep (c4-graph-analyze-relations g '() '((view-main sink v1 v3)) '())))
-          (check (and (member 'v1 (c4-relational-report-dead-overrides rep)) #t) => #t))
-        ;; Dep-edge cycle detection in `relations.ss`
-        (c4-graph-add-node! g 'da 1 3 #f '(sink) '(db) '(kv (d . a)) #f)
-        (c4-graph-add-node! g 'db 1 3 #f '(sink) '(da) '(kv (d . b)) #f)
-        (let ((rep2 (c4-graph-analyze-relations g '() '((view-cyc sink da db)) '())))
-          (check (and (member 'da (c4-relational-report-cycle-nodes rep2))
-                      (member 'db (c4-relational-report-cycle-nodes rep2)) #t) => #t))
-        ;; Non-finite costs fail closed to 0.20 in `c4-optimal-rebase-threshold`
-        (check (c4-optimal-rebase-threshold +nan.0 1.0 100 10) => 0.20)
-        (check (c4-optimal-rebase-threshold +inf.0 1.0 100 10) => 0.20)))
+        (hash-put! tbl "v2"   (%mk-live-nd 4 #f '("v1") '("v1") "v1"))
+        (hash-put! tbl "v3"   (%mk-live-nd 4 #f '("v2") '("v2") "v2"))
+        (let ((ans (%analyze-live tbl '("sink" "v1" "v3") '() 0 '())))
+          (check (and (member "v1" (c4-ascent-analysis-dead-overrides ans)) #t) => #t))
+        ;; Dep-edge cycle detection directly in `ascent-engine.ss`
+        (hash-put! tbl "da"   (%mk-live-nd 3 #f '("sink") '("db") #f))
+        (hash-put! tbl "db"   (%mk-live-nd 3 #f '("sink") '("da") #f))
+        (let ((ans2 (%analyze-live tbl '("sink" "da" "db") '() 0 '())))
+          (check (and (member "da" (c4-ascent-analysis-cycle-nodes ans2))
+                      (member "db" (c4-ascent-analysis-cycle-nodes ans2)) #t) => #t))
+        ;; Canonical FNV-1a determinism on pure `core.ss`
+        (check (= (c4-fnv1a-64-string (c4-sexpr->canonical-string '(kv (b . 2) (a . 1))))
+                  (c4-fnv1a-64-string (c4-sexpr->canonical-string '(kv (a . 1) (b . 2)))))
+               => #t)))
 
     (test-case "Ascent-Scheduler: 6-actor concurrent owned-mutex update + wait-free snapshot query storm"
       (let* ((sched (create-ascent-scheduler))

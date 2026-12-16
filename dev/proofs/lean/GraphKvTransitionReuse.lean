@@ -1,4 +1,10 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.GraphKvTransitionReuse
 
 /-- Exact scalar instance of a block map. A provider can supply a richer
@@ -46,5 +52,76 @@ theorem break_even (visits setup applyCost saved : Nat) :
     setup + visits * applyCost < visits * (applyCost + saved) ↔ setup < visits * saved := by
   rw [Nat.mul_add]
   omega
+
+/-! ## Code-Bound Plan Bytecode Liveness & Custody Safety
+    (`compiler/graph-ir/plan-bytecode.ss`) -/
+
+private def planBytecodeGuardOk
+    (nLayers opCount extProviderOps : Nat) (fusedSavedOps generation : Int) (audit0Ulp : Bool) : Bool :=
+  decide (1 ≤ nLayers ∧ 1 ≤ opCount ∧ opCount ≤ 4096 ∧
+          0 ≤ fusedSavedOps ∧ 0 ≤ generation ∧
+          (!audit0Ulp || extProviderOps == 0) = true)
+
+theorem planBytecodeGuardFailClosed
+    (nLayers opCount extProviderOps : Nat) (fusedSavedOps generation : Int) (audit0Ulp : Bool) :
+    planBytecodeGuardOk nLayers opCount extProviderOps fusedSavedOps generation audit0Ulp = true ↔
+      (1 ≤ nLayers ∧ 1 ≤ opCount ∧ opCount ≤ 4096 ∧
+       0 ≤ fusedSavedOps ∧ 0 ≤ generation ∧
+       (!audit0Ulp || extProviderOps == 0) = true) := by
+  simp [planBytecodeGuardOk, decide_eq_true_eq]
+
+private def buggyPlanBytecodeStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 0, false) => [("compilePlanStep", (8, 0, false))]
+  | (8, 0, false) => [("buggy_audit_ext_provider_or_neg_param", (4, 2, true))]
+  | _ => []
+
+private def buggyPlanBytecodeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 0, false))
+    [(4, 0, false), (8, 0, false), (4, 2, true)]
+    buggyPlanBytecodeStep
+
+theorem backwardSearchRefutesPlanBytecodeBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyPlanBytecodeSys [(4, 2, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4, 0, false)
+          , steps := [("compilePlanStep", (8, 0, false)),
+                      ("buggy_audit_ext_provider_or_neg_param", (4, 2, true))] },
+          by native_decide, rfl⟩
+
+private def fixedPlanBytecodeStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 0, false) => [("compilePlanStep", (8, 0, false))]
+  | (8, 0, false) => [("compilePlanStep", (12, 0, false))]
+  | _ => []
+
+private def fixedPlanBytecodeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 0, false))
+    [(4, 0, false), (8, 0, false), (12, 0, false), (4, 2, true)]
+    fixedPlanBytecodeStep
+
+theorem backwardSearchProvesPlanBytecodeBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedPlanBytecodeSys [(4, 2, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard planBytecodeGuardOk 8 41 0 7 2 true == true
+#guard planBytecodeGuardOk 4 21 2 (-1) (-1) true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: planBytecodeLivenessAndCustodySafetyEntry
+  proves: [
+    order_exact,
+    apply_fresh_input,
+    break_even,
+    planBytecodeGuardFailClosed,
+    backwardSearchRefutesPlanBytecodeBypass,
+    backwardSearchProvesPlanBytecodeBypassUnreachable
+  ]
 
 end Kontinuum.GraphKvTransitionReuse

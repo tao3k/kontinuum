@@ -1,8 +1,12 @@
-/-
-  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
-  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
-  Lean 4 Mechanical Proof for `REQ-EMMU-48..49`:
+/-
+  Lean 4 Mechanical Proof for `REQ-EMMU-48..49` & `kernel/tile-crucible/crystallize.ss`:
     1. GPU Chunked-WY GDN read-only speculative eval forces zero state commit
        (`commit_len = 0` -> immutable parent state, 0 COW bytes).
     2. Prefix commit length never exceeds chunk length (`commit_len <= T <= 32`).
@@ -13,6 +17,7 @@
     5. Concurrent `Shared || Sparse` overlap requires disjoint mid/out buffers
        and ready `x_norm_h`.
     6. Unified Single-CB across all 40/30 hybrid layers performs 0 host syncs.
+    7. Code-bound Pareto crystallization (`kernel/tile-crucible/crystallize.ss`).
 -/
 
 namespace EmmuGpuGdnWs64Safety
@@ -67,5 +72,75 @@ theorem overlap_guarantees_disjoint_buffers (midDisj outDisj xnormHReady thr : N
   exact ⟨h1, h2, h3⟩
 
 #eval IO.println "LEAN4_GPU_GDN_WS64_OK"
+
+/-! ## Code-Bound Tile Crucible Pareto Crystallization Safety
+    (`kernel/tile-crucible/crystallize.ss`) -/
+
+private def tileCrystallizeGuardOk
+    (admitted : Bool) (winnerCount uniqueOpCount calFactorMilli : Nat) (clampLo clampHi : Int) : Bool :=
+  admitted && decide (1 ≤ uniqueOpCount ∧ uniqueOpCount ≤ winnerCount ∧
+                      clampLo ≤ clampHi ∧ 1 ≤ calFactorMilli ∧ calFactorMilli ≤ 4000)
+
+theorem tileCrystallizeGuardFailClosed
+    (admitted : Bool) (winnerCount uniqueOpCount calFactorMilli : Nat) (clampLo clampHi : Int) :
+    tileCrystallizeGuardOk admitted winnerCount uniqueOpCount calFactorMilli clampLo clampHi = true ↔
+      (admitted = true ∧ 1 ≤ uniqueOpCount ∧ uniqueOpCount ≤ winnerCount ∧
+       clampLo ≤ clampHi ∧ 1 ≤ calFactorMilli ∧ calFactorMilli ≤ 4000) := by
+  cases admitted <;> simp [tileCrystallizeGuardOk, decide_eq_true_eq]
+
+private def buggyCrystallizeStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 1, false) => [("crystallizeWinner", (3, 2, false))]
+  | (3, 2, false) => [("buggy_unadmitted_or_bad_clamp", (1, 3, true))]
+  | _ => []
+
+private def buggyCrystallizeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 1, false))
+    [(1, 1, false), (3, 2, false), (1, 3, true)]
+    buggyCrystallizeStep
+
+theorem backwardSearchRefutesCrystallizeBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCrystallizeSys [(1, 3, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 1, false)
+          , steps := [("crystallizeWinner", (3, 2, false)),
+                      ("buggy_unadmitted_or_bad_clamp", (1, 3, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCrystallizeStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 1, false) => [("crystallizeWinner", (3, 2, false))]
+  | (3, 2, false) => [("crystallizeWinner", (4, 2, false))]
+  | _ => []
+
+private def fixedCrystallizeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 1, false))
+    [(1, 1, false), (3, 2, false), (4, 2, false), (1, 3, true)]
+    fixedCrystallizeStep
+
+theorem backwardSearchProvesCrystallizeBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCrystallizeSys [(1, 3, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileCrystallizeGuardOk true 3 2 1000 (-6) 6 == true
+#guard tileCrystallizeGuardOk false 1 3 0 10 (-2) == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: tileCrucibleCrystallizeEvidenceAndVerdictSafetyEntry
+  proves: [
+    ro_eval_forces_zero_commit,
+    commit_bounded_by_chunk,
+    ws64_gu_fits_half_core,
+    ws64_dn_fits_half_core,
+    tileCrystallizeGuardFailClosed,
+    backwardSearchRefutesCrystallizeBypass,
+    backwardSearchProvesCrystallizeBypassUnreachable
+  ]
 
 end EmmuGpuGdnWs64Safety

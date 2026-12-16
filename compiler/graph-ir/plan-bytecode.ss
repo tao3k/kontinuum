@@ -191,7 +191,8 @@
   (case regime
     ((decode)  0)
     ((prefill) 1)
-    (else      2)))
+    ((mixed)   2)
+    (else      (error "Unknown plan bytecode regime" regime))))
 
 (def (plan-fnv64-mix-u32 (h : :integer) (v : :integer)) => :integer
   (:- (fnv64-mix-u32 h v) :integer))
@@ -312,8 +313,12 @@
        (hc-streams ,(if is-hc-qsa? 4 0)))))
 
 (def (sexpr-field (spec : :list) (key : :symbol) default)
-  (let ((cell (assq key (cdr spec))))
-    (if (and (pair? cell) (pair? (cdr cell))) (cadr cell) default)))
+  (let lp ((rest (if (pair? spec) (cdr spec) '())))
+    (cond
+      ((null? rest) default)
+      ((and (pair? (car rest)) (eq? (caar rest) key) (pair? (cdar rest)))
+       (cadar rest))
+      (else (lp (cdr rest))))))
 
 (def (expand-single-layer-ops (layer-kind : :symbol)
                               (ffn-kind : :symbol)
@@ -400,10 +405,12 @@
          (looped?  (sexpr-field spec 'looped? #f))
          (ple-id   (sexpr-field spec 'ple-layer-id -1))
          (hc-s     (sexpr-field spec 'hc-streams 0))
-         (core-s   (sexpr-field spec 'core-start (if (fx>= n-layers 40) 24 0)))
-         (core-e   (sexpr-field spec 'core-end   (if (fx>= n-layers 40) 40 0)))
+         (core-s   (sexpr-field spec 'core-start (if (and (fixnum? n-layers) (fx>= n-layers 40)) 24 0)))
+         (core-e   (sexpr-field spec 'core-end   (if (and (fixnum? n-layers) (fx>= n-layers 40)) 40 0)))
          (f0       +plan-flag-audit-0ulp-ok+)
          (finp     (bitwise-ior +plan-flag-audit-0ulp-ok+ +plan-flag-allow-inplace+)))
+    (unless (and (fixnum? n-layers) (fx> n-layers 0))
+      (error "Expected positive integer n-layers in (model-plan ...)" n-layers))
     (if unroll?
       (let lp ((l 0) (rest sched) (acc '()))
         (if (fx>= l n-layers)
@@ -584,10 +591,18 @@
                           (scratch-slot-valid? o.src-b #t)
                           (scratch-slot-valid? o.dst #f)))
                 'invalid-scratch-slot)
-               ;; Lean Thm 3: Audit0ULP rejects ANY instruction lacking 0-ULP certification.
+               ;; Lean Thm 3: Audit0ULP rejects ANY instruction lacking 0-ULP certification
+               ;; or invoking an uncertified external provider opcode/flag.
                ((and audit-0ulp?
-                     (= (bitwise-and o.flags +plan-flag-audit-0ulp-ok+) 0))
+                     (or (= (bitwise-and o.flags +plan-flag-audit-0ulp-ok+) 0)
+                         (not (= (bitwise-and o.flags +plan-flag-use-ext-prov+) 0))
+                         (fx= o.opcode +plan-op-ext-provider-linear+)
+                         (fx= o.opcode +plan-op-ext-provider-attn+)))
                 'audit-0ulp-violation)
+               ;; Enforce 32-bit unsigned wire bounds on immediate parameters (no silent truncation).
+               ((or (< o.param0 0) (> o.param0 +plan-u32-mask+)
+                    (< o.param1 0) (> o.param1 +plan-u32-mask+))
+                'param-out-of-bounds)
                ;; Lean Thm 4: Non-in-place instructions MUST NOT alias `dst` with `src-a`/`src-b`.
                ((and (= (bitwise-and o.flags +plan-flag-allow-inplace+) 0)
                      (or (and (not (fx= o.src-a +scratch-none+)) (fx= o.dst o.src-a))
@@ -619,6 +634,10 @@
                          (arch-kind : :symbol)
                          (backend : :symbol))
   => compiled-plan
+  (when (fx< generation 0)
+    (error "emit-plan-bytecode: generation must be non-negative" generation))
+  (when (fx< fused-saved-ops 0)
+    (error "emit-plan-bytecode: fused-saved-ops must be non-negative" fused-saved-ops))
   (let ((verdict (verify-plan-liveness-and-custody ops n-layers audit-0ulp?)))
     (unless (eq? verdict 'ok)
       (error "Fail-closed Scheme Plan Bytecode verification rejected program" verdict arch-kind)))
@@ -653,6 +672,8 @@
                                (regime : :symbol := 'mixed)
                                (generation : :fixnum := 1))
   => compiled-plan
+  (unless (and (pair? spec) (eq? (car spec) 'model-plan))
+    (error "Expected (model-plan ...) declarative Scheme spec" spec))
   (let* ((arch-kind (sexpr-field spec 'arch 'custom-sexpr))
          (n-layers  (sexpr-field spec 'n-layers 1))
          (raw-ops   (expand-model-plan-sexpr spec)))

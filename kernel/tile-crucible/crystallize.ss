@@ -18,7 +18,7 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object?)
+        (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
@@ -193,23 +193,41 @@
       (set! ovs (cons (list "custom_tag" 'custom-tag: (.@ op custom-tag)) ovs)))
     (reverse ovs)))
 
+(def (%finite-real? x) => :boolean
+  (and (real? x) (finite? x)))
+
 (def (%transform-step->json-hash step)
   (let ((op-sym (if (pair? step) (car step) step)))
+    (unless (symbol? op-sym)
+      (error "tile-op->dsl-spec-hash: transform op must be a symbol" step))
     (case op-sym
       ((relu relu2 silu tanh)
        (hash ("op" (symbol->string op-sym))))
       ((scale)
+       (unless (and (pair? step) (pair? (cdr step)) (null? (cddr step))
+                    (%finite-real? (cadr step)))
+         (error "tile-op->dsl-spec-hash: invalid scale transform step" step))
        (hash ("op" "scale") ("alpha" (exact->inexact (cadr step)))))
       ((bias)
+       (unless (and (pair? step) (pair? (cdr step)) (null? (cddr step))
+                    (%finite-real? (cadr step)))
+         (error "tile-op->dsl-spec-hash: invalid bias transform step" step))
        (hash ("op" "bias") ("value" (exact->inexact (cadr step)))))
       ((softcap)
+       (unless (and (pair? step) (pair? (cdr step)) (null? (cddr step))
+                    (%finite-real? (cadr step)) (> (cadr step) 0.0))
+         (error "tile-op->dsl-spec-hash: invalid softcap transform step (cap must be finite > 0)" step))
        (hash ("op" "softcap") ("cap" (exact->inexact (cadr step)))))
       ((clamp)
+       (unless (and (pair? step) (pair? (cdr step)) (pair? (cddr step)) (null? (cdddr step))
+                    (%finite-real? (cadr step)) (%finite-real? (caddr step))
+                    (<= (cadr step) (caddr step)))
+         (error "tile-op->dsl-spec-hash: invalid clamp transform step (lo <= hi finite required)" step))
        (hash ("op" "clamp")
              ("lo" (exact->inexact (cadr step)))
              ("hi" (exact->inexact (caddr step)))))
       (else
-       (hash ("op" (symbol->string op-sym)))))))
+       (error "tile-op->dsl-spec-hash: unknown transform op" op-sym)))))
 
 (def (tile-op->dsl-spec-hash op)
   (let* ((prof-id (%profile-sym->canonical op))
@@ -261,10 +279,12 @@
          (ep   (%pascal-segment (symbol->string (.@ op epilogue-id))))
          (qt   (%pascal-segment (symbol->string (.@ op dtype-sym))))
          (bm-s (number->string (.@ op bm)))
-         (ck   (.@ op content-key))
-         (sfx  (substring ck 0 (min 6 (string-length ck)))))
-    (string->symbol
-      (string-append "Crystallized" pro ep qt "M" bm-s "_" sfx "Op."))))
+         (ck   (.@ op content-key)))
+    (unless (and (string? ck) (fx> (string-length ck) 0))
+      (error "crystallize: op content-key must be a non-empty string" ck))
+    (let ((sfx (substring ck 0 (min 6 (string-length ck)))))
+      (string->symbol
+        (string-append "Crystallized" pro ep qt "M" bm-s "_" sfx "Op.")))))
 
 (def (tile-op->poo-def-sexpr-string op (proto-name : :symbol)) => :string
   (let* ((syms    (resolve-op-mixin-symbols op))
@@ -310,49 +330,76 @@
 ;; ---------------------------------------------------------------------------
 
 (def (crystallize-pareto-winner winner op proto-name: (pname-opt #f))
+  (unless (object? winner)
+    (error "crystallize-pareto-winner: expected POO winner object" winner))
+  (unless (object? op)
+    (error "crystallize-pareto-winner: expected POO tile-op object" op))
+  (when (and pname-opt (not (symbol? pname-opt)))
+    (error "crystallize-pareto-winner: proto-name must be a symbol or #f" pname-opt))
   (let* ((pname (or pname-opt (%default-winner-proto-name op)))
          (syms  (resolve-op-mixin-symbols op))
          (sexpr (tile-op->poo-def-sexpr-string op pname))
-         (jstr  (tile-op->dsl-spec-json op)))
-    (.o proto-name:      pname
-        pso-name:        (.@ op pso-name)
-        content-key:     (.@ op content-key)
-        batch-m:         (.@ winner batch-m)
-        dim-n:           (.@ winner dim-n)
-        dim-k:           (.@ winner dim-k)
-        measured-us:     (.@ winner measured-us)
-        dram-roof-pct:   (.@ winner dram-roof-pct)
-        precision-proto: (cdr (assq 'precision syms))
-        prologue-proto:  (cdr (assq 'prologue syms))
-        quantizer-proto: (cdr (assq 'quantizer syms))
-        schedule-proto:  (cdr (assq 'schedule syms))
-        epilogue-proto:  (cdr (assq 'epilogue syms))
-        skeleton-proto:  (cdr (assq 'skeleton syms))
-        sexpr-source:    sexpr
-        dsl-spec-json:   jstr)))
+         (jstr  (tile-op->dsl-spec-json op))
+         (entry (.o proto-name:      pname
+                    pso-name:        (.@ op pso-name)
+                    content-key:     (.@ op content-key)
+                    batch-m:         (.@ winner batch-m)
+                    dim-n:           (.@ winner dim-n)
+                    dim-k:           (.@ winner dim-k)
+                    measured-us:     (.@ winner measured-us)
+                    dram-roof-pct:   (.@ winner dram-roof-pct)
+                    precision-proto: (cdr (assq 'precision syms))
+                    prologue-proto:  (cdr (assq 'prologue syms))
+                    quantizer-proto: (cdr (assq 'quantizer syms))
+                    schedule-proto:  (cdr (assq 'schedule syms))
+                    epilogue-proto:  (cdr (assq 'epilogue syms))
+                    skeleton-proto:  (cdr (assq 'skeleton syms))
+                    sexpr-source:    sexpr
+                    dsl-spec-json:   jstr)))
+    (unless (element? CrystallizedWinnerEntryContract entry)
+      (error "crystallize-pareto-winner: winner entry violated CrystallizedWinnerEntryContract" pname))
+    entry))
 
 (def (%format-calibration-sexpr (cal-sym : :symbol) (cal : tile-solver-calibration)) => :string
-  (call-with-output-string
-    (lambda (p)
-      (display "(def " p)
-      (display (symbol->string cal-sym) p)
-      (display "\n  (make-tile-solver-calibration " p)
-      (write (tile-solver-calibration-coalesced-narrow-factor cal) p)
-      (display " " p)
-      (write (tile-solver-calibration-zero-shift-factor cal) p)
-      (display " " p)
-      (write (tile-solver-calibration-fp32-epilogue-factor cal) p)
-      (display "))" p))))
+  (let ((f1 (tile-solver-calibration-coalesced-narrow-factor cal))
+        (f2 (tile-solver-calibration-zero-shift-factor cal))
+        (f3 (tile-solver-calibration-fp32-epilogue-factor cal)))
+    (unless (and (%finite-real? f1) (> f1 0.0)
+                 (%finite-real? f2) (> f2 0.0)
+                 (%finite-real? f3) (> f3 0.0))
+      (error "crystallize: solver calibration factors must be finite positive reals" f1 f2 f3))
+    (call-with-output-string
+      (lambda (p)
+        (display "(def " p)
+        (display (symbol->string cal-sym) p)
+        (display "\n  (make-tile-solver-calibration " p)
+        (write f1 p)
+        (display " " p)
+        (write f2 p)
+        (display " " p)
+        (write f3 p)
+        (display "))" p)))))
 
 (def (crystallize-crucible-pareto-module
        spec
        report
        module-id:        (mod-id-opt #f)
        base-calibration: (base-cal +default-tile-solver-calibration+))
+  (when (and mod-id-opt (not (symbol? mod-id-opt)))
+    (error "crystallize-crucible-pareto-module: module-id must be a symbol or #f" mod-id-opt))
+  (unless (and (tile-solver-calibration? base-cal)
+               (%finite-real? (tile-solver-calibration-coalesced-narrow-factor base-cal))
+               (> (tile-solver-calibration-coalesced-narrow-factor base-cal) 0.0)
+               (%finite-real? (tile-solver-calibration-zero-shift-factor base-cal))
+               (> (tile-solver-calibration-zero-shift-factor base-cal) 0.0)
+               (%finite-real? (tile-solver-calibration-fp32-epilogue-factor base-cal))
+               (> (tile-solver-calibration-fp32-epilogue-factor base-cal) 0.0))
+    (error "crystallize-crucible-pareto-module: base-calibration factors must be finite positive reals" base-cal))
   (unless (and (element? TileCrucibleReportContract report)
                (.@ report admitted?))
     (error "crystallize-crucible-pareto-module: crucible report is not admitted"
-           (.@ report crucible-id) (.@ report reason)))
+           (if (and (object? report) (.has? report crucible-id)) (.@ report crucible-id) 'invalid-report)
+           (if (and (object? report) (.has? report reason)) (.@ report reason) 'contract-violation)))
   (let* ((cid       (.@ report crucible-id))
          (mod-id    (or mod-id-opt
                         (string->symbol
@@ -423,18 +470,26 @@
                  (display "))\n\n" p)
                  (display cal-sexpr p)
                  (newline p)))))
-      (.o module-id:         mod-id
-          crucible-id:       cid
-          dag-digest:        dag-dig
-          winner-count:      (length entries*)
-          unique-op-count:   (length syms*)
-          entries:           entries*
-          calibration-sexpr: cal-sexpr
-          module-source:     src))))
+      (let ((art (.o module-id:         mod-id
+                     crucible-id:       cid
+                     dag-digest:        dag-dig
+                     winner-count:      (length entries*)
+                     unique-op-count:   (length syms*)
+                     entries:           entries*
+                     calibration-sexpr: cal-sexpr
+                     module-source:     src)))
+        (unless (element? CrystallizedModuleArtifactContract art)
+          (error "crystallize-crucible-pareto-module: artifact violated CrystallizedModuleArtifactContract" mod-id))
+        art))))
 
 (def (write-crystallized-pareto-module! artifact (target-path : :string)) => :string
   (unless (element? CrystallizedModuleArtifactContract artifact)
     (error "write-crystallized-pareto-module!: invalid CrystallizedModuleArtifactContract"))
+  (let ((plen (string-length target-path)))
+    (when (or (fx= plen 0)
+              (char=? (string-ref target-path (fx- plen 1)) #\/)
+              (fx= (string-length (.@ artifact module-source)) 0))
+      (error "write-crystallized-pareto-module!: invalid target-path or empty module-source" target-path)))
   (let ((tmp (string-append target-path ".tmp." (number->string (%next-crystallize-nonce!)))))
     (with-catch
       (lambda (exn)
@@ -448,3 +503,8 @@
             (force-output port)))
         (host-storage-rename-file tmp target-path)
         target-path))))
+
+(for-each force-object
+  (list TileCrucibleReportContract
+        CrystallizedWinnerEntryContract
+        CrystallizedModuleArtifactContract))

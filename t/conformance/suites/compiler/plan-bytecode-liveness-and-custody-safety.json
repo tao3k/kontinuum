@@ -1,0 +1,36 @@
+{
+  "name": "plan-bytecode-liveness-and-custody-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/plan_bytecode_liveness_and_custody_safety_spec.qnt",
+  "main": "plan_bytecode_liveness_and_custody_safety_spec",
+  "sources": [
+    "compiler/graph-ir/plan-bytecode.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextOps <= 0 or nextOps > 4096 or nextSaved < 0 or (nextAudit and nextExt > 0)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "plan-bytecode-fusion-and-audit-0ulp-corner",
+      "predicate": "nLayers >= 8 and fusedSavedOps >= 7 and audit0Ulp and extProviderOps == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-ext-provider-audit-alias-or-neg-param-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "audit-0ulp-ext-provider-alias-or-neg-param-bypass",
+      "traceFile": "dev/proofs/attacks/plan-bytecode-liveness-and-custody-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -175,6 +175,7 @@
 (def +%isa-fnv64-offset+ #xCBF29CE484222325)
 (def +%isa-fnv64-prime+  #x100000001B3)
 (def +%isa-u64-mask+     #xFFFFFFFFFFFFFFFF)
+(def +%isa-u32-max+      #xFFFFFFFF)
 
 (def (%fnv64-byte (h : :integer) (b : :fixnum)) => :integer
   (bitwise-and (* (bitwise-xor h (bitwise-and b #xFF)) +%isa-fnv64-prime+)
@@ -211,15 +212,24 @@
     (and (= s.magic +substrate-fw-magic+)
          (fx= s.abi-version +substrate-fw-abi-version+)
          (substrate-role-admissible? s.role-mask s.policy-bits)
+         (fx>= s.isa-mask 0)
+         (fx<= s.isa-mask +%isa-u32-max+)
          (fx>= s.pool-threads 1)
+         (fx<= s.pool-threads +%isa-u32-max+)
          (fx>= s.k-tile-blks 1)
+         (fx<= s.k-tile-blks +%isa-u32-max+)
          (fx>= s.r-panel-rows 1)
+         (fx<= s.r-panel-rows +%isa-u32-max+)
          (fx>= s.deltanet-col-tile 1)
+         (fx<= s.deltanet-col-tile +%isa-u32-max+)
          (fx= s.reserved 0)
          (= s.digest (substrate-caps-compute-digest s)))))
 
 (def (substrate-caps-has-isa? (c : substrate-caps) (cap-bit : :fixnum)) => :boolean
-  (not (fx= (fxand (substrate-caps-isa-mask c) cap-bit) 0)))
+  (and (substrate-caps-valid? c)
+       (fx> cap-bit 0)
+       (fx<= cap-bit +%isa-u32-max+)
+       (fx= (fxand (substrate-caps-isa-mask c) cap-bit) cap-bit)))
 
 (def (build-signed-substrate-caps
        isa-mask:          (imask : :fixnum := #xFFFFFFFF)
@@ -280,6 +290,11 @@
        deltanet-col-tile: (%deltanet-col-tile 16)
        role-mask:         (%role-mask +substrate-role-allowed-mask+)
        policy-bits:       (%policy-bits 0))
+  (when (and %pool-threads
+             (or (not (fixnum? %pool-threads))
+                 (fx< %pool-threads 1)
+                 (fx> %pool-threads +%isa-u32-max+)))
+    (error "make-hermetic-substrate-isa-caps-port: invalid pool-threads" %pool-threads))
   (let ((cache-box (make-atomic-box #f)))
     (def (resolve-threads) => :fixnum
       (if (fixnum? %pool-threads)
@@ -305,6 +320,8 @@
             (if (and (pair? prev) (fx= (car prev) thr) (substrate-caps? (cdr prev)))
               (:- (cdr prev) substrate-caps)
               fresh)))))
+    ;; Fail closed eagerly if manifest geometry, ISA mask, or zero-policy contract is invalid.
+    (do-query)
     (make-substrate-isa-caps-port-capability id do-query do-active)))
 
 (def %default-hermetic-substrate-isa-caps-port
@@ -334,11 +351,20 @@
 ;;; Public Tier-1 Substrate ISA Capability Facade
 ;;; =========================================================================
 
+(def (%ensure-valid-substrate-caps caps (site : :symbol)) => substrate-caps
+  (unless (and (substrate-caps? caps) (substrate-caps-valid? caps))
+    (error "Substrate ISA capability port returned invalid or tampered manifest" site caps))
+  (:- caps substrate-caps))
+
 (def (query-substrate-caps) => substrate-caps
-  (:- ((.@ (active-substrate-isa-caps-port-capability) query-caps)) substrate-caps))
+  (%ensure-valid-substrate-caps
+    ((.@ (active-substrate-isa-caps-port-capability) query-caps))
+    'query-substrate-caps))
 
 (def (active-substrate-caps) => substrate-caps
-  (:- ((.@ (active-substrate-isa-caps-port-capability) active-caps)) substrate-caps))
+  (%ensure-valid-substrate-caps
+    ((.@ (active-substrate-isa-caps-port-capability) active-caps))
+    'active-substrate-caps))
 
 (def (substrate-has-sdot?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-arm-sdot+))

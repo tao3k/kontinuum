@@ -70,7 +70,10 @@
 
 (def (oracle-sha256-u8vector (msg : :u8vector) (len : :fixnum := -1))
   => :u8vector
-  (let* ((n (if (fx< len 0) (u8vector-length msg) (fxmin len (u8vector-length msg))))
+  (let ((mlen (u8vector-length msg)))
+    (when (or (fx< len -1) (fx> len mlen))
+      (error "oracle-sha256-u8vector: explicit length out of bounds" len mlen))
+    (let* ((n (if (fx= len -1) mlen len))
          (rem (modulo (+ n 9) 64))
          (pad-len (+ n 9 (if (= rem 0) 0 (- 64 rem))))
          (buf (make-u8vector pad-len 0))
@@ -138,7 +141,7 @@
               (u8vector-set! out (+ (* i 4) 2) (bitwise-and (%shr32 v 8) #xff))
               (u8vector-set! out (+ (* i 4) 3) (bitwise-and v #xff)))
             (out-lp (fx+ i 1))))
-        out))))
+        out)))))
 
 ;;; =========================================================================
 ;;; 2. Frontier MXFP4 Pair & FP8 2D Block-Size Security Oracles
@@ -237,22 +240,29 @@
 ;; returns `(values prefix-len released-trailing-count total-allocated-count)` verifying
 ;; `prefix-len + released-trailing-count == total-allocated-count` (zero HBM leaks).
 (def (oracle-tier3-assemble-prefix-and-leaks (bids-vec : :vector) (max-blocks : :fixnum))
-  (let* ((n (vector-length bids-vec))
-         (lim (fxmin n max-blocks))
-         (prefix-len
-          (let lp ((i 0))
-            (if (and (fx< i lim) (fx>= (vector-ref bids-vec i) 0))
-              (lp (fx+ i 1))
-              i)))
-         (released
-          (let lp ((j prefix-len) (acc 0))
-            (if (fx>= j n) acc
-              (lp (fx+ j 1) (if (fx>= (vector-ref bids-vec j) 0) (fx+ acc 1) acc)))))
-         (total-alloc
-          (let lp ((i 0) (acc 0))
-            (if (fx>= i n) acc
-              (lp (fx+ i 1) (if (fx>= (vector-ref bids-vec i) 0) (fx+ acc 1) acc))))))
-    (values prefix-len released total-alloc)))
+  (when (fx< max-blocks 0)
+    (error "oracle-tier3-assemble-prefix-and-leaks: max-blocks must be non-negative" max-blocks))
+  (let ((n (vector-length bids-vec)))
+    (let chk ((i 0))
+      (when (fx< i n)
+        (unless (fixnum? (vector-ref bids-vec i))
+          (error "oracle-tier3-assemble-prefix-and-leaks: non-fixnum bid entry" i))
+        (chk (fx+ i 1))))
+    (let* ((lim (fxmin n max-blocks))
+           (prefix-len
+            (let lp ((i 0))
+              (if (and (fx< i lim) (fx>= (vector-ref bids-vec i) 0))
+                (lp (fx+ i 1))
+                i)))
+           (released
+            (let lp ((j prefix-len) (acc 0))
+              (if (fx>= j n) acc
+                (lp (fx+ j 1) (if (fx>= (vector-ref bids-vec j) 0) (fx+ acc 1) acc)))))
+           (total-alloc
+            (let lp ((i 0) (acc 0))
+              (if (fx>= i n) acc
+                (lp (fx+ i 1) (if (fx>= (vector-ref bids-vec i) 0) (fx+ acc 1) acc))))))
+      (values prefix-len released total-alloc))))
 
 ;;; =========================================================================
 ;;; 4. CUDA Split-8 Flash-MLA & Split-SoA Q8_0 GDN State Oracles
@@ -262,6 +272,8 @@
 ;; exact partition of `[0, kv-len)`.
 (def (oracle-cuda-splitk-mla-partition (kv-len : :fixnum))
   => :vector
+  (when (fx< kv-len 0)
+    (error "oracle-cuda-splitk-mla-partition: kv-len must be non-negative" kv-len))
   (let* ((splits +oracle-cu-mla-splits+)
          (chunk (if (fx<= kv-len 0) 0 (quotient (+ kv-len (- splits 1)) splits)))
          (out (make-vector splits '(0 . 0))))
@@ -275,14 +287,20 @@
 
 (def (oracle-cuda-gdn-q8-head-bytes (d-k : :fixnum) (d-v : :fixnum))
   => :integer
-  (let ((elems (* d-k d-v)))
-    (if (and (> elems 0) (= (modulo elems 32) 0))
-      (* (quotient elems 32) 34)
-      0)))
+  (if (and (fx> d-k 0) (fx> d-v 0))
+    (let ((elems (* d-k d-v)))
+      (if (= (modulo elems 32) 0)
+        (* (quotient elems 32) 34)
+        0))
+    0))
 
 (def (oracle-cuda-gdn-q8-allowed? (flags : :integer) (det-gemm? : :boolean)
                                   (req0-bit : :integer) (gdn-q8-bit : :integer))
   => :boolean
   (and (not det-gemm?)
+       (>= flags 0)
+       (> req0-bit 0)
+       (> gdn-q8-bit 0)
+       (= (bitwise-and req0-bit gdn-q8-bit) 0)
        (= (bitwise-and flags req0-bit) 0)
        (not (= (bitwise-and flags gdn-q8-bit) 0))))

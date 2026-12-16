@@ -124,7 +124,7 @@
 
 ;;; Returns `'ok` or `(list 'invalid reason detail)`.
 (def (validate-profile-patch-alist (patch : :list) (hot-swap-only? : :boolean := #f))
-  (let lp ((rest patch))
+  (let lp ((rest patch) (seen '()))
     (if (null? rest)
       'ok
       (let ((entry (car rest)))
@@ -136,11 +136,13 @@
             (cond
               ((not m)
                (list 'invalid 'unknown-profile-slot (if (symbol? k) (symbol->string k) "non-symbol")))
+              ((memq k seen)
+               (list 'invalid 'duplicate-profile-slot (symbol->string k)))
               ((and hot-swap-only? (not (profile-slot-meta-hot-swappable? m)))
                (list 'invalid 'slot-not-hot-swappable (symbol->string k)))
               ((not (profile-slot-value-valid? m v))
                (list 'invalid 'slot-domain-violation (symbol->string k)))
-              (else (lp (cdr rest))))))))))
+              (else (lp (cdr rest) (cons k seen))))))))))
 
 ;;; =========================================================================
 ;;; 2. Canonical FNV-64 Digest, Budget Derivation & Kernel Dispatch Selection
@@ -244,6 +246,9 @@
 
 (def (apply-serving-patch-alist (base : serving-profile-desc) (patch : :list))
   => serving-profile-desc
+  (let ((pchk (validate-profile-patch-alist patch #f)))
+    (unless (eq? pchk 'ok)
+      (error "apply-serving-patch-alist: invalid profile patch" pchk)))
   (using (s base :- serving-profile-desc)
     (let ((get (lambda (k defv)
                  (let ((c (assq k patch)))
@@ -275,6 +280,8 @@
                               (conc-p : concurrency-profile-desc := +ref-concurrency-default+)
                               (mem-p : memory-envelope-desc := +ref-mem-envelope-unbounded+))
   => compiled-runtime-profile
+  (when (fx< generation 0)
+    (error "compose-runtime-profile: generation must be non-negative" generation))
   (using ((m mp :- model-profile-desc)
           (h hp :- hardware-profile-desc)
           (s sp :- serving-profile-desc))
@@ -344,23 +351,39 @@
       (cond
         ((not cp.require-poo-contract?)
          (list 'invalid 'governance-floor-weakened "Band-5 require-poo-contract? cannot be #f"))
+        ((fx< cp.generation 0)
+         (list 'invalid 'invalid-generation "generation must be non-negative"))
         ((fx<= cp.max-sram-bytes 0)
          (list 'invalid 'invalid-sram-ceiling "max-sram-bytes must be positive"))
         ((fx<= cp.n-layers 0)
          (list 'invalid 'invalid-layer-count "n-layers must be positive"))
+        ((fx<= cp.host-workers 0)
+         (list 'invalid 'invalid-host-workers "host-workers must be positive"))
+        ((fx< cp.spec-window 0)
+         (list 'invalid 'invalid-spec-window "spec-window must be non-negative"))
+        ((fx<= cp.prefill-chunk-tokens 0)
+         (list 'invalid 'invalid-prefill-chunk-tokens "prefill-chunk-tokens must be positive"))
+        ((not (memq cp.kv-dtype '(auto f32 f16 q8_0)))
+         (list 'invalid 'invalid-kv-dtype "kv-dtype must be auto, f32, f16, or q8_0"))
+        ((not (memq cp.ssm-state-dtype '(f32 f16 q8_0)))
+         (list 'invalid 'invalid-ssm-state-dtype "ssm-state-dtype must be f32, f16, or q8_0"))
         ((null? cp.weight-roles)
          (list 'invalid 'empty-weight-roles "Model profile must bind >= 1 canonical weight role"))
         ((and cp.require-audit-0ulp? (not (eq? cp.ssm-state-dtype 'f32)))
          (list 'invalid 'audit-0ulp-ssm-dtype-violation "Audit0ULP requires f32 SSM state"))
+        ((or (fx< cp.ssm-pool-slots 0) (fx< cp.ssm-ring-max-mib 0)
+             (fx< cp.ssm-ring-max-rows 0) (fx< cp.spine-ssm-slot-cap 0)
+             (fx< cp.reserved-active-ssm-slots 0))
+         (list 'invalid 'negative-ssm-budget "SSM budget fields must be non-negative"))
         ((and cp.decoupled-ssm?
               (fx> cp.ssm-slot-bytes 0)
               (> (* cp.ssm-ring-max-rows cp.ssm-slot-bytes)
                  (* cp.ssm-ring-max-mib 1024 1024)))
          (list 'invalid 'ssm-ring-budget-overflow "ssm-ring-max-rows * slot-bytes exceeds ring budget"))
         ((and cp.decoupled-ssm?
-              (fx> cp.ssm-pool-slots 0)
-              (fx> cp.spine-ssm-slot-cap cp.ssm-pool-slots))
-         (list 'invalid 'spine-slot-cap-overflow "spine-ssm-slot-cap exceeds ssm-pool-slots"))
+              (fx> cp.spine-ssm-slot-cap
+                   (derive-spine-ssm-slot-cap cp.ssm-pool-slots cp.reserved-active-ssm-slots)))
+         (list 'invalid 'spine-slot-cap-overflow "spine-ssm-slot-cap exceeds pool - reserved active slots"))
         ((or (= cp.bundle-digest 0) (not (= cp.bundle-digest expected-dig)))
          (list 'invalid 'bundle-digest-mismatch "FNV-64 profile bundle digest mismatch"))
         ((not (eq? (validate-concurrency-profile-desc cp.concurrency-policy) 'ok))
@@ -485,7 +508,8 @@
     ((f32)  0)
     ((f16)  1)
     ((q8_0) 2)
-    (else   3)))
+    ((auto) 3)
+    (else   (error "Unknown runtime policy dtype" sym))))
 
 ;;; Pack a `compiled-runtime-profile` into the 14-word `kont_runtime_policy_t`
 ;;; wire vector matching `kont_profile_bundle_install_atomic_u32`.
