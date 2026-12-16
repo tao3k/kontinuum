@@ -86,6 +86,10 @@
       (cf-assert-true! "trit-128" (cf-rejects-error? (lambda () (oracle-ptq1-trit-q-at bp 128))))
       (cf-assert-true! "trit-short" (cf-rejects-error? (lambda () (oracle-ptq1-trit-q-at (make-u8vector 10 0) 0))))
       (cf-assert-true! "repack-short" (cf-rejects-error? (lambda () (oracle-ptq1-to-q2t-repack-block (make-u8vector 27 0)))))
+      ;; Buffers strictly > 28 bytes (padded slice) MUST be accepted (kills fx< -> fx> on L253)
+      (let ((bp32 (make-u8vector 32 0)))
+        (subu8vector-move! bp 0 28 bp32 0)
+        (cf-assert-eq! "repack-padded-32" (cdr (oracle-ptq1-to-q2t-repack-block bp32)) #x3C00))
       (cf-assert-true! "dot-bad-w" (cf-rejects-error? (lambda () (oracle-q2t-block-dot-f32 (vector 0) #x3C00 x128))))
       (cf-assert-true! "dot-short-x" (cf-rejects-error? (lambda () (oracle-q2t-block-dot-f32 (car rep) #x3C00 (make-vector 64 1.0))))))
     ;; 5. Q2T bytes, align64, Hybrid SSM / GDN sizes & CUDA DAG custody gates

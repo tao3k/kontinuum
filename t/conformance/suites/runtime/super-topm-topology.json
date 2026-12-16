@@ -1,0 +1,36 @@
+{
+  "name": "super-topm-topology",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "ics_batched_certified_super32_stack_spec",
+  "sources": [
+    "runtime/decode/super-topm-topology.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/super-topm-topology-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "super-topm-topology-split-corner",
+      "predicate": "hasCertSuper32 and lastAdmitted and privateConeLeaks == 0 and tapTargetMutations == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "super-topm-topology-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "super-topm-topology-naive-prefix-and-misaligned-v4"
+    }
+  ]
+}

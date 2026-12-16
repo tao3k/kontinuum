@@ -106,6 +106,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "thought-graph-fold:goal:thought-graph-fold-span-corner",
                      goalAttackProbe "thought-graph-fold:goal:thought-graph-fold-master-safety",
                      optimizationRefuteProbe "thought-graph-fold:attack:thought-graph-fold-naive-cst-keyword-drift-and-unquoted-split"]
+  bind: hostUmaWeightProfileProtocol entry: hostUmaWeightProfileEntry
+    require_probes: [conformanceProbe "host-uma-weight-profile:quint-loader-check",
+                     goalAttackProbe "host-uma-weight-profile:goal:host-uma-weight-profile-sparse-corner",
+                     goalAttackProbe "host-uma-weight-profile:goal:host-uma-weight-profile-master-safety",
+                     theoreticalBoundRefuteProbe "host-uma-weight-profile:attack:host-uma-weight-profile-naive-spoof-and-packed-mtl"]
+  bind: epistemicMerkleRangeHydrationPolicyProtocol entry: epistemicMerkleRangeHydrationPolicyEntry
+    require_probes: [conformanceProbe "epistemic-merkle-range-hydration-policy:quint-loader-check",
+                     goalAttackProbe "epistemic-merkle-range-hydration-policy:goal:epistemic-merkle-range-hydration-corner",
+                     goalAttackProbe "epistemic-merkle-range-hydration-policy:goal:epistemic-merkle-range-hydration-master-safety",
+                     optimizationRefuteProbe "epistemic-merkle-range-hydration-policy:attack:epistemic-merkle-range-hydration-policy-naive-full-read-and-zombie"]
+  bind: orgMrrGrapharMerkleIndexProtocol entry: orgMrrGrapharMerkleIndexEntry
+    require_probes: [conformanceProbe "org-mrr-graphar-merkle-index:quint-loader-check",
+                     goalAttackProbe "org-mrr-graphar-merkle-index:goal:org-mrr-graphar-merkle-index-proof-corner",
+                     goalAttackProbe "org-mrr-graphar-merkle-index:goal:org-mrr-graphar-merkle-index-master-safety",
+                     algebraicLawRefuteProbe "org-mrr-graphar-merkle-index:attack:org-mrr-graphar-merkle-index-naive-tampered-slice-and-offset-splice"]
+  bind: superTopmTopologyProtocol entry: superTopmTopologyEntry
+    require_probes: [conformanceProbe "super-topm-topology:quint-loader-check",
+                     goalAttackProbe "super-topm-topology:goal:super-topm-topology-split-corner",
+                     goalAttackProbe "super-topm-topology:goal:super-topm-topology-master-safety",
+                     algebraicLawRefuteProbe "super-topm-topology:attack:super-topm-topology-naive-prefix-and-misaligned-v4"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExtTwo

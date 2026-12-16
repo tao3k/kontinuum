@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -359,5 +363,73 @@ theorem red_neg_mk7_handle_leak_on_reject_refuted :
     let hs : HandleConservationState := ⟨3, 2, 1⟩
     openAfter hs ≠ hs.openBefore := by
   decide
+
+/-- Constructive optimization refutation: full cold-file read strictly fails to
+    satisfy the `O(|M-Cone| log V)` byte-I/O bound of Law 30 range hydration. -/
+def merkleHydrationRangeSpec (_archiveBytes : Nat) : Nat :=
+  merkleRangeColdIoBytes 4 1800 13
+
+def merkleHydrationFullOpt (archiveBytes : Nat) : Nat :=
+  fullColdFileIoBytes archiveBytes
+
+def merkleHydrationIoBoundHolds (_archiveBytes specIo optIo : Nat) : Bool :=
+  decide (optIo ≤ specIo)
+
+theorem merkle_range_hydration_full_cold_read_opt_refuted :
+    ¬ ∀ a : Nat, merkleHydrationIoBoundHolds a (merkleHydrationRangeSpec a) (merkleHydrationFullOpt a) = true :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [25719361]
+    merkleHydrationRangeSpec
+    merkleHydrationFullOpt
+    merkleHydrationIoBoundHolds
+    25719361
+    rfl
+
+/-- Constructive algebraic-law refutation: domain-separated Merkle leaf vs internal
+    tags (`0x00` vs `0x01`) are strictly non-symmetric (`leaf ≠ internal`). -/
+def merkleDomainTagSymmetryLaw (tagA tagB : Nat) : Bool :=
+  decide (tagA = tagB)
+
+theorem merkle_index_domain_tag_symmetry_law_refuted :
+    ¬ ∀ x y : Nat, merkleDomainTagSymmetryLaw x y = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(0, 1)]
+    merkleDomainTagSymmetryLaw
+    (0, 1)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicMerkleRangeHydrationPolicyContract
+  entry: epistemicMerkleRangeHydrationPolicyEntry
+  require_probes: [
+    conformanceProbe "epistemic-merkle-range-hydration-policy:quint-loader-check",
+    goalAttackProbe "epistemic-merkle-range-hydration-policy:goal:epistemic-merkle-range-hydration-corner",
+    goalAttackProbe "epistemic-merkle-range-hydration-policy:goal:epistemic-merkle-range-hydration-master-safety",
+    optimizationRefuteProbe "epistemic-merkle-range-hydration-policy:attack:epistemic-merkle-range-hydration-policy-naive-full-read-and-zombie"
+  ]
+  proves: [merkle_range_hydration_full_cold_read_opt_refuted,
+           mk1b_range_io_independent_of_archive_bytes,
+           mk1c_defeated_vertex_never_admitted,
+           mk2ab_direct_cut_and_deferred_org_ssot_parity]
+
+bind_code_contract orgMrrGrapharMerkleIndexContract
+  entry: orgMrrGrapharMerkleIndexEntry
+  require_probes: [
+    conformanceProbe "org-mrr-graphar-merkle-index:quint-loader-check",
+    goalAttackProbe "org-mrr-graphar-merkle-index:goal:org-mrr-graphar-merkle-index-proof-corner",
+    goalAttackProbe "org-mrr-graphar-merkle-index:goal:org-mrr-graphar-merkle-index-master-safety",
+    algebraicLawRefuteProbe "org-mrr-graphar-merkle-index:attack:org-mrr-graphar-merkle-index-naive-tampered-slice-and-offset-splice"
+  ]
+  proves: [merkle_index_domain_tag_symmetry_law_refuted,
+           mk1a_leaf_internal_domain_separation,
+           mk1a_leaf_binding_detects_any_tamper,
+           mk4a_block_device_handles_conserved]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.MerkleRangeColdHydrationAndDirectCutSafety

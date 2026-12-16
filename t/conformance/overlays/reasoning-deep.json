@@ -41,7 +41,8 @@
       "workload-feedback-mutator",
       "epistemic-async-spill-radix-policy",
       "epistemic-topology-kv-tiered-eviction",
-      "cross-turn-prefix-reload-policy"
+      "cross-turn-prefix-reload-policy",
+      "epistemic-merkle-range-hydration-policy"
     ]
   }
 }

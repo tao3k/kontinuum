@@ -37,6 +37,9 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Proof.Invalidation
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.InferenceContextSystem.GpuHybridFrequencySplitAnnihilationSafety
 
@@ -362,5 +365,39 @@ theorem red_neg_141_primary_decode_leak_caught
   · simp [primaryHybridObl, Patch.set]
     exact Nat.succ_ne_self tokDig
   · simp [changedDependencies, primaryHybridObl, Patch.set]
+
+/-- Constructive algebraic-law refutation: naive prefix frequency split breaks
+    NeoX pair closure `(i, i + halfR)` for `halfR = 64, fCnt = 24, i = 0`. -/
+def neoxNaivePrefixClosureLaw (fCnt idx : Nat) : Bool :=
+  decide (isFastNaivePrefix fCnt idx = isFastNaivePrefix fCnt (idx + 64))
+
+theorem super_topm_topology_naive_prefix_closure_law_refuted :
+    ¬ ∀ x y : Nat, neoxNaivePrefixClosureLaw x y = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(24, 0)]
+    neoxNaivePrefixClosureLaw
+    (24, 0)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract superTopmTopologyContract
+  entry: superTopmTopologyEntry
+  require_probes: [
+    conformanceProbe "super-topm-topology:quint-loader-check",
+    goalAttackProbe "super-topm-topology:goal:super-topm-topology-split-corner",
+    goalAttackProbe "super-topm-topology:goal:super-topm-topology-master-safety",
+    algebraicLawRefuteProbe "super-topm-topology:attack:super-topm-topology-naive-prefix-and-misaligned-v4"
+  ]
+  proves: [super_topm_topology_naive_prefix_closure_law_refuted,
+           neox_pair_closure,
+           float4_aligned_neox_uniform,
+           packSplitV4_roundtrip]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.GpuHybridFrequencySplitAnnihilationSafety

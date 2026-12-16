@@ -123,7 +123,32 @@
     (cf-assert-eq! "dvfs-10k" (compute-normalized-pareto-drift-bps 400 300 clock-ratio-bps: 7500) 10000)
     (cf-assert-eq! "dvfs-12k5" (compute-normalized-pareto-drift-bps 500 300 clock-ratio-bps: 7500) 12500)
     (cf-assert-true! "dvfs-0-ewma" (cf-rejects-error? (lambda () (compute-normalized-pareto-drift-bps 0 300))))
-    (cf-assert-true! "dvfs-neg-exp" (cf-rejects-error? (lambda () (compute-normalized-pareto-drift-bps 400 -10)))))
+    (cf-assert-true! "dvfs-neg-exp" (cf-rejects-error? (lambda () (compute-normalized-pareto-drift-bps 400 -10))))
+    ;; 5. Shortlist consumer shrinks eff-n-cons via fxmin(D-out, short-k) and multi-slice
+    ;;    serial waves transition from completion-drain (slices == 1) to tile-lamport-overlap (slices > 1)
+    (let* ((w-short (.o wave-id: 'w-short batch-m: 2 dim-in: 512 dim-mid: 512 dim-out: 4096
+                        aux-dim-out: 64 shortlist-k: 64 slc-bytes: 4194304
+                        prod-tier: 'hot-gpu cons-tier: 'hot-gpu prod-cow?: #f cons-cow?: #f
+                        combined-sram-bytes: 24576 combined-icache-ops: 32 concurrent-sm-thrash-us: 0.0
+                        producer-op: (mk-op 'q4_0 1 #f) consumer-op: (mk-op 'q6_k 1 #t)
+                        fused-op: #f aux-op: (mk-op 'q8_0 1 #f)))
+           (p-short (solve-wave-schedule-plan w-short dps-disjoint?: #f))
+           (c-short (car (.@ p-short candidates)))
+           (w-big   (.o wave-id: 'w-big batch-m: 64 dim-in: 16384 dim-mid: 16384 dim-out: 65536
+                        aux-dim-out: 256 shortlist-k: 64 slc-bytes: 4194304
+                        prod-tier: 'hot-gpu cons-tier: 'hot-gpu prod-cow?: #f cons-cow?: #f
+                        combined-sram-bytes: 24576 combined-icache-ops: 32 concurrent-sm-thrash-us: 0.0
+                        producer-op: (mk-op 'q4_0 1 #f) consumer-op: (mk-op 'q6_k 1 #f)
+                        fused-op: #f aux-op: (mk-op 'q8_0 1 #f)))
+           (p-big   (solve-wave-schedule-plan w-big dps-disjoint?: #f)))
+      (cf-assert-true! "shortlist-adm" (.@ p-short admitted?))
+      (cf-assert-true! "shortlist-shrinks-weights"
+        (< (.@ c-short effective-weight-bytes) 350000))
+      (cf-assert-eq! "short-single-slice" (.@ p-short chunked-m-slices) 1)
+      (cf-assert-eq! "short-single-slice-drain" (.@ p-short winner-sync-mode) 'completion-drain)
+      (cf-assert-true! "big-multi-slice-adm" (.@ p-big admitted?))
+      (cf-assert-true! "big-multi-slice-gt1" (fx> (.@ p-big chunked-m-slices) 1))
+      (cf-assert-eq! "big-multi-slice-lamport" (.@ p-big winner-sync-mode) 'tile-lamport-overlap)))
 
   properties:
   (list

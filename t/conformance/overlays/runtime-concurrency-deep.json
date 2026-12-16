@@ -84,7 +84,13 @@
       "causal-spec-tree",
       "graph-dispatch-spec",
       "entropy-certificate-bridge",
-      "thought-graph-fold"
+      "thought-graph-fold",
+      "inference-profile-record-contract-and-decode-safety",
+      "stratum-ascent-engine-fixpoint-and-guard-safety",
+      "tile-crucible-wave-schedule-solver-safety",
+      "tokenizer-and-ternary-oracle-boundary-safety",
+      "org-mrr-graphar-merkle-index",
+      "super-topm-topology"
     ]
   }
 }

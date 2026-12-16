@@ -309,4 +309,12 @@
              ;; When PID 702 is already registered as a FIFO waiter (`known-pids = '(702)`),
              ;; PID 701 MUST NOT misclassify PID 702 as an unregistered active primary!
              (peers  (host-uma-parse-unregistered-peers ps-txt 701 '(702))))
-        (check (null? peers) => #t)))))
+        (check (null? peers) => #t)))
+
+    (test-case "host-uma-lease-dir resolves non-empty HOME prefix when KONTINUUM_UMA_LEASE_DIR is unset"
+      (let ((d (host-uma-lease-dir)))
+        (check (and (string? d) (> (string-length d) 0)) => #t)
+        (when (and (not (getenv "KONTINUUM_UMA_LEASE_DIR" #f))
+                   (let ((hm (getenv "HOME" #f)))
+                     (and (string? hm) (> (string-length hm) 0))))
+          (check (char=? (string-ref d 0) #\/) => #t))))))

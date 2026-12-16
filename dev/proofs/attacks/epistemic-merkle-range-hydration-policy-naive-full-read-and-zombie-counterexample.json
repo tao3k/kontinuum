@@ -1,0 +1,28 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-merkle-range-hydration-policy",
+  "kind": "optimization-refinement",
+  "property": "naive-full-cold-read-and-zombie-cut-match-law-thirty-hydration",
+  "witness": {
+    "cutCount": 4,
+    "maxSliceBytes": 1800,
+    "treeDepth": 13,
+    "archiveColdBytes": 25719361,
+    "defeatedBytesRead": 512,
+    "fullColdReads": 1
+  },
+  "expected": {
+    "rangeIoUpperBound": 8976,
+    "fullColdReason": "full-cold-file-read-violation",
+    "zombieReason": "defeated-zombie-range-read-violation",
+    "admittedFullRead": false,
+    "admittedZombieRead": false
+  },
+  "actual": {
+    "rangeIoUpperBound": 25719361,
+    "fullColdReason": "merkle-range-direct-admitted",
+    "zombieReason": "merkle-range-direct-admitted",
+    "admittedFullRead": true,
+    "admittedZombieRead": true
+  }
+}

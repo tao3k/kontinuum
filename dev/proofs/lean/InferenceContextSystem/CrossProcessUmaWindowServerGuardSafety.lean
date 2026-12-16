@@ -746,4 +746,44 @@ theorem red_neg_um10_no_dual_primary_bypass_via_active_working_set :
     classifyCrossProcessAdmissionWithProfile telIdle 28000 [procA] .auxRole gemma4 true 0 = .rejectTimeoutFailClosed := by
   decide
 
+def umaWeightProfileSpoofPrecond (fileMb : Nat) : Bool :=
+  decide (0 < fileMb)
+
+def umaWeightProfileNaiveUnderestimate (fileMb : Nat) : Nat :=
+  ceilDiv (fileMb * 25) 100 - ceilDiv (fileMb * 15) 100
+
+def umaWeightProfileAntiSpoofUnderestimate (_fileMb : Nat) : Nat := 0
+
+theorem host_uma_weight_profile_naive_spoof_bound_refuted :
+    ¬ ∀ x : Nat, umaWeightProfileSpoofPrecond x = true →
+        umaWeightProfileNaiveUnderestimate x ≤ umaWeightProfileAntiSpoofUnderestimate x :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [13771]
+    umaWeightProfileSpoofPrecond
+    umaWeightProfileNaiveUnderestimate
+    umaWeightProfileAntiSpoofUnderestimate
+    13771
+    rfl
+
+section WeightProfileCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract hostUmaWeightProfileContract
+  entry: hostUmaWeightProfileEntry
+  require_probes: [
+    conformanceProbe "host-uma-weight-profile:quint-loader-check",
+    goalAttackProbe "host-uma-weight-profile:goal:host-uma-weight-profile-sparse-corner",
+    goalAttackProbe "host-uma-weight-profile:goal:host-uma-weight-profile-master-safety",
+    theoreticalBoundRefuteProbe "host-uma-weight-profile:attack:host-uma-weight-profile-naive-spoof-and-packed-mtl"
+  ]
+  proves: [host_uma_weight_profile_naive_spoof_bound_refuted,
+           um2a_dense_or_unverified_equals_full_committed,
+           um2a_active_working_set_bounded_and_anti_spoofed,
+           red_neg_um8_moe_spoof_and_non_mmap_fail_closed]
+
+end WeightProfileCodeBinding
+
 end Kontinuum.Residency.CrossProcessUmaWindowServerGuard

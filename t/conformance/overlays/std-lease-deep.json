@@ -88,7 +88,10 @@
       "clos-contract-protocol-and-bundle-safety",
       "staged-codec-plan-and-slot-contract-safety",
       "gpu-crucible-capability-and-raii-scope-safety",
-      "host-uma-process-lease"
+      "host-uma-process-lease",
+      "byte-codec-endian-varint-and-bounds-safety",
+      "epistemic-collapse-continuum-safety",
+      "host-uma-weight-profile"
     ]
   }
 }

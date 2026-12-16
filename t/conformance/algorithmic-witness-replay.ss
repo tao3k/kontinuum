@@ -20,6 +20,7 @@
 (def +EXT3-SHARD+ "t/conformance/algorithmic-witness-replay-ext3.ss")
 (def +EXT4-SHARD+ "t/conformance/algorithmic-witness-replay-ext4.ss")
 (def +EXT5-SHARD+ "t/conformance/algorithmic-witness-replay-ext5.ss")
+(def +EXT6-SHARD+ "t/conformance/algorithmic-witness-replay-ext6.ss")
 
 (def (property->shard-path prop)
   (cond
@@ -145,6 +146,13 @@
                "naive-floor-weaken-and-single-wave-relax-preserve-entropy-cert-law"
                "naive-cst-keyword-drift-and-unquoted-split-match-zero-cst-fold"))
      +EXT5-SHARD+)
+    ;; Ext6 shard (#105+)
+    ((member prop
+             '("naive-spoof-and-packed-mtl-preserve-sparse-moe-working-set-bound"
+               "naive-full-cold-read-and-zombie-cut-match-law-thirty-hydration"
+               "naive-unverified-slice-and-offset-splice-preserve-merkle-index-law"
+               "naive-prefix-split-and-misaligned-v4-preserve-neox-pair-closure"))
+     +EXT6-SHARD+)
     (else #f)))
 
 (def (main . args)
