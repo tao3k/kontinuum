@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -221,5 +225,47 @@ theorem single_winner_wake_cas_at_most_once (n : Nat) :
   cases n with
   | zero => simp [countWakeWins]
   | succ m => simp [countWakeWins, tryClaimWake, h1 m]
+
+/-! ### Constructive Optimization Refutation & Real Code Contract -/
+
+def watchIndexSampleEntries : List WatchEntry :=
+  [⟨1, [10], false⟩, ⟨2, [], true⟩, ⟨3, [20], false⟩]
+
+def watchIndexVerifiedCount (lost : List Nat) : Nat :=
+  (lookupInverted watchIndexSampleEntries lost).length
+
+def watchIndexNaiveKeyOnlyCount (lost : List Nat) : Nat :=
+  (lost.flatMap (keyBucket watchIndexSampleEntries)).length
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive key-only lookup skips `opaqueBucket` and misses opaque actor `2`
+    on non-empty retraction `[10]` (`1 ≠ 2`), whereas `lookupInverted` and live
+    `runtime/concurrency/continuation-watch-index.ss` return both keyed and opaque
+    watchers on non-empty retractions and `[]` on empty retractions. -/
+theorem continuation_watch_index_naive_opaque_skip_refuted :
+    ¬ (∀ lost, (watchIndexVerifiedCount lost == watchIndexNaiveKeyOnlyCount lost) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [[10]]
+    watchIndexVerifiedCount
+    watchIndexNaiveKeyOnlyCount
+    (fun _ s o => s == o)
+    [10]
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract continuationWatchIndexContract
+  entry:          continuationWatchIndexEntry
+  require_probes: [conformanceProbe "continuation-watch-index:quint-loader-check",
+                   goalAttackProbe "continuation-watch-index:goal:continuation-epoch-reclamation-watch-corner",
+                   goalAttackProbe "continuation-watch-index:goal:continuation-epoch-reclamation-watch-master-safety",
+                   optimizationRefuteProbe "continuation-watch-index:attack:continuation-watch-index-naive-opaque-skip-and-empty-retract"]
+  proves:         [continuation_watch_index_naive_opaque_skip_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Continuation.WatchIndex

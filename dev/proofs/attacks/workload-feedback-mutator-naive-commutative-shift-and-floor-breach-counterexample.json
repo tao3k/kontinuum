@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "workload-feedback-mutator",
+  "kind": "algebraic-law",
+  "property": "naive-sequential-lane-shift-commutes-under-shared-donor-headroom",
+  "witness": {
+    "donorInit": 30,
+    "t1Init": 20,
+    "t2Init": 20,
+    "otherInit": 30,
+    "delta": 20,
+    "minFloor": 5
+  },
+  "expected": "sequential floor-clamped shifts from a shared capacity-constrained donor commute regardless of rule application order",
+  "actual": "live shift-lane-weight-conserving produces distinct final lane vectors depending on order while preserving exact sum 100 and floor >= 5"
+}

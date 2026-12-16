@@ -57,7 +57,10 @@
       "context-algebra-ir",
       "certified-envelope-sync",
       "certified-mimo-splitk-plan",
-      "credit-stock"
+      "credit-stock",
+      "continuation-watch-index",
+      "dual-slot-async-pipeline",
+      "online-continuation-schedule"
     ]
   }
 }

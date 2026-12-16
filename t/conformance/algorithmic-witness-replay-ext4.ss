@@ -27,7 +27,11 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/runtime/decode/certified-envelope-sync
         :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
-        :tao3k/kontinuum/runtime/concurrency/credit-stock)
+        :tao3k/kontinuum/runtime/concurrency/credit-stock
+        :tao3k/kontinuum/runtime/concurrency/continuation-watch-index
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
+        :tao3k/kontinuum/kernel/tile-schedule/online-solver
+        :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator)
 
 ;; Witness #69 (`causal-abduction-loop`):
 ;; Naive argmax belief-world selection executes divergent action safe only in the
@@ -519,6 +523,130 @@
                          " cons=" cons? " tk=" tk " late=" late)
               (exit 0))))))))
 
+;; Witness #85 (`continuation-watch-index`):
+;; Live `watch-index-collect-candidates` includes opaque watchers on non-empty
+;; retractions (refuting key-only skip), returns `'()` on empty retractions,
+;; and `shard-epoch-tracker` recomputes min-epoch when the lowest bucket drains.
+(def (replay-continuation-watch-index-naive-opaque-skip wit)
+  (let* ((ka  (string->symbol (jref wit "keyA")))
+         (kb  (string->symbol (jref wit "keyB")))
+         (epl (jint (jref wit "epLow")))
+         (eph (jint (jref wit "epHigh")))
+         (idx (new-fact-watch-index 16))
+         (tr  (new-shard-epoch-tracker)))
+    (watch-index-add! idx 1 'actor-a (list ka) #f)
+    (watch-index-add! idx 2 'opaque-b '() #t)
+    (watch-index-add! idx 3 'immune-c (list kb) #f)
+    (epoch-tracker-add-locked! tr epl)
+    (epoch-tracker-add-locked! tr eph)
+    (epoch-tracker-remove-locked! tr epl)
+    (let ((c-nonempty (watch-index-collect-candidates idx (list ka)))
+          (c-empty    (watch-index-collect-candidates idx '()))
+          (new-min    (epoch-tracker-min-fast tr)))
+      (if (and (fx= (length c-nonempty) 2)
+               (memq 'actor-a c-nonempty)
+               (memq 'opaque-b c-nonempty)
+               (null? c-empty)
+               (fx= new-min eph))
+        (begin
+          (displayln "[WITNESS-REJECTED] continuation-watch-index nonempty=" (length c-nonempty)
+                     " empty=" (length c-empty) " min-ep=" new-min)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] nonempty=" c-nonempty " empty=" c-empty " min=" new-min)
+          (exit 0))))))
+
+;; Witness #86 (`dual-slot-async-pipeline`):
+;; Live `dual-slot-exec!` enforces single-GPU exclusive ownership via CAS
+;; (rejecting concurrent exclusive claim on peer slot) and lossless word packing.
+(def (replay-dual-slot-async-pipeline-naive-double-gpu wit)
+  (let* ((st (jint (jref wit "state")))
+         (sl (jint (jref wit "slot")))
+         (ep (jint (jref wit "epoch")))
+         (w  (pipe-pack-word st sl ep))
+         (p  (create-dual-slot-pipeline)))
+    (dual-slot-begin! p 0)
+    (dual-slot-begin! p 1)
+    (let* ((ok0   (dual-slot-exec! p 0 #f))
+           (dbl1  (dual-slot-exec! p 1 #f))
+           (same0 (dual-slot-exec! p 0 #t))
+           (bij?  (and (fx= (pipe-word-state w) st)
+                       (fx= (pipe-word-slot w) sl)
+                       (fx= (pipe-word-epoch w) ep))))
+      (dual-slot-retire! p 0)
+      (dual-slot-abort! p 1)
+      (if (and ok0 (not dbl1) (not same0) bij?)
+        (begin
+          (displayln "[WITNESS-REJECTED] dual-slot-async-pipeline dbl1=" dbl1
+                     " same0=" same0 " bij=" bij?)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] ok0=" ok0 " dbl1=" dbl1 " same0=" same0 " bij=" bij?)
+          (exit 0))))))
+
+;; Witness #87 (`online-continuation-schedule`):
+;; Live `solve-online-cut-plan` beats `always-replay` in ample arena via `'keep`
+;; and remains feasible via `'replay` in tight arena where `always-keep` fails OOM.
+(def (replay-online-continuation-schedule-naive-fixed-layout wit)
+  (let* ((ample (jint (jref wit "ampleArena")))
+         (tight (jint (jref wit "tightArena")))
+         (live  (jint (jref wit "liveBlocks")))
+         (toks  (jint (jref wit "clauseTokens")))
+         (tpb   (jint (jref wit "tokensPerBlock")))
+         (act   (jint (jref wit "activeCount")))
+         (p-auto-a (solve-online-cut-plan "auto" #t "metal" ample live toks tpb act 0 0 0 256))
+         (p-rep-a  (solve-online-cut-plan "always-replay" #t "metal" ample live toks tpb act 0 0 0 256))
+         (p-auto-t (solve-online-cut-plan "auto" #t "metal" tight live toks tpb act 0 0 0 256))
+         (p-keep-t (solve-online-cut-plan "always-keep" #t "metal" tight live toks tpb act 0 0 0 256)))
+    (if (and (online-exec-plan-feasible? p-auto-a)
+             (eq? (online-exec-plan-cut-policy p-auto-a) 'keep)
+             (< (online-exec-plan-solved-cost-us p-auto-a)
+                (online-exec-plan-solved-cost-us p-rep-a))
+             (not (online-exec-plan-feasible? p-keep-t))
+             (online-exec-plan-feasible? p-auto-t)
+             (eq? (online-exec-plan-cut-policy p-auto-t) 'replay))
+      (begin
+        (displayln "[WITNESS-REJECTED] online-continuation-schedule ample-us="
+                   (online-exec-plan-solved-cost-us p-auto-a)
+                   " replay-us=" (online-exec-plan-solved-cost-us p-rep-a)
+                   " tight-keep-ok=" (online-exec-plan-feasible? p-keep-t))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] ample=" (online-exec-plan-cut-policy p-auto-a)
+                   " tight-keep=" (online-exec-plan-feasible? p-keep-t))
+        (exit 0)))))
+
+;; Witness #88 (`workload-feedback-mutator`):
+;; Floor-clamped shifts from a shared capacity-constrained donor are strictly
+;; non-commutative while preserving exact sum conservation and `min-floor`.
+(def (replay-workload-feedback-mutator-naive-commutative-shift wit)
+  (let* ((d0   (jint (jref wit "donorInit")))
+         (t1   (jint (jref wit "t1Init")))
+         (t2   (jint (jref wit "t2Init")))
+         (o0   (jint (jref wit "otherInit")))
+         (del  (jint (jref wit "delta")))
+         (fl   (jint (jref wit "minFloor")))
+         (base (list (cons 'amx-pretrans d0) (cons 'kv-paged t1)
+                     (cons 'spec-tree t2) (cons 'cow-prefix o0)))
+         (ab   (shift-lane-weight-conserving
+                 (shift-lane-weight-conserving base 'amx-pretrans 'kv-paged del fl)
+                 'amx-pretrans 'spec-tree del fl))
+         (ba   (shift-lane-weight-conserving
+                 (shift-lane-weight-conserving base 'amx-pretrans 'spec-tree del fl)
+                 'amx-pretrans 'kv-paged del fl))
+         (tot  (+ d0 t1 t2 o0)))
+    (if (and (not (equal? ab ba))
+             (= (apply + (map cdr ab)) tot)
+             (= (apply + (map cdr ba)) tot)
+             (>= (cdr (assq 'amx-pretrans ab)) fl)
+             (>= (cdr (assq 'amx-pretrans ba)) fl))
+      (begin
+        (displayln "[WITNESS-REJECTED] workload-feedback-mutator ab=" ab " ba=" ba)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] ab=" ab " ba=" ba)
+        (exit 0)))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -554,6 +682,14 @@
        (replay-certified-mimo-splitk-naive-short-and-unbounded wit))
       ((string=? prop "naive-double-release-and-split-brain-takeover-match-credit-stock")
        (replay-credit-stock-naive-double-release-and-split-brain wit))
+      ((string=? prop "naive-opaque-skip-and-stale-min-epoch-match-watch-index")
+       (replay-continuation-watch-index-naive-opaque-skip wit))
+      ((string=? prop "naive-unclaimed-double-gpu-and-unmasked-pack-match-dual-slot")
+       (replay-dual-slot-async-pipeline-naive-double-gpu wit))
+      ((string=? prop "naive-always-replay-dominates-joint-online-continuation-schedule")
+       (replay-online-continuation-schedule-naive-fixed-layout wit))
+      ((string=? prop "naive-sequential-lane-shift-commutes-under-shared-donor-headroom")
+       (replay-workload-feedback-mutator-naive-commutative-shift wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT4] " prop)
        (exit 0)))))

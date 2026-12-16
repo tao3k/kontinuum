@@ -37,7 +37,8 @@
       "epistemic-causal-world-bridge",
       "epistemic-multi-stratum-composition",
       "epistemic-radix-batch-tenant",
-      "think-deduction"
+      "think-deduction",
+      "workload-feedback-mutator"
     ]
   }
 }

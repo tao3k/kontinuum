@@ -119,7 +119,11 @@
                "naive-early-close-and-uncertified-projection-match-bitemporal-deduction"
                "naive-incremental-sync-skips-prefix-overwrite-and-partial-tail-block"
                "naive-unbounded-splitk-and-short-seq-admission-match-mimo-plan"
-               "naive-double-release-and-split-brain-takeover-match-credit-stock"))
+               "naive-double-release-and-split-brain-takeover-match-credit-stock"
+               "naive-opaque-skip-and-stale-min-epoch-match-watch-index"
+               "naive-unclaimed-double-gpu-and-unmasked-pack-match-dual-slot"
+               "naive-always-replay-dominates-joint-online-continuation-schedule"
+               "naive-sequential-lane-shift-commutes-under-shared-donor-headroom"))
      +EXT4-SHARD+)
     (else #f)))
 

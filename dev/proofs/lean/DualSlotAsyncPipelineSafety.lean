@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
@@ -113,5 +117,50 @@ theorem zero_leak_pipeline_teardown (g : Fin 2) (ep : Nat) :
   unfold DualSlotPipeline.safe
   dsimp only
   decide
+
+/-! ### Constructive Optimization Refutation & Real Code Contract -/
+
+def dualSlotVerifiedSafeExec (peerReady : Bool) : Bool :=
+  let p : DualSlotPipeline :=
+    { slot0 := SlotState.gpuExec
+      slot1 := if peerReady then SlotState.ready else SlotState.idle
+      gpuSlot := ⟨0, by omega⟩
+      epoch := 1 }
+  let next := flipWave p
+  !(next.slot0 == SlotState.gpuExec && next.slot1 == SlotState.gpuExec)
+
+def dualSlotNaiveUnguardedExec (peerReady : Bool) : Bool :=
+  !peerReady
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive unguarded dual-slot shortcut admits concurrent exclusive GPU execution
+    when the peer slot is `ready`, violating single-GPU mutual exclusion, whereas
+    `flipWave` and live `runtime/continuation/features/dual-slot-pipeline/pipeline.ss`
+    strictly enforce single-GPU ownership via CAS and lossless packed words. -/
+theorem dual_slot_pipeline_naive_unguarded_flip_refuted :
+    ¬ (∀ r, (dualSlotVerifiedSafeExec r == dualSlotNaiveUnguardedExec r) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [true]
+    dualSlotVerifiedSafeExec
+    dualSlotNaiveUnguardedExec
+    (fun _ s o => s == o)
+    true
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract dualSlotAsyncPipelineContract
+  entry:          dualSlotAsyncPipelineEntry
+  require_probes: [conformanceProbe "dual-slot-async-pipeline:quint-loader-check",
+                   goalAttackProbe "dual-slot-async-pipeline:goal:dual-slot-async-pipeline-overlap-corner",
+                   goalAttackProbe "dual-slot-async-pipeline:goal:dual-slot-async-pipeline-master-safety",
+                   optimizationRefuteProbe "dual-slot-async-pipeline:attack:dual-slot-async-pipeline-naive-double-gpu-and-torn-pack"]
+  proves:         [dual_slot_pipeline_naive_unguarded_flip_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Stage19.DualSlotAsyncPipelineSafety

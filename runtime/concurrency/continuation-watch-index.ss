@@ -187,34 +187,38 @@
   (void))
 
 ;; Exact `O(|lost-keys| + |cone(lost)| + |opaque|)` deduplicated candidate collector.
-;; Wait-free fast skip (`concurrent-table-ref` -> `#f`) for keys with zero watchers!
+;; Wait-free fast skip (`concurrent-table-ref` -> `#f`) for keys with zero watchers,
+;; and immediate empty return on `lost-keys = '()` (matching `lookupInverted [] = []`
+;; in `InvertedWatchIndexSafety.lean` Theorem 1 without taking `opaque-mu`).
 (def (watch-index-collect-candidates (idx : fact-watch-index) (lost-keys : :list)) => :list
-  (using (ix idx :- fact-watch-index)
-    (let ((seen (make-hash-table-eq))
-          (out  '()))
-      (for-each
-        (lambda (k)
-          (let ((raw (%ct-ref ix.key-ct k)))
-            (when (watch-bucket? raw)
-              (using (bk (:- raw watch-bucket) :- watch-bucket)
-                (with-completion-fifo-gate bk.mu
-                  (hash-for-each
-                    (lambda (id e)
-                      (unless (hash-key? seen id)
-                        (hash-put! seen id #t)
-                        (set! out (cons e out))))
-                    bk.tbl))))))
-        lost-keys)
-      ;; Single atomic acquire check skips `opaque-mu` completely when no opaque actors exist!
-      (when (fx> (fx-counter-ref ix.opaque-count) 0)
-        (with-completion-fifo-gate ix.opaque-mu
-          (hash-for-each
-            (lambda (id e)
-              (unless (hash-key? seen id)
-                (hash-put! seen id #t)
-                (set! out (cons e out))))
-            ix.opaque-tbl)))
-      out)))
+  (if (null? lost-keys)
+    '()
+    (using (ix idx :- fact-watch-index)
+      (let ((seen (make-hash-table-eq))
+            (out  '()))
+        (for-each
+          (lambda (k)
+            (let ((raw (%ct-ref ix.key-ct k)))
+              (when (watch-bucket? raw)
+                (using (bk (:- raw watch-bucket) :- watch-bucket)
+                  (with-completion-fifo-gate bk.mu
+                    (hash-for-each
+                      (lambda (id e)
+                        (unless (hash-key? seen id)
+                          (hash-put! seen id #t)
+                          (set! out (cons e out))))
+                      bk.tbl))))))
+          lost-keys)
+        ;; Single atomic acquire check skips `opaque-mu` completely when no opaque actors exist!
+        (when (fx> (fx-counter-ref ix.opaque-count) 0)
+          (with-completion-fifo-gate ix.opaque-mu
+            (hash-for-each
+              (lambda (id e)
+                (unless (hash-key? seen id)
+                  (hash-put! seen id #t)
+                  (set! out (cons e out))))
+              ix.opaque-tbl)))
+        out))))
 
 ;; Wait-free topic subscription probe (foundation for Wave D3 partitioned remote routing).
 (def (watch-index-has-key? (idx : fact-watch-index) key) => :boolean

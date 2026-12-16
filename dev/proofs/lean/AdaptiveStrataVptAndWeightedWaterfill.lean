@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -574,5 +578,45 @@ theorem phase58_last_mile_lockfree_spillover_and_dual_rule_master_safety
     hitDemote baseBps 2 hr promoHyst 0 cooldownRuns).2.2.2
   exact ⟨hB.1, hB.2.1, hB.2.2.1, hC.1, hC.2.1,
          Nat.le_trans hS.2.2.2.1 hS.2.2.2.2.1, hPin⟩
+
+/-! ### Constructive Algebraic-Law Refutation & Real Code Contract -/
+
+def waterfillShiftToTarget (donor tA tB delta minFloor : Nat) (toFirst : Bool) : Nat × Nat × Nat :=
+  let avail := if donor > minFloor then donor - minFloor else 0
+  let eff   := if delta ≤ avail then delta else avail
+  if toFirst then (donor - eff, tA + eff, tB) else (donor - eff, tA, tB + eff)
+
+def sequentialSharedDonorShift (firstToA secondToA : Bool) : Nat × Nat × Nat :=
+  let mid := waterfillShiftToTarget 30 20 20 20 5 firstToA
+  waterfillShiftToTarget mid.1 mid.2.1 mid.2.2 20 5 secondToA
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    sequential floor-clamped shifts from a shared capacity-constrained donor
+    (`donor = 30, minFloor = 5, delta = 20`) are strictly non-commutative
+    (`(5, 40, 25) ≠ (5, 25, 40)`), proving why `reasoning/evolution/workload-feedback-mutator.ss`
+    requires explicit proportional `shift-lane-weight-multi-target-waterfill`. -/
+theorem workload_feedback_mutator_floor_clamped_shift_noncommutative_refuted :
+    ¬ (∀ a b, (sequentialSharedDonorShift a b == sequentialSharedDonorShift b a) = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(true, false)]
+    (fun a b => sequentialSharedDonorShift a b == sequentialSharedDonorShift b a)
+    (true, false)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract workloadFeedbackMutatorContract
+  entry:          workloadFeedbackMutatorEntry
+  require_probes: [conformanceProbe "workload-feedback-mutator:quint-loader-check",
+                   goalAttackProbe "workload-feedback-mutator:goal:workload-feedback-capacity-champion-corner",
+                   goalAttackProbe "workload-feedback-mutator:goal:workload-feedback-capacity-champion-master-safety",
+                   algebraicLawRefuteProbe "workload-feedback-mutator:attack:workload-feedback-mutator-naive-commutative-shift-and-floor-breach"]
+  proves:         [workload_feedback_mutator_floor_clamped_shift_noncommutative_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.Adr0074.AdaptiveStrataVptAndWeightedWaterfill

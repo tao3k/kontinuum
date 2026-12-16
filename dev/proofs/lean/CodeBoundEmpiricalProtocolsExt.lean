@@ -525,6 +525,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [boundaryKillProbe "grammar-catalog-config-domain-safety:canonical-ids-lr-ceilings-and-r1-firewall", concurrencyKillProbe "grammar-catalog-config-domain-safety:concurrent-8thread-catalog-validation-and-desc-storm", goalAttackProbe "grammar-catalog-config-domain-safety:goal:bounded-lr-and-promotion-firewall-corner", goalAttackProbe "grammar-catalog-config-domain-safety:goal:zero-traversal-id-or-r1-firewall-bypass", backwardRefuteProbe "grammar-catalog-config-domain-safety:attack:traversal-profile-id-or-unverified-r1-promotion-bypass"]
   bind: closContractProtocolAndBundleSafetyProtocol entry: closContractProtocolAndBundleSafetyEntry
     require_probes: [boundaryKillProbe "clos-contract-protocol-and-bundle-safety:method-combinations-lenses-causal-cone-and-bundles", concurrencyKillProbe "clos-contract-protocol-and-bundle-safety:concurrent-8thread-dispatch-lens-and-bundle-race-storm", goalAttackProbe "clos-contract-protocol-and-bundle-safety:goal:clos-lifecycle-lens-and-bundle-corner", goalAttackProbe "clos-contract-protocol-and-bundle-safety:goal:zero-guard-bypass-or-duplicate-bundle-activation", backwardRefuteProbe "clos-contract-protocol-and-bundle-safety:attack:empty-bundle-id-guard-bypass-or-duplicate-activation"]
+  bind: continuationWatchIndexProtocol entry: continuationWatchIndexEntry
+    require_probes: [conformanceProbe "continuation-watch-index:quint-loader-check",
+                     goalAttackProbe "continuation-watch-index:goal:continuation-epoch-reclamation-watch-corner",
+                     goalAttackProbe "continuation-watch-index:goal:continuation-epoch-reclamation-watch-master-safety",
+                     optimizationRefuteProbe "continuation-watch-index:attack:continuation-watch-index-naive-opaque-skip-and-empty-retract"]
+  bind: dualSlotAsyncPipelineProtocol entry: dualSlotAsyncPipelineEntry
+    require_probes: [conformanceProbe "dual-slot-async-pipeline:quint-loader-check",
+                     goalAttackProbe "dual-slot-async-pipeline:goal:dual-slot-async-pipeline-overlap-corner",
+                     goalAttackProbe "dual-slot-async-pipeline:goal:dual-slot-async-pipeline-master-safety",
+                     optimizationRefuteProbe "dual-slot-async-pipeline:attack:dual-slot-async-pipeline-naive-double-gpu-and-torn-pack"]
+  bind: onlineContinuationScheduleProtocol entry: onlineContinuationScheduleEntry
+    require_probes: [conformanceProbe "online-continuation-schedule:quint-loader-check",
+                     goalAttackProbe "online-continuation-schedule:goal:online-continuation-schedule-fairness-corner",
+                     goalAttackProbe "online-continuation-schedule:goal:online-continuation-schedule-master-safety",
+                     theoreticalBoundRefuteProbe "online-continuation-schedule:attack:online-continuation-schedule-naive-fixed-layout-cost-domination"]
+  bind: workloadFeedbackMutatorProtocol entry: workloadFeedbackMutatorEntry
+    require_probes: [conformanceProbe "workload-feedback-mutator:quint-loader-check",
+                     goalAttackProbe "workload-feedback-mutator:goal:workload-feedback-capacity-champion-corner",
+                     goalAttackProbe "workload-feedback-mutator:goal:workload-feedback-capacity-champion-master-safety",
+                     algebraicLawRefuteProbe "workload-feedback-mutator:attack:workload-feedback-mutator-naive-commutative-shift-and-floor-breach"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExt
