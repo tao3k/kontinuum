@@ -400,5 +400,6 @@
         "epistemic-causal-lookahead-disk-closure"
         "epistemic-direct-mount-fanout-closure"
         "epistemic-multi-stratum-composition-closure"
+        "epistemic-radix-batch-tenant-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

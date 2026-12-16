@@ -36,12 +36,13 @@ import QuintProjection.IcsPrefixFloorDiskTierSlabSpec
 import QuintProjection.IcsStreamingKontslbCausalLookaheadSpec
 import QuintProjection.IcsDirectLiveFusedMountCausalFanoutSpec
 import QuintProjection.IcsMultiStratumVirtualEmmuKvCompositionSpec
+import QuintProjection.IcsRadixPrefixBatchMultiTenantEmmuKvSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (37/37 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (38/38 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -196,6 +197,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_multi_stratum_virtual_emmu_kv_composition_spec.qnt"
       "ics_multi_stratum_virtual_emmu_kv_composition_spec"
-      (fun _ => IcsMultiStratumVirtualEmmuKvComposition.artifact) ]
+      (fun _ => IcsMultiStratumVirtualEmmuKvComposition.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_radix_prefix_batch_multi_tenant_emmu_kv_spec.qnt"
+      "ics_radix_prefix_batch_multi_tenant_emmu_kv_spec"
+      (fun _ => IcsRadixPrefixBatchMultiTenantEmmuKv.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
