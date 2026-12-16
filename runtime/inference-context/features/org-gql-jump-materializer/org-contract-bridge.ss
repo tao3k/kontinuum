@@ -68,6 +68,8 @@
   (struct-out ics-org-layer-resolution)
   (struct-out ics-progressive-projection-receipt)
   ics-org-emmu-meta-key?
+  ics-org-precompute-emmu-meta-strip-spans
+  ics-org-emmu-meta-strip-spans-in-range
   ics-org-emmu-meta-strip-spans
   ics-org-slice-stripping-emmu-meta
   ics-canonicalize-org-section-sep
@@ -279,12 +281,12 @@
               (lp (cdr xs) (cons (car cur) (fxmax (cdr cur) (cdr nxt))) acc)
               (lp (cdr xs) nxt (cons cur acc)))))))))
 
-;; Collect sorted non-overlapping UTF-8 byte spans `(start . end)` inside `[bs .. be)`
-;; belonging to `:EMUU_META_*:` property lines or `:EMUU_META:` drawers from a
-;; single-pass `org-scan-projection-document` object (text inside `#+BEGIN_SRC`
-;; is NEVER treated as a property or drawer).
-(def (ics-org-emmu-meta-strip-spans scanned (bs : :fixnum) (be : :fixnum)) => :list
+;; Precompute ALL `:EMUU_META_*:` / `:EMUU_META:` UTF-8 byte spans across an
+;; entire scanned document in one linear `O(P + D)` pass (eliminating `O(V * P)`
+;; quadratic scans on `>= 5M..10M` multi-thousand-vertex Org documents).
+(def (ics-org-precompute-emmu-meta-strip-spans scanned) => :vector
   (let* ((bytes   (.ref scanned 'bytes))
+         (doc-len (u8vector-length bytes))
          (entries (.ref scanned 'prop-entries))
          (drawers (.ref scanned 'drawers-and-specials))
          (spans   '()))
@@ -294,13 +296,13 @@
           (let* ((ks (:- (vector-ref e 5) :fixnum))
                  (ke (:- (vector-ref e 6) :fixnum))
                  (ve (:- (vector-ref e 8) :fixnum)))
-            (when (and (fx>= ks bs) (fx<= ve be) (fx< ks ke))
-              (let ((kstr (utf8-byte-slice bytes ks ke)))
-                (when (ics-org-emmu-meta-key? kstr)
-                  (let ((ls (%line-start-in-bytes bytes ks bs))
-                        (le (%line-end-with-nl-in-bytes bytes ve be)))
-                    (when (fx< ls le)
-                      (set! spans (cons (cons ls le) spans))))))))))
+            (when (and (fx>= ks 0) (fx<= ve doc-len) (fx< ks ke)
+                       (fx>= (fx- ke ks) 10)
+                       (ics-org-emmu-meta-key? (utf8-byte-slice bytes ks ke)))
+              (let ((ls (%line-start-in-bytes bytes ks 0))
+                    (le (%line-end-with-nl-in-bytes bytes ve doc-len)))
+                (when (fx< ls le)
+                  (set! spans (cons (cons ls le) spans))))))))
       entries)
     (for-each
       (lambda (d)
@@ -309,17 +311,53 @@
                    (string-ci=? (:- (.ref d 'name) :string) "EMUU_META"))
           (let* ((ds (:- (.ref d 'start) :fixnum))
                  (de (:- (.ref d 'end) :fixnum)))
-            (when (and (fx>= ds bs) (fx<= de be) (fx< ds de))
-              (let ((le (if (and (fx< de be) (fx= (u8vector-ref bytes de) 10))
+            (when (and (fx>= ds 0) (fx<= de doc-len) (fx< ds de))
+              (let ((le (if (and (fx< de doc-len) (fx= (u8vector-ref bytes de) 10))
                           (fx+ de 1)
-                          (if (and (fx< (fx+ de 1) be)
+                          (if (and (fx< (fx+ de 1) doc-len)
                                    (fx= (u8vector-ref bytes de) 13)
                                    (fx= (u8vector-ref bytes (fx+ de 1)) 10))
                             (fx+ de 2)
                             de))))
                 (set! spans (cons (cons ds le) spans)))))))
       drawers)
-    (%merge-sorted-byte-spans spans)))
+    (list->vector (%merge-sorted-byte-spans spans))))
+
+;; Binary-search precomputed `EMUU_META` spans overlapping `[bs .. be)` in `O(log M + k)`.
+(def (ics-org-emmu-meta-strip-spans-in-range
+       (spans-vec : :vector) (bs : :fixnum) (be : :fixnum)) => :list
+  (let ((n (vector-length spans-vec)))
+    (if (or (fx= n 0) (fx>= bs be))
+      '()
+      (let ((start-idx
+             (let lp ((lo 0) (hi n))
+               (if (fx>= lo hi)
+                 lo
+                 (let* ((mid (fxquotient (fx+ lo hi) 2))
+                        (sp  (vector-ref spans-vec mid)))
+                   (if (fx<= (cdr sp) bs)
+                     (lp (fx+ mid 1) hi)
+                     (lp lo mid)))))))
+        (let lp ((i start-idx) (acc '()))
+          (if (fx>= i n)
+            (reverse acc)
+            (let* ((sp (vector-ref spans-vec i))
+                   (ls (car sp))
+                   (le (cdr sp)))
+              (if (fx>= ls be)
+                (reverse acc)
+                (let ((cs (fxmax bs ls))
+                      (ce (fxmin be le)))
+                  (lp (fx+ i 1)
+                      (if (fx< cs ce) (cons (cons cs ce) acc) acc)))))))))))
+
+;; Collect sorted non-overlapping UTF-8 byte spans `(start . end)` inside `[bs .. be)`
+;; belonging to `:EMUU_META_*:` property lines or `:EMUU_META:` drawers from a
+;; single-pass `org-scan-projection-document` object (text inside `#+BEGIN_SRC`
+;; is NEVER treated as a property or drawer).
+(def (ics-org-emmu-meta-strip-spans scanned (bs : :fixnum) (be : :fixnum)) => :list
+  (ics-org-emmu-meta-strip-spans-in-range
+    (ics-org-precompute-emmu-meta-strip-spans scanned) bs be))
 
 ;; Slice UTF-8 byte range `[bs .. be)` removing sorted disjoint `strip-spans`.
 (def (ics-org-slice-stripping-emmu-meta
@@ -396,6 +434,7 @@
        scanned
        (source-path : :string := "session/inline.org")) => :list
   (let* ((bytes     (.ref scanned 'bytes))
+         (meta-vec  (ics-org-precompute-emmu-meta-strip-spans scanned))
          (headlines (filter (lambda (h) (fx= (.ref h 'level) 1))
                             (.ref scanned 'headlines)))
          (any-explicit-stratum?
@@ -423,7 +462,7 @@
                (supps (%split-id-list (%prop-assoc-ci props "SUPPORTS")))
                (dlev  (%parse-disclosure-sym (%prop-assoc-ci props "DISCLOSURE_LEVEL")))
                (tdom  (%prop-assoc-ci props "TENANT_DOMAIN"))
-               (msp   (ics-org-emmu-meta-strip-spans scanned bs be))
+               (msp   (ics-org-emmu-meta-strip-spans-in-range meta-vec bs be))
                (tx    (ics-canonicalize-org-section-sep
                         (ics-org-slice-stripping-emmu-meta bytes bs be msp)))
                (rdg   (number->string (c4-fnv1a-64-string tx)))

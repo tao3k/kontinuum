@@ -193,10 +193,14 @@
 (def (%join-sep (xs : :list) (sep : :string)) => :string
   (if (null? xs)
     ""
-    (let lp ((rest (cdr xs)) (acc (car xs)))
-      (if (null? rest)
-        acc
-        (lp (cdr rest) (string-append acc sep (car rest)))))))
+    (let ((os (open-output-string)))
+      (display (car xs) os)
+      (let lp ((rest (cdr xs)))
+        (when (pair? rest)
+          (display sep os)
+          (display (car rest) os)
+          (lp (cdr rest))))
+      (get-output-string os))))
 
 (def (%fact->canonical-line (f : sediment-fact-record)) => :string
   (string-append
@@ -284,15 +288,21 @@
          (rev-ret  (if (memory-revision-receipt? rev-opt)
                      (memory-revision-receipt-all-retired-ids rev-opt)
                      '()))
+         (chat-ht  (let ((ht (make-hash-table)))
+                     (for-each (lambda (s) (when (string? s) (hash-put! ht s #t))) chatter-ids)
+                     ht))
+         (ret-ht   (let ((ht (make-hash-table)))
+                     (for-each (lambda (s) (when (string? s) (hash-put! ht s #t))) rev-ret)
+                     ht))
          (edges    (vector->list (micro-graphar-projection-edges-vec proj)))
          (act-rev  '())
          (cold-rev '()))
     (do ((vid 0 (fx+ vid 1))) ((fx>= vid vcount))
       (let* ((cell   (vector-ref cells vid))
              (eid    (micro-graphar-cold-cell-entity-id cell))
-             (chat?  (%str-member? eid chatter-ids))
+             (chat?  (hash-key? chat-ht eid))
              (flgs   (u32vector-ref (micro-graphar-hot-columns-flags-col hot) vid))
-             (def?   (or (%str-member? eid rev-ret)
+             (def?   (or (hash-key? ret-ht eid)
                          (not (fx= (bitwise-and flgs +GRAPHAR-FLAG-DEFEATED+) 0))))
              (closed? (not (fx= (bitwise-and flgs +GRAPHAR-FLAG-CLOSED+) 0)))
              (rec    (make-sediment-fact-record

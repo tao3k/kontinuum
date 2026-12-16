@@ -46,6 +46,8 @@
   unified-pipeline-create-multi-tenant-radix-hub
   unified-pipeline-radix-hub-register-tenant!
   unified-pipeline-radix-hub-tenant-workspace
+  unified-pipeline-radix-hub-store-host-prefix!
+  unified-pipeline-radix-hub-inject-host-prefix!
   unified-pipeline-radix-hub-defeat-tenant-entity!
   unified-pipeline-radix-hub-bump-tenant-epoch!
   unified-pipeline-radix-hub-materialize-steiner-root!
@@ -233,6 +235,16 @@
                 (fx+ (multi-tenant-radix-hub-host-radix-cache-hits hub) 1)))
             ok?)
           #f)))))
+
+(def (unified-pipeline-radix-hub-store-host-prefix!
+       (hub : multi-tenant-radix-hub) (ws : three-tier-disk-uma-workspace)
+       (cone-id : :string) (ordered-ids : :list) (tsha : :string) (raw : :u8vector)) => :boolean
+  (%store-tenant-host-prefix! hub ws cone-id ordered-ids tsha raw))
+
+(def (unified-pipeline-radix-hub-inject-host-prefix!
+       (hub : multi-tenant-radix-hub) (mws : multi-stratum-composition-workspace)
+       (cone-id : :string) (ordered-ids : :list) (policy : :t)) => :boolean
+  (%inject-verified-host-prefix-to-pool! hub mws cone-id ordered-ids policy))
 
 (def (%reject-cross-tenant-receipt
        (mws : multi-stratum-composition-workspace) (cone-id : :string)

@@ -315,38 +315,42 @@
 (def (%memoize-composed-cone!
        prog (topo : ics-gpu-topology) (mws : multi-stratum-composition-workspace)
        (cone-id : :string) (ordered-ids : :list) (cone-toks : :list)
-       (has-defeated? : :boolean)) => :integer
-  ;; Captures the live composed `EMUU-KV + GDN` slab `[0..L_C)`, spills to `KONTSLB1`
-  ;; under `cone-id`, and frees the temporary capture bundle when `direct-live-zero-dup?`
-  ;; is enabled (`extra_priv_b = 0`, exact GPU accounting!).
+       (has-defeated? : :boolean)
+       async-spill-hook: (async-spill-hook #f)) => :integer
   (using (mw mws :- multi-stratum-composition-workspace)
-    (let* ((fw   mw.fanout-ws)
-           (ws   (causal-fanout-workspace-base-ws fw))
-           (elen (length cone-toks))
-           (tsha (ics-anchor-tokens-sha256-hex cone-toks))
-           (clk  (fx+ (three-tier-disk-uma-workspace-lru-clock ws) 1)))
+    (let* ((fw mw.fanout-ws) (ws (causal-fanout-workspace-base-ws fw))
+           (elen (length cone-toks)) (tsha (ics-anchor-tokens-sha256-hex cone-toks))
+           (clk (fx+ (three-tier-disk-uma-workspace-lru-clock ws) 1)))
       (set! (three-tier-disk-uma-workspace-lru-clock ws) clk)
-      (let* ((bnd  (ics-capture-physical-emmu-kv-bundle! prog topo 0 elen))
-             (sbyt (physical-emmu-kv-bundle-total-bytes bnd))
-             (ne   (make-three-tier-uma-entry cone-id bnd cone-toks tsha sbyt clk #f)))
+      (let* ((bnd (ics-capture-physical-emmu-kv-bundle! prog topo 0 elen))
+             (sbyt (physical-emmu-kv-bundle-total-bytes bnd)))
         (set! (three-tier-disk-uma-workspace-allocated-gpu-bytes ws)
           (+ (three-tier-disk-uma-workspace-allocated-gpu-bytes ws) sbyt))
-        (when (and (three-tier-disk-uma-workspace-write-through-disk? ws) (not has-defeated?))
-          (when (three-tier-workspace-spill-entry-to-disk! prog topo ws ne)
-            (set! mw.composed-disk-spills (fx+ mw.composed-disk-spills 1))))
-        (hash-put! mw.composed-constituents cone-id ordered-ids)
-        (if (and (causal-fanout-workspace-direct-live-zero-dup? fw)
-                 (not (causal-fanout-workspace-retain-tier1-snapshot? fw))
-                 (three-tier-uma-entry-spilled-disk? ne))
-          (let ((fr (ics-free-physical-emmu-kv-bundle! prog bnd)))
+        (if (and (procedure? async-spill-hook) (not has-defeated?))
+          (let* ((pay (ics-encode-physical-emmu-kv-bundle prog topo bnd cone-toks))
+                 (fr  (ics-free-physical-emmu-kv-bundle! prog bnd)))
             (set! (three-tier-disk-uma-workspace-freed-gpu-bytes ws)
               (+ (three-tier-disk-uma-workspace-freed-gpu-bytes ws) fr))
+            (hash-put! mw.composed-constituents cone-id ordered-ids)
+            (async-spill-hook mw cone-id ordered-ids cone-toks tsha pay)
             0)
-          (begin
-            (hash-put! (three-tier-disk-uma-workspace-lru-entries-by-id ws) cone-id ne)
-            (set! (three-tier-disk-uma-workspace-active-uma-bytes ws)
-              (+ (three-tier-disk-uma-workspace-active-uma-bytes ws) sbyt))
-            sbyt))))))
+          (let ((ne (make-three-tier-uma-entry cone-id bnd cone-toks tsha sbyt clk #f)))
+            (when (and (three-tier-disk-uma-workspace-write-through-disk? ws) (not has-defeated?))
+              (when (three-tier-workspace-spill-entry-to-disk! prog topo ws ne)
+                (set! mw.composed-disk-spills (fx+ mw.composed-disk-spills 1))))
+            (hash-put! mw.composed-constituents cone-id ordered-ids)
+            (if (and (causal-fanout-workspace-direct-live-zero-dup? fw)
+                     (not (causal-fanout-workspace-retain-tier1-snapshot? fw))
+                     (three-tier-uma-entry-spilled-disk? ne))
+              (let ((fr (ics-free-physical-emmu-kv-bundle! prog bnd)))
+                (set! (three-tier-disk-uma-workspace-freed-gpu-bytes ws)
+                  (+ (three-tier-disk-uma-workspace-freed-gpu-bytes ws) fr))
+                0)
+              (begin
+                (hash-put! (three-tier-disk-uma-workspace-lru-entries-by-id ws) cone-id ne)
+                (set! (three-tier-disk-uma-workspace-active-uma-bytes ws)
+                  (+ (three-tier-disk-uma-workspace-active-uma-bytes ws) sbyt))
+                sbyt))))))))
 
 ;; ============================================================================
 ;; 3. Lifecycle: Mount, Transitive DRed Defeat, Epoch Fence, Prefetch, Release
@@ -587,6 +591,7 @@
        strict-reject-defeated?: (strict-defeat? : :boolean := #f)
        naive-raw-kv-concat?:    (naive-concat? : :boolean := #f)
        raw-gdn-splice?:         (raw-gdn? : :boolean := #f)
+       async-spill-hook:        (async-spill-hook #f)
        policy:                  (policy MultiStratumCompositionPolicy.))
   => multi-stratum-query-receipt
   (using ((p  pipe :- epistemic-unified-pipeline)
@@ -708,7 +713,7 @@
                          verify-track: +six-law-track-flat-strict-zero-ulp+
                          capturing-emmu-slab?: #t)))
                    (set! dpf-ms (flmax 0.0 (fl- (%now-ms) tdp0)))
-                   (set! extra-priv (%memoize-composed-cone! prog topo mw cid oids ctoks #f))
+                   (set! extra-priv (%memoize-composed-cone! prog topo mw cid oids ctoks #f async-spill-hook: async-spill-hook))
                    (set! mw.shared-prefix-stitches (fx+ mw.shared-prefix-stitches 1))
                    (set! mw.prefix-tokens-saved (+ mw.prefix-tokens-saved p-reused)))))
               (else
@@ -723,7 +728,7 @@
                        verify-track: +six-law-track-flat-strict-zero-ulp+
                        capturing-emmu-slab?: #t)))
                  (set! dpf-ms (flmax 0.0 (fl- (%now-ms) tdp0)))
-                 (set! extra-priv (%memoize-composed-cone! prog topo mw cid oids ctoks #f))
+                 (set! extra-priv (%memoize-composed-cone! prog topo mw cid oids ctoks #f async-spill-hook: async-spill-hook))
                  (set! mw.cold-cone-compositions (fx+ mw.cold-cone-compositions 1)))))
             (set! (causal-fanout-workspace-live-mounted-entity-id fw) cid)
             (set! (causal-fanout-workspace-live-dirty? fw) #f)

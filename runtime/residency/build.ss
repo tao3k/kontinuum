@@ -401,5 +401,6 @@
         "epistemic-direct-mount-fanout-closure"
         "epistemic-multi-stratum-composition-closure"
         "epistemic-radix-batch-tenant-closure"
+        "epistemic-async-spill-radix-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))
