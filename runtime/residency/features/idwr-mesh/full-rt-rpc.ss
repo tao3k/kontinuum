@@ -435,7 +435,7 @@
                        (_hs  (let ((c4-p (full-rt-worker-ctx-c4-stack st)))
                                (when (and (> ntoks 0) (c4-rewriter-stack? c4-p))
                                  (c4-rewriter-stack-sync-hologram-after-prefill! c4-p (make-metal-tape-encoder prog))
-                                 (slot-natural-fork-sync-stratum-anchors! c4-p (list (length (full-rt-worker-ctx-prefix-pf-toks st)) (length (full-rt-worker-ctx-mt-pf-toks st))) saved-toks ntoks))))
+                                 (full-rt-worker-sync-radix-anchors-locked! st slot saved-toks ntoks))))
                        (vs   (model-session-vocab-size rt))
                        (dt   (max 1 (- (%now-us) t0)))
                        (rss0 (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
@@ -602,7 +602,7 @@
                                  (cb-opt    (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                  (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st))
                                                          ((swp prs) (%live-swap-pressure)))
-                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box))))
+                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-radix-ledger st))))
                                  (meta-len  (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn

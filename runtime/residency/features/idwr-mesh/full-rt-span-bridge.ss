@@ -25,9 +25,7 @@
                  trace-jit-slot-scope-valid?)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy
                  +dyadic-prefill-max-chunk+)
-        "weight-wiring-scheduler.ss"
-        "slot-tape-prewarm-bridge.ss"
-        "slot-natural-fork-bridge.ss"
+        "weight-wiring-scheduler.ss" "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-radix-prefix-ledger.ss"
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -58,26 +56,14 @@
                  atomic-box-update! atomic-fxbox-update! atomic-fxbox-try-transition!))
 
 (export
-  (struct-out full-rt-worker-ctx)
-  make-full-rt-worker-state
-  full-rt-worker-active?
-  full-rt-worker-close!
-  full-rt-worker-evict-prefix-cache!
-  full-rt-worker-prefix-stats
-  full-rt-worker-release-prefix-locked!
-  full-rt-worker-drain-evict-locked!
-  full-rt-select-prefix-reuse-strategy
-  full-rt-worker-begin-chat-lcp-locked!
-  full-rt-worker-invalidate-trace-jit-locked!
-  full-rt-worker-ensure-trace-jit-locked!
-  full-rt-worker-cancel-and-drain-prefetch-locked!
-  full-rt-worker-spawn-weight-wiring-locked!
-  full-rt-worker-resume-weight-wiring-locked!
-  full-rt-worker-wiring-stats
-  full-rt-worker-upgrade-arena-locked!
-  full-rt-worker-run-span-first-stream!
-  full-rt-span-cleanup-fault-count
-  reset-full-rt-span-cleanup-fault-count!)
+  (struct-out full-rt-worker-ctx) make-full-rt-worker-state full-rt-worker-active? full-rt-worker-close!
+  full-rt-worker-evict-prefix-cache! full-rt-worker-prefix-stats full-rt-worker-release-prefix-locked!
+  full-rt-worker-drain-evict-locked! full-rt-select-prefix-reuse-strategy full-rt-worker-begin-chat-lcp-locked!
+  full-rt-worker-sync-radix-anchors-locked! full-rt-worker-invalidate-trace-jit-locked!
+  full-rt-worker-ensure-trace-jit-locked! full-rt-worker-cancel-and-drain-prefetch-locked!
+  full-rt-worker-spawn-weight-wiring-locked! full-rt-worker-resume-weight-wiring-locked!
+  full-rt-worker-wiring-stats full-rt-worker-upgrade-arena-locked! full-rt-worker-run-span-first-stream!
+  full-rt-span-cleanup-fault-count reset-full-rt-span-cleanup-fault-count!)
 
 ;; ============================================================================
 ;; 1. Single-Authority Worker Context & Zero-Reset LCP KV+GDN Prefix Reuse
@@ -85,38 +71,22 @@
 
 (def %full-rt-hook-seq-b (make-atomic-fxbox 0))
 (def %full-rt-span-cleanup-faults (make-atomic-fxbox 0))
-
-(def (full-rt-span-cleanup-fault-count) => :fixnum
-  (atomic-fxbox-ref %full-rt-span-cleanup-faults (memory-order acquire)))
-
-(def (reset-full-rt-span-cleanup-fault-count!) => :void
-  (atomic-fxbox-set! %full-rt-span-cleanup-faults 0 (memory-order release))
-  (void))
+(def (full-rt-span-cleanup-fault-count) => :fixnum (atomic-fxbox-ref %full-rt-span-cleanup-faults (memory-order acquire)))
+(def (reset-full-rt-span-cleanup-fault-count!) => :void (atomic-fxbox-set! %full-rt-span-cleanup-faults 0 (memory-order release)) (void))
 
 (def (%full-rt-span-cleanup-step! (label : :string) thunk) => :void
   (with-catch
     (lambda (e)
       (atomic-fxbox-fetch-add! %full-rt-span-cleanup-faults 1 (memory-order acquire-release))
       (display (string-append "[full-rt-span-bridge] " label " fault: ") (host-console-error-port))
-      (display-exception e (host-console-error-port))
-      (void))
+      (display-exception e (host-console-error-port)) (void))
     (lambda () (thunk) (void))))
 
 (defstruct full-rt-worker-ctx
-  (rt
-   (active-slot       : :fixnum)
-   backend
-   span-sup
-   (mu                : AtomicBox)
-   (mu-owner          : AtomicBox)
-   (live-kv-rev       : :list)
-   (live-kv-len       : :fixnum)
-   (prefix-slot-id    : :fixnum)
-   (prefix-slot-epoch : :fixnum)
-   (prefix-pf-toks    : :list)
-   (mt-slot-id        : :fixnum)
-   (mt-slot-epoch     : :fixnum)
-   (mt-pf-toks        : :list)
+  (rt (active-slot : :fixnum) backend span-sup (mu : AtomicBox) (mu-owner : AtomicBox)
+   (live-kv-rev : :list) (live-kv-len : :fixnum)
+   (prefix-slot-id : :fixnum) (prefix-slot-epoch : :fixnum) (prefix-pf-toks : :list)
+   (mt-slot-id : :fixnum) (mt-slot-epoch : :fixnum) (mt-pf-toks : :list)
    (eph-tail-nt       : :fixnum)
    (eph-tail-th       : :fixnum)
    (prefix-hits       : :fixnum)
@@ -133,7 +103,8 @@
    (trace-jit-vocab   : :fixnum)
    wiring
    actuator
-   mimo-gdn-pool)
+   mimo-gdn-pool
+   radix-ledger)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -145,7 +116,7 @@
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
-      (create-weight-wiring-state) #f #f)))
+      (create-weight-wiring-state) #f #f (create-slot-radix-prefix-ledger 16))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -187,6 +158,7 @@
       (set! (full-rt-worker-ctx-eph-tail-nt st) -1)
       (set! (full-rt-worker-ctx-eph-tail-th st) -1))
     (when count-evict?
+      (slot-radix-prefix-ledger-clear! (full-rt-worker-ctx-radix-ledger st))
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
       (when (full-rt-worker-ctx-rt st)
@@ -288,6 +260,7 @@
           (let ((tenc (and w.rt (make-metal-tape-encoder (model-session-graph w.rt)))))
             (%full-rt-span-cleanup-step! "free-c4-stack" (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
           (set! w.c4-stack #f))
+        (slot-radix-prefix-ledger-clear! w.radix-ledger)
         (slot-natural-fork-release-pool! w.mimo-gdn-pool)
         (set! w.mimo-gdn-pool #f)
         (set! w.actuator #f)
@@ -737,12 +710,27 @@
     (values (vector gtoks gwvs r2acc r2acc tau100 sp-ms)
             (not (fx= (atomic-fxbox-ref brk-b (memory-order acquire)) 0)))))
 
-;; Fail-closed cross-model Trace-JIT invalidation on slot hot-swap or teardown.
+;; Fail-closed cross-model Trace-JIT & Law 26 Radix-Prefix invalidation on slot hot-swap.
 (def (full-rt-worker-invalidate-trace-jit-locked! (st : full-rt-worker-ctx)) => :void
+  (slot-radix-prefix-ledger-clear! (full-rt-worker-ctx-radix-ledger st))
   (set! (full-rt-worker-ctx-trace-jit st) #f)
   (set! (full-rt-worker-ctx-trace-jit-slot st) 0)
   (set! (full-rt-worker-ctx-trace-jit-vocab st) 0)
   (void))
+
+;; Law 25/26 multi-branch Host-RAM radix-prefix & stratum Super32 anchor sync (`SAC-22`/`SAC-25`).
+(def (full-rt-worker-sync-radix-anchors-locked!
+       (st : full-rt-worker-ctx) (req-slot : :fixnum) (saved-toks : :fixnum) (total-toks : :fixnum)) => :fixnum
+  (let* ((rt   (full-rt-worker-ctx-rt st))
+         (pids (if rt (model-session-last-prompt-ids rt) '()))
+         (ack  (full-rt-worker-ctx-prefix-evict-ack st))
+         (evp? (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b st) (memory-order acquire)) :fixnum) ack))))
+    (slot-radix-prefix-ledger-sync-anchors!
+      (full-rt-worker-ctx-radix-ledger st) (full-rt-worker-ctx-c4-stack st)
+      req-slot (full-rt-worker-ctx-active-slot st) ack ack
+      (if (list? pids) pids '())
+      (list (length (full-rt-worker-ctx-prefix-pf-toks st)) (length (full-rt-worker-ctx-mt-pf-toks st)))
+      saved-toks total-toks evp?)))
 
 ;; Return active slot's persistent TraceJitWaveBridge, rebuilding fail-closed on scope mismatch.
 (def (full-rt-worker-ensure-trace-jit-locked! (st : full-rt-worker-ctx))

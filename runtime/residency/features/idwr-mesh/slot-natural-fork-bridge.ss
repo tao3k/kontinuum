@@ -33,7 +33,8 @@
                  natural-fork-corouter-admissible?
                  natural-fork-stream-cursor-step
                  natural-fork-stratum-anchor-blocks
-                 natural-fork-radix-prefix-reusable?)
+                 natural-fork-radix-prefix-reusable?
+                 natural-fork-trigger-b-frontier-valid?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
@@ -409,11 +410,13 @@
        (and (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire)) #t)))
 
 (def (slot-natural-fork-observe-b1-token! tb-st (tok-id : :fixnum) (piece : :string)) => :void
-  (when (and (vector? tb-st) (vector-ref tb-st 0)
-             (not (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire))))
+  (when (and (vector? tb-st) (vector-ref tb-st 0))
+    ;; Always track latest emitted uncommitted frontier token & count even after
+    ;; `fork-headings-box` latches mid-burst during multi-token speculative waves (`SAC-24`).
     (let ((cnt (fx+ (atomic-fxbox-fetch-add! (vector-ref tb-st 2) 1 (memory-order acquire-release)) 1)))
       (atomic-fxbox-set! (vector-ref tb-st 5) tok-id (memory-order release))
-      (when (fx<= cnt (vector-ref tb-st 1))
+      (when (and (not (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire)))
+                 (fx<= cnt (vector-ref tb-st 1)))
         (atomic-box-update! (vector-ref tb-st 3) (lambda (cur) (cons piece cur)))
         ;; Inspect outline headings strictly on newline boundaries (`< 0.01 ms`, Maxwell's Demon!).
         (let ((plen (string-length piece)))
@@ -429,9 +432,12 @@
 
 (def (slot-natural-fork-exec-trigger-b!
        rt prog tenc tb-st (rem-toks : :fixnum) gdn-pool-opt (c4-opt #f) (emit-text-fn #f))
-  (let ((hdgs (and (vector? tb-st) (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire))))
-        (ltok (if (vector? tb-st) (atomic-fxbox-ref (vector-ref tb-st 5) (memory-order acquire)) -1)))
-    (if (or (not (list? hdgs)) (fx< (length hdgs) 2) (fx< ltok 0) (fx< rem-toks 48))
+  (let* ((hdgs (and (vector? tb-st) (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire))))
+         (ltok (if (vector? tb-st) (atomic-fxbox-ref (vector-ref tb-st 5) (memory-order acquire)) -1))
+         (obsn (if (vector? tb-st) (atomic-fxbox-ref (vector-ref tb-st 2) (memory-order acquire)) 0))
+         (eos? (and (fx>= ltok 0) (and (memv ltok (model-session-eos-ids rt)) #t))))
+    (if (not (natural-fork-trigger-b-frontier-valid?
+               (and (list? hdgs) #t) (if (list? hdgs) (length hdgs) 0) ltok eos? rem-toks obsn))
       #f
       (with-catch
         (lambda (e) (%record-fault! "trigger-b" e) #f)

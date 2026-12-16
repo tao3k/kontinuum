@@ -27,7 +27,7 @@
                  gpu-prog-emuu-kv-write-epoch gpu-prog-emuu-kv-compaction-epoch
                  gpu-prog-emuu-kv-prefix-epoch gpu-prog-emuu-kv-valid-prefix-floor
                  gpu-prog-set-emuu-kv-valid-prefix-floor!
-                 gpu-program-stage-slot gpu-prog-set-stage-slot!
+                 gpu-program-stage-slot gpu-prog-set-stage-slot! gpu-prog-runtime-bufs
                  gpu-program-last-plan-linear? gpu-program-last-plan-linear?-set!
                  gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
                  gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!)
@@ -49,8 +49,12 @@
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-certificate certified-super32-bank-set-certificate!
                  certified-super32-layer-slot certified-super32-bank-sync-rw-tag!)
+        (only-in :tao3k/kontinuum/runtime/decode/unified-wave-compiler
+                 compiled-tape-template? compiled-tape-template-n-dispatches
+                 compiled-tape-template-tape-u8
+                 clone-compiled-tape-template-rebind-handles)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-                 slot-prewarm-tier-plan)
+                 slot-prewarm-tier-plan tape-handle-rebind-admissible?)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
@@ -189,8 +193,47 @@
                   (set! (gpu-program-wave-save-recur-in? prog) #f)
                   (set! (gpu-program-wave-gdn-readonly? prog) 0)
                   (set-prefill-audit-exact! #f)
-                  ;; Prewarm `stage-slot = 1` (`toks-buf-alt`) across dyadic prefill widths
-                  (gpu-prog-set-stage-slot! prog 1)
+                  ;; O(1) `stage-slot = 0 -> 1` bijective handle-rebind clone (`SAC-23`):
+                  ;; reuses already-compiled `stage-slot = 0` prefill templates in ~1 ms
+                  ;; (byte-for-byte identical, fail-closed verification/fallback below).
+                  (gpu-prog-set-stage-slot! prog 0)
+                  (let* ((rb0   (gpu-prog-runtime-bufs prog))
+                         (tok0  (:- (vector-ref rb0 0) :fixnum))
+                         (plan0 (:- (vector-ref rb0 1) :fixnum))
+                         (oopp0 (:- (vector-ref rb0 8) :fixnum)))
+                    (gpu-prog-set-stage-slot! prog 1)
+                    (let* ((rb1   (gpu-prog-runtime-bufs prog))
+                           (tok1  (:- (vector-ref rb1 0) :fixnum))
+                           (plan1 (:- (vector-ref rb1 1) :fixnum))
+                           (oopp1 (:- (vector-ref rb1 8) :fixnum))
+                           (ht    (graph-tape-encoder-tape-cache tenc))
+                           (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
+                                    (if (and (fx>= oopp0 0) (fx>= oopp1 0))
+                                      (cons (cons oopp0 oopp1) base)
+                                      base)))
+                           (to-add '()))
+                      (hash-for-each
+                        (lambda (k tpl)
+                          (when (and (list? k) (fx>= (length k) 12)
+                                     (eq? (list-ref k 4) #f)
+                                     (equal? (list-ref k 10) tok0)
+                                     (compiled-tape-template? tpl)
+                                     (tape-handle-rebind-admissible?
+                                       (compiled-tape-template-n-dispatches tpl)
+                                       (u8vector-length (compiled-tape-template-tape-u8 tpl))
+                                       tok0 tok1 plan0 plan1 oopp0 oopp1))
+                            (let ((k1 (let rep ((xs k) (i 0))
+                                        (cond ((null? xs) '())
+                                              ((fx= i 10) (cons tok1 (cdr xs)))
+                                              (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
+                              (unless (hash-get ht k1)
+                                (set! to-add
+                                  (cons (cons k1 (clone-compiled-tape-template-rebind-handles tpl swaps))
+                                        to-add))))))
+                        ht)
+                      (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) to-add)))
+                  ;; Verify all 7 dyadic `stage-slot = 1` widths are cached (0-ms hits when cloned;
+                  ;; fail-closed compile fallback if any width was absent).
                   (run-m #f #f 64 0
                     (lambda ()
                       (for-each

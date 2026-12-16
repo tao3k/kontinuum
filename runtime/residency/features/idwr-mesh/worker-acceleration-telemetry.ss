@@ -35,7 +35,9 @@
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? trace-jit-bridge-stats)
         (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-                 graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses))
+                 graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses)
+        (only-in "slot-radix-prefix-ledger.ss"
+                 slot-radix-prefix-ledger? slot-radix-prefix-ledger-stats))
 
 (export
   worker-collect-acceleration-json
@@ -71,7 +73,8 @@
                                        (swap-mb : :fixnum := 0)
                                        (pressure : :fixnum := 0)
                                        (tenc-opt #f)
-                                       (nf-opt #f))
+                                       (nf-opt #f)
+                                       (rl-opt #f))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -169,6 +172,16 @@
                          ("reused_live_root" (and (vector-ref nf-opt 6) #t))
                          ("re_prefill_tokens" (vector-ref nf-opt 7)))
                    #f))
+         (rl-h   (if (slot-radix-prefix-ledger? rl-opt)
+                   (let ((st (slot-radix-prefix-ledger-stats rl-opt)))
+                     (hash ("branches_tracked" (%alist-ref st 'branches-tracked 0))
+                           ("max_branches" (%alist-ref st 'max-branches 16))
+                           ("lcp_hits" (%alist-ref st 'lcp-hits 0))
+                           ("cross_scope_rejects" (%alist-ref st 'cross-scope-rejects 0))
+                           ("cross_scope_hits" (%alist-ref st 'cross-scope-hits 0))
+                           ("evictions" (%alist-ref st 'evictions 0))
+                           ("anchors_pinned" (%alist-ref st 'anchors-pinned 0))))
+                   #f))
          (root   (hash ("active_layers" layers)
                        ("weight_wiring" wire-h)
                        ("swap_guard" swap-h))))
@@ -180,6 +193,7 @@
     (when tape-h (hash-put! root "tape_cache" tape-h))
     (when cmor-h (hash-put! root "certificate_morph" cmor-h))
     (when nf-h   (hash-put! root "natural_fork" nf-h))
+    (when rl-h   (hash-put! root "radix_ledger" rl-h))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

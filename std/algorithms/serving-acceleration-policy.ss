@@ -29,7 +29,10 @@
   natural-fork-stratum-anchor-blocks
   mcone-wave-requires-lmhead?
   slot-prewarm-tier-plan
-  natural-fork-radix-prefix-reusable?)
+  natural-fork-radix-prefix-reusable?
+  tape-handle-rebind-admissible?
+  natural-fork-trigger-b-frontier-valid?
+  radix-ledger-branch-lookup-admissible?)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -347,3 +350,71 @@
        (fx> lcp-len 0)
        (fx<= lcp-len live-kv-len)
        (not evict-pending?)))
+
+;; Pure SSOT `0-ULP` bijective handle-rebind admissibility guard (`SAC-23`) for
+;; O(1) `stage-slot = 0 -> 1` compiled tape-template cloning:
+;; requires positive dispatch count, complete 256B-record backing buffer,
+;; valid non-negative pairwise-disjoint `(tok0, tok1, plan0, plan1)` handles,
+;; and either absent OOPP pair (`oopp0 < 0 && oopp1 < 0`) or a disjoint pair.
+(def (tape-handle-rebind-admissible?
+       (n-dispatches : :fixnum)
+       (tape-bytes : :fixnum)
+       (tok0 : :fixnum)
+       (tok1 : :fixnum)
+       (plan0 : :fixnum)
+       (plan1 : :fixnum)
+       (oopp0 : :fixnum)
+       (oopp1 : :fixnum)) => :boolean
+  (let ((oopp-ok?
+          (or (and (fx< oopp0 0) (fx< oopp1 0))
+              (and (fx>= oopp0 0) (fx>= oopp1 0)
+                   (not (fx= oopp0 oopp1))
+                   (not (fx= oopp0 tok0)) (not (fx= oopp0 tok1))
+                   (not (fx= oopp0 plan0)) (not (fx= oopp0 plan1))
+                   (not (fx= oopp1 tok0)) (not (fx= oopp1 tok1))
+                   (not (fx= oopp1 plan0)) (not (fx= oopp1 plan1))))))
+    (and (fx> n-dispatches 0)
+         (fx>= tape-bytes (fx* n-dispatches 256))
+         (fx>= tok0 0) (fx>= tok1 0) (not (fx= tok0 tok1))
+         (fx>= plan0 0) (fx>= plan1 0) (not (fx= plan0 plan1))
+         (not (fx= tok0 plan0)) (not (fx= tok0 plan1))
+         (not (fx= tok1 plan0)) (not (fx= tok1 plan1))
+         oopp-ok?)))
+
+;; Pure SSOT `Trigger-B` mid-stream natural-fork frontier-commit guard (`SAC-24`):
+;; requires latched ready state, `W >= 2` outline headings, valid non-EOS last
+;; emitted uncommitted frontier token, `>= 48` remaining tokens, and `>= 1`
+;; observed `B = 1` token.
+(def (natural-fork-trigger-b-frontier-valid?
+       (ready? : :boolean)
+       (headings-count : :fixnum)
+       (last-tok : :fixnum)
+       (is-eos? : :boolean)
+       (rem-toks : :fixnum)
+       (observed-count : :fixnum)) => :boolean
+  (and ready?
+       (fx>= headings-count 2)
+       (fx>= last-tok 0)
+       (not is-eos?)
+       (fx>= rem-toks 48)
+       (fx> observed-count 0)))
+
+;; Constitutional Law 26 (`RC-1c`/`RC-1d`, `SAC-25`) live multi-branch host-RAM
+;; radix-prefix ledger lookup guard: admits branch LCP reuse ONLY within identical
+;; `(slot, epoch)` scope with valid positive `entry-lcp <= total-toks`, zero
+;; pending eviction, and bounded branch table occupancy `0 <= active <= max`.
+(def (radix-ledger-branch-lookup-admissible?
+       (req-slot : :fixnum)
+       (entry-slot : :fixnum)
+       (req-epoch : :fixnum)
+       (entry-epoch : :fixnum)
+       (entry-lcp : :fixnum)
+       (total-toks : :fixnum)
+       (evict-pending? : :boolean)
+       (max-branches : :fixnum)
+       (active-branches : :fixnum)) => :boolean
+  (and (natural-fork-radix-prefix-reusable?
+         req-slot entry-slot req-epoch entry-epoch entry-lcp total-toks evict-pending?)
+       (fx> max-branches 0)
+       (fx>= active-branches 0)
+       (fx<= active-branches max-branches)))

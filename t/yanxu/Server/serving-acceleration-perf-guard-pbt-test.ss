@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/testing/macros
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
         :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
         :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
@@ -34,6 +34,7 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/unified-wave-compiler
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/holographic-router-tap
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
@@ -42,7 +43,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/weight-wiring-scheduler
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-natural-fork-bridge)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-natural-fork-bridge
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-radix-prefix-ledger)
 
 (export serving-acceleration-perf-guard-pbt-test
         resumable-wiring-and-holographic-moe-perf-spec-test)
@@ -450,4 +452,91 @@
       (check (natural-fork-radix-prefix-reusable? 1 1 3 4 64 128 #f) => #f)
       (check (natural-fork-radix-prefix-reusable? 1 1 3 3 0 128 #f) => #f)
       (check (natural-fork-radix-prefix-reusable? 1 1 3 3 129 128 #f) => #f)
-      (check (natural-fork-radix-prefix-reusable? 1 1 3 3 64 128 #t) => #f))))
+      (check (natural-fork-radix-prefix-reusable? 1 1 3 3 64 128 #t) => #f))
+
+    (test-case "10. SAC-23 O(1) stage-slot bijective handle-rebind clone is byte-exact and immutable"
+      (check (tape-handle-rebind-admissible? 2 512 10 11 20 21 30 31) => #t)
+      (check (tape-handle-rebind-admissible? 2 512 10 11 20 21 -1 -1) => #t)
+      (check (tape-handle-rebind-admissible? 0 512 10 11 20 21 -1 -1) => #f)
+      (check (tape-handle-rebind-admissible? 2 511 10 11 20 21 -1 -1) => #f)
+      (check (tape-handle-rebind-admissible? 2 512 10 10 20 21 -1 -1) => #f)
+      (check (tape-handle-rebind-admissible? 2 512 10 11 20 10 -1 -1) => #f)
+      (check (tape-handle-rebind-admissible? 2 512 10 11 20 21 30 -1) => #f)
+      (let ((src-u8 (make-u8vector 512 0))
+            (ref-u8 (make-u8vector 512 0)))
+        ;; Record 0 (TG): 4 bufs: weight(#x10000005), tok(10->11), plan(20->21), oopp(30->31)
+        (u8-put-u32-le! src-u8 0 0) (u8vector-set! src-u8 40 4)
+        (u8-put-u32-le! src-u8 44 #x10000005) (u8-put-u32-le! src-u8 48 10)
+        (u8-put-u32-le! src-u8 52 20)         (u8-put-u32-le! src-u8 56 30)
+        ;; Record 1 (indirect, kind=2): indir-buf=30->31, 1 buf=20->21
+        (u8-put-u32-le! src-u8 256 2) (u8-put-u32-le! src-u8 288 30)
+        (u8vector-set! src-u8 296 1)  (u8-put-u32-le! src-u8 300 20)
+        ;; Expected stage-slot=1 reference
+        (u8-put-u32-le! ref-u8 0 0) (u8vector-set! ref-u8 40 4)
+        (u8-put-u32-le! ref-u8 44 #x10000005) (u8-put-u32-le! ref-u8 48 11)
+        (u8-put-u32-le! ref-u8 52 21)         (u8-put-u32-le! ref-u8 56 31)
+        (u8-put-u32-le! ref-u8 256 2) (u8-put-u32-le! ref-u8 288 31)
+        (u8vector-set! ref-u8 296 1)  (u8-put-u32-le! ref-u8 300 21)
+        (let* ((tpl    (make-compiled-tape-template
+                         src-u8 2 (u32vector 176) (u32vector) (u32vector) 64 256 8 9 0))
+               (cloned (clone-compiled-tape-template-rebind-handles
+                         tpl '((10 . 11) (20 . 21) (30 . 31)))))
+          (check (equal? (compiled-tape-template-tape-u8 cloned) ref-u8) => #t)
+          ;; Source template must remain 100% immutable!
+          (check (u8-ref-u32-le src-u8 48) => 10)
+          (check (u8-ref-u32-le src-u8 288) => 30))))
+
+    (test-case "11. SAC-24 Trigger-B burst frontier tracking & fail-closed admission"
+      (check (natural-fork-trigger-b-frontier-valid? #t 3 402 #f 120 4) => #t)
+      (check (natural-fork-trigger-b-frontier-valid? #f 3 402 #f 120 4) => #f)
+      (check (natural-fork-trigger-b-frontier-valid? #t 1 402 #f 120 4) => #f)
+      (check (natural-fork-trigger-b-frontier-valid? #t 3 -1  #f 120 4) => #f)
+      (check (natural-fork-trigger-b-frontier-valid? #t 3 402 #t 120 4) => #f)
+      (check (natural-fork-trigger-b-frontier-valid? #t 3 402 #f 47  4) => #f)
+      (check (natural-fork-trigger-b-frontier-valid? #t 3 402 #f 120 0) => #f)
+      ;; Simulate multi-token speculative burst: token 401 latches headings, token 402 follows in same burst!
+      (let ((tb (vector #t 96 (make-atomic-fxbox 0) (make-atomic-box '()) (make-atomic-box #f) (make-atomic-fxbox -1))))
+        (slot-natural-fork-observe-b1-token! tb 400 "1. Metal Unified Memory\n2. KV Cache Reuse\n")
+        (slot-natural-fork-observe-b1-token! tb 401 "\n")
+        (check (slot-natural-fork-trigger-b-ready? tb) => #t)
+        (check (atomic-fxbox-ref (vector-ref tb 5) (memory-order acquire)) => 401)
+        (slot-natural-fork-observe-b1-token! tb 402 "Summary")
+        ;; Frontier MUST advance to 402 (never frozen on 401!)
+        (check (atomic-fxbox-ref (vector-ref tb 5) (memory-order acquire)) => 402)
+        (check (atomic-fxbox-ref (vector-ref tb 2) (memory-order acquire)) => 3)))
+
+    (test-case "12. SAC-25 Law 26 live multi-branch Host-RAM radix-prefix ledger & telemetry"
+      (check (radix-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #f 16 2) => #t)
+      (check (radix-ledger-branch-lookup-admissible? 1 2 0 0 12 64 #f 16 2) => #f)
+      (check (radix-ledger-branch-lookup-admissible? 1 1 0 1 12 64 #f 16 2) => #f)
+      (check (radix-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #t 16 2) => #f)
+      (check (radix-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #f 2  3) => #f)
+      (let ((lg (create-slot-radix-prefix-ledger 2)))
+        ;; Branch A on (slot=1, epoch=0)
+        (slot-radix-prefix-ledger-record-and-project! lg 1 1 0 0 '(10 20 30 40) '(32) 0 64 #f)
+        ;; Branch B on (slot=1, epoch=0)
+        (slot-radix-prefix-ledger-record-and-project! lg 1 1 0 0 '(70 80 90) '() 0 64 #f)
+        ;; Switch back to Branch A extension -> MUST hit Branch A and inherit boundary 32!
+        (let-values (((bnds lcp)
+                      (slot-radix-prefix-ledger-record-and-project!
+                        lg 1 1 0 0 '(10 20 30 40 50 60) '() 4 96 #f)))
+          (check (>= lcp 4) => #t)
+          (check (and (member 32 bnds) #t) => #t))
+        ;; Cross-slot (slot=2) & cross-epoch (epoch=1) probes MUST reject with 0 cross-scope hits!
+        (let-values (((_b1 l1) (slot-radix-prefix-ledger-record-and-project! lg 2 2 0 0 '(10 20 30) '() 0 64 #f))
+                     ((_b2 l2) (slot-radix-prefix-ledger-record-and-project! lg 1 1 1 1 '(10 20 30) '() 0 64 #f)))
+          (check l1 => 0)
+          (check l2 => 0))
+        ;; Telemetry JSON carries radix_ledger cleanly <= 4096 B with cross_scope_hits == 0
+        (let* ((st  (slot-radix-prefix-ledger-stats lg))
+               (u8  (worker-collect-acceleration-json #f #f #f 0 1024 0 0 #f 0 0 #f #f lg))
+               (obj (worker-decode-acceleration-json u8))
+               (rl  (and (hash-table? obj) (hash-get obj "radix_ledger"))))
+          (check (<= (cdr (assq 'branches-tracked st)) 2) => #t)
+          (check (>= (cdr (assq 'lcp-hits st)) 1) => #t)
+          (check (>= (cdr (assq 'cross-scope-rejects st)) 2) => #t)
+          (check (cdr (assq 'cross-scope-hits st)) => 0)
+          (check (>= (cdr (assq 'evictions st)) 1) => #t)
+          (check (<= (u8vector-length u8) 4096) => #t)
+          (check (hash-table? rl) => #t)
+          (check (hash-get rl "cross_scope_hits") => 0))))))
