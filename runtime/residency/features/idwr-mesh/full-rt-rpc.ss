@@ -41,6 +41,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate ArgmaxInvariantCert.)
         "worker-acceleration-telemetry.ss"
         "slot-tape-prewarm-bridge.ss"
+        "slot-natural-fork-bridge.ss"
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
@@ -165,6 +166,9 @@
           (let ((tenc (and cur-rt (make-metal-tape-encoder (model-session-graph cur-rt)))))
             (%full-rt-rpc-step! "swap-c4-free" (lambda () (c4-rewriter-stack-free-owned! cur-c4 tenc))))
           (set! (full-rt-worker-ctx-c4-stack st) #f)))
+      (slot-natural-fork-release-pool! (full-rt-worker-ctx-mimo-gdn-pool st))
+      (set! (full-rt-worker-ctx-mimo-gdn-pool st) #f)
+      (set! (full-rt-worker-ctx-actuator st) #f)
       (when cur-rt
         (%full-rt-rpc-step! "swap-session-close" (lambda () (model-session-close! cur-rt)))
         (set! (full-rt-worker-ctx-rt st) #f))
@@ -209,8 +213,9 @@
                        (c4-rewriter-stack-attach-live-four-dim!
                          c4 prog tenc (%live-avail-ram-mb) 8192
                          allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
+               (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                (_pw  (unless allow-sync-pack?
-                       (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: #f)))
+                       (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: #f gdn-pool-opt: pool)))
                (act  (make-metal-wave-actuator prog))
                (b    (make-actuator-decode-backend
                        act
@@ -222,6 +227,8 @@
                        #f
                        #f
                        use-span?)))
+          (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
+          (set! (full-rt-worker-ctx-actuator st) act)
           (set! (full-rt-worker-ctx-c4-stack st) c4)
           (set! (full-rt-worker-ctx-backend st) b)
           b))))
@@ -467,26 +474,31 @@
                         (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
                         0 64 conn)
                       (force-output conn)
-                      ;; 2. Stream tokens via Span-First, Epistemic, or modular decode engine
-                      (let* ((emit-token!
+                      ;; 2. Stream tokens via Span-First, Epistemic, or K=1 StreamingNaturalFork + modular decode engine
+                      (let* ((append-frame!
+                              (lambda (tok-id buf off len)
+                                (unless (atomic-box-ref broken?)
+                                  (let* ((st-i (atomic-box-ref step-box)) (need (+ 64 len))
+                                         (hdr  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+ (list tok-id st-i len (atomic-box-ref wave-rss)))))
+                                    (atomic-box-set! step-box (+ st-i 1))
+                                    (atomic-box-update! (.@ host step-cnt-box) (lambda (cur) (+ cur 1)))
+                                    (when (> (+ (atomic-box-ref wave-pos) need) 24576) (flush-wave!))
+                                    (unless (atomic-box-ref broken?)
+                                      (let ((wo (atomic-box-ref wave-pos)))
+                                        (subu8vector-move! hdr 0 64 wave-buf wo)
+                                        (when (> len 0) (subu8vector-move! buf off (+ off len) wave-buf (+ wo 64)))
+                                        (atomic-box-set! wave-pos (+ wo need))))))))
+                             (emit-text-str! (lambda (txt) (slot-natural-fork-emit-text! txt broken? (lambda (u8 off len) (append-frame! 0 u8 off len)) flush-wave!)))
+                             (nf-box (make-atomic-box #f))
+                             (tb-st  (slot-natural-fork-make-trigger-b-state prog turns-str max-toks temp think-val strat-nm))
+                             (emit-token!
                               (lambda (tok-id)
                                 (atomic-box-update! emitted-rev (lambda (cur) (cons tok-id cur)))
                                 (unless (atomic-box-ref broken?)
-                                  (let* ((st-i (atomic-box-ref step-box))
-                                         (plen (model-session-decode-token->utf8! rt tok-id #f out-u8))
-                                         (need (+ 64 plen))
-                                         (hdr  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
-                                                 (list tok-id st-i plen (atomic-box-ref wave-rss)))))
-                                    (atomic-box-set! step-box (+ st-i 1))
-                                    (atomic-box-update! (.@ host step-cnt-box) (lambda (cur) (+ cur 1)))
-                                    (when (> (+ (atomic-box-ref wave-pos) need) 24576)
-                                      (flush-wave!))
-                                    (unless (atomic-box-ref broken?)
-                                      (let ((off (atomic-box-ref wave-pos)))
-                                        (subu8vector-move! hdr 0 64 wave-buf off)
-                                        (when (> plen 0)
-                                          (subu8vector-move! out-u8 0 plen wave-buf (+ off 64)))
-                                        (atomic-box-set! wave-pos (+ off need))))))))
+                                  (let ((plen (model-session-decode-token->utf8! rt tok-id #f out-u8)))
+                                    (when (> plen 0)
+                                      (slot-natural-fork-observe-b1-token! tb-st tok-id (utf8->string (subu8vector out-u8 0 plen))))
+                                    (append-frame! tok-id out-u8 0 plen)))))
                              (use-pb? (or (string=? strat-nm "epistemic")
                                           (string=? strat-nm "forced-first")))
                              (tel-summary
@@ -525,29 +537,48 @@
                                      (inexact->exact (round (* (epistemic-decode-telemetry-nsr ep-tel) 100.0)))
                                      (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
                                 (else
-                                 (let* ((eng (make-decode-engine strat bk))
-                                        (c4  (full-rt-worker-ctx-c4-stack st))
-                                        (cb  (and (c4-rewriter-stack? c4)
-                                                  (create-entropy-certificate-bridge
-                                                    caller-floor: ArgmaxInvariantCert.
-                                                    cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
-                                                    holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
-                                                    tenc-opt: (make-metal-tape-encoder prog))))
-                                        (_tj (decode-engine-attach-trace-jit-bridge! eng (full-rt-worker-ensure-trace-jit-locked! st)))
-                                        (_es (when (c4-rewriter-stack? c4)
-                                               (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
-                                        (_cb (when cb (entropy-certificate-bridge-reset! cb) (decode-engine-attach-cert-bridge! eng cb)))
-                                        (tel (decode-engine-run! eng (model-session-next-input-tok rt) (model-session-last-prompt-ids rt)
-                                                                 max-toks temp seed emit-token! flush-wave!)))
-                                   (vector (decode-telemetry-tokens-emitted tel) (decode-telemetry-waves tel)
-                                           (decode-telemetry-draft-proposed tel) (decode-telemetry-draft-accepted tel)
-                                           (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
-                                           (inexact->exact (round (decode-telemetry-elapsed-ms tel)))
-                                           (decode-engine-entropy-governor eng) cb)))))
+                                 (let* ((tenc (make-metal-tape-encoder prog))
+                                        (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
+                                        (nf-a (slot-natural-fork-try-trigger-a!
+                                                rt prog tenc turns-str first-in-tok max-toks temp think-val strat-nm pool)))
+                                   (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
+                                   (if (vector? nf-a)
+                                     (begin
+                                       (atomic-box-set! nf-box nf-a)
+                                       (emit-text-str! (vector-ref nf-a 0))
+                                       (slot-natural-fork-summary-vec nf-a 0 0 0.0 0 0 #f #f))
+                                     (let* ((eng (make-decode-engine strat bk))
+                                            (c4  (full-rt-worker-ctx-c4-stack st))
+                                            (cb  (and (c4-rewriter-stack? c4)
+                                                      (create-entropy-certificate-bridge
+                                                        caller-floor: ArgmaxInvariantCert.
+                                                        cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
+                                                        holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
+                                                        tenc-opt: tenc)))
+                                            (_tj (decode-engine-attach-trace-jit-bridge! eng (full-rt-worker-ensure-trace-jit-locked! st)))
+                                            (_es (when (c4-rewriter-stack? c4) (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
+                                            (_cb (when cb (entropy-certificate-bridge-reset! cb) (decode-engine-attach-cert-bridge! eng cb)))
+                                            (tel (decode-engine-run! eng first-in-tok (model-session-last-prompt-ids rt)
+                                                                     max-toks temp seed emit-token! flush-wave! #f
+                                                                     (lambda () (slot-natural-fork-trigger-b-ready? tb-st))))
+                                            (em0 (decode-telemetry-tokens-emitted tel))
+                                            (nf-b (and (slot-natural-fork-trigger-b-ready? tb-st)
+                                                       (slot-natural-fork-exec-trigger-b! rt prog tenc tb-st (max 0 (- max-toks em0)) pool))))
+                                       (if (vector? nf-b)
+                                         (begin
+                                           (atomic-box-set! nf-box nf-b)
+                                           (emit-text-str! (string-append "\n\n" (vector-ref nf-b 0)))
+                                           (slot-natural-fork-summary-vec
+                                             nf-b em0 (decode-telemetry-waves tel) (decode-telemetry-elapsed-ms tel)
+                                             (decode-telemetry-draft-proposed tel) (decode-telemetry-draft-accepted tel)
+                                             (decode-engine-entropy-governor eng) cb))
+                                         (vector em0 (decode-telemetry-waves tel) (decode-telemetry-draft-proposed tel) (decode-telemetry-draft-accepted tel)
+                                                 (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
+                                                 (inexact->exact (round (decode-telemetry-elapsed-ms tel)))
+                                                 (decode-engine-entropy-governor eng) cb))))))))
                              ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
                              (_kv-sync (unless use-span?
-                                         (%sync-stream-live-kv-locked!
-                                           st pos-before first-in-tok (atomic-box-ref emitted-rev))))
+                                         (%sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
                              (eos-len (if (atomic-box-ref broken?) 0
                                           (model-session-decode-token->utf8! rt 0 #t out-u8)))
                              (rss-end (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
@@ -571,7 +602,7 @@
                                  (cb-opt    (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                  (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st))
                                                          ((swp prs) (%live-swap-pressure)))
-                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog))))
+                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box))))
                                  (meta-len  (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn

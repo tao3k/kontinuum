@@ -25,6 +25,7 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits)
+        :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
         :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
         :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
@@ -40,7 +41,8 @@
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/weight-wiring-scheduler
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-natural-fork-bridge)
 
 (export serving-acceleration-perf-guard-pbt-test
         resumable-wiring-and-holographic-moe-perf-spec-test)
@@ -166,7 +168,18 @@
           (and (dyadic-prefill-tiling-plan-admitted? pl)
                (= (dyadic-prefill-tiling-plan-sum-tokens pl) 395)
                (<= (dyadic-prefill-tiling-plan-max-chunk-emitted pl) 64)
-               (= (dyadic-prefill-batch-class 19) 32)))))))
+               (= (dyadic-prefill-batch-class 19) 32)))))
+    (benchmark "natural-fork-turn-admissible? + hole-budget policy < 25 us/op" (spec)
+      (iters: 2000) (warmup: 200) (samples: 5)
+      (max-us-per-op: 25.0)
+      (setup: () #f)
+      (op: (_fx)
+        (and (natural-fork-turn-admissible? #f #f #f 64 256 128 8192)
+             (not (natural-fork-turn-admissible? #t #f #f 64 256 128 8192))
+             (not (natural-fork-turn-admissible? #f #t #f 64 256 128 8192))
+             (not (natural-fork-turn-admissible? #f #f #t 64 256 128 8192))
+             (= (natural-fork-hole-token-budget 256 4 2048) 64)
+             (= (natural-fork-hole-token-budget 256 1 2048) 0))))))
 
 (def (%build-synth-moe-prog (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum))
   (let ((prog (gpu-prog-create #f 256)))
@@ -361,4 +374,31 @@
                 (check (hash-get tc "hit_rate_pct") => 100.0))))
           (lambda ()
             (c4-rewriter-stack-free-owned! c4 tenc)
-            (gpu-prog-close! prog)))))))
+            (gpu-prog-close! prog)))))
+
+    (test-case "9. Constitutional 54.02 K=1 StreamingNaturalFork policy, observer & telemetry <= 4096 B"
+      (reset-slot-natural-fork-fault-count!)
+      (check (natural-fork-turn-admissible? #f #f #f 48 256 120 4096) => #t)
+      (check (natural-fork-turn-admissible? #t #f #f 48 256 120 4096) => #f)
+      (check (natural-fork-turn-admissible? #f #t #f 48 256 120 4096) => #f)
+      (check (natural-fork-turn-admissible? #f #f #t 48 256 120 4096) => #f)
+      (check (natural-fork-turn-admissible? #f #f #f 48 32 120 4096) => #f)
+      (check (natural-fork-turn-admissible? #f #f #f 48 256 3900 4096) => #f)
+      (check (natural-fork-hole-token-budget 256 4 2048) => 64)
+      (check (natural-fork-hole-token-budget 256 8 2048) => 32)
+      (check (natural-fork-hole-token-budget 256 1 2048) => 0)
+      (check (natural-fork-hole-token-budget 32 4 2048) => 0)
+      (let* ((wire (string-append "\x01;system\x02;Be brief.\x01;user\x02;1. Compare Metal\n2. Compare Vulkan\n3. Compare CUDA"))
+             (up   (slot-natural-fork-extract-user-prompt wire))
+             (nf-v (vector "assembled" 128 32 4 0.59 4.03 #t 0 120 12.5 'prompt-enumerated))
+             (u8   (worker-collect-acceleration-json #f #f #f 512 1024 512 1 #f 0 0 #f nf-v))
+             (obj  (worker-decode-acceleration-json u8))
+             (nf   (and (hash-table? obj) (hash-get obj "natural_fork"))))
+        (check (string=? up "1. Compare Metal\n2. Compare Vulkan\n3. Compare CUDA") => #t)
+        (check (<= (u8vector-length u8) 4096) => #t)
+        (check (hash-table? nf) => #t)
+        (check (hash-get nf "trigger") => "prompt-enumerated")
+        (check (hash-get nf "lanes") => 4)
+        (check (hash-get nf "reused_live_root") => #t)
+        (check (hash-get nf "re_prefill_tokens") => 0)
+        (check (slot-natural-fork-fault-count) => 0)))))

@@ -366,6 +366,7 @@
         "features/idwr-mesh/weight-wiring-scheduler"
         "features/idwr-mesh/worker-acceleration-telemetry"
         "features/idwr-mesh/slot-tape-prewarm-bridge"
+        "features/idwr-mesh/slot-natural-fork-bridge"
         "features/idwr-mesh/full-rt-span-bridge"
         "features/idwr-mesh/full-rt-rpc"
         "features/online-cut-policy/policy"

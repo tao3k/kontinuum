@@ -19,7 +19,9 @@
   trace-jit-graft-budget
   trace-jit-observe-admissible?
   serving-acceleration-tier-mask
-  weight-prefetch-stride-offsets)
+  weight-prefetch-stride-offsets
+  natural-fork-turn-admissible?
+  natural-fork-hole-token-budget)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -134,3 +136,37 @@
                  (if (fx> off prev)
                    (lp (fx+ i 1) off (cons off acc))
                    (lp (fx+ i 1) prev acc)))))))))))
+
+;; Admit live `K = 1` zero-prompt `StreamingNaturalFork` (`Trigger A / Trigger B`)
+;; ONLY on deterministic, non-thinking, non-b1-baseline turns with positive prompt
+;; length, sufficient token budget (`>= 64`), and KV room (`pos + max-toks < max-seq`).
+(def (natural-fork-turn-admissible?
+       (stoch? : :boolean)
+       (think-mode? : :boolean)
+       (b1-only? : :boolean)
+       (prompt-len : :fixnum)
+       (max-toks : :fixnum)
+       (kv-pos : :fixnum)
+       (max-seq : :fixnum))
+  => :boolean
+  (and (not stoch?)
+       (not think-mode?)
+       (not b1-only?)
+       (fx> prompt-len 0)
+       (fx>= max-toks 64)
+       (fx>= kv-pos 0)
+       (fx< (fx+ kv-pos max-toks) max-seq)))
+
+;; Bounded per-hole token budget for `W >= 2` parallel `M-Cone` lanes inside
+;; remaining response budget `rem-toks` and KV headroom `kv-headroom`.
+(def (natural-fork-hole-token-budget
+       (rem-toks : :fixnum)
+       (eff-lanes : :fixnum)
+       (kv-headroom : :fixnum))
+  => :fixnum
+  (if (or (fx<= rem-toks 0) (fx< eff-lanes 2) (fx<= kv-headroom 0))
+    0
+    (let* ((per-rem (fxquotient rem-toks eff-lanes))
+           (per-kv  (fxmax 0 (fx- (fxquotient kv-headroom eff-lanes) 24)))
+           (capped  (fxmin 64 (fxmin per-rem per-kv))))
+      (if (fx>= capped 16) capped 0))))

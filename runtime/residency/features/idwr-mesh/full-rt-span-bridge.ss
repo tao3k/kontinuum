@@ -27,6 +27,7 @@
                  +dyadic-prefill-max-chunk+)
         "weight-wiring-scheduler.ss"
         "slot-tape-prewarm-bridge.ss"
+        "slot-natural-fork-bridge.ss"
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -130,7 +131,9 @@
    trace-jit
    (trace-jit-slot    : :fixnum)
    (trace-jit-vocab   : :fixnum)
-   wiring)
+   wiring
+   actuator
+   mimo-gdn-pool)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -142,7 +145,7 @@
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
-      (create-weight-wiring-state))))
+      (create-weight-wiring-state) #f #f)))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -285,11 +288,22 @@
           (let ((tenc (and w.rt (make-metal-tape-encoder (model-session-graph w.rt)))))
             (%full-rt-span-cleanup-step! "free-c4-stack" (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
           (set! w.c4-stack #f))
+        (slot-natural-fork-release-pool! w.mimo-gdn-pool)
+        (set! w.mimo-gdn-pool #f)
+        (set! w.actuator #f)
         (when w.rt
           (%full-rt-span-cleanup-step! "close-session" (lambda () (model-session-close! w.rt)))
           (set! w.rt #f))
         (set! w.active-slot 0)
         (set! w.backend #f)))))
+
+(def (%frt-ack-super32-rewind! (w : full-rt-worker-ctx) (res-len : :fixnum)) => :void
+  (let* ((c4   (full-rt-worker-ctx-c4-stack w))
+         (cs32 (and (c4-rewriter-stack? c4)
+                    (c4-rewriter-stack-active-certified-super32 c4))))
+    (when (certified-super32-bank? cs32)
+      (certified-super32-bank-acknowledge-prefix-rewind! cs32 res-len)))
+  (void))
 
 ;; Zero-reset LCP KV+GDN multi-turn chat prefill inside `ResidencyWaveGuard`.
 ;; Returns `(values total-prompt-toks saved-toks)` or `(values -99 0)` on breaker denial.
@@ -378,6 +392,7 @@
                                            (full-rt-worker-ctx-prefix-slot-epoch w))))
                              (if (fx= (:- rc :fixnum) 0)
                                (begin
+                                 (%frt-ack-super32-rewind! w clen)
                                  (atomic-box-set! wbox 0)
                                  (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids clen clen #f)))
                                    (cons (:- tot :fixnum) (:- sv :fixnum))))
@@ -393,6 +408,7 @@
                                            (full-rt-worker-ctx-mt-slot-epoch w))))
                              (if (fx= (:- rc :fixnum) 0)
                                (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
+                                 (%frt-ack-super32-rewind! w mt-len)
                                  (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                                  (let-values (((tot sv)
                                                (model-session-continue-encoded-with-anchor!
@@ -406,11 +422,7 @@
                           ((or live-ex? gqa-rw?)
                            (when gqa-rw?
                              (gpu-prog-set-pos! prog live-lcp)
-                             (let* ((c4   (full-rt-worker-ctx-c4-stack w))
-                                    (cs32 (and (c4-rewriter-stack? c4)
-                                               (c4-rewriter-stack-active-certified-super32 c4))))
-                               (when (certified-super32-bank? cs32)
-                                 (certified-super32-bank-acknowledge-prefix-rewind! cs32 live-lcp))))
+                             (%frt-ack-super32-rewind! w live-lcp))
                            (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
                              (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                              (let-values (((tot sv)
@@ -424,6 +436,7 @@
                                            (full-rt-worker-ctx-prefix-slot-epoch w))))
                              (if (fx= (:- rc :fixnum) 0)
                                (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
+                                 (%frt-ack-super32-rewind! w clen)
                                  (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                                  (let-values (((tot sv)
                                                (model-session-continue-encoded-with-anchor!
@@ -775,9 +788,12 @@
     (if (and rt (c4-rewriter-stack? c4))
       (let* ((prog (model-session-graph rt))
              (tenc (make-metal-tape-encoder prog))
+             (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
              (up?  (rewriter-stack-upgrade-deferred-arena!
                      c4 prog tenc active-turns avail-ram-mb floor-ram-mb
                      allow-sync-pack?: #t swap-used-mb: swap-used-mb pressure-level: pressure-level)))
-        (slot-prewarm-after-upgrade! prog tenc c4 up?)
+        (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
+        (slot-natural-fork-enable-pruner-quiescent! (full-rt-worker-ctx-actuator st) active-turns avail-ram-mb floor-ram-mb)
+        (slot-prewarm-after-upgrade! prog tenc c4 up? gdn-pool-opt: pool)
         up?)
       #f)))

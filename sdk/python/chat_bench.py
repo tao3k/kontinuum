@@ -426,6 +426,13 @@ def _print_acceleration_summary(base_url: str) -> None:
         misses = tc.get("misses", 0)
         pct = tc.get("hit_rate_pct", 100.0)
         parts.append(f"tape=({hits}/{hits + misses} {pct:.1f}%, miss={misses})")
+    nf = accel.get("natural_fork")
+    if isinstance(nf, dict):
+        parts.append(
+            f"mcone=({nf.get('trigger')}, W={nf.get('lanes', 1)}, "
+            f"bpat={nf.get('bpat_gb', 0.0)}GB/{nf.get('bpat_reduction_x', 1.0)}x, "
+            f"rpf={nf.get('re_prefill_tokens', 0)})"
+        )
     wire = accel.get("weight_wiring")
     if isinstance(wire, dict):
         res_n = wire.get("resumes", 0)
@@ -852,6 +859,8 @@ def run_chat_session(
             print()
         fr_tag = f" | finish={fin_reason}" if fin_reason else ""
         print(f"\n[speed] model={model} | {format_stats(pt, ct, ttft_s, total_s, stream, exact)}{fr_tag}")
+        if is_idwr:
+            _print_acceleration_summary(base_url)
         if fin_reason == "length":
             print("[note] output reached max_tokens; pass --max-tokens N (e.g. 4096) for longer replies.")
         return 0

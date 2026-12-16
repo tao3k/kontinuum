@@ -65,6 +65,25 @@ def servingAccelerationTierMask (ssf mimo q4 pvm jit : Bool) : Nat :=
   (if pvm then 8 else 0) +
   (if jit then 16 else 0)
 
+def naturalForkTurnAdmissible
+    (stoch thinkMode b1Only : Bool)
+    (promptLen maxToks kvPos maxSeq : Nat) : Bool :=
+  (!stoch) &&
+  (!thinkMode) &&
+  (!b1Only) &&
+  decide (promptLen > 0) &&
+  decide (maxToks >= 64) &&
+  decide (kvPos + maxToks < maxSeq)
+
+def naturalForkHoleTokenBudget (remToks effLanes kvHeadroom : Nat) : Nat :=
+  if decide (remToks = 0) || decide (effLanes < 2) || decide (kvHeadroom = 0) then
+    0
+  else
+    let perRem := remToks / effLanes
+    let perKv  := (kvHeadroom / effLanes) - 24
+    let capped := min 64 (min perRem perKv)
+    if decide (capped >= 16) then capped else 0
+
 /-! ## 2. Unbounded Universal Safety Theorems -/
 
 /-- Theorem SAC-1: MoE models NEVER trigger deferred dense arena packing. -/
@@ -143,6 +162,64 @@ theorem arena_upgrade_strictly_increases_tier_mask (ssf mimo jit : Bool) :
     servingAccelerationTierMask ssf mimo true true jit =
     servingAccelerationTierMask ssf mimo false false jit + 12 := by
   cases ssf <;> cases mimo <;> cases jit <;> decide
+
+/-- Theorem SAC-11: Stochastic, thinking, or `b1-baseline` turns ALWAYS fail closed for natural-fork M-Cone. -/
+theorem natural_fork_non_det_or_think_fail_closed
+    (stoch thinkMode b1Only : Bool) (promptLen maxToks kvPos maxSeq : Nat)
+    (hBlock : stoch = true ∨ thinkMode = true ∨ b1Only = true) :
+    naturalForkTurnAdmissible stoch thinkMode b1Only promptLen maxToks kvPos maxSeq = false := by
+  rcases hBlock with rfl | rfl | rfl <;> simp [naturalForkTurnAdmissible]
+
+/-- Theorem SAC-12: KV overflow, empty prompt, or sub-64 token budget ALWAYS fails closed. -/
+theorem natural_fork_kv_or_budget_fail_closed
+    (stoch thinkMode b1Only : Bool) (promptLen maxToks kvPos maxSeq : Nat)
+    (hBlock : promptLen = 0 ∨ maxToks < 64 ∨ kvPos + maxToks >= maxSeq) :
+    naturalForkTurnAdmissible stoch thinkMode b1Only promptLen maxToks kvPos maxSeq = false := by
+  rcases hBlock with rfl | hTok | hKv
+  · simp [naturalForkTurnAdmissible]
+  · have hNot : ¬ (maxToks >= 64) := by omega
+    simp [naturalForkTurnAdmissible, hNot]
+  · have hNot : ¬ (kvPos + maxToks < maxSeq) := by omega
+    simp [naturalForkTurnAdmissible, hNot]
+
+/-- Theorem SAC-13: Admitted natural-fork per-hole token budget is strictly bounded by `[16..64]`
+and never exceeds remaining response budget or reserved KV lane headroom. -/
+theorem natural_fork_hole_budget_bounded (remToks effLanes kvHeadroom : Nat) :
+    let b := naturalForkHoleTokenBudget remToks effLanes kvHeadroom
+    b ≤ 64 ∧
+    (effLanes < 2 → b = 0) ∧
+    (b > 0 → 16 ≤ b ∧ b * effLanes ≤ remToks ∧ (b + 24) * effLanes ≤ kvHeadroom) := by
+  dsimp only [naturalForkHoleTokenBudget]
+  split
+  · next hCond =>
+    refine ⟨Nat.zero_le _, fun _ => rfl, fun h => by omega⟩
+  · next hNot =>
+    have hLanes : effLanes ≥ 2 := by
+      by_cases hLt : effLanes < 2
+      · exfalso; apply hNot; simp [hLt]
+      · omega
+    split
+    · next hGe16 =>
+      have hCap64 : min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) ≤ 64 :=
+        Nat.min_le_left _ _
+      have hCapRem : min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) ≤ remToks / effLanes :=
+        Nat.le_trans (Nat.min_le_right _ _) (Nat.min_le_left _ _)
+      have hCapKv : min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) ≤ kvHeadroom / effLanes - 24 :=
+        Nat.le_trans (Nat.min_le_right _ _) (Nat.min_le_right _ _)
+      have hGe16' : 16 ≤ min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) :=
+        of_decide_eq_true hGe16
+      have hMulRem : min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) * effLanes ≤ remToks := by
+        calc min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) * effLanes
+            ≤ (remToks / effLanes) * effLanes := Nat.mul_le_mul_right effLanes hCapRem
+          _ ≤ remToks := Nat.div_mul_le_self remToks effLanes
+      have hKvAdd : min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) + 24 ≤ kvHeadroom / effLanes := by
+        omega
+      have hMulKv : (min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) + 24) * effLanes ≤ kvHeadroom := by
+        calc (min 64 (min (remToks / effLanes) (kvHeadroom / effLanes - 24)) + 24) * effLanes
+            ≤ (kvHeadroom / effLanes) * effLanes := Nat.mul_le_mul_right effLanes hKvAdd
+          _ ≤ kvHeadroom := Nat.div_mul_le_self kvHeadroom effLanes
+      exact ⟨hCap64, fun hLt => by omega, fun _ => ⟨hGe16', hMulRem, hMulKv⟩⟩
+    · refine ⟨Nat.zero_le _, fun _ => rfl, fun h => by omega⟩
 
 /-! ## 3. Kernel-Verified `BackwardSearch` Reverse-Thinking Refutation -/
 
@@ -242,6 +319,9 @@ bind_code_contract servingAccelerationConvergenceContract
            trace_jit_graft_budget_bounded,
            arena_upgrade_strictly_increases_tier_mask,
            legacy_serving_refuted_by_backward_search,
-           safe_serving_exhausts_all_bad_states]
+           safe_serving_exhausts_all_bad_states,
+           natural_fork_non_det_or_think_fail_closed,
+           natural_fork_kv_or_budget_fail_closed,
+           natural_fork_hole_budget_bounded]
 
 end Kontinuum.ServingAccelerationConvergence

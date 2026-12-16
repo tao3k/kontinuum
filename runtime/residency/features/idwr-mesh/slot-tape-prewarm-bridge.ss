@@ -25,6 +25,9 @@
                  gpu-program-moe-tmp-buf gpu-program-moe-tmp-buf-set!
                  gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-emuu-kv-write-epoch gpu-prog-emuu-kv-compaction-epoch
+                 gpu-prog-emuu-kv-prefix-epoch gpu-prog-emuu-kv-valid-prefix-floor
+                 gpu-prog-set-emuu-kv-valid-prefix-floor!
+                 gpu-program-stage-slot gpu-prog-set-stage-slot!
                  gpu-program-last-plan-linear? gpu-program-last-plan-linear?-set!
                  gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
                  gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!)
@@ -75,6 +78,7 @@
     (let* ((old-lm b.active-run-lm?) (old-lin b.last-b1-linear?)
            (old-p0 b.active-pos0)    (old-sl b.active-seq-len) (old-b b.active-batch)
            (old-pl (gpu-program-last-plan-linear? b.prog))
+           (old-fl (gpu-prog-emuu-kv-valid-prefix-floor b.prog))
            (nl     (vector-length b.layers))
            (saved  (make-vector nl #f))
            (mb     (and (certified-mimo-splitk-bundle? b.splitk-bundle)
@@ -86,7 +90,7 @@
                                    (u32vector-copy (certified-mimo-splitk-bundle-cls-p-mid mb))))))
       (do ((i 0 (fx+ i 1))) ((fx>= i nl))
         (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
-          (vector-set! saved i (vector s.env-epoch s.env-compaction-epoch s.indexed-n-kv))))
+          (vector-set! saved i (vector s.env-epoch s.env-compaction-epoch s.env-prefix-epoch s.indexed-n-kv))))
       (dynamic-wind
         (lambda ()
           (set! b.active-run-lm? run-lm?) (set! b.last-b1-linear? lin-b1?)
@@ -94,10 +98,13 @@
           (set! b.active-batch bw)        (set! (gpu-program-last-plan-linear? b.prog) lin-b1?)
           (when (and run-lm? (fx> pos-h 0))
             (let ((cep (gpu-prog-emuu-kv-write-epoch b.prog))
-                  (ccp (gpu-prog-emuu-kv-compaction-epoch b.prog)))
+                  (ccp (gpu-prog-emuu-kv-compaction-epoch b.prog))
+                  (cpp (gpu-prog-emuu-kv-prefix-epoch b.prog)))
+              (gpu-prog-set-emuu-kv-valid-prefix-floor! b.prog pos-h)
               (do ((i 0 (fx+ i 1))) ((fx>= i nl))
                 (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
-                  (set! s.env-epoch cep) (set! s.env-compaction-epoch ccp) (set! s.indexed-n-kv pos-h)))))
+                  (set! s.env-epoch cep) (set! s.env-compaction-epoch ccp)
+                  (set! s.env-prefix-epoch cpp) (set! s.indexed-n-kv pos-h)))))
           (when (and mb run-lm? (fx> nl 0))
             (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
               (certified-mimo-bundle-prepare-wave!
@@ -109,12 +116,14 @@
           (set! b.active-run-lm? old-lm) (set! b.last-b1-linear? old-lin)
           (set! b.active-pos0 old-p0)    (set! b.active-seq-len old-sl)
           (set! b.active-batch old-b)    (set! (gpu-program-last-plan-linear? b.prog) old-pl)
+          (gpu-prog-set-emuu-kv-valid-prefix-floor! b.prog old-fl)
           (do ((i 0 (fx+ i 1))) ((fx>= i nl))
             (let ((sv (vector-ref saved i)))
               (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
                 (set! s.env-epoch (vector-ref sv 0))
                 (set! s.env-compaction-epoch (vector-ref sv 1))
-                (set! s.indexed-n-kv (vector-ref sv 2)))))
+                (set! s.env-prefix-epoch (vector-ref sv 2))
+                (set! s.indexed-n-kv (vector-ref sv 3)))))
           (when (and mb old-sk)
             (set! (certified-mimo-splitk-bundle-active-splitk? mb) (vector-ref old-sk 0))
             (set! (certified-mimo-splitk-bundle-active-p-ex mb)    (vector-ref old-sk 1))
@@ -131,7 +140,8 @@
 ;; (cold first turn), compiles only the active live serving dyadic set (`audit = #f`,
 ;; `pos0 = 256` + linear `B = 1` + recurrent `ro in {1, 2}`) to minimize cold TTFT.
 (def (slot-prewarm-zero-recompile-tapes! prog tenc (c4-opt #f) (widths '(1 2 4 8))
-                                         full-splitk?: (full-splitk? : :boolean := #t)) => :fixnum
+                                         full-splitk?: (full-splitk? : :boolean := #t)
+                                         gdn-pool-opt: (gdn-pool-opt #f)) => :fixnum
   (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
     (if (fx<= nops 0)
       0
@@ -153,7 +163,9 @@
                  (ncmp    0))
             (if full-splitk?
               (set! ncmp (mimo-coalescer-prewarm-tapes!
-                           prog tenc widths with-decode-mode-fn: mode-fn))
+                           prog tenc widths
+                           gdn-pool-opt: gdn-pool-opt
+                           with-decode-mode-fn: mode-fn))
               (let ((old-save (gpu-program-wave-save-recur-in? prog))
                     (old-ro   (gpu-program-wave-gdn-readonly? prog))
                     (old-pa   (prefill-audit-exact?))
@@ -197,6 +209,47 @@
                     (set-prefill-audit-exact! old-pa)
                     (set! (gpu-program-wave-save-recur-in? prog) old-save)
                     (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))
+            ;; N=2 async double-buffered prefill (`stage-slot = 1` `toks-buf-alt`) +
+            ;; body-only `0..(nops-1)` range for fused `ExactBitplaneLmHeadPruner.` submits!
+            (let ((old-slot (:- (gpu-program-stage-slot prog) :fixnum))
+                  (old-save (gpu-program-wave-save-recur-in? prog))
+                  (old-ro   (gpu-program-wave-gdn-readonly? prog))
+                  (old-pa   (prefill-audit-exact?)))
+              (dynamic-wind
+                void
+                (lambda ()
+                  (set! (gpu-program-wave-save-recur-in? prog) #f)
+                  (set! (gpu-program-wave-gdn-readonly? prog) 0)
+                  (set-prefill-audit-exact! #f)
+                  ;; Prewarm `stage-slot = 1` (`toks-buf-alt`) across dyadic prefill widths
+                  (gpu-prog-set-stage-slot! prog 1)
+                  (run-m #f #f 64 0
+                    (lambda ()
+                      (for-each
+                        (lambda (pb)
+                          (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                          (set! ncmp (fx+ ncmp 1)))
+                        '(1 2 4 8 16 32 64))))
+                  (gpu-prog-set-stage-slot! prog 0)
+                  ;; Prewarm body-only `0..(nops-1)` for fused `ExactBitplaneLmHeadPruner.` (`run-lm?=#f`)
+                  (when (fx> nops 1)
+                    (for-each
+                      (lambda (bw)
+                        (run-m #t #f bw 256
+                          (lambda ()
+                            (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) bw 256 #f 0)
+                            (set! ncmp (fx+ ncmp 1))))
+                        (when (and (fx= bw 1) (procedure? mode-fn))
+                          (run-m #t #t 1 256
+                            (lambda ()
+                              (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 256 #f 0)
+                              (set! ncmp (fx+ ncmp 1))))))
+                      widths)))
+                (lambda ()
+                  (gpu-prog-set-stage-slot! prog old-slot)
+                  (set-prefill-audit-exact! old-pa)
+                  (set! (gpu-program-wave-save-recur-in? prog) old-save)
+                  (set! (gpu-program-wave-gdn-readonly? prog) old-ro))))
             (when (and (gpu-prog-has-recurrent? prog) #t)
               (let ((old-save (gpu-program-wave-save-recur-in? prog))
                     (old-ro   (gpu-program-wave-gdn-readonly? prog)))
@@ -215,7 +268,7 @@
                                   (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
                                   (set! ncmp (fx+ ncmp 1))))))
                           widths))
-                      '(1 2)))
+                      '(0 1 2)))
                   (lambda ()
                     (set! (gpu-program-wave-save-recur-in? prog) old-save)
                     (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))
@@ -225,7 +278,9 @@
             (set! (graph-tape-encoder-cache-misses tenc) 0)
             ncmp))) :fixnum))))
 
-(def (slot-prewarm-after-upgrade! prog tenc c4-opt (upgraded? : :boolean)) => :fixnum
+(def (slot-prewarm-after-upgrade! prog tenc c4-opt (upgraded? : :boolean)
+                                  gdn-pool-opt: (gdn-pool-opt #f)) => :fixnum
   (if (or upgraded? (fx= (hash-length (graph-tape-encoder-tape-cache tenc)) 0))
-    (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8) full-splitk?: #t)
+    (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8)
+                                        full-splitk?: #t gdn-pool-opt: gdn-pool-opt)
     0))

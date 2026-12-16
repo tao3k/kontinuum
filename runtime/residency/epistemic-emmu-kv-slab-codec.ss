@@ -207,7 +207,7 @@
 (def (%recur-live-specs prog) => :list
   (%ensure-recur-scanned! prog)
   (let ((ents (gpu-program-recur-entries prog)))
-    (let lp ((xs ents) (idx 0) (acc '()))
+    (let lp ((xs ents) (idx 0) (acc '())) => :list
       (if (null? xs)
         (reverse acc)
         (let* ((e   (car xs))
