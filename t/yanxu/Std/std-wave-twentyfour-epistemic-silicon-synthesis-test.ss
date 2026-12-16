@@ -417,4 +417,11 @@
             (check (esjs-rejected-fence-fast st) => iters)
             (check (esjs-rejected-bounds-alias-fast st) => iters)
             (check (esjs-rejected-budget-fast st) => iters)
-            (check (esjs-safe? st) => #t)))))))
+            (check (esjs-safe? st) => #t)
+            ;; Deep-hunt boundary check: oversized buffer (> buf-cap) executes; undersized fails
+            (let-values (((ok-big n-big) (esjs-execute-tile-into! st 0 (make-s64vector 512 5) #f))
+                         ((ok-sml n-sml) (esjs-execute-tile-into! st 0 (make-s64vector 64 5) #f)))
+              (check ok-big => #t)
+              (check n-big => 32)
+              (check ok-sml => #f)
+              (check n-sml => 0))))))))

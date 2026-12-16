@@ -337,4 +337,7 @@
         (check (graph-diff-epoch gdm) => waves)
         (check (fxeven? (graph-diff-seqlock-version gdm)) => #t)
         (check (graph-diff-node-read-fast gdm 15) => (fx+ (fx* waves 1000) 15))
-        (check (graph-diff-safe? gdm) => #t)))))
+        (check (graph-diff-safe? gdm) => #t)
+        ;; Deep-hunt boundary check: EpistemicServingRegime direct policy dispatch wave-ops guard
+        (check (graph-diff-regime-policy EpistemicServingRegime. 2 0) => 'fast-still-wave-commit)
+        (check (graph-diff-regime-policy EpistemicServingRegime. (fx+ +GDM-MAX-WAVE-OPS+ 1) 0) => 'reject-cardinality)))))

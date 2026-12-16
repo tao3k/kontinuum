@@ -91,7 +91,11 @@
                "naive-direct-super32-blinding-over-gdn-and-inside-swa-window-is-bleed-free"
                "naive-outward-eviction-and-unpinned-qsbr-skip-preserve-vm-residency-safety"
                "naive-unverified-topo-and-forward-parent-tree-preserve-dag-soundness"
-               "naive-unmasked-tail-word-and-nan-argmax-preserve-vocab-bitset-safety"))
+               "naive-unmasked-tail-word-and-nan-argmax-preserve-vocab-bitset-safety"
+               "naive-unchunked-prefill-and-active-focal-eviction-preserve-zero-recompile-and-uma-cap"
+               "naive-short-order-and-unclamped-score-match-longest-order-engram-prior"
+               "naive-serial-latency-and-unclamped-vsync-slice-satisfy-roofline-and-frame-margin"
+               "naive-strict-gt-cone-prune-and-untruncated-gumbel-preserve-zero-ulp-argmax"))
      +EXT3-SHARD+)
     (else #f)))
 

@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -196,5 +200,38 @@ theorem l2_propagator_fits_inside_32mib_pcore_l2 :
 theorem speculative_wave_forward_progress (B matched : Nat) (_hB : B ≥ 1) (hM : matched < B) :
     1 ≤ matched + 1 ∧ matched + 1 ≤ B := by
   omega
+
+/-- Exact boundary-inclusive cone survival (`ub >= gamma`) vs naive strict pruning (`ub > gamma`)
+    matching `std/algorithms/spherical-cone-gumbel.ss` (`select-surviving-cones-exact`). -/
+def coneBoundarySurvivalLaw (ub gamma : Nat) : Bool :=
+  (decide (ub ≥ gamma)) == (decide (ub > gamma))
+
+/-- Constructive `AlgorithmicRefutation`: at the boundary tie `(ub = 5, gamma = 5)`,
+    naive strict `ub > gamma` pruning falsely drops a cone that may contain the global argmax. -/
+theorem spherical_cone_naive_strict_prune_and_unbounded_gumbel_refuted :
+    ¬ (∀ ub gamma : Nat, coneBoundarySurvivalLaw ub gamma = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(5, 5)]
+    coneBoundarySurvivalLaw
+    (5, 5)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract sphericalConeGumbelContract
+  entry:          sphericalConeGumbelEntry
+  require_probes: [conformanceProbe "spherical-cone-gumbel:quint-loader-check",
+                   goalAttackProbe "spherical-cone-gumbel:goal:zero-graph-pruning-step-corner",
+                   goalAttackProbe "spherical-cone-gumbel:goal:zero-graph-pruning-master-safety",
+                   algebraicLawRefuteProbe "spherical-cone-gumbel:attack:spherical-cone-naive-strict-prune-and-unbounded-gumbel"]
+  proves:         [exact_bitplane_pruning_preserves_global_argmax,
+                   monotone_softcap_and_coupled_gumbel_preserves_bound,
+                   spherical_cone_naive_strict_prune_and_unbounded_gumbel_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.ZeroGraphExactPruningAndCompactionSafety

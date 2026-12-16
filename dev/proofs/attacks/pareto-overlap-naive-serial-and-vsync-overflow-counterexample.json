@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "pareto-overlap-model",
+  "kind": "theoretical-bound",
+  "property": "naive-serial-latency-and-unclamped-vsync-slice-satisfy-roofline-and-frame-margin",
+  "witness": {
+    "bytes": 400000,
+    "flops": 400000000,
+    "peakGbps": 400,
+    "peakTflops": 10,
+    "reqSliceUs": 2400,
+    "inFlight": 2,
+    "requestedW": 32,
+    "perBranchUs": 250
+  },
+  "expected": {
+    "clampedSliceUs": 1500,
+    "unclampedAdmissible": false,
+    "clampedW": 6
+  },
+  "actual": {
+    "naiveSerialUs": 80,
+    "naiveSliceUs": 2400
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.HostDeviceOverlap",
+    "leanTheorem": "pareto_overlap_naive_serial_and_vsync_overflow_refuted"
+  }
+}

@@ -286,7 +286,10 @@
         (cache-store-insert! st 'x "s" 1 10 0 1)
         (cache-store-insert! st 'y "s" 2 20 0 1)
         (cache-store-insert! st 'z "s" 3 30 0 1)
-        (check (> (clos-gen-cache-hits gc) 0) => #t)))
+        (check (> (clos-gen-cache-hits gc) 0) => #t)
+        ;; Deep-hunt check: overwrite existing key with higher epoch advances current-epoch (L429)
+        (check (cache-store-insert! st 'y "s" 22 40 0 5) => #t)
+        (check (cache-store-current-epoch st) => 5)))
 
     (test-case "Actor-Fanout multi-Actor concurrent lookup-and-pin! vs invalidate/overwrite/reset-stats!"
       (let* ((retained-b (make-atomic-fxbox 0))

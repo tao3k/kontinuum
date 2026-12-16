@@ -16,9 +16,13 @@
         :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/std/lease/moe-exfold-tripath
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-zero-reprefill-prewarm-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/std/algorithms/csr-graph
-        :tao3k/kontinuum/std/algorithms/vocab-bitset)
+        :tao3k/kontinuum/std/algorithms/vocab-bitset
+        :tao3k/kontinuum/std/algorithms/ngram-engram
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
+        :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel)
 
 ;; Witness #49 (`diamond-suffix-salvage`):
 ;; Naive DFS visits shared root 5x and enables approx KV reuse whenever cosine >= thresh,
@@ -455,6 +459,110 @@
             (displayln "[WITNESS-UNREJECTED] pop=" pop-all " oob=" oob-alw " picked=" picked)
             (exit 0)))))))
 
+;; Witness #61 (`epistemic-dyadic-tiered-uma`):
+;; Naive unchunked prefill cap (> 64) triggers cold tape recompile and naive LRU eviction
+;; evicts the active focal slab. Real Law 21 policy rejects `badChunkCap = 96`, tiles
+;; `195` into 4 dyadic waves (`<= 64`), and evicts `"cold-old"` while protecting `"focal-sec"`.
+(def (replay-dyadic-uma-naive-unchunked-and-active-evict wit)
+  (let* ((tot   (jint (jref wit "totalTokens")))
+         (bcap  (jint (jref wit "badChunkCap")))
+         (vcap  (jint (jref wit "validChunkCap")))
+         (fid   (jref wit "focalId"))
+         (nsz   (jint (jref wit "newSlabBytes")))
+         (abef  (jint (jref wit "activeBytes")))
+         (mcap  (jint (jref wit "maxSlabBytes")))
+         (p-bad (dyadic-prefill-compute-chunks tot chunk-cap: bcap))
+         (p-ok  (dyadic-prefill-compute-chunks tot chunk-cap: vcap))
+         (ents  (list (list fid 2048 1) (list "cold-old" 2048 2) (list "cold-mid" 2048 5)))
+         (ev    (tiered-uma-compute-lru-eviction fid nsz ents abef mcap)))
+    (if (and (not (dyadic-prefill-tiling-plan-admitted? p-bad))
+             (dyadic-prefill-tiling-plan-admitted? p-ok)
+             (fx= (dyadic-prefill-tiling-plan-wave-count p-ok) 4)
+             (uma-slab-lru-eviction-plan-admitted? ev)
+             (not (uma-slab-lru-eviction-plan-active-focal-evicted? ev))
+             (equal? (uma-slab-lru-eviction-plan-victim-ids ev) '("cold-old")))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-dyadic-tiered-uma rejected cap=" bcap
+                   " tiled-waves=" (dyadic-prefill-tiling-plan-wave-count p-ok)
+                   " lru-victims=" (uma-slab-lru-eviction-plan-victim-ids ev))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] bad-ok=" (dyadic-prefill-tiling-plan-admitted? p-bad)
+                   " foc-ev=" (uma-slab-lru-eviction-plan-active-focal-evicted? ev))
+        (exit 0)))))
+
+;; Witness #62 (`ngram-engram`):
+;; Naive short-order override ignores longer order-3 context and leaves score unclamped (> 1000).
+;; Real `ngram-engram` prioritizes order-3 (`101`) ahead of order-2 (`202`) and clamps score to `1000`.
+(def (replay-ngram-engram-naive-unclamped-and-short wit)
+  (let* ((seqA (list->s32vector (map jint (jref wit "seqA"))))
+         (seqB (list->s32vector (map jint (jref wit "seqB"))))
+         (qctx (list->s32vector (map jint (jref wit "queryCtx"))))
+         (ovr  (jint (jref wit "overScore")))
+         (tbl  (make-engram-table-raw 128 3 3)))
+    (engram-insert-sequence! tbl seqA 750)
+    (engram-insert-sequence! tbl seqB 800)
+    (engram-insert! tbl qctx 0 3 101 ovr 0)
+    (let ((res (engram-query-list tbl qctx 4)))
+      (if (and (pair? res)
+               (fx= (caar res) 101)
+               (fx= (cdar res) 1000))
+        (begin
+          (displayln "[WITNESS-REJECTED] ngram-engram preserved longest-order tok="
+                     (caar res) " clamped-score=" (cdar res))
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] res=" res)
+          (exit 0))))))
+
+;; Witness #63 (`pareto-overlap-model`):
+;; Naive serial sum overestimates overlapped latency (`max(t_mem, t_comp)`) and unclamped
+;; VSync slice (`2400 us`) violates 120Hz frame margin. Real `pareto-overlap-model` clamps
+;; slice to `1500 us`, rejects `2400 us`, and bounds tree width to `6`.
+(def (replay-pareto-overlap-naive-serial-and-vsync wit)
+  (let* ((bytes  (jint (jref wit "bytes")))
+         (flops  (jint (jref wit "flops")))
+         (gbps   (jint (jref wit "peakGbps")))
+         (tflops (jint (jref wit "peakTflops")))
+         (req-us (jint (jref wit "reqSliceUs")))
+         (infl   (jint (jref wit "inFlight")))
+         (req-w  (jint (jref wit "requestedW")))
+         (pbus   (jint (jref wit "perBranchUs")))
+         (t-ov   (pareto-overlap-step-us bytes flops gbps tflops 1.0 0.0))
+         (t-ser  (pareto-overlap-step-us bytes flops gbps tflops 0.0 0.0))
+         (cl-us  (clamp-vsync-slice-us req-us))
+         (adm?   (vsync-microquantum-admissible? req-us infl))
+         (cl-w   (vsync-tree-width-clamp req-w pbus)))
+    (if (and (fl< t-ov t-ser) (fx= cl-us 1500) (not adm?) (fx= cl-w 6))
+      (begin
+        (displayln "[WITNESS-REJECTED] pareto-overlap-model t-ov=" t-ov " < t-ser=" t-ser
+                   " clamped-us=" cl-us " unclamped-adm=" adm? " clamped-w=" cl-w)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] t-ov=" t-ov " cl-us=" cl-us " adm=" adm? " cl-w=" cl-w)
+        (exit 0)))))
+
+;; Witness #64 (`spherical-cone-gumbel`):
+;; Naive strict `UB > gamma` cone pruning drops boundary cones at `UB == gamma = 5.0`.
+;; Real `spherical-cone-gumbel` retains both boundary cones `(0 1)` and bounds truncated Gumbel <= maxVal.
+(def (replay-spherical-cone-naive-strict-and-gumbel wit)
+  (let* ((ubs   (list->f64vector (map (lambda (x) (exact->inexact (jint x))) (jref wit "ubs"))))
+         (gamma (exact->inexact (jint (jref wit "gamma"))))
+         (mval  (/ (exact->inexact (jint (jref wit "maxValScaled"))) 10.0))
+         (temp  (/ (exact->inexact (jint (jref wit "tempScaled"))) 10.0))
+         (survs (select-surviving-cones-exact ubs gamma))
+         (tr    (gumbel-sample-truncated mval temp 0.25)))
+    (if (and (fx= (length survs) 2)
+             (and (member 0 survs) (member 1 survs) #t)
+             (fl<= tr mval))
+      (begin
+        (displayln "[WITNESS-REJECTED] spherical-cone-gumbel kept boundary cones=" survs
+                   " truncated-gumbel=" tr " <= max=" mval)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] survs=" survs " tr=" tr)
+        (exit 0)))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -482,6 +590,14 @@
        (replay-csr-graph-naive-cycle-and-parent wit))
       ((string=? prop "naive-unmasked-tail-word-and-nan-argmax-preserve-vocab-bitset-safety")
        (replay-vocab-bitset-naive-tail-and-nan wit))
+      ((string=? prop "naive-unchunked-prefill-and-active-focal-eviction-preserve-zero-recompile-and-uma-cap")
+       (replay-dyadic-uma-naive-unchunked-and-active-evict wit))
+      ((string=? prop "naive-short-order-and-unclamped-score-match-longest-order-engram-prior")
+       (replay-ngram-engram-naive-unclamped-and-short wit))
+      ((string=? prop "naive-serial-latency-and-unclamped-vsync-slice-satisfy-roofline-and-frame-margin")
+       (replay-pareto-overlap-naive-serial-and-vsync wit))
+      ((string=? prop "naive-strict-gt-cone-prune-and-untruncated-gumbel-preserve-zero-ulp-argmax")
+       (replay-spherical-cone-naive-strict-and-gumbel wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT3] " prop)
        (exit 0)))))

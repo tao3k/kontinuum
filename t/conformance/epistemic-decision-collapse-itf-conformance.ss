@@ -364,4 +364,24 @@
   (assert-eq! 'edc-contract-reject-behind
     (engine-contract-admissible? EpistemicDecisionCollapseEngine.
       '((slot-world-epoch . 1) (max-cone-bit-epoch . 2))) #f)
+  ;; Deep-hunt boundary checks: foreign seal rev-epoch capture, foreign-revoked lookup!,
+  ;; and positive-pbp atomic hydration
+  (let ((dc (epistemic-decision-collapse-create 64 0.70)))
+    (epistemic-decision-collapse-sync-foreign-rev-epoch! dc 3)
+    (assert-eq! 'deep-edc-seal-foreign-cur
+      (epistemic-decision-collapse-seal! dc 801 1 1 1 2 0.95 "f801" #f #f #f 5 #f) #t)
+    (let-values (((hit? st _w _p _t _l _c _we _pe)
+                  (epistemic-decision-collapse-lookup! dc 801 0.70 #f 1)))
+      (assert-eq! 'deep-edc-foreign-hit hit? #t)
+      (assert-eq! 'deep-edc-foreign-hit-st st 'fast-hit))
+    (epistemic-decision-collapse-sync-foreign-rev-epoch! dc 4)
+    (let-values (((hit? st _w _p _t _l _c _we _pe)
+                  (epistemic-decision-collapse-lookup! dc 801 0.70 #f 2)))
+      (assert-eq! 'deep-edc-foreign-revoked-hit hit? #f)
+      (assert-eq! 'deep-edc-foreign-revoked-st st 'foreign-revoked))
+    (let-values (((hok? hyd _skip hst)
+                  (epistemic-decision-collapse-hydrate-slots-atomic! dc 1 (list (vector 802 1 1 1 1 9100 "h802")))))
+      (assert-eq! 'deep-edc-hydrate-ok hok? #t)
+      (assert-eq! 'deep-edc-hydrate-count hyd 1)
+      (assert-eq! 'deep-edc-hydrate-st hst 'hydrated)))
   (displayln "CONFORMANCE-OK"))

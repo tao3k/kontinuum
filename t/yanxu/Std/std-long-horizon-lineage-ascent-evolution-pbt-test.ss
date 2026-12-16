@@ -186,7 +186,19 @@
             (lineage-horizon-seal-milestone! s-large #t 512)
             (and ok-init
                  (fx= clamped-hi large-cap)
-                 (fx= (lineage-horizon-active-bytes s-large) 512)))))))
+                 (fx= (lineage-horizon-active-bytes s-large) 512))))))
+
+    ;; Ascent domain-cap clamp (<= 56) and Pareto energy tie-break (cand-e < champ-e)
+    (property "ascent-cap-clamp-and-pareto-energy-tiebreak" (spec)
+      (trials: 8) (seed: 5011)
+      ((over-cap  (gen-fixnum-range 57 128))
+       (small-cap (gen-fixnum-range 4 55)))
+      (let ((st-over  (ascent-fixpoint-create over-cap 1))
+            (st-small (ascent-fixpoint-create small-cap 1)))
+        (and (fx= (s64vector-ref st-over 2) 56)
+             (fx= (s64vector-ref st-small 2) small-cap)
+             (evolution-pareto-dominates? 5 100 100 5 80 100)
+             (not (evolution-pareto-dominates? 5 100 100 5 120 100))))))
 
   (complexity
     (complexity-law "ascent-semi-naive-delta-and-m6-fence-const-time" (spec)

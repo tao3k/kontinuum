@@ -18,7 +18,8 @@
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
+        (only-in :tao3k/kontinuum/std/contracts/protocols
+                 engine-contract-admissible? ColdNoveltyServingRegime.)
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/std/algorithms/counterfactual-causal-refutation)
 
@@ -271,4 +272,13 @@
   (assert-eq! 'cccr-contract-reject-over-cost
     (engine-contract-admissible? CounterfactualCausalRefutationEngine.
       '((refute-us . 200) (build-us . 100))) #f)
+  ;; Deep-hunt boundary checks: positive motif-cap modulo & ColdNoveltyServingRegime policy dispatch
+  (let-values (((m1 _w1) (cccr-reason->motif-and-witness "unsat-core-cap-1" 1))
+               ((m5 _w5) (cccr-reason->motif-and-witness "unsat-core-cap-5" 5)))
+    (assert-eq! 'cccr-motif-cap-1 m1 0)
+    (assert-eq! 'cccr-motif-cap-5 (and (fx>= m5 0) (fx< m5 5)) #t))
+  (assert-eq! 'cccr-cold-novelty-doomed
+    (cccr-regime-policy ColdNoveltyServingRegime. 3 0) 'conservative-abstract-cone-audit)
+  (assert-eq! 'cccr-cold-novelty-clear
+    (cccr-regime-policy ColdNoveltyServingRegime. 0 0) 'verified-cold-novelty-pass)
   (displayln "CONFORMANCE-OK"))

@@ -371,8 +371,56 @@
             (lineage-pool-propose-ngram!
               (lineage-session-ledger-pool led) 202 (s32vector 507 508) 2 2 2 out-t)
             2)
-          (assert-eq! 'traj-tail-draft-0 (s32vector-ref out-t 0) 509)))
+          (assert-eq! 'traj-tail-draft-0 (s32vector-ref out-t 0) 509))
+        ;; Deep-hunt check: lineage-session-publish-recent-slice! max-k guard (L358)
+        (assert-eq! 'recent-slice-k1-reject (lineage-session-publish-recent-slice! led 303 '(701 702 703 704) 1) 0)
+        (assert-eq! 'recent-slice-k4-ok (fx> (lineage-session-publish-recent-slice! led 303 '(701 702 703 704) 4) 0) #t))
       (lineage-session-close! led)))
+  ;; Deep-hunt boundary checks across lineage-pool-core.ss & lineage-pool.ss:
+  ;; 1. ancestors max-depth (L390) on parent-linked pool `dp`
+  (let ((dp (lineage-pool-create 8 32)))
+    (unwind-protect
+      (begin
+        (lineage-pool-link-parent! dp 2 1)
+        (lineage-pool-link-parent! dp 3 2)
+        (assert-eq! 'deep-anc-d1 (lineage-pool-ancestors dp 3 1) '(2))
+        (assert-eq! 'deep-anc-d2 (lineage-pool-ancestors dp 3 2) '(2 1)))
+      (lineage-pool-close! dp)))
+  ;; 2. Parent-free & quarantine-free pool `dp2` exercises lock-free fast path:
+  ;;    append n-tokens < len (L490), ring eviction >32 shift (L442),
+  ;;    pool tie-break longer take (L260), own-history avail < max-w (L311),
+  ;;    and propose-tree! own+pool (L161, L394)
+  (let ((dp2 (lineage-pool-create 8 32)))
+    (unwind-protect
+      (begin
+        (let ((v24 (s32vector 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 99 99))
+              (v16 (s32vector 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40))
+              (out4 (make-s32vector 4 0)))
+          (assert-eq! 'deep-append-over (lineage-pool-append! dp2 40 v24 30 0) 0)
+          (assert-eq! 'deep-append-sub  (lineage-pool-append! dp2 40 v24 24 0) 24)
+          ;; 24 + 16 = 40 > ring-cap 32 triggers shift of kept tail [9..24] -> [0..15] (kills L442)
+          (assert-eq! 'deep-append-evic (lineage-pool-append! dp2 40 v16 16 0) 16)
+          (assert-eq! 'deep-evic-match (lineage-pool-propose-ngram! dp2 40 (s32vector 23 24) 2 2 2 out4) 2)
+          (assert-eq! 'deep-evic-tok0 (s32vector-ref out4 0) 25))
+        ;; Lock-free pool tie-break longer take (L260): older match has take=4, newer match has take=1
+        (let ((seq-tie (s32vector 5 6 7 8 9 10 5 6 7))
+              (out4    (make-s32vector 4 0)))
+          (lineage-pool-append! dp2 41 seq-tie 9 0)
+          (assert-eq! 'deep-tie-longer-take (lineage-pool-propose-ngram! dp2 41 (s32vector 5 6) 2 4 2 out4) 4)
+          (assert-eq! 'deep-tie-tok2 (s32vector-ref out4 2) 9))
+        ;; Lock-free own-history fallback with avail=3 < max-w=4 (L311)
+        (let ((h-own (s32vector 31 32 33 31 32))
+              (out4  (make-s32vector 4 0)))
+          (assert-eq! 'deep-own-avail-lt-maxw (lineage-pool-propose-ngram! dp2 99 h-own 5 4 2 out4) 3)
+          (assert-eq! 'deep-own-tok0 (s32vector-ref out4 0) 33))
+        ;; propose-tree! exercises both own-history (L161) and pool-slot len>=3 (L394)
+        (let ((btoks (make-s32vector 16 0))
+              (blens (make-u32vector 4 0))
+              (h-tr  (s32vector 61 62 63 64 61 62)))
+          (lineage-pool-append! dp2 42 (s32vector 61 62 70 71 72) 5 0)
+          (let ((nb (lineage-pool-propose-tree! dp2 42 h-tr 6 3 2 4 btoks blens)))
+            (assert-eq! 'deep-tree-branches (fx>= nb 2) #t))))
+      (lineage-pool-close! dp2)))
   (assert-eq! 'lp-contract-ok
     (engine-contract-admissible? LineagePoolDrafter. '((ring-cap . 64))) #t)
   (assert-eq! 'lp-contract-reject-small-ring

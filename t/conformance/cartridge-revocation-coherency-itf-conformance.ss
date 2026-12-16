@@ -412,4 +412,34 @@
   (assert-eq! 'edc-contract-reject-behind
     (engine-contract-admissible? EpistemicDecisionCollapseEngine.
       '((slot-world-epoch . 1) (max-cone-bit-epoch . 2))) #f)
+  ;; Deep-hunt boundary checks: lazy verify-local! revoke marking, multi-proof fast lookup,
+  ;; foreign-revoked EDC lookup!, and positive-pbp atomic hydration
+  (let ((bank (skill-cartridge-bank-create 1 +IFACE-DIGEST+ +GRAMMAR-DIGEST+ 3 64 7000))
+        (dc   (epistemic-decision-collapse-create 64 0.70)))
+    (let-values (((ok? _st sl)
+                  (skill-cartridge-bank-import! bank 1 +IFACE-DIGEST+ +GRAMMAR-DIGEST+ 3 5 #t 1 701 1 1 9400 "f" 0)))
+      (assert-eq! 'deep-import-foreign ok? #t)
+      (skill-cartridge-bank-revoke-foreign! bank)
+      (let-values (((vok? vst) (skill-cartridge-bank-verify-local! bank 701 (lambda (_k _c _t) #t))))
+        (assert-eq! 'deep-verify-revoked-ok vok? #f)
+        (assert-eq! 'deep-verify-revoked-st vst 'foreign-revoked)
+        (assert-eq! 'deep-slot-state-revoked
+          (u64vector-ref {slab-vector bank} (fx+ 15 (fxarithmetic-shift-left sl 4) 1))
+          +PCC-STATE-REVOKED+)))
+    (let-values (((ok? _st _sl)
+                  (skill-cartridge-bank-import! bank 1 +IFACE-DIGEST+ +GRAMMAR-DIGEST+ 3 0 #t 1 702 1 1 9500 "n" 2)))
+      (assert-eq! 'deep-import-nat-2proofs ok? #t)
+      (assert-eq! 'deep-lookup-fast-2proofs (fx>= (skill-cartridge-bank-lookup-fast bank 702) 0) #t))
+    (assert-eq! 'deep-edc-seal-foreign
+      (epistemic-decision-collapse-seal! dc 703 1 1 1 1 0.95 "f3" #f #f #f 5 1) #t)
+    (epistemic-decision-collapse-sync-foreign-rev-epoch! dc 2)
+    (let-values (((hit? st _w _p _t _l _c _we _pe)
+                  (epistemic-decision-collapse-lookup! dc 703 0.70 #f 2)))
+      (assert-eq! 'deep-edc-lookup-revoked-hit hit? #f)
+      (assert-eq! 'deep-edc-lookup-revoked-st st 'foreign-revoked))
+    (let-values (((hok? hyd _skip hst)
+                  (epistemic-decision-collapse-hydrate-slots-atomic! dc 1 (list (vector 704 1 1 1 1 9200 "h4")))))
+      (assert-eq! 'deep-edc-hydrate-ok hok? #t)
+      (assert-eq! 'deep-edc-hydrate-count hyd 1)
+      (assert-eq! 'deep-edc-hydrate-st hst 'hydrated)))
   (displayln "CONFORMANCE-OK"))

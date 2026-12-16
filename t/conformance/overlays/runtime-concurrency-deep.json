@@ -25,7 +25,11 @@
       "fiber-continuation-actor-executor",
       "emmu-kv-tier-dram-bank",
       "emmu-kv-tier-disk-store",
-      "global-poo-slot-atomic-cell"
+      "global-poo-slot-atomic-cell",
+      "ascent-scheduler-plas-sla-admission",
+      "device-slab-lifecycle-and-reclaim-safety",
+      "kernel-tile-algebra-and-command-ring-safety",
+      "model-spec-and-kernel-capability-matrix-safety"
     ]
   }
 }

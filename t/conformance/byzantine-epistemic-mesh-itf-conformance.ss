@@ -254,7 +254,12 @@
     (assert-eq! 'create-epoch-safe (byzantine-mesh-safe? m-max) #t)
     (let ((ep-after (byzantine-mesh-revoke-epoch! m-max #t)))
       (assert-eq! 'revoke-epoch-saturated ep-after +BPM-EPOCH-MASK+)
-      (assert-eq! 'revoke-epoch-still-safe (byzantine-mesh-safe? m-max) #t)))
+      (assert-eq! 'revoke-epoch-still-safe (byzantine-mesh-safe? m-max) #t))
+    ;; 3. Foreground slice clamp: sub-max fg-slice-us must NOT be inflated to +BPM-MAX-FG-SLICE-US+
+    (let ((headroom-small (byzantine-mesh-begin-frame! m-max 2000))
+          (headroom-over  (byzantine-mesh-begin-frame! m-max (fx+ +BPM-MAX-FG-SLICE-US+ 5000))))
+      (assert-eq! 'begin-frame-small-fg-headroom headroom-small (fx- +BPM-VSYNC-FRAME-US+ 2000))
+      (assert-eq! 'begin-frame-clamped-fg-headroom headroom-over (fx- +BPM-VSYNC-FRAME-US+ +BPM-MAX-FG-SLICE-US+))))
   (displayln "[REFUTE-PROBE] kind=boundary id=byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard"))
 
 ;; Live Red-Team Concurrency Probe:

@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -124,5 +128,45 @@ theorem decoded_tail_covers_new_stop (decoded maxStop pieceLen : Nat)
     decoded >= (maxStop - 1) + pieceLen := by
   have hdom := (stop_tail_window_dominates_exact_need maxStop pieceLen hm).2
   omega
+
+/-- Exact longest-order priority and score ceiling (`<= 1000`) matching `std/algorithms/ngram-engram.ss`. -/
+def engramLongestOrderAndClampedScore (p : Nat × Nat × Nat) : Nat × Nat :=
+  let (longOrd, shortOrd, rawScore) := p
+  (max longOrd shortOrd, min rawScore 1000)
+
+/-- Naive short-order override ignores longer context order and leaves scores unclamped. -/
+def naiveShortOrderUnclamped (p : Nat × Nat × Nat) : Nat × Nat :=
+  let (_, shortOrd, rawScore) := p
+  (shortOrd, rawScore)
+
+/-- Constructive `AlgorithmicRefutation`: at `(longOrd=3, shortOrd=2, rawScore=1500)`,
+    naive short-order unclamped lookup diverges from exact longest-order clamped engram prior. -/
+theorem ngram_engram_naive_unclamped_score_and_short_override_refuted :
+    ¬ (∀ x, (engramLongestOrderAndClampedScore x == naiveShortOrderUnclamped x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(3, 2, 1500)]
+    engramLongestOrderAndClampedScore
+    naiveShortOrderUnclamped
+    (fun _ s o => s == o)
+    (3, 2, 1500)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract ngramEngramContract
+  entry:          ngramEngramEntry
+  require_probes: [conformanceProbe "ngram-engram:quint-loader-check",
+                   goalAttackProbe "ngram-engram:goal:trace-cascade-specificity-corner",
+                   goalAttackProbe "ngram-engram:goal:trace-cascade-master-safety",
+                   optimizationRefuteProbe "ngram-engram:attack:ngram-engram-naive-unclamped-score-and-short-override"]
+  proves:         [chain_clamped_always_valid,
+                   decoded_tail_covers_new_stop,
+                   ngram_engram_naive_unclamped_score_and_short_override_refuted]
+
+end RealCodeBinding
 
 end SingleHostSpecCascadeNeonNgramAndStopTailSafety

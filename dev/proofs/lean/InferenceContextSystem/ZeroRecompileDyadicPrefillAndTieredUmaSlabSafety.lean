@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -438,5 +442,47 @@ theorem red_neg_zr7_weak_cert_on_gemma_5_global_rejected :
   refine ⟨⟨false, true, 1024, 2464, 1920, true, 5, 0, false, 12, 0, 64, 0, 0, false, 0, false⟩,
           rfl, rfl, ?_⟩
   decide
+
+/-! ## Constructive Refutation of Naive Unchunked Prefill & Active-Focal UMA Eviction -/
+
+/-- Exact Law 21 gate matching `reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy.ss`:
+    requires prefill `chunkCap <= 64`, `focalEvicted == 0`, and `activeAfter <= maxCap`. -/
+def dyadicTieredUmaGate (p : Nat × Nat × Nat × Nat) : Bool :=
+  let (chunkCap, focalEvicted, activeAfter, maxCap) := p
+  (chunkCap >= 1) && (chunkCap <= uwcMaxHardwareBatch) &&
+  (focalEvicted == 0) && (activeAfter <= maxCap)
+
+/-- Naive unchunked prefill and active-focal eviction falsely admits violations. -/
+def naiveUnchunkedActiveEvictGate (_p : Nat × Nat × Nat × Nat) : Bool := true
+
+/-- Constructive `AlgorithmicRefutation`: at `(chunkCap=96, focalEvicted=1, activeAfter=90, maxCap=80)`,
+    naive unchunked prefill and active-focal eviction falsely admits while Law 21 rejects. -/
+theorem epistemic_dyadic_uma_naive_unchunked_and_active_evict_refuted :
+    ¬ (∀ x, (dyadicTieredUmaGate x == naiveUnchunkedActiveEvictGate x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(96, 1, 90, 80)]
+    dyadicTieredUmaGate
+    naiveUnchunkedActiveEvictGate
+    (fun _ s o => s == o)
+    (96, 1, 90, 80)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicDyadicTieredUmaContract
+  entry:          epistemicDyadicTieredUmaEntry
+  require_probes: [conformanceProbe "epistemic-dyadic-tiered-uma:quint-loader-check",
+                   goalAttackProbe "epistemic-dyadic-tiered-uma:goal:dyadic-prefill-and-uma-slab-corner",
+                   goalAttackProbe "epistemic-dyadic-tiered-uma:goal:dyadic-tiered-uma-master-safety",
+                   optimizationRefuteProbe "epistemic-dyadic-tiered-uma:attack:epistemic-dyadic-uma-naive-unchunked-and-active-evict"]
+  proves:         [red_neg_zr3_unchunked_395_prefill_causes_recompile,
+                   red_neg_zr5_oversized_slab_rejected_no_uma_overflow,
+                   epistemic_dyadic_uma_naive_unchunked_and_active_evict_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.ZeroRecompileDyadicTieredUma

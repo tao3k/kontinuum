@@ -364,4 +364,15 @@
           (check (s64vector-ref (keyless-chat-state-meta cs-hi) 3) => +KEYLESS-MAX-ANCHORS+)
           ;; Tight RAM ceiling: promote-anchor? with act < cap exceeds 300 KiB and fails closed, while non-promoting fits
           (check (keyless-chat-fold-turn! cs-tight 16 #t #f 101) => #f)
-          (check (keyless-chat-fold-turn! cs-tight 16 #f #f 102) => #t))))))
+          (check (keyless-chat-fold-turn! cs-tight 16 #f #f 102) => #t))
+        ;; Deep-hunt checks: lowmem-store max-anchors floor (L147) & keyless-chat-anchor-present? (L81)
+        (let* ((st-a8 (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ +SILICON-TDP-CAP-MW+
+                                           +STREAM-RAM-FLOOR-KIB+ +STREAM-MAX-LAYER-KIB+ 8))
+               (st-a0 (lowmem-store-create +KEYLESS-RAM-CAP-KIB+ +SILICON-TDP-CAP-MW+
+                                           +STREAM-RAM-FLOOR-KIB+ +STREAM-MAX-LAYER-KIB+ 0))
+               (cs-p  (lowmem-energy-store-chat-state st-a8)))
+          (check (s64vector-ref (keyless-chat-state-meta cs-p) 3) => 8)
+          (check (s64vector-ref (keyless-chat-state-meta (lowmem-energy-store-chat-state st-a0)) 3) => 1)
+          (check (keyless-chat-fold-turn! cs-p 32 #t #f 555123) => #t)
+          (check (keyless-chat-anchor-present? cs-p 555123) => #t)
+          (check (keyless-chat-anchor-present? cs-p 999999) => #f))))))
