@@ -1,0 +1,36 @@
+{
+  "name": "cuda-nvidia-profile-inheritance-and-audit-0ulp-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/cuda_nvidia_profile_inheritance_and_audit_0ulp_safety_spec.qnt",
+  "main": "cuda_nvidia_profile_inheritance_and_audit_0ulp_safety_spec",
+  "sources": [
+    "profiles/platforms/cuda-nvidia.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if ((sm != 89 and sm != 90) or ram < 24576 or ring > pool) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cuda-sm89-sm90-inheritance-and-0ulp-overlay-corner",
+      "predicate": "smCode == 90 and ramMib == 81920 and sramBytes == 49152 and ssmRingMib == 2048 and ssmPoolMib == 16384 and audit0UlpOverlay and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unknown-sm-ring-exceeds-pool-or-unaligned-specs-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unknown-cuda-target-ssm-ring-overflow-or-non-cuda-hw-bypass",
+      "traceFile": "dev/proofs/attacks/cuda-nvidia-profile-inheritance-and-audit-0ulp-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

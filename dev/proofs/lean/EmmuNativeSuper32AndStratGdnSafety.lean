@@ -18,6 +18,10 @@
 --   9. emmu_head_slice_disjoint: disjoint (kv_head / gdn_head) slices are data-race-free in fan-out
 --  10. emmu_exec_substrate_zero_policy: C EMMU execution substrate enforces policy_bits == 0
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuNativeSuper32AndStratGdnSafety
 
 /-- EMMU 5-tier GDN head serialized bytes matching `kont_emmu_tier_bytes_128x128`. -/
@@ -99,5 +103,85 @@ theorem emmu_head_slice_disjoint
 theorem emmu_exec_substrate_zero_policy (policyBits : Nat) (hZero : policyBits = 0) :
     policyBits = 0 ∧ policyBits < 1 := by
   omega
+
+/-- Code-bound NVIDIA CUDA SM89/SM90 hardware and profile inheritance model
+    for `profiles/platforms/cuda-nvidia.ss`. -/
+def cudaNvidiaProfileAdmissible
+    (smCode ramMib sramBytes ssmRingMib ssmPoolMib : Nat) : Bool :=
+  decide (smCode = 89 ∨ smCode = 90) &&
+  decide (24576 ≤ ramMib) &&
+  decide (sramBytes = 49152) &&
+  decide (ssmRingMib ≤ ssmPoolMib)
+
+theorem cudaNvidiaProfileFailClosed
+    (smCode ramMib sramBytes ssmRingMib ssmPoolMib : Nat)
+    (h : (smCode ≠ 89 ∧ smCode ≠ 90) ∨ ramMib < 24576 ∨ sramBytes ≠ 49152 ∨ ssmRingMib > ssmPoolMib) :
+    cudaNvidiaProfileAdmissible smCode ramMib sramBytes ssmRingMib ssmPoolMib = false := by
+  unfold cudaNvidiaProfileAdmissible
+  rcases h with ⟨h89, h90⟩ | hram | hsram | hring
+  · simp [h89, h90]
+  · have : ¬(24576 ≤ ramMib) := by omega
+    simp [this]
+  · simp [hsram]
+  · have : ¬(ssmRingMib ≤ ssmPoolMib) := by omega
+    simp [this]
+
+private def buggyCudaProfileStep :
+    (Nat × Nat × Nat × Nat) → List (String × (Nat × Nat × Nat × Nat))
+  | (89, 24576, 512, 3072) => [("cudaProfileStep", (90, 81920, 2048, 16384))]
+  | (90, 81920, 2048, 16384) => [("buggy_unknown_sm_or_ssm_ring_overflow", (70, 0, 4096, 1024))]
+  | _ => []
+
+private def buggyCudaProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (89, 24576, 512, 3072))
+    [(89, 24576, 512, 3072), (90, 81920, 2048, 16384), (70, 0, 4096, 1024)]
+    buggyCudaProfileStep
+
+theorem backwardSearchRefutesCudaProfileBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCudaProfileSys [(70, 0, 4096, 1024)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (89, 24576, 512, 3072)
+          , steps := [("cudaProfileStep", (90, 81920, 2048, 16384)),
+                      ("buggy_unknown_sm_or_ssm_ring_overflow", (70, 0, 4096, 1024))] },
+          by native_decide, rfl⟩
+
+private def fixedCudaProfileStep :
+    (Nat × Nat × Nat × Nat) → List (String × (Nat × Nat × Nat × Nat))
+  | (89, 24576, 512, 3072) => [("cudaProfileStep", (90, 81920, 2048, 16384))]
+  | (90, 81920, 2048, 16384) => [("cudaProfileStep", (89, 24576, 512, 3072))]
+  | _ => []
+
+private def fixedCudaProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (89, 24576, 512, 3072))
+    [(89, 24576, 512, 3072), (90, 81920, 2048, 16384), (70, 0, 4096, 1024)]
+    fixedCudaProfileStep
+
+theorem backwardSearchProvesCudaProfileBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCudaProfileSys [(70, 0, 4096, 1024)] 6 32).isRefuted = false :=
+  rfl
+
+#guard cudaNvidiaProfileAdmissible 89 24576 49152 512 3072 == true
+#guard cudaNvidiaProfileAdmissible 90 81920 49152 2048 16384 == true
+#guard cudaNvidiaProfileAdmissible 70 24576 49152 512 3072 == false
+#guard cudaNvidiaProfileAdmissible 90 81920 49152 4096 1024 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: cudaNvidiaProfileInheritanceAndAudit0ulpSafetyEntry
+  proves: [
+    super32_kept_index_in_bounds,
+    super32_pruned_blocks_zero_reads,
+    super32_tenant_and_dred_guard,
+    strat_tier_bytes_bounded,
+    emmu_head_slice_disjoint,
+    cudaNvidiaProfileFailClosed,
+    backwardSearchRefutesCudaProfileBypass,
+    backwardSearchProvesCudaProfileBypassUnreachable
+  ]
 
 end EmmuNativeSuper32AndStratGdnSafety

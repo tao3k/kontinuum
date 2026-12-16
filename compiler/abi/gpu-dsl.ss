@@ -12,12 +12,217 @@
 (import "./c/tree.ss"
         "./c-ast.ss")
 
-(export gpu-dsl-expr
+(export +gpu-dsl-unit-kinds+
+        +gpu-dsl-lit-kinds+
+        +gpu-dsl-unary-ops+
+        +gpu-dsl-binary-ops+
+        +gpu-dsl-barrier-scopes+
+        gpu-dsl-unit-kind?
+        gpu-dsl-lit-kind?
+        gpu-dsl-unary-op?
+        gpu-dsl-binary-op?
+        gpu-dsl-barrier-scope?
+        gpu-dsl-expr-form-valid?
+        gpu-dsl-stmt-form-valid?
+        gpu-dsl-unit-form-valid?
+        gpu-dsl-expr
         gpu-dsl-stmt
         gpu-dsl-stmts
         gpu-dsl-inline
         gpu-dsl-kernel
         gpu-dsl-unit)
+
+(def +gpu-dsl-unit-kinds+     '(portable msl cuda))
+(def +gpu-dsl-lit-kinds+      '(u ul int f half))
+(def +gpu-dsl-unary-ops+      '(neg addr sizeof sqrtf rsqrt expf f16-bits-to-f32))
+(def +gpu-dsl-binary-ops+
+  '(+ - * / % == != > >= < <= bit-and bit-or shl shr and or
+    fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor warp-bcast))
+(def +gpu-dsl-barrier-scopes+ '(threadgroup device))
+
+(def (gpu-dsl-unit-kind? k) => :boolean
+  (if (and (symbol? k) (memq k +gpu-dsl-unit-kinds+)) #t #f))
+
+(def (gpu-dsl-lit-kind? k) => :boolean
+  (if (and (symbol? k) (memq k +gpu-dsl-lit-kinds+)) #t #f))
+
+(def (gpu-dsl-unary-op? op) => :boolean
+  (if (and (symbol? op) (memq op +gpu-dsl-unary-ops+)) #t #f))
+
+(def (gpu-dsl-binary-op? op) => :boolean
+  (if (and (symbol? op) (memq op +gpu-dsl-binary-ops+)) #t #f))
+
+(def (gpu-dsl-barrier-scope? sc) => :boolean
+  (if (and (symbol? sc) (memq sc +gpu-dsl-barrier-scopes+)) #t #f))
+
+(def (%dsl-list-all? pred xs) => :boolean
+  (if (and (list? xs)
+           (let lp ((ys xs))
+             (or (null? ys)
+                 (and (pred (car ys)) (lp (cdr ys))))))
+    #t #f))
+
+(def (%dsl-dim-datum-valid? d) => :boolean
+  (if (or (symbol? d)
+          (and (integer? d) (exact? d) (> d 0)))
+    #t #f))
+
+(def (gpu-dsl-expr-form-valid? form) => :boolean
+  (cond
+    ((pair? form)
+     (let ((head (car form))
+           (args (cdr form)))
+       (if (not (and (symbol? head) (list? args)))
+         #f
+         (cond
+           ((memq head +gpu-dsl-lit-kinds+)
+            (if (and (= (length args) 1)
+                     (or (number? (car args)) (symbol? (car args))))
+              #t #f))
+           ((eq? head 'fma)
+            (if (and (= (length args) 3) (%dsl-list-all? gpu-dsl-expr-form-valid? args)) #t #f))
+           ((eq? head 'vec4)
+            (if (and (= (length args) 4) (%dsl-list-all? gpu-dsl-expr-form-valid? args)) #t #f))
+           ((memq head '(?: ?if))
+            (if (and (= (length args) 3) (%dsl-list-all? gpu-dsl-expr-form-valid? args)) #t #f))
+           ((eq? head 'ref)
+            (if (and (= (length args) 2) (%dsl-list-all? gpu-dsl-expr-form-valid? args)) #t #f))
+           ((eq? head 'ref2)
+            (if (and (= (length args) 3) (%dsl-list-all? gpu-dsl-expr-form-valid? args)) #t #f))
+           ((eq? head 'field)
+            (if (and (= (length args) 2)
+                     (gpu-dsl-expr-form-valid? (car args))
+                     (symbol? (cadr args)))
+              #t #f))
+           ((memq head '(cast deref-cast))
+            (if (and (= (length args) 2)
+                     (or (symbol? (car args)) (pair? (car args)))
+                     (gpu-dsl-expr-form-valid? (cadr args)))
+              #t #f))
+           ((eq? head 'call)
+            (if (and (pair? args)
+                     (symbol? (car args))
+                     (%dsl-list-all? gpu-dsl-expr-form-valid? (cdr args)))
+              #t #f))
+           ((eq? head 'call-t)
+            (if (and (>= (length args) 2)
+                     (symbol? (car args))
+                     (list? (cadr args))
+                     (%dsl-list-all? gpu-dsl-expr-form-valid? (cddr args)))
+              #t #f))
+           ((memq head +gpu-dsl-unary-ops+)
+            (if (and (= (length args) 1)
+                     (or (and (eq? head 'sizeof) (pair? (car args)))
+                         (gpu-dsl-expr-form-valid? (car args))))
+              #t #f))
+           ((memq head +gpu-dsl-binary-ops+)
+            (if (and (>= (length args) 2)
+                     (%dsl-list-all? gpu-dsl-expr-form-valid? args))
+              #t #f))
+           (else #f)))))
+    ((or (symbol? form)
+         (and (integer? form) (exact? form))
+         (flonum? form))
+     #t)
+    (else #f)))
+
+(def (gpu-dsl-stmt-form-valid? form) => :boolean
+  (if (not (and (pair? form) (symbol? (car form)) (list? (cdr form))))
+    #f
+    (let ((head (car form))
+          (args (cdr form)))
+      (case head
+        ((include)
+         (if (and (= (length args) 1)
+                  (let ((h (car args)))
+                    (or (and (string? h) (fx> (string-length (:- h :string)) 0))
+                        (and (symbol? h) (fx> (string-length (symbol->string h)) 0)))))
+           #t #f))
+        ((using)
+         (if (and (= (length args) 1) (symbol? (car args))) #t #f))
+        ((pragma-unroll)
+         (if (or (null? args)
+                 (and (= (length args) 1) (%dsl-dim-datum-valid? (car args))))
+           #t #f))
+        ((continue break tg-barrier dev-barrier)
+         (null? args))
+        ((return)
+         (if (or (null? args)
+                 (and (= (length args) 1) (gpu-dsl-expr-form-valid? (car args))))
+           #t #f))
+        ((decl)
+         (if (and (or (= (length args) 2) (= (length args) 3))
+                  (symbol? (cadr args))
+                  (or (= (length args) 2) (gpu-dsl-expr-form-valid? (caddr args))))
+           #t #f))
+        ((const-decl)
+         (if (and (= (length args) 3)
+                  (symbol? (cadr args))
+                  (gpu-dsl-expr-form-valid? (caddr args)))
+           #t #f))
+        ((array-decl)
+         (if (and (= (length args) 3)
+                  (symbol? (cadr args))
+                  (%dsl-dim-datum-valid? (caddr args)))
+           #t #f))
+        ((tg-array tg-array2)
+         (if (and (or (= (length args) 3) (= (length args) 4))
+                  (symbol? (cadr args))
+                  (%dsl-dim-datum-valid? (caddr args))
+                  (or (= (length args) 3) (%dsl-dim-datum-valid? (cadddr args))))
+           #t #f))
+        ((set! += <<=)
+         (if (and (= (length args) 2)
+                  (%dsl-list-all? gpu-dsl-expr-form-valid? args))
+           #t #f))
+        ((++)
+         (if (and (= (length args) 1) (gpu-dsl-expr-form-valid? (car args))) #t #f))
+        ((call-stmt)
+         (if (and (pair? args)
+                  (symbol? (car args))
+                  (%dsl-list-all? gpu-dsl-expr-form-valid? (cdr args)))
+           #t #f))
+        ((scope)
+         (%dsl-list-all? gpu-dsl-stmt-form-valid? args))
+        ((when)
+         (if (and (pair? args)
+                  (gpu-dsl-expr-form-valid? (car args))
+                  (%dsl-list-all? gpu-dsl-stmt-form-valid? (cdr args)))
+           #t #f))
+        ((if)
+         (if (and (or (= (length args) 2) (= (length args) 3))
+                  (gpu-dsl-expr-form-valid? (car args))
+                  (list? (cadr args))
+                  (%dsl-list-all? gpu-dsl-stmt-form-valid? (cadr args))
+                  (or (= (length args) 2)
+                      (and (list? (caddr args))
+                           (%dsl-list-all? gpu-dsl-stmt-form-valid? (caddr args)))))
+           #t #f))
+        ((unroll-for)
+         (if (and (>= (length args) 2)
+                  (symbol? (car args))
+                  (%dsl-dim-datum-valid? (cadr args))
+                  (%dsl-list-all? gpu-dsl-stmt-form-valid? (cddr args)))
+           #t #f))
+        ((kernel)
+         (if (and (>= (length args) 2)
+                  (symbol? (car args))
+                  (list? (cadr args))
+                  (%dsl-list-all? gpu-dsl-stmt-form-valid? (cddr args)))
+           #t #f))
+        ((inline-fn)
+         (if (and (>= (length args) 3)
+                  (symbol? (cadr args))
+                  (list? (caddr args))
+                  (%dsl-list-all? gpu-dsl-stmt-form-valid? (cdddr args)))
+           #t #f))
+        (else #f)))))
+
+(def (gpu-dsl-unit-form-valid? kind items) => :boolean
+  (if (and (gpu-dsl-unit-kind? kind)
+           (list? items)
+           (%dsl-list-all? gpu-dsl-stmt-form-valid? items))
+    #t #f))
 
 (begin-syntax
   (def +dsl-lits+       '(u ul int f half))
@@ -167,8 +372,17 @@
        (case (syntax->datum #'head)
          ((include)
           (syntax-case #'(arg ...) ()
-            ((h) (with-syntax ((hs (let ((d (syntax->datum #'h))) (if (symbol? d) (symbol->string d) d))))
-                   #'(c-directive (string-append "#include " hs))))
+            ((h)
+             (let ((d (syntax->datum #'h)))
+               (cond
+                 ((and (symbol? d) (> (string-length (symbol->string d)) 0))
+                  (with-syntax ((hs (symbol->string d)))
+                    #'(c-directive (string-append "#include " hs))))
+                 ((and (string? d) (> (string-length d) 0))
+                  (with-syntax ((hs d))
+                    #'(c-directive (string-append "#include " hs))))
+                 (else
+                  (raise-syntax-error #f "gpu-dsl (include <hdr>) requires non-empty symbol or string" stx)))))
             (_ (raise-syntax-error #f "gpu-dsl (include <hdr>)" stx))))
          ((using)
           (syntax-case #'(arg ...) () ((ns) (with-syntax ((en (%id-stx #'ns))) #'(c-using en)))
@@ -245,10 +459,22 @@
             (()  #'(c-return #f))
             ((e) (with-syntax ((ee (%expr #'e cu))) #'(c-return ee)))
             (_ (raise-syntax-error #f "gpu-dsl (return [expr])" stx))))
-         ((continue) #'(c-continue))
-         ((break)    #'(c-break))
-         ((tg-barrier)  (with-syntax ((c cu)) #'(c-lower-barrier 'threadgroup c)))
-         ((dev-barrier) (with-syntax ((c cu)) #'(c-lower-barrier 'device c)))
+         ((continue)
+          (syntax-case #'(arg ...) ()
+            (() #'(c-continue))
+            (_ (raise-syntax-error #f "gpu-dsl (continue) takes 0 args" stx))))
+         ((break)
+          (syntax-case #'(arg ...) ()
+            (() #'(c-break))
+            (_ (raise-syntax-error #f "gpu-dsl (break) takes 0 args" stx))))
+         ((tg-barrier)
+          (syntax-case #'(arg ...) ()
+            (() (with-syntax ((c cu)) #'(c-lower-barrier 'threadgroup c)))
+            (_ (raise-syntax-error #f "gpu-dsl (tg-barrier) takes 0 args" stx))))
+         ((dev-barrier)
+          (syntax-case #'(arg ...) ()
+            (() (with-syntax ((c cu)) #'(c-lower-barrier 'device c)))
+            (_ (raise-syntax-error #f "gpu-dsl (dev-barrier) takes 0 args" stx))))
          ((scope) (with-syntax ((eb (%stmts #'(arg ...) cu))) #'(c-block eb)))
          ((when)
           (syntax-case #'(arg ...) ()

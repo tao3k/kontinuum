@@ -1,0 +1,36 @@
+{
+  "name": "mtl-graph-session-lineage-chunk-and-role-boundary-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/mtl_graph_session_lineage_chunk_and_role_boundary_safety_spec.qnt",
+  "main": "mtl_graph_session_lineage_chunk_and_role_boundary_safety_spec",
+  "sources": [
+    "models/mtl-graph/session-lineage.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sc < 1 or sc > 64 or pid < -1 or ep < 1 or np < 0 or cs < 1 or cs > 64) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "session-lineage-slot-cap-chunk-and-role-boundary-corner",
+      "predicate": "slotCap == 64 and parentId == -1 and epoch == 2 and nPrefill == 130 and chunkSize == 64 and openThinkAfter and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-slot-cap-neg-token-or-nonproc-encoder-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "slot-cap-overflow-neg-epoch-or-neg-token-bypass",
+      "traceFile": "dev/proofs/attacks/mtl-graph-session-lineage-chunk-and-role-boundary-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "mtl-graph-session-lineage-chunk-and-role-boundary-safety",
+  "name": "slot-cap-overflow-neg-epoch-or-neg-token-bypass",
+  "depth": 2,
+  "initial": {
+    "slotCap": 4,
+    "parentId": -1,
+    "epoch": 1,
+    "nPrefill": 0,
+    "chunkSize": 64,
+    "openThinkAfter": false,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "sessionLineageStep",
+      "state": {
+        "slotCap": 64,
+        "parentId": 0,
+        "epoch": 2,
+        "nPrefill": 130,
+        "chunkSize": 64,
+        "openThinkAfter": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_slot_cap_overflow_or_neg_epoch",
+      "state": {
+        "slotCap": 65,
+        "parentId": -2,
+        "epoch": 0,
+        "nPrefill": -1,
+        "chunkSize": 0,
+        "openThinkAfter": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -9,6 +9,10 @@
      5. Single-primary smooth-OS scratch admission fail-closed under critical pressure.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuSuperwaveHetero
 
 def superwaveOoppSram  : Nat := 1024 * 4 * 3
@@ -98,5 +102,86 @@ theorem hetero_multi_primary_denied (c g b : Nat) :
     heteroAdmitScratch 2 0 c g b = false := by
   unfold heteroAdmitScratch
   simp
+
+/-- Code-bound GPU DSL hygienic lowering and arity contract model for
+    `compiler/abi/gpu-dsl.ss`. -/
+def gpuDslFormAdmissible (unitKindCode barrierArgs binaryArity dimVal : Nat)
+    (hdrNonEmpty : Bool) : Bool :=
+  decide (unitKindCode ≤ 2) &&
+  decide (barrierArgs = 0) &&
+  decide (2 ≤ binaryArity) &&
+  decide (1 ≤ dimVal) &&
+  hdrNonEmpty
+
+theorem gpuDslFormFailClosed
+    (unitKindCode barrierArgs binaryArity dimVal : Nat) (hdrNonEmpty : Bool)
+    (h : unitKindCode > 2 ∨ barrierArgs ≠ 0 ∨ binaryArity < 2 ∨ dimVal = 0 ∨ hdrNonEmpty = false) :
+    gpuDslFormAdmissible unitKindCode barrierArgs binaryArity dimVal hdrNonEmpty = false := by
+  unfold gpuDslFormAdmissible
+  rcases h with huk | hba | hbin | rfl | rfl
+  · have : ¬(unitKindCode ≤ 2) := by omega
+    simp [this]
+  · simp [hba]
+  · have : ¬(2 ≤ binaryArity) := by omega
+    simp [this]
+  · simp
+  · simp
+
+private def buggyGpuDslStep :
+    (Nat × Nat × Nat × Bool) → List (String × (Nat × Nat × Nat × Bool))
+  | (0, 0, 16, true) => [("validateGpuDslStep", (2, 0, 64, true))]
+  | (2, 0, 64, true) => [("buggy_bad_unit_kind_or_extra_barrier_arg", (9, 1, 0, false))]
+  | _ => []
+
+private def buggyGpuDslSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 16, true))
+    [(0, 0, 16, true), (2, 0, 64, true), (9, 1, 0, false)]
+    buggyGpuDslStep
+
+theorem backwardSearchRefutesGpuDslBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyGpuDslSys [(9, 1, 0, false)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 0, 16, true)
+          , steps := [("validateGpuDslStep", (2, 0, 64, true)),
+                      ("buggy_bad_unit_kind_or_extra_barrier_arg", (9, 1, 0, false))] },
+          by native_decide, rfl⟩
+
+private def fixedGpuDslStep :
+    (Nat × Nat × Nat × Bool) → List (String × (Nat × Nat × Nat × Bool))
+  | (0, 0, 16, true) => [("validateGpuDslStep", (1, 0, 16, true))]
+  | (1, 0, 16, true) => [("validateGpuDslStep", (2, 0, 64, true))]
+  | _ => []
+
+private def fixedGpuDslSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 16, true))
+    [(0, 0, 16, true), (1, 0, 16, true), (2, 0, 64, true), (9, 1, 0, false)]
+    fixedGpuDslStep
+
+theorem backwardSearchProvesGpuDslBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGpuDslSys [(9, 1, 0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard gpuDslFormAdmissible 2 0 3 64 true == true
+#guard gpuDslFormAdmissible 9 0 3 64 true == false
+#guard gpuDslFormAdmissible 2 1 3 64 true == false
+#guard gpuDslFormAdmissible 2 0 1 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: gpuDslHygienicLoweringAndAritySafetyEntry
+  proves: [
+    superwave_oopp_halfcore_safe,
+    hetero_rejects_aliased_slot,
+    hetero_adjacent_waves_disjoint,
+    hetero_epoch_overrun_rejected,
+    gpuDslFormFailClosed,
+    backwardSearchRefutesGpuDslBypass,
+    backwardSearchProvesGpuDslBypassUnreachable
+  ]
 
 end Kontinuum.EmmuSuperwaveHetero

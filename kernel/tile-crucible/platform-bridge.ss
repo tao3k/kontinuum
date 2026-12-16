@@ -23,7 +23,7 @@
 ;;;      quiescent epoch boundaries (`weight-reloads == 0`, `torn-reads == 0`).
 
 (import :std/encoding/json
-        (only-in :clan/poo/object .o .@ .call .cc object?)
+        (only-in :clan/poo/object .o .@ .call .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
@@ -38,6 +38,9 @@
 (export
   PlatformAdaptationReceiptContract
   CrucibleQuiescentHotswapReceiptContract
+  platform-adaptation-receipt-valid?
+  crucible-hotswap-receipt-valid?
+  crucible-adaptation-artifact-digest
   crucible-hardware-from-machine
   crucible-report->platform-dynamic-overlay
   crucible-report->platform-dynamic-overlay-json
@@ -79,7 +82,40 @@
 ;; ---------------------------------------------------------------------------
 
 (def (%round-4 (v : :flonum)) => :flonum
+  (unless (finite? v)
+    (error "platform-bridge: non-finite calibration factor" v))
   (/ (round (* v 10000.0)) 10000.0))
+
+(def (platform-adaptation-receipt-valid? rec) => :boolean
+  (if (not (and (object? rec)
+                (element? PlatformAdaptationReceiptContract rec)))
+    #f
+    (let ((adm? (.@ rec admitted?))
+          (rep  (.@ rec crucible-report))
+          (ov   (.@ rec dynamic-overlay-json)))
+      (if (and (string? ov)
+               (fx> (string-length (:- ov :string)) 0)
+               (or (not adm?)
+                   (and (.@ rep admitted?)
+                        (eq? (.@ rec reason) 'admitted-and-platform-adapted))))
+        #t #f))))
+
+(def (crucible-hotswap-receipt-valid? rec) => :boolean
+  (if (not (and (object? rec)
+                (element? CrucibleQuiescentHotswapReceiptContract rec)))
+    #f
+    (let ((adm? (.@ rec admitted?))
+          (outc (.@ rec outcome))
+          (dig  (.@ rec artifact-digest))
+          (adap (.@ rec adaptation-receipt))
+          (swap (.@ rec swap-receipt)))
+      (if (and (string? dig)
+               (fx> (string-length (:- dig :string)) 0)
+               (platform-adaptation-receipt-valid? adap)
+               (quiescent-swap-receipt-valid? swap)
+               (eq? adm? (.@ swap admitted?))
+               (eq? outc (.@ swap outcome)))
+        #t #f))))
 
 (def (crucible-hardware-from-machine (platform-or-mach 'macos-apple-pro))
   (let ((mach (cond
@@ -107,6 +143,17 @@
        base-calibration: (base-cal +default-tile-solver-calibration+)
        hardware-patch:   (hw-patch #f)
        models-patch:     (mod-patch #f))
+  (unless (and (object? report)
+               (element? TileCrucibleReportContract report)
+               (.@ report admitted?))
+    (error "crucible-report->platform-dynamic-overlay: requires admitted TileCrucibleReportContract"
+           report))
+  (unless (tile-solver-calibration-valid? base-cal)
+    (error "crucible-report->platform-dynamic-overlay: invalid base-calibration" base-cal))
+  (when (and hw-patch (not (or (hash-table? hw-patch) (table? hw-patch))))
+    (error "crucible-report->platform-dynamic-overlay: hardware-patch must be #f or hash-table" hw-patch))
+  (when (and mod-patch (not (or (hash-table? mod-patch) (table? mod-patch))))
+    (error "crucible-report->platform-dynamic-overlay: models-patch must be #f or hash-table" mod-patch))
   (let* ((cal  (calibrate-solver-from-crucible-report report base-cal))
          (ops  (hash ("coalesced-narrow-factor"
                       (%round-4 (tile-solver-calibration-coalesced-narrow-factor cal)))
@@ -145,9 +192,12 @@
        hardware-patch:   (hw-patch #f)
        models-patch:     (mod-patch #f)
        extra-mixins:     (mixins '()))
-  (if (not (and (element? TileCrucibleReportContract report)
-                (.@ report admitted?)))
-    (values #f (.@ report reason))
+  (cond
+    ((not (and (object? report) (element? TileCrucibleReportContract report)))
+     (values #f 'invalid-crucible-report))
+    ((not (.@ report admitted?))
+     (values #f (.@ report reason)))
+    (else
     (let* ((base-mach (cond
                         ((and (object? plat-spec) (element? MachineProfileContract plat-spec))
                          plat-spec)
@@ -167,7 +217,7 @@
         hardware:        hw-opt
         mixins:          mixins
         dynamic-overlay: ov-json
-        ai-op-specs:     ai-jsons))))
+        ai-op-specs:     ai-jsons)))))
 
 (def (crystallize-crucible->machine-profile
        spec
@@ -192,6 +242,8 @@
 
 (def (with-crucible-adapted-machine spec report thunk
                                     platform-spec: (plat-spec 'macos-apple-pro))
+  (unless (procedure? thunk)
+    (error "with-crucible-adapted-machine: expected procedure thunk" thunk))
   (let ((mach (crystallize-crucible->machine-profile
                 spec report platform-spec: plat-spec)))
     (with-machine-profile mach
@@ -209,6 +261,12 @@
        timed-iters:      (iters 3)
        fallback-policy:  (fb-policy 'pareto-model-when-unavailable)
        crystallize-path: (out-ss-path #f))
+  (unless (and (fixnum? warmup) (fx>= warmup 0))
+    (error "run-crucible-platform-adaptation!: warmup-iters must be non-negative fixnum" warmup))
+  (unless (and (fixnum? iters) (fx> iters 0))
+    (error "run-crucible-platform-adaptation!: timed-iters must be positive fixnum" iters))
+  (when (and out-ss-path (not (and (string? out-ss-path) (fx> (string-length (:- out-ss-path :string)) 0))))
+    (error "run-crucible-platform-adaptation!: crystallize-path must be #f or non-empty string" out-ss-path))
   (let* ((base-mach (cond
                       ((and (object? plat-spec) (element? MachineProfileContract plat-spec))
                        plat-spec)
@@ -256,7 +314,11 @@
               dynamic-overlay-json: ov-json
               promoted-op-specs:    ai-jsons))))))
 
-(def (%adaptation-artifact-digest adaptation) => :string
+(def (crucible-adaptation-artifact-digest adaptation) => :string
+  (unless (and (object? adaptation)
+               (element? PlatformAdaptationReceiptContract adaptation))
+    (error "crucible-adaptation-artifact-digest: invalid PlatformAdaptationReceiptContract"
+           adaptation))
   (let* ((rep  (.@ adaptation crucible-report))
          (art  (.@ adaptation crystallized-module))
          (wins (.@ rep pareto-winners))
@@ -266,6 +328,9 @@
                    (.@ art dag-digest) ":"
                    w0 ":u"
                    (number->string (.@ art unique-op-count)))))
+
+(def (%adaptation-artifact-digest adaptation) => :string
+  (crucible-adaptation-artifact-digest adaptation))
 
 ;; Seamless bridge from `run-crucible-platform-adaptation!` (`adapted-machine`)
 ;; into `Runtime.evolution`'s zero-downtime `quiescent-catalog-coordinator`:
@@ -284,9 +349,22 @@
   (unless (quiescent-cap-coordinator? coord)
     (error "hotswap-crucible-adaptation-at-quiescent-epoch!: invalid quiescent coordinator handle"
            coord))
-  (unless (element? PlatformAdaptationReceiptContract adaptation)
+  (unless (and (object? adaptation)
+               (element? PlatformAdaptationReceiptContract adaptation))
     (error "hotswap-crucible-adaptation-at-quiescent-epoch!: invalid PlatformAdaptationReceiptContract"
            adaptation))
+  (unless (and (fixnum? jitter-pct) (fx>= jitter-pct 0) (fx<= jitter-pct 100))
+    (error "hotswap-crucible-adaptation-at-quiescent-epoch!: host-jitter-pct must be in [0, 100]"
+           jitter-pct))
+  (when (and exp-gen-opt (not (and (fixnum? exp-gen-opt) (fx>= exp-gen-opt 0))))
+    (error "hotswap-crucible-adaptation-at-quiescent-epoch!: expected-base-gen must be #f or non-negative fixnum"
+           exp-gen-opt))
+  (unless (and (fixnum? weights-id) (fx> weights-id 0))
+    (error "hotswap-crucible-adaptation-at-quiescent-epoch!: producer-weights-id must be positive fixnum"
+           weights-id))
+  (unless (and (fixnum? kv-toks) (fx>= kv-toks 0))
+    (error "hotswap-crucible-adaptation-at-quiescent-epoch!: kv-token-count must be non-negative fixnum"
+           kv-toks))
   (let* ((rep       (.@ adaptation crucible-report))
          (art       (.@ adaptation crystallized-module))
          (mach      (.@ adaptation adapted-machine))
@@ -346,3 +424,7 @@
       expected-base-gen:   exp-gen-opt
       producer-weights-id: weights-id
       kv-token-count:      kv-toks)))
+
+(for-each force-object
+  (list PlatformAdaptationReceiptContract
+        CrucibleQuiescentHotswapReceiptContract))

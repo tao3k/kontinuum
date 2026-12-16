@@ -7,6 +7,10 @@
     Hybrid Layer-Graph (`GDN` + `GQA`) Ping-Pong Safety.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuMerklePrefixHybridGraphSafety
 
 /-- Fail-closed Merkle prefix dedup admissibility (tenant + clean Seqlock + non-zero hash match). -/
@@ -101,5 +105,80 @@ theorem thm_periodic_hybrid_schedule_valid_and_instantiations :
   refine ⟨fun k l => ?_, by decide, by decide, by decide⟩
   unfold periodicHybridKind
   split <;> omega
+
+/-- Code-bound Host Console capability slice & hermetic CAS transcript model
+    for `std/contracts/host-console-port-capability.ss`. -/
+def hostConsoleCapAdmissible
+    (idValid handlersProc stdinAllStrings : Bool) (nestedDepth : Nat) : Bool :=
+  idValid && handlersProc && stdinAllStrings && decide (nestedDepth ≤ 2)
+
+theorem hostConsoleCapFailClosed
+    (idValid handlersProc stdinAllStrings : Bool) (nestedDepth : Nat)
+    (h : idValid = false ∨ handlersProc = false ∨ stdinAllStrings = false ∨ nestedDepth > 2) :
+    hostConsoleCapAdmissible idValid handlersProc stdinAllStrings nestedDepth = false := by
+  unfold hostConsoleCapAdmissible
+  rcases h with rfl | rfl | rfl | hnd
+  · simp
+  · simp
+  · simp
+  · have : ¬(nestedDepth ≤ 2) := by omega
+    simp [this]
+
+private def buggyHostConsoleStep :
+    (Bool × Bool × Nat) → List (String × (Bool × Bool × Nat))
+  | (false, true, 0) => [("consolePortStep", (true, true, 2))]
+  | (true, true, 2) => [("buggy_unregistered_console_or_overflow_depth", (false, false, 3))]
+  | _ => []
+
+private def buggyHostConsoleSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (false, true, 0))
+    [(false, true, 0), (true, true, 2), (false, false, 3)]
+    buggyHostConsoleStep
+
+theorem backwardSearchRefutesHostConsoleBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyHostConsoleSys [(false, false, 3)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (false, true, 0)
+          , steps := [("consolePortStep", (true, true, 2)),
+                      ("buggy_unregistered_console_or_overflow_depth", (false, false, 3))] },
+          by native_decide, rfl⟩
+
+private def fixedHostConsoleStep :
+    (Bool × Bool × Nat) → List (String × (Bool × Bool × Nat))
+  | (false, true, 0) => [("consolePortStep", (true, true, 1))]
+  | (true, true, 1) => [("consolePortStep", (true, true, 2))]
+  | _ => []
+
+private def fixedHostConsoleSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (false, true, 0))
+    [(false, true, 0), (true, true, 1), (true, true, 2), (false, false, 3)]
+    fixedHostConsoleStep
+
+theorem backwardSearchProvesHostConsoleBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHostConsoleSys [(false, false, 3)] 6 32).isRefuted = false :=
+  rfl
+
+#guard hostConsoleCapAdmissible true true true 2 == true
+#guard hostConsoleCapAdmissible false true true 0 == false
+#guard hostConsoleCapAdmissible true false true 1 == false
+#guard hostConsoleCapAdmissible true true true 3 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: hostConsolePortHermeticCasAndCapabilitySafetyEntry
+  proves: [
+    thm_merkle_block_conservation,
+    thm_cross_tenant_dedup_forbidden,
+    thm_dirty_seqlock_dedup_forbidden,
+    thm_suffix_alias_forbidden,
+    hostConsoleCapFailClosed,
+    backwardSearchRefutesHostConsoleBypass,
+    backwardSearchProvesHostConsoleBypassUnreachable
+  ]
 
 end Kontinuum.EmmuMerklePrefixHybridGraphSafety

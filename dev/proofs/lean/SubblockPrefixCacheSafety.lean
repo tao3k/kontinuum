@@ -8,6 +8,10 @@
 --   4. Exact Post-Prefill Resume Cursor Equivalence (`plen + 1 - 1 = plen`)
 --   5. Proactive `spec_ssm_ring` Startup Headroom Monotonicity & Core Disjointness
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Stage17.SubblockPrefixCacheSafety
 
 /-! ### 1. Exact-Token + 4-Tuple Scope + Mode Isolation -/
@@ -98,5 +102,84 @@ theorem proactive_ssm_ring_headroom_monotone
     · omega
     · apply Nat.div_le_div_right
       omega
+
+/-- Code-bound MTL-graph session lineage slot-cap, chunking, and snapshot epoch
+    contract model for `models/mtl-graph/session-lineage.ss`. -/
+def sessionLineageAdmissible (slotCap epoch chunkSize : Nat) : Bool :=
+  decide (1 ≤ slotCap ∧ slotCap ≤ 64) &&
+  decide (1 ≤ epoch) &&
+  decide (1 ≤ chunkSize ∧ chunkSize ≤ 64)
+
+theorem sessionLineageFailClosed
+    (slotCap epoch chunkSize : Nat)
+    (h : slotCap = 0 ∨ slotCap > 64 ∨ epoch = 0 ∨ chunkSize = 0 ∨ chunkSize > 64) :
+    sessionLineageAdmissible slotCap epoch chunkSize = false := by
+  unfold sessionLineageAdmissible
+  rcases h with rfl | hsc | rfl | rfl | hcs
+  · simp
+  · have : ¬(1 ≤ slotCap ∧ slotCap ≤ 64) := by omega
+    simp [this]
+  · simp
+  · simp
+  · have : ¬(1 ≤ chunkSize ∧ chunkSize ≤ 64) := by omega
+    simp [this]
+
+private def buggySessionLineageStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 1, 64) => [("sessionLineageStep", (64, 2, 64))]
+  | (64, 2, 64) => [("buggy_slot_cap_overflow_or_neg_epoch", (65, 0, 0))]
+  | _ => []
+
+private def buggySessionLineageSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 1, 64))
+    [(4, 1, 64), (64, 2, 64), (65, 0, 0)]
+    buggySessionLineageStep
+
+theorem backwardSearchRefutesSessionLineageBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySessionLineageSys [(65, 0, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4, 1, 64)
+          , steps := [("sessionLineageStep", (64, 2, 64)),
+                      ("buggy_slot_cap_overflow_or_neg_epoch", (65, 0, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedSessionLineageStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 1, 64) => [("sessionLineageStep", (16, 2, 64))]
+  | (16, 2, 64) => [("sessionLineageStep", (64, 2, 64))]
+  | _ => []
+
+private def fixedSessionLineageSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 1, 64))
+    [(4, 1, 64), (16, 2, 64), (64, 2, 64), (65, 0, 0)]
+    fixedSessionLineageStep
+
+theorem backwardSearchProvesSessionLineageBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSessionLineageSys [(65, 0, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard sessionLineageAdmissible 64 2 64 == true
+#guard sessionLineageAdmissible 65 1 64 == false
+#guard sessionLineageAdmissible 4 0 64 == false
+#guard sessionLineageAdmissible 4 1 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: mtlGraphSessionLineageChunkAndRoleBoundarySafetyEntry
+  proves: [
+    subblock_exact_token_match_no_collision,
+    subblock_cow_bounded_and_zero_leak,
+    subblock_ssm_headroom_non_starvation,
+    subblock_prefill_skip_exact_cursor,
+    proactive_ssm_ring_headroom_monotone,
+    sessionLineageFailClosed,
+    backwardSearchRefutesSessionLineageBypass,
+    backwardSearchProvesSessionLineageBypassUnreachable
+  ]
 
 end Kontinuum.Stage17.SubblockPrefixCacheSafety
