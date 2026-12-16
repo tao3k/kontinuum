@@ -1,0 +1,36 @@
+{
+  "name": "tool-call-compiler-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tool_call_compiler_contract_safety_spec.qnt",
+  "main": "tool_call_compiler_contract_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/tool-call-compiler.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeDispatch' = if (rejectedCount < 0) true else unsafeDispatch,",
+    "mutant": "unsafeDispatch' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "parallel-forced-and-fault-corner",
+      "predicate": "extractedCount >= 2 and faultCount >= 1 and rejectedCount >= 2",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-duplicate-tool-or-unbounded-parallel-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "duplicate-tool-or-unbounded-parallel-bypass",
+      "traceFile": "dev/proofs/attacks/tool-call-compiler-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

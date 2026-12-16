@@ -89,8 +89,11 @@
   (make-sparse-moe-config n-routed-experts n-experts-per-tok moe-ffn-dim shared-ffn-dim routing-kind #t))
 
 (def (mla-latent-dim (cfg : mla-attention-config)) => :fixnum
-  (+ (mla-attention-config-kv-lora-rank cfg)
-     (mla-attention-config-qk-rope-dim cfg)))
+  (let ((r (mla-attention-config-kv-lora-rank cfg))
+        (d (mla-attention-config-qk-rope-dim cfg)))
+    (if (or (<= r 0) (<= d 0))
+      0
+      (+ r d))))
 
 (def (mla-latent-slot-bytes (latent-dim : :fixnum) (kv-dtype : :symbol)) => :fixnum
   (cond
@@ -100,12 +103,13 @@
       (+ latent-dim (* 2 (quotient latent-dim 32)))
       0))
    ((eq? kv-dtype 'f32) (* latent-dim 4))
-   (else (* latent-dim 2))))
+   ((or (eq? kv-dtype 'f16) (eq? kv-dtype 'bf16)) (* latent-dim 2))
+   (else 0)))
 
 ;; Exact integer compression ratio (x100) of MLA latent KV vs equivalent MHA KV.
 (def (mla-compression-ratio-x100 (n-heads : :fixnum)
                                  (head-dim : :fixnum)
                                  (latent-dim : :fixnum)) => :fixnum
-  (if (<= latent-dim 0)
+  (if (or (<= n-heads 0) (<= head-dim 0) (<= latent-dim 0))
     0
     (quotient (* 2 n-heads head-dim 100) latent-dim)))

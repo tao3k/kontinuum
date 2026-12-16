@@ -15,6 +15,10 @@
   zero ASCII digits in theorem identifiers, `-DwarningAsError=true`.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.MultiLevelOverlayAndSpecPolicyJsonProto
 
 /-- Abstract overlay accumulation step matching `compose-island-overlay`. -/
@@ -230,5 +234,85 @@ theorem canonical_json_proto_inventory_and_boundaries :
     14 + 6 + 36 = 56 ∧ 1183 < 1245 ∧ 797 < 800 ∧
     0 = 0 ∧ 1 = 1 ∧ 4 = 4 := by
   decide
+
+/-! ## Code-Bound Live `profiles/inference/spec-profile.ss` Zero-Ring Fail-Closed Guard -/
+
+def specPolicyRingAdmitted (maxW stride slotBytes ringMaxMib : Nat) : Bool :=
+  if slotBytes == 0 then true
+  else decide (ringMaxMib > 0 ∧ ssmCkpts maxW stride * slotBytes ≤ ringMaxMib * 1048576)
+
+theorem spec_policy_zero_ring_budget_rejected_when_ssm_active
+    (maxW stride slotBytes : Nat) (hSlot : slotBytes > 0) :
+    specPolicyRingAdmitted maxW stride slotBytes 0 = false := by
+  unfold specPolicyRingAdmitted
+  have hNe : (slotBytes == 0) = false := by
+    simp only [beq_eq_false_iff_ne]
+    omega
+  simp [hNe]
+
+private def buggySpecPolicyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (512, 0, false) => [("admitPolicy", (256, 1, false))]
+  | (256, 1, false) => [("rejectZeroRingOrOverBudget", (256, 2, false))]
+  | (256, 2, false) => [("buggy_admit_zero_ssm_ring_budget_with_active_slot", (0, 2, true))]
+  | _ => []
+
+private def buggySpecPolicySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (512, 0, false))
+    [(512, 0, false), (256, 1, false), (256, 2, false), (0, 2, true)]
+    buggySpecPolicyStep
+
+theorem backward_search_refutes_zero_ring_budget_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySpecPolicySys [(0, 2, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (512, 0, false)
+          , steps := [("admitPolicy", (256, 1, false)),
+                      ("rejectZeroRingOrOverBudget", (256, 2, false)),
+                      ("buggy_admit_zero_ssm_ring_budget_with_active_slot", (0, 2, true))] },
+          by native_decide, rfl⟩
+
+private def fixedSpecPolicyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (512, 0, false) => [("admitPolicy", (256, 1, false))]
+  | (256, 1, false) => [("rejectZeroRingOrOverBudget", (256, 2, false))]
+  | (256, 2, false) => [("rejectMalformedOverlayOrTable", (256, 2, false))]
+  | _ => []
+
+private def fixedSpecPolicySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (512, 0, false))
+    [(512, 0, false), (256, 1, false), (256, 2, false), (0, 2, true)]
+    fixedSpecPolicyStep
+
+theorem backward_search_fixed_spec_policy_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedSpecPolicySys [(0, 2, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedSpecPolicyAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggySpecPolicySys [(0, 2, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("ringMaxMib", Lean.Json.num s.1),
+           ("stepIdx", Lean.Json.num s.2.1),
+           ("unsafeAdmit", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedSpecPolicyAttackJson).isOk == true
+#guard (exportedSpecPolicyAttackJson.splitOn "buggy_admit_zero_ssm_ring_budget_with_active_slot").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  specPolicyProfileAndRingSafetyEntry
+  proves: [spec_policy_ceil_div_ckpts_monotone_in_w,
+           spec_policy_ceil_div_ckpts_antitone_in_stride,
+           spec_policy_zero_ring_budget_rejected_when_ssm_active,
+           backward_search_refutes_zero_ring_budget_bypass,
+           backward_search_fixed_spec_policy_exhausts]
 
 end Kontinuum.MultiLevelOverlayAndSpecPolicyJsonProto

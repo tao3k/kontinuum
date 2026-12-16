@@ -85,8 +85,13 @@
 ;; reaching `total-decay-bits` (`600` or `1200` bits) across `chunk-len` tokens.
 (def (build-real-p99-cum-log-decay (chunk-len : :fixnum := 64)
                                    (total-decay-bits : :flonum := 600.0))
+  (unless (and (fx>= chunk-len 1)
+               (f32-finite? total-decay-bits)
+               (> total-decay-bits 0.0))
+    (error "kda-stability: invalid chunk-len or total-decay-bits"
+           chunk-len total-decay-bits))
   (let* ((tot-nats (* (- (abs total-decay-bits)) (log 2.0)))
-         (raw-step (/ tot-nats (exact->inexact (fxmax 1 chunk-len))))
+         (raw-step (/ tot-nats (exact->inexact chunk-len)))
          (g-vec    (make-f32vector chunk-len 0.0)))
     (let lp ((t 0) (acc 0.0))
       (if (fx>= t chunk-len)
@@ -98,11 +103,17 @@
           (f32vector-set! g-vec t nxt)
           (lp (fx+ t 1) nxt))))))
 
-;; Safe causal log-difference weight for `j >= i`: `exp(max(G_j - G_i, -87.0f))`.
+;; Safe causal log-difference weight for `j >= i`: `exp(clamp(G_j - G_i, -87.0f, 0.0f))`.
+;; Fails closed (`0.0`) on non-finite inputs and clamps non-causal positive diffs to `0.0`
+;; (`w <= 1.0`) so binary32 `exp` can never overflow to `+inf.0` or produce `+nan.0`.
 (def (gdn-safe-chunk-decay-weight (g-j : :flonum) (g-i : :flonum)) => :flonum
-  (let* ((diff    (f32-round (- g-j g-i)))
-         (clamped (max diff +f32-safe-log-decay-floor-nats+)))
-    (f32-round (exp clamped))))
+  (if (and (f32-finite? g-j) (f32-finite? g-i))
+    (let* ((diff    (f32-round (- g-j g-i)))
+           (clamped (min 0.0 (max diff +f32-safe-log-decay-floor-nats+))))
+      (if (f32-finite? clamped)
+        (f32-round (exp clamped))
+        0.0))
+    0.0))
 
 ;; Anti-pattern naive factorization `exp(G_j) * exp(-G_i)` in binary32:
 ;; explodes to `0.0 * +inf.0 = +nan.0` once `G_j < -104` and `-G_i > +88.7`!
@@ -114,6 +125,9 @@
 ;; Chunk causal linear-attention / GDN intra-chunk recurrence `y[j] = sum_{i<=j} W(j,i) * v[i]`.
 (def (gdn-safe-chunk-recurrence-f32 (cum-g : :f32vector) (vals : :f32vector))
   (let* ((n   (f32vector-length cum-g))
+         (_   (unless (fx= n (f32vector-length vals))
+                (error "kda-stability: cum-g and vals length mismatch"
+                       n (f32vector-length vals))))
          (out (make-f32vector n 0.0)))
     (let lp-j ((j 0))
       (if (fx>= j n)
@@ -130,6 +144,9 @@
 
 (def (gdn-naive-chunk-recurrence-f32 (cum-g : :f32vector) (vals : :f32vector))
   (let* ((n   (f32vector-length cum-g))
+         (_   (unless (fx= n (f32vector-length vals))
+                (error "kda-stability: cum-g and vals length mismatch"
+                       n (f32vector-length vals))))
          (out (make-f32vector n 0.0)))
     (let lp-j ((j 0))
       (if (fx>= j n)
@@ -196,7 +213,11 @@
 (def (verify-600bit-log-decay-stability! (chunk-len : :fixnum := 64)
                                          (total-decay-bits : :flonum := 600.0))
   => log-decay-stability-report
-  (let* ((cum-g     (build-real-p99-cum-log-decay chunk-len total-decay-bits))
+  (if (not (and (fx>= chunk-len 1)
+                (f32-finite? total-decay-bits)
+                (> total-decay-bits 0.0)))
+    (make-log-decay-stability-report #f chunk-len total-decay-bits 0.0 0 0 0.0 #f)
+    (let* ((cum-g     (build-real-p99-cum-log-decay chunk-len total-decay-bits))
          (vals      (let ((v (make-f32vector chunk-len 0.0)))
                       (let lp ((i 0))
                         (when (fx< i chunk-len)
@@ -231,7 +252,7 @@
       safe-bad
       naive-bad
       l2
-      cst-ok?)))
+      cst-ok?))))
 
 (def (%f32vec-copy-into! (dst : :f32vector) (src : :f32vector)) => :void
   (let ((n (fxmin (f32vector-length dst) (f32vector-length src))))
@@ -275,44 +296,59 @@
                                       max-abs-tol: (tol : :flonum := 1e-4))
   => tape-replay-audit-report
   (let* ((in-len  (f32vector-length in-buf))
-         (out-len (f32vector-length out-buf))
-         (xa      (or input-a
-                      (let ((v (make-f32vector in-len 0.0)))
-                        (let lp ((i 0))
-                          (when (fx< i in-len)
-                            (f32vector-set! v i (f32-round (* 0.45 (sin (* 0.31 (exact->inexact (fx+ i 1)))))))
-                            (lp (fx+ i 1))))
-                        v)))
-         (xb      (or input-b
-                      (let ((v (make-f32vector in-len 0.0)))
-                        (let lp ((i 0))
-                          (when (fx< i in-len)
-                            (f32vector-set! v i (f32-round (+ -0.35 (* 1.15 (cos (* 0.53 (exact->inexact (fx+ i 2))))))))
-                            (lp (fx+ i 1))))
-                        v))))
-    ;; Replay #1 on `X^(1)`
-    (%f32vec-copy-into! in-buf xa)
-    (let lp0 ((i 0)) (when (fx< i out-len) (f32vector-set! out-buf i 0.0) (lp0 (fx+ i 1))))
-    (replay-fn!)
-    (let* ((y1     (%f32vec-clone out-buf))
-           (ref1   (oracle-fn xa))
-           (err1   (%f32vec-max-abs-diff y1 ref1)))
-      ;; Mutate `in-buf` IN-PLACE to `X^(2)` at the exact same slab address (zero re-bind!)
-      (%f32vec-copy-into! in-buf xb)
-      (replay-fn!)
-      (let* ((y2     (%f32vec-clone out-buf))
-             (ref2   (oracle-fn xb))
-             (err2   (%f32vec-max-abs-diff y2 ref2))
-             (dy     (%f32vec-max-abs-diff y2 y1))
-             (dref   (%f32vec-max-abs-diff ref2 ref1)))
-        (cond
-          ((or (fx> (%count-non-finite y1) 0) (fx> (%count-non-finite y2) 0))
-           (make-tape-replay-audit-report #f 'non-finite-replay-output err1 err2 dy))
-          ((> err1 tol)
-           (make-tape-replay-audit-report #f 'initial-replay-oracle-mismatch err1 err2 dy))
-          ((and (> dref tol) (<= dy tol))
-           (make-tape-replay-audit-report #f 'stale-cached-output-on-replay err1 err2 dy))
-          ((> err2 tol)
-           (make-tape-replay-audit-report #f 'fresh-input-oracle-mismatch err1 err2 dy))
-          (else
-           (make-tape-replay-audit-report #t 'verified-fresh-input-replay err1 err2 dy)))))))
+         (out-len (f32vector-length out-buf)))
+    (if (or (fx<= in-len 0)
+            (fx<= out-len 0)
+            (not (f32-finite? tol))
+            (< tol 0.0)
+            (and input-a (or (not (f32vector? input-a))
+                             (not (fx= (f32vector-length input-a) in-len))))
+            (and input-b (or (not (f32vector? input-b))
+                             (not (fx= (f32vector-length input-b) in-len)))))
+      (make-tape-replay-audit-report #f 'invalid-replay-buffer-or-tol +inf.0 +inf.0 0.0)
+      (let* ((xa      (or input-a
+                          (let ((v (make-f32vector in-len 0.0)))
+                            (let lp ((i 0))
+                              (when (fx< i in-len)
+                                (f32vector-set! v i (f32-round (* 0.45 (sin (* 0.31 (exact->inexact (fx+ i 1)))))))
+                                (lp (fx+ i 1))))
+                            v)))
+             (xb      (or input-b
+                          (let ((v (make-f32vector in-len 0.0)))
+                            (let lp ((i 0))
+                              (when (fx< i in-len)
+                                (f32vector-set! v i (f32-round (+ -0.35 (* 1.15 (cos (* 0.53 (exact->inexact (fx+ i 2))))))))
+                                (lp (fx+ i 1))))
+                            v))))
+        ;; Replay #1 on `X^(1)`
+        (%f32vec-copy-into! in-buf xa)
+        (let lp0 ((i 0)) (when (fx< i out-len) (f32vector-set! out-buf i 0.0) (lp0 (fx+ i 1))))
+        (replay-fn!)
+        (let* ((y1     (%f32vec-clone out-buf))
+               (ref1   (oracle-fn xa)))
+          (if (or (not (f32vector? ref1)) (not (fx= (f32vector-length ref1) out-len)))
+            (make-tape-replay-audit-report #f 'oracle-output-length-mismatch +inf.0 +inf.0 0.0)
+            (let ((err1 (%f32vec-max-abs-diff y1 ref1)))
+              ;; Mutate `in-buf` IN-PLACE to `X^(2)` at the exact same slab address (zero re-bind!)
+              (%f32vec-copy-into! in-buf xb)
+              (replay-fn!)
+              (let* ((y2     (%f32vec-clone out-buf))
+                     (ref2   (oracle-fn xb)))
+                (if (or (not (f32vector? ref2)) (not (fx= (f32vector-length ref2) out-len)))
+                  (make-tape-replay-audit-report #f 'oracle-output-length-mismatch err1 +inf.0 0.0)
+                  (let* ((err2 (%f32vec-max-abs-diff y2 ref2))
+                         (dy   (%f32vec-max-abs-diff y2 y1))
+                         (dref (%f32vec-max-abs-diff ref2 ref1)))
+                    (cond
+                      ((or (fx> (%count-non-finite y1) 0) (fx> (%count-non-finite y2) 0))
+                       (make-tape-replay-audit-report #f 'non-finite-replay-output err1 err2 dy))
+                      ((> err1 tol)
+                       (make-tape-replay-audit-report #f 'initial-replay-oracle-mismatch err1 err2 dy))
+                      ((<= dref tol)
+                       (make-tape-replay-audit-report #f 'indistinguishable-replay-inputs err1 err2 dy))
+                      ((<= dy tol)
+                       (make-tape-replay-audit-report #f 'stale-cached-output-on-replay err1 err2 dy))
+                      ((> err2 tol)
+                       (make-tape-replay-audit-report #f 'fresh-input-oracle-mismatch err1 err2 dy))
+                      (else
+                       (make-tape-replay-audit-report #t 'verified-fresh-input-replay err1 err2 dy)))))))))))))

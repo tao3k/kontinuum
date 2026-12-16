@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kda-stability-and-replay-gate-safety",
+  "name": "frozen-tape-or-positive-logdiff-overflow-bypass",
+  "depth": 3,
+  "initial": {
+    "chunkLen": 64,
+    "decayBits": 600,
+    "safeNonFinite": 0,
+    "replayPassed": 0,
+    "unsafePass": false
+  },
+  "steps": [
+    {
+      "action": "runStabilityCheck",
+      "state": {
+        "chunkLen": 64,
+        "decayBits": 600,
+        "safeNonFinite": 0,
+        "replayPassed": 0,
+        "unsafePass": false
+      }
+    },
+    {
+      "action": "admitHonestReplay",
+      "state": {
+        "chunkLen": 64,
+        "decayBits": 600,
+        "safeNonFinite": 0,
+        "replayPassed": 1,
+        "unsafePass": false
+      }
+    },
+    {
+      "action": "buggy_pass_frozen_tape_or_positive_logdiff_inf",
+      "state": {
+        "chunkLen": 64,
+        "decayBits": 600,
+        "safeNonFinite": 1,
+        "replayPassed": 2,
+        "unsafePass": true
+      }
+    }
+  ]
+}

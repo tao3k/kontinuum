@@ -1,0 +1,36 @@
+{
+  "name": "binary-cursor-gguf-and-tape-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/binary_cursor_gguf_and_tape_safety_spec.qnt",
+  "main": "binary_cursor_gguf_and_tape_safety_spec",
+  "sources": [
+    "std/ops/binary-cursor-ops.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeWrite' = if (rejectedCount < 0) true else unsafeWrite,",
+    "mutant": "unsafeWrite' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "full-12buf-8imm-tape-and-gguf-scan-corner",
+      "predicate": "packedCount >= 2 and ggufScanned >= 1 and rejectedCount >= 2",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-oob-tape-or-silent-arg-truncation-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-gpu-tape-or-silent-arg-truncation-bypass",
+      "traceFile": "dev/proofs/attacks/binary-cursor-gguf-and-tape-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -136,6 +136,9 @@
                           max-verify-rows: (mvr : :fixnum := -1)
                           fair-share-concurrent?: (fsc : :symbol := 'inherit))
   => spec-policy-desc
+  (unless (and (finite? rw) (finite? rb) (finite? ss)
+               (finite? chp) (finite? dpw) (finite? npw))
+    (error "overlay-spec-policy: non-finite flonum override" rw rb ss chp dpw npw))
   (using (b base :- spec-policy-desc)
     (make-spec-policy-desc
       new-id
@@ -155,7 +158,8 @@
       (if (fl>= chp 0.0) chp b.cohort-hi-prob)
       (cond ((eq? hh 'inherit) b.allow-hetero-hijack?)
             ((eq? hh 'true) #t)
-            (else #f))
+            ((eq? hh 'false) #f)
+            (else (error "overlay-spec-policy: invalid allow-hetero-hijack? override" hh)))
       (or cc b.conf-caps)
       (or sp b.self-priors)
       (or pp b.pool-priors)
@@ -166,7 +170,8 @@
       (if (fx>= mvr 0) mvr b.max-verify-rows)
       (cond ((eq? fsc 'inherit) b.fair-share-concurrent?)
             ((eq? fsc 'true) #t)
-            (else #f)))))
+            ((eq? fsc 'false) #f)
+            (else (error "overlay-spec-policy: invalid fair-share-concurrent? override" fsc))))))
 
 ;;; Zero-alloc hot-path lookup helpers (compiled flat table reads lowered from POO prototypes).
 (def (spec-policy-stride-for-w (pol : spec-policy-desc) (wi : :fixnum)) => :fixnum
@@ -187,7 +192,7 @@
            (n (vector-length v)))
       (if (or (fx<= mlen 0) (fx= n 0))
         0
-        (fxmin p.max-w (:- (vector-ref v (fxmin mlen (fx- n 1))) :fixnum))))))
+        (fxmax 0 (fxmin p.max-w (:- (vector-ref v (fxmin mlen (fx- n 1))) :fixnum)))))))
 
 (def (spec-policy-prior (pol : spec-policy-desc) (mlen : :fixnum) (from-pool : :fixnum)) => :flonum
   (using (p pol :- spec-policy-desc)
@@ -264,15 +269,51 @@
                  (fx>= p.ssm-stride-thresh 1))
       (error "SpeculationProfile contract violation: invalid SSM stride schedule"
              p.id p.ssm-stride-low p.ssm-stride-high p.ssm-stride-thresh))
+    (unless (and (fx>= p.ssm-ring-max-mib 0) (fx>= ssm-slot-bytes 0))
+      (error "SpeculationProfile contract violation: negative SSM ring budget or slot bytes"
+             p.id p.ssm-ring-max-mib ssm-slot-bytes))
+    (unless (and (finite? p.ssm-ring-write-ms-per-mb) (fl>= p.ssm-ring-write-ms-per-mb 0.0)
+                 (finite? p.ssm-rollback-ms-per-mb) (fl>= p.ssm-rollback-ms-per-mb 0.0)
+                 (finite? p.ssm-sync-ms) (fl>= p.ssm-sync-ms 0.0))
+      (error "SpeculationProfile contract violation: invalid SSM latency parameters"
+             p.id p.ssm-ring-write-ms-per-mb p.ssm-rollback-ms-per-mb p.ssm-sync-ms))
     (unless (and (fx>= p.cohort-gate-pct 0) (fx<= p.cohort-gate-pct 100)
-                 (fl>= p.cohort-hi-prob 0.0) (fl<= p.cohort-hi-prob 1.0))
+                 (finite? p.cohort-hi-prob) (fl>= p.cohort-hi-prob 0.0) (fl<= p.cohort-hi-prob 1.0))
       (error "SpeculationProfile contract violation: invalid cohort gate"
              p.id p.cohort-gate-pct p.cohort-hi-prob))
+    (unless (and (fx>= p.deep-mlen-thresh 1)
+                 (finite? p.deep-prior-weight) (fl>= p.deep-prior-weight 0.0) (fl<= p.deep-prior-weight 1.0)
+                 (finite? p.normal-prior-weight) (fl>= p.normal-prior-weight 0.0) (fl<= p.normal-prior-weight 1.0))
+      (error "SpeculationProfile contract violation: invalid prior weights or deep-mlen-thresh"
+             p.id p.deep-mlen-thresh p.deep-prior-weight p.normal-prior-weight))
+    (unless (and (vector? p.conf-caps) (fx= (vector-length p.conf-caps) 9))
+      (error "SpeculationProfile contract violation: conf-caps must have length 9" p.id))
+    (let lp-c ((i 0))
+      (when (fx< i 9)
+        (let ((v (vector-ref p.conf-caps i)))
+          (unless (and (fixnum? v) (fx>= v 0) (fx<= v +spec-alloc-max-w+))
+            (error "SpeculationProfile contract violation: conf-cap entry out of range" p.id i v)))
+        (lp-c (fx+ i 1))))
+    (unless (and (f64vector? p.self-priors) (fx= (f64vector-length p.self-priors) 13)
+                 (f64vector? p.pool-priors) (fx= (f64vector-length p.pool-priors) 13))
+      (error "SpeculationProfile contract violation: priors tables must have length 13" p.id))
+    (let lp-p ((i 0))
+      (when (fx< i 13)
+        (let ((sp (f64vector-ref p.self-priors i))
+              (pp (f64vector-ref p.pool-priors i)))
+          (unless (and (finite? sp) (fl>= sp 0.0) (fl<= sp 1.0)
+                       (finite? pp) (fl>= pp 0.0) (fl<= pp 1.0))
+            (error "SpeculationProfile contract violation: prior entry out of [0,1]" p.id i sp pp)))
+        (lp-p (fx+ i 1))))
     (unless (and (fx>= p.max-verify-rows 16) (fx<= p.max-verify-rows 1024))
       (error "SpeculationProfile contract violation: max-verify-rows out of [16..1024]"
              p.id p.max-verify-rows))
     ;; Lean Thm 9 (`adaptive_stride_s_ring_fits_512mb`): enforce SSM ring capacity for ALL strides >= 1.
-    (when (and (fx> ssm-slot-bytes 0) (fx> p.ssm-ring-max-mib 0))
+    ;; Fail closed when `ssm-slot-bytes > 0` and `ssm-ring-max-mib == 0`.
+    (when (fx> ssm-slot-bytes 0)
+      (when (fx<= p.ssm-ring-max-mib 0)
+        (error "SpeculationProfile Lean Thm 9 violation: non-positive ssm-ring-max-mib with active SSM slot"
+               p.id p.ssm-ring-max-mib ssm-slot-bytes))
       (let* ((ckpts (spec-policy-ckpts-for-w p p.max-w))
              (need-bytes (* ckpts ssm-slot-bytes))
              (cap-bytes  (* p.ssm-ring-max-mib 1048576)))
@@ -325,6 +366,10 @@
                                        (max-unified-mb : :fixnum := 0)
                                        (n-routed-experts : :fixnum := 0))
   => spec-policy-desc
+  (when (or (fx< ssm-slot-bytes 0) (fx< ssm-ring-max-mib 0)
+            (fx< max-unified-mb 0) (fx< n-routed-experts 0))
+    (error "derive-spec-policy-from-geometry: negative geometry parameter"
+           ssm-slot-bytes ssm-ring-max-mib max-unified-mb n-routed-experts))
   (let* ((large-ssm? (and decoupled-ssm? (fx>= ssm-slot-bytes 1048576)))
          (ssm-moe?   (and decoupled-ssm? (fx>= n-routed-experts 64)))
          (base (cond

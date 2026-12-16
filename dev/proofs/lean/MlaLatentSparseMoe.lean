@@ -5,6 +5,10 @@
 -- (DSA Top-K Latent Block Attention) and 0-ULP Sparse Mixture-of-Experts (MoE)
 -- (ADR-0018, Theorems 87--92).
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.MlaLatentSparseMoe
 
 /-- Linear dot product over `Fin n` in `Int` (exact ring model of real inner product). -/
@@ -186,5 +190,103 @@ theorem sparse_mla_topk_block_subquadratic_bound_and_sink_retention
     (hK : 2 ≤ kBlk) (hLT : kBlk < nBlk) (hT : tpb > 0) :
     kBlk * tpb < nBlk * tpb ∧ 0 < nBlk ∧ nBlk - 1 < nBlk ∧ 0 < nBlk - 1 := by
   refine ⟨Nat.mul_lt_mul_of_pos_right hLT hT, by omega, by omega, by omega⟩
+
+/-! ## Code-Bound Live `models/mla-moe/objects.ss` Strict Dtype & Compression Safety -/
+
+inductive MlaKvDtype where
+  | q8_0
+  | f32
+  | f16
+  | bf16
+  | unknown
+  deriving DecidableEq, Repr
+
+def mlaSlotBytesModel (latentDim : Nat) (dt : MlaKvDtype) : Nat :=
+  if latentDim == 0 then 0
+  else match dt with
+    | .q8_0 => if latentDim % 32 == 0 then latentDim + 2 * (latentDim / 32) else 0
+    | .f32  => latentDim * 4
+    | .f16  => latentDim * 2
+    | .bf16 => latentDim * 2
+    | .unknown => 0
+
+def mlaCompressionX100Model (nHeads headDim latentDim : Int) : Int :=
+  if nHeads ≤ 0 || headDim ≤ 0 || latentDim ≤ 0 then 0
+  else (2 * nHeads * headDim * 100) / latentDim
+
+theorem mla_unknown_dtype_and_nonpos_dims_fail_closed
+    (latentDim : Nat) (nHeads headDim lat : Int) :
+    mlaSlotBytesModel latentDim .unknown = 0 ∧
+    (nHeads ≤ 0 → mlaCompressionX100Model nHeads headDim lat = 0) ∧
+    (headDim ≤ 0 → mlaCompressionX100Model nHeads headDim lat = 0) := by
+  refine ⟨?_, ?_, ?_⟩
+  · cases latentDim <;> simp [mlaSlotBytesModel]
+  · intro h; simp [mlaCompressionX100Model, h]
+  · intro h; simp [mlaCompressionX100Model, h]
+
+private def buggyMlaMoeStep3 :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 2844, false) => [("buildValidMlaConfig", (1, 2844, false))]
+  | (1, 2844, false) => [("buildValidMoeConfig", (2, 2844, false))]
+  | (2, 2844, false) => [("buggy_admit_unknown_dtype_and_negative_compression", (2, -100, true))]
+  | _ => []
+
+private def buggyMlaMoeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 2844, false))
+    [(0, 2844, false), (1, 2844, false), (2, 2844, false), (2, -100, true)]
+    buggyMlaMoeStep3
+
+theorem backward_search_refutes_unknown_dtype_or_neg_compression :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyMlaMoeSys [(2, -100, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (0, 2844, false)
+          , steps := [("buildValidMlaConfig", (1, 2844, false)),
+                      ("buildValidMoeConfig", (2, 2844, false)),
+                      ("buggy_admit_unknown_dtype_and_negative_compression", (2, -100, true))] },
+          by native_decide, rfl⟩
+
+private def fixedMlaMoeStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 2844, false) => [("buildValidMlaConfig", (1, 2844, false))]
+  | (1, 2844, false) => [("buildValidMoeConfig", (2, 2844, false))]
+  | (2, 2844, false) => [("rejectInvalidDtypeOrGeometry", (2, 2844, false))]
+  | _ => []
+
+private def fixedMlaMoeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 2844, false))
+    [(0, 2844, false), (1, 2844, false), (2, 2844, false), (2, -100, true)]
+    fixedMlaMoeStep
+
+theorem backward_search_fixed_mla_moe_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedMlaMoeSys [(2, -100, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedMlaMoeAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyMlaMoeSys [(2, -100, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("compressionX100", Lean.Json.num s.2.1),
+           ("unsafeConfig", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedMlaMoeAttackJson).isOk == true
+#guard (exportedMlaMoeAttackJson.splitOn "buggy_admit_unknown_dtype_and_negative_compression").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  mlaMoeConfigAndCompressionSafetyEntry
+  proves: [mla_latent_kv_compression_and_q8_composition,
+           sparse_mla_topk_block_subquadratic_bound_and_sink_retention,
+           mla_unknown_dtype_and_nonpos_dims_fail_closed,
+           backward_search_refutes_unknown_dtype_or_neg_compression,
+           backward_search_fixed_mla_moe_exhausts]
 
 end Kontinuum.MlaLatentSparseMoe

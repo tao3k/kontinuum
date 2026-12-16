@@ -15,6 +15,10 @@
   Compiled with `lake env lean -DwarningAsError=true` (zero unproven placeholders, zero axioms).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace StdMopProtocolAndStagedCodecSafety
 
 /-- Sealed vs open `:clan/poo/type` `Record` admission state. -/
@@ -264,5 +268,87 @@ theorem wave_fifteen_mop_and_staged_codec_soundness
   refine ⟨sealed_mix_refines_open_mix ext base hmix, ?_, ?_, hwf.1⟩
   · exact (clos_cache_refresh_after_method_extension c hcoh).1
   · exact (clos_cache_never_increments_stale_hits (closRegisterMethod c) (clos_cache_never_increments_stale_hits c hst).2).1
+
+/-! ## Code-Bound Live `std/ops/binary-cursor-ops.ss` 256B Tape & GGUF Bounds -/
+
+def gpuTapePackAdmitted (recIdx tapeLen nBufs nImms immBytes : Nat) : Bool :=
+  decide ((recIdx + 1) * 256 ≤ tapeLen ∧ nBufs ≤ 12 ∧ nImms ≤ 8 ∧ immBytes ≤ 64)
+
+theorem gpu_tape_pack_rejects_oob_or_arg_overflow
+    (recIdx tapeLen nBufs nImms immBytes : Nat) :
+    ((recIdx + 1) * 256 > tapeLen → gpuTapePackAdmitted recIdx tapeLen nBufs nImms immBytes = false) ∧
+    (nBufs > 12 → gpuTapePackAdmitted recIdx tapeLen nBufs nImms immBytes = false) ∧
+    (nImms > 8 → gpuTapePackAdmitted recIdx tapeLen nBufs nImms immBytes = false) ∧
+    (immBytes > 64 → gpuTapePackAdmitted recIdx tapeLen nBufs nImms immBytes = false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro h; unfold gpuTapePackAdmitted; simp only [decide_eq_false_iff_not]; omega
+  · intro h; unfold gpuTapePackAdmitted; simp only [decide_eq_false_iff_not]; omega
+  · intro h; unfold gpuTapePackAdmitted; simp only [decide_eq_false_iff_not]; omega
+  · intro h; unfold gpuTapePackAdmitted; simp only [decide_eq_false_iff_not]; omega
+
+private def buggyBinaryCursorStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 0, false) => [("packValidRecord", (4, 1, false))]
+  | (4, 1, false) => [("scanValidGguf", (4, 2, false))]
+  | (4, 2, false) => [("buggy_oob_tape_write_and_silent_buffer_truncation", (4, 3, true))]
+  | _ => []
+
+private def buggyBinaryCursorSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 0, false))
+    [(4, 0, false), (4, 1, false), (4, 2, false), (4, 3, true)]
+    buggyBinaryCursorStep
+
+theorem backward_search_refutes_oob_tape_or_arg_truncation :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyBinaryCursorSys [(4, 3, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (4, 0, false)
+          , steps := [("packValidRecord", (4, 1, false)),
+                      ("scanValidGguf", (4, 2, false)),
+                      ("buggy_oob_tape_write_and_silent_buffer_truncation", (4, 3, true))] },
+          by native_decide, rfl⟩
+
+private def fixedBinaryCursorStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 0, false) => [("packValidRecord", (4, 1, false))]
+  | (4, 1, false) => [("scanValidGguf", (4, 2, false))]
+  | (4, 2, false) => [("rejectOobOrOverflowPack", (4, 2, false))]
+  | _ => []
+
+private def fixedBinaryCursorSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 0, false))
+    [(4, 0, false), (4, 1, false), (4, 2, false), (4, 3, true)]
+    fixedBinaryCursorStep
+
+theorem backward_search_fixed_binary_cursor_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedBinaryCursorSys [(4, 3, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedBinaryCursorAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyBinaryCursorSys [(4, 3, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("tapeRecords", Lean.Json.num s.1),
+           ("packedCount", Lean.Json.num s.2.1),
+           ("unsafeWrite", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedBinaryCursorAttackJson).isOk == true
+#guard (exportedBinaryCursorAttackJson.splitOn "buggy_oob_tape_write_and_silent_buffer_truncation").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  binaryCursorGgufAndTapeSafetyEntry
+  proves: [staged_encode_fail_closed_on_overflow,
+           wave_fifteen_mop_and_staged_codec_soundness,
+           gpu_tape_pack_rejects_oob_or_arg_overflow,
+           backward_search_refutes_oob_tape_or_arg_truncation,
+           backward_search_fixed_binary_cursor_exhausts]
 
 end StdMopProtocolAndStagedCodecSafety

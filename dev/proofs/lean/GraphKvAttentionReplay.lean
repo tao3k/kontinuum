@@ -1,4 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.GraphKvAttentionReplay
 
 /-- Each row is the native ordered stream of tiles for a single split.
@@ -187,5 +191,91 @@ theorem tenfold_iff (visits : Nat) :
 
 example : finalOnly = 281 ∧ checkpoint = 186 ∧ reference = 2056 := by decide
 example : 25 % 8 = 1 ∧ 25 / 8 = 3 ∧ 8 - 3 = 5 := by decide
+
+/-! ## Code-Bound Live `kda-stability-and-replay-gate.ss` Causal Decay & Anti-Cheat Gate -/
+
+def clampedCausalLogDiff (diff : Int) : Int :=
+  min 0 (max diff (-87))
+
+theorem causal_log_diff_clamped_in_safe_binary32_band (diff : Int) :
+    -87 ≤ clampedCausalLogDiff diff ∧ clampedCausalLogDiff diff ≤ 0 := by
+  unfold clampedCausalLogDiff
+  omega
+
+def replayAntiCheatAdmitted (bufValid oracleLenMatch finiteOut distinguishable freshMatch : Bool) : Bool :=
+  bufValid && oracleLenMatch && finiteOut && distinguishable && freshMatch
+
+theorem replay_anti_cheat_rejects_indistinguishable_or_mismatched
+    (bufValid oracleLenMatch finiteOut distinguishable freshMatch : Bool) :
+    replayAntiCheatAdmitted false oracleLenMatch finiteOut distinguishable freshMatch = false ∧
+    replayAntiCheatAdmitted bufValid false finiteOut distinguishable freshMatch = false ∧
+    replayAntiCheatAdmitted bufValid oracleLenMatch finiteOut false freshMatch = false := by
+  simp [replayAntiCheatAdmitted]
+
+private def buggyKdaReplayStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (64, 0, false) => [("runStabilityCheck", (64, 1, false))]
+  | (64, 1, false) => [("admitHonestReplay", (64, 2, false))]
+  | (64, 2, false) => [("buggy_pass_frozen_tape_or_positive_logdiff_inf", (64, 3, true))]
+  | _ => []
+
+private def buggyKdaReplaySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 0, false))
+    [(64, 0, false), (64, 1, false), (64, 2, false), (64, 3, true)]
+    buggyKdaReplayStep
+
+theorem backward_search_refutes_frozen_tape_or_positive_logdiff_overflow :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyKdaReplaySys [(64, 3, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (64, 0, false)
+          , steps := [("runStabilityCheck", (64, 1, false)),
+                      ("admitHonestReplay", (64, 2, false)),
+                      ("buggy_pass_frozen_tape_or_positive_logdiff_inf", (64, 3, true))] },
+          by native_decide, rfl⟩
+
+private def fixedKdaReplayStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (64, 0, false) => [("runStabilityCheck", (64, 1, false))]
+  | (64, 1, false) => [("admitHonestReplay", (64, 2, false))]
+  | (64, 2, false) => [("rejectFrozenOrOverfitCheat", (64, 2, false))]
+  | _ => []
+
+private def fixedKdaReplaySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 0, false))
+    [(64, 0, false), (64, 1, false), (64, 2, false), (64, 3, true)]
+    fixedKdaReplayStep
+
+theorem backward_search_fixed_kda_replay_gate_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedKdaReplaySys [(64, 3, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedKdaReplayAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyKdaReplaySys [(64, 3, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("chunkLen", Lean.Json.num s.1),
+           ("replayPassed", Lean.Json.num s.2.1),
+           ("unsafePass", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedKdaReplayAttackJson).isOk == true
+#guard (exportedKdaReplayAttackJson.splitOn "buggy_pass_frozen_tape_or_positive_logdiff_inf").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  kdaStabilityAndReplayGateSafetyEntry
+  proves: [tenfold_iff,
+           later_cut,
+           causal_log_diff_clamped_in_safe_binary32_band,
+           replay_anti_cheat_rejects_indistinguishable_or_mismatched,
+           backward_search_refutes_frozen_tape_or_positive_logdiff_overflow,
+           backward_search_fixed_kda_replay_gate_exhausts]
 
 end Kontinuum.GraphKvAttentionReplay

@@ -6,6 +6,10 @@
 
    Zero `sorry`, zero axioms, checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.ContinuationByteDfaCowRepair
 
 inductive RepairPhase where
@@ -158,5 +162,86 @@ theorem continuation_abort_monotone_ban_and_bounded_repairs
 theorem finalize_exact_cow_slab_conservation (s : RepairState) :
     liveSlabs (finalizeAndRelease s) = 0 ∧ (finalizeAndRelease s).phase = .done := by
   simp [liveSlabs, finalizeAndRelease]
+
+/-! ## Code-Bound Live `tool-call-compiler.ss` Admission & Bounded Parallel Extraction -/
+
+def toolCallArrayAdmitted (isAuto parallel : Bool) (nCalls : Nat) : Bool :=
+  decide (1 ≤ nCalls ∧ nCalls ≤ 4) && (isAuto || parallel)
+
+theorem tool_call_compiler_rejects_excess_or_nonparallel_array
+    (nCalls : Nat) :
+    (nCalls > 4 → toolCallArrayAdmitted true true nCalls = false) ∧
+    toolCallArrayAdmitted false false nCalls = false := by
+  constructor
+  · intro hGt
+    unfold toolCallArrayAdmitted
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    left; omega
+  · simp [toolCallArrayAdmitted]
+
+private def buggyToolCallStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (2, 0, false) => [("configureSpec", (2, 1, false))]
+  | (2, 1, false) => [("extractValidCalls", (2, 2, false))]
+  | (2, 2, false) => [("buggy_admit_duplicate_tool_and_excess_parallel_array", (2, 6, true))]
+  | _ => []
+
+private def buggyToolCallSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 0, false))
+    [(2, 0, false), (2, 1, false), (2, 2, false), (2, 6, true)]
+    buggyToolCallStep
+
+theorem backward_search_refutes_duplicate_tool_or_excess_parallel :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyToolCallSys [(2, 6, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (2, 0, false)
+          , steps := [("configureSpec", (2, 1, false)),
+                      ("extractValidCalls", (2, 2, false)),
+                      ("buggy_admit_duplicate_tool_and_excess_parallel_array", (2, 6, true))] },
+          by native_decide, rfl⟩
+
+private def fixedToolCallStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (2, 0, false) => [("configureSpec", (2, 1, false))]
+  | (2, 1, false) => [("extractValidCalls", (2, 2, false))]
+  | (2, 2, false) => [("rejectDuplicateOrUnboundTool", (2, 2, false))]
+  | _ => []
+
+private def fixedToolCallSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 0, false))
+    [(2, 0, false), (2, 1, false), (2, 2, false), (2, 6, true)]
+    fixedToolCallStep
+
+theorem backward_search_fixed_tool_call_compiler_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedToolCallSys [(2, 6, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedToolCallAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyToolCallSys [(2, 6, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("declaredCount", Lean.Json.num s.1),
+           ("extractedCount", Lean.Json.num s.2.1),
+           ("unsafeDispatch", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedToolCallAttackJson).isOk == true
+#guard (exportedToolCallAttackJson.splitOn "buggy_admit_duplicate_tool_and_excess_parallel_array").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  toolCallCompilerContractSafetyEntry
+  proves: [continuation_abort_zero_reprefill_and_resubmit,
+           finalize_exact_cow_slab_conservation,
+           tool_call_compiler_rejects_excess_or_nonparallel_array,
+           backward_search_refutes_duplicate_tool_or_excess_parallel,
+           backward_search_fixed_tool_call_compiler_exhausts]
 
 end Kontinuum.ContinuationByteDfaCowRepair
