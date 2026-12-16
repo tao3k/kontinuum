@@ -22,6 +22,7 @@
         "incremental-reverify"
         "gateway-dynamic-config"
         "stratum-graph-wire"
+        "epistemic-collapse-gateway"
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"

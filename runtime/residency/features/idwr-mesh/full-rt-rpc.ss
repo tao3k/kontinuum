@@ -41,8 +41,7 @@
                  create-entropy-certificate-bridge entropy-certificate-bridge-reset!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate ArgmaxInvariantCert.)
         "worker-acceleration-telemetry.ss"
-        "slot-tape-prewarm-bridge.ss"
-        "slot-natural-fork-bridge.ss"
+        "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-collapse-nodecode-bridge.ss"
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
@@ -499,10 +498,13 @@
                                     (when (> plen 0)
                                       (slot-natural-fork-observe-b1-token! tb-st tok-id (utf8->string (subu8vector out-u8 0 plen))))
                                     (append-frame! tok-id out-u8 0 plen)))))
-                             (use-pb? (or (string=? strat-nm "epistemic")
-                                          (string=? strat-nm "forced-first")))
+                             (use-pb? (or (string=? strat-nm "epistemic") (string=? strat-nm "forced-first")))
+                             (use-ecc? (slot-collapse-strategy? strat-nm))
                              (tel-summary
                               (cond
+                                (use-ecc?
+                                 (slot-collapse-run-stream!
+                                   rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
                                 (use-span?
                                  (let-values (((tsum sp-brk?)
                                                (full-rt-worker-run-span-first-stream!
@@ -577,7 +579,7 @@
                                                  (inexact->exact (round (decode-telemetry-elapsed-ms tel)))
                                                  (decode-engine-entropy-governor eng) cb))))))))
                              ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
-                             (_kv-sync (unless use-span?
+                             (_kv-sync (unless (or use-span? use-ecc?)
                                          (%sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
                              (eos-len (if (atomic-box-ref broken?) 0
                                           (model-session-decode-token->utf8! rt 0 #t out-u8)))

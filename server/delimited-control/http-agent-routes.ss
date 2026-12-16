@@ -34,6 +34,8 @@
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         (only-in :tao3k/kontinuum/server/delimited-control/stratum-graph-wire idwr-stratum-graph-telemetry)
+        (only-in :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway
+                 idwr-ecc-telemetry-hash idwr-ecc-revoke-world-epoch!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
 
 (export
@@ -158,6 +160,7 @@
                                      (atomic-box-ref (.@ gw last-accel-telem-atomic) (memory-order acquire)))
                                 (hash)))
             ("stratum_graph" (idwr-stratum-graph-telemetry))
+            ("epistemic_collapse_continuum" (idwr-ecc-telemetry-hash))
             ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
 
 (def (handle-http-fork! gw conn body with-admission!)
@@ -223,6 +226,7 @@
                          (cand-port (+ (.@ sess tcp-port) 1))
                          (next-port (if (= cand-port (.@ gw http-port)) (+ cand-port 1) cand-port)))
                     (%gw-write-hibernated! gw (list path old-pid next-port))
+                    (idwr-ecc-revoke-world-epoch!)
                     (http-send-json! conn "200 OK"
                       (hash ("hibernated" #t)
                             ("worker_rss_mb" 0)

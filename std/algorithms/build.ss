@@ -198,6 +198,7 @@
         "cold-boot-and-mmap-prefill-policy"
         "breaker-birth-and-sse-framing-policy"
         "serving-acceleration-policy"
+        "epistemic-collapse-continuum-policy"
         "weight-wiring-and-attention-cert-policy"
         "entropy-feedback-telemetry-policy"
         "resumable-wiring-and-holographic-moe-policy"
