@@ -1,0 +1,17 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "graph-dispatch-spec",
+  "kind": "optimization-refinement",
+  "property": "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec",
+  "witness": {
+    "nQ": 32,
+    "nKv": 8,
+    "headDim": 128,
+    "maxBlks": 128,
+    "batch": 64,
+    "negMu": -5.0,
+    "posMu": 2.0
+  },
+  "expected": "strictZeroUlpFullMaskAndNonNegativeMuShift",
+  "actual": "naiveSplitDropsRetrievalHeadsUnderAuditAndAllowsNegativeMu"
+}

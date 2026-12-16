@@ -83,8 +83,9 @@
    (rule (cycle_node ?n)
      (ancestor ?n ?n))
 
-   ;; Bi-temporal / branch rejection retraction cone (downward pruning!)
+   ;; Bi-temporal / branch rejection retraction cone (downward pruning, confined to `node_id`!)
    (rule (retracted_cone ?x)
+     (node_id ?x)
      (retracted_seed ?x))
    (rule (retracted_cone ?c)
      (parent_edge ?c ?p)
@@ -151,6 +152,7 @@
             (let* ((res       (relational-program-session-run sess))
                    (cycles    (map car (relational-program-query res 'cycle_node)))
                    (retracted (map car (relational-program-query res 'retracted_cone)))
+                   (live      (relational-program-query res 'live_node))
                    (anc-pairs (relational-program-query res 'ancestor)))
               ;; Initialize self-bit (1 << i) for every node i
               (let lp ((i 0))
@@ -177,8 +179,9 @@
                          (or (>= i n)
                              (let ((p (s32vector-ref parents-s32 i)))
                                (and (>= p 0) (< p i) (lp (+ i 1)))))))
+                     (partition-ok? (= (+ (length live) (length retracted)) n))
                      (cert (make-causal-spec-tree-cert
-                             (and (null? cycles) topo-ok?)
+                             (and (null? cycles) topo-ok? partition-ok?)
                              n cycles retracted masks depths)))
                 (when (and key (causal-spec-tree-cert-ok? cert))
                   (with-completion-fifo-gate %spec-tree-ascent-mu

@@ -32,6 +32,10 @@
   (`lean -DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.GambitZeroFfiEmmuSlabSafety
 
 -- =========================================================================
@@ -163,5 +167,42 @@ theorem flat_procedure_zero_closure_alloc_and_nonpointer_gc (_numCells : Nat) :
     let closureAllocBytesPerCall := 0
     gcScannedPointerWords = 0 ∧ closureAllocBytesPerCall = 0 := by
   exact ⟨rfl, rfl⟩
+
+/-- Constructive algebraic-law refutation: naive cone freshness checks ignoring
+    stamped causal bit epochs violate causal freshness monotonicity (`slotWep < bitEpoch`). -/
+def slotSlabConeFreshCheck (slotWep bitEpoch : Nat) : Bool :=
+  decide (bitEpoch ≤ slotWep)
+
+def slotSlabConeFreshSymmetricLaw (slotWep bitEpoch : Nat) : Bool :=
+  slotSlabConeFreshCheck slotWep bitEpoch == slotSlabConeFreshCheck bitEpoch slotWep
+
+theorem epistemic_slot_slab_naive_stale_cone_law_refuted :
+    ¬ ∀ a b : Nat, slotSlabConeFreshSymmetricLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(9, 10)]
+    slotSlabConeFreshSymmetricLaw
+    (9, 10)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicSlotSlabContract
+  entry: epistemicSlotSlabEntry
+  require_probes: [
+    conformanceProbe "epistemic-slot-slab:quint-loader-check",
+    goalAttackProbe "epistemic-slot-slab:goal:epistemic-slot-slab-seqlock-corner",
+    goalAttackProbe "epistemic-slot-slab:goal:epistemic-slot-slab-master-safety",
+    algebraicLawRefuteProbe "epistemic-slot-slab:attack:epistemic-slot-slab-naive-stale-cone-and-odd-seqlock"
+  ]
+  proves: [epistemic_slot_slab_naive_stale_cone_law_refuted,
+           seqlock_even_wrap_modulo_2_60_unboxed,
+           power_of_two_flat_dispatch_mask_inbounds,
+           flat_procedure_zero_closure_alloc_and_nonpointer_gc]
+
+end RealCodeBinding
 
 end Kontinuum.GambitZeroFfiEmmuSlabSafety

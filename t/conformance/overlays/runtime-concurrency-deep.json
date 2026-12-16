@@ -74,7 +74,15 @@
       "silicon-crucible-helpers-and-cap-op-safety",
       "superstage-fusion-rewriter",
       "persistent-megakernel-matcher",
-      "stratum-ascent-engine"
+      "stratum-ascent-engine",
+      "graph-ir-frontier-fusion-and-admission-safety",
+      "substrate-arena-ring-and-model-boundary-safety",
+      "spec-batch-pack-shard-and-plas-oracle-safety",
+      "model-graph-family-catalog-and-admissibility-safety",
+      "epistemic-slot-slab",
+      "epistemic-frame-scheduler",
+      "causal-spec-tree",
+      "graph-dispatch-spec"
     ]
   }
 }

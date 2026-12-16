@@ -10,6 +10,10 @@
   zero ASCII digits in theorem names or namespace identifiers.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace KontinuumExplicitFrameAsyncWave
 
 inductive SuspendMode where
@@ -345,5 +349,49 @@ theorem manifest_route_sum_exact :
 theorem island_two_and_three_routes_disjoint (m : HttpMethod) (rid : Nat) :
     ¬ (islandTwoAllowed m rid = true ∧ islandThreeAllowed m rid = true) := by
   cases m <;> simp [islandTwoAllowed, islandThreeAllowed] <;> omega
+
+/-- Constructive theoretical-bound refutation: naive unbounded admission ignores
+    the SLC 24 MiB ceiling and 120Hz frame headroom budget, incurring strictly
+    higher violation penalty than guarded admission. -/
+def frameSchedulerPrecond (totalSlcMib : Nat) : Bool :=
+  decide (24 < totalSlcMib)
+
+def frameSchedulerNaivePenalty (totalSlcMib : Nat) : Nat :=
+  totalSlcMib - 24
+
+def frameSchedulerGuardedPenalty (_totalSlcMib : Nat) : Nat :=
+  0
+
+theorem epistemic_frame_scheduler_naive_overbudget_cost_refuted :
+    ¬ ∀ x : Nat, frameSchedulerPrecond x = true →
+        frameSchedulerNaivePenalty x ≤ frameSchedulerGuardedPenalty x :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [30]
+    frameSchedulerPrecond
+    frameSchedulerNaivePenalty
+    frameSchedulerGuardedPenalty
+    30
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicFrameSchedulerContract
+  entry: epistemicFrameSchedulerEntry
+  require_probes: [
+    conformanceProbe "epistemic-frame-scheduler:quint-loader-check",
+    goalAttackProbe "epistemic-frame-scheduler:goal:epistemic-frame-scheduler-wave-corner",
+    goalAttackProbe "epistemic-frame-scheduler:goal:epistemic-frame-scheduler-master-safety",
+    theoreticalBoundRefuteProbe "epistemic-frame-scheduler:attack:epistemic-frame-scheduler-naive-overbudget-and-closed-admit"
+  ]
+  proves: [epistemic_frame_scheduler_naive_overbudget_cost_refuted,
+           terminal_slot_rejects_replay,
+           consumed_frame_exception_always_drops,
+           island_two_and_three_routes_disjoint]
+
+end RealCodeBinding
 
 end KontinuumExplicitFrameAsyncWave

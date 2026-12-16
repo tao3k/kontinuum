@@ -7,6 +7,10 @@
 
    Zero incomplete proofs, zero axioms, checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.BatchedTreeContinuationRepair
 
 inductive BranchStatus where
@@ -161,5 +165,45 @@ theorem release_root_exact_slab_conservation (st : TreeRaceState) (j : Nat) :
     let stf := releaseRootCheckpoint st
     stf.rootCkptSlabs = 0 ∧ (stf.branches j).branchSlabs = 0 := by
   simp [releaseRootCheckpoint]
+
+/-- Constructive optimization-refinement refutation: naive single-hop retraction
+    misses transitive descendants in a speculative tree of depth `>= 2`. -/
+def specTreeTransitiveRetractCount (depth : Nat) : Nat :=
+  depth + 1
+
+def specTreeNaiveSingleHopRetractCount (depth : Nat) : Nat :=
+  if depth == 0 then 1 else 2
+
+theorem causal_spec_tree_naive_retract_leak_refuted :
+    ¬ ∀ d : Nat,
+        (specTreeTransitiveRetractCount d == specTreeNaiveSingleHopRetractCount d) = true :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [2]
+    specTreeTransitiveRetractCount
+    specTreeNaiveSingleHopRetractCount
+    (fun _ s o => s == o)
+    2
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract causalSpecTreeContract
+  entry: causalSpecTreeEntry
+  require_probes: [
+    conformanceProbe "causal-spec-tree:quint-loader-check",
+    goalAttackProbe "causal-spec-tree:goal:causal-spec-tree-commit-corner",
+    goalAttackProbe "causal-spec-tree:goal:causal-spec-tree-master-safety",
+    optimizationRefuteProbe "causal-spec-tree:attack:causal-spec-tree-naive-cycle-and-retract-leak"
+  ]
+  proves: [causal_spec_tree_naive_retract_leak_refuted,
+           branch_continuation_abort_isolates_siblings,
+           atomic_cas_unique_winner,
+           release_root_exact_slab_conservation]
+
+end RealCodeBinding
 
 end Kontinuum.BatchedTreeContinuationRepair

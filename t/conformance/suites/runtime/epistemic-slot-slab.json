@@ -1,0 +1,35 @@
+{
+  "name": "epistemic-slot-slab",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "gambit_zero_ffi_emmu_slab_spec",
+  "sources": [
+    "runtime/decode/features/epistemic-slot-slab/slab.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/epistemic-slot-slab-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-slot-slab-seqlock-corner",
+      "predicate": "seqWord > 0 and gcDeadlockCount == 0 and stillPrematureFreeCount == 0 and nullCallCrashCount == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "epistemic-slot-slab-master-safety",
+      "predicate": "invAllSafety",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-slot-slab-naive-stale-cone-and-odd-seqlock"
+    }
+  ]
+}

@@ -204,12 +204,17 @@
       (itf-assert-false "v-st-nul" (verify-safetensors-roundtrip? (string-append "a" (string #\nul) "b")))
 
       ;; Model geometry / decode / COW verification boundaries
+      (itf-assert-true "model-ok" (vector? (model-create 2 64 4 2 128 64 4 1)))
       (itf-assert-true "model-bad-gqa-rej" (itf-rejects-error? (lambda () (model-create 2 64 5 2 128 64 4 1))))
       (itf-assert-true "model-bad-hd-rej" (itf-rejects-error? (lambda () (model-create 2 63 4 2 128 64 4 1))))
+      (itf-assert-true "model-neg-hd-rej" (itf-rejects-error? (lambda () (model-create 2 -64 4 2 128 64 4 1))))
+      (itf-assert-true "model-neg-ffn-rej" (itf-rejects-error? (lambda () (model-create 2 64 4 2 -128 64 4 1))))
       (itf-assert-true "model-0-layers-rej" (itf-rejects-error? (lambda () (model-create 0 64 4 2 128 64 4 1))))
       (itf-assert-eq "model-kv-bytes" (model-kv-block-bytes 'm) 256)
       (itf-assert-true "model-destroy" (model-destroy! 'm))
+      (itf-assert-true "ctx-ok" (vector? (decode-ctx-create 'm 16)))
       (itf-assert-true "ctx-0-len-rej" (itf-rejects-error? (lambda () (decode-ctx-create 'm 0))))
+      (itf-assert-true "ctx-neg-len-rej" (itf-rejects-error? (lambda () (decode-ctx-create 'm -8))))
       (itf-assert-true "ctx-destroy" (decode-ctx-destroy! 'c))
       (itf-assert-eq "decode-step-ok" (model-decode-step! 'm 'c 's 2 5 255) 7)
       (itf-assert-true "decode-neg-pos-rej" (itf-rejects-error? (lambda () (model-decode-step! 'm 'c 's -1 5 255))))

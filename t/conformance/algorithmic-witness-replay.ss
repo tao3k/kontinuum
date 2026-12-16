@@ -135,7 +135,11 @@
                "naive-dense-collapse-and-uncommitted-lru-eviction-match-law-twenty-eight"
                "naive-superstage-fusion-ignores-live-scratch-and-buffer-aliasing"
                "naive-megakernel-matcher-dominates-guarded-liveness-and-alignment-bounds"
-               "naive-single-hop-datalog-matches-transitive-ascent-fixpoint-convergence"))
+               "naive-single-hop-datalog-matches-transitive-ascent-fixpoint-convergence"
+               "naive-unmasked-cone-and-odd-seqlock-preserve-still-slab-freshness-law"
+               "naive-unbounded-frame-admit-dominates-vsync-headroom-and-slc-quota"
+               "naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert"
+               "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec"))
      +EXT5-SHARD+)
     (else #f)))
 

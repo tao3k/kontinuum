@@ -86,7 +86,8 @@
       "staged-json-wire-codec-and-still-ring-safety",
       "simd-kernels",
       "clos-contract-protocol-and-bundle-safety",
-      "staged-codec-plan-and-slot-contract-safety"
+      "staged-codec-plan-and-slot-contract-safety",
+      "gpu-crucible-capability-and-raii-scope-safety"
     ]
   }
 }

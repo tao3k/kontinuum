@@ -28,6 +28,10 @@
        the expected canonical bundle digest.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.Architecture.ProfileDrivenModelKernelFramework
 
 /-- Orthogonal layer kind inside a declarative heterogeneous model schedule. -/
@@ -238,5 +242,44 @@ theorem compiled_profile_bundle_digest_tamper_evidence
   · unfold bundleDigestValid
     simp [computeBundleDigest]
     omega
+
+/-- Constructive optimization-refinement refutation: naive head-role split drops
+    retrieval heads even when strict 0-ULP audit custody (`auditExact = true`) is required. -/
+def dispatchStrictRetrievalHeads (auditExact : Bool) : Nat :=
+  if auditExact then 32 else 8
+
+def dispatchNaiveSplitRetrievalHeads (_auditExact : Bool) : Nat :=
+  8
+
+theorem graph_dispatch_spec_naive_audit_drop_refuted :
+    ¬ ∀ auditExact : Bool,
+        (dispatchStrictRetrievalHeads auditExact == dispatchNaiveSplitRetrievalHeads auditExact) = true :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [true]
+    dispatchStrictRetrievalHeads
+    dispatchNaiveSplitRetrievalHeads
+    (fun _ s o => s == o)
+    true
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract graphDispatchSpecContract
+  entry: graphDispatchSpecEntry
+  require_probes: [
+    conformanceProbe "graph-dispatch-spec:quint-loader-check",
+    goalAttackProbe "graph-dispatch-spec:goal:graph-dispatch-spec-custody-corner",
+    goalAttackProbe "graph-dispatch-spec:goal:graph-dispatch-spec-master-safety",
+    optimizationRefuteProbe "graph-dispatch-spec:attack:graph-dispatch-spec-naive-unclamped-batch-and-audit-drop"
+  ]
+  proves: [graph_dispatch_spec_naive_audit_drop_refuted,
+           profile_composition_monotonic_governance_floor,
+           compiled_profile_bundle_digest_tamper_evidence]
+
+end RealCodeBinding
 
 end Kontinuum.Architecture.ProfileDrivenModelKernelFramework

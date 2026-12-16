@@ -74,6 +74,14 @@
       (unregister-model-graph-family! arch)
       (itf-assert-false "post-unreg-gone" (resolve-model-graph-family arch))))
 
+  ;; 2b. Uppercase ASCII arch identifier acceptance (covers #\A..#\Z range)
+  (let ((upper-arch 'Qwen3-Custom_V1))
+    (unregister-model-graph-family! upper-arch)
+    (let ((reg (register-model-graph-family! "Qwen3-Custom_V1" Qwen3Profile. 'itf-prov-upper)))
+      (itf-assert-eq "upper-reg-arch" (.@ reg arch) (.@ Qwen3Profile. arch))
+      (itf-assert-true "upper-resolved" (not (not (resolve-model-graph-family upper-arch))))
+      (unregister-model-graph-family! upper-arch)))
+
   ;; 3. Fail-closed arch identifier guards (no ghost empty/traversal/control registrations)
   (for-each
     (lambda (bad-arch)

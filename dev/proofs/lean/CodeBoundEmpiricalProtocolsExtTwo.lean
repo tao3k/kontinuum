@@ -66,6 +66,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "stratum-ascent-engine:goal:stratum-ascent-engine-fixpoint-corner",
                      goalAttackProbe "stratum-ascent-engine:goal:stratum-ascent-engine-master-safety",
                      optimizationRefuteProbe "stratum-ascent-engine:attack:stratum-ascent-engine-naive-single-hop-invalidation-and-stale-memo"]
+  bind: epistemicSlotSlabProtocol entry: epistemicSlotSlabEntry
+    require_probes: [conformanceProbe "epistemic-slot-slab:quint-loader-check",
+                     goalAttackProbe "epistemic-slot-slab:goal:epistemic-slot-slab-seqlock-corner",
+                     goalAttackProbe "epistemic-slot-slab:goal:epistemic-slot-slab-master-safety",
+                     algebraicLawRefuteProbe "epistemic-slot-slab:attack:epistemic-slot-slab-naive-stale-cone-and-odd-seqlock"]
+  bind: epistemicFrameSchedulerProtocol entry: epistemicFrameSchedulerEntry
+    require_probes: [conformanceProbe "epistemic-frame-scheduler:quint-loader-check",
+                     goalAttackProbe "epistemic-frame-scheduler:goal:epistemic-frame-scheduler-wave-corner",
+                     goalAttackProbe "epistemic-frame-scheduler:goal:epistemic-frame-scheduler-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-frame-scheduler:attack:epistemic-frame-scheduler-naive-overbudget-and-closed-admit"]
+  bind: causalSpecTreeProtocol entry: causalSpecTreeEntry
+    require_probes: [conformanceProbe "causal-spec-tree:quint-loader-check",
+                     goalAttackProbe "causal-spec-tree:goal:causal-spec-tree-commit-corner",
+                     goalAttackProbe "causal-spec-tree:goal:causal-spec-tree-master-safety",
+                     optimizationRefuteProbe "causal-spec-tree:attack:causal-spec-tree-naive-cycle-and-retract-leak"]
+  bind: graphDispatchSpecProtocol entry: graphDispatchSpecEntry
+    require_probes: [conformanceProbe "graph-dispatch-spec:quint-loader-check",
+                     goalAttackProbe "graph-dispatch-spec:goal:graph-dispatch-spec-custody-corner",
+                     goalAttackProbe "graph-dispatch-spec:goal:graph-dispatch-spec-master-safety",
+                     optimizationRefuteProbe "graph-dispatch-spec:attack:graph-dispatch-spec-naive-unclamped-batch-and-audit-drop"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExtTwo

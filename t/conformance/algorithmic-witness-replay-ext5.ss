@@ -6,10 +6,15 @@
 ;;; `t/conformance/algorithmic-witness-replay.ss` (kept modular and < 800 LOC).
 
 (import "./witness-replay-common"
+        :std/sync/atomic
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-async-spill-radix-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-topology-kv-tiered-eviction-policy
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter
+        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
+        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/decode/causal-spec
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher
         :tao3k/kontinuum/runtime/decode/superstage-fusion-rewriter
@@ -343,6 +348,152 @@
                      " peers=" (c4-ascent-analysis-shared-spine-peers ans))
           (exit 0))))))
 
+;; Witness #97 (`epistemic-slot-slab`):
+;; Naive unmasked reads ignore causal bit-epoch staleness and odd seqlock writers.
+;; Live `epistemic-slot-slab-cone-fresh?` rejects cones touching stale causal bits,
+;; preserves orthogonal clean cones, and `epistemic-slot-slab-read-seqlock` fails
+;; closed after 4 bounded retries on an active odd seqlock.
+(def (replay-epistemic-slot-slab-naive-stale-and-seqlock wit)
+  (let* ((sb   (jint (jref wit "staleBit")))
+         (cb   (jint (jref wit "cleanBit")))
+         (sep  (jint (jref wit "stampedEpoch")))
+         (wep  (jint (jref wit "slotWorldEpoch")))
+         (slot (jint (jref wit "contentionSlot")))
+         (ss   (epistemic-slot-slab-create 16))
+         (sm   (arithmetic-shift 1 sb))
+         (cm   (arithmetic-shift 1 cb)))
+    (epistemic-slot-slab-stamp-bit-epochs! ss sm sep)
+    (let* ((stale-ok? (epistemic-slot-slab-cone-fresh? ss (bitwise-ior sm cm) wep))
+           (clean-ok? (epistemic-slot-slab-cone-fresh? ss cm wep))
+           (exact-ok? (epistemic-slot-slab-cone-fresh? ss (bitwise-ior sm cm) sep)))
+      (atomic-fxbox-fetch-add! (vector-ref (epistemic-slot-slab-slot-seqs ss) slot) 1 (memory-order release))
+      (let-values (((rd-ok? _s _c _p _w) (epistemic-slot-slab-read-seqlock ss slot)))
+        (if (and (not stale-ok?) clean-ok? exact-ok? (not rd-ok?)
+                 (fx= (epistemic-slot-slab-seqlock-retries ss) 4))
+          (begin
+            (displayln "[WITNESS-REJECTED] epistemic-slot-slab stale=" stale-ok?
+                       " clean=" clean-ok? " oddRead=" rd-ok?
+                       " retries=" (epistemic-slot-slab-seqlock-retries ss))
+            (exit 1))
+          (begin
+            (displayln "[WITNESS-UNREJECTED] stale=" stale-ok? " clean=" clean-ok?
+                       " oddRead=" rd-ok? " retries=" (epistemic-slot-slab-seqlock-retries ss))
+            (exit 0)))))))
+
+;; Witness #98 (`epistemic-frame-scheduler`):
+;; Naive unbounded frame admission violates SLC 24 MiB ceiling, admits background work
+;; while foreground is waiting, over-commits 120Hz frame budget, or admits after close.
+(def (replay-epistemic-frame-scheduler-naive-overbudget wit)
+  (let* ((tlb  (jint (jref wit "slcTlbMib")))
+         (lat  (jint (jref wit "slcLatticeMib")))
+         (core (jint (jref wit "slcCoreMib")))
+         (host (jint (jref wit "hostSlcMib")))
+         (bg   (jint (jref wit "bgReqUs")))
+         (slc  (jint (jref wit "l3SliceUs")))
+         (sched (epistemic-frame-scheduler-create 64))
+         (slc-ok? (epistemic-scheduler-slc-admitted? tlb lat core host)))
+    (epistemic-scheduler-begin-vsync-frame! sched 1 0)
+    (let ((bg-grant (epistemic-scheduler-admit-bg-work! sched bg))
+          (req (make-epistemic-request-desc 404 1 1 1 2 3 4 5 4 32 #t #t slc 4096 0.0)))
+      (epistemic-scheduler-admit-request! sched req)
+      (epistemic-scheduler-admit-request! sched req)
+      (epistemic-scheduler-admit-request! sched req)
+      (let* ((v-def (epistemic-scheduler-admit-request! sched req))
+             (_closed (epistemic-scheduler-close! sched))
+             (v-cl  (epistemic-scheduler-admit-request! sched req)))
+        (if (and (not slc-ok?)
+                 (fx= bg-grant 0)
+                 (eq? (epistemic-dispatch-verdict-route v-def) 'l3-deferred-vsync)
+                 (fx= (epistemic-dispatch-verdict-granted-us v-def) 0)
+                 (fx>= (epistemic-dispatch-verdict-ui-headroom-us v-def) 4333)
+                 (eq? (epistemic-dispatch-verdict-route v-cl) 'scheduler-closed))
+          (begin
+            (displayln "[WITNESS-REJECTED] epistemic-frame-scheduler slcOk=" slc-ok?
+                       " bg=" bg-grant " defRoute=" (epistemic-dispatch-verdict-route v-def)
+                       " headroom=" (epistemic-dispatch-verdict-ui-headroom-us v-def))
+            (exit 1))
+          (begin
+            (displayln "[WITNESS-UNREJECTED] slcOk=" slc-ok? " bg=" bg-grant
+                       " defRoute=" (epistemic-dispatch-verdict-route v-def))
+            (exit 0)))))))
+
+;; Witness #99 (`causal-spec-tree`):
+;; Naive unguarded speculative tree accepts cycles, leaks descendants of retracted nodes,
+;; and fails Theorem 16 disjointness or high-word 512-bit expert mask packing.
+(def (replay-causal-spec-tree-naive-cycle-and-retract wit)
+  (let* ((rseed (jint (jref wit "retractSeed")))
+         (hexp  (jint (jref wit "highExpert")))
+         (mexp  (jint (jref wit "maxExpert")))
+         (cyc   (ascent-certify-spec-tree (s32vector -1 2 1) 3))
+         (dag   (ascent-certify-spec-tree (s32vector -1 0 1 0) 4 (list rseed)))
+         (ret   (causal-spec-tree-cert-retracted-nodes dag))
+         (masks (causal-spec-tree-cert-ancestor-masks dag)))
+    (register-causal-expert-analyzer! #f)
+    (let* ((plan (ascent-govern-decode-experts
+                   (list 0 1 2 3 4 hexp mexp)
+                   '(0) '(1) (list (cons 2 hexp) (cons 3 4))
+                   '(2 3) '(3) (list hexp) 4))
+           (prot (append (causal-expert-budget-plan-must-pin plan)
+                         (causal-expert-budget-plan-causal-active plan)))
+           (ev   (causal-expert-budget-plan-safe-evict plan))
+           (disjoint? (let lp ((xs ev))
+                        (or (null? xs) (and (not (member (car xs) prot)) (lp (cdr xs))))))
+           (m8   (pack-experts->u64-mask8 (list -1 hexp mexp 512))))
+      (if (and (not (causal-spec-tree-cert-ok? cyc))
+               (causal-spec-tree-cert-ok? dag)
+               (member 1 ret) (member 2 ret) (not (member 3 ret))
+               (= (u64vector-ref masks 2) 7)
+               (= (u64vector-ref masks 3) 9)
+               disjoint?
+               (= (u64vector-ref m8 (fxarithmetic-shift-right hexp 6))
+                  (arithmetic-shift 1 (fxand hexp 63)))
+               (= (u64vector-ref m8 7) (arithmetic-shift 1 63)))
+        (begin
+          (displayln "[WITNESS-REJECTED] causal-spec-tree cycOk=" (causal-spec-tree-cert-ok? cyc)
+                     " ret=" ret " disjoint=" disjoint?)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] cycOk=" (causal-spec-tree-cert-ok? cyc)
+                     " ret=" ret " disjoint=" disjoint?)
+          (exit 0))))))
+
+;; Witness #100 (`graph-dispatch-spec`):
+;; Naive head-role split drops retrieval heads under strict 0-ULP audit and allows
+;; negative post-softcap mu2 or out-of-range batch/head-dim admission.
+(def (replay-graph-dispatch-spec-naive-audit-drop wit)
+  (let* ((nq   (jint (jref wit "nQ")))
+         (nkv  (jint (jref wit "nKv")))
+         (hd   (jint (jref wit "headDim")))
+         (blks (jint (jref wit "maxBlks")))
+         (b    (jint (jref wit "batch")))
+         (nmu  (jref wit "negMu"))
+         (pmu  (jref wit "posMu")))
+    (set-prefill-audit-exact! #t)
+    (let* ((clamped (set-prefill-post-softcap-mu2! nmu))
+           (p-aud   (epistemic-attn-dispatch-plan nq nkv hd 0 blks b))
+           (_mu2    (set-prefill-post-softcap-mu2! pmu))
+           (p-shift (epistemic-attn-dispatch-plan nq nkv hd 0 blks b))
+           (p-small (epistemic-attn-dispatch-plan nq nkv hd 0 blks 32))
+           (p-badhd (epistemic-attn-dispatch-plan nq nkv 64 0 blks b)))
+      (set-prefill-post-softcap-mu2! 0.0)
+      (set-prefill-audit-exact! #f)
+      (if (and (fl= clamped 0.0)
+               (pair? p-aud)
+               (= (list-ref p-aud 4) #xFFFFFFFF)
+               (= (list-ref p-aud 6) 11)
+               (= (list-ref p-aud 7) #x41902CB0)
+               (pair? p-shift)
+               (> (list-ref p-shift 7) #x41902CB0)
+               (not p-small)
+               (not p-badhd))
+        (begin
+          (displayln "[WITNESS-REJECTED] graph-dispatch-spec flgs=" (list-ref p-aud 6)
+                     " theta=" (list-ref p-aud 7) " shifted=" (list-ref p-shift 7))
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] clamped=" clamped " p-aud=" p-aud)
+          (exit 0))))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -362,6 +513,14 @@
        (replay-persistent-megakernel-naive-unaligned-and-live wit))
       ((string=? prop "naive-single-hop-datalog-matches-transitive-ascent-fixpoint-convergence")
        (replay-stratum-ascent-naive-single-hop wit))
+      ((string=? prop "naive-unmasked-cone-and-odd-seqlock-preserve-still-slab-freshness-law")
+       (replay-epistemic-slot-slab-naive-stale-and-seqlock wit))
+      ((string=? prop "naive-unbounded-frame-admit-dominates-vsync-headroom-and-slc-quota")
+       (replay-epistemic-frame-scheduler-naive-overbudget wit))
+      ((string=? prop "naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert")
+       (replay-causal-spec-tree-naive-cycle-and-retract wit))
+      ((string=? prop "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec")
+       (replay-graph-dispatch-spec-naive-audit-drop wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT5] " prop)
        (exit 0)))))
