@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 -- InferenceContextSystem/CertifiedContextAlgebraAndStructuralKvHitSafety.lean
@@ -301,5 +305,43 @@ theorem red_neg_ics_5_zero_hysteresis_collapses_deadband :
     let boundaryHeat : Nat := 50
     boundaryHeat ≥ promoteThresh ∧ boundaryHeat ≤ foldThresh := by
   decide
+
+/-! ### Constructive Algebraic-Law Refutation & Real Code Contract -/
+
+def naiveSeqOriginHash (a b : Nat) : Nat :=
+  a * 17 + b
+
+def naiveSeqConcatCommutesBool (a b : Nat) : Bool :=
+  naiveSeqOriginHash a b == naiveSeqOriginHash b a
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    naive sequential concatenation of orthogonal Stratum-1 siblings is strictly
+    non-commutative, whereas canonical C4 linearization in
+    `compiler/stratum-graph-kv/context-algebra-ir.ss` normalizes sibling order
+    and pins orthogonal Star-Causal origins to `|Anchor|`. -/
+theorem context_algebra_ir_naive_seq_concat_commutativity_refuted :
+    ¬ (∀ a b, naiveSeqConcatCommutesBool a b = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(2, 5)]
+    naiveSeqConcatCommutesBool
+    (2, 5)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract contextAlgebraIrContract
+  entry:          contextAlgebraIrEntry
+  require_probes: [conformanceProbe "context-algebra-ir:quint-loader-check",
+                   goalAttackProbe "context-algebra-ir:goal:structural-kv-hit-and-pyramidal-residency-corner",
+                   goalAttackProbe "context-algebra-ir:goal:structural-kv-hit-and-pyramidal-residency-master-safety",
+                   algebraicLawRefuteProbe "context-algebra-ir:attack:context-algebra-ir-naive-noncommutative-sibling"]
+  proves:         [red_neg_ics_5_zero_hysteresis_collapses_deadband,
+                   context_algebra_ir_naive_seq_concat_commutativity_refuted]
+
+end RealCodeBinding
 
 end InferenceContextSystemRedBlue

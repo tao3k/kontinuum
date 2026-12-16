@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -568,5 +572,46 @@ theorem red_neg_rc7_multitenant_stage_leak_breaks_conservation
   intro ⟨_, _, _, hAllocBad, _⟩
   dsimp only at hAllocBad
   omega
+
+/-! ### Constructive Cost-Domination Refutation & Real Code Contract -/
+
+def radixBatchPrecond (dims : Nat × Nat × Nat) : Bool :=
+  decide (0 < dims.1 ∧ 0 < dims.2.1 ∧ 0 < dims.2.2)
+
+def radixNaiveArrivalCost (dims : Nat × Nat × Nat) : Nat :=
+  2 * (dims.1 + dims.2.1) + dims.2.2
+
+def radixSteinerPrefixCost (dims : Nat × Nat × Nat) : Nat :=
+  (dims.1 + dims.2.1) + dims.2.2
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    naive arrival-order multi-cone batching redundantly prefills shared prefixes
+    (`2*(sp+pfx)+leaves > (sp+pfx)+leaves`) compared to Radix-C4 Steiner
+    prefix-tree scheduling in `epistemic-radix-batch-tenant-policy.ss`. -/
+theorem epistemic_radix_batch_naive_arrival_cost_refuted :
+    ¬ (∀ d, radixBatchPrecond d = true → radixNaiveArrivalCost d ≤ radixSteinerPrefixCost d) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [(4, 10, 6)]
+    radixBatchPrecond
+    radixNaiveArrivalCost
+    radixSteinerPrefixCost
+    (4, 10, 6)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicRadixBatchTenantContract
+  entry:          epistemicRadixBatchTenantEntry
+  require_probes: [conformanceProbe "epistemic-radix-batch-tenant:quint-loader-check",
+                   goalAttackProbe "epistemic-radix-batch-tenant:goal:radix-prefix-batch-and-multitenant-isolation-corner",
+                   goalAttackProbe "epistemic-radix-batch-tenant:goal:radix-prefix-batch-and-multitenant-master-safety",
+                   theoreticalBoundRefuteProbe "epistemic-radix-batch-tenant:attack:epistemic-radix-batch-naive-arrival-and-cross-tenant"]
+  proves:         [epistemic_radix_batch_naive_arrival_cost_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.RadixPrefixBatchMultiTenant

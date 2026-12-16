@@ -42,11 +42,11 @@
          (sign (if (fx= s 1) -1.0 1.0)))
     (cond
      ((fx= e 0)
-      (if (fx= m 0) 0.0 (fl* sign (fl* (expt 2.0 -24) (exact->inexact m)))))
+      (if (fx= m 0) 0.0 (fl* sign (fl* (flexpt 2.0 -24.0) (exact->inexact m)))))
      ((fx= e 31)
       (if (fx= m 0) (fl* sign +inf.0) +nan.0))
      (else
-      (fl* sign (fl* (expt 2.0 (fx- e 15)) (fl+ 1.0 (fl/ (exact->inexact m) 1024.0))))))))
+      (fl* sign (fl* (flexpt 2.0 (exact->inexact (fx- e 15))) (fl+ 1.0 (fl/ (exact->inexact m) 1024.0))))))))
 
 (def (%u8->i8 (b : :fixnum))
   (if (fx>= b 128) (fx- b 256) b))

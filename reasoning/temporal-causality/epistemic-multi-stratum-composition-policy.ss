@@ -125,18 +125,35 @@
         (and (fx= sa.c4-rank sb.c4-rank)
              (string<? sa.stratum-id sb.stratum-id)))))
 
+(def (%find-stratum-by-id (id : :string) (xs : :list))
+  (let lp ((r xs))
+    (cond
+      ((null? r) #f)
+      ((string=? id (stratum-composition-spec-stratum-id (:- (car r) stratum-composition-spec)))
+       (car r))
+      (else (lp (cdr r))))))
+
+(def (%remove-stratum-id (id : :string) (xs : :list)) => :list
+  (let lp ((r xs) (acc '()))
+    (if (null? r)
+      (reverse acc)
+      (let ((y (:- (car r) stratum-composition-spec)))
+        (if (string=? id (stratum-composition-spec-stratum-id y))
+          (lp (cdr r) acc)
+          (lp (cdr r) (cons y acc)))))))
+
 (def (%insert-stratum-c4 (x : stratum-composition-spec) (sorted : :list)) => :list
-  (if (null? sorted)
-    (list x)
-    (let ((y (:- (car sorted) stratum-composition-spec)))
-      (cond
-        ((string=? (stratum-composition-spec-stratum-id x)
-                   (stratum-composition-spec-stratum-id y))
-         sorted)
-        ((%stratum-lt? x y)
-         (cons x sorted))
-        (else
-         (cons y (%insert-stratum-c4 x (cdr sorted))))))))
+  (let* ((id  (stratum-composition-spec-stratum-id x))
+         (old (%find-stratum-by-id id sorted)))
+    (if (and old (not (%stratum-lt? x (:- old stratum-composition-spec))))
+      sorted
+      (let lp ((rem (if old (%remove-stratum-id id sorted) sorted)))
+        (if (null? rem)
+          (list x)
+          (let ((y (:- (car rem) stratum-composition-spec)))
+            (if (%stratum-lt? x y)
+              (cons x rem)
+              (cons y (lp (cdr rem))))))))))
 
 (def (%take-n (xs : :list) (n : :fixnum)) => :list
   (let lp ((r xs) (k n) (acc '()))

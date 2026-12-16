@@ -475,6 +475,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "tensor-ops:goal:gdn-algebraic-cartridge-regime-and-order-corner",
                      goalAttackProbe "tensor-ops:goal:gdn-algebraic-cartridge-master-safety",
                      theoreticalBoundRefuteProbe "tensor-ops:attack:tensor-ops-naive-unfused-and-nan-argmax"]
+  bind: epistemicMultiStratumCompositionProtocol entry: epistemicMultiStratumCompositionEntry
+    require_probes: [conformanceProbe "epistemic-multi-stratum-composition:quint-loader-check",
+                     goalAttackProbe "epistemic-multi-stratum-composition:goal:multi-stratum-virtual-emmu-kv-composition-corner",
+                     goalAttackProbe "epistemic-multi-stratum-composition:goal:multi-stratum-virtual-emmu-kv-composition-master-safety",
+                     optimizationRefuteProbe "epistemic-multi-stratum-composition:attack:epistemic-multi-stratum-naive-raw-concat-and-stale-cone"]
+  bind: epistemicRadixBatchTenantProtocol entry: epistemicRadixBatchTenantEntry
+    require_probes: [conformanceProbe "epistemic-radix-batch-tenant:quint-loader-check",
+                     goalAttackProbe "epistemic-radix-batch-tenant:goal:radix-prefix-batch-and-multitenant-isolation-corner",
+                     goalAttackProbe "epistemic-radix-batch-tenant:goal:radix-prefix-batch-and-multitenant-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-radix-batch-tenant:attack:epistemic-radix-batch-naive-arrival-and-cross-tenant"]
+  bind: contextAlgebraIrProtocol entry: contextAlgebraIrEntry
+    require_probes: [conformanceProbe "context-algebra-ir:quint-loader-check",
+                     goalAttackProbe "context-algebra-ir:goal:structural-kv-hit-and-pyramidal-residency-corner",
+                     goalAttackProbe "context-algebra-ir:goal:structural-kv-hit-and-pyramidal-residency-master-safety",
+                     algebraicLawRefuteProbe "context-algebra-ir:attack:context-algebra-ir-naive-noncommutative-sibling"]
+  bind: simdKernelsProtocol entry: simdKernelsEntry
+    require_probes: [conformanceProbe "simd-kernels:quint-loader-check",
+                     goalAttackProbe "simd-kernels:goal:cpu-simd-frontier-quant-unpack-corner",
+                     goalAttackProbe "simd-kernels:goal:cpu-simd-frontier-quant-master-safety",
+                     theoreticalBoundRefuteProbe "simd-kernels:attack:simd-kernels-naive-unpacked-quant-and-stride"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExt

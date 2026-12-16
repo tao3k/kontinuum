@@ -111,7 +111,11 @@
                "naive-unbacked-direct-live-and-dirty-reuse-match-law24-policy"
                "naive-commutative-transform-chain-and-inverted-clamp-match-algebra"
                "naive-low-authority-override-and-whatif-retract-match-causal-bridge"
-               "naive-unfused-cost-and-nan-argmax-match-tensor-ops-contract"))
+               "naive-unfused-cost-and-nan-argmax-match-tensor-ops-contract"
+               "naive-raw-kv-concat-and-stale-cone-match-law25-policy"
+               "naive-arrival-batch-and-cross-tenant-reuse-dominate-radix-c4"
+               "naive-sequential-concat-preserves-orthogonal-sibling-commutativity"
+               "naive-f32-inflation-matches-prepacked-q8-simd-tile-bytes"))
      +EXT4-SHARD+)
     (else #f)))
 

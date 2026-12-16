@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -497,5 +501,43 @@ theorem red_neg_cs7_stage_leak_breaks_gpu_conservation
   rcases hLeaked with ⟨_, _, hCons', _⟩
   dsimp only at hCons'
   omega
+
+/-! ### Constructive Optimization Refutation & Real Code Contract -/
+
+def multiStratumVerifiedAdmit (cfg : Bool × Bool) : Bool :=
+  !cfg.1 && cfg.2
+
+def multiStratumNaiveAdmit (_cfg : Bool × Bool) : Bool :=
+  true
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive multi-stratum composition policy that permits blind raw KV concatenation
+    (`naiveRawKvConcat = true`) or stale-epoch exact cone reuse (`epochFresh = false`)
+    violates `epistemic-multi-stratum-composition-policy.ss`. -/
+theorem epistemic_multi_stratum_naive_raw_concat_and_stale_refuted :
+    ¬ (∀ cfg, (multiStratumVerifiedAdmit cfg == multiStratumNaiveAdmit cfg) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(true, false)]
+    multiStratumVerifiedAdmit
+    multiStratumNaiveAdmit
+    (fun _ s o => s == o)
+    (true, false)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicMultiStratumCompositionContract
+  entry:          epistemicMultiStratumCompositionEntry
+  require_probes: [conformanceProbe "epistemic-multi-stratum-composition:quint-loader-check",
+                   goalAttackProbe "epistemic-multi-stratum-composition:goal:multi-stratum-virtual-emmu-kv-composition-corner",
+                   goalAttackProbe "epistemic-multi-stratum-composition:goal:multi-stratum-virtual-emmu-kv-composition-master-safety",
+                   optimizationRefuteProbe "epistemic-multi-stratum-composition:attack:epistemic-multi-stratum-naive-raw-concat-and-stale-cone"]
+  proves:         [epistemic_multi_stratum_naive_raw_concat_and_stale_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.MultiStratumVirtualComposition

@@ -19,7 +19,11 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge
         (only-in :clan/poo/object .cc)
         :tao3k/kontinuum/std/ops/transform-algebra
-        :tao3k/kontinuum/std/ops/tensor-ops)
+        :tao3k/kontinuum/std/ops/tensor-ops
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multi-stratum-composition-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-radix-batch-tenant-policy
+        :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
+        :tao3k/kontinuum/std/ops/simd-kernels)
 
 ;; Witness #69 (`causal-abduction-loop`):
 ;; Naive argmax belief-world selection executes divergent action safe only in the
@@ -264,6 +268,137 @@
         (displayln "[WITNESS-UNREJECTED] idx=" idx " flops=" flops " want=" want)
         (exit 0)))))
 
+;; Witness #77 (`epistemic-multi-stratum-composition`):
+;; Naive raw KV concatenation and stale-epoch exact cone reuse violate Law 25.
+;; Real `multi-stratum-evaluate-stitch-plan` rejects both fail-closed while
+;; shared-prefix-plus-delta-suffix reuses `spine + s1` tokens with 0 phase error.
+(def (replay-epistemic-multi-stratum-naive-raw-concat-and-stale wit)
+  (let* ((sp   (jint (jref wit "spineTokens")))
+         (t1   (jint (jref wit "stratumOneTokens")))
+         (t2   (jint (jref wit "stratumTwoTokens")))
+         (se   (jint (jref wit "staleEpoch")))
+         (ee   (jint (jref wit "expectedEpoch")))
+         (s1   (make-stratum-composition-spec "s1" 1 t1 0))
+         (s2   (make-stratum-composition-spec "s2" 2 t2 t1))
+         (ord  (list s1 s2))
+         (exp  (make-composed-cone-identity "cone:s1+s2" "md-1" 42 "f16" "t-a" ee '("s1" "s2") "sha-12" #t 4))
+         (stl  (make-composed-cone-identity "cone:s1+s2" "md-1" 42 "f16" "t-a" se '("s1" "s2") "sha-12" #t 4))
+         (pfx  (make-composed-cone-identity "s1" "md-1" 42 "f16" "t-a" ee '("s1") "sha-1" #t 4))
+         (p-raw (multi-stratum-evaluate-stitch-plan
+                  MultiStratumCompositionPolicy. ord exp sp '()
+                  #f #f 0 #f 0 0 #t #f #t #t))
+         (p-stl (multi-stratum-evaluate-stitch-plan
+                  MultiStratumCompositionPolicy. ord exp sp '()
+                  stl #t 1024 #f 0 0 #f #f #t #t))
+         (p-ok  (multi-stratum-evaluate-stitch-plan
+                  MultiStratumCompositionPolicy. ord exp sp '()
+                  #f #f 0 pfx (fx+ sp t1) 1024 #f #f #t #t)))
+    (if (and (eq? (multi-stratum-stitch-plan-strategy p-raw) 'reject-fail-closed)
+             (eq? (multi-stratum-stitch-plan-strategy p-stl) 'reject-fail-closed)
+             (eq? (multi-stratum-stitch-plan-strategy p-ok) 'shared-prefix-plus-delta-suffix)
+             (fx= (multi-stratum-stitch-plan-rope-phase-error p-ok) 0)
+             (fx= (multi-stratum-stitch-plan-gdn-splice-error p-ok) 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-multi-stratum-composition raw="
+                   (multi-stratum-stitch-plan-reason p-raw)
+                   " stale=" (multi-stratum-stitch-plan-reason p-stl))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] raw=" (multi-stratum-stitch-plan-strategy p-raw)
+                   " stl=" (multi-stratum-stitch-plan-strategy p-stl))
+        (exit 0)))))
+
+;; Witness #78 (`epistemic-radix-batch-tenant`):
+;; Naive arrival-order batching pays redundant prefix prefill and cross-tenant reuse
+;; breaks cryptographic isolation. Real `radix-schedule-multi-cone-batch` strictly
+;; dominates naive prefill cost while `radix-tenant-axes-compatible?` rejects foreign tenants.
+(def (replay-epistemic-radix-batch-naive-arrival-and-cross-tenant wit)
+  (let* ((sp  (jint (jref wit "spineTokens")))
+         (t0  (jint (jref wit "sharedStratumZeroTokens")))
+         (t1  (jint (jref wit "sharedStratumOneTokens")))
+         (ta  (jint (jref wit "leafATokens")))
+         (tb  (jint (jref wit "leafBTokens")))
+         (cat (hash ("s0" (make-stratum-composition-spec "s0" 0 t0 0))
+                    ("s1" (make-stratum-composition-spec "s1" 1 t1 0))
+                    ("la" (make-stratum-composition-spec "la" 2 ta 0))
+                    ("lb" (make-stratum-composition-spec "lb" 2 tb 0))))
+         (q1  (make-radix-batch-query-spec "q1" "t-a" '("la" "s0" "s1") "a" 16 #f #f #f #f #f))
+         (q2  (make-radix-batch-query-spec "q2" "t-a" '("lb" "s1" "s0") "b" 16 #f #f #f #f #f))
+         (sc  (radix-schedule-multi-cone-batch
+                RadixBatchTenantPolicy.
+                (list q1 q2)
+                (lambda (_tid ids) (map (lambda (i) (hash-ref cat i)) ids))
+                (lambda (_tid) '())
+                (lambda (_tid) sp)))
+         (xok (radix-tenant-axes-compatible?
+                RadixBatchTenantPolicy. "t-a" 5 "md" 1 "f16" "t-b" 5 "md" 1 "f16")))
+    (if (and (fx< (radix-batch-schedule-estimated-radix-prefill-tokens sc)
+                  (radix-batch-schedule-estimated-naive-prefill-tokens sc))
+             (fx>= (radix-batch-schedule-steiner-root-count sc) 1)
+             (not xok))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-radix-batch-tenant radix="
+                   (radix-batch-schedule-estimated-radix-prefill-tokens sc)
+                   " < naive=" (radix-batch-schedule-estimated-naive-prefill-tokens sc))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] radix=" (radix-batch-schedule-estimated-radix-prefill-tokens sc)
+                   " naive=" (radix-batch-schedule-estimated-naive-prefill-tokens sc) " xok=" xok)
+        (exit 0)))))
+
+;; Witness #79 (`context-algebra-ir`):
+;; Naive sequential concatenation breaks commutativity on orthogonal Stratum-1 siblings.
+;; Real `build-context-ir-graph` + `context-ir-linearize` yield identical root digest
+;; and Star-Causal origin |Anchor| regardless of insertion order.
+(def (replay-context-algebra-ir-naive-noncommutative-sibling wit)
+  (let* ((at (jint (jref wit "anchorTokens")))
+         (sa (jint (jref wit "siblingATokens")))
+         (sb (jint (jref wit "siblingBTokens")))
+         (a0 (create-context-ir-atom "anc" +context-stratum-anchor+ at content-digest: "0001"))
+         (x1 (create-context-ir-atom "sib-a" +context-stratum-mutable+ sa
+               parents: '("anc") content-digest: "1111" orthogonal?: #t))
+         (x2 (create-context-ir-atom "sib-b" +context-stratum-mutable+ sb
+               parents: '("anc") content-digest: "aaaa" orthogonal?: #t))
+         (g1 (build-context-ir-graph (list a0 x1 x2)))
+         (g2 (build-context-ir-graph (list x2 a0 x1)))
+         (l1 (context-ir-linearize g1))
+         (inv-rej? (with-catch (lambda (_e) #t)
+                     (lambda ()
+                       (build-context-ir-graph
+                         (list x1 (create-context-ir-atom "bad" 0 8 parents: '("sib-a"))))
+                       #f))))
+    (if (and (equal? (context-ir-graph-ordered-ids g1) (context-ir-graph-ordered-ids g2))
+             (string=? (context-ir-graph-root-digest g1) (context-ir-graph-root-digest g2))
+             (fx= (hash-get (context-ir-linearized-star-causal-starts l1) "sib-a") at)
+             (fx= (hash-get (context-ir-linearized-star-causal-starts l1) "sib-b") at)
+             inv-rej?)
+      (begin
+        (displayln "[WITNESS-REJECTED] context-algebra-ir canonical-root="
+                   (context-ir-graph-root-digest g1) " star-origin=" at)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] g1=" (context-ir-graph-ordered-ids g1)
+                   " g2=" (context-ir-graph-ordered-ids g2))
+        (exit 0)))))
+
+;; Witness #80 (`simd-kernels`):
+;; Naive F32 inflation fails to match prepacked 36B-per-32-elem Q8 SIMD tile footprint.
+;; Real `simd-q8-prepack-bytes` strictly beats `4 * rows * cols`.
+(def (replay-simd-kernels-naive-unpacked-quant-and-stride wit)
+  (let* ((rows (jint (jref wit "rows")))
+         (cols (jint (jref wit "cols")))
+         (want-q8 (jint (jref wit "expectedQ8Bytes")))
+         (want-f32 (jint (jref wit "expectedF32Bytes")))
+         (got-q8 (simd-q8-prepack-bytes rows cols))
+         (got-f32 (fx* 4 (fx* rows cols))))
+    (if (and (fx= got-q8 want-q8) (fx= got-f32 want-f32) (fx< got-q8 got-f32))
+      (begin
+        (displayln "[WITNESS-REJECTED] simd-kernels q8-bytes=" got-q8 " < f32-bytes=" got-f32)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] got-q8=" got-q8 " got-f32=" got-f32)
+        (exit 0)))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -283,6 +418,14 @@
        (replay-epistemic-causal-bridge-naive-low-authority wit))
       ((string=? prop "naive-unfused-cost-and-nan-argmax-match-tensor-ops-contract")
        (replay-tensor-ops-naive-unfused-and-nan-argmax wit))
+      ((string=? prop "naive-raw-kv-concat-and-stale-cone-match-law25-policy")
+       (replay-epistemic-multi-stratum-naive-raw-concat-and-stale wit))
+      ((string=? prop "naive-arrival-batch-and-cross-tenant-reuse-dominate-radix-c4")
+       (replay-epistemic-radix-batch-naive-arrival-and-cross-tenant wit))
+      ((string=? prop "naive-sequential-concat-preserves-orthogonal-sibling-commutativity")
+       (replay-context-algebra-ir-naive-noncommutative-sibling wit))
+      ((string=? prop "naive-f32-inflation-matches-prepacked-q8-simd-tile-bytes")
+       (replay-simd-kernels-naive-unpacked-quant-and-stride wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT4] " prop)
        (exit 0)))))

@@ -1,0 +1,13 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "context-algebra-ir",
+  "kind": "algebraic-law",
+  "property": "naive-sequential-concat-preserves-orthogonal-sibling-commutativity",
+  "witness": {
+    "anchorTokens": 64,
+    "siblingATokens": 30,
+    "siblingBTokens": 40
+  },
+  "expected": "naive sequential concatenation keeps identical root order and Star-Causal origin under sibling permutation",
+  "actual": "build-context-ir-graph and context-ir-linearize canonicalize orthogonal Stratum-1 siblings to identical root-digest and Star-Causal origin |Anchor|=64 regardless of insertion order while rejecting Stratum-0 dependence on Stratum-1"
+}

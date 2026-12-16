@@ -41,7 +41,20 @@
       "looped-depth-config-and-slot-safety",
       "epistemic-annihilation-config-safety",
       "headroom-overclock-policy-safety",
-      "json-proto-codec-contract-safety"
+      "json-proto-codec-contract-safety",
+      "ascent-scheduler-wave-formation-and-invalidation-safety",
+      "concurrency-profile-and-memory-envelope-safety",
+      "container-bounds-and-lineage-cluster-oracle-safety",
+      "kda-stability-and-replay-gate-safety",
+      "mla-moe-config-and-compression-safety",
+      "model-profile-derivation-and-plan-safety",
+      "regex-ast-byte-range-and-parser-safety",
+      "spec-policy-profile-and-ring-safety",
+      "tile-catalog-config-domain-and-calibration-safety",
+      "tile-geometry-plans-and-recurrent-safety",
+      "tile-mma-warp-grid-and-register-stream-safety",
+      "tool-call-compiler-contract-safety",
+      "context-algebra-ir"
     ]
   }
 }

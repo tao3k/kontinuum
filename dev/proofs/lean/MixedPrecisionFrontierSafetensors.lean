@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -298,5 +302,46 @@ theorem mixed_frontier_compression_monotonicity
     dsimp [mixedBytes, totalElems]
     omega
   exact ⟨h1, h2⟩
+
+/-! ### Constructive Cost-Domination Refutation & Real Code Contract -/
+
+def simdTilePrecond (dims : Nat × Nat) : Bool :=
+  decide (0 < dims.1 ∧ 0 < dims.2)
+
+def simdNaiveInflationBytes (dims : Nat × Nat) : Nat :=
+  dims.1 * dims.2 * 128
+
+def simdPrepackedTileBytes (dims : Nat × Nat) : Nat :=
+  dims.1 * dims.2 * 36
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    retaining inflated F32 activations (`128` bytes per 32-element block) strictly
+    exceeds prepacked Q8 SIMD tile storage (`36` bytes per 32-element block)
+    implemented by `simd-q8-prepack-bytes` in `std/ops/simd-kernels.ss`. -/
+theorem simd_kernels_naive_inflation_tile_cost_refuted :
+    ¬ (∀ d, simdTilePrecond d = true → simdNaiveInflationBytes d ≤ simdPrepackedTileBytes d) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [(2, 2)]
+    simdTilePrecond
+    simdNaiveInflationBytes
+    simdPrepackedTileBytes
+    (2, 2)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract simdKernelsContract
+  entry:          simdKernelsEntry
+  require_probes: [conformanceProbe "simd-kernels:quint-loader-check",
+                   goalAttackProbe "simd-kernels:goal:cpu-simd-frontier-quant-unpack-corner",
+                   goalAttackProbe "simd-kernels:goal:cpu-simd-frontier-quant-master-safety",
+                   theoreticalBoundRefuteProbe "simd-kernels:attack:simd-kernels-naive-unpacked-quant-and-stride"]
+  proves:         [simd_kernels_naive_inflation_tile_cost_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.MixedPrecisionFrontierSafetensors
