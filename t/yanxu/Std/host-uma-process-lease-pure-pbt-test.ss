@@ -173,4 +173,140 @@
       (check (host-uma-lease-fault-count) => 0)
       (let ((deps (host-uma-cross-process-slot-dependencies)))
         (check (pair? deps) => #t)
-        (check (>= (length deps) 8) => #t)))))
+        (check (>= (length deps) 8) => #t)))
+
+    (test-case "UM-2a..2c & [RED-NEG-UM-8..10]: Read-only mmap Sparse-MoE active working set, anti-spoofing & zero-swap KV"
+      (reset-host-uma-weight-profile-fault-count!)
+      ;; Helper to synthesize a valid minimal GGUF v3 header buffer in pure Scheme (no disk I/O!)
+      (let* ((put-u32 (lambda (v)
+                        (u8vector (bitwise-and v 255)
+                                  (bitwise-and (arithmetic-shift v -8) 255)
+                                  (bitwise-and (arithmetic-shift v -16) 255)
+                                  (bitwise-and (arithmetic-shift v -24) 255))))
+             (put-u64 (lambda (v)
+                        (u8vector-append (put-u32 (bitwise-and v #xffffffff))
+                                         (put-u32 (arithmetic-shift v -32)))))
+             (put-str (lambda (s)
+                        (let ((bs (string->bytes s)))
+                          (u8vector-append (put-u64 (u8vector-length bs)) bs))))
+             (put-kv-str (lambda (k s)
+                           (u8vector-append (put-str k) (put-u32 8) (put-str s))))
+             (put-kv-u32 (lambda (k v)
+                           (u8vector-append (put-str k) (put-u32 4) (put-u32 v))))
+             (mk-gguf (lambda (kvs)
+                        (apply u8vector-append
+                               (u8vector 71 71 85 70) ;; "GGUF"
+                               (put-u32 3)
+                               (put-u64 0)
+                               (put-u64 (length kvs))
+                               kvs)))
+             (moe-hdr   (mk-gguf (list (put-kv-str "general.architecture" "gemma4")
+                                       (put-kv-u32 "gemma4.expert_count" 128)
+                                       (put-kv-u32 "gemma4.expert_used_count" 8))))
+             (dense-hdr (mk-gguf (list (put-kv-str "general.architecture" "qwen35")
+                                       (put-kv-u32 "qwen35.block_count" 32))))
+             (bad-hdr   (u8vector 1 2 3 4 5 6 7 8))
+             (hstore    (make-hermetic-host-storage-capability
+                          (list (cons "gemma4-moe.gguf" moe-hdr)
+                                (cons "openjev-dense.gguf" dense-hdr)
+                                (cons "corrupt.gguf" bad-hdr)))))
+        ;; 1) Exact UM-2a math matching Lean 4 `CrossProcessUmaWindowServerGuardSafety.lean`
+        (let ((p-g4    (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 128 8 "gemma4"))
+              (p-pack  (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #f 128 8 "gemma4"))
+              (p-dense (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 0 0 "qwen35"))
+              (p-nomap (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #f #t 128 8 "gemma4"))
+              (p-sm-e  (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 6 2 "coarse-moe"))
+              (p-spoof (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 100000 1 "spoof"))
+              (p-badk0 (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 128 0 "bad"))
+              (p-badke (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 8 8 "bad")))
+          (check (host-uma-weight-profile-verified-sparse-moe? p-g4) => #t)
+          (check (host-uma-weight-profile-committed-pool-mib p-g4) => 14411)
+          (check (host-uma-weight-profile-active-working-set-mib p-g4) => 4901)
+          ;; Packed-3D MTLBuffer (Apple IOGPU whole-buffer wiring) MUST fail closed to 100%!
+          (check (host-uma-weight-profile-verified-sparse-moe? p-pack) => #f)
+          (check (host-uma-weight-profile-active-working-set-mib p-pack) => 14411)
+          (check (host-uma-weight-profile-verified-sparse-moe? p-dense) => #f)
+          (check (host-uma-weight-profile-active-working-set-mib p-dense) => 14411)
+          (check (host-uma-weight-profile-verified-sparse-moe? p-nomap) => #f)
+          (check (host-uma-weight-profile-active-working-set-mib p-nomap) => 14411)
+          ;; Coarse Small-E MoE (`E=6, k=2`) saturates 3*k >= E -> 100% full file!
+          (check (host-uma-weight-profile-active-working-set-mib p-sm-e) => 14411)
+          ;; [RED-NEG-UM-8]: Adversarial E=100000, k=1 hits 25% anti-spoof floor (`3443 + 640 = 4083`)!
+          (check (host-uma-weight-profile-active-working-set-mib p-spoof) => 4083)
+          (check (host-uma-weight-profile-active-working-set-mib p-badk0) => 14411)
+          (check (host-uma-weight-profile-active-working-set-mib p-badke) => 14411)
+          ;; 2) UM-2b/2c live 32 GiB Mac witness (tight `7305` vs healthy `16878`)
+          (let* ((tel-live (make-host-memory-telemetry
+                             32768 5498 7305 3275 3056 4818 19483 14336 12691 0 77 21845 0 0 0 0 12 8 4 #t))
+                 (tel-hlth (make-host-memory-telemetry
+                             32768 16878 16878 3998 3067 3668 9212 14336 12691 0 79 21845 0 0 0 0 12 8 4 #t))
+                 (tel-comp (make-host-memory-telemetry
+                             32768 2000 7305 3275 3056 4818 19483 14336 12691 0 77 21845 0 0 0 0 12 8 4 #t))
+                 (tel-tight (%mk-tel 32768 5000 21845 0 0 0 #t))
+                 (peer-a   (make-host-uma-process-reservation "uma-a" 81964 'primary 13771 640 14411 "gemma4" 1)))
+            ;; Packed-3D MTLBuffer Gemma-4 BLOCKED at tight 7,305 MiB (prevents +2.14 GiB swap!), ADMITTED at healthy 16,878 MiB (0 swap!)
+            (check (host-uma-admission-verdict-reason
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-live '() 'primary p-pack #t 0.0))
+                   => 'live-host-avail-below-anti-swap-margin)
+            (check (host-uma-admission-verdict-action
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-hlth '() 'primary p-pack #t 0.0))
+                   => 'admit-now)
+            ;; Per-expert sliced Gemma-4 Sparse MoE ADMITTED cleanly at 7,305 MiB!
+            (check (host-uma-admission-verdict-action
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-live '() 'primary p-g4 #t 0.0))
+                   => 'admit-now)
+            ;; Dense 14 GiB model on SAME host STILL BLOCKED!
+            (check (host-uma-admission-verdict-reason
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-live '() 'primary p-dense #t 0.0))
+                   => 'live-host-avail-below-anti-swap-margin)
+            ;; [RED-NEG-UM-10]: 2nd concurrent Gemma-4 STILL BLOCKED (primary mutex AND committed pool)!
+            (check (host-uma-admission-verdict-reason
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-live (list peer-a) 'primary p-g4 #t 30.0))
+                   => 'cross-process-primary-slot-occupied)
+            (check (host-uma-admission-verdict-reason
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-live (list peer-a) 'aux p-g4 #t 0.0))
+                   => 'windowserver-uma-budget-contended)
+            ;; [RED-NEG-UM-9]: Dirty KV zero-swap cushion enforced even with 10,542 MiB compressor headroom!
+            (check (host-uma-admission-verdict-reason
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-comp '() 'primary p-g4 #t 0.0))
+                   => 'dirty-kv-exceeds-zero-swap-cushion)
+            ;; [RED-NEG-UM-8]: Spoofed MoE rejected on tight 6,500 MiB host!
+            (check (host-uma-admission-verdict-action
+                     (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-tight '() 'primary p-spoof #t 0.0))
+                   => 'reject-timeout)))
+        ;; 3) Hermetic GGUF binary header probe (`<= 64 KiB`, zero mmap, fail-closed on corrupt/missing!)
+        (with-host-storage-capability hstore
+          (lambda ()
+            (let-values (((arch ec eu) (host-uma-probe-gguf-header-moe "gemma4-moe.gguf")))
+              (check arch => "gemma4")
+              (check ec => 128)
+              (check eu => 8))
+            (let-values (((arch ec eu) (host-uma-probe-gguf-header-moe "openjev-dense.gguf")))
+              (check arch => "qwen35")
+              (check ec => 0)
+              (check eu => 0))
+            (let-values (((arch ec eu) (host-uma-probe-gguf-header-moe "corrupt.gguf")))
+              (check arch => "")
+              (check ec => 0)
+              (check eu => 0))
+            (let-values (((arch ec eu) (host-uma-probe-gguf-header-moe "nonexistent.gguf")))
+              (check arch => "")
+              (check ec => 0)
+              (check eu => 0))))
+        (check (host-uma-weight-profile-fault-count) => 0)
+        (check (>= (length (host-uma-weight-profile-slot-dependencies)) 5) => #t)))
+
+    (test-case "Registered FIFO waiter PIDs are excluded from unregistered-peer scan (zero symmetric livelock)"
+      (let* ((ps-txt "  701 12.0 300000 /usr/bin/gxi gemma-4-26b-worker.ss\n  702 12.0 300000 /usr/bin/gxi gemma-4-26b-worker.ss\n")
+             ;; When PID 702 is already registered as a FIFO waiter (`known-pids = '(702)`),
+             ;; PID 701 MUST NOT misclassify PID 702 as an unregistered active primary!
+             (peers  (host-uma-parse-unregistered-peers ps-txt 701 '(702))))
+        (check (null? peers) => #t)))))

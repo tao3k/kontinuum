@@ -423,4 +423,327 @@ bind_code_contract hostUmaProcessLeaseContract
 
 end RealCodeBinding
 
+/-! ## 4. Read-Only `mmap` Sparse-MoE Active Working-Set Accounting (`UM-2a..2c`) -/
+
+/-- Exact read-only `mmap` weight & dirty KV/scratch residency profile extracted from
+    verified GGUF header metadata (NEVER model-name heuristics!). -/
+structure SparseMoEWeightProfile where
+  fileMb                    : Nat
+  kvScratchMb               : Nat
+  readOnlyMmap              : Bool
+  perExpertSlicedGpuBinding : Bool
+  expertCount               : Nat
+  expertUsedCount           : Nat
+  deriving DecidableEq, Repr
+
+/-- Ceil division on `Nat` (`0` when `b = 0`). -/
+def ceilDiv (a b : Nat) : Nat :=
+  if b == 0 then 0 else (a + b - 1) / b
+
+/-- Verified Sparse-MoE predicate: requires BOTH read-only `mmap` (clean file-backed
+    pages) AND `perExpertSlicedGpuBinding = true` (because on Apple Silicon Metal 3 /
+    IOGPU, binding a packed 3D `[E, out, in]` `MTLBuffer` wires ALL `E` experts into
+    non-evictable kernel wired RAM — empirically measured `+14,722 MiB` wired on
+    `Gemma-4-26B-A4B`!), AND strictly valid sparse routing (`expertCount >= 2` and
+    `1 <= expertUsedCount < expertCount`). Any dense, mutable, packed-whole-tensor, or
+    malformed metadata fails closed to `false` (`100%` dense accounting). -/
+def isVerifiedSparseMoE (p : SparseMoEWeightProfile) : Bool :=
+  p.readOnlyMmap && p.perExpertSlicedGpuBinding &&
+  (p.expertCount ≥ 2) && (p.expertUsedCount ≥ 1) && (p.expertUsedCount < p.expertCount)
+
+/-- Full committed cross-process pool size (`fileMb + kvScratchMb`), ALWAYS used for
+    Cross-Process Pool Cap (`UM-1a` Inequality A), Static Impossibility rejection, and
+    Single-Primary role classification so `2x Gemma-4` remains statically impossible on
+    `32 GiB` regardless of MoE sparsity! -/
+def committedPoolMb (p : SparseMoEWeightProfile) : Nat :=
+  p.fileMb + p.kvScratchMb
+
+/-- Conservative live active weight working set (`UM-2a`):
+    - Dense / non-`mmap` / malformed metadata -> `100%` of `fileMb` (ZERO relaxation!).
+    - Verified read-only `mmap` Sparse MoE ->
+      * `denseFloor = ceil(15% * fileMb)` (conservatively upper-bounds always-hot
+        embeddings + attention + shared FFN + routers; `1.37x` actual `10.9%` on Gemma-4-26B!)
+      * `hotRouted = ceil((fileMb - denseFloor) * min(E, 3 * k) / E)` (`3x` Zipfian
+        multi-turn hot-expert burst envelope; `2.87x` single-step `8/128` on Gemma-4-26B
+        and saturates to `100%` when `3k >= E`!)
+      * `antiSpoofFloor = ceil(25% * fileMb)` (hard lower floor even under adversarial `E >> k`)! -/
+def activeWeightWorkingSetMb (p : SparseMoEWeightProfile) : Nat :=
+  if isVerifiedSparseMoE p then
+    let denseFloor     := ceilDiv (p.fileMb * 15) 100
+    let routedShare    := p.fileMb - denseFloor
+    let hotExperts     := Nat.min p.expertCount (p.expertUsedCount * 3)
+    let hotRouted      := ceilDiv (routedShare * hotExperts) p.expertCount
+    let antiSpoofFloor := ceilDiv (p.fileMb * 25) 100
+    Nat.min p.fileMb (Nat.max antiSpoofFloor (denseFloor + hotRouted))
+  else
+    p.fileMb
+
+/-- Live active working set (`activeWeightWorkingSetMb + kvScratchMb`): dirty KV/scratch
+    is ALWAYS accounted at `100%` (never discounted by MoE sparsity!). -/
+def activeWorkingSetMb (p : SparseMoEWeightProfile) : Nat :=
+  activeWeightWorkingSetMb p + p.kvScratchMb
+
+/-- Profile-aware cross-process UMA admission guard (`UM-2b`):
+    Enforces FOUR orthogonal physical inequalities simultaneously:
+      (A) Cross-process committed pool cap: `aliveReserved + committedPoolMb p <= capMb`
+          AND Single-Primary Mutex (`role != .primaryRole || nPrim == 0`) — ZERO weakening!
+      (B) Live active working-set headroom: `activeWorkingSetMb p + margin <= effectiveAvailMb`
+      (C) Zero-swap dirty KV/scratch cushion: `p.kvScratchMb + margin <= zeroSwapAvailMb`
+      (D) Kernel pressure / active swap circuit breaker (`pressure < 2`, `swapout == 0`, `pageout == 0`). -/
+def crossProcessUmaAdmitWithProfileAllowed
+    (tel : HostUmaTelemetry)
+    (zeroSwapAvailMb : Nat)
+    (leases : List ProcessLeaseEntry)
+    (role : ModelRole)
+    (p : SparseMoEWeightProfile) : Bool :=
+  let alive     := liveLeases leases
+  let resMb     := sumReservedMb alive
+  let nPrim     := countPrimaries alive
+  let capMb     := effectiveUmaCapMb tel
+  let margin    := liveAntiSwapMarginMb tel.totalRamMb
+  let committed := committedPoolMb p
+  let activeWs  := activeWorkingSetMb p
+  (committed > 0) &&
+  (tel.totalRamMb > 0) &&
+  (tel.kernelPressureLevel < 2) &&
+  (tel.swapoutPagesPerS == 0) &&
+  (tel.pageoutPagesPerS == 0) &&
+  (role != .primaryRole || nPrim == 0) &&
+  (resMb + committed ≤ capMb) &&
+  (activeWs + margin ≤ tel.effectiveAvailMb) &&
+  (p.kvScratchMb + margin ≤ zeroSwapAvailMb)
+
+/-- Two-phase multi-agent FIFO classification with Sparse-MoE profile (`UM-2b`).
+    Static impossibility STILL checks `committedPoolMb p > effectiveUmaCapMb tel`. -/
+def classifyCrossProcessAdmissionWithProfile
+    (tel : HostUmaTelemetry) (zeroSwapAvailMb : Nat) (leases : List ProcessLeaseEntry)
+    (role : ModelRole) (p : SparseMoEWeightProfile)
+    (atFifoHead : Bool) (remainingWaitS : Nat) : QueueAction :=
+  let committed := committedPoolMb p
+  if committed == 0 || tel.totalRamMb == 0 || committed > effectiveUmaCapMb tel then
+    .rejectStaticFailClosed
+  else if atFifoHead && crossProcessUmaAdmitWithProfileAllowed tel zeroSwapAvailMb leases role p then
+    .admitNow
+  else if remainingWaitS > 0 then
+    .queueFifoWait
+  else
+    .rejectTimeoutFailClosed
+
+/-- `UM-2a` Theorem 1 (**Dense / Non-`mmap` / Malformed Exact Conservatism**):
+    Whenever `isVerifiedSparseMoE p = false`, `activeWorkingSetMb p = committedPoolMb p`
+    (ZERO relaxation for dense models, non-read-only mmap, or malformed MoE headers!). -/
+theorem um2a_dense_or_unverified_equals_full_committed
+    (p : SparseMoEWeightProfile)
+    (hDense : isVerifiedSparseMoE p = false) :
+    activeWorkingSetMb p = committedPoolMb p := by
+  simp [activeWorkingSetMb, activeWeightWorkingSetMb, committedPoolMb, hDense]
+
+/-- `UM-2a` Theorem 2 (**Boundedness & Anti-Spoofing Floor**):
+    For EVERY `SparseMoEWeightProfile` (including adversarial `E = 100000, k = 1`),
+    `activeWorkingSetMb p` is BOTH capped at `committedPoolMb p` AND lower-bounded by
+    `ceil(25% * fileMb) + kvScratchMb`! -/
+theorem um2a_active_working_set_bounded_and_anti_spoofed
+    (p : SparseMoEWeightProfile) :
+    activeWorkingSetMb p ≤ committedPoolMb p ∧
+    ceilDiv (p.fileMb * 25) 100 + p.kvScratchMb ≤ activeWorkingSetMb p := by
+  have hFloorLeFile : ceilDiv (p.fileMb * 25) 100 ≤ p.fileMb := by
+    unfold ceilDiv
+    split
+    · omega
+    · omega
+  unfold activeWorkingSetMb activeWeightWorkingSetMb committedPoolMb
+  split
+  · dsimp only
+    constructor
+    · exact Nat.add_le_add_right (Nat.min_le_left _ _) _
+    · exact Nat.add_le_add_right (Nat.le_min.mpr ⟨hFloorLeFile, Nat.le_max_left _ _⟩) _
+  · constructor <;> omega
+
+/-- `UM-2b` Theorem 1 (**Non-Weakening of WindowServer Floor, Single-Primary Mutex & Zero-Swap KV**):
+    Whenever `crossProcessUmaAdmitWithProfileAllowed` returns `true`, ALL live committed
+    cross-process reservations plus `committedPoolMb p` STILL leave AT LEAST
+    `windowServerReserveMb` inside `totalRamMb`, `activeWorkingSetMb p` leaves at least
+    `liveAntiSwapMarginMb` in `effectiveAvailMb`, dirty `kvScratchMb` leaves at least
+    `liveAntiSwapMarginMb` in `zeroSwapAvailMb`, swapout/pageout are `0`, and primary
+    admission guarantees `countPrimaries (liveLeases leases) = 0`! -/
+theorem um2b_profile_admit_preserves_windowserver_floor_and_zero_swap
+    (tel : HostUmaTelemetry) (zeroSwapAvailMb : Nat) (leases : List ProcessLeaseEntry)
+    (role : ModelRole) (p : SparseMoEWeightProfile)
+    (hAdmit : crossProcessUmaAdmitWithProfileAllowed tel zeroSwapAvailMb leases role p = true) :
+    sumReservedMb (liveLeases leases) + committedPoolMb p +
+      windowServerReserveMb tel.totalRamMb tel.unifiedMemory ≤ tel.totalRamMb ∧
+    activeWorkingSetMb p + liveAntiSwapMarginMb tel.totalRamMb ≤ tel.effectiveAvailMb ∧
+    p.kvScratchMb + liveAntiSwapMarginMb tel.totalRamMb ≤ zeroSwapAvailMb ∧
+    tel.kernelPressureLevel < 2 ∧
+    tel.swapoutPagesPerS = 0 ∧
+    tel.pageoutPagesPerS = 0 ∧
+    (role = .primaryRole → countPrimaries (liveLeases leases) = 0) := by
+  unfold crossProcessUmaAdmitWithProfileAllowed at hAdmit
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, decide_eq_true_eq, beq_iff_eq] at hAdmit
+  rcases hAdmit with ⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hPres⟩, hSwap⟩, hPage⟩, hPrim⟩, hPool⟩, hLive⟩, hZeroSw⟩
+  have hCapLe : effectiveUmaCapMb tel ≤ tel.totalRamMb - windowServerReserveMb tel.totalRamMb tel.unifiedMemory := by
+    unfold effectiveUmaCapMb
+    split
+    · exact Nat.min_le_left _ _
+    · exact Nat.le_refl _
+  have hResLe : windowServerReserveMb tel.totalRamMb tel.unifiedMemory ≤ tel.totalRamMb := by
+    unfold windowServerReserveMb
+    cases tel.unifiedMemory <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · omega
+    · split
+      · simp only [Nat.max_def]; split <;> omega
+      · omega
+  refine ⟨by omega, hLive, hZeroSw, hPres, hSwap, hPage, ?_⟩
+  intro hRole
+  rcases hPrim with hNe | hZero
+  · exact absurd hRole hNe
+  · exact hZero
+
+/-- `UM-2b` Theorem 2 (**Exact Equivalence to `UM-1a` for Dense Models**):
+    For any dense or unverified model (`isVerifiedSparseMoE p = false`) with zero-swap
+    dirty KV cushion satisfied, profile admission is IDENTICAL to `UM-1a`! -/
+theorem um2b_dense_profile_strictly_matches_um1a
+    (tel : HostUmaTelemetry) (zeroSwapAvailMb : Nat) (leases : List ProcessLeaseEntry)
+    (role : ModelRole) (p : SparseMoEWeightProfile)
+    (hDense : isVerifiedSparseMoE p = false)
+    (hZeroSw : p.kvScratchMb + liveAntiSwapMarginMb tel.totalRamMb ≤ zeroSwapAvailMb) :
+    crossProcessUmaAdmitWithProfileAllowed tel zeroSwapAvailMb leases role p =
+    crossProcessUmaAdmitAllowed tel leases role (committedPoolMb p) := by
+  have hEq := um2a_dense_or_unverified_equals_full_committed p hDense
+  unfold crossProcessUmaAdmitWithProfileAllowed crossProcessUmaAdmitAllowed
+  rw [hEq]
+  have hDec : decide (p.kvScratchMb + liveAntiSwapMarginMb tel.totalRamMb ≤ zeroSwapAvailMb) = true :=
+    decide_eq_true hZeroSw
+  simp [hDec]
+
+/-- `UM-2b` Theorem 3 (**FIFO Profile Admit Soundness**). -/
+theorem um2b_fifo_profile_admit_sound
+    (tel : HostUmaTelemetry) (zeroSwapAvailMb : Nat) (leases : List ProcessLeaseEntry)
+    (role : ModelRole) (p : SparseMoEWeightProfile)
+    (atFifoHead : Bool) (remainingWaitS : Nat)
+    (hAdmit : classifyCrossProcessAdmissionWithProfile tel zeroSwapAvailMb leases role p atFifoHead remainingWaitS = .admitNow) :
+    atFifoHead = true ∧ crossProcessUmaAdmitWithProfileAllowed tel zeroSwapAvailMb leases role p = true := by
+  unfold classifyCrossProcessAdmissionWithProfile at hAdmit
+  dsimp only at hAdmit
+  split at hAdmit
+  · cases hAdmit
+  · split at hAdmit
+    · next hCond =>
+        simp only [Bool.and_eq_true] at hCond
+        exact hCond
+    · split at hAdmit <;> cases hAdmit
+
+/-- `UM-2c` Exact Real-Silicon 32 GiB Apple M2 Pro Witness (Packed-Tensor IOGPU Wiring vs
+    Per-Expert Sliced GPU Binding vs Dense `14 GiB` vs `2x Gemma-4`):
+    - **Packed-3D `MTLBuffer` (`perExpertSlicedGpuBinding = false`, current Metal 3 actuator,
+      empirically measured `Δwired = +14,722 MiB`)**:
+      * `activeWorkingSetMb = 14,411 MiB` (`100%` fail-closed!).
+      * Under tight live host (`eff_avail = 7,305 MiB`) -> REJECTED (`false`), preventing
+        the empirically observed `+2.14 GiB` WindowServer swapout!
+      * Under healthy live host (`eff_avail = 16,878 MiB >= 16,049 MiB`) -> ADMITTED (`true`,
+        empirically measured `0` new swapouts!).
+    - **Per-Expert Sliced GPU Binding (`perExpertSlicedGpuBinding = true`)**:
+      * `committedPoolMb = 14,411 MiB`, `activeWorkingSetMb = 4,901 MiB` (`4,901 + 1,638 = 6,539 <= 7,305`)
+      * Single `Gemma-4-26B-A4B` -> ADMITTED (`true`) even at `7,305 MiB`!
+      * Second concurrent `Gemma-4-26B-A4B` (either `primary` OR disguised `aux`) -> REJECTED (`false`)!
+      * Dense `14 GiB` (`E = 0`) & coarse MoE (`E = 6, k = 2`) -> `14,411 MiB` (`false` at `7,305 MiB`)! -/
+theorem um2c_m2pro_32gb_gemma4_moe_admit_and_dual_primary_still_impossible :
+    let telTightMac : HostUmaTelemetry :=
+      { totalRamMb := 32768, effectiveAvailMb := 7305, gpuWorkingSetCapMb := 21845,
+        kernelPressureLevel := 0, swapoutPagesPerS := 0, pageoutPagesPerS := 0,
+        unifiedMemory := true }
+    let telHealthyMac : HostUmaTelemetry :=
+      { totalRamMb := 32768, effectiveAvailMb := 16878, gpuWorkingSetCapMb := 21845,
+        kernelPressureLevel := 0, swapoutPagesPerS := 0, pageoutPagesPerS := 0,
+        unifiedMemory := true }
+    let gemma4Packed : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := false, expertCount := 128, expertUsedCount := 8 }
+    let gemma4Sliced : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := true, expertCount := 128, expertUsedCount := 8 }
+    let dense14G : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := true, expertCount := 0, expertUsedCount := 0 }
+    let smallEMoe : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := true, expertCount := 6, expertUsedCount := 2 }
+    let procA : ProcessLeaseEntry :=
+      { pid := 81964, pidAlive := true, role := .primaryRole, reservedMb := 14411 }
+    committedPoolMb gemma4Packed = 14411 ∧
+    activeWorkingSetMb gemma4Packed = 14411 ∧
+    crossProcessUmaAdmitWithProfileAllowed telTightMac 5498 [] .primaryRole gemma4Packed = false ∧
+    crossProcessUmaAdmitWithProfileAllowed telHealthyMac 16878 [] .primaryRole gemma4Packed = true ∧
+    activeWorkingSetMb gemma4Sliced = 4901 ∧
+    activeWorkingSetMb dense14G = 14411 ∧
+    activeWorkingSetMb smallEMoe = 14411 ∧
+    crossProcessUmaAdmitWithProfileAllowed telTightMac 5498 [] .primaryRole gemma4Sliced = true ∧
+    crossProcessUmaAdmitWithProfileAllowed telTightMac 5498 [procA] .primaryRole gemma4Sliced = false ∧
+    crossProcessUmaAdmitWithProfileAllowed telTightMac 5498 [procA] .auxRole gemma4Sliced = false ∧
+    crossProcessUmaAdmitWithProfileAllowed telTightMac 5498 [] .primaryRole dense14G = false := by
+  decide
+
+/-- `[RED-NEG-UM-8]` (**Anti-Spoofing, Whole-Tensor IOGPU Wiring & Non-`mmap` Fail-Closed**):
+    Adversarial `E = 100000, k = 1` STILL hits the `25%` weight floor (`3,443 + 640 = 4,083 MiB`)
+    and is REJECTED on a tight `5,000 MiB` host (`4,083 + 1,638 = 5,721 > 5,000`), while
+    `readOnlyMmap = false`, `perExpertSlicedGpuBinding = false`, or `k = 0` fails closed to
+    `100%` dense (`14,411 MiB`)! -/
+theorem red_neg_um8_moe_spoof_and_non_mmap_fail_closed :
+    let telTight : HostUmaTelemetry :=
+      { totalRamMb := 32768, effectiveAvailMb := 5000, gpuWorkingSetCapMb := 21845,
+        kernelPressureLevel := 0, swapoutPagesPerS := 0, pageoutPagesPerS := 0,
+        unifiedMemory := true }
+    let spoofed : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := true, expertCount := 100000, expertUsedCount := 1 }
+    let nonMmap : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := false,
+        perExpertSlicedGpuBinding := true, expertCount := 128, expertUsedCount := 8 }
+    let packedMtl : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := false, expertCount := 128, expertUsedCount := 8 }
+    let badK0 : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := true, expertCount := 128, expertUsedCount := 0 }
+    activeWorkingSetMb spoofed = 4083 ∧
+    crossProcessUmaAdmitWithProfileAllowed telTight 5000 [] .primaryRole spoofed = false ∧
+    activeWorkingSetMb nonMmap = 14411 ∧
+    activeWorkingSetMb packedMtl = 14411 ∧
+    activeWorkingSetMb badK0 = 14411 := by
+  decide
+
+/-- `[RED-NEG-UM-9]` (**Zero-Swap Dirty KV/Scratch Cushion Enforced**):
+    Even when `effectiveAvailMb = 10,542` via compressor cushion, if `zeroSwapAvailMb = 2,000`
+    cannot cover `kvScratchMb (640) + margin (1,638) = 2,278`, admission is REJECTED! -/
+theorem red_neg_um9_dirty_kv_zero_swap_floor_enforced :
+    let telComp : HostUmaTelemetry :=
+      { totalRamMb := 32768, effectiveAvailMb := 10542, gpuWorkingSetCapMb := 21845,
+        kernelPressureLevel := 0, swapoutPagesPerS := 0, pageoutPagesPerS := 0,
+        unifiedMemory := true }
+    let gemma4 : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := true, expertCount := 128, expertUsedCount := 8 }
+    crossProcessUmaAdmitWithProfileAllowed telComp 2000 [] .primaryRole gemma4 = false := by
+  decide
+
+/-- `[RED-NEG-UM-10]` (**No Dual-Primary Bypass via Active Working Set**):
+    Even on an idle host (`effectiveAvailMb = 28,000`) where `2 * 4,901 = 9,802 <= 21,300`,
+    a second `Gemma-4-26B-A4B` is STILL rejected (queued FIFO if `wait > 0`, fail-closed if `0`)
+    because Inequality A enforces `committedPoolMb` (`28,822 > 21,300`) AND `UM-1b` enforces
+    single-primary exclusion! -/
+theorem red_neg_um10_no_dual_primary_bypass_via_active_working_set :
+    let telIdle : HostUmaTelemetry :=
+      { totalRamMb := 32768, effectiveAvailMb := 28000, gpuWorkingSetCapMb := 21845,
+        kernelPressureLevel := 0, swapoutPagesPerS := 0, pageoutPagesPerS := 0,
+        unifiedMemory := true }
+    let gemma4 : SparseMoEWeightProfile :=
+      { fileMb := 13771, kvScratchMb := 640, readOnlyMmap := true,
+        perExpertSlicedGpuBinding := true, expertCount := 128, expertUsedCount := 8 }
+    let procA : ProcessLeaseEntry :=
+      { pid := 81964, pidAlive := true, role := .primaryRole, reservedMb := 14411 }
+    classifyCrossProcessAdmissionWithProfile telIdle 28000 [procA] .primaryRole gemma4 true 300 = .queueFifoWait ∧
+    classifyCrossProcessAdmissionWithProfile telIdle 28000 [procA] .primaryRole gemma4 true 0 = .rejectTimeoutFailClosed ∧
+    classifyCrossProcessAdmissionWithProfile telIdle 28000 [procA] .auxRole gemma4 true 0 = .rejectTimeoutFailClosed := by
+  decide
+
 end Kontinuum.Residency.CrossProcessUmaWindowServerGuard

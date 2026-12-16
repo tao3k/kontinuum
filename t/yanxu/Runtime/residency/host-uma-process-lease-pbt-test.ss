@@ -153,4 +153,43 @@
                 (check (host-uma-admission-verdict-action v-blocked) => 'queue-fifo-wait))
               ;; 6) CLOS-MOP slot dependency audit & zero faults!
               (check (pair? (host-uma-cross-process-slot-dependencies)) => #t)
-              (check (host-uma-lease-fault-count) => 0))))))))
+              (check (host-uma-lease-fault-count) => 0))))))
+
+    (test-case "UM-2a..2c: Packed-3D IOGPU fail-closed vs Per-Expert Sliced Sparse-MoE active working set"
+      (let* ((tel-live (make-host-memory-telemetry
+                         32768 5498 7305 3275 3056 4818 19483 14336 12691 0 77 21845 0 0 0 0 12 8 4 #t))
+             (tel-hlth (make-host-memory-telemetry
+                         32768 16878 16878 3998 3067 3668 9212 14336 12691 0 79 21845 0 0 0 0 12 8 4 #t))
+             (tel-comp (make-host-memory-telemetry
+                         32768 2000 7305 3275 3056 4818 19483 14336 12691 0 77 21845 0 0 0 0 12 8 4 #t))
+             (g4-pack  (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #f 128 8 "gemma4"))
+             (g4-prof  (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 128 8 "gemma4"))
+             (d-prof   (host-uma-compute-weight-profile HostUmaWeightResidencyEstimator. 13771 640 #t #t 0 0 "qwen35"))
+             (peer-a   (make-host-uma-process-reservation "uma-a" 81964 'primary 13771 640 14411 "gemma4" 1)))
+        (check (host-uma-weight-profile-active-working-set-mib g4-pack) => 14411)
+        (check (host-uma-admission-verdict-reason
+                 (host-uma-classify-admission-with-profile
+                   HostUmaCrossProcessGuard. tel-live '() 'primary g4-pack #t 0.0))
+               => 'live-host-avail-below-anti-swap-margin)
+        (check (host-uma-admission-verdict-action
+                 (host-uma-classify-admission-with-profile
+                   HostUmaCrossProcessGuard. tel-hlth '() 'primary g4-pack #t 0.0))
+               => 'admit-now)
+        (check (host-uma-weight-profile-active-working-set-mib g4-prof) => 4901)
+        (check (host-uma-weight-profile-committed-pool-mib g4-prof) => 14411)
+        (check (host-uma-admission-verdict-action
+                 (host-uma-classify-admission-with-profile
+                   HostUmaCrossProcessGuard. tel-live '() 'primary g4-prof #t 0.0))
+               => 'admit-now)
+        (check (host-uma-admission-verdict-reason
+                 (host-uma-classify-admission-with-profile
+                   HostUmaCrossProcessGuard. tel-live '() 'primary d-prof #t 0.0))
+               => 'live-host-avail-below-anti-swap-margin)
+        (check (host-uma-admission-verdict-reason
+                 (host-uma-classify-admission-with-profile
+                   HostUmaCrossProcessGuard. tel-live (list peer-a) 'primary g4-prof #t 60.0))
+               => 'cross-process-primary-slot-occupied)
+        (check (host-uma-admission-verdict-reason
+                 (host-uma-classify-admission-with-profile
+                   HostUmaCrossProcessGuard. tel-comp '() 'primary g4-prof #t 0.0))
+               => 'dirty-kv-exceeds-zero-swap-cushion)))))

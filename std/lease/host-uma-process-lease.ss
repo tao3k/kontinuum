@@ -29,9 +29,11 @@
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/contracts/host-thread-port-capability
         :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-        "host-os-probe.ss")
+        "host-os-probe.ss"
+        "host-uma-weight-profile.ss")
 
 (export
+  (import: :tao3k/kontinuum/std/lease/host-uma-weight-profile)
   +host-uma-default-primary-threshold-mib+
   +host-uma-default-wait-timeout-s+
   +host-uma-default-poll-interval-s+
@@ -45,7 +47,9 @@
   host-uma-windowserver-reserve-mib
   host-uma-effective-cap-mib
   host-uma-classify-admission
+  host-uma-classify-admission-with-profile
   host-uma-bg-reload-pressure-safe?
+  host-uma-estimate-session-profile
   host-uma-estimate-session-mib
   host-uma-lease-dir
   host-uma-parse-unregistered-peers
@@ -146,6 +150,8 @@
 (.defgeneric host-uma-effective-cap-mib (policy telemetry))
 (.defgeneric host-uma-classify-admission
   (policy telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s))
+(.defgeneric host-uma-classify-admission-with-profile
+  (policy telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s))
 
 (.defmethod (host-uma-windowserver-reserve-mib
               (p (prototype HostUmaCrossProcessGuard.))
@@ -170,7 +176,22 @@
 (.defmethod (host-uma-classify-admission
               (p (prototype HostUmaCrossProcessGuard.))
               telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s)
-  (using (t telemetry :- host-memory-telemetry)
+  (let* ((rm (if (fixnum? req-mib) (:- req-mib :fixnum) 0))
+         (wp (make-host-uma-weight-profile rm 0 rm rm rm #f #f #f 0 0 "")))
+    (host-uma-classify-admission-with-profile
+      p telemetry alive-leases role wp at-fifo-head? remaining-wait-s)))
+
+;; `UM-2b`: Profile-aware admission enforcing ALL FOUR orthogonal inequalities:
+;;   (A) Cross-process committed pool cap (`aliveReserved + committedPool <= cap`)
+;;       + Single-Primary cross-process mutex (`activePrimaries == 0`) — ZERO weakening!
+;;   (B) Live active working-set headroom (`activeWorkingSet + margin <= effectiveAvail`)
+;;   (C) Zero-swap dirty KV/scratch cushion (`kvScratch + margin <= zeroSwapAvail`)
+;;   (D) Kernel pressure / active swap circuit breaker (`pressure < 2`, `swapout == 0`, `pageout == 0`).
+(.defmethod (host-uma-classify-admission-with-profile
+              (p (prototype HostUmaCrossProcessGuard.))
+              telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s)
+  (using ((t telemetry :- host-memory-telemetry)
+          (wp weight-profile :- host-uma-weight-profile))
     (let* ((res-mib   (host-uma-windowserver-reserve-mib p t.total-ram-mib t.unified-memory?))
            (cap-mib   (host-uma-effective-cap-mib p telemetry))
            (margin    (let ((pct (fxquotient (fx* (fxmax 0 t.total-ram-mib) 5) 100)))
@@ -185,8 +206,10 @@
                               (fx+ acc (if (eq? (host-uma-process-reservation-role
                                                   (:- (car xs) host-uma-process-reservation))
                                                 'primary) 1 0))))))
-           (pool-proj (fx+ al-res req-mib))
-           (live-need (fx+ req-mib margin))
+           (comm-mib  wp.committed-pool-mib)
+           (pool-proj (fx+ al-res comm-mib))
+           (live-need (fx+ wp.active-working-set-mib margin))
+           (kv-need   (fx+ wp.kv-scratch-mib margin))
            (swap-bad? (and (.@ p forbid-admit-on-swapout?)
                            (or (fx> t.swapout-pages-per-s 0)
                                (fx> t.pageout-pages-per-s 0))))
@@ -194,16 +217,17 @@
            (prim-blk? (and (eq? role 'primary) (fx>= al-prim (.@ p max-active-primaries))))
            (pool-blk? (fx> pool-proj cap-mib))
            (live-blk? (fx> live-need t.effective-avail-mib))
+           (kv-blk?   (fx> kv-need t.zero-swap-avail-mib))
            (can-wait? (fl> (exact->inexact remaining-wait-s) 0.0)))
       (cond
-        ((or (fx<= req-mib 0) (fx<= t.total-ram-mib 0))
+        ((or (fx<= comm-mib 0) (fx<= t.total-ram-mib 0))
          (make-host-uma-admission-verdict
            'reject-static 'reject-invalid-request-or-ram pool-proj cap-mib res-mib al-res al-prim 0))
-        ((fx> req-mib cap-mib)
-         ;; Static impossibility: waiting can never fit `req-mib` inside host's UMA cap!
+        ((fx> comm-mib cap-mib)
          (make-host-uma-admission-verdict
            'reject-static 'reject-model-exceeds-host-uma-cap pool-proj cap-mib res-mib al-res al-prim 0))
-        ((and at-fifo-head? (not pres-bad?) (not swap-bad?) (not prim-blk?) (not pool-blk?) (not live-blk?))
+        ((and at-fifo-head? (not pres-bad?) (not swap-bad?) (not prim-blk?)
+              (not pool-blk?) (not live-blk?) (not kv-blk?))
          (make-host-uma-admission-verdict
            'admit-now 'admit-within-windowserver-floor pool-proj cap-mib res-mib al-res al-prim 0))
         (else
@@ -213,6 +237,7 @@
                       (prim-blk?           'cross-process-primary-slot-occupied)
                       (pool-blk?           'windowserver-uma-budget-contended)
                       (live-blk?           'live-host-avail-below-anti-swap-margin)
+                      (kv-blk?             'dirty-kv-exceeds-zero-swap-cushion)
                       ((not at-fifo-head?) 'awaiting-fifo-queue-turn)
                       (else                'transient-uma-contention))))
            (make-host-uma-admission-verdict
@@ -494,23 +519,37 @@
 ;; 4. Public Model Session Estimation, Bounded FIFO Acquire, Release & Inspection
 ;; ============================================================================
 
+;; Probe verified GGUF read-only `mmap` weight & KV/scratch residency profile (`UM-2a`).
+;; Default `per-expert-sliced-gpu?: #f` (fail-closed for packed-3D `MTLBuffer` wiring!).
+(def (host-uma-estimate-session-profile
+       (gguf-path : :string)
+       (max-seq-len : :fixnum := 2048)
+       read-only-mmap?:        (mmap?   : :boolean := #t)
+       per-expert-sliced-gpu?: (sliced? : :boolean := #f)
+       policy:                 (policy  : :t       := HostUmaCrossProcessGuard.)
+       estimator:              (est     : :t       := HostUmaWeightResidencyEstimator.))
+  (let* ((kv-mib (fxmax 256 (fx+ (fxquotient (fxmax 512 max-seq-len) 8) 128)))
+         (prof   (host-uma-probe-gguf-weight-profile
+                   gguf-path kv-mib
+                   read-only-mmap?: mmap?
+                   per-expert-sliced-gpu?: sliced?
+                   estimator: est))
+         (role   (if (fx>= (host-uma-weight-profile-file-mib prof)
+                           (.@ policy primary-threshold-mib))
+                   'primary 'aux)))
+    (values role prof)))
+
 ;; Estimate model weights + KV/scratch MiB cleanly from GGUF file size + `max-seq-len`.
 (def (host-uma-estimate-session-mib
        (gguf-path : :string)
        (max-seq-len : :fixnum := 2048)
        policy: (policy : :t := HostUmaCrossProcessGuard.))
-  (let* ((fbytes (with-catch
-                   (lambda (e) (%record-uma-fault! e) 0)
-                   (lambda ()
-                     (if (host-storage-file-exists? gguf-path)
-                       (host-storage-file-size gguf-path)
-                       0))))
-         (model-mib (fxmax 1 (quotient (+ fbytes 1048575) 1048576)))
-         ;; Conservative Metal 3 KV + scratch allowance (`> 2x` Law 28 exact 280 MiB Gemma-4 KV at 4096)
-         (kv-mib    (fxmax 256 (fx+ (fxquotient (fxmax 512 max-seq-len) 8) 128)))
-         (total-mib (fx+ model-mib kv-mib))
-         (role      (if (fx>= model-mib (.@ policy primary-threshold-mib)) 'primary 'aux)))
-    (values role model-mib kv-mib total-mib)))
+  (let-values (((role prof)
+                (host-uma-estimate-session-profile gguf-path max-seq-len read-only-mmap?: #f policy: policy)))
+    (values role
+            (host-uma-weight-profile-file-mib prof)
+            (host-uma-weight-profile-kv-scratch-mib prof)
+            (host-uma-weight-profile-committed-pool-mib prof))))
 
 (def (%resolve-wait-timeout-s (explicit-opt : :t) (policy : :t)) => :flonum
   (cond
@@ -565,12 +604,20 @@
        peer-scan-fn:    (peer-fn : :t := #f)
        policy:          (policy : :t := HostUmaCrossProcessGuard.))
   => host-uma-lease-handle
-  (let-values (((est-role est-mod est-kv est-tot)
-                (host-uma-estimate-session-mib gguf-path max-seq-len policy: policy)))
+  (let-values (((est-role est-prof)
+                (host-uma-estimate-session-profile
+                  gguf-path max-seq-len
+                  read-only-mmap?: #t
+                  per-expert-sliced-gpu?: #f
+                  policy: policy)))
     (let* ((role      (if (symbol? role-ov) role-ov est-role))
-           (total-mib (if (fixnum? tot-ov) (:- tot-ov :fixnum) est-tot))
-           (model-mib (if (fixnum? tot-ov) (:- tot-ov :fixnum) est-mod))
-           (kv-mib    (if (fixnum? tot-ov) 0 est-kv))
+           (wprof     (if (fixnum? tot-ov)
+                        (host-uma-compute-weight-profile
+                          HostUmaWeightResidencyEstimator. (:- tot-ov :fixnum) 0 #f #f 0 0 "")
+                        est-prof))
+           (total-mib (host-uma-weight-profile-committed-pool-mib wprof))
+           (model-mib (host-uma-weight-profile-file-mib wprof))
+           (kv-mib    (host-uma-weight-profile-kv-scratch-mib wprof))
            (dir       (if (string? dir-opt) (:- dir-opt :string) (host-uma-lease-dir)))
            (lpath     (string-append dir "/uma-ledger.dat"))
            (pid       (host-process-current-pid))
@@ -597,13 +644,14 @@
                                                           (inexact->exact (floor now-s)))))
                                           waits))
                                 (head?  (%fifo-head-for-role? waits1 lid role))
-                                (kpids  (map host-uma-process-reservation-pid acts))
+                                (kpids  (append (map host-uma-process-reservation-pid acts)
+                                                (map host-uma-fifo-waiter-pid waits1)))
                                 (unregs (if (procedure? peer-fn)
                                           (peer-fn pid kpids)
                                           (host-uma-scan-unregistered-peers pid kpids policy: policy)))
                                 (all-a  (append acts unregs))
-                                (verd   (host-uma-classify-admission
-                                          policy tel all-a role total-mib head? rem-s))
+                                (verd   (host-uma-classify-admission-with-profile
+                                          policy tel all-a role wprof head? rem-s))
                                 (act    (host-uma-admission-verdict-action verd)))
                            (cond
                              ((eq? act 'admit-now)
@@ -636,6 +684,8 @@
                (error "host-uma-acquire-model-lease!: fail-closed WindowServer UMA guard rejected admission"
                       (host-uma-admission-verdict-reason v)
                       role total-mib
+                      'active-ws-mib: (host-uma-weight-profile-active-working-set-mib wprof)
+                      'sparse-moe?:   (host-uma-weight-profile-verified-sparse-moe? wprof)
                       'projected-mib: (host-uma-admission-verdict-projected-used-mib v)
                       'cap-mib:       (host-uma-admission-verdict-effective-cap-mib v)
                       'os-reserve-mib: (host-uma-admission-verdict-os-reserve-mib v)

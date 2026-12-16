@@ -12,6 +12,7 @@
         "ledger"
         "objects"
         "host-os-probe"
+        "host-uma-weight-profile"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"
