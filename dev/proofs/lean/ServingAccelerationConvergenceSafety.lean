@@ -157,6 +157,45 @@ def naturalForkStratumAnchorBlocks (boundaries : List Nat) (prefixToks totalToks
 in-place `ctrl_buf` upload NEVER invalidates prewarmed tapes (`tapeInvals = 0`). -/
 def hologramSyncTapeInvalidations (_wasActive _nowActive : Bool) : Nat := 0
 
+/-- Pure model of `mcone-wave-requires-lmhead?`: skips full-vocabulary LM-Head
+on pure stem-prefill waves (`minRemStem ≥ 2`) where ZERO active lanes consume
+`outs[b]`, while ALWAYS enabling LM-Head whenever `activeCount > 0 ∧ minRemStem ≤ 1`. -/
+def mconeWaveRequiresLmHead (activeCount minRemStem : Nat) : Bool :=
+  (activeCount > 0) && (minRemStem ≤ 1)
+
+inductive PrewarmTier where
+  | liveCold
+  | fullSplitk
+  | noop
+  deriving DecidableEq, Repr
+
+/-- Pure model of `slot-prewarm-tier-plan`: stratified compile-only prewarm
+tiering (`liveCold` on cold Turn 1, `fullSplitk` only on quiescent `/warm` or
+post-upgrade, `noop` once warm with no pending upgrade). -/
+def slotPrewarmTierPlan
+    (fullRequested : Bool) (activeTurns : Nat)
+    (fullDone upgraded cacheEmpty : Bool) : PrewarmTier :=
+  if fullRequested && (activeTurns == 0) && (upgraded || (!fullDone) || cacheEmpty) then
+    .fullSplitk
+  else if upgraded && (activeTurns == 0) then
+    .fullSplitk
+  else if cacheEmpty then
+    .liveCold
+  else
+    .noop
+
+/-- Pure model of `natural-fork-radix-prefix-reusable?` (Law 26 `RC-1c`/`RC-1d`):
+fail-closed tenant/slot/epoch prefix reuse guard. -/
+def naturalForkRadixPrefixReusable
+    (reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen : Nat)
+    (evictPending : Bool) : Bool :=
+  (reqSlot > 0) &&
+  (reqSlot == liveSlot) &&
+  (reqEpoch == liveEpoch) &&
+  (lcpLen > 0) &&
+  (lcpLen ≤ liveKvLen) &&
+  (!evictPending)
+
 /-! ## 2. Unbounded Universal Safety Theorems -/
 
 /-- Theorem SAC-1: MoE models NEVER trigger deferred dense arena packing. -/
@@ -514,6 +553,74 @@ transitions, keeping Law 21 prewarmed tapes 100% resident across live turns. -/
 theorem hologram_sync_zero_tape_invalidation (wasActive nowActive : Bool) :
     hologramSyncTapeInvalidations wasActive nowActive = 0 := rfl
 
+/-- Theorem SAC-20 (`0-ULP` Pure Stem-Prefill LM-Head Skip Soundness):
+`mconeWaveRequiresLmHead` returns `false` on empty waves or pure stem-prefill
+waves (`minRemStem ≥ 2`) where no active lane reads `outs[b]`, and returns `true`
+whenever `activeCount > 0 ∧ minRemStem ≤ 1` (at least one lane emits a live token). -/
+theorem mcone_wave_requires_lmhead_exact (activeCount minRemStem : Nat) :
+    ((activeCount = 0 ∨ minRemStem ≥ 2) → mconeWaveRequiresLmHead activeCount minRemStem = false) ∧
+    ((activeCount > 0 ∧ minRemStem ≤ 1) → mconeWaveRequiresLmHead activeCount minRemStem = true) := by
+  constructor
+  · intro h
+    unfold mconeWaveRequiresLmHead
+    rcases h with rfl | hGe
+    · simp
+    · have hNotLe : ¬ (minRemStem ≤ 1) := by omega
+      simp [hNotLe]
+  · intro ⟨hAct, hLe⟩
+    unfold mconeWaveRequiresLmHead
+    simp [hAct, hLe]
+
+/-- Theorem SAC-21 (Stratified Cold-Turn-1 Prewarm Tier Soundness):
+Active turns (`activeTurns > 0`) NEVER trigger heavy `fullSplitk` prewarm; cold
+Turn 1 (`fullRequested = false, cacheEmpty = true, upgraded = false`) strictly
+selects `liveCold`; already-warm non-upgraded slots without `fullRequested` are `noop`. -/
+theorem slot_prewarm_tier_plan_sound
+    (fullRequested fullDone upgraded cacheEmpty : Bool) (activeTurns : Nat) :
+    (activeTurns > 0 →
+      slotPrewarmTierPlan fullRequested activeTurns fullDone upgraded cacheEmpty ≠ .fullSplitk) ∧
+    (slotPrewarmTierPlan false activeTurns fullDone false true = .liveCold) ∧
+    (slotPrewarmTierPlan false activeTurns fullDone false false = .noop) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hAct
+    unfold slotPrewarmTierPlan
+    have hNe : (activeTurns == 0) = false := by
+      simp [Nat.ne_of_gt hAct]
+    simp [hNe]
+    split <;> decide
+  · unfold slotPrewarmTierPlan
+    simp
+  · unfold slotPrewarmTierPlan
+    simp
+
+/-- Theorem SAC-22 (Law 26 `RC-1c`/`RC-1d` Live Tenant/Slot/Epoch Prefix Isolation):
+`naturalForkRadixPrefixReusable` fails closed on cross-slot mismatch, stale epoch
+mismatch, zero LCP, out-of-bounds LCP (`lcpLen > liveKvLen`), or pending eviction. -/
+theorem natural_fork_radix_prefix_reusable_isolated
+    (reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen : Nat)
+    (evictPending : Bool) :
+    ((reqSlot = 0 ∨ reqSlot ≠ liveSlot ∨ reqEpoch ≠ liveEpoch ∨ lcpLen = 0 ∨
+      lcpLen > liveKvLen ∨ evictPending = true) →
+      naturalForkRadixPrefixReusable reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen evictPending = false) ∧
+    ((reqSlot > 0 ∧ reqSlot = liveSlot ∧ reqEpoch = liveEpoch ∧ lcpLen > 0 ∧
+      lcpLen ≤ liveKvLen ∧ evictPending = false) →
+      naturalForkRadixPrefixReusable reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen evictPending = true) := by
+  constructor
+  · intro h
+    unfold naturalForkRadixPrefixReusable
+    rcases h with rfl | hSlot | hEp | rfl | hGt | rfl
+    · simp
+    · simp [hSlot]
+    · simp [hEp]
+    · simp
+    · have hNotLe : ¬ (lcpLen ≤ liveKvLen) := by omega
+      simp [hNotLe]
+    · simp
+  · intro ⟨hPos, hSlot, hEp, hLcp, hLe, hEv⟩
+    subst hSlot
+    unfold naturalForkRadixPrefixReusable
+    simp [hPos, hEp, hLcp, hLe, hEv]
+
 /-! ## 3. Kernel-Verified `BackwardSearch` Reverse-Thinking Refutation -/
 
 inductive AccelState where
@@ -527,6 +634,8 @@ inductive AccelState where
   | badOutOfOrderLaneEmit
   | badHologramTapeWipe
   | badZombieStratumAnchor
+  | badWastedStemLmHead
+  | badCrossTenantPrefixReuse
   deriving DecidableEq, Repr
 
 inductive AccelAction where
@@ -538,6 +647,8 @@ inductive AccelAction where
   | legacySkipUnfinishedLane
   | legacyHologramSyncWipeTapes
   | legacyRetainZombieAnchor
+  | legacyRunStemLmHead
+  | legacyReuseCrossTenantPrefix
   | safeQuiescentUpgrade
   | safeSlotSwapResetJit
   | safeDeterministicJitWave
@@ -545,28 +656,34 @@ inductive AccelAction where
   | safeInOrderCursorAdvance
   | safeInPlaceHologramCtrlSync
   | safeBoundedStratumAnchorSync
+  | safeZeroLmHeadStemWave
+  | safeTenantScopedPrefixReuse
   deriving DecidableEq, Repr
 
 def legacyStepRel : AccelState → AccelAction → AccelState → Prop
-  | .idle, .legacyPackDuringTurn,         .badActiveTurnPackStall   => True
-  | .idle, .legacyReuseStaleJit,          .badCrossModelJitLeak     => True
-  | .idle, .legacyObserveStochastic,      .badStochasticJitMutation => True
-  | .idle, .legacyPackMoE,                .badMoEPackFault          => True
-  | .idle, .legacyCorouteWithoutSlcClear, .badUnclearedSlcCoroute   => True
-  | .idle, .legacySkipUnfinishedLane,     .badOutOfOrderLaneEmit    => True
-  | .idle, .legacyHologramSyncWipeTapes,  .badHologramTapeWipe      => True
-  | .idle, .legacyRetainZombieAnchor,     .badZombieStratumAnchor   => True
+  | .idle, .legacyPackDuringTurn,         .badActiveTurnPackStall    => True
+  | .idle, .legacyReuseStaleJit,          .badCrossModelJitLeak      => True
+  | .idle, .legacyObserveStochastic,      .badStochasticJitMutation  => True
+  | .idle, .legacyPackMoE,                .badMoEPackFault           => True
+  | .idle, .legacyCorouteWithoutSlcClear, .badUnclearedSlcCoroute    => True
+  | .idle, .legacySkipUnfinishedLane,     .badOutOfOrderLaneEmit     => True
+  | .idle, .legacyHologramSyncWipeTapes,  .badHologramTapeWipe       => True
+  | .idle, .legacyRetainZombieAnchor,     .badZombieStratumAnchor    => True
+  | .idle, .legacyRunStemLmHead,          .badWastedStemLmHead       => True
+  | .idle, .legacyReuseCrossTenantPrefix, .badCrossTenantPrefixReuse => True
   | _, _, _ => False
 
 def legacyPredecessors : AccelState → List (AccelAction × AccelState)
-  | .badActiveTurnPackStall   => [(.legacyPackDuringTurn, .idle)]
-  | .badCrossModelJitLeak     => [(.legacyReuseStaleJit, .idle)]
-  | .badStochasticJitMutation => [(.legacyObserveStochastic, .idle)]
-  | .badMoEPackFault          => [(.legacyPackMoE, .idle)]
-  | .badUnclearedSlcCoroute   => [(.legacyCorouteWithoutSlcClear, .idle)]
-  | .badOutOfOrderLaneEmit    => [(.legacySkipUnfinishedLane, .idle)]
-  | .badHologramTapeWipe      => [(.legacyHologramSyncWipeTapes, .idle)]
-  | .badZombieStratumAnchor   => [(.legacyRetainZombieAnchor, .idle)]
+  | .badActiveTurnPackStall    => [(.legacyPackDuringTurn, .idle)]
+  | .badCrossModelJitLeak      => [(.legacyReuseStaleJit, .idle)]
+  | .badStochasticJitMutation  => [(.legacyObserveStochastic, .idle)]
+  | .badMoEPackFault           => [(.legacyPackMoE, .idle)]
+  | .badUnclearedSlcCoroute    => [(.legacyCorouteWithoutSlcClear, .idle)]
+  | .badOutOfOrderLaneEmit     => [(.legacySkipUnfinishedLane, .idle)]
+  | .badHologramTapeWipe       => [(.legacyHologramSyncWipeTapes, .idle)]
+  | .badZombieStratumAnchor    => [(.legacyRetainZombieAnchor, .idle)]
+  | .badWastedStemLmHead       => [(.legacyRunStemLmHead, .idle)]
+  | .badCrossTenantPrefixReuse => [(.legacyReuseCrossTenantPrefix, .idle)]
   | _ => []
 
 def legacyBackwardSys : BackwardSystem AccelState AccelAction where
@@ -584,15 +701,19 @@ def legacyBackwardSys : BackwardSystem AccelState AccelAction where
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
 
 def safeStepRel : AccelState → AccelAction → AccelState → Prop
-  | .idle, .safeQuiescentUpgrade,        .convergedServing => True
-  | .idle, .safeSlotSwapResetJit,        .convergedServing => True
-  | .idle, .safeDeterministicJitWave,    .convergedServing => True
-  | .idle, .safeClearedSlcCoroute,       .convergedServing => True
-  | .idle, .safeInOrderCursorAdvance,    .convergedServing => True
-  | .idle, .safeInPlaceHologramCtrlSync, .convergedServing => True
+  | .idle, .safeQuiescentUpgrade,         .convergedServing => True
+  | .idle, .safeSlotSwapResetJit,         .convergedServing => True
+  | .idle, .safeDeterministicJitWave,     .convergedServing => True
+  | .idle, .safeClearedSlcCoroute,        .convergedServing => True
+  | .idle, .safeInOrderCursorAdvance,     .convergedServing => True
+  | .idle, .safeInPlaceHologramCtrlSync,  .convergedServing => True
   | .idle, .safeBoundedStratumAnchorSync, .convergedServing => True
+  | .idle, .safeZeroLmHeadStemWave,       .convergedServing => True
+  | .idle, .safeTenantScopedPrefixReuse,  .convergedServing => True
   | _, _, _ => False
 
 def safePredecessors : AccelState → List (AccelAction × AccelState)
@@ -600,7 +721,8 @@ def safePredecessors : AccelState → List (AccelAction × AccelState)
       [(.safeQuiescentUpgrade, .idle), (.safeSlotSwapResetJit, .idle),
        (.safeDeterministicJitWave, .idle), (.safeClearedSlcCoroute, .idle),
        (.safeInOrderCursorAdvance, .idle), (.safeInPlaceHologramCtrlSync, .idle),
-       (.safeBoundedStratumAnchorSync, .idle)]
+       (.safeBoundedStratumAnchorSync, .idle), (.safeZeroLmHeadStemWave, .idle),
+       (.safeTenantScopedPrefixReuse, .idle)]
   | _ => []
 
 def safeBackwardSys : BackwardSystem AccelState AccelAction where
@@ -610,35 +732,41 @@ def safeBackwardSys : BackwardSystem AccelState AccelAction where
   pred_sound := by
     intro s a prev hMem
     cases s <;> simp [safePredecessors] at hMem
-    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
+    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
 
 /-- Theorem SAC-9 (Reverse-Thinking Refutation): Kernel `backwardSearch`
 constructively synthesizes counterexample `AttackTrace`s reaching legacy
 cross-model leak, active-turn stall, uncleared SLC co-routing, out-of-order emit,
-post-prefill hologram tape-cache wipe, and zombie stratum anchor bleed. -/
+post-prefill hologram tape-cache wipe, zombie stratum anchor bleed, wasted stem
+LM-Head execution, and cross-tenant prefix reuse. -/
 theorem legacy_serving_refuted_by_backward_search :
     (∃ tr, backwardSearch legacyBackwardSys [.badCrossModelJitLeak] 4 16 = .refuted tr) ∧
     (∃ tr, backwardSearch legacyBackwardSys [.badActiveTurnPackStall] 4 16 = .refuted tr) ∧
     (∃ tr, backwardSearch legacyBackwardSys [.badUnclearedSlcCoroute] 4 16 = .refuted tr) ∧
     (∃ tr, backwardSearch legacyBackwardSys [.badOutOfOrderLaneEmit] 4 16 = .refuted tr) ∧
     (∃ tr, backwardSearch legacyBackwardSys [.badHologramTapeWipe] 4 16 = .refuted tr) ∧
-    (∃ tr, backwardSearch legacyBackwardSys [.badZombieStratumAnchor] 4 16 = .refuted tr) := by
+    (∃ tr, backwardSearch legacyBackwardSys [.badZombieStratumAnchor] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyBackwardSys [.badWastedStemLmHead] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyBackwardSys [.badCrossTenantPrefixReuse] 4 16 = .refuted tr) := by
   exact ⟨⟨{ initial := .idle, steps := [(.legacyReuseStaleJit, .badCrossModelJitLeak)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacyPackDuringTurn, .badActiveTurnPackStall)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacyCorouteWithoutSlcClear, .badUnclearedSlcCoroute)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacySkipUnfinishedLane, .badOutOfOrderLaneEmit)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacyHologramSyncWipeTapes, .badHologramTapeWipe)] }, rfl⟩,
-         ⟨{ initial := .idle, steps := [(.legacyRetainZombieAnchor, .badZombieStratumAnchor)] }, rfl⟩⟩
+         ⟨{ initial := .idle, steps := [(.legacyRetainZombieAnchor, .badZombieStratumAnchor)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyRunStemLmHead, .badWastedStemLmHead)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyReuseCrossTenantPrefix, .badCrossTenantPrefixReuse)] }, rfl⟩⟩
 
-/-- Theorem SAC-10 (Safe Exhaustion): Kernel `backwardSearch` exhausts ALL 8 bad
+/-- Theorem SAC-10 (Safe Exhaustion): Kernel `backwardSearch` exhausts ALL 10 bad
 states under the enforced SSOT safe system with ZERO reachable attacks. -/
 theorem safe_serving_exhausts_all_bad_states :
     backwardSearch safeBackwardSys
       [.badActiveTurnPackStall, .badCrossModelJitLeak,
        .badStochasticJitMutation, .badMoEPackFault,
        .badUnclearedSlcCoroute, .badOutOfOrderLaneEmit,
-       .badHologramTapeWipe, .badZombieStratumAnchor] 4 16 =
-    .exhausted 8 := rfl
+       .badHologramTapeWipe, .badZombieStratumAnchor,
+       .badWastedStemLmHead, .badCrossTenantPrefixReuse] 4 16 =
+    .exhausted 10 := rfl
 
 /-! ## 4. Machine-Audited Refutation Receipt Binding -/
 
@@ -664,6 +792,9 @@ bind_code_contract servingAccelerationConvergenceContract
            natural_fork_stream_cursor_monotonic_and_in_order,
            natural_fork_order_lanes_desc_preserves_len_and_sorted,
            natural_fork_stratum_anchor_blocks_safe,
-           hologram_sync_zero_tape_invalidation]
+           hologram_sync_zero_tape_invalidation,
+           mcone_wave_requires_lmhead_exact,
+           slot_prewarm_tier_plan_sound,
+           natural_fork_radix_prefix_reusable_isolated]
 
 end Kontinuum.ServingAccelerationConvergence

@@ -26,7 +26,10 @@
   natural-fork-corouter-admissible?
   natural-fork-stream-cursor-step
   natural-fork-order-lanes-by-stem-desc
-  natural-fork-stratum-anchor-blocks)
+  natural-fork-stratum-anchor-blocks
+  mcone-wave-requires-lmhead?
+  slot-prewarm-tier-plan
+  natural-fork-radix-prefix-reusable?)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -291,3 +294,56 @@
                       (insert-u eb (insert-u sb acc1)))
                     acc1)))
       (take-tail-keeping-zero acc2 max-anchors))))
+
+;; Pure SSOT `0-ULP` LM-Head skip predicate for continuous-batching `M-Cone` waves:
+;; returns `#t` iff at least one active lane will consume an LM-Head token on this
+;; wave (`min-rem-stem <= 1`, i.e. `pidx[b] + 1 >= slen[b]`); returns `#f` on pure
+;; stem-prefill waves (`min-rem-stem >= 2`) where EVERY active lane discards `outs[b]`,
+;; eliminating full-vocabulary LM-Head projections with strict `0-ULP` bit-exactness.
+(def (mcone-wave-requires-lmhead?
+       (active-count : :fixnum)
+       (min-rem-stem : :fixnum)) => :boolean
+  (and (fx> active-count 0)
+       (fx<= min-rem-stem 1)))
+
+;; Stratified compile-only prewarm tier selector (`'live-cold` | `'full-splitk` | `'noop`):
+;;   - `'full-splitk`: quiescent `/warm` (`full-requested? = #t`) or post-upgrade
+;;     (`upgraded? = #t`) when `active-turns == 0` and full templates are needed.
+;;   - `'live-cold`: cold Turn 1 (`cache-empty? = #t`, `full-requested? = #f`),
+;;     compiling ONLY live serving dyadic + `M-Cone` templates (`audit = #f`, no
+;;     cold Split-K `1088/1536`, no unused recurrent `ro=0/1/2` spec templates).
+;;   - `'noop`: cache already warm and no upgrade pending.
+(def (slot-prewarm-tier-plan
+       (full-requested? : :boolean)
+       (active-turns : :fixnum)
+       (full-done? : :boolean)
+       (upgraded? : :boolean)
+       (cache-empty? : :boolean)) => :symbol
+  (cond
+    ((and full-requested? (fx= active-turns 0) (or upgraded? (not full-done?) cache-empty?))
+     'full-splitk)
+    ((and upgraded? (fx= active-turns 0))
+     'full-splitk)
+    (cache-empty?
+     'live-cold)
+    (else 'noop)))
+
+;; Constitutional Law 26 (`RC-1c`/`RC-1d`) fail-closed live prefix-reuse guard:
+;; permits zero-reset LCP KV/GDN and stratum anchor reuse ONLY when slot IDs
+;; and tenant/graph epochs match identically, `0 < lcp-len <= live-kv-len`,
+;; and no pending eviction/invalidation is latched.
+(def (natural-fork-radix-prefix-reusable?
+       (req-slot : :fixnum)
+       (live-slot : :fixnum)
+       (req-epoch : :fixnum)
+       (live-epoch : :fixnum)
+       (lcp-len : :fixnum)
+       (live-kv-len : :fixnum)
+       (evict-pending? : :boolean)) => :boolean
+  (and (fx> req-slot 0)
+       (fx= req-slot live-slot)
+       (fx>= req-epoch 0)
+       (fx= req-epoch live-epoch)
+       (fx> lcp-len 0)
+       (fx<= lcp-len live-kv-len)
+       (not evict-pending?)))

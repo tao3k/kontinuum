@@ -14,6 +14,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy mcone-wave-requires-lmhead?)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "device-program.ss"
@@ -370,7 +371,8 @@
 (def (mimo-coalescer-prewarm-tapes!
        prog tenc (dyadic-widths : :list)
        gdn-pool-opt:        (gdn-pool-opt #f)
-       with-decode-mode-fn: (with-mode-fn #f)) => :fixnum
+       with-decode-mode-fn: (with-mode-fn #f)
+       full-splitk?:        (full-splitk? : :boolean := #t)) => :fixnum
   (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
     (if (or (fx<= nops 0) (null? dyadic-widths))
       0
@@ -381,18 +383,15 @@
              (run-m    (lambda (rlm? lin? bw pos-h th)
                          (if (procedure? with-mode-fn) (with-mode-fn rlm? lin? bw pos-h th) (th))))
              (compiled 0))
-        (let* ((pre-cap (fxmax 512 (fxmax (gpu-prog-batch-cap prog) max-w)))
+        (let* ((pre-cap (fxmax (if full-splitk? 512 64) (fxmax (gpu-prog-batch-cap prog) max-w)))
                (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
                (need-mt (if (gpu-program-has-moe? prog) (fx* pre-cap 8 mh 4) 0)))
           (gpu-prog-ensure-batch-capacity! prog pre-cap)
           (when (fx> need-mt (gpu-program-moe-tmp-bytes prog))
-            (let ((old (gpu-program-moe-tmp-buf prog))
-                  (nb  (gpu-prog-alloc-raw-buf! prog need-mt 1)))
-              (set! (gpu-program-moe-tmp-buf prog) nb)
-              (set! (gpu-program-moe-tmp-bytes prog) need-mt)
+            (let ((old (gpu-program-moe-tmp-buf prog)) (nb (gpu-prog-alloc-raw-buf! prog need-mt 1)))
+              (set! (gpu-program-moe-tmp-buf prog) nb) (set! (gpu-program-moe-tmp-bytes prog) need-mt)
               (when (fx>= old 0) (gpu-prog-free-buf! prog old)))))
-        (let ((rw-hdl #f)
-              (pf-bs  '(1 2 4 8 16 32 64)))
+        (let ((rw-hdl #f) (pf-bs '(1 2 4 8 16 32 64)))
           (dynamic-wind
             void
             (lambda ()
@@ -408,16 +407,18 @@
                           (lambda (pb)
                             (set-prefill-audit-exact! #f)
                             (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
-                            (set-prefill-audit-exact! #t)
-                            (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
-                            (set! compiled (fx+ compiled 2)))
+                            (set! compiled (fx+ compiled 1))
+                            (when full-splitk?
+                              (set-prefill-audit-exact! #t)
+                              (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                              (set! compiled (fx+ compiled 1))))
                           pf-bs))))
                   (lambda () (set-prefill-audit-exact! old-pa))))
               (for-each
                 (lambda (b)
                   (let ((bw (fxmax 1 (:- b :fixnum))))
                     (run-m #t #f bw 256 (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0) (set! compiled (fx+ compiled 1))))
-                    (when (procedure? with-mode-fn)
+                    (when (and full-splitk? (procedure? with-mode-fn))
                       (run-m #t #f bw 1088 (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops bw 1088 #t 0) (set! compiled (fx+ compiled 1))))
                       (run-m #t #f bw 1536 (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops bw 1536 #t 0) (set! compiled (fx+ compiled 1)))))
                     (when (and (fx= bw 1) (procedure? with-mode-fn))
@@ -426,14 +427,13 @@
               (when (and has-rec? (banked-gdn-pool? gdn-pool-opt) (fx> max-w 1))
                 (let-values (((bk _hit?) (banked-gdn-pool-acquire! (:- gdn-pool-opt banked-gdn-pool) prog (fxmin max-w +mimo-coalescer-max-streams+) %mimo-gdn-bank-alloc %mimo-gdn-bank-free!)))
                   (when bk
-                    ;; Capture `Super32`'s prefill-normalized `rw-tag` (`#f #f 1 1`) inside `run-m`
-                    ;; so `mimo-gdn-bank`'s wrapped tag matches live Wave-0/Wave-1 `M-Cone` 100%!
                     (run-m #f #f 64 0
                       (lambda ()
                         (set! rw-hdl (%mimo-gdn-bank-install-rewriter! tenc bk (make-atomic-box #xFF) #xFF))
                         (for-each (lambda (b) (let ((bw (fxmax 1 (:- b :fixnum))))
                                                 (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
-                                                (set! compiled (fx+ compiled 1))))
+                                                (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #f 0)
+                                                (set! compiled (fx+ compiled 2))))
                                   dyadic-widths)
                         (%mimo-gdn-bank-restore-rewriter! tenc rw-hdl)
                         (set! rw-hdl #f)))))))
@@ -680,23 +680,24 @@
                                (_mask   (when installed?
                                           (let ((prev-m (atomic-box-swap! mask-box gdn-m (memory-order acquire-release))))
                                             (when (and (not (fx= prev-m gdn-m)) (vector? prev-rw))
-                                              (graph-tape-set-op-rewriter!
-                                                tenc
-                                                (%mimo-gdn-bank-make-rw-tag
-                                                  (vector-ref prev-rw 1)
-                                                  (vector-ref prev-rw 2)
-                                                  (vector-ref prev-rw 3)
-                                                  gdn-m)
+                                              (graph-tape-set-op-rewriter! tenc
+                                                (%mimo-gdn-bank-make-rw-tag (vector-ref prev-rw 1) (vector-ref prev-rw 2) (vector-ref prev-rw 3) gdn-m)
                                                 (vector-ref prev-rw 4))))))
                                (n-cmp   (if (fx< eff-K K) (fx+ compacts 1) compacts))
+                               (min-rem (let lp ((b 0) (mr 1073741823))
+                                          (if (fx>= b eff-K) mr
+                                            (lp (fx+ b 1)
+                                                (if (vector-ref done? b) mr
+                                                  (fxmin mr (fx- (s32vector-length (vector-ref rvecs (u32vector-ref job-id b))) (u32vector-ref pidx b))))))))
+                               (lm-flag (if (mcone-wave-requires-lmhead? alive-n min-rem) 1 0))
                                (wt0     (%now-ms))
                                (plan-u8 (stage-continuous-batch-plan! emmu eff-K P S min-cap depths active-mask: amask))
                                (rc0     (gpu-prog-begin-wave! prog toks eff-K 0 plan-u8))
-                               (tk      (if (fx= rc0 0) (graph-tape-submit-range! tenc 0 nops eff-K P 1 0) -1))
+                               (tk      (if (fx= rc0 0) (graph-tape-submit-range! tenc 0 nops eff-K P lm-flag 0) -1))
                                (_wt     (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk)))
                                (_rel    (gpu-prog-release-tickets! prog))
                                ;; `advance-pos = 0`: shared prefix `P` stays immutable; `depths[b]` tracks lanes!
-                               (rc2     (if (fx>= tk 0) (gpu-prog-end-wave! prog eff-K 1 0 outs meta4) -1))
+                               (rc2     (if (fx>= tk 0) (gpu-prog-end-wave! prog eff-K lm-flag 0 outs meta4) -1))
                                (wms     (flmax 0.01 (fl- (%now-ms) wt0)))
                                (nf      (if (fx= rc2 0) (u32vector-ref meta4 0) 1)))
                           (if (or (not (fx= rc2 0)) (fx> nf 0))
@@ -762,17 +763,11 @@
 ;; (Single Source of Truth with automatic trailing idle-lane compaction!).
 (def (mimo-coalescer-run-heterogeneous-sessions!
        prog tenc prefix-toks stream-prompts
-       (max-gen : :fixnum := 64)
-       eos-ids:   (eos-ids '())
-       sched-opt: (sched-opt #f)
-       gov-opt:   (gov-opt #f)
-       b1-bytes:  (b1-bytes : :flonum := 4200000000.0))
-  => mimo-coalesced-report
+       (max-gen : :fixnum := 64) eos-ids: (eos-ids '()) sched-opt: (sched-opt #f)
+       gov-opt: (gov-opt #f) b1-bytes: (b1-bytes : :flonum := 4200000000.0)) => mimo-coalesced-report
   (let* ((K  (if (vector? stream-prompts) (vector-length stream-prompts) (length stream-prompts)))
-         (qr (mimo-coalescer-run-continuous-queue!
-               prog tenc prefix-toks stream-prompts max-gen
-               max-lanes: K eos-ids: eos-ids sched-opt: sched-opt
-               gov-opt: gov-opt b1-bytes: b1-bytes)))
+         (qr (mimo-coalescer-run-continuous-queue! prog tenc prefix-toks stream-prompts max-gen
+               max-lanes: K eos-ids: eos-ids sched-opt: sched-opt gov-opt: gov-opt b1-bytes: b1-bytes)))
     (using (r qr :- mimo-queue-report)
       (make-mimo-coalesced-report
         r.physical-lanes r.prefix-len r.lane-stride r.min-kv-cap

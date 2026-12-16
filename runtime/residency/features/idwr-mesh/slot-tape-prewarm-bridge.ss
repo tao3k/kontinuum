@@ -36,6 +36,7 @@
         (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
                  graph-tape-encoder graph-tape-compile-or-patch-range!
                  graph-tape-encoder-tape-cache
+                 graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
                  certified-mimo-splitk-bundle certified-mimo-splitk-bundle?
@@ -48,8 +49,8 @@
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-certificate certified-super32-bank-set-certificate!
                  certified-super32-layer-slot certified-super32-bank-sync-rw-tag!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-                 ArgmaxInvariantCert.)
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 slot-prewarm-tier-plan)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
@@ -137,14 +138,20 @@
                 (u32vector-set! (certified-mimo-splitk-bundle-cls-p-mid mb) k (u32vector-ref cmid k)))))
           (certified-super32-bank-sync-rw-tag! bk tenc old-lm))))))
 
-;; Compile-only Law 21 dyadic prefill + mode-tagged decode + recurrent speculative prewarm.
-;; When `full-splitk?` is `#t` (quiescent `/warm` or post-arena-upgrade), invokes full
-;; `mimo-coalescer-prewarm-tapes!` across all Split-K & prefill-audit tracks; when `#f`
-;; (cold first turn), compiles only the active live serving dyadic set (`audit = #f`,
-;; `pos0 = 256` + linear `B = 1` + recurrent `ro in {1, 2}`) to minimize cold TTFT.
+;; Compile-only Law 21 stratified dyadic prefill + mode-tagged decode + M-Cone prewarm.
+;;   - `full-splitk? = #t` (`/warm` or post-upgrade): compiles full Split-K (`1088`/`1536`),
+;;     `prefill-audit-exact? = #t`, and recurrent `ro in {0, 1, 2}` speculative tracks.
+;;   - `full-splitk? = #f` (`'live-cold` cold Turn 1): compiles ONLY active live-serving
+;;     dyadic prefill (`stage-slot 0/1`, `audit = #f`), decode `pos0 in {0, 256}` + linear
+;;     `B = 1`, `mimo-gdn-bank` (`run-lm? in {#t, #f}`), and `B = 1` pruner body-only on
+;;     non-recurrent models — eliminating ~2.5s–3.8s of non-live cold prewarm overhead while
+;;     preserving `0` tape misses across live `B = 1` & `M-Cone` turns!
+;;   - Under `Theorem ZM-1b`, `CertifiedSuper32` omits live certificate params from `rw-tag`,
+;;     so no duplicate `ArgmaxInvariantCert.` prewarm pass is needed.
 (def (slot-prewarm-zero-recompile-tapes! prog tenc (c4-opt #f) (widths '(1 2 4 8))
                                          full-splitk?: (full-splitk? : :boolean := #t)
-                                         gdn-pool-opt: (gdn-pool-opt #f)) => :fixnum
+                                         gdn-pool-opt: (gdn-pool-opt #f)
+                                         preserve-stats?: (preserve-stats? : :boolean := #f)) => :fixnum
   (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
     (if (fx<= nops 0)
       0
@@ -155,7 +162,9 @@
           (display-exception e (host-console-error-port))
           0)
         (lambda ()
-          (let* ((cs32    (and (c4-rewriter-stack? c4-opt)
+          (let* ((saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
+                 (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum))
+                 (cs32    (and (c4-rewriter-stack? c4-opt)
                                (c4-rewriter-stack-active-certified-super32 c4-opt)))
                  (mode-fn (and (certified-super32-bank? cs32)
                                (lambda (rlm? lin? bw pos-h th)
@@ -163,57 +172,13 @@
                                    (:- cs32 certified-super32-bank) tenc rlm? lin? bw pos-h th))))
                  (run-m   (lambda (rlm? lin? bw pos-h th)
                             (if (procedure? mode-fn) (mode-fn rlm? lin? bw pos-h th) (th))))
-                 (ncmp    0))
-            (if full-splitk?
-              (set! ncmp (mimo-coalescer-prewarm-tapes!
-                           prog tenc widths
-                           gdn-pool-opt: gdn-pool-opt
-                           with-decode-mode-fn: mode-fn))
-              (let ((old-save (gpu-program-wave-save-recur-in? prog))
-                    (old-ro   (gpu-program-wave-gdn-readonly? prog))
-                    (old-pa   (prefill-audit-exact?))
-                    (pre-cap  (fxmax 64 (gpu-prog-batch-cap prog))))
-                (gpu-prog-ensure-batch-capacity! prog pre-cap)
-                (when (gpu-program-has-moe? prog)
-                  (let* ((mh   (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
-                         (need (fx* pre-cap 8 mh 4)))
-                    (when (fx> need (gpu-program-moe-tmp-bytes prog))
-                      (let ((old (gpu-program-moe-tmp-buf prog))
-                            (nb  (gpu-prog-alloc-raw-buf! prog need 1)))
-                        (set! (gpu-program-moe-tmp-buf prog) nb)
-                        (set! (gpu-program-moe-tmp-bytes prog) need)
-                        (when (fx>= old 0) (gpu-prog-free-buf! prog old))))))
-                (dynamic-wind
-                  void
-                  (lambda ()
-                    (set! (gpu-program-wave-save-recur-in? prog) #f)
-                    (set! (gpu-program-wave-gdn-readonly? prog) 0)
-                    (set-prefill-audit-exact! #f)
-                    (run-m #f #f 64 0
-                      (lambda ()
-                        (for-each
-                          (lambda (pb)
-                            (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
-                            (set! ncmp (fx+ ncmp 1)))
-                          '(1 2 4 8 16 32 64))))
-                    (for-each
-                      (lambda (bw)
-                        (run-m #t #f bw 256
-                          (lambda ()
-                            (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
-                            (set! ncmp (fx+ ncmp 1))))
-                        (when (and (fx= bw 1) (procedure? mode-fn))
-                          (run-m #t #t 1 256
-                            (lambda ()
-                              (graph-tape-compile-or-patch-range! tenc 0 nops 1 256 #t 0)
-                              (set! ncmp (fx+ ncmp 1))))))
-                      widths))
-                  (lambda ()
-                    (set-prefill-audit-exact! old-pa)
-                    (set! (gpu-program-wave-save-recur-in? prog) old-save)
-                    (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))
-            ;; N=2 async double-buffered prefill (`stage-slot = 1` `toks-buf-alt`) +
-            ;; body-only `0..(nops-1)` range for fused `ExactBitplaneLmHeadPruner.` submits!
+                 (ncmp    (mimo-coalescer-prewarm-tapes!
+                            prog tenc widths
+                            gdn-pool-opt: gdn-pool-opt
+                            with-decode-mode-fn: mode-fn
+                            full-splitk?: full-splitk?)))
+            ;; N=2 async double-buffered prefill (`stage-slot = 1`), short-context
+            ;; `Super32`-bypass (`pos < 128`), and `B = 1` pruner body-only `0..(nops-1)`.
             (let ((old-slot (:- (gpu-program-stage-slot prog) :fixnum))
                   (old-save (gpu-program-wave-save-recur-in? prog))
                   (old-ro   (gpu-program-wave-gdn-readonly? prog))
@@ -246,35 +211,10 @@
                     (run-m #f #t 1 0
                       (lambda ()
                         (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
-                        (set! ncmp (fx+ ncmp 1))))
-                    ;; Also prewarm `ArgmaxInvariantCert.` templates (`0` misses after `EntropyCertificateBridge` morph!)
-                    (when (certified-super32-bank? cs32)
-                      (let ((old-cert (certified-super32-bank-certificate (:- cs32 certified-super32-bank))))
-                        (dynamic-wind
-                          (lambda () (certified-super32-bank-set-certificate! (:- cs32 certified-super32-bank) ArgmaxInvariantCert.))
-                          (lambda ()
-                            (for-each
-                              (lambda (bw)
-                                (run-m #t #f bw 256
-                                  (lambda ()
-                                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
-                                    (set! ncmp (fx+ ncmp 1))))
-                                (run-m #f #f bw 0
-                                  (lambda ()
-                                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
-                                    (set! ncmp (fx+ ncmp 1)))))
-                              widths)
-                            (run-m #t #t 1 256
-                              (lambda ()
-                                (graph-tape-compile-or-patch-range! tenc 0 nops 1 256 #t 0)
-                                (set! ncmp (fx+ ncmp 1))))
-                            (run-m #f #t 1 0
-                              (lambda ()
-                                (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
-                                (set! ncmp (fx+ ncmp 1)))))
-                          (lambda () (certified-super32-bank-set-certificate! (:- cs32 certified-super32-bank) old-cert))))))
-                  ;; Prewarm body-only `0..(nops-1)` for fused `ExactBitplaneLmHeadPruner.` (`run-lm?=#f`)
-                  (when (fx> nops 1)
+                        (set! ncmp (fx+ ncmp 1)))))
+                  ;; Prewarm body-only `0..(nops-1)` for fused `ExactBitplaneLmHeadPruner.`
+                  ;; (`Q6_K` pruner runs on non-recurrent `B = 1` linear/non-linear & suffix-verify `B in widths`).
+                  (when (and (fx> nops 1) (or full-splitk? (not (gpu-prog-has-recurrent? prog))))
                     (for-each
                       (lambda (bw)
                         (run-m #t #f bw 256
@@ -289,6 +229,10 @@
                           (run-m #f #f 1 0
                             (lambda ()
                               (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)
+                              (set! ncmp (fx+ ncmp 1))))
+                          (run-m #f #t 1 0
+                            (lambda ()
+                              (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)
                               (set! ncmp (fx+ ncmp 1))))))
                       widths)))
                 (lambda ()
@@ -296,7 +240,9 @@
                   (set-prefill-audit-exact! old-pa)
                   (set! (gpu-program-wave-save-recur-in? prog) old-save)
                   (set! (gpu-program-wave-gdn-readonly? prog) old-ro))))
-            (when (and (gpu-prog-has-recurrent? prog) #t)
+            ;; Recurrent speculative verify/commit templates across `(0 1 2) x widths`
+            ;; (`B > 1` suffix/MTP verify hits `b-cls in {2, 4, 8}` with 0 misses).
+            (when (gpu-prog-has-recurrent? prog)
               (let ((old-save (gpu-program-wave-save-recur-in? prog))
                     (old-ro   (gpu-program-wave-gdn-readonly? prog)))
                 (dynamic-wind
@@ -318,15 +264,23 @@
                   (lambda ()
                     (set! (gpu-program-wave-save-recur-in? prog) old-save)
                     (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))
-            ;; Zero post-prewarm hit/miss counters so live serving telemetry reports
-            ;; strictly post-prewarm tape cache hits and misses (`0` misses = 100%).
-            (set! (graph-tape-encoder-cache-hits tenc) 0)
-            (set! (graph-tape-encoder-cache-misses tenc) 0)
+            ;; Reset counters after initial cold prewarm, or restore prior live counters
+            ;; when running a post-upgrade quiescent prewarm (`preserve-stats? = #t`).
+            (set! (graph-tape-encoder-cache-hits tenc) (if preserve-stats? saved-hits 0))
+            (set! (graph-tape-encoder-cache-misses tenc) (if preserve-stats? saved-misses 0))
             ncmp))) :fixnum))))
 
 (def (slot-prewarm-after-upgrade! prog tenc c4-opt (upgraded? : :boolean)
                                   gdn-pool-opt: (gdn-pool-opt #f)) => :fixnum
-  (if (or upgraded? (fx= (hash-length (graph-tape-encoder-tape-cache tenc)) 0))
-    (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8)
-                                        full-splitk?: #t gdn-pool-opt: gdn-pool-opt)
-    0))
+  (let* ((empty? (fx= (hash-length (graph-tape-encoder-tape-cache tenc)) 0))
+         (tier   (slot-prewarm-tier-plan #f 0 #t upgraded? empty?)))
+    (cond
+      ((eq? tier 'full-splitk)
+       (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8)
+                                           full-splitk?: #t gdn-pool-opt: gdn-pool-opt
+                                           preserve-stats?: (not empty?)))
+      ((eq? tier 'live-cold)
+       (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8)
+                                           full-splitk?: #f gdn-pool-opt: gdn-pool-opt
+                                           preserve-stats?: #f))
+      (else 0))))

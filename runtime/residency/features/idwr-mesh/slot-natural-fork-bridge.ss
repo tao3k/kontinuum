@@ -32,7 +32,8 @@
                  lightweight-accel-floor-ram-mb
                  natural-fork-corouter-admissible?
                  natural-fork-stream-cursor-step
-                 natural-fork-stratum-anchor-blocks)
+                 natural-fork-stratum-anchor-blocks
+                 natural-fork-radix-prefix-reusable?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
@@ -145,12 +146,17 @@
         (lambda (e) (%record-fault! "enable-pruner" e) #f)
         (lambda () (and (.call act .enable-exact-lmhead-pruner!) #t))))))
 
-;; Law 25 `CS-1c` / `CS-1d`: pin bounded multi-turn conversational stratum
-;; boundaries into attached `CertifiedSuper32` hardware `anchor_mask` (`0` GPU
-;; waves, `0` tape invalidations), automatically pruning zombie anchors beyond LCP.
+;; Law 25 `CS-1c` / `CS-1d` + Law 26 `RC-1c`/`RC-1d`: pin bounded multi-turn
+;; conversational stratum boundaries into attached `CertifiedSuper32` hardware
+;; `anchor_mask` (`0` GPU waves, `0` tape invalidations), automatically pruning
+;; zombie anchors beyond LCP (and failing closed to `0` reusable prefix when
+;; slot/epoch scope does not match).
 (def (slot-natural-fork-sync-stratum-anchors!
        c4-opt (boundary-toks : :list) (prefix-toks : :fixnum) (total-toks : :fixnum)
-       (max-anchors : :fixnum := 16)) => :fixnum
+       (max-anchors : :fixnum := 16)
+       req-slot: (req-slot : :fixnum := 1) live-slot: (live-slot : :fixnum := 1)
+       req-epoch: (req-epoch : :fixnum := 0) live-epoch: (live-epoch : :fixnum := 0)
+       evict-pending?: (evict-pending? : :boolean := #f)) => :fixnum
   (let ((cs32 (and (c4-rewriter-stack? c4-opt)
                    (c4-rewriter-stack-active-certified-super32 c4-opt))))
     (if (not (certified-super32-bank? cs32))
@@ -158,7 +164,11 @@
       (with-catch
         (lambda (e) (%record-fault! "sync-stratum-anchors" e) 0)
         (lambda ()
-          (let ((blks (natural-fork-stratum-anchor-blocks boundary-toks prefix-toks total-toks max-anchors)))
+          (let* ((eff-pfx (if (natural-fork-radix-prefix-reusable?
+                                req-slot live-slot req-epoch live-epoch prefix-toks total-toks evict-pending?)
+                            prefix-toks
+                            0))
+                 (blks (natural-fork-stratum-anchor-blocks boundary-toks eff-pfx total-toks max-anchors)))
             (certified-super32-bank-set-org-anchors! cs32 blks)))))))
 
 ;; Commit ONE frontier token into live GPU KV/GDN (`run-lmhead = 0, advance-pos = 1`,
