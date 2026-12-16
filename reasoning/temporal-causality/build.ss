@@ -35,6 +35,7 @@
         "epistemic-prefix-floor-tiered-disk-policy"
         "epistemic-causal-lookahead-prefetch-policy"
         "epistemic-direct-mount-fanout-policy"
+        "epistemic-multi-stratum-composition-policy"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"
