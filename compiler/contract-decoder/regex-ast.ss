@@ -59,13 +59,13 @@
 
 (def (dedup-sorted-fixnums (xs : :list))
   => :list
-  (let lp ((cur xs) (prev -1) (acc '()))
+  (let lp ((cur xs) (first? #t) (prev 0) (acc '()))
     (if (null? cur)
       (reverse acc)
       (let ((v (car cur)))
-        (if (fx= v prev)
-          (lp (cdr cur) prev acc)
-          (lp (cdr cur) v (cons v acc)))))))
+        (if (and (not first?) (fx= v prev))
+          (lp (cdr cur) #f prev acc)
+          (lp (cdr cur) #f v (cons v acc)))))))
 
 (def (json-escape-string (s : :string)) => :string
   (:- (json->string s) :string))
@@ -85,7 +85,10 @@
    ((eq? obj #f) "false")
    ((void? obj) "null")
    ((string? obj) (json-escape-string obj))
-   ((number? obj) (number->string obj))
+   ((number? obj)
+    (when (and (flonum? obj) (not (finite? obj)))
+      (error "canonical-json-string: non-finite number is not valid RFC 8259 JSON" obj))
+    (number->string obj))
    ((list? obj)
     (let ((out (open-output-string)))
       (write-char #\[ out)
@@ -170,7 +173,10 @@
 
 (def (re-empty) '(empty))
 (def (re-ranges rs) (list 'ranges (normalize-ranges rs)))
-(def (re-byte (b : :fixnum)) (list 'ranges (list (cons b b))))
+(def (re-byte (b : :fixnum))
+  (when (or (fx< b 0) (fx> b 255))
+    (error "re-byte: byte value out of [0, 255] range" b))
+  (list 'ranges (list (cons b b))))
 
 (def (re-seq . items)
   (let ((flat
@@ -204,8 +210,12 @@
 (def (re-opt e)  (if (eq? (car e) 'empty) e (list 'opt e)))
 
 (def (re-repeat e (min-n : :fixnum) (max-n :? :fixnum))
+  (when (fx< min-n 0)
+    (error "invalid repeat bounds: min < 0" min-n max-n))
   (when (and max-n (fx< max-n min-n))
     (error "invalid repeat bounds: max < min" min-n max-n))
+  (when (or (fx> min-n 64) (and max-n (fx> max-n 64)))
+    (error "invalid repeat bounds: quantifier exceeds cap (64)" min-n max-n))
   (let* ((req (let lp ((k min-n) (acc '()))
                 (if (fx<= k 0) acc (lp (fx- k 1) (cons e acc)))))
          (tail (cond
@@ -261,10 +271,10 @@
          ((fx= c 87)  (clamp-json (invert-ranges %word-ranges)))  ; \W
          ((fx= c 115) (clamp-json %space-ranges))                 ; \s
          ((fx= c 83)  (clamp-json (invert-ranges %space-ranges))) ; \S
-         ((fx= c 110) '((10 . 10)))                               ; \n
-         ((fx= c 114) '((13 . 13)))                               ; \r
-         ((fx= c 116) '((9 . 9)))                                 ; \t
-         (else (list (cons c c))))))
+         ((fx= c 110) (clamp-json '((10 . 10))))                  ; \n
+         ((fx= c 114) (clamp-json '((13 . 13))))                  ; \r
+         ((fx= c 116) (clamp-json '((9 . 9))))                    ; \t
+         (else (clamp-json (list (cons c c)))))))
     (def (parse-char-class)
       (let ((neg? (if (fx= (peek) 94) (begin (next!) #t) #f)))
         (let lp ((first? #t) (acc '()))
@@ -273,7 +283,7 @@
              ((fx< b 0) (error "unterminated character class in regex"))
              ((and (not first?) (fx= b 93))
               (next!)
-              (re-ranges (if neg? (clamp-json (invert-ranges acc)) acc)))
+              (re-ranges (clamp-json (if neg? (invert-ranges acc) acc))))
              (else
               (let ((item-rs
                      (if (fx= b 92)
@@ -289,7 +299,11 @@
                     (let* ((lo (caar item-rs))
                            (hi-b (let ((nb (next!)))
                                    (if (fx= nb 92)
-                                     (let ((er (parse-escape-ranges))) (caar er))
+                                     (let ((er (parse-escape-ranges)))
+                                       (unless (and (fx= (length er) 1)
+                                                    (fx= (caar er) (cdar er)))
+                                         (error "invalid char range endpoint in regex"))
+                                       (caar er))
                                      nb))))
                       (when (fx< hi-b lo) (error "invalid char range in regex"))
                       (lp #f (cons (cons lo hi-b) acc))))
@@ -298,7 +312,10 @@
       (let lp ((acc 0) (seen? #f))
         (let ((b (peek)))
           (if (and (fx>= b 48) (fx<= b 57))
-            (begin (next!) (lp (fx+ (fx* acc 10) (fx- b 48)) #t))
+            (begin
+              (next!)
+              (let ((nxt (if (fx> acc 64) 65 (fx+ (fx* acc 10) (fx- b 48)))))
+                (lp nxt #t)))
             (if seen? acc #f)))))
     (def (parse-atom)
       (let ((b (peek)))
@@ -324,7 +341,9 @@
           (re-ranges (parse-escape-ranges)))
          (else
           (next!)
-          (re-byte b)))))
+          (if json-str-safe?
+            (re-ranges (clamp-json (list (cons b b))))
+            (re-byte b))))))
     (def (parse-factor)
       (let ((atom (parse-atom)))
         (if (not atom)

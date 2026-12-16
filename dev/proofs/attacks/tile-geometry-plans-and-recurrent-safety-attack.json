@@ -1,0 +1,44 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-geometry-plans-and-recurrent-safety",
+  "name": "register-spill-oob-row-or-nonfinite-fold-bypass",
+  "depth": 3,
+  "initial": {
+    "br": 64,
+    "bc": 64,
+    "headDim": 128,
+    "bk": 64,
+    "warps": 8,
+    "oRegs": 32,
+    "recurrentRegs": 32,
+    "unsafeSpill": false
+  },
+  "steps": [
+    {
+      "action": "buildValidPlans",
+      "state": {
+        "br": 64,
+        "bc": 64,
+        "headDim": 128,
+        "bk": 64,
+        "warps": 8,
+        "oRegs": 32,
+        "recurrentRegs": 32,
+        "unsafeSpill": false
+      }
+    },
+    {
+      "action": "buggy_admit_recurrent_register_spill_and_oob_row_and_nan_fold",
+      "state": {
+        "br": 64,
+        "bc": 64,
+        "headDim": 128,
+        "bk": 64,
+        "warps": 8,
+        "oRegs": 64,
+        "recurrentRegs": 64,
+        "unsafeSpill": true
+      }
+    }
+  ]
+}

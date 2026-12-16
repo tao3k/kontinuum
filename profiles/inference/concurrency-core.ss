@@ -174,6 +174,8 @@
       (cond
         ((%slot-out-of-range? ss 'max-unified-mb e.max-unified-mb)
          (list 'invalid 'invalid-max-unified-mb "max-unified-mb must be in [0, 1048576]"))
+        ((and (fx> e.max-unified-mb 0) (fx< e.max-unified-mb 64))
+         (list 'invalid 'invalid-max-unified-mb "bounded max-unified-mb must be at least 64 MiB"))
         ((or (%slot-out-of-range? ss 'soft-pct e.soft-pct)
              (%slot-out-of-range? ss 'hard-pct e.hard-pct)
              (%slot-out-of-range? ss 'crit-pct e.crit-pct))
@@ -244,8 +246,35 @@
 (def +ref-mem-envelope-27b-5g+
   (:- (.call MemoryEnvelopeTightHighProfile. .to-desc) memory-envelope-desc))
 
+(def (%validate-patch-alist-schema! (specs : :list) (patch : :list) (ctx : :string)) => :void
+  (let lp ((xs patch) (seen '()))
+    (unless (null? xs)
+      (let ((entry (car xs)))
+        (unless (and (pair? entry) (symbol? (car entry)))
+          (error (string-append ctx ": malformed patch entry") entry))
+        (let* ((k  (car entry))
+               (v  (cdr entry))
+               (sp (assq k specs)))
+          (unless sp
+            (error (string-append ctx ": unknown patch slot") k))
+          (when (memq k seen)
+            (error (string-append ctx ": duplicate patch slot") k))
+          (let ((vtype (caddr sp)))
+            (cond
+              ((eq? vtype 'range)
+               (unless (fixnum? v)
+                 (error (string-append ctx ": range slot requires fixnum") k v)))
+              ((eq? vtype 'boolean)
+               (unless (boolean? v)
+                 (error (string-append ctx ": boolean slot requires boolean") k v)))
+              (else
+               (error (string-append ctx ": unsupported slot value-type") k vtype))))
+          (lp (cdr xs) (cons k seen))))))
+  (void))
+
 (def (apply-concurrency-patch-alist (base : concurrency-profile-desc) (patch : :list))
   => concurrency-profile-desc
+  (%validate-patch-alist-schema! (concurrency-slot-schema-specs) patch "apply-concurrency-patch-alist")
   (using (p base :- concurrency-profile-desc)
     (let ((get (lambda (k defv)
                  (let ((c (assq k patch)))
@@ -266,6 +295,7 @@
 
 (def (apply-memory-envelope-patch-alist (base : memory-envelope-desc) (patch : :list))
   => memory-envelope-desc
+  (%validate-patch-alist-schema! (memory-envelope-slot-schema-specs) patch "apply-memory-envelope-patch-alist")
   (using (e base :- memory-envelope-desc)
     (let ((get (lambda (k defv)
                  (let ((c (assq k patch)))
@@ -297,7 +327,9 @@
                                              (count : :fixnum))
   => :boolean
   (using (p pol :- concurrency-profile-desc)
-    (and (fx> p.pool-workers 1)
+    (and (fx> count 0)
+         (eq? (validate-concurrency-profile-desc p) 'ok)
+         (fx> p.pool-workers 1)
          (fx>= count (concurrency-policy-cutoff p kind)))))
 
 (def (mix-concurrency-profile-fnv64 (h : :integer) (c : concurrency-profile-desc)) => :integer

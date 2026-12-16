@@ -6,6 +6,10 @@
 -- and NVIDIA CUDA <-> Apple Metal Warp-32 8-Dtype MLA/DSA/MoE Parity.
 -- Theorems 108--111 (continuing from GroupedAmxMlaMoeInvariance.lean Theorems 104--107).
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.FrontierGgufAndCudaMlaMoe
 
 /-! ## Theorem 108: 3D Stacked Expert Tensor `[K, N, E]` Zero-Copy Bijection -/
@@ -129,5 +133,85 @@ theorem superblock_256_quant_footprint_and_alignment
         _ = (rows * s) * 512 := by rfl
     rw [h2]
     exact Nat.mul_lt_mul_of_pos_left (by decide) hpos
+
+/-! ## Code-Bound Hardening & Backward-Search Refutation (`models/profile/objects.ss`) -/
+
+def modelProfileGeometryValid (decoupledSsm : Bool) (ssmSlotBytes kvBlockBytes nLayers : Int) (gen : Int) : Bool :=
+  (0 < kvBlockBytes) && (0 ≤ ssmSlotBytes) &&
+  (!decoupledSsm || 0 < ssmSlotBytes) &&
+  (1 ≤ nLayers) && (nLayers ≤ 256) && (0 ≤ gen)
+
+theorem model_profile_and_plan_bounds_fail_closed :
+    modelProfileGeometryValid false 0 294912 8 1 = true ∧
+    modelProfileGeometryValid true 44826624 2228224 64 2 = true ∧
+    modelProfileGeometryValid true 0 294912 8 1 = false ∧
+    modelProfileGeometryValid false 0 0 8 1 = false ∧
+    modelProfileGeometryValid false 0 294912 0 1 = false ∧
+    modelProfileGeometryValid false 0 294912 257 1 = false ∧
+    modelProfileGeometryValid false 0 294912 8 (-1) = false := by
+  decide
+
+private def buggyModelProfileStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 8, false) => [("deriveAndLowerValid", (1, 16, false))]
+  | (1, 16, false) => [("buggy_admit_zero_layers_and_decoupled_zero_ssm_slot", (1, 0, true))]
+  | _ => []
+
+private def buggyModelProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (1, 16, false), (1, 0, true)]
+    buggyModelProfileStep
+
+theorem backward_search_refutes_zero_layer_or_zero_ssm_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyModelProfileSys [(1, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 8, false)
+          , steps := [("deriveAndLowerValid", (1, 16, false)),
+                      ("buggy_admit_zero_layers_and_decoupled_zero_ssm_slot", (1, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedModelProfileStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 8, false) => [("deriveAndLowerValid", (1, 16, false))]
+  | (1, 16, false) => [("rejectInvalidProfileOrPlan", (1, 16, false))]
+  | _ => []
+
+private def fixedModelProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (1, 16, false), (1, 0, true)]
+    fixedModelProfileStep
+
+theorem backward_search_fixed_model_profile_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedModelProfileSys [(1, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedModelProfileAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyModelProfileSys [(1, 0, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("nLayers", Lean.Json.num s.2.1),
+           ("unsafeLower", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedModelProfileAttackJson).isOk == true
+#guard (exportedModelProfileAttackJson.splitOn "buggy_admit_zero_layers_and_decoupled_zero_ssm_slot").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  modelProfileDerivationAndPlanSafetyEntry
+  proves: [expert_3d_stacked_view_bijection,
+           merged_kv_b_head_split_bijection,
+           superblock_256_quant_footprint_and_alignment,
+           model_profile_and_plan_bounds_fail_closed,
+           backward_search_refutes_zero_layer_or_zero_ssm_bypass,
+           backward_search_fixed_model_profile_exhausts]
 
 end Kontinuum.FrontierGgufAndCudaMlaMoe

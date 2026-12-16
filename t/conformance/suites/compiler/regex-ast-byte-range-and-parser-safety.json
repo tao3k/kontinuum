@@ -1,0 +1,36 @@
+{
+  "name": "regex-ast-byte-range-and-parser-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/regex_ast_byte_range_and_parser_safety_spec.qnt",
+  "main": "regex_ast_byte_range_and_parser_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/regex-ast.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeLeak' = if (rejectedCount < 0) true else unsafeLeak,",
+    "mutant": "unsafeLeak' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "json-safe-clamped-and-bounded-repeat-corner",
+      "predicate": "parsedCount >= 2 and rejectedCount >= 2 and lastMaxRepeat <= 64",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-json-quote-leak-or-oob-repeat-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "json-safe-quote-leak-or-oob-repeat-bypass",
+      "traceFile": "dev/proofs/attacks/regex-ast-byte-range-and-parser-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

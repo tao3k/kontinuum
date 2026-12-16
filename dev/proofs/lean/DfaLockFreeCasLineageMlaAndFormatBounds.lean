@@ -13,6 +13,10 @@
     6. Frontier Safetensors MLA `kv_b_proj` & Hybrid-SSM `in_proj_qkv` Checked Span Safety (`frontier_st_mla_ssm_span_sound`).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Runtime.DfaLockFreeCasLineageMlaAndFormatBounds
 
 /-- Maximum permitted Byte-DFA states matching `KONT_DFA_MAX_STATES` in `csrc/include/kont_dfa.h`. -/
@@ -133,5 +137,94 @@ theorem frontier_st_mla_ssm_span_sound
   rcases h with ⟨⟨⟨⟨hR, hB⟩, h01⟩, h1D⟩, hEq⟩
   have hProdPos : 0 < totalRows * rowBytes := Nat.mul_pos hR hB
   exact ⟨hR, hB, h01, h1D, hEq, by omega⟩
+
+/-! ## Code-Bound Hardening & Backward-Search Refutation (`compiler/contract-decoder/regex-ast.ss`) -/
+
+def regexByteValid (b : Int) : Bool := 0 ≤ b && b ≤ 255
+def regexRepeatValid (minN : Int) (maxN : Option Int) : Bool :=
+  0 ≤ minN && minN ≤ 64 &&
+  match maxN with
+  | none => true
+  | some mx => minN ≤ mx && mx ≤ 64
+
+def jsonSafeByte (b : Nat) : Bool :=
+  32 ≤ b && b ≤ 126 && b ≠ 34 && b ≠ 92
+
+theorem regex_ast_bounds_and_json_safe_clamp_fail_closed :
+    regexByteValid (-1) = false ∧
+    regexByteValid 256 = false ∧
+    regexByteValid 0 = true ∧
+    regexByteValid 255 = true ∧
+    regexRepeatValid (-1) (some 4) = false ∧
+    regexRepeatValid 5 (some 2) = false ∧
+    regexRepeatValid 0 (some 65) = false ∧
+    regexRepeatValid 0 (some 64) = true ∧
+    jsonSafeByte 34 = false ∧
+    jsonSafeByte 92 = false ∧
+    jsonSafeByte 10 = false ∧
+    jsonSafeByte 65 = true := by
+  decide
+
+private def buggyRegexStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 57, false) => [("parseValidPattern", (1, 57, false))]
+  | (1, 57, false) => [("buggy_admit_unescaped_quote_and_oob_byte_or_negative_repeat", (1, 300, true))]
+  | _ => []
+
+private def buggyRegexSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 57, false))
+    [(0, 57, false), (1, 57, false), (1, 300, true)]
+    buggyRegexStep
+
+theorem backward_search_refutes_regex_quote_or_oob_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyRegexSys [(1, 300, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 57, false)
+          , steps := [("parseValidPattern", (1, 57, false)),
+                      ("buggy_admit_unescaped_quote_and_oob_byte_or_negative_repeat", (1, 300, true))] },
+          by native_decide, rfl⟩
+
+private def fixedRegexStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 57, false) => [("parseValidPattern", (1, 57, false))]
+  | (1, 57, false) => [("rejectUnsafePattern", (1, 57, false))]
+  | _ => []
+
+private def fixedRegexSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 57, false))
+    [(0, 57, false), (1, 57, false), (1, 300, true)]
+    fixedRegexStep
+
+theorem backward_search_fixed_regex_ast_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedRegexSys [(1, 300, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedRegexAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyRegexSys [(1, 300, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("lastByteHi", Lean.Json.num s.2.1),
+           ("unsafeLeak", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedRegexAttackJson).isOk == true
+#guard (exportedRegexAttackJson.splitOn "buggy_admit_unescaped_quote_and_oob_byte_or_negative_repeat").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  regexAstByteRangeAndParserSafetyEntry
+  proves: [dfa_create_bounded_no_overflow,
+           dfa_step_mask_special_bijection,
+           regex_ast_bounds_and_json_safe_clamp_fail_closed,
+           backward_search_refutes_regex_quote_or_oob_bypass,
+           backward_search_fixed_regex_ast_exhausts]
 
 end Kontinuum.Runtime.DfaLockFreeCasLineageMlaAndFormatBounds

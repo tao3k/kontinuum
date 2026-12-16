@@ -113,6 +113,8 @@
     (.defmethod (engine-contract-admissible? (cap (prototype CapabilitySliceBase.)) _ctx)
       (qualifier (contract-and))
       (and (.@ cap registered?)
+           (not (eq? (.@ cap slice-name) 'unspecified-slice))
+           (not (eq? (.@ cap provider-id) 'unregistered))
            (element? (.@ cap .contract) cap)))
 
     (.defmethod (engine-capabilities (cap (prototype CapabilitySliceBase.)))
@@ -213,7 +215,8 @@
 (def (%invoke-cap-fast-or-mop cap (op : :symbol) args)
   (if (and (object? cap)
            (%cap-gf-fast-safe? capability-invoke$clos-generic %cap-invoke-fast-cache)
-           (.@ cap registered?))
+           (.@ cap registered?)
+           (not (eq? (.@ cap provider-id) 'unregistered)))
     (let ((fn (.ref cap op)))
       (unless (procedure? fn)
         (error "capability-mop: missing operation procedure" (.@ cap slice-name) op))
@@ -223,7 +226,8 @@
 (def (%predicate-cap-fast-or-mop cap (pred-op : :symbol) x) => :boolean
   (if (and (object? cap)
            (%cap-gf-fast-safe? capability-predicate?$clos-generic %cap-pred-fast-cache)
-           (.@ cap registered?))
+           (.@ cap registered?)
+           (not (eq? (.@ cap provider-id) 'unregistered)))
     (let ((fn (.ref cap pred-op)))
       (and (procedure? fn) (and (fn x) #t)))
     (and (capability-predicate? cap pred-op x) #t)))
@@ -295,12 +299,20 @@
         (and reg (cdr reg))))))
 
 (def (resolve-capability-slice (sname : :symbol) (fallback-unregistered #f))
+  (when fallback-unregistered
+    (unless (and (object? fallback-unregistered)
+                 (prototype-instance? UnregisteredCapabilitySlice. fallback-unregistered)
+                 (not (.@ fallback-unregistered registered?)))
+      (error "resolve-capability-slice: fallback must be an unregistered UnregisteredCapabilitySlice. subtype"
+             sname fallback-unregistered)))
   (or (active-capability-slice sname)
       (materialize-capability-slice!
         (or fallback-unregistered
             (.mix (.o slice-name: sname) UnregisteredCapabilitySlice.)))))
 
 (def (with-capability-slice (slice-name : :symbol) override-proto thunk)
+  (unless (procedure? thunk)
+    (error "with-capability-slice: thunk must be a procedure" slice-name thunk))
   (unless (and (capability-slice-instance? override-proto)
                (not (prototype-instance? UnregisteredCapabilitySlice. override-proto))
                (eq? (.@ override-proto slice-name) slice-name)
@@ -337,6 +349,10 @@
   .active:             active-capability-slice
   .resolve:            resolve-capability-slice
   .snapshot:           (lambda () (atomic-box-ref %capability-registry-box (memory-order acquire)))
+  .fast-cache-generations:
+                       (lambda ()
+                         (cons (car (atomic-box-ref %cap-invoke-fast-cache (memory-order acquire)))
+                               (car (atomic-box-ref %cap-pred-fast-cache (memory-order acquire)))))
   .with-slice:         with-capability-slice
   .invoke:             invoke-capability-slice
   .predicate?:         predicate-capability-slice?)

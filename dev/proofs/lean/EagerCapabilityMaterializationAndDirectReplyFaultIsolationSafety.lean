@@ -17,6 +17,10 @@
   Pure Lean 4 kernel proofs with zero custom axioms and zero unfinished proofs.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EagerCapabilityMaterializationAndDirectReplyFaultIsolationSafety
 
 -- ============================================================================
@@ -188,5 +192,85 @@ theorem runtime_safe_preserved_under_concurrent_read_and_reply
   cases out with
   | ok => exact dispatch_ok_preserves_liveness_and_truth s.rx hRx
   | raised => exact dispatch_raised_preserves_truthful_isolation s.rx hRx
+
+/-! ## Code-Bound Hardening & Backward-Search Refutation (`std/contracts/capability-mop.ss`) -/
+
+def capabilityAdmissibleStrict (registered isDefaultSlice isUnregProvider contractOk : Bool) : Bool :=
+  registered && !isDefaultSlice && !isUnregProvider && contractOk
+
+def fallbackUnregisteredValid (isUnregSubtype registered : Bool) : Bool :=
+  isUnregSubtype && !registered
+
+theorem capability_mop_admissibility_and_fallback_fail_closed :
+    capabilityAdmissibleStrict true false false true = true ∧
+    capabilityAdmissibleStrict true true false true = false ∧
+    capabilityAdmissibleStrict true false true true = false ∧
+    capabilityAdmissibleStrict false false false true = false ∧
+    fallbackUnregisteredValid true false = true ∧
+    fallbackUnregisteredValid true true = false ∧
+    fallbackUnregisteredValid false false = false := by
+  decide
+
+private def buggyCapMopStep :
+    (Nat × Bool × Bool) → List (String × (Nat × Bool × Bool))
+  | (0, true, false) => [("registerValidSlice", (1, true, false))]
+  | (1, true, false) => [("buggy_inject_registered_fallback_or_default_unregistered_provider", (1, false, true))]
+  | _ => []
+
+private def buggyCapMopSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, true, false))
+    [(0, true, false), (1, true, false), (1, false, true)]
+    buggyCapMopStep
+
+theorem backward_search_refutes_registered_fallback_injection :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCapMopSys [(1, false, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, true, false)
+          , steps := [("registerValidSlice", (1, true, false)),
+                      ("buggy_inject_registered_fallback_or_default_unregistered_provider", (1, false, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCapMopStep :
+    (Nat × Bool × Bool) → List (String × (Nat × Bool × Bool))
+  | (0, true, false) => [("registerValidSlice", (1, true, false))]
+  | (1, true, false) => [("rejectUnsafeCapability", (1, true, false))]
+  | _ => []
+
+private def fixedCapMopSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, true, false))
+    [(0, true, false), (1, true, false), (1, false, true)]
+    fixedCapMopStep
+
+theorem backward_search_fixed_capability_mop_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedCapMopSys [(1, false, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedCapMopAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyCapMopSys [(1, false, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("materialized", Lean.Json.bool s.2.1),
+           ("unsafeDispatch", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedCapMopAttackJson).isOk == true
+#guard (exportedCapMopAttackJson.splitOn "buggy_inject_registered_fallback_or_default_unregistered_provider").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  capabilityMopRegistryAndOverrideSafetyEntry
+  proves: [concurrent_read_after_publish_zero_race,
+           runtime_safe_preserved_under_concurrent_read_and_reply,
+           capability_mop_admissibility_and_fallback_fail_closed,
+           backward_search_refutes_registered_fallback_injection,
+           backward_search_fixed_capability_mop_exhausts]
 
 end Kontinuum.EagerCapabilityMaterializationAndDirectReplyFaultIsolationSafety

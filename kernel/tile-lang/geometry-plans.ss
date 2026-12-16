@@ -56,27 +56,37 @@
                 (bk : :fixnum := 64) (warps : :fixnum := 8))
     (let* ((rpw      (if (fx> warps 0) (fxquotient br warps) 0))
            (chunks-d (if (fx> bk 0) (fxquotient head-dim bk) 0))
-           (o-regs   (fx* rpw (fx* 2 chunks-d)))
-           (wm       (fxquotient br 8))
-           (qkt-g    (make-mma-warp-grid br bc bk warps 'fp16-high-throughput 1
-                                         warps-m-override: wm acc-prefixes: '("s" "s")))
-           (pv-g     (make-mma-warp-grid br bk bc warps 'fp16-high-throughput 1
-                                         warps-m-override: wm acc-prefixes: '("o" "o"))))
-      (unless (and (fx> br 0) (fx> bc 0) (fx> head-dim 0) (fx> bk 0)
+           (o-regs   (fx* rpw (fx* 2 chunks-d))))
+      (unless (and (fx> br 0) (fx> bc 0) (fx> head-dim 0) (fx> bk 0) (fx> warps 0)
+                   (fx= (fxmodulo br 8) 0) (fx= (fxmodulo bc 8) 0) (fx= (fxmodulo bk 8) 0)
                    (fx> rpw 0) (fx= (fx* warps rpw) br)
                    (fx> chunks-d 0) (fx= (fx* chunks-d bk) head-dim)
                    (fx<= o-regs 32))
         (error "make-online-attention-plan: invalid geometry or register spill"
                br bc head-dim bk warps o-regs))
-      (struct-instance-init! self
-        br bc head-dim bk warps rpw chunks-d o-regs qkt-g pv-g))))
+      (let* ((wm    (fxquotient br 8))
+             (qkt-g (make-mma-warp-grid br bc bk warps 'fp16-high-throughput 1
+                                        warps-m-override: wm acc-prefixes: '("s" "s")))
+             (pv-g  (make-mma-warp-grid br bk bc warps 'fp16-high-throughput 1
+                                        warps-m-override: wm acc-prefixes: '("o" "o"))))
+        (struct-instance-init! self
+          br bc head-dim bk warps rpw chunks-d o-regs qkt-g pv-g)))))
 
 ;; Lean 4 Theorem `online_attention_row_partition_{bijective,disjoint}`
 (def (online-attention-row-index (p : online-attention-plan) (sg : :fixnum) (local-row : :fixnum)) => :fixnum
-  (fx+ (fx* sg (online-attention-plan-rows-per-warp p)) local-row))
+  (let ((warps (online-attention-plan-warps p))
+        (rpw   (online-attention-plan-rows-per-warp p)))
+    (unless (and (fx>= sg 0) (fx< sg warps)
+                 (fx>= local-row 0) (fx< local-row rpw))
+      (error "online-attention-row-index: warp or local row out of bounds"
+             sg warps local-row rpw))
+    (fx+ (fx* sg rpw) local-row)))
 
 (def (online-attention-row-owner (p : online-attention-plan) (row : :fixnum))
-  (let ((rpw (online-attention-plan-rows-per-warp p)))
+  (let ((br  (online-attention-plan-br p))
+        (rpw (online-attention-plan-rows-per-warp p)))
+    (unless (and (fx>= row 0) (fx< row br))
+      (error "online-attention-row-owner: row out of bounds" row br))
     (values (fxquotient row rpw) (fxmodulo row rpw))))
 
 ;; Emit unified `(sm, sn, sg_m, sg_n, sg_npv)` coordinates directly from `qkt-grid` & `pv-grid`!
@@ -181,15 +191,18 @@
                 (unroll-float4s : :fixnum := 8) (warps : :fixnum := 4))
     (let ((regs (fx* 4 unroll-float4s)))
       (unless (and (fx> head-dim 0) (fx> chunk-size 0)
-                   (fx> unroll-float4s 0) (fx> warps 0)
+                   (fx> unroll-float4s 0) (fx> warps 0) (fx<= warps 32)
+                   (fx<= regs 32) (fx<= regs head-dim)
                    (fx= (fxmodulo head-dim 4) 0))
-        (error "make-chunk-recurrent-plan: invalid geometry"
-               head-dim chunk-size unroll-float4s warps))
+        (error "make-chunk-recurrent-plan: invalid geometry or register spill"
+               head-dim chunk-size unroll-float4s warps regs))
       (struct-instance-init! self
         head-dim chunk-size unroll-float4s warps (fx* warps 32) regs 0))))
 
 ;; Lean 4 Theorem `chunk_recurrent_partition_exact`
 (def (chunk-recurrent-partition (p : chunk-recurrent-plan) (t : :fixnum))
+  (when (fx< t 0)
+    (error "chunk-recurrent-partition: negative timestep" t))
   (let ((cs (chunk-recurrent-plan-chunk-size p)))
     (values (fxquotient t cs) (fxmodulo t cs))))
 
@@ -199,5 +212,15 @@
   (let lp ((xs steps) (a 1.0) (u 0.0))
     (if (null? xs)
       (cons a u)
-      (let ((ai (caar xs)) (ui (cdar xs)))
-        (lp (cdr xs) (* ai a) (+ (* ai u) ui))))))
+      (let ((step (car xs)))
+        (unless (and (pair? step) (real? (car step)) (real? (cdr step)))
+          (error "chunk-recurrent-affine-fold: step must be a pair of real numbers" step))
+        (let ((ai (exact->inexact (car step)))
+              (ui (exact->inexact (cdr step))))
+          (unless (and (finite? ai) (finite? ui))
+            (error "chunk-recurrent-affine-fold: non-finite step coefficient" ai ui))
+          (let ((na (* ai a))
+                (nu (+ (* ai u) ui)))
+            (unless (and (finite? na) (finite? nu))
+              (error "chunk-recurrent-affine-fold: non-finite recurrence overflow" na nu))
+            (lp (cdr xs) na nu)))))))

@@ -10,7 +10,7 @@
 ;;; differing config slots, satisfy `ModelProfileContract`, and lower straight
 ;;; to C11 `kont_weight_binding_table_t`.
 
-(import (only-in :clan/poo/object .def .@ .mix object<-alist)
+(import (only-in :clan/poo/object .def .@ .has? .mix object<-alist)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/types/object-contract diagnose)
         :tao3k/kontinuum/models/spec/objects
@@ -55,20 +55,63 @@
     (if (.@ cfg explicit-rope-policy?) +wbt-meta-explicit-rope+ 0)
     (if (.@ cfg explicit-ssm-q-scale?) +wbt-meta-explicit-ssm-qs+ 0)))
 
+(def (%validate-model-profile-geometry! cfg (ctx : :string)) => :void
+  (unless (element? ModelProfileContract cfg)
+    (error ctx (diagnose ModelProfileContract cfg)))
+  (when (.has? cfg kv-block-bytes)
+    (let ((kb (.@ cfg kv-block-bytes)))
+      (unless (and (fixnum? kb) (fx> kb 0))
+        (error (string-append ctx ": kv-block-bytes must be positive") kb))))
+  (when (.has? cfg ssm-slot-bytes)
+    (let ((sb (.@ cfg ssm-slot-bytes))
+          (dec? (and (.has? cfg decoupled-ssm?) (.@ cfg decoupled-ssm?))))
+      (unless (and (fixnum? sb) (fx>= sb 0))
+        (error (string-append ctx ": ssm-slot-bytes must be non-negative") sb))
+      (when (and dec? (fx<= sb 0))
+        (error (string-append ctx ": decoupled-ssm? requires positive ssm-slot-bytes") sb))))
+  (when (.has? cfg default-spec-window)
+    (let ((sw (.@ cfg default-spec-window)))
+      (unless (and (fixnum? sw) (fx> sw 0))
+        (error (string-append ctx ": default-spec-window must be positive") sw))))
+  (when (.has? cfg default-prefill-chunk)
+    (let ((pc (.@ cfg default-prefill-chunk)))
+      (unless (and (fixnum? pc) (fx> pc 0))
+        (error (string-append ctx ": default-prefill-chunk must be positive") pc))))
+  (when (and (.has? cfg n-heads) (.has? cfg n-kv-heads))
+    (let ((nh (.@ cfg n-heads))
+          (nkv (.@ cfg n-kv-heads)))
+      (unless (and (fixnum? nh) (fx> nh 0)
+                   (fixnum? nkv) (fx> nkv 0)
+                   (fx= (fxmodulo nh nkv) 0))
+        (error (string-append ctx ": invalid GQA head divisibility") nh nkv))))
+  (void))
+
+(def (%validate-patch-alist! (patch-alist : :list)) => :void
+  (let lp ((xs patch-alist) (seen '()))
+    (unless (null? xs)
+      (let ((entry (car xs)))
+        (unless (and (pair? entry) (symbol? (car entry)))
+          (error "derive-model-profile: malformed patch entry (expected symbol . val)" entry))
+        (let ((k (car entry)))
+          (when (memq k seen)
+            (error "derive-model-profile: duplicate patch key" k))
+          (lp (cdr xs) (cons k seen))))))
+  (void))
+
 ;; Dynamic immutable config extension (for operators or self-tuning agents):
-;; mixes `patch-alist` onto `base-cfg` and enforces `ModelProfileContract`.
+;; mixes `patch-alist` onto `base-cfg` and enforces `ModelProfileContract` + geometry.
 (def (derive-model-profile base-cfg (patch-alist : :list))
-  (unless (element? ModelProfileContract base-cfg)
-    (error "Invalid base ModelProfile config" (diagnose ModelProfileContract base-cfg)))
+  (%validate-model-profile-geometry! base-cfg "Invalid base ModelProfile config")
+  (%validate-patch-alist! patch-alist)
   (let ((derived (.mix (object<-alist patch-alist) base-cfg)))
-    (unless (element? ModelProfileContract derived)
-      (error "Derived ModelProfile config violated contract" (diagnose ModelProfileContract derived)))
+    (%validate-model-profile-geometry! derived "Derived ModelProfile config violated contract")
     derived))
 
 ;; Lower any `ModelProfileContract`-conforming POO config to POO-lowered C11 wire table.
 (def (lower-model-profile cfg (generation : :fixnum)) => compiled-weight-binding-table
-  (unless (element? ModelProfileContract cfg)
-    (error "Invalid ModelProfile config" (diagnose ModelProfileContract cfg)))
+  (%validate-model-profile-geometry! cfg "Invalid ModelProfile config")
+  (when (fx< generation 0)
+    (error "lower-model-profile: negative generation" generation))
   (compile-weight-binding-table
     (.@ cfg profile-id)
     (.@ cfg attention-kind)
@@ -87,9 +130,16 @@
                        (regime : :symbol)
                        (generation : :fixnum))
   => compiled-plan
-  (unless (element? ModelProfileContract cfg)
-    (error "Invalid ModelProfile config" (diagnose ModelProfileContract cfg)))
-  (let* ((eff-layers (if (fx> n-layers 0) n-layers 1))
+  (%validate-model-profile-geometry! cfg "Invalid ModelProfile config")
+  (unless (and (fx> n-layers 0) (fx<= n-layers 256))
+    (error "lower-model-plan: n-layers must be in [1, 256]" n-layers))
+  (when (fx< generation 0)
+    (error "lower-model-plan: negative generation" generation))
+  (unless (element? PlanBackendSymbol backend)
+    (error "lower-model-plan: unsupported backend symbol" backend))
+  (unless (element? PlanRegimeSymbol regime)
+    (error "lower-model-plan: unsupported regime symbol" regime))
+  (let* ((eff-layers n-layers)
          (akind      (.@ cfg attention-kind))
          (fkind      (.@ cfg ffn-kind))
          (skind      (.@ cfg state-kind))

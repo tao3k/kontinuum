@@ -1,0 +1,36 @@
+{
+  "name": "model-profile-derivation-and-plan-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/model_profile_derivation_and_plan_safety_spec.qnt",
+  "main": "model_profile_derivation_and_plan_safety_spec",
+  "sources": [
+    "models/profile/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeLower' = if (rejectedCount < 0) true else unsafeLower,",
+    "mutant": "unsafeLower' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "decoupled-ssm-and-bounded-plan-lowering-corner",
+      "predicate": "loweredPlans >= 2 and rejectedCount >= 2 and decoupledSsm",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-layer-coercion-or-zero-ssm-slot-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-layer-coercion-or-zero-ssm-slot-bypass",
+      "traceFile": "dev/proofs/attacks/model-profile-derivation-and-plan-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -28,6 +28,10 @@
         `1 <= W <= min(n_buckets, pool_threads)` for non-empty waves.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Arm64I8mmWavePlan
 
 def q4EvenOddSlot (elem : Nat) : Nat :=
@@ -163,5 +167,91 @@ theorem wave_plan_fanout_worker_clamp_bounds (nBuckets desired poolThreads : Nat
   have hcond : ¬(nBuckets = 0 ∨ poolThreads = 0) := by omega
   simp only [hcond, ↓reduceIte, Nat.min_def, Nat.max_def]
   split <;> split <;> split <;> omega
+
+/-! ## Code-Bound Hardening & Backward-Search Refutation (`kernel/tile-lang/geometry-plans.ss`) -/
+
+def onlineAttentionPlanValid (br bc headDim bk warps : Nat) : Bool :=
+  (0 < br) && (0 < bc) && (0 < headDim) && (0 < bk) && (0 < warps) &&
+  (br % 8 == 0) && (bc % 8 == 0) && (bk % 8 == 0) &&
+  (br % warps == 0) && (headDim % bk == 0) &&
+  ((br / warps) * 2 * (headDim / bk) <= 32)
+
+def chunkRecurrentPlanValid (headDim chunkSize unrollFloat4s warps : Nat) : Bool :=
+  let regs := 4 * unrollFloat4s
+  (0 < headDim) && (0 < chunkSize) && (0 < unrollFloat4s) &&
+  (0 < warps) && (warps <= 32) &&
+  (regs <= 32) && (regs <= headDim) && (headDim % 4 == 0)
+
+theorem geometry_plans_register_ceiling_and_alignment_fail_closed :
+    onlineAttentionPlanValid 64 64 128 64 8 = true ∧
+    onlineAttentionPlanValid 64 64 256 64 8 = false ∧
+    onlineAttentionPlanValid 12 64 128 64 4 = false ∧
+    chunkRecurrentPlanValid 128 64 8 4 = true ∧
+    chunkRecurrentPlanValid 128 64 9 4 = false ∧
+    chunkRecurrentPlanValid 16 64 8 4 = false ∧
+    chunkRecurrentPlanValid 128 64 8 33 = false := by
+  decide
+
+private def buggyGeomPlanStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 32, false) => [("buildValidPlans", (1, 32, false))]
+  | (1, 32, false) => [("buggy_admit_recurrent_register_spill_and_oob_row_and_nan_fold", (1, 64, true))]
+  | _ => []
+
+private def buggyGeomPlanSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 32, false))
+    [(0, 32, false), (1, 32, false), (1, 64, true)]
+    buggyGeomPlanStep
+
+theorem backward_search_refutes_geometry_plan_register_spill :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyGeomPlanSys [(1, 64, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 32, false)
+          , steps := [("buildValidPlans", (1, 32, false)),
+                      ("buggy_admit_recurrent_register_spill_and_oob_row_and_nan_fold", (1, 64, true))] },
+          by native_decide, rfl⟩
+
+private def fixedGeomPlanStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 32, false) => [("buildValidPlans", (1, 32, false))]
+  | (1, 32, false) => [("rejectUnsafePlan", (1, 32, false))]
+  | _ => []
+
+private def fixedGeomPlanSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 32, false))
+    [(0, 32, false), (1, 32, false), (1, 64, true)]
+    fixedGeomPlanStep
+
+theorem backward_search_fixed_geometry_plan_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedGeomPlanSys [(1, 64, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedGeomPlanAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyGeomPlanSys [(1, 64, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("recurrentRegs", Lean.Json.num s.2.1),
+           ("unsafeSpill", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedGeomPlanAttackJson).isOk == true
+#guard (exportedGeomPlanAttackJson.splitOn "buggy_admit_recurrent_register_spill_and_oob_row_and_nan_fold").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  tileGeometryPlansAndRecurrentSafetyEntry
+  proves: [i8mm_q4_even_odd_bijection,
+           wave_plan_fanout_worker_clamp_bounds,
+           geometry_plans_register_ceiling_and_alignment_fail_closed,
+           backward_search_refutes_geometry_plan_register_spill,
+           backward_search_fixed_geometry_plan_exhausts]
 
 end Kontinuum.Arm64I8mmWavePlan

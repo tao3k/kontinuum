@@ -1,0 +1,32 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "capability-mop-registry-and-override-safety",
+  "name": "registered-fallback-injection-or-unregistered-provider-bypass",
+  "depth": 3,
+  "initial": {
+    "registered": false,
+    "materialized": true,
+    "overrideDepth": 0,
+    "unsafeDispatch": false
+  },
+  "steps": [
+    {
+      "action": "registerValidSlice",
+      "state": {
+        "registered": true,
+        "materialized": true,
+        "overrideDepth": 0,
+        "unsafeDispatch": false
+      }
+    },
+    {
+      "action": "buggy_inject_registered_fallback_or_default_unregistered_provider",
+      "state": {
+        "registered": true,
+        "materialized": false,
+        "overrideDepth": 1,
+        "unsafeDispatch": true
+      }
+    }
+  ]
+}
