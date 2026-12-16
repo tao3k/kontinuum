@@ -26,7 +26,8 @@
   gpu-prog-recur-restore-and-replay!
   gpu-prog-commit-wave-1cb!)
 
-(def +emmu-kv-plan-bytes+ 1120)
+(def +emmu-kv-plan-bytes+     1120)
+(def +emmu-kv-off-spine-pos0+ 1032)
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
 (def (%get-u32-le u off)
   (bitwise-ior
@@ -237,11 +238,10 @@
                 (if (< tk 0) -5
                   (let ((wrc (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk)))
                     (when (= wrc 0)
-                      (if (and (not (gpu-program-oopp-compacted? prog))
-                               (>= (%get-u32-le plan-u8 4) (gpu-program-pos prog)))
-                        (gpu-prog-bump-emuu-kv-tail-epoch! prog)
-                        (gpu-prog-bump-emuu-kv-write-epoch! prog))
-                      (gpu-prog-bump-emuu-kv-compaction-epoch! prog))
+                      (let ((sp0 (%get-u32-le plan-u8 +emmu-kv-off-spine-pos0+)))
+                        (if (or (gpu-program-oopp-compacted? prog) (<= sp0 0))
+                          (gpu-prog-invalidate-emuu-kv-from! prog 0)
+                          (gpu-prog-invalidate-emuu-kv-from! prog sp0))))
                     wrc))))))))))
 
 (def (%submit-recur-copy! prog to-snap? skip-gdn-s?)
@@ -417,9 +417,10 @@
               (nd 0) (gi 0) (qkv-i 0)
               (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
          (set! (gpu-program-last-plan-linear? prog) #f)
-         (when (or comp? (< (%get-u32-le plan-u8-opt 4) (gpu-program-pos prog)))
-           (gpu-prog-bump-emuu-kv-prefix-epoch! prog))
-         (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
+         (let ((sp0 (%get-u32-le plan-u8-opt +emmu-kv-off-spine-pos0+)))
+           (if (or comp? (<= sp0 0))
+             (gpu-prog-invalidate-emuu-kv-from! prog 0)
+             (gpu-prog-invalidate-emuu-kv-from! prog sp0)))
          (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+)
          (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 1) (vector-ref e 0)) (set! nd (+ nd 1))) rpairs)
          (do ((i 0 (+ i 1))) ((= i nops))

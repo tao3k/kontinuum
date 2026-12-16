@@ -392,5 +392,7 @@
         "epistemic-compact-focal-closure"
         "epistemic-zero-reprefill-closure"
         "epistemic-dyadic-tiered-uma-closure"
+        "epistemic-emmu-kv-slab-codec"
+        "epistemic-prefix-floor-disk-tier-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

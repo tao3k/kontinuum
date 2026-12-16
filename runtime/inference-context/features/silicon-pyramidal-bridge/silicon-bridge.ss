@@ -462,6 +462,7 @@
                         (set! blits (cons (vector vsnp src-off l.v-bid dst-off head-slice-b) blits)))))))))
           sb.layer-bufs)
         (%submit-emmu-kv-blit-batch! prog (reverse blits))
+        (gpu-prog-invalidate-emuu-kv-from! prog dst-pos)
         #t))))
 
 ;; Capture ONLY Global attention layers (`swa-win == 0`) for `[src-pos .. src-pos + tok-len)`
@@ -535,6 +536,7 @@
                           (set! blits (cons (vector vsnp src-off l.v-bid dst-off head-slice-b) blits))))))))))
           sb.layer-bufs)
         (%submit-emmu-kv-blit-batch! prog (reverse blits))
+        (gpu-prog-invalidate-emuu-kv-from! prog dst-pos)
         #t))))
 
 ;; Explicit zero-leak `EMUU-KV` GPU buffer release (Theorem 5 & `[RED-NEG 99]`).

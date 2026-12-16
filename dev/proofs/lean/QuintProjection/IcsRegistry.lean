@@ -32,12 +32,13 @@ import QuintProjection.IcsDeltaChunkInterWaveHoloSpec
 import QuintProjection.IcsDeltaCompactionFocalIsolationSpec
 import QuintProjection.IcsZeroReprefillFocalPrewarmSpec
 import QuintProjection.IcsZeroRecompileDyadicTieredUmaSpec
+import QuintProjection.IcsPrefixFloorDiskTierSlabSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (33/33 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (34/34 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -176,6 +177,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_zero_recompile_dyadic_tiered_uma_spec.qnt"
       "ics_zero_recompile_dyadic_tiered_uma_spec"
-      (fun _ => IcsZeroRecompileDyadicTieredUma.artifact) ]
+      (fun _ => IcsZeroRecompileDyadicTieredUma.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_prefix_floor_disk_tier_slab_spec.qnt"
+      "ics_prefix_floor_disk_tier_slab_spec"
+      (fun _ => IcsPrefixFloorDiskTierSlab.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

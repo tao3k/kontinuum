@@ -415,15 +415,23 @@
   (certified-super32-bank-sync-range! bank 0 0 seq-len #t))
 (def (certified-super32-bank-acknowledge-prefix-rewind! (bank : certified-super32-bank) (res-len : :fixnum)) => :void
   (using (b bank :- certified-super32-bank)
-    (let ((ep (gpu-prog-emuu-kv-write-epoch b.prog)) (cep (gpu-prog-emuu-kv-compaction-epoch b.prog)) (pep (gpu-prog-emuu-kv-prefix-epoch b.prog)))
+    (let* ((ep  (gpu-prog-emuu-kv-write-epoch b.prog))
+           (cep (gpu-prog-emuu-kv-compaction-epoch b.prog))
+           (pep (gpu-prog-emuu-kv-prefix-epoch b.prog))
+           (fl  (gpu-prog-emuu-kv-valid-prefix-floor b.prog))
+           (safe-end (fxarithmetic-shift-left (fxarithmetic-shift-right (fxmax 0 (fxmin fl res-len)) 5) 5)))
       (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length b.layers)))
         (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
-          (set! s.indexed-n-kv (fxmin s.indexed-n-kv res-len)) (set! s.env-epoch ep) (set! s.env-compaction-epoch cep) (set! s.env-prefix-epoch pep)))))
+          (set! s.indexed-n-kv (fxmin s.indexed-n-kv safe-end))
+          (set! s.env-epoch ep) (set! s.env-compaction-epoch cep) (set! s.env-prefix-epoch pep)))
+      (gpu-prog-set-emuu-kv-valid-prefix-floor! b.prog safe-end)))
   (void))
-(def (%refresh-bank-tail-epochs! (b : certified-super32-bank) (cur-ep : :fixnum) (cur-cep : :fixnum) (cur-pep : :fixnum)) => :void
+(def (%refresh-bank-tail-epochs! (b : certified-super32-bank) (cur-ep : :fixnum) (cur-cep : :fixnum) (cur-pep : :fixnum) (safe-end : :fixnum := -1)) => :void
   (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length b.layers)))
     (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
+      (when (fx>= safe-end 0) (set! s.indexed-n-kv (fxmin s.indexed-n-kv safe-end)))
       (set! s.env-epoch cur-ep) (set! s.env-compaction-epoch cur-cep) (set! s.env-prefix-epoch cur-pep)))
+  (when (fx>= safe-end 0) (gpu-prog-set-emuu-kv-valid-prefix-floor! b.prog safe-end))
   (void))
 
 (def (certified-super32-bank-reset-silicon-stats! (bank : certified-super32-bank)) => :void
@@ -452,29 +460,34 @@
              (cur-ep    (gpu-prog-emuu-kv-write-epoch b.prog))
              (cur-cep   (gpu-prog-emuu-kv-compaction-epoch b.prog))
              (cur-pep   (gpu-prog-emuu-kv-prefix-epoch b.prog))
-             ;; Theorem C-11: `ZeroUlpExactCert.` (`eps = 0`) skips envelope construction,
-             ;; so steady streaming steps MUST NOT invalidate the compiled tape (`23/1` hit!).
+             (cur-fl    (gpu-prog-emuu-kv-valid-prefix-floor b.prog))
              (uses-env? (and (fl> (cert-effective-super32-eps-mass b.certificate) 0.0)
                              (fl< (cert-effective-super32-z-alpha b.certificate) 1.0e5)))
-             (hist-b    (if (fx> seq-len 1) (fxarithmetic-shift-right (fx- seq-len 1) 5) 0))
-             (need-full?
-               (and uses-env?
-                    (fx> nl 0)
-                    (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
-                      (and (cert-admit-envelope-sync?
-                             b.certificate hist-b b.sink-blocks b.local-blocks
-                             s0.kv-bytes-per-block s0.env-bytes-per-block)
-                           (or (not (fx= s0.env-prefix-epoch cur-pep))
-                               (fx<= s0.indexed-n-kv 0)
-                               (fx> s0.indexed-n-kv seq-len)))))))
+             (pos0      (fxmax 0 (fx- seq-len 1)))
+             (hist-b    (if (fx> pos0 0) (fxarithmetic-shift-right pos0 5) 0))
+             (hist-end  (fxarithmetic-shift-left hist-b 5))
+             (allow-sk? (and uses-env? (fx> nl 0) (fx> hist-end 0)
+                             (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
+                               (cert-admit-envelope-sync?
+                                 b.certificate hist-b b.sink-blocks b.local-blocks
+                                 s0.kv-bytes-per-block s0.env-bytes-per-block)))))
         (begin
-          (cond
-            ((and need-full? (fx> seq-len 1))
-             (certified-super32-bank-sync-full! b (fx- seq-len 1)))
-            ((and uses-env? (fx> nl 0))
-             (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep)))
+          (if allow-sk?
+            (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
+              (let ((act (plan-prefix-floor-env-sync
+                           s0.indexed-n-kv cur-fl pos0 cur-pep s0.env-prefix-epoch
+                           cur-ep s0.env-epoch cur-cep s0.env-compaction-epoch)))
+                (cond
+                  ((eq? act 'full-rebuild)
+                   (certified-super32-bank-sync-full! b hist-end))
+                  ((pair? act)
+                   (certified-super32-bank-sync-range! b (:- (car act) :fixnum) (:- (cdr act) :fixnum) hist-end #f))
+                  ((eq? act 'zero-dispatch-refresh)
+                   (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep hist-end)))))
+            (when (and uses-env? (fx> nl 0))
+              (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep)))
           (set! b.active-seq-len seq-len)
-          (set! b.active-pos0 (fxmax 0 (fx- seq-len 1)))
+          (set! b.active-pos0 pos0)
           (set! b.active-batch 1)
           (set! b.active-run-lm? #t)))))
   (void))
@@ -516,6 +529,7 @@
           (let* ((cur-ep   (gpu-prog-emuu-kv-write-epoch b.prog))
                  (cur-cep  (gpu-prog-emuu-kv-compaction-epoch b.prog))
                  (cur-pep  (gpu-prog-emuu-kv-prefix-epoch b.prog))
+                 (cur-fl   (gpu-prog-emuu-kv-valid-prefix-floor b.prog))
                  (allow-sk?
                    (and uses-env? (fx> nl 0) (fx> hist-end 0)
                         (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
@@ -524,8 +538,8 @@
                             s0.kv-bytes-per-block s0.env-bytes-per-block)))))
             (when allow-sk?
               (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
-                (let ((act (plan-incremental-env-sync
-                             s0.indexed-n-kv pos0 cur-pep s0.env-prefix-epoch
+                (let ((act (plan-prefix-floor-env-sync
+                             s0.indexed-n-kv cur-fl pos0 cur-pep s0.env-prefix-epoch
                              cur-ep s0.env-epoch cur-cep s0.env-compaction-epoch)))
                   (cond
                     ((eq? act 'full-rebuild)
@@ -534,7 +548,7 @@
                      (certified-super32-bank-sync-range!
                        bank (:- (car act) :fixnum) (:- (cdr act) :fixnum) hist-end #f))
                     ((eq? act 'zero-dispatch-refresh)
-                     (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep))))))
+                     (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep hist-end))))))
             (when (not allow-sk?)
               (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep))
             (set! b.active-seq-len seq-len)
@@ -737,62 +751,41 @@
 (def (certified-super32-bank-restore-rewriter! (tenc : graph-tape-encoder) prev) => :void
   (cond
     ((and (vector? prev) (fx= (vector-length prev) 3) (eq? (vector-ref prev 0) 'certified-super32-saved))
-     (let ((pop  (vector-ref prev 1))
-           (ppre (vector-ref prev 2)))
-       (if pop
-         (graph-tape-set-op-rewriter! tenc (car pop) (cdr pop))
-         (graph-tape-clear-op-rewriter! tenc))
-       (if ppre
-         (graph-tape-set-pre-submit-hook! tenc (car ppre) (cdr ppre))
-         (graph-tape-clear-pre-submit-hook! tenc))))
-    (prev
-     (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
-     (graph-tape-clear-pre-submit-hook! tenc))
-    (else
-     (graph-tape-clear-op-rewriter! tenc)
-     (graph-tape-clear-pre-submit-hook! tenc)))
-  (graph-tape-invalidate-tapes! tenc)
-  (void))
+     (let ((pop (vector-ref prev 1)) (ppre (vector-ref prev 2)))
+       (if pop (graph-tape-set-op-rewriter! tenc (car pop) (cdr pop)) (graph-tape-clear-op-rewriter! tenc))
+       (if ppre (graph-tape-set-pre-submit-hook! tenc (car ppre) (cdr ppre)) (graph-tape-clear-pre-submit-hook! tenc))))
+    (prev (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev)) (graph-tape-clear-pre-submit-hook! tenc))
+    (else (graph-tape-clear-op-rewriter! tenc) (graph-tape-clear-pre-submit-hook! tenc)))
+  (graph-tape-invalidate-tapes! tenc) (void))
 
 (def (with-certified-super32-rewriter (tenc : graph-tape-encoder) (bank : certified-super32-bank) thunk)
   (let ((prev (certified-super32-bank-install-rewriter! tenc bank)))
-    (try
-      (thunk)
-      (finally
-        (certified-super32-bank-restore-rewriter! tenc prev)))))
+    (try (thunk) (finally (certified-super32-bank-restore-rewriter! tenc prev)))))
 
 (def (certified-super32-bank-stats (bank : certified-super32-bank)) => :list
   (using (b bank :- certified-super32-bank)
-    (let* ((n (vector-length b.layers))
-           (rw 0) (bp 0) (fb 0) (iu 0) (rb 0))
+    (let* ((n (vector-length b.layers)) (rw 0) (bp 0) (fb 0) (iu 0) (rb 0)
+           (sb (and (certified-mimo-splitk-bundle? b.splitk-bundle) (:- b.splitk-bundle certified-mimo-splitk-bundle))))
       (do ((i 0 (fx+ i 1))) ((fx>= i n))
         (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
-          (set! rw (fx+ rw s.rewritten-waves))
-          (set! bp (fx+ bp s.bypass-waves))
-          (set! fb (fx+ fb s.full-env-builds))
-          (set! iu (fx+ iu s.incr-env-updates))
+          (set! rw (fx+ rw s.rewritten-waves)) (set! bp (fx+ bp s.bypass-waves))
+          (set! fb (fx+ fb s.full-env-builds)) (set! iu (fx+ iu s.incr-env-updates))
           (set! rb (fx+ rb s.env-blocks-rebuilt))))
-      `((certificate             . ,(.@ b.certificate kind))
-        (eps-mass-bound          . ,(.@ b.certificate eps-mass-bound))
-        (global-layers           . ,n) (active-seq-len . ,b.active-seq-len)
-        (active-pos0             . ,b.active-pos0) (active-batch . ,b.active-batch)
-        (auto-waves              . ,b.auto-waves) (rewritten-waves . ,rw)
-        (batched-rewrites        . ,b.batch-rewrites) (bypass-waves . ,bp)
-        (full-env-builds         . ,fb) (incr-env-updates . ,iu) (env-blocks-rebuilt . ,rb)
-        (splitk-exact-waves      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-exact-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
-        (splitk-collective-waves . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-coll-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
-        (splitk-active-p-ex      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-active-p-ex (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
-        (splitk-active-p-mid     . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-active-p-mid (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
-        (splitk-scratch-bytes    . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle) (certified-mimo-splitk-bundle-scratch-bytes (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
-        (freed?                  . ,b.freed?)))))
+      `((certificate . ,(.@ b.certificate kind)) (eps-mass-bound . ,(.@ b.certificate eps-mass-bound))
+        (global-layers . ,n) (active-seq-len . ,b.active-seq-len) (active-pos0 . ,b.active-pos0)
+        (active-batch . ,b.active-batch) (auto-waves . ,b.auto-waves) (rewritten-waves . ,rw)
+        (batched-rewrites . ,b.batch-rewrites) (bypass-waves . ,bp) (full-env-builds . ,fb)
+        (incr-env-updates . ,iu) (env-blocks-rebuilt . ,rb)
+        (splitk-exact-waves . ,(if sb (certified-mimo-splitk-bundle-exact-waves sb) 0))
+        (splitk-collective-waves . ,(if sb (certified-mimo-splitk-bundle-coll-waves sb) 0))
+        (splitk-active-p-ex . ,(if sb (certified-mimo-splitk-bundle-active-p-ex sb) 1))
+        (splitk-active-p-mid . ,(if sb (certified-mimo-splitk-bundle-active-p-mid sb) 1))
+        (splitk-scratch-bytes . ,(if sb (certified-mimo-splitk-bundle-scratch-bytes sb) 0))
+        (freed? . ,b.freed?)))))
 
 (.def CertifiedSuper32AttentionBank.
-  lib-slot: +gqa-certified-super32-lib-slot+
-  .discover!: certified-super32-bank-discover!
-  .free!: certified-super32-bank-free!
-  .set-certificate!: certified-super32-bank-set-certificate!
-  .set-org-anchors!: certified-super32-bank-set-org-anchors!
-  .set-org-excludes!: certified-super32-bank-set-org-excludes!
-  .prepare-step!: certified-super32-bank-prepare-step!
-  .with-rewriter: with-certified-super32-rewriter
+  lib-slot: +gqa-certified-super32-lib-slot+ .discover!: certified-super32-bank-discover!
+  .free!: certified-super32-bank-free! .set-certificate!: certified-super32-bank-set-certificate!
+  .set-org-anchors!: certified-super32-bank-set-org-anchors! .set-org-excludes!: certified-super32-bank-set-org-excludes!
+  .prepare-step!: certified-super32-bank-prepare-step! .with-rewriter: with-certified-super32-rewriter
   .stats: certified-super32-bank-stats)

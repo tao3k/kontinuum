@@ -30,6 +30,7 @@
 (export
   u32-bits->f32-exact
   plan-incremental-env-sync
+  plan-prefix-floor-env-sync
   certified-wave-ctrl-total-words
   certified-write-wave-ctrl-cert-table!
   certified-upload-org-anchors-mask!
@@ -89,6 +90,39 @@
       ((fx< complete-blks hist-blks)
        (cons complete-blks hist-blks))
       ((or (not (fx= env-write-ep cur-write-ep))
+           (not (fx= env-comp-ep cur-comp-ep)))
+       'zero-dispatch-refresh)
+      (else
+       'noop))))
+
+;; Law 22 Monotonic Prefix-Floor Envelope Sync Planner (`Theorems PF-1a..1c`):
+;; Preserves `[0 .. floor(min(indexed-n-kv, valid-prefix-floor, pos0)/32))`
+;; across non-destructive `BPAT` tree compactions and cursor rewinds (`full_env_delta = 0`),
+;; while failing closed (`'full-rebuild`) on `safe-blks == 0` or `prefix-epoch` mismatch.
+(def (plan-prefix-floor-env-sync
+       (indexed-n-kv       : :fixnum)
+       (valid-prefix-floor : :fixnum)
+       (pos0               : :fixnum)
+       (cur-prefix-ep      : :fixnum)
+       (env-prefix-ep      : :fixnum)
+       (cur-write-ep       : :fixnum)
+       (env-write-ep       : :fixnum)
+       (cur-comp-ep        : :fixnum)
+       (env-comp-ep        : :fixnum))
+  (let* ((hist-blks (if (fx> pos0 0) (fxarithmetic-shift-right pos0 5) 0))
+         (safe-toks (fxmax 0 (fxmin (fxmin indexed-n-kv valid-prefix-floor) pos0)))
+         (safe-blks (fxarithmetic-shift-right safe-toks 5))
+         (safe-end  (fxarithmetic-shift-left safe-blks 5)))
+    (cond
+      ((fx<= hist-blks 0)
+       'noop)
+      ((or (fx<= safe-blks 0)
+           (not (fx= env-prefix-ep cur-prefix-ep)))
+       'full-rebuild)
+      ((fx< safe-blks hist-blks)
+       (cons safe-blks hist-blks))
+      ((or (fx> indexed-n-kv safe-end)
+           (not (fx= env-write-ep cur-write-ep))
            (not (fx= env-comp-ep cur-comp-ep)))
        'zero-dispatch-refresh)
       (else
@@ -252,6 +286,9 @@
               #f
               (let ((rc (gpu-prog-wait-ticket! prog tk)))
                 (gpu-prog-release-tickets! prog)
+                (when (= rc 0)
+                  (let ((synced-end (fxarithmetic-shift-left (fxarithmetic-shift-right seq-len 5) 5)))
+                    (gpu-prog-set-emuu-kv-valid-prefix-floor! prog synced-end)))
                 (= rc 0)))))))))
 
 (.def CertifiedEnvelopeSync.
@@ -259,4 +296,5 @@
   implementation-name: 'dual-epoch-monotonic-tail-range-and-zero-dispatch-refresh
   zero-ulp-exact?:     #t
   .plan-sync:          plan-incremental-env-sync
+  .plan-prefix-floor:  plan-prefix-floor-env-sync
   .dispatch-range!:    certified-env-dispatch-range-1cb!)

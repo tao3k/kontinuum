@@ -32,6 +32,7 @@
         "epistemic-compaction-focal-policy"
         "epistemic-zero-reprefill-prewarm-policy"
         "epistemic-dyadic-tiered-uma-policy"
+        "epistemic-prefix-floor-tiered-disk-policy"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"

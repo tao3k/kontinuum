@@ -2,21 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; 100% Pure-Scheme Zero-Graph GPU Program & Execution State
-;;; (`runtime/decode/device-program.ss`).
-;;;
-;;; Formal Feature Name:        'blind-device-tape-actuator
-;;; Formal Implementation Name: 'zero-graph-pure-scheme-ir-and-blind-tape-ffi
-;;;
-;;; Replaces ALL deleted C/ObjC computation-graph machinery (`metal_graph_exec.m`,
-;;; `metal_graph_actuator.m` graph/wave/recurrent state, `kont_mg_op_kind_t`,
-;;; `kont_mg_ple_host_t`):
-;;;   - Owns all buffers, weight dtypes, op IR vectors, KV/recurrent snapshot
-;;;     maps, dynamic PSO caches, PLE N-gram host lookup, and wave cursors in
-;;;     pure Gerbil Scheme.
-;;;   - Talks to hardware ONLY through the minimal zero-graph primitives in
-;;;     `csrc/ffi-gpu-device.ss` (`alloc/read/write/copy`, `load_library`,
-;;;     `compile_pso`, `resolve_pso`, `submit_tape`, `poll/wait_ticket`).
+;;; Zero-Graph Pure-Scheme GPU Program & Execution State (`runtime/decode/device-program.ss`).
+;;; Feature: 'blind-device-tape-actuator | Impl: 'zero-graph-pure-scheme-ir-and-blind-tape-ffi
+;;; Owns buffers, dtypes, ops, KV/recurrent snapshots, PSO caches, PLE lookup & wave cursors;
+;;; talks to hardware only via `BlindGpuDeviceCap.` (`alloc/read/write/copy/pso/submit_tape`).
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
@@ -77,6 +66,7 @@
   gpu-prog-write-u8!
   gpu-prog-write-u32!
   gpu-prog-write-f32!
+  gpu-prog-read-u8!
   gpu-prog-read-u32!
   gpu-prog-read-f32!
   gpu-prog-submit-tape!
@@ -119,6 +109,7 @@
   gpu-prog-emuu-kv-write-epoch gpu-prog-bump-emuu-kv-write-epoch! gpu-prog-bump-emuu-kv-tail-epoch!
   gpu-prog-emuu-kv-compaction-epoch gpu-prog-bump-emuu-kv-compaction-epoch!
   gpu-prog-emuu-kv-prefix-epoch gpu-prog-bump-emuu-kv-prefix-epoch!
+  gpu-prog-emuu-kv-valid-prefix-floor gpu-prog-set-emuu-kv-valid-prefix-floor! gpu-prog-invalidate-emuu-kv-from!
   gpu-prog-set-stage-slot!
   f32->u32-bits)
 
@@ -223,8 +214,8 @@
    oopp-state-buf layer-emuu-kv-pos oopp-compacted? oopp-layer-meta oopp-attn-lidx tmp-oopp-pos-u32
    ;; N=2 async double-buffered staging banks (`slot 0` primary / `slot 1` alt) + max H cache
    toks-buf-alt plan-buf-alt oopp-state-buf-alt stage-slot max-moe-h has-moe? last-plan-linear?
-   ;; Monotonic KV write, compaction & prefix-invalidation epochs (appended at tail for ABI!)
-   emuu-kv-write-epoch emuu-kv-compaction-epoch emuu-kv-prefix-epoch)
+   ;; Monotonic KV epochs + prefix-floor watermark (appended at tail for ABI!)
+   emuu-kv-write-epoch emuu-kv-compaction-epoch emuu-kv-prefix-epoch emuu-kv-valid-prefix-floor)
   transparent: #t)
 
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
@@ -272,7 +263,7 @@
                 (create-shared-encoder-cell 'gpu-program-shared-encoder)
                 init-b
                 -1 (make-u32vector 64 0) #f #f '#() (make-u32vector init-b 0)
-                -1 -1 -1 0 0 #f #f 1 1 1))
+                -1 -1 -1 0 0 #f #f 1 1 1 0))
            (toks-b  (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (toks-b1 (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (plan-b  (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
@@ -490,16 +481,12 @@
     (%write-blit-copy! tape 0 src-b dst-b nb src-off dst-off)
     (gpu-prog-submit-tape! prog tape 1)))
 
-(def (gpu-prog-write-u8! prog bid off u8 nb)
-  (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off u8 nb))
-(def (gpu-prog-write-u32! prog bid off u32 cnt)
-  (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off u32 (* cnt 4)))
-(def (gpu-prog-write-f32! prog bid off f32 cnt)
-  (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off f32 (* cnt 4)))
-(def (gpu-prog-read-u32! prog bid off u32 cnt)
-  (blind-gpu-dev-read-buf! (gpu-program-dev prog) bid off u32 (* cnt 4)))
-(def (gpu-prog-read-f32! prog bid off f32 cnt)
-  (blind-gpu-dev-read-buf! (gpu-program-dev prog) bid off f32 (* cnt 4)))
+(def (gpu-prog-write-u8! prog bid off u8 nb) (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off u8 nb))
+(def (gpu-prog-write-u32! prog bid off u32 cnt) (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off u32 (* cnt 4)))
+(def (gpu-prog-write-f32! prog bid off f32 cnt) (blind-gpu-dev-write-buf! (gpu-program-dev prog) bid off f32 (* cnt 4)))
+(def (gpu-prog-read-u8! prog bid off u8 nb) (blind-gpu-dev-read-buf! (gpu-program-dev prog) bid off u8 nb))
+(def (gpu-prog-read-u32! prog bid off u32 cnt) (blind-gpu-dev-read-buf! (gpu-program-dev prog) bid off u32 (* cnt 4)))
+(def (gpu-prog-read-f32! prog bid off f32 cnt) (blind-gpu-dev-read-buf! (gpu-program-dev prog) bid off f32 (* cnt 4)))
 
 (def (gpu-prog-submit-tape! prog tape-u8 nd (mark-recur-saved 0))
   (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape-u8 nd)))
@@ -559,6 +546,7 @@
 
 (def (gpu-prog-reset! prog)
   (set! (gpu-program-pos prog) 0)
+  (set! (gpu-program-emuu-kv-valid-prefix-floor prog) 0)
   (gpu-prog-bump-emuu-kv-write-epoch! prog)
   (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
   (gpu-prog-bump-emuu-kv-prefix-epoch! prog)
@@ -660,19 +648,29 @@
 (def (gpu-prog-bump-emuu-kv-prefix-epoch! prog) => :fixnum
   (let ((nxt (fx+ (:- (gpu-program-emuu-kv-prefix-epoch prog) :fixnum) 1)))
     (set! (gpu-program-emuu-kv-prefix-epoch prog) nxt) nxt))
+(def (gpu-prog-emuu-kv-valid-prefix-floor prog) => :fixnum (:- (gpu-program-emuu-kv-valid-prefix-floor prog) :fixnum))
+(def (gpu-prog-set-emuu-kv-valid-prefix-floor! prog v) => :fixnum
+  (let ((nv (fxmax 0 (:- v :fixnum)))) (set! (gpu-program-emuu-kv-valid-prefix-floor prog) nv) nv))
+(def (gpu-prog-invalidate-emuu-kv-from! prog dst-pos) => :fixnum
+  (let ((dp (:- dst-pos :fixnum)))
+    (if (or (fx<= dp 0) (gpu-program-oopp-compacted? prog))
+      (begin (set! (gpu-program-emuu-kv-valid-prefix-floor prog) 0)
+             (gpu-prog-bump-emuu-kv-write-epoch! prog) (gpu-prog-bump-emuu-kv-compaction-epoch! prog) 0)
+      (let ((nf (fxmin (:- (gpu-program-emuu-kv-valid-prefix-floor prog) :fixnum) dp)))
+        (set! (gpu-program-emuu-kv-valid-prefix-floor prog) nf)
+        (gpu-prog-bump-emuu-kv-tail-epoch! prog) (gpu-prog-bump-emuu-kv-compaction-epoch! prog) nf))))
 
 (def (gpu-prog-pos prog) (gpu-program-pos prog))
 (def (gpu-prog-set-pos! prog np)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
-    (let* ((old (gpu-program-pos prog))
-           (lkv (gpu-program-layer-emuu-kv-pos prog))
-           (len (u32vector-length lkv)))
+    (let* ((old (gpu-program-pos prog)) (lkv (gpu-program-layer-emuu-kv-pos prog)) (len (u32vector-length lkv)))
       (set! (gpu-program-pos prog) np)
-      (if (or (= np 0) (< np old))
-        (begin
-          (gpu-prog-bump-emuu-kv-write-epoch! prog)
-          (gpu-prog-bump-emuu-kv-compaction-epoch! prog))
-        (gpu-prog-bump-emuu-kv-tail-epoch! prog))
+      (cond
+        ((or (= np 0) (gpu-program-oopp-compacted? prog))
+         (gpu-prog-invalidate-emuu-kv-from! prog 0))
+        ((< np old)
+         (gpu-prog-invalidate-emuu-kv-from! prog np))
+        (else (gpu-prog-bump-emuu-kv-tail-epoch! prog)))
       (cond
         ((= np 0)
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i 0))
@@ -714,20 +712,16 @@
     (if comp?
       (begin
         (set! (gpu-program-oopp-compacted? prog) #t)
-        (gpu-prog-bump-emuu-kv-write-epoch! prog)
-        (gpu-prog-bump-emuu-kv-compaction-epoch! prog))
+        (gpu-prog-invalidate-emuu-kv-from! prog 0))
       (gpu-prog-bump-emuu-kv-tail-epoch! prog))))
 (def (gpu-prog-snapshot-oopp-cursors prog)
-  (let* ((src (gpu-program-layer-emuu-kv-pos prog))
-         (len (u32vector-length src))
-         (cp  (make-u32vector len 0)))
+  (let* ((src (gpu-program-layer-emuu-kv-pos prog)) (len (u32vector-length src)) (cp (make-u32vector len 0)))
     (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! cp i (u32vector-ref src i)))
     (values (gpu-program-pos prog) cp (gpu-program-oopp-compacted? prog))))
 (def (gpu-prog-restore-oopp-cursors! prog np lkv-snap compacted?)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
     (set! (gpu-program-pos prog) np)
-    (gpu-prog-bump-emuu-kv-write-epoch! prog)
-    (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
+    (gpu-prog-invalidate-emuu-kv-from! prog 0)
     (let ((dst (gpu-program-layer-emuu-kv-pos prog)))
       (if (u32vector? lkv-snap)
         (let ((n (min (u32vector-length dst) (u32vector-length lkv-snap))))

@@ -144,8 +144,8 @@
     (%put-u32-le! buf 12 plen)
     (do ((i 0 (fx+ i 1))) ((fx>= i 32))
       (u8vector-set! buf (fx+ 32 i) (u8vector-ref dg i)))
-    (do ((i 0 (fx+ i 1))) ((fx>= i plen))
-      (u8vector-set! buf (fx+ +KSLAB-HDR+ i) (u8vector-ref payload i)))
+    (when (fx> plen 0)
+      (subu8vector-move! payload 0 plen buf +KSLAB-HDR+))
     (values buf (hex-encode dg))))
 
 (def (%decode-kslab-verified (raw : :u8vector))
