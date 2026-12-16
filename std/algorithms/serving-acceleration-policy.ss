@@ -46,7 +46,10 @@
   speculative-cold-suffix-min-n
   speculative-cold-suffix-wave-admissible?
   exact-pruner-wave-admissible?
-  dense-pvm-live-profile)
+  dense-pvm-live-profile
+  spec-tree-topological-fast-path-admissible?
+  stratum-turn-boundaries-admissible?
+  stratum-turn-boundary-offset-valid?)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -733,3 +736,51 @@
   (if (and q4gpu-attached? (not has-moe?))
     'direct-proj
     'disabled))
+
+;; Constitutional `54.02` Topological Spec-Tree Fast-Path Gate (`SAC-41`):
+;; admits O(n) single-pass bitmask ancestor & retraction-cone certification
+;; (proved bit-for-bit equivalent to `:gerbil-ascent` Semi-Naive Datalog in
+;; `LiveServingDecodeEfficiencySafety.lean`) strictly when `1 <= n <= 64`,
+;; `parents[0] == -1`, every `i in [1..n-1]` satisfies `0 <= parents[i] < i`,
+;; and every retracted seed lies in `[0..n-1]`. Any cyclic, forward-edge, or
+;; malformed graph fails closed to full `:gerbil-ascent` Datalog.
+(def (spec-tree-topological-fast-path-admissible?
+       (n-nodes : :fixnum)
+       (root-parent : :fixnum)
+       (all-parents-backward? : :boolean)
+       (all-retracted-in-range? : :boolean)) => :boolean
+  (and (fx>= n-nodes 1)
+       (fx<= n-nodes 64)
+       (fx= root-parent -1)
+       all-parents-backward?
+       all-retracted-in-range?))
+
+;; Constitutional Law 25/26 Stratum-Turn Boundary Extraction Gate (`SAC-42`):
+;; enables exact cumulative-turn LCP stratum boundary extraction for
+;; `CertifiedSuper32` hardware `anchor_mask` projection strictly when a wire
+;; payload contains `>= 2` strata, `total-toks > 1`, and `1 <= max-anchors <= 64`.
+(def (stratum-turn-boundaries-admissible?
+       (n-turns : :fixnum)
+       (total-toks : :fixnum)
+       (max-anchors : :fixnum)) => :boolean
+  (and (fx>= n-turns 2)
+       (fx> total-toks 1)
+       (fx>= max-anchors 1)
+       (fx<= max-anchors 64)))
+
+;; Constitutional Law 25/26 Stratum-Turn Interior Offset Guard (`SAC-43`):
+;; enforces strictly interior, strictly monotonic, capacity-bounded stratum
+;; boundary offsets (`0 < tok-off`, `prev-off < tok-off < total-toks`,
+;; `emitted-count < max-anchors`) so zero out-of-range or zombie anchors enter
+;; Host-RAM spine ledgers or `CertifiedSuper32` `anchor_mask`.
+(def (stratum-turn-boundary-offset-valid?
+       (tok-off : :fixnum)
+       (prev-off : :fixnum)
+       (total-toks : :fixnum)
+       (emitted-count : :fixnum)
+       (max-anchors : :fixnum)) => :boolean
+  (and (fx> tok-off 0)
+       (fx> tok-off prev-off)
+       (fx< tok-off total-toks)
+       (fx>= emitted-count 0)
+       (fx< emitted-count max-anchors)))

@@ -29,7 +29,12 @@
                  spine-slab-restore-admissible?
                  spine-slab-topology-certify-zero-drift?
                  spine-slab-topology-fingerprint-match?
-                 spine-slab-mt-anchor-spill-admissible?)
+                 spine-slab-mt-anchor-spill-admissible?
+                 stratum-turn-boundaries-admissible?
+                 stratum-turn-boundary-offset-valid?)
+        (only-in :tao3k/kontinuum/models/mtl-graph/dsl
+                 mg-parse-turns-wire
+                 model-session-encode-chat-tokens)
         (only-in :tao3k/kontinuum/runtime/decode/device-program
                  gpu-prog-oopp-compacted?
                  gpu-prog-restore-oopp-cursors!)
@@ -118,7 +123,8 @@
    slab-evictions-b
    slab-faults-b
    slab-zero-drift-cert-b
-   slab-drift-rejects-b)
+   slab-drift-rejects-b
+   stratum-bnds-proj-b)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#slot-spine-slab-ledger)
@@ -130,6 +136,7 @@
   (make-slot-spine-slab-ledger
     (fxmax 1 max-branches) 0 '()
     (max 0 max-slab-host-bytes) '() 0
+    (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -263,6 +270,38 @@
                 (set! lg.branches (cons new-e lg.branches))))))
         (values bnds (fxmax saved-toks best-l))))))
 
+;; Law 25/26 (`SAC-42`/`SAC-43`): Extract exact interior stratum-turn token
+;; boundaries from compiled `turns-wire` (non-prefix `context_graph` C4 MRO
+;; cones, C4 `agent_shield` 4-stratum prompts, and multi-turn spines) via
+;; cumulative-turn prefix LCP against `prompt-toks` (`0` GPU waves, `0` hardcoded
+;; template offsets, strictly bounded by `max-anchors`).
+(def (%extract-stratum-turn-boundaries
+       (lg : slot-spine-slab-ledger) rt-opt (turns-str : :string) (think? : :boolean)
+       (prompt-toks : :list) (total-toks : :fixnum) (max-anchors : :fixnum)) => :list
+  (if (or (not rt-opt) (not (string? turns-str)) (fx<= (string-length turns-str) 0) (null? prompt-toks))
+    '()
+    (with-catch
+      (lambda (e) (%slab-record-fault! lg "stratum-boundaries" e) '())
+      (lambda ()
+        (let* ((turns (mg-parse-turns-wire turns-str))
+               (nt    (if (list? turns) (length turns) 0)))
+          (if (not (stratum-turn-boundaries-admissible? nt total-toks max-anchors))
+            '()
+            (let ((p1 (string (integer->char 1)))
+                  (p2 (string (integer->char 2))))
+              (let lp ((xs turns) (rem (fx- nt 1)) (wire "") (prev 0) (cnt 0) (acc '()))
+                (if (or (fx<= rem 0) (null? xs) (fx>= cnt max-anchors))
+                  (reverse acc)
+                  (let* ((t     (car xs))
+                         (role  (if (and (pair? t) (string? (car t))) (:- (car t) :string) "user"))
+                         (body  (if (and (pair? t) (string? (cdr t))) (:- (cdr t) :string) ""))
+                         (nwire (string-append wire p1 role p2 body))
+                         (ptoks (model-session-encode-chat-tokens rt-opt nwire think?))
+                         (off   (if (list? ptoks) (%list-lcp ptoks prompt-toks) 0)))
+                    (if (stratum-turn-boundary-offset-valid? off prev total-toks cnt max-anchors)
+                      (lp (cdr xs) (fx- rem 1) nwire off (fx+ cnt 1) (cons off acc))
+                      (lp (cdr xs) (fx- rem 1) nwire prev cnt acc))))))))))))
+
 (def (slot-spine-slab-ledger-sync-anchors!
        ledger c4-opt
        (req-slot : :fixnum) (live-slot : :fixnum)
@@ -270,25 +309,34 @@
        (prompt-toks : :list) (extra-boundaries : :list)
        (saved-toks : :fixnum) (total-toks : :fixnum)
        (evict-pending? : :boolean)
-       (max-anchors : :fixnum := 16)) => :fixnum
+       (max-anchors : :fixnum := 16)
+       rt-opt: (rt-opt #f)
+       turns-str: (turns-str : :string := "")
+       think?: (think? : :boolean := #f)) => :fixnum
   (if (not (slot-spine-slab-ledger? ledger))
     (slot-natural-fork-sync-stratum-anchors!
       c4-opt extra-boundaries saved-toks total-toks max-anchors
       req-slot: req-slot live-slot: live-slot
       req-epoch: req-epoch live-epoch: live-epoch
       evict-pending?: evict-pending?)
-    (let-values (((bnds _lcp)
-                  (slot-spine-slab-ledger-record-and-project!
-                    ledger req-slot live-slot req-epoch live-epoch
-                    prompt-toks extra-boundaries saved-toks total-toks evict-pending?)))
-      (let ((pinned (slot-natural-fork-sync-stratum-anchors!
-                      c4-opt bnds saved-toks total-toks max-anchors
-                      req-slot: req-slot live-slot: live-slot
-                      req-epoch: req-epoch live-epoch: live-epoch
-                      evict-pending?: evict-pending?)))
-        (atomic-fxbox-set! (slot-spine-slab-ledger-anchors-pinned-b ledger)
-                           pinned (memory-order release))
-        pinned))))
+    (let* ((turn-bnds (%extract-stratum-turn-boundaries
+                        ledger rt-opt turns-str think? prompt-toks total-toks max-anchors))
+           (all-extra (if (pair? turn-bnds) (append extra-boundaries turn-bnds) extra-boundaries)))
+      (when (pair? turn-bnds)
+        (atomic-fxbox-fetch-add! (slot-spine-slab-ledger-stratum-bnds-proj-b ledger)
+                                 (length turn-bnds) (memory-order acquire-release)))
+      (let-values (((bnds _lcp)
+                    (slot-spine-slab-ledger-record-and-project!
+                      ledger req-slot live-slot req-epoch live-epoch
+                      prompt-toks all-extra saved-toks total-toks evict-pending?)))
+        (let ((pinned (slot-natural-fork-sync-stratum-anchors!
+                        c4-opt bnds saved-toks total-toks max-anchors
+                        req-slot: req-slot live-slot: live-slot
+                        req-epoch: req-epoch live-epoch: live-epoch
+                        evict-pending?: evict-pending?)))
+          (atomic-fxbox-set! (slot-spine-slab-ledger-anchors-pinned-b ledger)
+                             pinned (memory-order release))
+          pinned)))))
 
 (def (%slab-record-fault! (lg : slot-spine-slab-ledger) (label : :string) err) => :void
   (atomic-fxbox-fetch-add! (slot-spine-slab-ledger-slab-faults-b lg) 1 (memory-order acquire-release))
@@ -613,4 +661,5 @@
         (slab-evictions             . ,(atomic-fxbox-ref lg.slab-evictions-b (memory-order acquire)))
         (slab-faults                . ,(atomic-fxbox-ref lg.slab-faults-b (memory-order acquire)))
         (slab-zero-drift-certified  . ,(atomic-fxbox-ref lg.slab-zero-drift-cert-b (memory-order acquire)))
-        (slab-drift-rejects         . ,(atomic-fxbox-ref lg.slab-drift-rejects-b (memory-order acquire)))))))
+        (slab-drift-rejects         . ,(atomic-fxbox-ref lg.slab-drift-rejects-b (memory-order acquire)))
+        (stratum-boundaries-projected . ,(atomic-fxbox-ref lg.stratum-bnds-proj-b (memory-order acquire)))))))

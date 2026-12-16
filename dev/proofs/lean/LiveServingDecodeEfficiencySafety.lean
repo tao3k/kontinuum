@@ -269,4 +269,198 @@ theorem safe_decode_efficiency_exhausts_all_bad_states :
        .badFullPvmDenseB1Regression] 4 16 =
     .exhausted 3 := rfl
 
+/-! ## 4. Topological Spec-Tree Fast-Path Equivalence & Stratum-Boundary Guards (`SAC-41..43`) -/
+
+/-- Pure SSOT mirror of `spec-tree-topological-fast-path-admissible?` (`SAC-41`). -/
+def specTreeTopologicalFastPathAdmissible
+    (nNodes : Nat) (rootParent : Int)
+    (allParentsBackward allRetractedInRange : Bool) : Bool :=
+  decide (1 ≤ nNodes) && decide (nNodes ≤ 64) &&
+  decide (rootParent = -1) && allParentsBackward && allRetractedInRange
+
+/-- Pure SSOT mirror of `stratum-turn-boundaries-admissible?` (`SAC-42`). -/
+def stratumTurnBoundariesAdmissible
+    (nTurns totalToks maxAnchors : Nat) : Bool :=
+  decide (2 ≤ nTurns) && decide (1 < totalToks) &&
+  decide (1 ≤ maxAnchors) && decide (maxAnchors ≤ 64)
+
+/-- Pure SSOT mirror of `stratum-turn-boundary-offset-valid?` (`SAC-43`). -/
+def stratumTurnBoundaryOffsetValid
+    (tokOff prevOff totalToks emittedCount maxAnchors : Nat) : Bool :=
+  decide (0 < tokOff) && decide (prevOff < tokOff) &&
+  decide (tokOff < totalToks) && decide (emittedCount < maxAnchors)
+
+/-- Strict backward-topological parent invariant for speculative DAGs (`0 ≤ p(i) < i`). -/
+def IsBackwardTopo (n : Nat) (p : Nat → Nat) : Prop :=
+  ∀ i, 1 ≤ i → i < n → p i < i
+
+/-- Exact Datalog `ancestor(child, anc)` closure from `runtime/decode/causal-spec.ss`. -/
+inductive DatalogAncestor (n : Nat) (p : Nat → Nat) : Nat → Nat → Prop where
+  | direct {c : Nat} (hc1 : 1 ≤ c) (hcn : c < n) :
+      DatalogAncestor n p c (p c)
+  | trans {c a : Nat} (hc1 : 1 ≤ c) (hcn : c < n)
+      (h : DatalogAncestor n p (p c) a) :
+      DatalogAncestor n p c a
+
+/-- Exact Datalog `retracted_cone(x)` closure from `runtime/decode/causal-spec.ss`. -/
+inductive DatalogRetracted (n : Nat) (p : Nat → Nat) (seed : Nat → Prop) : Nat → Prop where
+  | base {x : Nat} (hxn : x < n) (hs : seed x) :
+      DatalogRetracted n p seed x
+  | step {c : Nat} (hc1 : 1 ≤ c) (hcn : c < n)
+      (hp : DatalogRetracted n p seed (p c)) :
+      DatalogRetracted n p seed c
+
+/-- Single-pass `O(n)` bitmask ancestor check (`mask[i] = (1 <<< i) | mask[p(i)]`). -/
+def fastAnc (p : Nat → Nat) (c a : Nat) : Bool :=
+  if _hc : c = 0 then
+    decide (a = 0)
+  else
+    decide (a = c) || fastAnc p (min (p c) (c - 1)) a
+termination_by c
+
+/-- Single-pass `O(n)` downward retraction-cone check (`ret[i] = seed[i] || ret[p(i)]`). -/
+def fastRet (p : Nat → Nat) (seed : Nat → Bool) (c : Nat) : Bool :=
+  if _hc : c = 0 then
+    seed 0
+  else
+    seed c || fastRet p seed (min (p c) (c - 1))
+termination_by c
+
+/-- Theorem LDE-12 (Strict Index Descent): Every `:gerbil-ascent` Datalog `ancestor`
+pair in a backward-topological tree strictly decreases node indices (`a < c`). -/
+theorem backward_topo_ancestor_strictly_decreasing
+    {n : Nat} {p : Nat → Nat} (hTopo : IsBackwardTopo n p)
+    {c a : Nat} (hAnc : DatalogAncestor n p c a) : a < c := by
+  induction hAnc with
+  | direct hc1 hcn => exact hTopo _ hc1 hcn
+  | trans hc1 hcn _ ih => exact Nat.lt_trans ih (hTopo _ hc1 hcn)
+
+/-- Theorem LDE-13 (Zero Cycles): A backward-topological speculative tree has
+provably empty Datalog `cycle_node` (`¬ DatalogAncestor n p x x` for all `x`). -/
+theorem backward_topo_zero_cycles
+    {n : Nat} {p : Nat → Nat} (hTopo : IsBackwardTopo n p) (x : Nat) :
+    ¬ DatalogAncestor n p x x := by
+  intro hCyc
+  have hLt := backward_topo_ancestor_strictly_decreasing hTopo hCyc
+  omega
+
+/-- Theorem LDE-14 (Exact Bitmask Ancestor Equivalence, `SAC-41`): For EVERY
+backward-topological tree of arbitrary size `n`, single-pass `fastAnc` agrees
+bit-for-bit with `(a = c ∨ DatalogAncestor n p c a)`. -/
+theorem fastAnc_iff_self_or_datalogAncestor
+    {n : Nat} {p : Nat → Nat} (hTopo : IsBackwardTopo n p) :
+    ∀ c, c < n → ∀ a, fastAnc p c a = true ↔ (a = c ∨ DatalogAncestor n p c a) := by
+  intro c
+  induction c using Nat.strongRecOn with
+  | ind c ih =>
+    intro hcn a
+    by_cases hc0 : c = 0
+    · subst hc0
+      rw [fastAnc]
+      simp only [↓reduceDIte, decide_eq_true_eq]
+      constructor
+      · intro hEq; exact Or.inl hEq
+      · intro hOr
+        rcases hOr with rfl | hAnc
+        · rfl
+        · cases hAnc with
+          | direct hc1 _ => omega
+          | trans hc1 _ _ => omega
+    · have hc1 : 1 ≤ c := by omega
+      have hpc : p c < c := hTopo c hc1 hcn
+      have hmin : min (p c) (c - 1) = p c := by omega
+      rw [fastAnc]
+      simp only [hc0, ↓reduceDIte, hmin, Bool.or_eq_true, decide_eq_true_eq]
+      have hIh := ih (p c) hpc (Nat.lt_trans hpc hcn) a
+      constructor
+      · intro h
+        rcases h with rfl | hRec
+        · exact Or.inl rfl
+        · rcases hIh.mp hRec with rfl | hAncP
+          · exact Or.inr (DatalogAncestor.direct hc1 hcn)
+          · exact Or.inr (DatalogAncestor.trans hc1 hcn hAncP)
+      · intro h
+        rcases h with rfl | hAnc
+        · exact Or.inl rfl
+        · right
+          cases hAnc with
+          | direct _ _ => exact hIh.mpr (Or.inl rfl)
+          | trans _ _ hP => exact hIh.mpr (Or.inr hP)
+
+/-- Theorem LDE-15 (Exact Downward Retraction Equivalence, `SAC-41`): For EVERY
+backward-topological tree of arbitrary size `n`, single-pass `fastRet` agrees
+bit-for-bit with Datalog `retracted_cone`. -/
+theorem fastRet_iff_datalogRetracted
+    {n : Nat} {p : Nat → Nat} {seed : Nat → Bool} (hTopo : IsBackwardTopo n p) :
+    ∀ c, c < n → (fastRet p seed c = true ↔ DatalogRetracted n p (fun x => seed x = true) c) := by
+  intro c
+  induction c using Nat.strongRecOn with
+  | ind c ih =>
+    intro hcn
+    by_cases hc0 : c = 0
+    · subst hc0
+      rw [fastRet]
+      simp only [↓reduceDIte]
+      constructor
+      · intro hs; exact DatalogRetracted.base hcn hs
+      · intro hRet
+        cases hRet with
+        | base _ hs => exact hs
+        | step hc1 _ _ => omega
+    · have hc1 : 1 ≤ c := by omega
+      have hpc : p c < c := hTopo c hc1 hcn
+      have hmin : min (p c) (c - 1) = p c := by omega
+      rw [fastRet]
+      simp only [hc0, ↓reduceDIte, hmin, Bool.or_eq_true]
+      have hIh := ih (p c) hpc (Nat.lt_trans hpc hcn)
+      constructor
+      · intro h
+        rcases h with hs | hRec
+        · exact DatalogRetracted.base hcn hs
+        · exact DatalogRetracted.step hc1 hcn (hIh.mp hRec)
+      · intro hRet
+        cases hRet with
+        | base _ hs => exact Or.inl hs
+        | step _ _ hP => exact Or.inr (hIh.mpr hP)
+
+/-- Theorem LDE-16 (`SAC-41` Fail-Closed Gate): Any empty/oversized tree, bad root,
+non-backward/cyclic edge, or out-of-range retracted seed rejects the fast path and
+falls back to full `:gerbil-ascent` Semi-Naive Datalog. -/
+theorem specTreeFastPath_fail_closed
+    (nNodes : Nat) (rootParent : Int) (allParentsBackward allRetractedInRange : Bool)
+    (hBad : nNodes = 0 ∨ nNodes > 64 ∨ rootParent ≠ -1 ∨
+            allParentsBackward = false ∨ allRetractedInRange = false) :
+    specTreeTopologicalFastPathAdmissible
+      nNodes rootParent allParentsBackward allRetractedInRange = false := by
+  unfold specTreeTopologicalFastPathAdmissible
+  rcases hBad with h0 | h64 | hR | hP | hS
+  · simp [h0]
+  · have : ¬ (nNodes ≤ 64) := by omega
+    simp [this]
+  · simp [hR]
+  · simp [hP]
+  · simp [hS]
+
+/-- Theorem LDE-17 (`SAC-42`): Stratum-turn boundary extraction activates strictly for
+multi-stratum payloads (`≥ 2` turns), non-trivial token spans (`totalToks > 1`),
+and bounded hardware anchor capacity (`1 ≤ maxAnchors ≤ 64`). -/
+theorem stratumTurnBoundaries_requires_multi_turn_bounded
+    (nTurns totalToks maxAnchors : Nat)
+    (hOk : stratumTurnBoundariesAdmissible nTurns totalToks maxAnchors = true) :
+    2 ≤ nTurns ∧ 1 < totalToks ∧ 1 ≤ maxAnchors ∧ maxAnchors ≤ 64 := by
+  unfold stratumTurnBoundariesAdmissible at hOk
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hOk
+  omega
+
+/-- Theorem LDE-18 (`SAC-43`): Every accepted stratum-turn boundary offset is strictly
+interior (`0 < tokOff < totalToks`), strictly monotonic (`prevOff < tokOff`), and
+strictly within the hardware anchor budget (`emittedCount < maxAnchors`). -/
+theorem stratumTurnBoundaryOffset_strictly_interior_monotonic_bounded
+    (tokOff prevOff totalToks emittedCount maxAnchors : Nat)
+    (hOk : stratumTurnBoundaryOffsetValid tokOff prevOff totalToks emittedCount maxAnchors = true) :
+    0 < tokOff ∧ prevOff < tokOff ∧ tokOff < totalToks ∧ emittedCount < maxAnchors := by
+  unfold stratumTurnBoundaryOffsetValid at hOk
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hOk
+  omega
+
 end Kontinuum.LiveServingDecodeEfficiency

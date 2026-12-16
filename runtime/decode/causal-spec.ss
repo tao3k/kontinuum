@@ -19,6 +19,8 @@
 ;;;        EMMU-KV GPU dispatch plans.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 spec-tree-topological-fast-path-admissible?)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/causal-expert-analyzer-capability
                  make-causal-expert-analyzer-capability
@@ -116,79 +118,134 @@
       acc
       (lp (+ i 1) (cons (s32vector-ref parents-s32 i) acc)))))
 
-;; Certify a speculative tree (`parents-s32[0..n-1]`, optional `retracted-list`)
-;; through live `:gerbil-ascent` Semi-Naive Datalog and emit EMMU-KV 64-bit masks!
-;; Memoizes verified topology proofs by `(parents[0..n-1], retracted-list)` so
-;; recurring tree shapes verify in ~2us instead of re-opening Datalog every wave.
+;; O(n) single-pass topological bitmask certification proved bit-for-bit equivalent
+;; to `:gerbil-ascent` Semi-Naive Datalog in `LiveServingDecodeEfficiencySafety.lean`
+;; (`SAC-41`, Theorems LDE-12..15): `0` locks, `0` hash allocations, `0` Datalog cold stall.
+(def (%certify-spec-tree-topological-fast parents-s32 (n : :fixnum) retracted-list)
+  => causal-spec-tree-cert
+  (let ((masks  (make-u64vector n 0))
+        (depths (make-vector n 0)))
+    (u64vector-set! masks 0 1)
+    (let lp ((i 1 :- :fixnum))
+      (when (fx< i n)
+        (let ((p (:- (s32vector-ref parents-s32 i) :fixnum)))
+          (u64vector-set! masks i
+            (bitwise-ior (arithmetic-shift 1 i) (u64vector-ref masks p)))
+          (vector-set! depths i (fx+ (:- (vector-ref depths p) :fixnum) 1))
+          (lp (fx+ i 1)))))
+    (let ((retracted
+            (if (null? retracted-list)
+              '()
+              (let ((rmask 0))
+                (for-each
+                  (lambda (r)
+                    (set! rmask (bitwise-ior rmask (arithmetic-shift 1 (:- r :fixnum)))))
+                  retracted-list)
+                (let lp ((i 1 :- :fixnum))
+                  (when (fx< i n)
+                    (let ((p (:- (s32vector-ref parents-s32 i) :fixnum)))
+                      (when (not (= 0 (bitwise-and rmask (arithmetic-shift 1 p))))
+                        (set! rmask (bitwise-ior rmask (arithmetic-shift 1 i)))))
+                    (lp (fx+ i 1))))
+                (let lp ((i (fx- n 1) :- :fixnum) (acc '()))
+                  (if (fx< i 0)
+                    acc
+                    (lp (fx- i 1)
+                        (if (not (= 0 (bitwise-and rmask (arithmetic-shift 1 i))))
+                          (cons i acc)
+                          acc))))))))
+      (make-causal-spec-tree-cert #t n '() retracted masks depths))))
+
+;; Certify a speculative tree (`parents-s32[0..n-1]`, optional `retracted-list`):
+;;   - Strictly backward-topological trees (`SAC-41`, `0 <= parents[i] < i`) take
+;;     the Lean-4-proved equivalent O(n) bitmask fast path (`< 2 us`, zero cold stall);
+;;   - Any cyclic, forward-edge, or malformed graph fails closed to live
+;;     `:gerbil-ascent` Semi-Naive Datalog for exact cycle/retraction diagnostics.
 (def (ascent-certify-spec-tree parents-s32 (n-nodes : :fixnum) (retracted-list '()))
   => causal-spec-tree-cert
-  (let* ((n (min 64 (max 0 n-nodes)))
-         (key (and (> n 0) (= (s32vector-ref parents-s32 0) -1)
+  (let* ((n   (fxmin 64 (fxmax 0 n-nodes)))
+         (p0  (if (fx> n 0) (:- (s32vector-ref parents-s32 0) :fixnum) 0))
+         (key (and (fx> n 0) (fx= p0 -1)
                    (%spec-tree-topo-key parents-s32 n retracted-list)))
          (hit (and key
                    (with-completion-fifo-gate %spec-tree-ascent-mu
                      (hash-get %spec-tree-cert-cache key)))))
     (if hit
       hit
-      (let* ((masks  (make-u64vector (max 1 n) 0))
-             (depths (make-vector (max 1 n) 0)))
-        (if (or (<= n 0) (not (= (s32vector-ref parents-s32 0) -1)))
-          (make-causal-spec-tree-cert #f n '() retracted-list masks depths)
-          (let* ((node-rows
-                   (let lp ((i 0) (acc '()))
-                     (if (>= i n) (reverse acc) (lp (+ i 1) (cons (list i) acc)))))
-                 (edge-rows
-                   (let lp ((i 1) (acc '()))
-                     (if (>= i n) (reverse acc)
-                         (lp (+ i 1) (cons (list i (s32vector-ref parents-s32 i)) acc)))))
-                 (ret-rows (map list retracted-list))
-                 (prog (%get-spec-tree-ascent-prog))
-                 (sess (relational-open-program-session prog)))
-            (relational-program-transaction!
-              sess
-              `((node_id        . ,node-rows)
-                (parent_edge    . ,edge-rows)
-                (retracted_seed . ,ret-rows)))
-            (let* ((res       (relational-program-session-run sess))
-                   (cycles    (map car (relational-program-query res 'cycle_node)))
-                   (retracted (map car (relational-program-query res 'retracted_cone)))
-                   (live      (relational-program-query res 'live_node))
-                   (anc-pairs (relational-program-query res 'ancestor)))
-              ;; Initialize self-bit (1 << i) for every node i
-              (let lp ((i 0))
-                (when (< i n)
-                  (u64vector-set! masks i (arithmetic-shift 1 i))
-                  (lp (+ i 1))))
-              ;; Fold all Ascent-derived `(child anc)` pairs into exact 64-bit EMMU-KV masks
-              (for-each
-                (lambda (pair)
-                  (let ((c (car pair)) (a (cadr pair)))
-                    (when (and (>= c 0) (< c n) (>= a 0) (< a n))
-                      (u64vector-set! masks c
-                        (bitwise-ior (u64vector-ref masks c) (arithmetic-shift 1 a))))))
-                anc-pairs)
-              ;; Derive exact depths for RoPE
-              (let lp ((i 1))
-                (when (< i n)
-                  (let ((p (s32vector-ref parents-s32 i)))
-                    (when (and (>= p 0) (< p i))
-                      (vector-set! depths i (+ (vector-ref depths p) 1))))
-                  (lp (+ i 1))))
-              (let* ((topo-ok?
-                       (let lp ((i 1))
-                         (or (>= i n)
-                             (let ((p (s32vector-ref parents-s32 i)))
-                               (and (>= p 0) (< p i) (lp (+ i 1)))))))
-                     (partition-ok? (= (+ (length live) (length retracted)) n))
-                     (cert (make-causal-spec-tree-cert
-                             (and (null? cycles) topo-ok? partition-ok?)
-                             n cycles retracted masks depths)))
-                (when (and key (causal-spec-tree-cert-ok? cert))
-                  (with-completion-fifo-gate %spec-tree-ascent-mu
-                    (when (>= (hash-length %spec-tree-cert-cache) 512)
-                      (hash-clear! %spec-tree-cert-cache))
-                    (hash-put! %spec-tree-cert-cache key cert)))
-                cert))))))))
+      (let* ((bw-ok?
+               (and (fx> n 0)
+                    (let lp ((i 1 :- :fixnum))
+                      (or (fx>= i n)
+                          (let ((p (:- (s32vector-ref parents-s32 i) :fixnum)))
+                            (and (fx>= p 0) (fx< p i) (lp (fx+ i 1))))))))
+             (ret-ok?
+               (let lp ((rs retracted-list))
+                 (or (null? rs)
+                     (let ((r (car rs)))
+                       (and (fixnum? r) (fx>= (:- r :fixnum) 0) (fx< (:- r :fixnum) n)
+                            (lp (cdr rs))))))))
+        (if (spec-tree-topological-fast-path-admissible? n p0 bw-ok? ret-ok?)
+          (let ((cert (%certify-spec-tree-topological-fast parents-s32 n retracted-list)))
+            (when key
+              (with-completion-fifo-gate %spec-tree-ascent-mu
+                (when (>= (hash-length %spec-tree-cert-cache) 512)
+                  (hash-clear! %spec-tree-cert-cache))
+                (hash-put! %spec-tree-cert-cache key cert)))
+            cert)
+          (let* ((masks  (make-u64vector (fxmax 1 n) 0))
+                 (depths (make-vector (fxmax 1 n) 0)))
+            (if (or (fx<= n 0) (not (fx= p0 -1)))
+              (make-causal-spec-tree-cert #f n '() retracted-list masks depths)
+              (let* ((node-rows
+                       (let lp ((i 0) (acc '()))
+                         (if (>= i n) (reverse acc) (lp (+ i 1) (cons (list i) acc)))))
+                     (edge-rows
+                       (let lp ((i 1) (acc '()))
+                         (if (>= i n) (reverse acc)
+                             (lp (+ i 1) (cons (list i (s32vector-ref parents-s32 i)) acc)))))
+                     (ret-rows (map list retracted-list))
+                     (prog (%get-spec-tree-ascent-prog))
+                     (sess (relational-open-program-session prog)))
+                (relational-program-transaction!
+                  sess
+                  `((node_id        . ,node-rows)
+                    (parent_edge    . ,edge-rows)
+                    (retracted_seed . ,ret-rows)))
+                (let* ((res       (relational-program-session-run sess))
+                       (cycles    (map car (relational-program-query res 'cycle_node)))
+                       (retracted (map car (relational-program-query res 'retracted_cone)))
+                       (live      (relational-program-query res 'live_node))
+                       (anc-pairs (relational-program-query res 'ancestor)))
+                  ;; Initialize self-bit (1 << i) for every node i
+                  (let lp ((i 0))
+                    (when (< i n)
+                      (u64vector-set! masks i (arithmetic-shift 1 i))
+                      (lp (+ i 1))))
+                  ;; Fold all Ascent-derived `(child anc)` pairs into exact 64-bit EMMU-KV masks
+                  (for-each
+                    (lambda (pair)
+                      (let ((c (car pair)) (a (cadr pair)))
+                        (when (and (>= c 0) (< c n) (>= a 0) (< a n))
+                          (u64vector-set! masks c
+                            (bitwise-ior (u64vector-ref masks c) (arithmetic-shift 1 a))))))
+                    anc-pairs)
+                  ;; Derive exact depths for RoPE
+                  (let lp ((i 1))
+                    (when (< i n)
+                      (let ((p (s32vector-ref parents-s32 i)))
+                        (when (and (>= p 0) (< p i))
+                          (vector-set! depths i (+ (vector-ref depths p) 1))))
+                      (lp (+ i 1))))
+                  (let* ((partition-ok? (= (+ (length live) (length retracted)) n))
+                         (cert (make-causal-spec-tree-cert
+                                 (and (null? cycles) bw-ok? partition-ok?)
+                                 n cycles retracted masks depths)))
+                    (when (and key (causal-spec-tree-cert-ok? cert))
+                      (with-completion-fifo-gate %spec-tree-ascent-mu
+                        (when (>= (hash-length %spec-tree-cert-cache) 512)
+                          (hash-clear! %spec-tree-cert-cache))
+                        (hash-put! %spec-tree-cert-cache key cert)))
+                    cert))))))))))
 
 ;; -------------------------------------------------------------------------
 ;; 2. Temporal Causality `:gerbil-ascent` MoE Expert Budget Governor

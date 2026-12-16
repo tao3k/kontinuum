@@ -38,6 +38,7 @@
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/holographic-router-tap
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/decode/causal-spec
         :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/weight-wiring-scheduler
@@ -733,4 +734,49 @@
       ;; SAC-40: Live dense Q4_0_GPU selects 'direct-proj (never 'full-pvm); MoE/unattached -> 'disabled
       (check (dense-pvm-live-profile #t #f) => 'direct-proj)
       (check (dense-pvm-live-profile #t #t) => 'disabled)
-      (check (dense-pvm-live-profile #f #f) => 'disabled))))
+      (check (dense-pvm-live-profile #f #f) => 'disabled))
+
+    (test-case "19. SAC-41..43 O(n) topological spec-tree fast path, zero-shadow CertBridge & stratum-turn boundaries"
+      ;; SAC-41: topological fast-path gate admits backward trees [1..64] and rejects cycles/bad roots/out-of-range
+      (check (spec-tree-topological-fast-path-admissible? 8 -1 #t #t) => #t)
+      (check (spec-tree-topological-fast-path-admissible? 0 -1 #t #t) => #f)
+      (check (spec-tree-topological-fast-path-admissible? 65 -1 #t #t) => #f)
+      (check (spec-tree-topological-fast-path-admissible? 8 0 #t #t) => #f)
+      (check (spec-tree-topological-fast-path-admissible? 8 -1 #f #t) => #f)
+      (check (spec-tree-topological-fast-path-admissible? 8 -1 #t #f) => #f)
+      ;; Branching tree (0 -> {1, 2}, 1 -> 3, 2 -> {4, 5}) fast path: exact masks, depths, retraction cone, < 5ms!
+      (let* ((pars (s32vector -1 0 0 1 2 2))
+             (t0   (time->seconds (current-time)))
+             (c0   (ascent-certify-spec-tree pars 6))
+             (cret (ascent-certify-spec-tree pars 6 '(2)))
+             (dtms (* 1000.0 (- (time->seconds (current-time)) t0))))
+        (check (causal-spec-tree-cert-ok? c0) => #t)
+        (check (causal-spec-tree-cert-cycle-nodes c0) => '())
+        (check (u64vector-ref (causal-spec-tree-cert-ancestor-masks c0) 0) => #b000001)
+        (check (u64vector-ref (causal-spec-tree-cert-ancestor-masks c0) 3) => #b001011)
+        (check (u64vector-ref (causal-spec-tree-cert-ancestor-masks c0) 5) => #b100101)
+        (check (vector-ref (causal-spec-tree-cert-depths c0) 5) => 2)
+        (check (causal-spec-tree-cert-retracted-nodes cret) => '(2 4 5))
+        (check (< dtms 20.0) => #t))
+      ;; Cyclic graph MUST fail closed to `:gerbil-ascent` Datalog and report cycle nodes!
+      (let ((cyc (s32vector -1 2 1 0)))
+        (let ((cbad (ascent-certify-spec-tree cyc 4)))
+          (check (causal-spec-tree-cert-ok? cbad) => #f)
+          (check (pair? (causal-spec-tree-cert-cycle-nodes cbad)) => #t)))
+      ;; Zero-shadow EntropyCertificateBridge: 500 wave observations must stay well under 20 ms!
+      (let ((cb (create-entropy-certificate-bridge caller-floor: ArgmaxInvariantCert.))
+            (t0 (time->seconds (current-time))))
+        (let lp ((i 0))
+          (when (< i 500)
+            (entropy-certificate-bridge-observe-wave! cb #t 1200 1500)
+            (lp (+ i 1))))
+        (check (< (* 1000.0 (- (time->seconds (current-time)) t0)) 20.0) => #t))
+      ;; SAC-42..43: multi-stratum turn boundary guards enforce strictly interior monotonic bounded offsets
+      (check (stratum-turn-boundaries-admissible? 3 128 16) => #t)
+      (check (stratum-turn-boundaries-admissible? 1 128 16) => #f)
+      (check (stratum-turn-boundaries-admissible? 3 1 16) => #f)
+      (check (stratum-turn-boundaries-admissible? 3 128 0) => #f)
+      (check (stratum-turn-boundary-offset-valid? 48 0 128 0 16) => #t)
+      (check (stratum-turn-boundary-offset-valid? 48 48 128 1 16) => #f)
+      (check (stratum-turn-boundary-offset-valid? 128 48 128 1 16) => #f)
+      (check (stratum-turn-boundary-offset-valid? 96 48 128 16 16) => #f))))

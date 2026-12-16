@@ -734,17 +734,16 @@
 
 ;; Law 25/26 multi-branch Host-RAM stratum-spine & Super32 anchor sync (`SAC-22`/`SAC-25`).
 (def (full-rt-worker-sync-spine-anchors-locked!
-       (st : full-rt-worker-ctx) (req-slot : :fixnum) (saved-toks : :fixnum) (total-toks : :fixnum)) => :fixnum
-  (let* ((rt   (full-rt-worker-ctx-rt st))
-         (pids (if rt (model-session-last-prompt-ids rt) '()))
+       (st : full-rt-worker-ctx) (req-slot : :fixnum) (saved-toks : :fixnum) (total-toks : :fixnum)
+       (turns-str : :string := "") (think? : :boolean := #f)) => :fixnum
+  (let* ((rt   (full-rt-worker-ctx-rt st)) (pids (if rt (model-session-last-prompt-ids rt) '()))
          (ack  (full-rt-worker-ctx-prefix-evict-ack st))
          (evp? (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b st) (memory-order acquire)) :fixnum) ack))))
     (slot-spine-slab-ledger-sync-anchors!
       (full-rt-worker-ctx-spine-slab-ledger st) (full-rt-worker-ctx-c4-stack st)
-      req-slot (full-rt-worker-ctx-active-slot st) ack ack
-      (if (list? pids) pids '())
+      req-slot (full-rt-worker-ctx-active-slot st) ack ack (if (list? pids) pids '())
       (list (length (full-rt-worker-ctx-prefix-pf-toks st)) (length (full-rt-worker-ctx-mt-pf-toks st)))
-      saved-toks total-toks evp?)))
+      saved-toks total-toks evp? 16 rt-opt: rt turns-str: turns-str think?: think?)))
 
 ;; Return active slot's persistent TraceJitWaveBridge, rebuilding fail-closed on scope mismatch.
 (def (full-rt-worker-ensure-trace-jit-locked! (st : full-rt-worker-ctx))
