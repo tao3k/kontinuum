@@ -420,6 +420,12 @@ def _print_acceleration_summary(base_url: str) -> None:
     swp = accel.get("swap_guard")
     if isinstance(swp, dict):
         parts.append(f"swap=({swp.get('swap_mb', 0)}MiB, p={swp.get('pressure', 0)})")
+    tc = accel.get("tape_cache")
+    if isinstance(tc, dict):
+        hits = tc.get("hits", 0)
+        misses = tc.get("misses", 0)
+        pct = tc.get("hit_rate_pct", 100.0)
+        parts.append(f"tape=({hits}/{hits + misses} {pct:.1f}%, miss={misses})")
     wire = accel.get("weight_wiring")
     if isinstance(wire, dict):
         res_n = wire.get("resumes", 0)

@@ -29,12 +29,8 @@
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl current-enable-thinking?)
         :tao3k/kontinuum/runtime/decode/types
         (only-in :tao3k/kontinuum/runtime/decode/device-program
-                 gpu-prog-pos gpu-prog-max-seq gpu-prog-op-count gpu-prog-has-recurrent?
-                 gpu-program-weight-dtypes gpu-program-n-weights
-                 gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
-                 gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-                 graph-tape-compile-or-patch-range!)
+                 gpu-prog-pos gpu-prog-max-seq
+                 gpu-program-weight-dtypes gpu-program-n-weights)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
                  c4-rewriter-stack-active-logit-entropy-sensor c4-rewriter-stack-active-certified-super32
@@ -44,6 +40,7 @@
                  create-entropy-certificate-bridge entropy-certificate-bridge-reset!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate ArgmaxInvariantCert.)
         "worker-acceleration-telemetry.ss"
+        "slot-tape-prewarm-bridge.ss"
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
@@ -197,33 +194,6 @@
             (let ((tt (vector-ref wd i)))
               (lp (fx+ i 1) (if (memv tt acc) acc (cons tt acc))))))))))
 
-(def (%prewarm-slot-tapes! prog tenc)
-  (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
-    (when (fx> nops 0)
-      (let ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
-            (old-save (gpu-program-wave-save-recur-in? prog))
-            (old-ro   (gpu-program-wave-gdn-readonly? prog)))
-        (with-catch
-          (lambda (e)
-            (display "[full-rt-worker] warm PSO pre-resolve warning: " (host-console-error-port))
-            (display-exception e (host-console-error-port)))
-          (lambda ()
-            (dynamic-wind
-              void
-              (lambda ()
-                (let ((warm! (lambda (b lm? sv? ro)
-                               (set! (gpu-program-wave-save-recur-in? prog) sv?)
-                               (set! (gpu-program-wave-gdn-readonly? prog) ro)
-                               (graph-tape-compile-or-patch-range! tenc 0 nops b 0 lm? 0))))
-                  (warm! 1 #t #f 0)
-                  (warm! 16 #f #f 0)
-                  (for-each (lambda (b) (warm! b #t has-rec? (if has-rec? 1 0))) '(2 4 8))
-                  (when has-rec?
-                    (for-each (lambda (b) (warm! b #t #t 2)) '(2 4 8)))))
-              (lambda ()
-                (set! (gpu-program-wave-save-recur-in? prog) old-save)
-                (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))))))
-
 (def (%ensure-slot-backend-locked! (st : full-rt-worker-ctx) strat (use-span? : :boolean)
                                    (allow-sync-pack? : :boolean := #f))
   (or (full-rt-worker-ctx-backend st)
@@ -239,7 +209,8 @@
                        (c4-rewriter-stack-attach-live-four-dim!
                          c4 prog tenc (%live-avail-ram-mb) 8192
                          allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
-               (_pw  (%prewarm-slot-tapes! prog tenc))
+               (_pw  (unless allow-sync-pack?
+                       (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: #f)))
                (act  (make-metal-wave-actuator prog))
                (b    (make-actuator-decode-backend
                        act
@@ -600,7 +571,7 @@
                                  (cb-opt    (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                  (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st))
                                                          ((swp prs) (%live-swap-pressure)))
-                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs)))
+                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog))))
                                  (meta-len  (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn

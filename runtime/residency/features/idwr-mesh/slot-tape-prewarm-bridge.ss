@@ -1,0 +1,231 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge
+;;;
+;;; Constitutional Law 21 Compile-Only Zero-Recompile Slot Tape Pre-Warming Bridge:
+;;;   - Invokes `mimo-coalescer-prewarm-tapes!` over dyadic prefill widths
+;;;     `{1, 2, 4, 8, 16, 32, 64}` (`prefill-audit-exact? in {#f, #t}`) and
+;;;     mode-tagged `CertifiedSuper32` + Split-K decode widths `{1, 2, 4, 8}`
+;;;     (`pos0 in {256, 1088, 1536}` and linear `B = 1`),
+;;;   - Pre-compiles recurrent-GDN speculative verify/commit templates
+;;;     (`save-recur-in? = #t`, `gdn-readonly in {1, 2}`, `B in {2, 4, 8}`),
+;;;   - Executes ZERO GPU compute waves, ZERO dummy decode tokens, ZERO KV
+;;;     position mutation (`gpu-prog-pos` invariant), and restores all
+;;;     `CertifiedSuper32` & `gpu-program` state via `dynamic-wind`.
+;;;
+;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO raw mutexes, ZERO raw boxes.
+
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/decode/device-program
+                 gpu-prog-op-count gpu-prog-has-recurrent? gpu-prog-batch-cap
+                 gpu-prog-ensure-batch-capacity! gpu-program-has-moe?
+                 gpu-program-max-moe-h gpu-program-moe-tmp-bytes gpu-program-moe-tmp-bytes-set!
+                 gpu-program-moe-tmp-buf gpu-program-moe-tmp-buf-set!
+                 gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
+                 gpu-prog-emuu-kv-write-epoch gpu-prog-emuu-kv-compaction-epoch
+                 gpu-program-last-plan-linear? gpu-program-last-plan-linear?-set!
+                 gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
+                 gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!)
+        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
+                 prefill-audit-exact? set-prefill-audit-exact!)
+        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+                 graph-tape-encoder graph-tape-compile-or-patch-range!
+                 graph-tape-encoder-tape-cache
+                 graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
+        (only-in :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
+                 certified-mimo-splitk-bundle certified-mimo-splitk-bundle?
+                 certified-mimo-splitk-bundle-active-splitk? certified-mimo-splitk-bundle-active-splitk?-set!
+                 certified-mimo-splitk-bundle-active-p-ex certified-mimo-splitk-bundle-active-p-ex-set!
+                 certified-mimo-splitk-bundle-active-p-mid certified-mimo-splitk-bundle-active-p-mid-set!
+                 certified-mimo-splitk-bundle-cls-p-ex certified-mimo-splitk-bundle-cls-p-mid
+                 certified-mimo-bundle-prepare-wave!)
+        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+                 certified-super32-bank certified-super32-bank?
+                 certified-super32-layer-slot certified-super32-bank-sync-rw-tag!)
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
+        (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
+                 mimo-coalescer-prewarm-tapes!)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
+                 host-console-error-port))
+
+(export
+  slot-super32-with-prewarm-mode!
+  slot-prewarm-zero-recompile-tapes!
+  slot-prewarm-after-upgrade!
+  slot-prewarm-fault-count
+  reset-slot-prewarm-fault-count!)
+
+(def %slot-prewarm-faults (make-atomic-fxbox 0))
+(def (slot-prewarm-fault-count) => :fixnum
+  (atomic-fxbox-ref %slot-prewarm-faults (memory-order acquire)))
+(def (reset-slot-prewarm-fault-count!) => :void
+  (atomic-fxbox-set! %slot-prewarm-faults 0 (memory-order release))
+  (void))
+
+;; Compile-only `CertifiedSuper32` mode-tag wrapper (`Law 21 Theorem ZR-1b`):
+;; temporarily exposes exact `Super32` + `Split-K` `rw-tag` state during
+;; `mimo-coalescer-prewarm-tapes!` with ZERO GPU submits and ZERO KV mutation.
+(def (slot-super32-with-prewarm-mode!
+       (bk : certified-super32-bank) (tenc : graph-tape-encoder)
+       (run-lm? : :boolean) (lin-b1? : :boolean) (bw : :fixnum) (pos-h : :fixnum) thunk)
+  (using (b bk :- certified-super32-bank)
+    (let* ((old-lm b.active-run-lm?) (old-lin b.last-b1-linear?)
+           (old-p0 b.active-pos0)    (old-sl b.active-seq-len) (old-b b.active-batch)
+           (old-pl (gpu-program-last-plan-linear? b.prog))
+           (nl     (vector-length b.layers))
+           (saved  (make-vector nl #f))
+           (mb     (and (certified-mimo-splitk-bundle? b.splitk-bundle)
+                        (:- b.splitk-bundle certified-mimo-splitk-bundle)))
+           (old-sk (and mb (vector (certified-mimo-splitk-bundle-active-splitk? mb)
+                                   (certified-mimo-splitk-bundle-active-p-ex mb)
+                                   (certified-mimo-splitk-bundle-active-p-mid mb)
+                                   (u32vector-copy (certified-mimo-splitk-bundle-cls-p-ex mb))
+                                   (u32vector-copy (certified-mimo-splitk-bundle-cls-p-mid mb))))))
+      (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+        (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
+          (vector-set! saved i (vector s.env-epoch s.env-compaction-epoch s.indexed-n-kv))))
+      (dynamic-wind
+        (lambda ()
+          (set! b.active-run-lm? run-lm?) (set! b.last-b1-linear? lin-b1?)
+          (set! b.active-pos0 pos-h)      (set! b.active-seq-len (fx+ pos-h bw))
+          (set! b.active-batch bw)        (set! (gpu-program-last-plan-linear? b.prog) lin-b1?)
+          (when (and run-lm? (fx> pos-h 0))
+            (let ((cep (gpu-prog-emuu-kv-write-epoch b.prog))
+                  (ccp (gpu-prog-emuu-kv-compaction-epoch b.prog)))
+              (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+                (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
+                  (set! s.env-epoch cep) (set! s.env-compaction-epoch ccp) (set! s.indexed-n-kv pos-h)))))
+          (when (and mb run-lm? (fx> nl 0))
+            (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
+              (certified-mimo-bundle-prepare-wave!
+                mb bw (fx+ pos-h bw) (fxarithmetic-shift-right pos-h 5)
+                b.sink-blocks b.local-blocks s0.h-q s0.h-kv s0.head-dim)))
+          (certified-super32-bank-sync-rw-tag! bk tenc run-lm?))
+        thunk
+        (lambda ()
+          (set! b.active-run-lm? old-lm) (set! b.last-b1-linear? old-lin)
+          (set! b.active-pos0 old-p0)    (set! b.active-seq-len old-sl)
+          (set! b.active-batch old-b)    (set! (gpu-program-last-plan-linear? b.prog) old-pl)
+          (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+            (let ((sv (vector-ref saved i)))
+              (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
+                (set! s.env-epoch (vector-ref sv 0))
+                (set! s.env-compaction-epoch (vector-ref sv 1))
+                (set! s.indexed-n-kv (vector-ref sv 2)))))
+          (when (and mb old-sk)
+            (set! (certified-mimo-splitk-bundle-active-splitk? mb) (vector-ref old-sk 0))
+            (set! (certified-mimo-splitk-bundle-active-p-ex mb)    (vector-ref old-sk 1))
+            (set! (certified-mimo-splitk-bundle-active-p-mid mb)   (vector-ref old-sk 2))
+            (let ((cex (vector-ref old-sk 3)) (cmid (vector-ref old-sk 4)))
+              (do ((k 0 (fx+ k 1))) ((fx>= k 5))
+                (u32vector-set! (certified-mimo-splitk-bundle-cls-p-ex mb) k (u32vector-ref cex k))
+                (u32vector-set! (certified-mimo-splitk-bundle-cls-p-mid mb) k (u32vector-ref cmid k)))))
+          (certified-super32-bank-sync-rw-tag! bk tenc old-lm))))))
+
+;; Compile-only Law 21 dyadic prefill + mode-tagged decode + recurrent speculative prewarm.
+;; When `full-splitk?` is `#t` (quiescent `/warm` or post-arena-upgrade), invokes full
+;; `mimo-coalescer-prewarm-tapes!` across all Split-K & prefill-audit tracks; when `#f`
+;; (cold first turn), compiles only the active live serving dyadic set (`audit = #f`,
+;; `pos0 = 256` + linear `B = 1` + recurrent `ro in {1, 2}`) to minimize cold TTFT.
+(def (slot-prewarm-zero-recompile-tapes! prog tenc (c4-opt #f) (widths '(1 2 4 8))
+                                         full-splitk?: (full-splitk? : :boolean := #t)) => :fixnum
+  (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+    (if (fx<= nops 0)
+      0
+      (:- (with-catch
+        (lambda (e)
+          (atomic-fxbox-fetch-add! %slot-prewarm-faults 1 (memory-order acquire-release))
+          (display "[slot-tape-prewarm] warning: " (host-console-error-port))
+          (display-exception e (host-console-error-port))
+          0)
+        (lambda ()
+          (let* ((cs32    (and (c4-rewriter-stack? c4-opt)
+                               (c4-rewriter-stack-active-certified-super32 c4-opt)))
+                 (mode-fn (and (certified-super32-bank? cs32)
+                               (lambda (rlm? lin? bw pos-h th)
+                                 (slot-super32-with-prewarm-mode!
+                                   (:- cs32 certified-super32-bank) tenc rlm? lin? bw pos-h th))))
+                 (run-m   (lambda (rlm? lin? bw pos-h th)
+                            (if (procedure? mode-fn) (mode-fn rlm? lin? bw pos-h th) (th))))
+                 (ncmp    0))
+            (if full-splitk?
+              (set! ncmp (mimo-coalescer-prewarm-tapes!
+                           prog tenc widths with-decode-mode-fn: mode-fn))
+              (let ((old-save (gpu-program-wave-save-recur-in? prog))
+                    (old-ro   (gpu-program-wave-gdn-readonly? prog))
+                    (old-pa   (prefill-audit-exact?))
+                    (pre-cap  (fxmax 64 (gpu-prog-batch-cap prog))))
+                (gpu-prog-ensure-batch-capacity! prog pre-cap)
+                (when (gpu-program-has-moe? prog)
+                  (let* ((mh   (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
+                         (need (fx* pre-cap 8 mh 4)))
+                    (when (fx> need (gpu-program-moe-tmp-bytes prog))
+                      (let ((old (gpu-program-moe-tmp-buf prog))
+                            (nb  (gpu-prog-alloc-raw-buf! prog need 1)))
+                        (set! (gpu-program-moe-tmp-buf prog) nb)
+                        (set! (gpu-program-moe-tmp-bytes prog) need)
+                        (when (fx>= old 0) (gpu-prog-free-buf! prog old))))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    (set! (gpu-program-wave-save-recur-in? prog) #f)
+                    (set! (gpu-program-wave-gdn-readonly? prog) 0)
+                    (set-prefill-audit-exact! #f)
+                    (run-m #f #f 64 0
+                      (lambda ()
+                        (for-each
+                          (lambda (pb)
+                            (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                            (set! ncmp (fx+ ncmp 1)))
+                          '(1 2 4 8 16 32 64))))
+                    (for-each
+                      (lambda (bw)
+                        (run-m #t #f bw 256
+                          (lambda ()
+                            (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
+                            (set! ncmp (fx+ ncmp 1))))
+                        (when (and (fx= bw 1) (procedure? mode-fn))
+                          (run-m #t #t 1 256
+                            (lambda ()
+                              (graph-tape-compile-or-patch-range! tenc 0 nops 1 256 #t 0)
+                              (set! ncmp (fx+ ncmp 1))))))
+                      widths))
+                  (lambda ()
+                    (set-prefill-audit-exact! old-pa)
+                    (set! (gpu-program-wave-save-recur-in? prog) old-save)
+                    (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))
+            (when (and (gpu-prog-has-recurrent? prog) #t)
+              (let ((old-save (gpu-program-wave-save-recur-in? prog))
+                    (old-ro   (gpu-program-wave-gdn-readonly? prog)))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    (for-each
+                      (lambda (ro)
+                        (set! (gpu-program-wave-save-recur-in? prog) #t)
+                        (set! (gpu-program-wave-gdn-readonly? prog) ro)
+                        (for-each
+                          (lambda (bw)
+                            (when (fx> bw 1)
+                              (run-m #t #f bw 256
+                                (lambda ()
+                                  (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
+                                  (set! ncmp (fx+ ncmp 1))))))
+                          widths))
+                      '(1 2)))
+                  (lambda ()
+                    (set! (gpu-program-wave-save-recur-in? prog) old-save)
+                    (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))))
+            ;; Zero post-prewarm hit/miss counters so live serving telemetry reports
+            ;; strictly post-prewarm tape cache hits and misses (`0` misses = 100%).
+            (set! (graph-tape-encoder-cache-hits tenc) 0)
+            (set! (graph-tape-encoder-cache-misses tenc) 0)
+            ncmp))) :fixnum))))
+
+(def (slot-prewarm-after-upgrade! prog tenc c4-opt (upgraded? : :boolean)) => :fixnum
+  (if (or upgraded? (fx= (hash-length (graph-tape-encoder-tape-cache tenc)) 0))
+    (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8) full-splitk?: #t)
+    0))

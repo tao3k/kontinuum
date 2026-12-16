@@ -33,7 +33,9 @@
         (only-in :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
                  entropy-certificate-bridge? entropy-certificate-bridge-stats)
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
-                 trace-jit-wave-bridge? trace-jit-bridge-stats))
+                 trace-jit-wave-bridge? trace-jit-bridge-stats)
+        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+                 graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses))
 
 (export
   worker-collect-acceleration-json
@@ -67,7 +69,8 @@
                                        (resumes : :fixnum := 0)
                                        (cbridge-opt #f)
                                        (swap-mb : :fixnum := 0)
-                                       (pressure : :fixnum := 0))
+                                       (pressure : :fixnum := 0)
+                                       (tenc-opt #f))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -150,6 +153,13 @@
                        ("resumes" resumes)))
          (swap-h (hash ("swap_mb" (fxmax 0 swap-mb))
                        ("pressure" (fxmax 0 pressure))))
+         (tape-h (if (graph-tape-encoder? tenc-opt)
+                   (let* ((h   (graph-tape-encoder-cache-hits tenc-opt))
+                          (m   (graph-tape-encoder-cache-misses tenc-opt))
+                          (tot (fx+ h m))
+                          (pct (if (fx> tot 0) (%round2 (fl/ (fl* (exact->inexact h) 100.0) (exact->inexact tot))) 100.0)))
+                     (hash ("hits" h) ("misses" m) ("hit_rate_pct" pct)))
+                   #f))
          (root   (hash ("active_layers" layers)
                        ("weight_wiring" wire-h)
                        ("swap_guard" swap-h))))
@@ -158,6 +168,7 @@
     (when gov-h  (hash-put! root "entropy_governor" gov-h))
     (when tjit-h (hash-put! root "trace_jit" tjit-h))
     (when holo-h (hash-put! root "holographic_moe" holo-h))
+    (when tape-h (hash-put! root "tape_cache" tape-h))
     (when cmor-h (hash-put! root "certificate_morph" cmor-h))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?

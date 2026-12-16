@@ -365,6 +365,7 @@
         "features/device-wave-drivers/stratum-actuator"
         "features/idwr-mesh/weight-wiring-scheduler"
         "features/idwr-mesh/worker-acceleration-telemetry"
+        "features/idwr-mesh/slot-tape-prewarm-bridge"
         "features/idwr-mesh/full-rt-span-bridge"
         "features/idwr-mesh/full-rt-rpc"
         "features/online-cut-policy/policy"

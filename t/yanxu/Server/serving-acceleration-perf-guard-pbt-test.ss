@@ -28,6 +28,7 @@
         :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
         :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
@@ -38,7 +39,8 @@
         :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/weight-wiring-scheduler
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge)
 
 (export serving-acceleration-perf-guard-pbt-test
         resumable-wiring-and-holographic-moe-perf-spec-test)
@@ -154,7 +156,17 @@
              (>= (exec-residency-current-decode-gamma 8) 0)
              (exec-residency-current-ticket-wait-continue? 1 4096)
              (>= (exec-residency-current-mcone-stratum-width 8) 0)
-             (>= (exec-residency-current-think-step-budget 64) 0))))))
+             (>= (exec-residency-current-think-step-budget 64) 0))))
+    (benchmark "law21 dyadic-prefill-compute-chunks planner < 500 us/op" (spec)
+      (iters: 200) (warmup: 20) (samples: 5)
+      (max-us-per-op: 500.0)
+      (setup: () #f)
+      (op: (_fx)
+        (let ((pl (dyadic-prefill-compute-chunks 395)))
+          (and (dyadic-prefill-tiling-plan-admitted? pl)
+               (= (dyadic-prefill-tiling-plan-sum-tokens pl) 395)
+               (<= (dyadic-prefill-tiling-plan-max-chunk-emitted pl) 64)
+               (= (dyadic-prefill-batch-class 19) 32)))))))
 
 (def (%build-synth-moe-prog (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum))
   (let ((prog (gpu-prog-create #f 256)))
@@ -315,4 +327,38 @@
                           l1-gamma-cap: 3
                           max-coop-yields: 7)))
         (check (exec-residency-current-ticket-wait-continue? 6 0 custom-pol) => #t)
-        (check (exec-residency-current-ticket-wait-continue? 7 0 custom-pol) => #f)))))
+        (check (exec-residency-current-ticket-wait-continue? 7 0 custom-pol) => #f)))
+
+    (test-case "8. Law 21 compile-only slot prewarm yields 0 live misses & tape_cache telemetry <= 4096 B"
+      (let* ((prog (%build-synth-dense-prog))
+             (_stg (.call (active-graph-pipeline-profile) .stage-libraries! prog))
+             (tenc (make-metal-tape-encoder prog))
+             (c4   (create-c4-rewriter-stack)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (let* ((pos0 (gpu-prog-pos prog))
+                   (ncmp (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8)))
+                   (nops (gpu-prog-op-count prog)))
+              ;; Compile-only prewarm MUST preserve gpu-prog-pos identically and reset live counters
+              (check (> ncmp 0) => #t)
+              (check (gpu-prog-pos prog) => pos0)
+              (check (graph-tape-encoder-cache-hits tenc) => 0)
+              (check (graph-tape-encoder-cache-misses tenc) => 0)
+              ;; Arbitrary dyadic-covered prefill chunks (3, 19, 64) & decode widths (1, 2, 4, 8) -> 0 misses!
+              (for-each (lambda (pb) (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)) '(3 19 64))
+              (for-each (lambda (bw) (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)) '(1 2 4 8))
+              (check (graph-tape-encoder-cache-misses tenc) => 0)
+              (check (graph-tape-encoder-cache-hits tenc) => 7)
+              ;; Telemetry JSON carries tape_cache cleanly <= 4096 B
+              (let* ((u8  (worker-collect-acceleration-json c4 #f #f 512 1024 512 1 #f 0 0 tenc))
+                     (obj (worker-decode-acceleration-json u8))
+                     (tc  (and (hash-table? obj) (hash-get obj "tape_cache"))))
+                (check (<= (u8vector-length u8) 4096) => #t)
+                (check (hash-table? tc) => #t)
+                (check (hash-get tc "hits") => 7)
+                (check (hash-get tc "misses") => 0)
+                (check (hash-get tc "hit_rate_pct") => 100.0))))
+          (lambda ()
+            (c4-rewriter-stack-free-owned! c4 tenc)
+            (gpu-prog-close! prog)))))))

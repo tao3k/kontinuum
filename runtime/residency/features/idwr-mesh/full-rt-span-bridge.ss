@@ -23,7 +23,10 @@
                  breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  trace-jit-slot-scope-valid?)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy
+                 +dyadic-prefill-max-chunk+)
         "weight-wiring-scheduler.ss"
+        "slot-tape-prewarm-bridge.ss"
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -33,7 +36,10 @@
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-free-owned!
+                 c4-rewriter-stack-active-certified-super32
                  rewriter-stack-upgrade-deferred-arena!)
+        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+                 certified-super32-bank? certified-super32-bank-acknowledge-prefix-rewind!)
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
@@ -361,70 +367,78 @@
              (res
               (residency-wave-guard-execute!
                 (lambda ()
-                  (let ((pool (model-session-gdn-pool rt)))
-                    (cond
-                      (exact-sl?
-                       (let-values (((rc _rp _re _rt)
-                                     (gdn-pool-restore-slot-async!
-                                       pool (full-rt-worker-ctx-prefix-slot-id w) 0
-                                       (full-rt-worker-ctx-prefix-slot-epoch w))))
-                         (if (fx= (:- rc :fixnum) 0)
-                           (begin
-                             (atomic-box-set! wbox 0)
-                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids clen clen #f)))
-                               (cons (:- tot :fixnum) (:- sv :fixnum))))
-                           (begin
-                             (full-rt-worker-release-prefix-locked! w #f)
-                             (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                               (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                      (mt-sl?
-                       (let-values (((rc _rp _re _rt)
-                                     (gdn-pool-restore-slot-async!
-                                       pool (full-rt-worker-ctx-mt-slot-id w) 0
-                                       (full-rt-worker-ctx-mt-slot-epoch w))))
-                         (if (fx= (:- rc :fixnum) 0)
-                           (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
+                  (with-prefill-chunk-cap +dyadic-prefill-max-chunk+
+                    (lambda ()
+                      (let ((pool (model-session-gdn-pool rt)))
+                        (cond
+                          (exact-sl?
+                           (let-values (((rc _rp _re _rt)
+                                         (gdn-pool-restore-slot-async!
+                                           pool (full-rt-worker-ctx-prefix-slot-id w) 0
+                                           (full-rt-worker-ctx-prefix-slot-epoch w))))
+                             (if (fx= (:- rc :fixnum) 0)
+                               (begin
+                                 (atomic-box-set! wbox 0)
+                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids clen clen #f)))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
+                               (begin
+                                 (full-rt-worker-release-prefix-locked! w #f)
+                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                          (mt-sl?
+                           (let-values (((rc _rp _re _rt)
+                                         (gdn-pool-restore-slot-async!
+                                           pool (full-rt-worker-ctx-mt-slot-id w) 0
+                                           (full-rt-worker-ctx-mt-slot-epoch w))))
+                             (if (fx= (:- rc :fixnum) 0)
+                               (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
+                                 (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                 (let-values (((tot sv)
+                                               (model-session-continue-encoded-with-anchor!
+                                                 rt pids mt-len new-anc (and (fx> new-anc mt-len) snap-mt!))))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
+                               (begin
+                                 (full-rt-worker-release-prefix-locked! w #f)
+                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                          ((or live-ex? gqa-rw?)
+                           (when gqa-rw?
+                             (gpu-prog-set-pos! prog live-lcp)
+                             (let* ((c4   (full-rt-worker-ctx-c4-stack w))
+                                    (cs32 (and (c4-rewriter-stack? c4)
+                                               (c4-rewriter-stack-active-certified-super32 c4))))
+                               (when (certified-super32-bank? cs32)
+                                 (certified-super32-bank-acknowledge-prefix-rewind! cs32 live-lcp))))
+                           (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
                              (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                              (let-values (((tot sv)
                                            (model-session-continue-encoded-with-anchor!
-                                             rt pids mt-len new-anc (and (fx> new-anc mt-len) snap-mt!))))
-                               (cons (:- tot :fixnum) (:- sv :fixnum))))
-                           (begin
-                             (full-rt-worker-release-prefix-locked! w #f)
-                             (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                               (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                      ((or live-ex? gqa-rw?)
-                       (when gqa-rw? (gpu-prog-set-pos! prog live-lcp))
-                       (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
-                         (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
-                         (let-values (((tot sv)
-                                       (model-session-continue-encoded-with-anchor!
-                                         rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!))))
-                           (cons (:- tot :fixnum) (:- sv :fixnum)))))
-                      (slot-ok?
-                       (let-values (((rc _rp _re _rt)
-                                     (gdn-pool-restore-slot-async!
-                                       pool (full-rt-worker-ctx-prefix-slot-id w) 0
-                                       (full-rt-worker-ctx-prefix-slot-epoch w))))
-                         (if (fx= (:- rc :fixnum) 0)
-                           (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
-                             (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
-                             (let-values (((tot sv)
-                                           (model-session-continue-encoded-with-anchor!
-                                             rt pids clen new-anc (and (fx> new-anc clen) snap-mt!))))
-                               (cons (:- tot :fixnum) (:- sv :fixnum))))
-                           (begin
-                             (full-rt-worker-release-prefix-locked! w #f)
-                             (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                               (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                      (else
-                       (full-rt-worker-release-prefix-locked! w #f)
-                       (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                       (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                         (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                                             rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!))))
+                               (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                          (slot-ok?
+                           (let-values (((rc _rp _re _rt)
+                                         (gdn-pool-restore-slot-async!
+                                           pool (full-rt-worker-ctx-prefix-slot-id w) 0
+                                           (full-rt-worker-ctx-prefix-slot-epoch w))))
+                             (if (fx= (:- rc :fixnum) 0)
+                               (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
+                                 (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                 (let-values (((tot sv)
+                                               (model-session-continue-encoded-with-anchor!
+                                                 rt pids clen new-anc (and (fx> new-anc clen) snap-mt!))))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
+                               (begin
+                                 (full-rt-worker-release-prefix-locked! w #f)
+                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                          (else
+                           (full-rt-worker-release-prefix-locked! w #f)
+                           (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                           (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))))
                 (lambda (_deny) (cons -99 0))
                 #f 'primary-gen #f wbox))
              (ntok (:- (car res) :fixnum))
@@ -759,8 +773,11 @@
        (swap-used-mb : :fixnum := 0) (pressure-level : :fixnum := 0)) => :boolean
   (let ((rt (full-rt-worker-ctx-rt st)) (c4 (full-rt-worker-ctx-c4-stack st)))
     (if (and rt (c4-rewriter-stack? c4))
-      (let ((prog (model-session-graph rt)))
-        (rewriter-stack-upgrade-deferred-arena!
-          c4 prog (make-metal-tape-encoder prog) active-turns avail-ram-mb floor-ram-mb
-          allow-sync-pack?: #t swap-used-mb: swap-used-mb pressure-level: pressure-level))
+      (let* ((prog (model-session-graph rt))
+             (tenc (make-metal-tape-encoder prog))
+             (up?  (rewriter-stack-upgrade-deferred-arena!
+                     c4 prog tenc active-turns avail-ram-mb floor-ram-mb
+                     allow-sync-pack?: #t swap-used-mb: swap-used-mb pressure-level: pressure-level)))
+        (slot-prewarm-after-upgrade! prog tenc c4 up?)
+        up?)
       #f)))
