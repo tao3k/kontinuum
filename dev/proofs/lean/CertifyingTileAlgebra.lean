@@ -22,6 +22,11 @@
       associative), hiding non-associative IEEE-754 floating-point re-association bugs.
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Challenge.C4CertifyingTileAlgebra
 
 /-! ### 1. Algebraic 2D Layout `(rows, cols, strideR, strideC)` & Bijection -/
@@ -337,5 +342,104 @@ theorem witness_kontinuum_tile_leverage :
     -- Audited real `kernel/tile-pipeline/` debt: 35 literal `*-ast.ss` = 17,224 / 21,602 LOC (>79%):
     17224 * 100 / 21602 = 79 := by
   decide
+
+/-! ### 6. Live Code-Bound Contract (`kernel/tile-schedule/ascend-davinci-ub-cube-router.ss`) -/
+
+def pingPongCubeBank (stageIdx : Nat) : Nat := stageIdx % 2
+def pingPongVecBank (stageIdx : Nat) : Nat := 1 - (stageIdx % 2)
+
+def ascendDispatchAdmitted (bQ nQ nKv nSurv headDim chunk ubKib ubCap cubePwr tdpCap : Nat)
+    (foldGqa : Bool) : Bool :=
+  decide (bQ > 0 ∧ nQ > 0 ∧ nKv > 0 ∧ nSurv > 0 ∧ headDim > 0 ∧ chunk > 0 ∧
+          ubKib ≤ ubCap ∧ cubePwr > 0 ∧ cubePwr ≤ tdpCap ∧
+          (foldGqa = false ∨ (nKv ≤ nQ ∧ nQ % nKv = 0)))
+
+theorem ascend_ping_pong_banks_always_disjoint (stageIdx : Nat) :
+    pingPongCubeBank stageIdx ≠ pingPongVecBank stageIdx ∧
+    pingPongCubeBank stageIdx ≤ 1 ∧ pingPongVecBank stageIdx ≤ 1 := by
+  unfold pingPongCubeBank pingPongVecBank
+  omega
+
+theorem ascend_indivisible_gqa_or_ub_overflow_rejected
+    (bQ nQ nKv nSurv headDim chunk ubKib ubCap cubePwr tdpCap : Nat) :
+    (ubKib > ubCap → ascendDispatchAdmitted bQ nQ nKv nSurv headDim chunk ubKib ubCap cubePwr tdpCap true = false) ∧
+    (cubePwr > tdpCap → ascendDispatchAdmitted bQ nQ nKv nSurv headDim chunk ubKib ubCap cubePwr tdpCap true = false) ∧
+    (nQ % nKv ≠ 0 → ascendDispatchAdmitted bQ nQ nKv nSurv headDim chunk ubKib ubCap cubePwr tdpCap true = false) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hOv; unfold ascendDispatchAdmitted; simp only [decide_eq_false_iff_not]; omega
+  · intro hTdp; unfold ascendDispatchAdmitted; simp only [decide_eq_false_iff_not]; omega
+  · intro hMod
+    unfold ascendDispatchAdmitted
+    simp only [decide_eq_false_iff_not]
+    intro h
+    rcases h.2.2.2.2.2.2.2.2.2 with hF | ⟨_, hZ⟩
+    · exact Bool.noConfusion hF
+    · exact hMod hZ
+
+private def buggyAscendStep :
+    (Nat × Nat × Nat × Bool) → List (String × (Nat × Nat × Nat × Bool))
+  | (0, 152, 9500, false)  => [("dispatchCubeWave", (1, 152, 31000, false))]
+  | (1, 152, 31000, false) => [("rejectUbOrThermalOverflow", (2, 304, 0, false))]
+  | (2, 304, 0, false)     => [("buggy_dispatch_over_ub_and_indivisible_gqa", (3, 416, 42000, true))]
+  | _ => []
+
+private def buggyAscendSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 152, 9500, false))
+    [(0, 152, 9500, false), (1, 152, 31000, false), (2, 304, 0, false), (3, 416, 42000, true)]
+    buggyAscendStep
+
+theorem backward_search_refutes_ascend_ub_tdp_or_gqa_dispatch :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyAscendSys [(3, 416, 42000, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (0, 152, 9500, false)
+          , steps := [("dispatchCubeWave", (1, 152, 31000, false)),
+                      ("rejectUbOrThermalOverflow", (2, 304, 0, false)),
+                      ("buggy_dispatch_over_ub_and_indivisible_gqa", (3, 416, 42000, true))] },
+          by native_decide, rfl⟩
+
+private def fixedAscendStep :
+    (Nat × Nat × Nat × Bool) → List (String × (Nat × Nat × Nat × Bool))
+  | (0, 152, 9500, false)  => [("dispatchCubeWave", (1, 152, 31000, false))]
+  | (1, 152, 31000, false) => [("rejectUbOrThermalOverflow", (2, 304, 0, false))]
+  | (2, 304, 0, false)     => [("rejectInvalidGeometryOrGqa", (2, 304, 0, false))]
+  | _ => []
+
+private def fixedAscendSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 152, 9500, false))
+    [(0, 152, 9500, false), (1, 152, 31000, false), (2, 304, 0, false), (3, 416, 42000, true)]
+    fixedAscendStep
+
+theorem backward_search_fixed_ascend_router_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedAscendSys [(3, 416, 42000, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedAscendAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyAscendSys [(3, 416, 42000, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stageIdx", Lean.Json.num s.1),
+           ("ubUsedKib", Lean.Json.num s.2.1),
+           ("activePowerMw", Lean.Json.num s.2.2.1),
+           ("unsafeDispatch", Lean.Json.bool s.2.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedAscendAttackJson).isOk == true
+#guard (exportedAscendAttackJson.splitOn "buggy_dispatch_over_ub_and_indivisible_gqa").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  ascendDavinciUbCubeRouterSafetyEntry
+  proves: [xor_swizzle_bank_conflict_free_8_and_32,
+           ascend_ping_pong_banks_always_disjoint,
+           ascend_indivisible_gqa_or_ub_overflow_rejected,
+           backward_search_refutes_ascend_ub_tdp_or_gqa_dispatch,
+           backward_search_fixed_ascend_router_exhausts]
 
 end Kontinuum.Challenge.C4CertifyingTileAlgebra

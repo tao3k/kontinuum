@@ -1,5 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.ProfileServiceFeedback
 
 /-- Both coordinates refer to the same potential outcome of one interference block. -/
@@ -200,5 +205,99 @@ theorem dispatch_equivalence (step : σ → ε → α → σ × ρ) (a b : σ �
     above it in one step, if the cap enters the full action only via this clamp. -/
 theorem saturated_caps (limit a b ceiling : Nat) (bounded : limit ≤ ceiling)
     (ha : ceiling ≤ a) (hb : ceiling ≤ b) : min a limit = min b limit := by omega
+
+/-! ## Live Code-Bound Contract (`profiles/inference/headroom-overclock.ss`) -/
+
+def overclockBudgetAdmitted (ramMib usablePct floorMib pctSum : Nat) (geomOk : Bool) : Bool :=
+  decide (ramMib > 0 ∧ 1 ≤ usablePct ∧ usablePct ≤ 100 ∧
+          floorMib > 0 ∧ floorMib ≤ (ramMib * usablePct) / 100 ∧
+          pctSum ≤ 100 ∧ geomOk = true)
+
+theorem five_lane_floor_div_conserves_headroom
+    (hdr p1 p2 p3 p4 p5 : Nat) (hSum : p1 + p2 + p3 + p4 + p5 ≤ 100) :
+    (hdr * p1) / 100 + (hdr * p2) / 100 + (hdr * p3) / 100 +
+    (hdr * p4) / 100 + (hdr * p5) / 100 ≤ hdr := by
+  have hDist : hdr * p1 + hdr * p2 + hdr * p3 + hdr * p4 + hdr * p5 =
+      hdr * (p1 + p2 + p3 + p4 + p5) := by
+    simp only [Nat.mul_add, Nat.add_assoc]
+  have hLe : hdr * (p1 + p2 + p3 + p4 + p5) ≤ hdr * 100 :=
+    Nat.mul_le_mul_left hdr hSum
+  omega
+
+theorem over_100_ram_pct_or_bad_geometry_rejected
+    (ramMib usablePct floorMib pctSum : Nat) :
+    (usablePct > 100 → overclockBudgetAdmitted ramMib usablePct floorMib pctSum true = false) ∧
+    overclockBudgetAdmitted ramMib usablePct floorMib pctSum false = false := by
+  constructor
+  · intro hGt
+    unfold overclockBudgetAdmitted
+    simp only [decide_eq_false_iff_not]
+    omega
+  · simp [overclockBudgetAdmitted]
+
+private def buggyOverclockStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (24576, 24574, false) => [("bindAndActuate", (26624, 26624, false))]
+  | (26624, 26624, false) => [("rejectInvalidPolicyOrGeometry", (26624, 26620, false))]
+  | (26624, 26620, false) => [("buggy_over_100_ram_pct_and_negative_geometry_budget", (49088, 52000, true))]
+  | _ => []
+
+private def buggyOverclockSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (24576, 24574, false))
+    [(24576, 24574, false), (26624, 26624, false), (26624, 26620, false), (49088, 52000, true)]
+    buggyOverclockStep
+
+theorem backward_search_refutes_overclock_budget_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyOverclockSys [(49088, 52000, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (24576, 24574, false)
+          , steps := [("bindAndActuate", (26624, 26624, false)),
+                      ("rejectInvalidPolicyOrGeometry", (26624, 26620, false)),
+                      ("buggy_over_100_ram_pct_and_negative_geometry_budget", (49088, 52000, true))] },
+          by native_decide, rfl⟩
+
+private def fixedOverclockStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (24576, 24574, false) => [("bindAndActuate", (26624, 26624, false))]
+  | (26624, 26624, false) => [("rejectInvalidPolicyOrGeometry", (26624, 26620, false))]
+  | (26624, 26620, false) => [("rejectInvalidPolicyOrGeometry", (26624, 26620, false))]
+  | _ => []
+
+private def fixedOverclockSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (24576, 24574, false))
+    [(24576, 24574, false), (26624, 26624, false), (26624, 26620, false), (49088, 52000, true)]
+    fixedOverclockStep
+
+theorem backward_search_fixed_overclock_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedOverclockSys [(49088, 52000, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedOverclockAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyOverclockSys [(49088, 52000, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("headroomMib", Lean.Json.num s.1),
+           ("allocMib", Lean.Json.num s.2.1),
+           ("unsafeBudget", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedOverclockAttackJson).isOk == true
+#guard (exportedOverclockAttackJson.splitOn "buggy_over_100_ram_pct_and_negative_geometry_budget").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  headroomOverclockPolicySafetyEntry
+  proves: [saturated_caps,
+           five_lane_floor_div_conserves_headroom,
+           over_100_ram_pct_or_bad_geometry_rejected,
+           backward_search_refutes_overclock_budget_bypass,
+           backward_search_fixed_overclock_exhausts]
 
 end Kontinuum.ProfileServiceFeedback

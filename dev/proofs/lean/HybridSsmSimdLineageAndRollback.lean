@@ -15,6 +15,11 @@
     - `lazy_ssm_cpu_scratch_zero_gpu_footprint_and_bounds`
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.HybridSsm.SimdLineageRollback
 
 /-!
@@ -275,5 +280,101 @@ theorem lazy_ssm_cpu_scratch_zero_gpu_footprint_and_bounds
     · simp only [h, and_self, ite_true, hle]
     · simp only [h, ite_false]
   · rfl
+
+/-!
+## Live Code-Bound Contract (`models/hybrid-ssm/objects.ss`)
+-/
+
+def align64Nat (n : Nat) : Nat :=
+  if n = 0 then 0 else ((n + 63) / 64) * 64
+
+def hybridSlabAdmitted (nh dk dv dc kvDim toksPerBlk : Nat) (knownDtype validSched : Bool) : Bool :=
+  decide (nh > 0 ∧ dk > 0 ∧ dv > 0 ∧ dc ≥ 2 ∧ kvDim > 0 ∧ toksPerBlk > 0 ∧
+          knownDtype = true ∧ validSched = true)
+
+theorem align64_always_multiple_of_64 (n : Nat) :
+    align64Nat n % 64 = 0 ∧ n ≤ align64Nat n := by
+  unfold align64Nat
+  by_cases h : n = 0
+  · subst h; simp
+  · simp only [h, ite_false]
+    constructor
+    · exact Nat.mul_mod_left ((n + 63) / 64) 64
+    · omega
+
+theorem unknown_dtype_or_bad_conv_rejected (nh dk dv dc kvDim toksPerBlk : Nat) (vs : Bool) :
+    hybridSlabAdmitted nh dk dv dc kvDim toksPerBlk false vs = false ∧
+    (dc < 2 → hybridSlabAdmitted nh dk dv dc kvDim toksPerBlk true vs = false) := by
+  constructor
+  · simp [hybridSlabAdmitted]
+  · intro hLt
+    unfold hybridSlabAdmitted
+    simp only [decide_eq_false_iff_not]
+    omega
+
+private def buggyHybridSlabStep3 :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 209920, false) => [("buildValidHybridSlab", (4, 141312, false))]
+  | (4, 141312, false) => [("rejectUnknownDtypeOrBadKv", (4, 0, false))]
+  | (4, 0, false)      => [("buggy_admit_unknown_dtype_and_conv_zero_underalloc", (0, 36, true))]
+  | _ => []
+
+private def buggyHybridSlabSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 209920, false))
+    [(4, 209920, false), (4, 141312, false), (4, 0, false), (0, 36, true)]
+    buggyHybridSlabStep3
+
+theorem backward_search_refutes_hybrid_ssm_unknown_dtype_or_conv_zero :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyHybridSlabSys [(0, 36, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (4, 209920, false)
+          , steps := [("buildValidHybridSlab", (4, 141312, false)),
+                      ("rejectUnknownDtypeOrBadKv", (4, 0, false)),
+                      ("buggy_admit_unknown_dtype_and_conv_zero_underalloc", (0, 36, true))] },
+          by native_decide, rfl⟩
+
+private def fixedHybridSlabStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 209920, false) => [("buildValidHybridSlab", (4, 141312, false))]
+  | (4, 141312, false) => [("rejectUnknownDtypeOrBadKv", (4, 0, false))]
+  | (4, 0, false)      => [("rejectInvalidScheduleOrConv", (4, 0, false))]
+  | _ => []
+
+private def fixedHybridSlabSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 209920, false))
+    [(4, 209920, false), (4, 141312, false), (4, 0, false), (0, 36, true)]
+    fixedHybridSlabStep
+
+theorem backward_search_fixed_hybrid_ssm_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedHybridSlabSys [(0, 36, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedHybridSlabAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyHybridSlabSys [(0, 36, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("convKernel", Lean.Json.num s.1),
+           ("slabBytes", Lean.Json.num s.2.1),
+           ("unsafeAlloc", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedHybridSlabAttackJson).isOk == true
+#guard (exportedHybridSlabAttackJson.splitOn "buggy_admit_unknown_dtype_and_conv_zero_underalloc").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  hybridSsmConfigAndSlabSafetyEntry
+  proves: [hybrid_lineage_gqa_layer_offset_address_equivalence,
+           align64_always_multiple_of_64,
+           unknown_dtype_or_bad_conv_rejected,
+           backward_search_refutes_hybrid_ssm_unknown_dtype_or_conv_zero,
+           backward_search_fixed_hybrid_ssm_exhausts]
 
 end Kontinuum.HybridSsm.SimdLineageRollback

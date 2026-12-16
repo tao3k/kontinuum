@@ -20,7 +20,7 @@
         validate-plan-text
         make-contextual-rule
         compute-contextual-banned-digits plan-validator-fault-count reset-plan-validator-fault-count!)
-(def *plan-validator-fault-count* (make-atomic-fxbox 0)) (def (plan-validator-fault-count) => :fixnum (atomic-fxbox-ref *plan-validator-fault-count* (memory-order acquire))) (def (reset-plan-validator-fault-count!) => :void (atomic-fxbox-set! *plan-validator-fault-count* 0 (memory-order release)) (void)) (def (%plan-validator-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *plan-validator-fault-count* 1 (memory-order relaxed)) #f)
+(def *plan-validator-fault-count* (make-atomic-fxbox 0)) (def (plan-validator-fault-count) => :fixnum (atomic-fxbox-ref *plan-validator-fault-count* (memory-order acquire))) (def (reset-plan-validator-fault-count!) => :void (atomic-fxbox-set! *plan-validator-fault-count* 0 (memory-order release)) (void)) (def (%plan-validator-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *plan-validator-fault-count* 1 (memory-order acquire-release)) #f)
 
 (defstruct plan-contract
   ((allowed-tools      :~ (list-of? string?) :- :list)
@@ -106,7 +106,7 @@
     (let* ((tools (%pv-ensure-string-list (%pv-json-get obj "allowed_tools")))
            (quotes (%pv-ensure-string-list (%pv-json-get obj "valid_quote_ids")))
            (mb (%pv-json-get obj "max_budget"))
-           (max-budget (and (real? mb) (> mb 0) mb))
+           (max-budget (and (real? mb) (finite? mb) (> mb 0) mb))
            (forb (%pv-ensure-string-list (%pv-json-get obj "forbidden_tokens")))
            (mr-raw (%pv-json-get obj "max_repairs"))
            (max-rep (if (and (fixnum? mr-raw) (fx> mr-raw 0)) (fxmin 6 mr-raw) 2))
@@ -287,6 +287,10 @@
       (let ((line (%pv-trim-ascii (car ls))))
         (cond
          ((fx= (string-length line) 0) (lp (cdr ls)))
+         ((and (pair? (cdr ls)) (not (%pv-strict-json-object-valid? line)))
+          (cons #f `((rule . "invalid_json_syntax")
+                     (offending . ,line)
+                     (bans . ("$" "\\$" "\\")))))
          ((and (%pv-str-contains? line "}") (not (%pv-strict-json-object-valid? line)))
           (cons #f `((rule . "invalid_json_syntax")
                      (offending . ,line)
@@ -354,19 +358,25 @@
 (def (make-contextual-rule (violation : :list) (contract : plan-contract))
   => (Maybe :list)
   (using (c contract :- plan-contract)
-    (let ((rule (cdr (assq 'rule violation)))
-          (off (cdr (assq 'offending violation)))
+    (let ((rule-p (assq 'rule violation))
+          (off-p (assq 'offending violation))
           (vq-pair (assq 'valid-quotes violation)))
-      (cond
-       ((or (string=? rule "stale_quote_id")
-            (string=? rule "live_fact_invalidated")
-            (string=? rule "live_fact_budget_exceeded")
-            (string=? rule "live_fact_stale_version"))
-        (let ((live-qs (and vq-pair (pair? (cdr vq-pair)) (cdr vq-pair))))
-          (list 'stale-quote off (or live-qs c.valid-quote-ids))))
-       ((string=? rule "budget_exceeded")
-        (list 'budget-exceeded off c.max-budget))
-       (else #f)))))
+      (if (not (and rule-p (string? (cdr rule-p)) off-p (string? (cdr off-p))))
+        #f
+        (let ((rule (:- (cdr rule-p) :string))
+              (off (:- (cdr off-p) :string)))
+          (cond
+           ((or (string=? rule "stale_quote_id")
+                (string=? rule "live_fact_invalidated")
+                (string=? rule "live_fact_budget_exceeded")
+                (string=? rule "live_fact_stale_version"))
+            (let ((live-qs (and vq-pair (pair? (cdr vq-pair)) (cdr vq-pair))))
+              (list 'stale-quote off (or live-qs c.valid-quote-ids))))
+           ((string=? rule "budget_exceeded")
+            (if (and c.max-budget (finite? c.max-budget) (> c.max-budget 0))
+              (list 'budget-exceeded off c.max-budget)
+              #f))
+           (else #f)))))))
 
 (def (%pv-trailing-quote-digits (tail : :string))
   => (Maybe :string)
@@ -432,7 +442,9 @@
       (for-each
         (lambda (r)
           (cond
-           ((and (eq? (car r) 'stale-quote) q-cur)
+           ((and (pair? r) (eq? (car r) 'stale-quote) q-cur
+                 (pair? (cdr r)) (pair? (cddr r))
+                 (string? (cadr r)) (list? (caddr r)))
             (let* ((off-d (%pv-quote-digit-tail (cadr r)))
                    (valids (map %pv-quote-digit-tail (caddr r)))
                    (clen (string-length q-cur)))
@@ -460,7 +472,10 @@
                   (let ((ch (string-ref off-d clen)))
                     (when (char-numeric? ch)
                       (set! banned (%pv-add-unique-digit (fx- (char->integer ch) 48) banned))))))))
-           ((and (eq? (car r) 'budget-exceeded) b-cur)
+           ((and (pair? r) (eq? (car r) 'budget-exceeded) b-cur
+                 (pair? (cdr r)) (pair? (cddr r))
+                 (string? (cadr r)) (real? (caddr r))
+                 (finite? (caddr r)) (> (caddr r) 0))
             (let* ((off-raw (cadr r))
                    (max-b (caddr r))
                    (max-int (inexact->exact (floor max-b)))

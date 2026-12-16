@@ -48,6 +48,11 @@ import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Invalidation
 import LeanPoo.Functional.ComponentPublication
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.DelimitedControlDynamicConfigSync
 
 open LeanPoo.Prototype
@@ -594,5 +599,84 @@ theorem delimitedControlPlaneDynamicConfigAndZeroRawMutexClosed :
     sumHardcodedCatalogOps convergedDelimitedControlModules = 0 ∧
     sumRawMutexOps convergedDelimitedControlModules = 0 := by
   decide
+
+/-! ## Section I: Live Code-Bound Contract (`std/ops/control-ops.ss`) -/
+
+def shiftAdmittedAcrossBarrier (tokenValid : Bool) (barriersAbovePrompt : Nat) : Bool :=
+  decide (tokenValid = true ∧ barriersAbovePrompt = 0)
+
+theorem cross_barrier_shift_or_invalid_token_rejected (barriersAbovePrompt : Nat) :
+    shiftAdmittedAcrossBarrier false barriersAbovePrompt = false ∧
+    (barriersAbovePrompt > 0 → shiftAdmittedAcrossBarrier true barriersAbovePrompt = false) ∧
+    shiftAdmittedAcrossBarrier true 0 = true := by
+  refine ⟨by simp [shiftAdmittedAcrossBarrier], ?_, by simp [shiftAdmittedAcrossBarrier]⟩
+  intro hPos
+  unfold shiftAdmittedAcrossBarrier
+  simp only [decide_eq_false_iff_not]
+  omega
+
+private def buggyControlOpsStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 0, false) => [("enterCommitBarrier", (1, 0, false))]
+  | (1, 0, false) => [("blockCrossBarrierShift", (1, 1, false))]
+  | (1, 1, false) => [("buggy_cross_barrier_shift_escape_and_double_cleanup", (1, 2, true))]
+  | _ => []
+
+private def buggyControlOpsSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (1, 0, false), (1, 1, false), (1, 2, true)]
+    buggyControlOpsStep
+
+theorem backward_search_refutes_control_ops_barrier_escape :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyControlOpsSys [(1, 2, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (0, 0, false)
+          , steps := [("enterCommitBarrier", (1, 0, false)),
+                      ("blockCrossBarrierShift", (1, 1, false)),
+                      ("buggy_cross_barrier_shift_escape_and_double_cleanup", (1, 2, true))] },
+          by native_decide, rfl⟩
+
+private def fixedControlOpsStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 0, false) => [("enterCommitBarrier", (1, 0, false))]
+  | (1, 0, false) => [("blockCrossBarrierShift", (1, 1, false))]
+  | (1, 1, false) => [("leaveCommitBarrier", (0, 1, false))]
+  | _ => []
+
+private def fixedControlOpsSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (1, 0, false), (1, 1, false), (0, 1, false), (1, 2, true)]
+    fixedControlOpsStep
+
+theorem backward_search_fixed_control_ops_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedControlOpsSys [(1, 2, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedControlOpsAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyControlOpsSys [(1, 2, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("barrierDepth", Lean.Json.num s.1),
+           ("cleanupRuns", Lean.Json.num s.2.1),
+           ("unsafeEscape", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedControlOpsAttackJson).isOk == true
+#guard (exportedControlOpsAttackJson.splitOn "buggy_cross_barrier_shift_escape_and_double_cleanup").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  controlOpsPromptAndBarrierSafetyEntry
+  proves: [delimitedControlPlaneDynamicConfigAndZeroRawMutexClosed,
+           cross_barrier_shift_or_invalid_token_rejected,
+           backward_search_refutes_control_ops_barrier_escape,
+           backward_search_fixed_control_ops_exhausts]
 
 end Kontinuum.DelimitedControlDynamicConfigSync

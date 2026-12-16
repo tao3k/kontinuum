@@ -132,6 +132,20 @@
          (tot-b   (fx* 2 bank-b)))
     (fxquotient (fx+ tot-b 1023) 1024)))
 
+(def (%ascend-physics-valid? (p : ascend-davinci-physics)) => :boolean
+  (using (x p :- ascend-davinci-physics)
+    (and (finite? x.hbm-bw-gbps) (fl> x.hbm-bw-gbps 0.0)
+         (finite? x.l1-bw-gbps) (fl> x.l1-bw-gbps 0.0)
+         (finite? x.vector-tflops) (fl> x.vector-tflops 0.0)
+         (finite? x.cube-tflops) (fl> x.cube-tflops 0.0)
+         (finite? x.vector-wakeup-us) (fl>= x.vector-wakeup-us 0.0)
+         (finite? x.cube-wakeup-us) (fl>= x.cube-wakeup-us 0.0)
+         (finite? x.ub-pack-overhead-ratio) (fl>= x.ub-pack-overhead-ratio 0.0)
+         (fx> x.vector-power-mw 0)
+         (fx> x.cube-power-mw 0)
+         (fx<= x.cube-power-mw +ascend-tdp-cap-mw+)
+         (fx> x.ub-capacity-kib 0))))
+
 ;; Solve exact `REQ-ASEL-1..4` energy & latency Pareto dispatch between
 ;; `Asymmetric-Vector/UB` and `PingPong-UB-Packed-Cube`.
 ;;   `kv-residency`: `'hbm` (`64 GB/s` slice) or `'l1-spine` (`256 GB/s` hot `Thought-Graph-AST` spine)
@@ -150,53 +164,71 @@
   => ascend-ub-cube-dispatch-plan
   (using (p phys :- ascend-davinci-physics)
     (let-values (((c-bank v-bank) (ascend-ping-pong-ub-banks stage-idx)))
-      (let* ((bq        (fxmax 1 b-q))
-             (nq        (fxmax 1 n-q-heads))
-             (nkv       (fxmax 1 n-kv-heads))
-             (gqa-g     (fxmax 1 (fxquotient nq nkv)))
-             (m-eff     (ascend-gqa-effective-query-rows bq nq nkv fold-gqa-heads?))
-             (nsurv     (fxmax 1 n-surviving-blocks))
-             (pt16      (ascend-pack-super32-survivor-tiles-16 nsurv))
-             (ub-kib    (ascend-compute-ping-pong-ub-kib head-dim stream-super32-chunk))
-             (l-surv    (exact->inexact (fx* nsurv 32)))
-             (df        (exact->inexact (fxmax 32 head-dim)))
-             (nqf       (exact->inexact nq))
-             (nkvf      (exact->inexact nkv))
-             (bw-gbps   (if (eq? kv-residency 'l1-spine) p.l1-bw-gbps p.hbm-bw-gbps))
-             (kv-bytes  (* 2.0 l-surv df 2.0 nkvf))
-             (t-mem-us  (/ (* kv-bytes 1e-3) (max 1.0 bw-gbps)))
-             ;; 1. Vector/UB exact unpadded row evaluation (`9.5 W`)
-             (flops-vec (* nqf 4.0 (exact->inexact bq) l-surv df))
-             (t-vec-cmp (/ (* flops-vec 1e-6) (max 0.1 p.vector-tflops)))
-             (t-vec-us  (+ p.vector-wakeup-us
-                           (max t-mem-us t-vec-cmp)
-                           (* 0.25 (min t-mem-us t-vec-cmp))))
-             (e-vec-uj  (* t-vec-us (* 0.001 (exact->inexact p.vector-power-mw))))
-             ;; 2. 2-Bank Ping-Pong UB Dense-Packed Cube (`16x16` fractal MMA, `31.0 W`)
-             (pad-m     (exact->inexact (fx* (%cdiv16 m-eff) 16)))
-             (groups-f  (if fold-gqa-heads? nkvf nqf))
-             (flops-cub (* groups-f 4.0 pad-m l-surv df))
-             (t-ub-pack (* p.ub-pack-overhead-ratio t-mem-us))
-             (t-cub-cmp (/ (* flops-cub 1e-6) (max 0.1 p.cube-tflops)))
-             (t-cub-us  (+ p.cube-wakeup-us
-                           (max (+ t-mem-us t-ub-pack) t-cub-cmp)
-                           (* 0.15 (min t-mem-us t-cub-cmp))))
-             (e-cub-uj  (* t-cub-us (* 0.001 (exact->inexact p.cube-power-mw))))
-             (row-util  (* 100.0 (/ (exact->inexact m-eff) pad-m))))
-        (cond
-          ((or (fx> ub-kib p.ub-capacity-kib)
-               (fx< thermal-cap-mw p.vector-power-mw))
-           (make-ascend-ub-cube-dispatch-plan
-             'thermal-or-ub-rejected m-eff gqa-g c-bank v-bank pt16 ub-kib 0
-             -1.0 -1.0 t-vec-us e-vec-uj t-cub-us e-cub-uj row-util))
-          ((and (fx>= m-eff +ascend-cube-fractal-m+)
-                (fx>= thermal-cap-mw p.cube-power-mw)
-                (< e-cub-uj e-vec-uj)
-                (< t-cub-us t-vec-us))
-           (make-ascend-ub-cube-dispatch-plan
-             'ping-pong-ub-packed-cube m-eff gqa-g c-bank v-bank pt16 ub-kib p.cube-power-mw
-             t-cub-us e-cub-uj t-vec-us e-vec-uj t-cub-us e-cub-uj row-util))
-          (else
-           (make-ascend-ub-cube-dispatch-plan
-             'asymmetric-vector-ub m-eff gqa-g c-bank v-bank pt16 ub-kib p.vector-power-mw
-             t-vec-us e-vec-uj t-vec-us e-vec-uj t-cub-us e-cub-uj row-util)))))))
+      (let ((inputs-valid?
+             (and (fx> b-q 0)
+                  (fx> n-q-heads 0)
+                  (fx> n-kv-heads 0)
+                  (fx> n-surviving-blocks 0)
+                  (fx> head-dim 0)
+                  (fx> stream-super32-chunk 0)
+                  (fx>= thermal-cap-mw 0)
+                  (or (eq? kv-residency 'hbm) (eq? kv-residency 'l1-spine))
+                  (or (not fold-gqa-heads?)
+                      (and (fx>= n-q-heads n-kv-heads)
+                           (fx= (fxmodulo n-q-heads n-kv-heads) 0)))
+                  (%ascend-physics-valid? p))))
+        (if (not inputs-valid?)
+          (make-ascend-ub-cube-dispatch-plan
+            'thermal-or-ub-rejected 0 0 c-bank v-bank 0 0 0
+            -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 0.0)
+          (let* ((bq        b-q)
+                 (nq        n-q-heads)
+                 (nkv       n-kv-heads)
+                 (gqa-g     (fxmax 1 (fxquotient nq nkv)))
+                 (m-eff     (ascend-gqa-effective-query-rows bq nq nkv fold-gqa-heads?))
+                 (nsurv     n-surviving-blocks)
+                 (pt16      (ascend-pack-super32-survivor-tiles-16 nsurv))
+                 (ub-kib    (ascend-compute-ping-pong-ub-kib head-dim stream-super32-chunk))
+                 (l-surv    (exact->inexact (fx* nsurv 32)))
+                 (df        (exact->inexact (fxmax 32 head-dim)))
+                 (nqf       (exact->inexact nq))
+                 (nkvf      (exact->inexact nkv))
+                 (bw-gbps   (if (eq? kv-residency 'l1-spine) p.l1-bw-gbps p.hbm-bw-gbps))
+                 (kv-bytes  (* 2.0 l-surv df 2.0 nkvf))
+                 (t-mem-us  (/ (* kv-bytes 1e-3) (max 1.0 bw-gbps)))
+                 ;; 1. Vector/UB exact unpadded row evaluation (`9.5 W`)
+                 (flops-vec (* nqf 4.0 (exact->inexact bq) l-surv df))
+                 (t-vec-cmp (/ (* flops-vec 1e-6) (max 0.1 p.vector-tflops)))
+                 (t-vec-us  (+ p.vector-wakeup-us
+                               (max t-mem-us t-vec-cmp)
+                               (* 0.25 (min t-mem-us t-vec-cmp))))
+                 (e-vec-uj  (* t-vec-us (* 0.001 (exact->inexact p.vector-power-mw))))
+                 ;; 2. 2-Bank Ping-Pong UB Dense-Packed Cube (`16x16` fractal MMA, `31.0 W`)
+                 (pad-m     (exact->inexact (fx* (%cdiv16 m-eff) 16)))
+                 (groups-f  (if fold-gqa-heads? nkvf nqf))
+                 (flops-cub (* groups-f 4.0 pad-m l-surv df))
+                 (t-ub-pack (* p.ub-pack-overhead-ratio t-mem-us))
+                 (t-cub-cmp (/ (* flops-cub 1e-6) (max 0.1 p.cube-tflops)))
+                 (t-cub-us  (+ p.cube-wakeup-us
+                               (max (+ t-mem-us t-ub-pack) t-cub-cmp)
+                               (* 0.15 (min t-mem-us t-cub-cmp))))
+                 (e-cub-uj  (* t-cub-us (* 0.001 (exact->inexact p.cube-power-mw))))
+                 (row-util  (* 100.0 (/ (exact->inexact m-eff) pad-m))))
+            (cond
+              ((or (fx> ub-kib p.ub-capacity-kib)
+                   (fx< thermal-cap-mw p.vector-power-mw))
+               (make-ascend-ub-cube-dispatch-plan
+                 'thermal-or-ub-rejected m-eff gqa-g c-bank v-bank pt16 ub-kib 0
+                 -1.0 -1.0 t-vec-us e-vec-uj t-cub-us e-cub-uj row-util))
+              ((and (fx>= m-eff +ascend-cube-fractal-m+)
+                    (fx>= thermal-cap-mw p.cube-power-mw)
+                    (fx<= p.cube-power-mw +ascend-tdp-cap-mw+)
+                    (< e-cub-uj e-vec-uj)
+                    (< t-cub-us t-vec-us))
+               (make-ascend-ub-cube-dispatch-plan
+                 'ping-pong-ub-packed-cube m-eff gqa-g c-bank v-bank pt16 ub-kib p.cube-power-mw
+                 t-cub-us e-cub-uj t-vec-us e-vec-uj t-cub-us e-cub-uj row-util))
+              (else
+               (make-ascend-ub-cube-dispatch-plan
+                 'asymmetric-vector-ub m-eff gqa-g c-bank v-bank pt16 ub-kib p.vector-power-mw
+                 t-vec-us e-vec-uj t-vec-us e-vec-uj t-cub-us e-cub-uj row-util)))))))))

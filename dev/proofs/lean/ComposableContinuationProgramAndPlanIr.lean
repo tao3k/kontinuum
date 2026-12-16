@@ -18,6 +18,11 @@
        (`rollout_group_0ulp_and_cow_prefix_conservation`).
 -/
 
+import Lean.Data.Json
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr
 
 /-- Immutable checkpoint snapshot of coupled inference branch sub-states. -/
@@ -173,5 +178,95 @@ theorem rollout_group_0ulp_and_cow_prefix_conservation
       _ = (G - 1 + 1) * P := (Nat.add_mul (G - 1) 1 P).symm
       _ = G * P := by rw [h1]
   exact ⟨hSum, by simp [hAudit]⟩
+
+/-! ## Live Code-Bound Contract (`compiler/contract-decoder/plan-validator.ss`) -/
+
+def planBudgetAdmitted (budgetFinite : Bool) (maxBudget : Int) : Bool :=
+  decide (budgetFinite = true ∧ maxBudget > 0)
+
+def strictJsonLineAdmitted (isLastLine hasCloseBrace startsOpenBrace validJson : Bool) : Bool :=
+  if validJson then true
+  else if !isLastLine then false
+  else !hasCloseBrace && startsOpenBrace
+
+theorem nonfinite_or_nonpositive_budget_rejected (maxBudget : Int) :
+    planBudgetAdmitted false maxBudget = false ∧
+    (maxBudget ≤ 0 → planBudgetAdmitted true maxBudget = false) := by
+  constructor
+  · simp [planBudgetAdmitted]
+  · intro hLe
+    unfold planBudgetAdmitted
+    simp only [decide_eq_false_iff_not]
+    omega
+
+theorem broken_nonfinal_strict_jsonl_always_rejected
+    (hasCloseBrace startsOpenBrace : Bool) :
+    strictJsonLineAdmitted false hasCloseBrace startsOpenBrace false = false := by
+  simp [strictJsonLineAdmitted]
+
+private def buggyPlanValidatorStep3 :
+    (Int × Nat × Bool) → List (String × (Int × Nat × Bool))
+  | (150, 0, false) => [("acceptValidPlan", (150, 1, false))]
+  | (150, 1, false) => [("rejectMultilineBrokenJson", (150, 2, false))]
+  | (150, 2, false) => [("buggy_admit_nonfinite_budget_and_multiline_bypass", (-1, 2, true))]
+  | _ => []
+
+private def buggyPlanValidatorSys :
+    LeanPoo.Verification.BackwardSystem (Int × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (150, 0, false))
+    [(150, 0, false), (150, 1, false), (150, 2, false), (-1, 2, true)]
+    buggyPlanValidatorStep3
+
+theorem backward_search_refutes_nonfinite_budget_or_multiline_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyPlanValidatorSys [(-1, 2, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 3 := by
+  refine ⟨{ initial := (150, 0, false)
+          , steps := [("acceptValidPlan", (150, 1, false)),
+                      ("rejectMultilineBrokenJson", (150, 2, false)),
+                      ("buggy_admit_nonfinite_budget_and_multiline_bypass", (-1, 2, true))] },
+          by native_decide, rfl⟩
+
+private def fixedPlanValidatorStep :
+    (Int × Nat × Bool) → List (String × (Int × Nat × Bool))
+  | (150, 0, false) => [("acceptValidPlan", (150, 1, false))]
+  | (150, 1, false) => [("rejectMultilineBrokenJson", (150, 2, false))]
+  | (150, 2, false) => [("rejectNonFiniteOrInvalidContract", (150, 2, false))]
+  | _ => []
+
+private def fixedPlanValidatorSys :
+    LeanPoo.Verification.BackwardSystem (Int × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (150, 0, false))
+    [(150, 0, false), (150, 1, false), (150, 2, false), (-1, 2, true)]
+    fixedPlanValidatorStep
+
+theorem backward_search_fixed_plan_validator_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedPlanValidatorSys [(-1, 2, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedPlanValidatorAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyPlanValidatorSys [(-1, 2, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("maxBudget", Lean.Json.num s.1),
+           ("faultCount", Lean.Json.num s.2.1),
+           ("unsafeAdmit", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedPlanValidatorAttackJson).isOk == true
+#guard (exportedPlanValidatorAttackJson.splitOn "buggy_admit_nonfinite_budget_and_multiline_bypass").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  planValidatorContractSafetyEntry
+  proves: [atomic_branch_tuple_rollback_sync,
+           nonfinite_or_nonpositive_budget_rejected,
+           broken_nonfinal_strict_jsonl_always_rejected,
+           backward_search_refutes_nonfinite_budget_or_multiline_bypass,
+           backward_search_fixed_plan_validator_exhausts]
 
 end Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr

@@ -685,9 +685,39 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "hash-ops-prefix-and-checksum-safety:goal:clamped-output-capacity-and-invalid-reject-corner",
                      goalAttackProbe "hash-ops-prefix-and-checksum-safety:goal:zero-prefix-hash-oob-write",
                      backwardRefuteProbe "hash-ops-prefix-and-checksum-safety:attack:prefix-blocks-oob-write-or-negative-offset"]
+  bind: planValidatorContractSafetyProtocol entry: planValidatorContractSafetyEntry
+    require_probes: [boundaryKillProbe "plan-validator-contract-safety:finite-budget-multiline-jsonl-and-rules",
+                     concurrencyKillProbe "plan-validator-contract-safety:concurrent-8thread-validate-and-fault-storm",
+                     goalAttackProbe "plan-validator-contract-safety:goal:strict-jsonl-budget-and-contextual-rule-corner",
+                     goalAttackProbe "plan-validator-contract-safety:goal:zero-nonfinite-or-multiline-json-bypass",
+                     backwardRefuteProbe "plan-validator-contract-safety:attack:nonfinite-budget-or-multiline-json-bypass"]
+  bind: ascendDavinciUbCubeRouterSafetyProtocol entry: ascendDavinciUbCubeRouterSafetyEntry
+    require_probes: [boundaryKillProbe "ascend-davinci-ub-cube-router-safety:gqa-ping-pong-ub-and-tdp-bounds",
+                     concurrencyKillProbe "ascend-davinci-ub-cube-router-safety:concurrent-8thread-dispatch-storm",
+                     goalAttackProbe "ascend-davinci-ub-cube-router-safety:goal:ping-pong-cube-and-vector-crossover-corner",
+                     goalAttackProbe "ascend-davinci-ub-cube-router-safety:goal:zero-bank-race-or-tdp-ub-overflow",
+                     backwardRefuteProbe "ascend-davinci-ub-cube-router-safety:attack:indivisible-gqa-or-ub-tdp-overflow-dispatch"]
+  bind: hybridSsmConfigAndSlabSafetyProtocol entry: hybridSsmConfigAndSlabSafetyEntry
+    require_probes: [boundaryKillProbe "hybrid-ssm-config-and-slab-safety:alignment-dtype-and-conv-bounds",
+                     concurrencyKillProbe "hybrid-ssm-config-and-slab-safety:concurrent-8thread-slab-layout-storm",
+                     goalAttackProbe "hybrid-ssm-config-and-slab-safety:goal:aligned-hybrid-slab-and-reject-corner",
+                     goalAttackProbe "hybrid-ssm-config-and-slab-safety:goal:zero-unaligned-or-unknown-dtype-slab",
+                     backwardRefuteProbe "hybrid-ssm-config-and-slab-safety:attack:unknown-dtype-or-negative-conv-underalloc"]
+  bind: headroomOverclockPolicySafetyProtocol entry: headroomOverclockPolicySafetyEntry
+    require_probes: [boundaryKillProbe "headroom-overclock-policy-safety:budget-geometry-and-actuator-bounds",
+                     concurrencyKillProbe "headroom-overclock-policy-safety:concurrent-8thread-bind-and-actuate-storm",
+                     goalAttackProbe "headroom-overclock-policy-safety:goal:squeezed-floor-monotone-actuator-corner",
+                     goalAttackProbe "headroom-overclock-policy-safety:goal:zero-budget-overflow-or-invalid-geometry",
+                     backwardRefuteProbe "headroom-overclock-policy-safety:attack:over-100-ram-pct-or-negative-geometry-bypass"]
+  bind: controlOpsPromptAndBarrierSafetyProtocol entry: controlOpsPromptAndBarrierSafetyEntry
+    require_probes: [boundaryKillProbe "control-ops-prompt-and-barrier-safety:prompt-token-barrier-and-cleanup-bounds",
+                     concurrencyKillProbe "control-ops-prompt-and-barrier-safety:concurrent-8thread-prompt-and-barrier-storm",
+                     goalAttackProbe "control-ops-prompt-and-barrier-safety:goal:nested-barrier-inner-prompt-and-cleanup-corner",
+                     goalAttackProbe "control-ops-prompt-and-barrier-safety:goal:zero-cross-barrier-escape-or-double-cleanup",
+                     backwardRefuteProbe "control-ops-prompt-and-barrier-safety:attack:cross-barrier-shift-escape-or-double-cleanup"]
 }
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Thirty-One Live Subsystems -/
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Thirty-Six Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

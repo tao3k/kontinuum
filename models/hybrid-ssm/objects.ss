@@ -80,11 +80,13 @@
   (let* ((nh (deltanet-ssm-config-ssm-n-heads cfg))
          (dk (deltanet-ssm-config-ssm-head-k-dim cfg))
          (dv (deltanet-ssm-config-ssm-head-v-dim cfg))
-         (dc (deltanet-ssm-config-ssm-conv-kernel cfg))
-         (d-qkv (+ (* 2 nh dk) (* nh dv)))
-         (conv-elems (* (- dc 1) d-qkv))
-         (state-elems (* nh dk dv)))
-    (align64 (* (+ conv-elems state-elems) 4))))
+         (dc (deltanet-ssm-config-ssm-conv-kernel cfg)))
+    (if (or (<= nh 0) (<= dk 0) (<= dv 0) (< dc 2))
+      0
+      (let* ((d-qkv (+ (* 2 nh dk) (* nh dv)))
+             (conv-elems (* (- dc 1) d-qkv))
+             (state-elems (* nh dk dv)))
+        (align64 (* (+ conv-elems state-elems) 4))))))
 
 (def (kv-slot-bytes-for-dtype (kv-dim : :fixnum) (kv-dtype : :symbol)) => :fixnum
   (cond
@@ -94,7 +96,8 @@
       (+ (* 2 kv-dim) (* 4 (quotient kv-dim 32)))
       0))
    ((eq? kv-dtype 'f32) (* 2 kv-dim 4))
-   (else (* 2 kv-dim 2))))
+   ((or (eq? kv-dtype 'f16) (eq? kv-dtype 'bf16)) (* 2 kv-dim 2))
+   (else 0)))
 
 ;; Exact 64-byte-aligned hybrid slab byte footprint (Lean Theorem 119).
 (def (hybrid-slab-bytes (cfg : deltanet-ssm-config)
@@ -104,13 +107,18 @@
   (let* ((sched (deltanet-ssm-config-layer-schedule cfg))
          (len (string-length sched))
          (ssm-b (ssm-snapshot-bytes cfg))
-         (gqa-b (align64 (* tokens-per-block (kv-slot-bytes-for-dtype kv-dim kv-dtype)))))
-    (let lp ((i 0) (acc 0))
-      (if (= i len)
-        acc
-        (let ((ch (string-ref sched i)))
-          (if (or (char=? ch #\S) (char=? ch #\s))
-            (lp (+ i 1) (+ acc ssm-b))
-            (if (= gqa-b 0)
-              0
+         (slot-b (kv-slot-bytes-for-dtype kv-dim kv-dtype))
+         (gqa-b (if (<= tokens-per-block 0) 0 (align64 (* tokens-per-block slot-b)))))
+    (if (or (not (valid-layer-schedule? sched))
+            (<= kv-dim 0)
+            (<= tokens-per-block 0)
+            (= ssm-b 0)
+            (= gqa-b 0))
+      0
+      (let lp ((i 0) (acc 0))
+        (if (= i len)
+          acc
+          (let ((ch (string-ref sched i)))
+            (if (or (char=? ch #\S) (char=? ch #\s))
+              (lp (+ i 1) (+ acc ssm-b))
               (lp (+ i 1) (+ acc gqa-b)))))))))

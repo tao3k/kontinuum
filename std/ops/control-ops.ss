@@ -64,10 +64,15 @@
 (def (make-prompt-token (name : :symbol))
   (cons 'control-prompt (ctrl.make-continuation-prompt-tag name)))
 
+(def (%ensure-prompt-token token (op : :symbol))
+  (if (and (pair? token) (eq? (car token) 'control-prompt))
+    (cdr token)
+    (error "invalid control prompt token" op token)))
+
 (def (call-with-control-prompt token (thunk : :procedure) (handler : :procedure))
-  (let ((tag (cdr token)))
+  (let ((tag (%ensure-prompt-token token 'call-with-control-prompt)))
     (ctrl.call-with-continuation-prompt
-      thunk
+      (lambda () (with-commit-barrier-sentinel token thunk))
       tag
       (lambda (mode arg)
         (if (eq? mode 'raw-shift)
@@ -75,10 +80,14 @@
           (handler arg))))))
 
 (def (abort-to-control-prompt token payload)
-  (ctrl.abort-current-continuation (cdr token) 'abort payload))
+  (let ((tag (%ensure-prompt-token token 'abort-to-control-prompt)))
+    (ctrl.abort-current-continuation tag 'abort payload)))
 
 (def (shift-to-control-prompt token (receiver : :procedure))
-  (let ((tag (cdr token)))
+  (let ((tag (%ensure-prompt-token token 'shift-to-control-prompt))
+        (crossed (find-crossed-commit-barrier token)))
+    (when crossed
+      (raise (make-commit-barrier-error crossed 'shift token)))
     (ctrl.call-with-composable-continuation
       (lambda (raw-k)
         (ctrl.abort-current-continuation
@@ -99,7 +108,10 @@
 ;; clears captured marks/stops/prefix boxes on single-shot consumption, and
 ;; `(promote-fn)` atomically upgrades `raw-k` to COW multi-shot on demand.
 (def (shift-one-shot-to-control-prompt token (receiver : :procedure))
-  (let ((tag (cdr token)))
+  (let ((tag (%ensure-prompt-token token 'shift-one-shot-to-control-prompt))
+        (crossed (find-crossed-commit-barrier token)))
+    (when crossed
+      (raise (make-commit-barrier-error crossed 'shift token)))
     (ctrl.call-with-one-shot-composable-continuation
       (lambda (raw-k)
         (ctrl.abort-current-continuation
