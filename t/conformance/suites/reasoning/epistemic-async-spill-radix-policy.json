@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-async-spill-radix-policy",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_async_kontslb_spill_pipeline_ten_million_spec.qnt",
+  "main": "ics_async_kontslb_spill_pipeline_ten_million_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-async-spill-radix-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-async-spill-radix-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-async-spill-radix-corner",
+      "predicate": "promotedParentRamEntries >= 1 and inFlightSpillGpuHandles == 0 and zombieSpillCommitErr == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "epistemic-async-spill-radix-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-async-spill-radix-policy-naive-gpu-handle-and-stale-fence"
+    }
+  ]
+}

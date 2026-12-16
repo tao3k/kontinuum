@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -516,5 +520,72 @@ theorem red_neg_as7_stale_epoch_parent_ram_lookup_rejected
   have hBeq : (e.graphEpoch == curEpoch) = false := beq_false_of_ne hNeq
   rw [hBeq]
   simp only [Bool.and_false, Bool.false_and]
+
+def asyncSpillWitnessBaseState : AsyncSpillPipelineState :=
+  { maxInFlightHostBytes        := 256
+  , activeGpuBytes              := 0
+  , stageGpuBytes               := 0
+  , allocatedGpuBytes           := 0
+  , freedGpuBytes               := 0
+  , speculativeGpuBytes         := 0
+  , inFlightJobs                := []
+  , hostRadixCache              := []
+  , committedSlabs              := []
+  , cancelledJobs               := 0
+  , fgDiskReadBytes             := 0
+  , fgSyncSpillBytes            := 0
+  , zombieSpillCommittedErr     := 0
+  , staleEpochSpillCommittedErr := 0
+  , crossTenantSpillHijackErr   := 0
+  , gpuWorkerHoldErr            := 0
+  , hostQueueOverflowErr        := 0
+  , undrainedTeardownErr        := 0
+  , ropeOrGdnSpliceErr          := 0 }
+
+def asyncSpillWitnessJob (gpuHandles : Nat) : AsyncSpillJob :=
+  { jobId           := 1
+  , fence           := ⟨"tenant-a", 7, "cone-main", ["stratum-ok"], "sha-ok"⟩
+  , hostBytes       := 64
+  , gpuHandlesHeld  := gpuHandles
+  , isNonLeafParent := true }
+
+def asyncSpillVerifiedAdmit (gpuHandles : Nat) : Bool :=
+  admitAsyncSpillEnqueue asyncSpillWitnessBaseState (asyncSpillWitnessJob gpuHandles)
+
+def asyncSpillNaiveUngatedAdmit (gpuHandles : Nat) : Bool :=
+  let job := asyncSpillWitnessJob gpuHandles
+  decide (inFlightHostBytes asyncSpillWitnessBaseState.inFlightJobs + job.hostBytes ≤
+          asyncSpillWitnessBaseState.maxInFlightHostBytes)
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive ungated async-spill enqueue omits the `gpuHandlesHeld = 0` check and
+    wrongly admits a worker holding `1` live GPU handle, whereas `admitAsyncSpillEnqueue`
+    and live `reasoning/temporal-causality/epistemic-async-spill-radix-policy.ss`
+    reject it fail-closed. -/
+theorem epistemic_async_spill_naive_ungated_enqueue_refuted :
+    ¬ (∀ gpuHandles, (asyncSpillVerifiedAdmit gpuHandles == asyncSpillNaiveUngatedAdmit gpuHandles) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [1]
+    asyncSpillVerifiedAdmit
+    asyncSpillNaiveUngatedAdmit
+    (fun _ s o => s == o)
+    1
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicAsyncSpillRadixPolicyContract
+  entry:          epistemicAsyncSpillRadixPolicyEntry
+  require_probes: [conformanceProbe "epistemic-async-spill-radix-policy:quint-loader-check",
+                   goalAttackProbe "epistemic-async-spill-radix-policy:goal:epistemic-async-spill-radix-corner",
+                   goalAttackProbe "epistemic-async-spill-radix-policy:goal:epistemic-async-spill-radix-master-safety",
+                   optimizationRefuteProbe "epistemic-async-spill-radix-policy:attack:epistemic-async-spill-radix-policy-naive-gpu-handle-and-stale-fence"]
+  proves:         [epistemic_async_spill_naive_ungated_enqueue_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.AsyncKontslbSpillPipeline

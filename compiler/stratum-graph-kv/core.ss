@@ -405,18 +405,20 @@
           (lambda (nid nd)
             (unless (hash-get sup-map nid)
               (let* ((lifted
-                      (let lp ((ps (get-parents nd)) (acc '()))
-                        (if (null? ps)
-                          (reverse acc)
-                          (let ((p (car ps)))
-                            (if (hash-get sup-map p)
-                              (let* ((dead (hash-get nodes-tbl p))
-                                     (gps (if dead
-                                            (filter (lambda (gp) (not (hash-get sup-map gp)))
-                                                    (get-parents dead))
-                                            '())))
-                                (lp (cdr ps) (append (reverse gps) acc)))
-                              (lp (cdr ps) (cons p acc)))))))
+                      (let ((seen-dead (make-hash-table)))
+                        (let lp ((ps (get-parents nd)) (acc '()))
+                          (if (null? ps)
+                            (reverse acc)
+                            (let ((p (car ps)))
+                              (if (hash-get sup-map p)
+                                (if (hash-get seen-dead p)
+                                  (lp (cdr ps) acc)
+                                  (begin
+                                    (hash-put! seen-dead p #t)
+                                    (let* ((dead (hash-get nodes-tbl p))
+                                           (gps (if dead (get-parents dead) '())))
+                                      (lp (append gps (cdr ps)) acc))))
+                                (lp (cdr ps) (cons p acc))))))))
                      (dedup
                       (let lp ((ps lifted) (seen '()) (acc '()))
                         (cond

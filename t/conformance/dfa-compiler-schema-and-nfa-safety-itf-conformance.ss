@@ -158,7 +158,12 @@
         (unless (and (fx= (byte-dfa-match-utf8 d "true") 1)
                      (fx= (byte-dfa-match-utf8 d "null") 1)
                      (fx= (byte-dfa-match-utf8 d "42") 0))
-          (error "type-list boundary failed")))))
+          (error "type-list boundary failed"))))
+    (with-dfa (compile-regex->c-dfa (json-schema->regex (hash ("type" "string") ("pattern" "^[0-9]{2}$"))))
+      (lambda (d)
+        (unless (and (fx= (byte-dfa-match-utf8 d "\"42\"") 1)
+                     (fx= (byte-dfa-match-utf8 d "\"ab\"") 0))
+          (error "string pattern boundary failed")))))
 
   ;; 3. Exact byte range boundaries [0..0] and [255..255] succeed; OOB/inverted/malformed fail closed
   (with-dfa (compile-regex->c-dfa '(ranges ((0 . 0) (255 . 255))))

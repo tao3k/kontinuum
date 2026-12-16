@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -342,5 +346,49 @@ theorem relocatable_frame_migration_safety :
   refine ⟨?_, by decide, by decide⟩
   intro pkt env
   simp [admitMigratedFrame, Bool.and_eq_true, and_assoc]
+
+def forkRefcountVerified (initRc : Nat) : Nat :=
+  let f : ContFrame := ⟨1, 0xA1, 1, [42], false, [], false⟩
+  let st : FramePoolState := ⟨[[f]], fun h => if h = 42 then initRc else 0, [], false⟩
+  (safeMultiShotFork st [f]).refcnt 42
+
+def forkRefcountNaiveNoClone (initRc : Nat) : Nat :=
+  let f : ContFrame := ⟨1, 0xA1, 1, [42], false, [], false⟩
+  let st : FramePoolState := ⟨[[f]], fun h => if h = 42 then initRc else 0, [], false⟩
+  (buggyForkNoClone st [f]).refcnt 42
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive multi-shot continuation fork omitting affine `clone` hooks leaves
+    `refcnt 42 = 1` instead of `2`, enabling double-free/UAF; live
+    `runtime/concurrency/continuation-core.ss` enforces affine cloning and
+    commit-barrier floors fail-closed. -/
+theorem continuation_core_naive_multishot_no_clone_refuted :
+    ¬ (∀ initRc, (forkRefcountVerified initRc == forkRefcountNaiveNoClone initRc) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [1]
+    forkRefcountVerified
+    forkRefcountNaiveNoClone
+    (fun _ s o => s == o)
+    1
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract continuationCoreContract
+  entry:          continuationCoreEntry
+  require_probes: [conformanceProbe "continuation-core:quint-loader-check",
+                   goalAttackProbe "continuation-core:goal:continuation-core-frame-reclamation-corner",
+                   goalAttackProbe "continuation-core:goal:continuation-core-frame-master-safety",
+                   optimizationRefuteProbe "continuation-core:attack:continuation-core-naive-uncloneable-fork-and-opaque-barrier"]
+  proves:         [continuation_core_naive_multishot_no_clone_refuted,
+                   refute_multishot_without_clone_hook,
+                   commit_barrier_isolation_and_refutation,
+                   relocatable_frame_migration_safety]
+
+end RealCodeBinding
 
 end Kontinuum.Continuation.Frames

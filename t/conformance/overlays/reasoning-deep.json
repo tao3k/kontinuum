@@ -38,7 +38,8 @@
       "epistemic-multi-stratum-composition",
       "epistemic-radix-batch-tenant",
       "think-deduction",
-      "workload-feedback-mutator"
+      "workload-feedback-mutator",
+      "epistemic-async-spill-radix-policy"
     ]
   }
 }

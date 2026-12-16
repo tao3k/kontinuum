@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "draft-federation-arbiter",
+  "kind": "theoretical-bound",
+  "property": "naive-length-only-arbiter-dominates-context-depth-federation",
+  "witness": {
+    "sxLen": 8,
+    "sxBranches": 0,
+    "sxMatchDepth": 2,
+    "tjLen": 7,
+    "tjWindow": 6,
+    "loBranchedSxLen": 6,
+    "loBranchedSxBr": 2,
+    "loBranchedTjLen": 15
+  },
+  "expected": "naive length-only arbiter prefers shallow intra-turn suffix (sxLen=8, depth=2) over verified deep hi6 (tjLen=7, window=6)",
+  "actual": "live draft-federation-arbitrate-depth selects trace-jit for deeper verified hi6 and preserves suffix against lo4 on branched trees"
+}

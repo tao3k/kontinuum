@@ -60,7 +60,14 @@
       "credit-stock",
       "continuation-watch-index",
       "dual-slot-async-pipeline",
-      "online-continuation-schedule"
+      "online-continuation-schedule",
+      "dfa-compiler-schema-and-nfa-safety",
+      "tile-lang-multi-backend-lowering-safety",
+      "dfa-cas-and-lineage-mla-oracle-safety",
+      "grammar-catalog-config-domain-safety",
+      "continuation-core",
+      "draft-federation-arbiter",
+      "stratum-graph-kv-core"
     ]
   }
 }

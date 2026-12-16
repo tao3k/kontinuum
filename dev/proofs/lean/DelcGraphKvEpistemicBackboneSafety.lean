@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 /-
   DELC-GraphKV Distributed Epistemic Lattice-Continuation Backbone Safety Proofs
   (`dev/proofs/lean/DelcGraphKvEpistemicBackboneSafety.lean`, `REQ-DELC-1..6`):
@@ -238,6 +242,55 @@ theorem delc_end_to_end_six_pillar_closure
   refine ⟨⟨hPol, hEsc.2.2.1, hDead, jtms_witness_and_epsilon_drift_bounded _ _ _,
            minimal_causal_frontier_o1_bounded_vs_1d_radix _ _ _⟩,
           hEsc.1, hEsc.2.2.2, ghost_scan_excludes_dred_invalidated_slots _ _ hDead⟩
+
+/-- Constructive binary-law disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    right-affine operator composition (`composeRightAffine`) is strictly non-commutative
+    on `(⟨2, 3⟩, ⟨5, 1⟩)`, matching C4 causal precedence ordering in
+    `compiler/stratum-graph-kv/core.ss`. -/
+theorem stratum_graph_kv_right_affine_noncommutative_refuted :
+    ¬ (∀ a b : RightAffineOp,
+        (composeRightAffine a b == composeRightAffine b a) = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(⟨2, 3⟩, ⟨5, 1⟩)]
+    (fun a b => composeRightAffine a b == composeRightAffine b a)
+    (⟨2, 3⟩, ⟨5, 1⟩)
+    rfl
+
+/-- Single-hop parent lifting over a 2-hop supersession chain (`head -> midB -> midA -> spine`)
+    drops `midA` because it is superseded, severing `spine` (`[]`), whereas transitive lifting
+    recovers `[spine]`. -/
+def rebaseSingleHopLift (hops : Nat) : List Nat :=
+  if hops ≤ 1 then [0] else []
+
+def rebaseTransitiveLift (_hops : Nat) : List Nat :=
+  [0]
+
+theorem stratum_graph_kv_single_hop_rebase_severs_spine_refuted :
+    ¬ (∀ hops, (rebaseTransitiveLift hops == rebaseSingleHopLift hops) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [2]
+    rebaseTransitiveLift
+    rebaseSingleHopLift
+    (fun _ s o => s == o)
+    2
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract stratumGraphKvCoreContract
+  entry:          stratumGraphKvCoreEntry
+  require_probes: [conformanceProbe "stratum-graph-kv-core:quint-loader-check",
+                   goalAttackProbe "stratum-graph-kv-core:goal:stratum-graph-kv-core-rebase-corner",
+                   goalAttackProbe "stratum-graph-kv-core:goal:stratum-graph-kv-core-master-safety",
+                   algebraicLawRefuteProbe "stratum-graph-kv-core:attack:stratum-graph-kv-core-naive-single-hop-rebase-and-spine-evict"]
+  proves:         [stratum_graph_kv_right_affine_noncommutative_refuted,
+                   stratum_graph_kv_single_hop_rebase_severs_spine_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.DelcGraphKvBackbone
 

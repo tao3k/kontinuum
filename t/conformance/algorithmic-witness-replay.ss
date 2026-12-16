@@ -19,6 +19,7 @@
 (def +EXT2-SHARD+ "t/conformance/algorithmic-witness-replay-ext2.ss")
 (def +EXT3-SHARD+ "t/conformance/algorithmic-witness-replay-ext3.ss")
 (def +EXT4-SHARD+ "t/conformance/algorithmic-witness-replay-ext4.ss")
+(def +EXT5-SHARD+ "t/conformance/algorithmic-witness-replay-ext5.ss")
 
 (def (property->shard-path prop)
   (cond
@@ -125,6 +126,13 @@
                "naive-always-replay-dominates-joint-online-continuation-schedule"
                "naive-sequential-lane-shift-commutes-under-shared-donor-headroom"))
      +EXT4-SHARD+)
+    ;; Ext5 shard (#89+)
+    ((member prop
+             '("naive-ungated-async-spill-admits-gpu-handle-and-defeated-commit"
+               "naive-multishot-fork-skips-linear-clone-and-opaque-barrier"
+               "naive-length-only-arbiter-dominates-context-depth-federation"
+               "naive-single-hop-rebase-preserves-c4-spine-under-chained-supersession"))
+     +EXT5-SHARD+)
     (else #f)))
 
 (def (main . args)

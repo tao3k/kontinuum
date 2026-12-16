@@ -28,6 +28,9 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Proof.Invalidation
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.PersistentCpsMimo.ContextDepthFederationAndMconeIsolation
 
@@ -412,5 +415,63 @@ theorem red_neg_65_wiping_l2_cartridges_on_mcone_destroys_learned_state
   · change (mconeExecPatch.then mconeTurnBoundaryBarrierPatch).apply s .activeCartridges ≥ 8
     rw [(mconeExecPatch.then mconeTurnBoundaryBarrierPatch).frame s .activeCartridges hNotC]
     exact hLearned
+
+structure ArbiterDepthWitness where
+  sxLen        : Nat
+  sxMatchDepth : Nat
+  tjLen        : Nat
+  tjWindow     : Nat
+  deriving DecidableEq
+
+def arbiterDepthWitnessPrecond (w : ArbiterDepthWitness) : Bool :=
+  decide (w.sxLen > 1) && decide (w.tjLen > 1) && decide (w.tjWindow > w.sxMatchDepth)
+
+/-- Unverified context-depth penalty (`tjWindow - selectedDepth`): choosing a shallow
+    intra-turn suffix when a deeper verified `hi6` anchor exists incurs positive penalty. -/
+def arbiterNaiveDepthPenalty (w : ArbiterDepthWitness) : Nat :=
+  match naiveLengthOnlyArbiter w.sxLen w.tjLen with
+  | .traceJit => 0
+  | .suffix   => w.tjWindow - w.sxMatchDepth
+  | .none     => w.tjWindow
+
+def arbiterContextDepthPenalty (w : ArbiterDepthWitness) : Nat :=
+  match arbitrateContextDepth w.sxLen 0 w.sxMatchDepth w.tjLen w.tjWindow .hi6 with
+  | .traceJit => 0
+  | .suffix   => w.tjWindow - w.sxMatchDepth
+  | .none     => w.tjWindow
+
+/-- Constructive cost-domination disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive length-only arbiter incurs depth-shadowing penalty `4 > 0` on
+    `(sxLen=8, sxMatchDepth=2, tjLen=7, tjWindow=6)` where `arbitrateContextDepth`
+    and live `runtime/decode/features/jacobi-lookahead/draft-federation-arbiter.ss`
+    incur `0` penalty by selecting the deeper verified `hi6` anchor. -/
+theorem draft_federation_arbiter_naive_length_cost_refuted :
+    ¬ (∀ w, arbiterDepthWitnessPrecond w = true →
+        arbiterNaiveDepthPenalty w ≤ arbiterContextDepthPenalty w) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [⟨8, 2, 7, 6⟩]
+    arbiterDepthWitnessPrecond
+    arbiterNaiveDepthPenalty
+    arbiterContextDepthPenalty
+    ⟨8, 2, 7, 6⟩
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract draftFederationArbiterContract
+  entry:          draftFederationArbiterEntry
+  require_probes: [conformanceProbe "draft-federation-arbiter:quint-loader-check",
+                   goalAttackProbe "draft-federation-arbiter:goal:draft-federation-arbiter-mcone-corner",
+                   goalAttackProbe "draft-federation-arbiter:goal:draft-federation-arbiter-master-safety",
+                   theoreticalBoundRefuteProbe "draft-federation-arbiter:attack:draft-federation-arbiter-naive-length-only-shadowing"]
+  proves:         [draft_federation_arbiter_naive_length_cost_refuted,
+                   red_neg_61_length_only_arbiter_shadowed_by_shallow_suffix,
+                   red_neg_62_lo4_cannot_override_deep_branched_suffix]
+
+end RealCodeBinding
 
 end Kontinuum.PersistentCpsMimo.ContextDepthFederationAndMconeIsolation
