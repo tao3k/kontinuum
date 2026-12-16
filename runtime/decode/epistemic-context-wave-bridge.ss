@@ -32,6 +32,7 @@
   epistemic-context-bridge-begin-turn!
   epistemic-context-bridge-seed-pruner!
   epistemic-context-bridge-propose-wave!
+  epistemic-context-bridge-propose-if-longer!
   epistemic-context-bridge-observe-committed!
   epistemic-context-bridge-export-trajectories
   epistemic-context-bridge-admit-trajectories!
@@ -172,6 +173,28 @@
         (values fn fbr 2 fsrc)
         (epistemic-context-drafter-propose-tree!
           b.drafter cur-tok out-toks out-pars wave-cap)))))
+
+;; Law 37 (`EG-1d`): Anti-shadowing probe — overwrites `out-toks`/`out-pars` ONLY when
+;; `FactSkeletonDrafter.` produces strictly more tokens than a shallow `SuffixTreeDrafter.` match!
+(def (epistemic-context-bridge-propose-if-longer!
+       (br : epistemic-context-wave-bridge)
+       (cur-tok : :fixnum)
+       (out-toks : :s32vector)
+       (out-pars : :s32vector)
+       (wave-cap : :fixnum)
+       (min-beat-n : :fixnum))
+  (using (b br :- epistemic-context-wave-bridge)
+    (let* ((lim (fxmin wave-cap (fxmin (s32vector-length out-toks) (s32vector-length out-pars))))
+           (st  (make-s32vector (fxmax 2 lim) 0))
+           (sp  (make-s32vector (fxmax 2 lim) -1)))
+      (let-values (((fn fbr fsrc) (epistemic-fact-skeleton-propose-tree! b.fact-drafter cur-tok st sp lim)))
+        (if (fx> fn min-beat-n)
+          (begin
+            (do ((i 0 (fx+ i 1))) ((fx>= i fn))
+              (s32vector-set! out-toks i (s32vector-ref st i))
+              (s32vector-set! out-pars i (s32vector-ref sp i)))
+            (values fn fbr 2 fsrc))
+          (values 1 0 0 'none))))))
 
 (def (epistemic-context-bridge-observe-committed! (br : epistemic-context-wave-bridge)
                                                   (proposed-n : :fixnum)

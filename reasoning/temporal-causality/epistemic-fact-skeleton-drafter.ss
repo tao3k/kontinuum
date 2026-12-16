@@ -94,29 +94,20 @@
 
 (def (%list-tail-matches-prefix? (hay : :list) (pfx : :list) (pfx-len : :fixnum)) => :boolean
   (let ((hlen (length hay)))
-    (if (or (fx<= pfx-len 0) (fx> pfx-len hlen))
-      #f
-      (let drop ((cur hay) (skip (fx- hlen pfx-len)))
-        (if (fx> skip 0)
-          (drop (cdr cur) (fx- skip 1))
-          (let eq-lp ((a cur) (b pfx) (rem pfx-len))
-            (cond
-              ((fx<= rem 0) #t)
-              ((or (null? a) (null? b)) #f)
-              ((fx= (:- (car a) :fixnum) (:- (car b) :fixnum))
-               (eq-lp (cdr a) (cdr b) (fx- rem 1)))
-              (else #f))))))))
+    (and (fx> pfx-len 0) (fx<= pfx-len hlen)
+         (let drop ((cur hay) (skip (fx- hlen pfx-len)))
+           (if (fx> skip 0) (drop (cdr cur) (fx- skip 1))
+             (let eq-lp ((a cur) (b pfx) (rem pfx-len))
+               (cond ((fx<= rem 0) #t) ((or (null? a) (null? b)) #f)
+                     ((fx= (:- (car a) :fixnum) (:- (car b) :fixnum)) (eq-lp (cdr a) (cdr b) (fx- rem 1)))
+                     (else #f))))))))
 
 (def (%list-drop (xs : :list) (n : :fixnum)) => :list
-  (let lp ((cur xs) (k n))
-    (if (or (fx<= k 0) (null? cur)) cur (lp (cdr cur) (fx- k 1)))))
+  (let lp ((cur xs) (k n)) (if (or (fx<= k 0) (null? cur)) cur (lp (cdr cur) (fx- k 1)))))
 
 (def (%list-common-prefix-len (a : :list) (b : :list)) => :fixnum
   (let lp ((x a) (y b) (k 0))
-    (if (or (null? x) (null? y)
-            (not (fx= (:- (car x) :fixnum) (:- (car y) :fixnum))))
-      k
-      (lp (cdr x) (cdr y) (fx+ k 1)))))
+    (if (or (null? x) (null? y) (not (fx= (:- (car x) :fixnum) (:- (car y) :fixnum)))) k (lp (cdr x) (cdr y) (fx+ k 1)))))
 
 ;; Compute exact token delta to append to `prompt-toks` to close an empty
 ;; model-native thinking channel (`FG-1b`). Matches either a full prefix OR any
@@ -204,32 +195,22 @@
 
 (def (%find-substr-from (s : :string) (sub : :string) (start : :fixnum))
   (let ((n (string-length s)) (m (string-length sub)))
-    (if (or (fx<= m 0) (fx> (fx+ start m) n))
-      #f
-      (let lp ((i start))
-        (cond
-          ((fx> (fx+ i m) n) #f)
-          ((let eq-lp ((k 0))
-             (cond ((fx>= k m) #t)
-                   ((char=? (string-ref s (fx+ i k)) (string-ref sub k)) (eq-lp (fx+ k 1)))
-                   (else #f)))
-           i)
-          (else (lp (fx+ i 1))))))))
+    (and (fx> m 0) (fx<= (fx+ start m) n)
+         (let lp ((i start))
+           (cond ((fx> (fx+ i m) n) #f)
+                 ((let eq-lp ((k 0))
+                    (or (fx>= k m)
+                        (and (char=? (string-ref s (fx+ i k)) (string-ref sub k)) (eq-lp (fx+ k 1))))) i)
+                 (else (lp (fx+ i 1))))))))
 
 (def (%find-last-substr (s : :string) (sub : :string))
   (let lp ((pos 0) (last-hit #f))
-    (let ((hit (%find-substr-from s sub pos)))
-      (if hit
-        (lp (fx+ hit 1) hit)
-        last-hit))))
+    (let ((hit (%find-substr-from s sub pos))) (if hit (lp (fx+ hit 1) hit) last-hit))))
 
 (def (%string-starts-with? (s : :string) (pfx : :string)) => :boolean
   (let ((n (string-length s)) (m (string-length pfx)))
     (and (fx>= n m)
-         (let lp ((i 0))
-           (cond ((fx>= i m) #t)
-                 ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
-                 (else #f))))))
+         (let lp ((i 0)) (or (fx>= i m) (and (char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1))))))))
 
 (def (%split-lines (s : :string)) => :list
   (let ((n (string-length s)))
@@ -249,6 +230,14 @@
         (if (char-lower-case? c0)
           (string-append (string (char-upcase c0)) (substring s 1 n))
           s)))))
+
+(def (%tail-two-words (s : :string)) => :string
+  (let* ((t (%strip-trailing-punct s)) (n (string-length t)))
+    (let lp ((i (fx- n 1)) (sp 0))
+      (cond ((fx< i 0) t)
+            ((%ws-char? (string-ref t i))
+             (if (fx>= sp 1) (substring t (fx+ i 1) n) (lp (fx- i 1) (fx+ sp 1))))
+            (else (lp (fx- i 1) sp))))))
 
 (def (%last-word (s : :string)) => :string
   (let* ((t (%strip-trailing-punct s))
@@ -358,14 +347,16 @@
 ;; ============================================================================
 
 (defstruct indexed-focal-fact
-  ((fact-idx         : :fixnum)
-   (key-tail-toks    : :list)       ;; candidate last-token IDs of `key-tail`
-   (val-space-toks   : :s32vector)  ;; `encode(" " + value)`
-   (val-bare-toks    : :s32vector)  ;; `encode(value)`
-   (cap-lead-toks    : :s32vector)  ;; `encode(CapLead + ":")`
-   (low-lead-toks    : :s32vector)  ;; `encode(" " + low-lead + ":")`
-   (val-marker-prev  : :fixnum)     ;; penultimate value token (`-1` if 1-tok value)
-   (val-marker-tok   : :fixnum))    ;; final value token (marks fact emitted!)
+  ((fact-idx           : :fixnum)
+   (key-tail-toks      : :list)
+   (val-space-toks     : :s32vector)
+   (val-bare-toks      : :s32vector)
+   (cap-lead-toks      : :s32vector)
+   (short-lead-toks    : :s32vector)  ;; Law 37 (`EG-1c`): capitalized 2-word tail lead
+   (sp-cap-lead-toks   : :s32vector)  ;; Law 37 (`EG-1c`): `" " + CapLead + ":"` after `;` / `,`
+   (low-lead-toks      : :s32vector)
+   (val-marker-prev    : :fixnum)
+   (val-marker-tok     : :fixnum))
   transparent: #t
   final: #t)
 
@@ -400,6 +391,7 @@
    (dot-tok-id         : :fixnum)
    (comma-tok-id       : :fixnum)
    (semi-tok-id        : :fixnum)
+   (nl-tok-id          : :fixnum)
    (open-think-tok     : :fixnum)
    (close-think-tok    : :fixnum)
    (in-thought?        : :boolean)
@@ -435,7 +427,7 @@
     active-tenant has-rec? has-moe?
     (make-vector +fg-max-extracted-facts+ #f) 0
     (make-hash-table-eqv) (make-hash-table-eqv) (make-hash-table-eqv)
-    -1 -1 -1 -1 -1 #f
+    -1 -1 -1 -1 -1 -1 #f
     0 0 -1 -1 -1 #f 0 #f
     0 0 0 0 0 0 0 0 0 0 0 0))
 
@@ -477,7 +469,8 @@
       (add-tail! d.newline-tok-ht "\n")
       (set! d.dot-tok-id (%last-elem (%safe-encode encode-fn ".")))
       (set! d.comma-tok-id (%last-elem (%safe-encode encode-fn ",")))
-      (set! d.semi-tok-id (%last-elem (%safe-encode encode-fn ";")))))
+      (set! d.semi-tok-id (%last-elem (%safe-encode encode-fn ";")))
+      (set! d.nl-tok-id (%last-elem (%safe-encode encode-fn "\n")))))
   (void))
 
 ;; `FG-1c`: Index a focal node's structural facts strictly through Defeat + Tenant Fence!
@@ -521,15 +514,19 @@
                                          (extracted-fact-clause-value-phrase c))))
                       (cap (%list->s32 (%safe-encode encode-fn
                                          (string-append (extracted-fact-clause-cap-lead c) ":"))))
+                      (sht (let ((tw (%capitalize-first (%tail-two-words (extracted-fact-clause-key-phrase c)))))
+                             (if (string=? tw (extracted-fact-clause-cap-lead c)) '#s32()
+                               (%list->s32 (%safe-encode encode-fn (string-append tw ":"))))))
+                      (spc (%list->s32 (%safe-encode encode-fn
+                                         (string-append " " (extracted-fact-clause-cap-lead c) ":"))))
                       (low (%list->s32 (%safe-encode encode-fn
                                          (string-append (extracted-fact-clause-low-lead c) ":"))))
-                      ;; Exact tail pair `(mk-prev, mk)` of `val-space` marks fact fully emitted!
                       (vlen (s32vector-length vs))
                       (mkp  (if (fx>= vlen 2) (s32vector-ref vs (fx- vlen 2)) -1))
                       (mk   (if (fx>= vlen 1) (s32vector-ref vs (fx- vlen 1)) -1)))
                  (when (fx> vlen 0)
                    (vector-set! d.facts-vec d.n-facts
-                     (make-indexed-focal-fact d.n-facts kts vs vb cap low mkp mk))
+                     (make-indexed-focal-fact d.n-facts kts vs vb cap sht spc low mkp mk))
                    (set! d.n-facts (fx+ d.n-facts 1))
                    (set! d.extracted-facts (fx+ d.extracted-facts 1))))))
            clauses)
@@ -570,7 +567,7 @@
        (out-pars : :s32vector)
        (requested-cap : :fixnum := 8))
   (using (d drv :- epistemic-fact-skeleton-drafter)
-    (let* ((hw-lim (if (or d.has-rec? d.has-moe?) 8 16))
+    (let* ((hw-lim (if d.has-rec? 8 16))
            (lim    (fxmax 1 (fxmin (fxmin hw-lim requested-cap)
                                    (fxmin (s32vector-length out-toks)
                                           (s32vector-length out-pars))))))
@@ -615,24 +612,28 @@
                             (if idx (lp (fx+ i 1) (:- idx :fixnum)) par)))))))
                 (src 'none))
            (cond
-             ;; Mode 1: Turn-0 Grounded Root Multi-Branch Skeleton!
+             ;; Mode 1 (`EG-1c`): Turn-0 Suffix-Polymorphic Grounded Root Multi-Branch Skeleton!
              ((fx= d.turn-step 0)
               (let* ((f0   (:- (vector-ref d.facts-vec 0) indexed-focal-fact))
                      (vs0  (indexed-focal-fact-val-space-toks f0))
                      (cap0 (indexed-focal-fact-cap-lead-toks f0))
-                     (b1-k (if (fx>= lim 8) 4 (fxmax 1 (fxquotient (fx- lim 1) 2))))
-                     (tip1 (append-s32! 0 vs0 0 b1-k)))
-                ;; Extend value branch with `,` if Fact 1 exists and room remains inside `b1-k`
-                (when (and (fx> d.n-facts 1) (fx>= d.comma-tok-id 0)
-                           (fx< (s32vector-length vs0) b1-k))
-                  (add-node! tip1 d.comma-tok-id))
-                ;; Branch 2: Capitalized key-lead (catches `Reactor bus voltage:`, `Laser wavelength:`, etc.!)
-                (append-s32! 0 cap0 0 (fx- lim n))
+                     (sht0 (indexed-focal-fact-short-lead-toks f0)))
+                (if (fx> (s32vector-length sht0) 0)
+                  (begin
+                    ;; Branch 1: 2-word short suffix lead (e.g. `Bus voltage:`), Branch 2: full `CapLead`, Branch 3: `val`
+                    (append-s32! 0 sht0 0 (fxmin 3 (fx- lim n)))
+                    (append-s32! 0 cap0 0 (fxmin 4 (fx- lim n)))
+                    (append-s32! 0 vs0  0 (fx- lim n)))
+                  (let* ((b1-k (if (fx>= lim 8) 4 (fxmax 1 (fxquotient (fx- lim 1) 2))))
+                         (tip1 (append-s32! 0 vs0 0 b1-k)))
+                    (when (and (fx> d.n-facts 1) (fx>= d.comma-tok-id 0) (fx< (s32vector-length vs0) b1-k))
+                      (add-node! tip1 d.comma-tok-id))
+                    (append-s32! 0 cap0 0 (fx- lim n))))
                 (when (fx> n 1)
                   (set! src 'fact-skeleton-turn0)
                   (set! d.turn0-proposals (fx+ d.turn0-proposals 1)))))
 
-             ;; Mode 2: Copula-Bridge (`<key-tail> :` / `is` / `=` -> `<value-unit-span>`)!
+             ;; Mode 2 (`EG-1c`): Multi-Fact Chained Copula-Bridge (`<val>` -> `; NextLead:` / `\nNextLead:`)!
              ((hash-key? d.copula-sep-ht cur-tok)
               (let* ((pre1 (if (fx= d.prev1-tok cur-tok) d.prev2-tok d.prev1-tok))
                      (pre2 (if (fx= d.prev1-tok cur-tok) d.prev3-tok d.prev2-tok))
@@ -640,57 +641,72 @@
                                (%find-fact-by-key-tail d pre2)
                                (%first-unemitted-fact d))))
                 (when mf
-                  (let* ((vs   (indexed-focal-fact-val-space-toks mf))
-                         (tip  (append-s32! 0 vs 0 (fxmin 6 (fx- lim 1)))))
+                  (let* ((vs  (indexed-focal-fact-val-space-toks mf))
+                         (tip (append-s32! 0 vs 0 (fxmin 6 (fx- lim 1))))
+                         (nf  (%first-unemitted-fact d (indexed-focal-fact-fact-idx mf))))
                     (when (and (fx> tip 0) (fx< n lim))
-                      (if (%first-unemitted-fact d (indexed-focal-fact-fact-idx mf))
-                        (begin
-                          (when (fx>= d.semi-tok-id 0) (add-node! tip d.semi-tok-id))
-                          (when (fx>= d.comma-tok-id 0) (add-node! tip d.comma-tok-id)))
+                      (if nf
+                        (let ((s-id (and (fx>= d.semi-tok-id 0) (add-node! tip d.semi-tok-id))))
+                          (when s-id
+                            (append-s32! (:- s-id :fixnum) (indexed-focal-fact-sp-cap-lead-toks nf) 0 (fxmin 5 (fx- lim n))))
+                          (when (and (fx< n lim) (fx>= d.nl-tok-id 0))
+                            (let ((n-id (add-node! tip d.nl-tok-id)))
+                              (when n-id
+                                (append-s32! (:- n-id :fixnum) (indexed-focal-fact-cap-lead-toks nf) 0 (fx- lim n)))))
+                          (when (and (fx< n lim) (fx>= d.comma-tok-id 0)) (add-node! tip d.comma-tok-id)))
                         (when (fx>= d.dot-tok-id 0) (add-node! tip d.dot-tok-id))))
                     (when (fx> n 1)
                       (set! src 'fact-skeleton-copula)
                       (set! d.copula-proposals (fx+ d.copula-proposals 1)))))))
 
-             ;; Mode 3: Sequential Un-Emitted Fact Bridge (`,` / `;` / `\n` / ` and`)!
+             ;; Mode 3 (`EG-1c`): Sequential Un-Emitted Fact Bridge (branches `SpaceCapLead` + `val` + `low-lead`)!
              ((hash-key? d.clause-sep-ht cur-tok)
               (let ((nf (%first-unemitted-fact d)))
                 (when nf
-                  (let* ((nl?  (hash-key? d.newline-tok-ht cur-tok))
-                         (vs   (indexed-focal-fact-val-space-toks nf))
-                         (cap  (indexed-focal-fact-cap-lead-toks nf))
-                         (low  (indexed-focal-fact-low-lead-toks nf))
-                         (b1-k (if (fx>= lim 8) 4 (fxmax 1 (fxquotient (fx- lim 1) 2)))))
+                  (let* ((nl? (hash-key? d.newline-tok-ht cur-tok))
+                         (vs  (indexed-focal-fact-val-space-toks nf))
+                         (cap (indexed-focal-fact-cap-lead-toks nf))
+                         (spc (indexed-focal-fact-sp-cap-lead-toks nf))
+                         (low (indexed-focal-fact-low-lead-toks nf)))
                     (if nl?
-                      (begin
-                        ;; After newline, capitalized lead first (e.g. `Xenon flow rate:`), value fallback
-                        (append-s32! 0 cap 0 b1-k)
+                      (let ((t1 (append-s32! 0 cap 0 (fxmin 5 (fx- lim n)))))
+                        (when (and (fx> t1 0) (fx< n lim)) (append-s32! t1 vs 0 (fxmin 4 (fx- lim n))))
                         (append-s32! 0 vs 0 (fx- lim n)))
-                      (begin
-                        ;; After `,` / `;` / ` and`, direct value first + lowercase lead fork!
-                        (let ((tip (append-s32! 0 vs 0 b1-k)))
-                          (when (and (fx> tip 0) (fx< n (fx+ 1 b1-k)) (fx>= d.dot-tok-id 0))
-                            (add-node! tip d.dot-tok-id)))
+                      (let ((t1 (append-s32! 0 spc 0 (fxmin 4 (fx- lim n)))))
+                        (when (and (fx> t1 0) (fx< n lim)) (append-s32! t1 vs 0 (fxmin 3 (fx- lim n))))
+                        (let ((tv (append-s32! 0 vs 0 (fxmin 3 (fx- lim n)))))
+                          (when (and (fx> tv 0) (fx< n lim) (fx>= d.dot-tok-id 0)) (add-node! tv d.dot-tok-id)))
                         (append-s32! 0 low 0 (fx- lim n))))
                     (when (fx> n 1)
                       (set! src 'fact-skeleton-next)
                       (set! d.next-fact-proposals (fx+ d.next-fact-proposals 1)))))))
 
-             ;; Mode 4: Mid-Value / Mid-Lead Prefix Continuation for un-emitted facts!
+             ;; Mode 4 (`EG-1c`): Full Mid-Phrase (`0 .. len-2`) Continuation + Key->Value Chaining!
              (else
               (let lp ((i 0))
                 (when (and (fx< i d.n-facts) (fx= n 1))
                   (let ((f (:- (vector-ref d.facts-vec i) indexed-focal-fact)))
                     (if (%fact-emitted? d.emitted-mask i)
                       (lp (fx+ i 1))
-                      (let ((try-sv (lambda (sv)
-                                      (let ((len (s32vector-length sv)))
-                                        (and (fx>= len 2)
-                                             (fx= (s32vector-ref sv 0) cur-tok)
-                                             (append-s32! 0 sv 1 (fx- lim 1)))))))
-                        (or (try-sv (indexed-focal-fact-val-space-toks f))
-                            (try-sv (indexed-focal-fact-val-bare-toks f))
-                            (try-sv (indexed-focal-fact-cap-lead-toks f))
+                      (let ((try-mid
+                              (lambda (sv chain-val?)
+                                (let ((len (s32vector-length sv)))
+                                  (let scan ((k 0))
+                                    (cond
+                                      ((fx>= (fx+ k 1) len) #f)
+                                      ((fx= (s32vector-ref sv k) cur-tok)
+                                       (let ((tip (append-s32! 0 sv (fx+ k 1) (fx- lim 1))))
+                                         (when (and chain-val? (fx> tip 0) (fx< n lim)
+                                                    (fx= (fx- len (fx+ k 1)) (fx- n 1)))
+                                           (append-s32! tip (indexed-focal-fact-val-space-toks f) 0 (fx- lim n)))
+                                         tip))
+                                      (else (scan (fx+ k 1)))))))))
+                        (or (try-mid (indexed-focal-fact-val-space-toks f) #f)
+                            (try-mid (indexed-focal-fact-val-bare-toks f) #f)
+                            (try-mid (indexed-focal-fact-cap-lead-toks f) #t)
+                            (try-mid (indexed-focal-fact-short-lead-toks f) #t)
+                            (try-mid (indexed-focal-fact-sp-cap-lead-toks f) #t)
+                            (try-mid (indexed-focal-fact-low-lead-toks f) #t)
                             (lp (fx+ i 1))))))))
               (when (fx> n 1)
                 (set! src 'fact-skeleton-prefix)

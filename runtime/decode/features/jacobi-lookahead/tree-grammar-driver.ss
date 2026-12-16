@@ -627,15 +627,15 @@
                               s.v-toks-buf s.v-pars-buf room has-r? has-m?
                               sx-ml-eff: (if sx-admit? sx-ml 0))))
               (let-values (((ec-n ec-br _ec-ml _ec-src)
-                            (if (and (not (eq? fed-win 'suffix)) (not (eq? fed-win 'trace-jit))
-                                     s.epistemic-ctx-opt (fx> wave-cap 1))
-                              (epistemic-context-bridge-propose-wave!
-                                s.epistemic-ctx-opt cur-tok s.v-toks-buf s.v-pars-buf wave-cap)
-                              (values 1 0 0 'none))))
-              (let-values (((v-n br-cnt g-nodes)
                             (cond
-                              ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (values fed-n fed-br 0))
-                              ((fx> ec-n 1) (values ec-n ec-br 0))
+                              ((and (not (eq? fed-win 'suffix)) (not (eq? fed-win 'trace-jit)) s.epistemic-ctx-opt (fx> wave-cap 1))
+                               (epistemic-context-bridge-propose-wave! s.epistemic-ctx-opt cur-tok s.v-toks-buf s.v-pars-buf wave-cap))
+                              ((and (eq? fed-win 'suffix) (fx<= fed-n 3) (fx<= sx-ml 2) s.epistemic-ctx-opt (fx> wave-cap fed-n))
+                               (epistemic-context-bridge-propose-if-longer! s.epistemic-ctx-opt cur-tok s.v-toks-buf s.v-pars-buf wave-cap fed-n))
+                              (else (values 1 0 0 'none)))))
+              (let-values (((v-n br-cnt g-nodes)
+                            (cond ((fx> ec-n 1) (values ec-n ec-br 0))
+                                  ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (values fed-n fed-br 0))
                               ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt)
                                     (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
                                (let-values (((en el _hb)

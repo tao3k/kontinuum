@@ -590,9 +590,16 @@
       (begin
         (set! b.last-hit-tier 'miss)
         (values 1 #f))
-      (let* ((dv  (:- draft :u32vector))
-             (cap (fxmin max-len (fx- (fxmin (s32vector-length out-toks) (s32vector-length out-pars)) 1)))
-             (dn  (fxmin cap (u32vector-length dv))))
+      (let* ((dv   (:- draft :u32vector))
+             (cap  (fxmin max-len (fx- (fxmin (s32vector-length out-toks) (s32vector-length out-pars)) 1)))
+             (raw  (fxmin cap (u32vector-length dv)))
+             ;; Law 37 (`EG-1d`): Truncate draft at first EOS (`<= eosIdx + 1`, zero post-EOS junk!)
+             (eids b.eos-ids)
+             (dn   (if (null? eids) raw
+                     (let ek ((i 0))
+                       (cond ((fx>= i raw) raw)
+                             ((memv (u32vector-ref dv i) eids) (fx+ i 1))
+                             (else (ek (fx+ i 1))))))))
         (if (fx<= dn 0)
           (begin
             (set! b.last-hit-tier 'miss)

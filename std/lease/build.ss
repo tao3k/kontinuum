@@ -16,6 +16,8 @@
         "per-expert-sliced-residency"
         "pre-wired-expert-slab-pool"
         "holographic-residency-corouting"
+        "belady-moe-envelope-residency"
+        "expert-grouped-decode-convergence"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

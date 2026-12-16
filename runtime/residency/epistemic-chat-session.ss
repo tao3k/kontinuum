@@ -274,7 +274,7 @@
                    ((trace-jit-wave-bridge? trace-jit-opt)
                     (when qsess (trace-jit-bridge-set-quotient! (:- trace-jit-opt trace-jit-wave-bridge) qsess))
                     trace-jit-opt)
-                   (enable-trace-jit? (create-trace-jit-wave-bridge prog-opt: g quotient-opt: qsess))
+                   (enable-trace-jit? (create-trace-jit-wave-bridge prog-opt: g promote-hits: 1 quotient-opt: qsess))
                    (else #f)))
          (ecb    (create-epistemic-context-wave-bridge g pruner-opt: prn))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp trace-jit-opt: tjb epistemic-ctx-opt: ecb))

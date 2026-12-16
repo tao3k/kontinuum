@@ -172,6 +172,7 @@
         "persistent-megakernel-matcher"
         "persistent-megakernel-rewriter"
         "per-expert-sliced-driver"
+        "pre-wired-transient-staging"
         "pre-wired-expert-slab-driver"
         "prewarm-egraph-autolock"
         "certified-mimo-splitk-plan"

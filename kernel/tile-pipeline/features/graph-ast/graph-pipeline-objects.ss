@@ -113,6 +113,7 @@
     "kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra.ss"
     "kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/expert-grouped-moe-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles.ss"

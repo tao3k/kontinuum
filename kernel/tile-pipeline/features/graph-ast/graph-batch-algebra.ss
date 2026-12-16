@@ -30,6 +30,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/expert-grouped-moe-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/banked-gdn-mimo-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ptq-tglut-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-router-mass-tiles
@@ -68,6 +69,7 @@
           (emit-narrow-quant-decode-tiles-ast)
           (emit-moe-gdn-decode-tiles-ast)
           (emit-per-expert-sliced-moe-tiles-ast)
+          (emit-expert-grouped-moe-tiles-ast)
           (emit-banked-gdn-mimo-tiles-ast)
           (emit-ptq-tglut-tiles-ast)
           (emit-moe-router-mass-tiles-ast)
