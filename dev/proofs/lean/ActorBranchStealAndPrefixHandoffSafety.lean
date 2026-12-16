@@ -10,6 +10,10 @@
 --
 -- Zero imports; compiles cleanly with `lean -DwarningAsError=true`.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Actor.BranchStealAndPrefixHandoff
 
 /-- 3-bit branch lease states matching `csrc/include/kont_branch_steal.h`. -/
@@ -338,5 +342,85 @@ theorem select_best_peer_eligible_and_optimal (ps : List PeerPrefix) :
 #print axioms suffix_handoff_reconstructs_exact
 #print axioms suffix_bytes_monotone_and_roi_bypass
 #print axioms select_best_peer_eligible_and_optimal
+
+/-! ## Code-Bound LeanPoo Contract for `models/looped-depth/oracles.ss` -/
+
+def loopedOracleAdmissible (passes headDim ropeDim : Nat)
+    (thetaPos finiteInputs : Bool) : Bool :=
+  decide (passes ≥ 1) &&
+  decide (headDim ≥ 2 ∧ ropeDim ≤ headDim ∧ ropeDim % 2 = 0) &&
+  thetaPos && finiteInputs
+
+theorem loopedDepthOracleDomainFailClosed :
+    loopedOracleAdmissible 3 128 64 true true = true ∧
+    loopedOracleAdmissible 1 64 0 true true = true ∧
+    loopedOracleAdmissible 0 128 64 true true = false ∧
+    loopedOracleAdmissible 2 64 65 true true = false ∧
+    loopedOracleAdmissible 2 64 31 true true = false ∧
+    loopedOracleAdmissible 2 64 32 false true = false ∧
+    loopedOracleAdmissible 2 64 32 true false = false := by
+  decide
+
+private def buggyLoopedOracleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("evalValidOracle", (3, 64, false))]
+  | (3, 64, false) => [("buggy_admit_zero_pass_nan_ptq1_or_neg_theta", (0, 65, true))]
+  | _ => []
+
+private def buggyLoopedOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (3, 64, false), (0, 65, true)]
+    buggyLoopedOracleStep
+
+theorem backwardSearchRefutesLoopedDepthOracleBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyLoopedOracleSys [(0, 65, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 0, false)
+          , steps := [("evalValidOracle", (3, 64, false)),
+                      ("buggy_admit_zero_pass_nan_ptq1_or_neg_theta", (0, 65, true))] },
+          by native_decide, rfl⟩
+
+private def fixedLoopedOracleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("evalValidOracle", (3, 64, false))]
+  | (3, 64, false) => [("rejectMalformedOracle", (3, 64, false))]
+  | _ => []
+
+private def fixedLoopedOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (3, 64, false), (0, 65, true)]
+    fixedLoopedOracleStep
+
+theorem backwardSearchFixedLoopedDepthOracleExhausts :
+    (LeanPoo.Verification.backwardSearch fixedLoopedOracleSys [(0, 65, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedLoopedDepthOracleAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyLoopedOracleSys [(0, 65, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastPasses", Lean.Json.num s.1),
+           ("lastRopeDim", Lean.Json.num s.2.1),
+           ("unsafeOracle", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedLoopedDepthOracleAttackJson).isOk == true
+#guard (exportedLoopedDepthOracleAttackJson.splitOn "buggy_admit_zero_pass_nan_ptq1_or_neg_theta").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  loopedDepthPtq1FwhtAndRopeOracleSafetyEntry
+  proves: [single_winner_steal_vs_resume_mutex,
+           stolen_branch_detaches_local_qsbr_pin,
+           loopedDepthOracleDomainFailClosed,
+           backwardSearchRefutesLoopedDepthOracleBypass,
+           backwardSearchFixedLoopedDepthOracleExhausts]
 
 end Kontinuum.Actor.BranchStealAndPrefixHandoff

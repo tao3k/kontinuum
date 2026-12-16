@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "silicon-crucible-helpers-and-cap-op-safety",
+  "name": "nan-parity-drop-or-cap-op-slot-overflow-bypass",
+  "depth": 2,
+  "initial": {
+    "seededCount": 1,
+    "packedCount": 0,
+    "rejectedCount": 0,
+    "lastBufCount": 0,
+    "lastImmCount": 0,
+    "unsafeCrucible": false
+  },
+  "steps": [
+    {
+      "action": "packValidCapOp",
+      "state": {
+        "seededCount": 1,
+        "packedCount": 1,
+        "rejectedCount": 0,
+        "lastBufCount": 4,
+        "lastImmCount": 6,
+        "unsafeCrucible": false
+      }
+    },
+    {
+      "action": "buggy_drop_nan_or_overflow_cap_op_slots",
+      "state": {
+        "seededCount": 1,
+        "packedCount": 2,
+        "rejectedCount": 0,
+        "lastBufCount": 13,
+        "lastImmCount": 11,
+        "unsafeCrucible": true
+      }
+    }
+  ]
+}

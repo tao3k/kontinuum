@@ -1,0 +1,36 @@
+{
+  "name": "staged-codec-plan-and-slot-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/staged_codec_plan_and_slot_contract_safety_spec.qnt",
+  "main": "staged_codec_plan_and_slot_contract_safety_spec",
+  "sources": [
+    "std/codec/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafePlan' = if (rejectedCount < 0) true else unsafePlan,",
+    "mutant": "unsafePlan' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "multi-hole-staged-plan-and-slot-corner",
+      "predicate": "validatedCount >= 3 and rejectedCount >= 2 and lastHoleCount == 4 and lastSliceCount == 5",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-empty-codec-id-or-slice-mismatch-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-codec-id-slice-mismatch-or-oob-hole-bypass",
+      "traceFile": "dev/proofs/attacks/staged-codec-plan-and-slot-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

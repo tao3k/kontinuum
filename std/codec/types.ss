@@ -20,6 +20,8 @@
   +SLOT-KIND-BOOL+
   slot-kind-symbol->code
   slot-kind-code->symbol
+  nonempty-codec-symbol?
+  staged-json-plan-valid?
   (struct-out staged-json-plan)
   ;; Native `:clan/poo/type` domain descriptors (ZERO `Any`)
   WireFormatSymbol
@@ -76,6 +78,11 @@
    (min-bytes       : :fixnum))      ;; sum of static template bytes
   final: #t)
 
+(def (nonempty-codec-symbol? x) => :boolean
+  (if (and (symbol? x)
+           (fx> (string-length (symbol->string x)) 0))
+    #t #f))
+
 (def (%valid-slot-spec-list? xs)
   (and (list? xs)
        (let lp ((ys xs) (seen '()))
@@ -85,10 +92,64 @@
            (else
             (let ((nm (caar ys))
                   (kd (cdar ys)))
-              (and (symbol? nm)
+              (and (nonempty-codec-symbol? nm)
                    (not (memq nm seen))
                    (memq kd '(str fx bool :str :fx :bool))
                    (lp (cdr ys) (cons nm seen)))))))))
+
+(def (staged-json-plan-valid? x) => :boolean
+  (if (and (staged-json-plan? x)
+           (let* ((cid    (staged-json-plan-codec-id x))
+                  (fmt    (staged-json-plan-format x))
+                  (slices (staged-json-plan-template-slices x))
+                  (h-idxs (staged-json-plan-hole-slot-idxs x))
+                  (h-kds  (staged-json-plan-hole-slot-kinds x))
+                  (snames (staged-json-plan-slot-names x))
+                  (skinds (staged-json-plan-slot-kinds x))
+                  (mbytes (staged-json-plan-min-bytes x)))
+             (and (nonempty-codec-symbol? cid)
+                  (not (eq? cid 'unspecified-codec))
+                  (or (eq? fmt 'json) (eq? fmt 'sse))
+                  (vector? slices)
+                  (s64vector? h-idxs)
+                  (s64vector? h-kds)
+                  (list? snames)
+                  (list? skinds)
+                  (fixnum? mbytes)
+                  (fx>= mbytes 0)
+                  (let* ((nh (s64vector-length h-idxs))
+                         (ns (length snames)))
+                    (and (fx= (s64vector-length h-kds) nh)
+                         (fx= (vector-length slices) (fx+ nh 1))
+                         (fx= (length skinds) ns)
+                         ;; Unique non-empty slot names + canonical kind symbols
+                         (let snlp ((ns-rem snames) (ks-rem skinds) (seen '()))
+                           (if (null? ns-rem)
+                             #t
+                             (let ((nm (car ns-rem)) (kd (car ks-rem)))
+                               (and (nonempty-codec-symbol? nm)
+                                    (not (memq nm seen))
+                                    (or (eq? kd 'str) (eq? kd 'fx) (eq? kd 'bool))
+                                    (snlp (cdr ns-rem) (cdr ks-rem) (cons nm seen))))))
+                         ;; Every template slice is a u8vector and sum matches min-bytes
+                         (let slp ((i 0) (tot 0))
+                           (if (fx>= i (vector-length slices))
+                             (fx= tot mbytes)
+                             (let ((sv (vector-ref slices i)))
+                               (and (u8vector? sv)
+                                    (slp (fx+ i 1) (fx+ tot (u8vector-length sv)))))))
+                         ;; Every hole index is in [0, ns) and kind code matches declared slot kind
+                         (let ((kvec (list->vector skinds)))
+                           (let hlp ((i 0))
+                             (if (fx>= i nh)
+                               #t
+                               (let ((idx (s64vector-ref h-idxs i))
+                                     (kc  (s64vector-ref h-kds i)))
+                                 (and (fixnum? idx) (fx>= idx 0) (fx< idx ns)
+                                      (fixnum? kc)
+                                      (eq? (slot-kind-code->symbol kc) (vector-ref kvec idx))
+                                      (hlp (fx+ i 1))))))))))))
+    #t #f))
 
 (define-type WireFormatSymbol
   (Or (Exactly 'json)
@@ -96,7 +157,7 @@
 
 (define-type (NonDefaultCodecSymbol @ Type.)
   identity: 'std/non-default-codec-symbol
-  .element?: (lambda (x) (and (symbol? x) (not (eq? x 'unspecified-codec)))))
+  .element?: (lambda (x) (and (nonempty-codec-symbol? x) (not (eq? x 'unspecified-codec)))))
 
 (define-type (SlotSpecListType @ Type.)
   identity: 'std/staged-codec-slot-spec-list
@@ -108,7 +169,7 @@
 
 (define-type (StagedJsonPlanType @ Type.)
   identity: 'std/staged-json-plan
-  .element?: staged-json-plan?)
+  .element?: staged-json-plan-valid?)
 
 (define-type SlotScalarValueType
   (Or String Integer Bool))

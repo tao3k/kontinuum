@@ -1,0 +1,36 @@
+{
+  "name": "looped-depth-ptq1-fwht-and-rope-oracle-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/looped_depth_ptq1_fwht_and_rope_oracle_safety_spec.qnt",
+  "main": "looped_depth_ptq1_fwht_and_rope_oracle_safety_spec",
+  "sources": [
+    "models/looped-depth/oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeOracle' = if (rejectedCount < 0) true else unsafeOracle,",
+    "mutant": "unsafeOracle' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "looped-3pass-ptq1-fwht-and-rope-corner",
+      "predicate": "evalCount >= 3 and rejectedCount >= 2 and lastPasses == 3 and lastRopeDim == 64",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-negative-budget-or-nan-ptq1-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-budget-nan-ptq1-or-invalid-rope-bypass",
+      "traceFile": "dev/proofs/attacks/looped-depth-ptq1-fwht-and-rope-oracle-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

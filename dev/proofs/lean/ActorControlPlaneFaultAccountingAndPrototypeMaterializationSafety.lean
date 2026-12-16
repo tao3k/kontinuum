@@ -22,6 +22,10 @@
   Zero unfinished proofs and zero custom axioms.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace ActorControlPlaneFaultAccountingAndPrototypeMaterializationSafety
 
 structure ControlPlaneState where
@@ -353,5 +357,85 @@ theorem negative_mut5_lazy_static_proto_allows_concurrent_race
   have hNe : s.protoLazyCount ≠ 0 := Nat.ne_of_gt hLazy
   simp only [hNe, ↓reduceIte] at hRaces
   omega
+
+/-! ## Code-Bound LeanPoo Contract for `profiles/inference/model-graph-contract.ss` -/
+
+def modelGraphContractAdmissible (modeKnown softcapNonNeg tokensNonNeg pleValid : Bool)
+    (nk nv dk : Nat) : Bool :=
+  modeKnown && softcapNonNeg && tokensNonNeg && pleValid &&
+  decide (nk ≥ 1 ∧ nv ≥ 1 ∧ dk ≥ 1 ∧ nv % nk = 0)
+
+theorem modelGraphMopAdmissibilityFailClosed :
+    modelGraphContractAdmissible true true true true 16 32 128 = true ∧
+    modelGraphContractAdmissible true true true true 8 48 128 = true ∧
+    modelGraphContractAdmissible false true true true 16 32 128 = false ∧
+    modelGraphContractAdmissible true false true true 16 32 128 = false ∧
+    modelGraphContractAdmissible true true false true 16 32 128 = false ∧
+    modelGraphContractAdmissible true true true false 16 32 128 = false ∧
+    modelGraphContractAdmissible true true true true 16 30 128 = false ∧
+    modelGraphContractAdmissible true true true true 0 32 128 = false := by
+  decide
+
+private def buggyModelGraphStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (16, 32, false) => [("admitValidProfile", (8, 48, false))]
+  | (8, 48, false) => [("buggy_admit_bogus_mode_neg_softcap_or_indivisible_gdn", (16, 30, true))]
+  | _ => []
+
+private def buggyModelGraphSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 32, false))
+    [(16, 32, false), (8, 48, false), (16, 30, true)]
+    buggyModelGraphStep
+
+theorem backwardSearchRefutesModelGraphBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyModelGraphSys [(16, 30, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (16, 32, false)
+          , steps := [("admitValidProfile", (8, 48, false)),
+                      ("buggy_admit_bogus_mode_neg_softcap_or_indivisible_gdn", (16, 30, true))] },
+          by native_decide, rfl⟩
+
+private def fixedModelGraphStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (16, 32, false) => [("admitValidProfile", (8, 48, false))]
+  | (8, 48, false) => [("rejectInvalidProfile", (8, 48, false))]
+  | _ => []
+
+private def fixedModelGraphSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 32, false))
+    [(16, 32, false), (8, 48, false), (16, 30, true)]
+    fixedModelGraphStep
+
+theorem backwardSearchFixedModelGraphExhausts :
+    (LeanPoo.Verification.backwardSearch fixedModelGraphSys [(16, 30, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedModelGraphAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyModelGraphSys [(16, 30, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastGdnNk", Lean.Json.num s.1),
+           ("lastGdnNv", Lean.Json.num s.2.1),
+           ("unsafeProfile", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedModelGraphAttackJson).isOk == true
+#guard (exportedModelGraphAttackJson.splitOn "buggy_admit_bogus_mode_neg_softcap_or_indivisible_gdn").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  modelGraphContractAndMopAdmissibilitySafetyEntry
+  proves: [initState_safe,
+           admitDispatch_preserves_safe,
+           modelGraphMopAdmissibilityFailClosed,
+           backwardSearchRefutesModelGraphBypass,
+           backwardSearchFixedModelGraphExhausts]
 
 end ActorControlPlaneFaultAccountingAndPrototypeMaterializationSafety

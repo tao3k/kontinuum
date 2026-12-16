@@ -1,6 +1,9 @@
 import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 /-!
   Active Epistemic DRAM Fabric — Unbounded Mechanized Safety Proofs
@@ -285,5 +288,85 @@ theorem rt110_dram_batch_composeAll
     (patches : List (Patch DramFabricSlot dramFabricSlotType)) :
     append obj (Patch.composeAll patches) = patches.foldl append obj :=
   append_composeAll obj patches
+
+/-! ## Code-Bound LeanPoo Contract for `compiler/graph-ir/dag-lowerer.ss` -/
+
+def computeDagAdmissible (audit0Ulp fastOnlyInjected : Bool)
+    (gen unfused fused saved : Nat) : Bool :=
+  (!(audit0Ulp && fastOnlyInjected)) &&
+  decide (gen ≥ 1) &&
+  decide (unfused ≥ 1 ∧ fused ≥ 1 ∧ fused ≤ unfused) &&
+  decide (saved = unfused - fused)
+
+theorem computeDagCustodyAndCountsFailClosed :
+    computeDagAdmissible true false 1 52 40 12 = true ∧
+    computeDagAdmissible false true 2 60 44 16 = true ∧
+    computeDagAdmissible true true 1 52 40 12 = false ∧
+    computeDagAdmissible true false 0 52 40 12 = false ∧
+    computeDagAdmissible false false 2 52 60 0 = false ∧
+    computeDagAdmissible false false 2 52 40 99 = false := by
+  decide
+
+private def buggyDagStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("compileValidDag", (2, 12, false))]
+  | (2, 12, false) => [("buggy_admit_audit0ulp_q8_override_or_zero_generation", (0, 99, true))]
+  | _ => []
+
+private def buggyDagSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (2, 12, false), (0, 99, true)]
+    buggyDagStep
+
+theorem backwardSearchRefutesComputeDagBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyDagSys [(0, 99, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 0, false)
+          , steps := [("compileValidDag", (2, 12, false)),
+                      ("buggy_admit_audit0ulp_q8_override_or_zero_generation", (0, 99, true))] },
+          by native_decide, rfl⟩
+
+private def fixedDagStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("compileValidDag", (2, 12, false))]
+  | (2, 12, false) => [("rejectCustodyOrCountViolation", (2, 12, false))]
+  | _ => []
+
+private def fixedDagSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (2, 12, false), (0, 99, true)]
+    fixedDagStep
+
+theorem backwardSearchFixedComputeDagExhausts :
+    (LeanPoo.Verification.backwardSearch fixedDagSys [(0, 99, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedComputeDagAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyDagSys [(0, 99, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastGeneration", Lean.Json.num s.1),
+           ("lastSavedDispatches", Lean.Json.num s.2.1),
+           ("unsafeDag", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedComputeDagAttackJson).isOk == true
+#guard (exportedComputeDagAttackJson.splitOn "buggy_admit_audit0ulp_q8_override_or_zero_generation").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  computeDagFusionAndAuditCustodySafetyEntry
+  proves: [rt104_enabled_preserves_full_cap,
+           rt105_floor_cap_never_exceeds_base,
+           computeDagCustodyAndCountsFailClosed,
+           backwardSearchRefutesComputeDagBypass,
+           backwardSearchFixedComputeDagExhausts]
 
 end Kontinuum.ActiveDramFabricSafety

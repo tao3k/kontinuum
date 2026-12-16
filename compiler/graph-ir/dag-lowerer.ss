@@ -368,19 +368,26 @@
     (let lp ((xs nodes) (prev-id -1))
       (if (null? xs)
         'ok
-        (let* ((n (car xs))
-               (nid (dag-node-id n)))
-          (if (fx<= nid prev-id)
-            'non-topological-id
-            (let dlp ((ds (dag-node-deps n)))
+        (let ((n (car xs)))
+          (if (not (dag-node? n))
+            'invalid-node
+            (let ((nid (dag-node-id n))
+                  (deps (dag-node-deps n)))
               (cond
-               ((null? ds)
-                (hash-put! seen nid #t)
-                (lp (cdr xs) nid))
-               ((not (hash-get seen (car ds)))
-                'dangling-dep)
+               ((fx<= nid prev-id)
+                'non-topological-id)
+               ((not (list? deps))
+                'invalid-deps)
                (else
-                (dlp (cdr ds)))))))))))
+                (let dlp ((ds deps))
+                  (cond
+                   ((null? ds)
+                    (hash-put! seen nid #t)
+                    (lp (cdr xs) nid))
+                   ((not (hash-get seen (car ds)))
+                    'dangling-dep)
+                   (else
+                    (dlp (cdr ds))))))))))))))
 
 ;;; Fail-closed Scheme-side validator mirroring `kont_dag_desc_validate` in C11.
 ;;; Returns `'ok` on success or a concrete rejection reason symbol.
@@ -423,6 +430,17 @@
              (fx< d.cuda-graph-max-batch 0)
              (fx> d.cuda-graph-max-batch +dag-max-cuda-graph-batch+))
          'threshold-out-of-bounds)
+        ((or (fx<= d.generation 0))
+         'non-positive-generation)
+        ((not (eq? d.audit-0ulp? (flag-on? d.flags +dag-require-0ulp+)))
+         'audit-flag-mismatch)
+        ((or (fx< d.unfused-nodes 0)
+             (fx< d.fused-nodes 0)
+             (fx> d.fused-nodes d.unfused-nodes)
+             (not (fx= d.saved-dispatches (fx- d.unfused-nodes d.fused-nodes))))
+         'node-count-mismatch)
+        ((and (pair? d.nodes) (not (fx= (length d.nodes) d.fused-nodes)))
+         'node-list-length-mismatch)
         ((or (= d.digest 0) (not (= d.digest expected)))
          'digest-mismatch)
         ((and (pair? d.nodes) (not (eq? (validate-dag-closedness d.nodes) 'ok)))
@@ -535,7 +553,7 @@
         (set! flags (flag-clear flags +dag-cuda-splitk-mla+)))
       (unless (alist-opt-bool overrides 'cuda-lineage-mla? #t)
         (set! flags (flag-clear flags +dag-cuda-lineage-mla+)))
-      (when (alist-opt-bool overrides 'cuda-gdn-state-q8? #f)
+      (when (and (not audit-0ulp?) (alist-opt-bool overrides 'cuda-gdn-state-q8? #f))
         (set! flags (flag-set flags +dag-cuda-gdn-state-q8+)))
       (unless (alist-opt-bool overrides 'cuda-gdn-state-f16? (not audit-0ulp?))
         (set! flags (flag-clear flags +dag-cuda-gdn-state-f16+)))
@@ -547,7 +565,7 @@
         (set! flags (flag-clear flags +dag-metal-mmap-weights+)))
       (unless (alist-opt-bool overrides 'metal-gdn-state-f16? (not audit-0ulp?))
         (set! flags (flag-clear flags +dag-metal-gdn-state-f16+)))
-      (when (alist-opt-bool overrides 'metal-gdn-state-q8? #f)
+      (when (and (not audit-0ulp?) (alist-opt-bool overrides 'metal-gdn-state-q8? #f))
         (set! flags (flag-set flags +dag-metal-gdn-state-q8+)))
       (unless (alist-opt-bool overrides 'metal-ptq1-amx-prefill? (not audit-0ulp?))
         (set! flags (flag-clear flags +dag-metal-ptq1-amx-prefill+)))
@@ -619,7 +637,7 @@
                     flags cpu-gqa-min cpu-mla-min cpu-ssm-min
                     moe-4sg-b moe-4sg-dim moe-rms-b
                     swiglu-max mproj-max cgraph-max))
-             (next-gen (fx+ p.generation 1)))
+             (next-gen (if (fx> p.generation 0) (fx+ p.generation 1) 1)))
         (if same-topo?
           (make-lowered-dag
             dig flags cpu-gqa-min cpu-mla-min cpu-ssm-min

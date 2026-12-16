@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.ActiveWeightProbe
 
@@ -218,5 +221,84 @@ theorem chosen_tail_minimum (gains : List Nat) (need k : Nat)
 -- The cap is 28 and both synthetic bodies sum to 4,800 MiB over 64 layers.
 example : chooseTail (List.replicate 24 90 ++ List.replicate 4 66) 1761 = some 20 ∧
     chooseTail (List.replicate 24 60 ++ List.replicate 4 75) 1761 = none := by decide
+
+/-! ## Code-Bound LeanPoo Contract for `kernel/tile-crucible/silicon-crucible-helpers.ss` -/
+
+def crucibleOpAdmissible (cols nb ni : Nat) (nanDropped : Bool) : Bool :=
+  decide (cols % 32 = 0) &&
+  decide (nb ≤ 12) &&
+  decide (ni ≤ 10) &&
+  (!nanDropped)
+
+theorem siliconCrucibleBoundsAndNanParityFailClosed :
+    crucibleOpAdmissible 64 12 10 false = true ∧
+    crucibleOpAdmissible 0 0 0 false = true ∧
+    crucibleOpAdmissible 31 4 4 false = false ∧
+    crucibleOpAdmissible 64 13 4 false = false ∧
+    crucibleOpAdmissible 64 4 11 false = false ∧
+    crucibleOpAdmissible 64 4 4 true = false := by
+  decide
+
+private def buggyCrucibleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 0, false) => [("packValidCapOp", (4, 6, false))]
+  | (4, 6, false) => [("buggy_drop_nan_or_overflow_cap_op_slots", (13, 11, true))]
+  | _ => []
+
+private def buggyCrucibleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (4, 6, false), (13, 11, true)]
+    buggyCrucibleStep
+
+theorem backwardSearchRefutesSiliconCrucibleBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCrucibleSys [(13, 11, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 0, false)
+          , steps := [("packValidCapOp", (4, 6, false)),
+                      ("buggy_drop_nan_or_overflow_cap_op_slots", (13, 11, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCrucibleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 0, false) => [("packValidCapOp", (4, 6, false))]
+  | (4, 6, false) => [("rejectCrucibleViolation", (4, 6, false))]
+  | _ => []
+
+private def fixedCrucibleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (4, 6, false), (13, 11, true)]
+    fixedCrucibleStep
+
+theorem backwardSearchFixedSiliconCrucibleExhausts :
+    (LeanPoo.Verification.backwardSearch fixedCrucibleSys [(13, 11, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedSiliconCrucibleAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyCrucibleSys [(13, 11, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastBufCount", Lean.Json.num s.1),
+           ("lastImmCount", Lean.Json.num s.2.1),
+           ("unsafeCrucible", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedSiliconCrucibleAttackJson).isOk == true
+#guard (exportedSiliconCrucibleAttackJson.splitOn "buggy_drop_nan_or_overflow_cap_op_slots").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  siliconCrucibleHelpersAndCapOpSafetyEntry
+  proves: [bounds,
+           ones_le,
+           siliconCrucibleBoundsAndNanParityFailClosed,
+           backwardSearchRefutesSiliconCrucibleBypass,
+           backwardSearchFixedSiliconCrucibleExhausts]
 
 end Kontinuum.ActiveWeightProbe

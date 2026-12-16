@@ -29,7 +29,8 @@
                  engine-diagnostics$clos-generic))
 
 (export ModelGraphContract
-        ModelGraphBase.)
+        ModelGraphBase.
+        model-graph-contract-admissible?)
 
 (define-type ModelGraphContract
   (Record
@@ -86,15 +87,57 @@
   ple-tensor:          "per_layer_token_embd.weight"
   .derive:             (lambda (overrides) (.mix overrides self)))
 
+(def (%nonneg-int-list? xs) => :boolean
+  (if (and (list? xs)
+           (let lp ((ys xs))
+             (or (null? ys)
+                 (and (integer? (car ys))
+                      (exact? (car ys))
+                      (>= (car ys) 0)
+                      (lp (cdr ys))))))
+    #t #f))
+
+(def (%string-member? s allowed) => :boolean
+  (if (and (string? s)
+           (let lp ((xs allowed))
+             (and (pair? xs)
+                  (or (string=? s (car xs)) (lp (cdr xs))))))
+    #t #f))
+
+(def (model-graph-contract-admissible? m) => :boolean
+  (if (and (element? ModelGraphContract m)
+           (fx> (string-length (.@ m arch)) 0)
+           (fx> (string-length (.@ m family)) 0)
+           (fx> (string-length (.@ m metadata-prefix)) 0)
+           (%string-member? (.@ m residual-mode) '("standard" "hc-4stream"))
+           (%string-member? (.@ m attention-mode) '("gqa" "swa-global" "hybrid-gdn-qsa"))
+           (%string-member? (.@ m ffn-mode) '("dense-swiglu" "parallel-dense-moe-geglu" "moe-shexp-swiglu"))
+           (%string-member? (.@ m embed-scale-mode) '("none" "sqrt-h"))
+           (%string-member? (.@ m chat-template) '("chatml" "qwen4-chatml" "gemma4-turn"))
+           (let ((sc (exact->inexact (.@ m default-softcap))))
+             (and (finite? sc) (>= sc 0.0)))
+           (%nonneg-int-list? (.@ m eos-ids))
+           (%nonneg-int-list? (.@ m template-tokens))
+           (> (.@ m hc-streams) 0)
+           (> (.@ m hc-low-rank) 0)
+           (let ((nk (.@ m gdn-nk))
+                 (nv (.@ m gdn-nv))
+                 (dk (.@ m gdn-dk)))
+             (and (> nk 0) (> nv 0) (> dk 0) (= (modulo nv nk) 0)))
+           (> (.@ m ple-heads) 0)
+           (> (.@ m ple-head-dim) 0)
+           (> (.@ m ple-dilation) 0)
+           (or (not (.@ m ple-enabled))
+               (fx> (string-length (.@ m ple-tensor)) 0)))
+    #t #f))
+
 ;; Authentic CLOS-MOP methods on `+std-contract-protocol+` for all
 ;; `ModelGraphBase.` descendants (`contract-and` + `policy-append`).
 (without-observation
   (lambda ()
     (.defmethod (engine-contract-admissible? (m (prototype ModelGraphBase.)) _ctx)
       (qualifier (contract-and))
-      (and (element? ModelGraphContract m)
-           (fx> (string-length (.@ m arch)) 0)
-           (fx> (string-length (.@ m family)) 0)))
+      (model-graph-contract-admissible? m))
 
     (.defmethod (engine-capabilities (m (prototype ModelGraphBase.)))
       (qualifier policy-append)

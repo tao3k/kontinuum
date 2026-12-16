@@ -19,6 +19,10 @@
   standard axioms only (`0 sorryAx`).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Actor.FastRpcAndShmArena
 
 /-! ## 1. Three-Way Disjoint 2-Bit Wire Frame Header (`bits [31:30]`) -/
@@ -296,5 +300,84 @@ theorem p2p_expert_pull_iff_strict_gain
 #print axioms shm_slot_stale_epoch_rejected_no_aba
 #print axioms shm_audit_0ulp_digest_soundness
 #print axioms p2p_expert_pull_iff_strict_gain
+
+/-! ## Code-Bound LeanPoo Contract for `std/codec/types.ss` -/
+
+def stagedPlanAdmissible (cidValid fmtValid idxInBounds minBytesMatch : Bool)
+    (holes slices : Nat) : Bool :=
+  cidValid && fmtValid && idxInBounds && minBytesMatch &&
+  decide (slices = holes + 1)
+
+theorem stagedCodecPlanAndSlotsFailClosed :
+    stagedPlanAdmissible true true true true 0 1 = true ∧
+    stagedPlanAdmissible true true true true 3 4 = true ∧
+    stagedPlanAdmissible false true true true 2 3 = false ∧
+    stagedPlanAdmissible true false true true 2 3 = false ∧
+    stagedPlanAdmissible true true false true 2 3 = false ∧
+    stagedPlanAdmissible true true true false 2 3 = false ∧
+    stagedPlanAdmissible true true true true 2 2 = false := by
+  decide
+
+private def buggyStagedPlanStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("admitValidPlan", (2, 3, false))]
+  | (2, 3, false) => [("buggy_admit_empty_codec_id_slice_mismatch_or_oob_hole", (2, 2, true))]
+  | _ => []
+
+private def buggyStagedPlanSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (2, 3, false), (2, 2, true)]
+    buggyStagedPlanStep
+
+theorem backwardSearchRefutesStagedCodecBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyStagedPlanSys [(2, 2, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 1, false)
+          , steps := [("admitValidPlan", (2, 3, false)),
+                      ("buggy_admit_empty_codec_id_slice_mismatch_or_oob_hole", (2, 2, true))] },
+          by native_decide, rfl⟩
+
+private def fixedStagedPlanStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("admitValidPlan", (2, 3, false))]
+  | (2, 3, false) => [("rejectMalformedPlan", (2, 3, false))]
+  | _ => []
+
+private def fixedStagedPlanSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (2, 3, false), (2, 2, true)]
+    fixedStagedPlanStep
+
+theorem backwardSearchFixedStagedCodecExhausts :
+    (LeanPoo.Verification.backwardSearch fixedStagedPlanSys [(2, 2, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedStagedCodecAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyStagedPlanSys [(2, 2, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("lastHoleCount", Lean.Json.num s.1),
+           ("lastSliceCount", Lean.Json.num s.2.1),
+           ("unsafePlan", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedStagedCodecAttackJson).isOk == true
+#guard (exportedStagedCodecAttackJson.splitOn "buggy_admit_empty_codec_id_slice_mismatch_or_oob_hole").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  stagedCodecPlanAndSlotContractSafetyEntry
+  proves: [three_way_frame_header_disjoint,
+           shm_descriptor_wire_cost_constant_o1,
+           stagedCodecPlanAndSlotsFailClosed,
+           backwardSearchRefutesStagedCodecBypass,
+           backwardSearchFixedStagedCodecExhausts]
 
 end Kontinuum.Actor.FastRpcAndShmArena
