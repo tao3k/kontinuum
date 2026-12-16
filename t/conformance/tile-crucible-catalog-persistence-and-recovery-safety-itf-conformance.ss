@@ -68,20 +68,10 @@
          (cn-fac 1.0) (zs-fac 1.0) (fp-fac 1.0)
          (uma-spd 2.0) (bit-spd 3.0) (pck-spd 2.5)
          (saved-b 65536) (wave-lats '(12.5 14.0))
-         (seal (%fnv64-hex-local
-                 (call-with-output-string
-                   (lambda (p)
-                     (display (symbol->string plat-id) p) (display "|" p)
-                     (display (symbol->string src-sym) p) (display "|" p)
-                     (write cn-fac p) (display "|" p)
-                     (write zs-fac p) (display "|" p)
-                     (write fp-fac p) (display "|" p)
-                     (write uma-spd p) (display "|" p)
-                     (write bit-spd p) (display "|" p)
-                     (write pck-spd p) (display "|" p)
-                     (display (number->string saved-b) p) (display "|" p)
-                     (for-each (lambda (x) (write x p) (display "," p)) wave-lats)))))
-         (ov-json "{\"ops\":{\"coalesced-narrow-factor\":1.0,\"zero-shift-factor\":1.0,\"fp32-epilogue-factor\":1.0}}"))
+         (ov-json "{\"ops\":{\"coalesced-narrow-factor\":1.0,\"zero-shift-factor\":1.0,\"fp32-epilogue-factor\":1.0}}")
+         (seal (compute-hardware-calibration-seal
+                 plat-id src-sym cn-fac zs-fac fp-fac
+                 uma-spd bit-spd pck-spd saved-b wave-lats ov-json)))
     (.o platform-id: plat-id capture-source: src-sym actuator-id: 'deterministic-mock-tape
         hardware-healthy?: #f
         coalesced-narrow-factor: cn-fac zero-shift-factor: zs-fac fp32-epilogue-factor: fp-fac

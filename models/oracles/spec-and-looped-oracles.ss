@@ -13,12 +13,52 @@
 
 (import :tao3k/kontinuum/models/oracles/core-oracles)
 
-(export oracle-masked-argmax-f32
+(export oracle-power-of-two?
+        oracle-fwht-args-valid?
+        oracle-looped-cd-args-valid?
+        oracle-spec-coexec-args-valid?
+        oracle-masked-argmax-f32
         oracle-selective-logits-compact
         oracle-fwht-signed
         oracle-looped-cd-hidden
         oracle-spec-coexec-req
         oracle-spec-coexec-wave)
+
+(def (oracle-power-of-two? n) => :boolean
+  (if (and (fixnum? n) (fx> n 0) (fx= (fxand n (fx- n 1)) 0)) #t #f))
+
+(def (oracle-fwht-args-valid? src signs block) => :boolean
+  (if (and (vector? src)
+           (oracle-power-of-two? block)
+           (let ((w (vector-length src)))
+             (and (fx> w 0)
+                  (fx= (fxmodulo w block) 0)
+                  (or (not signs)
+                      (and (vector? signs) (fx>= (vector-length signs) w))))))
+    #t #f))
+
+(def (oracle-looped-cd-args-valid? s-final s-ref omega) => :boolean
+  (if (and (vector? s-final)
+           (vector? s-ref)
+           (fx> (vector-length s-final) 0)
+           (fx= (vector-length s-final) (vector-length s-ref))
+           (real? omega)
+           (finite? omega))
+    #t #f))
+
+(def (oracle-spec-coexec-args-valid? row-logits row-masks drafts cur-pos tpb base-step) => :boolean
+  (if (and (vector? row-logits)
+           (vector? row-masks)
+           (vector? drafts)
+           (fx> (vector-length row-logits) 0)
+           (fx= (vector-length row-masks) (vector-length row-logits))
+           (fixnum? cur-pos) (fx>= cur-pos 0)
+           (fixnum? tpb) (fx> tpb 0)
+           (fixnum? base-step) (fx>= base-step 0)
+           (let ((r0 (vector-ref row-logits 0)))
+             (and (or (f32vector? r0) (vector? r0))
+                  (fx> (if (f32vector? r0) (f32vector-length r0) (vector-length r0)) 0))))
+    #t #f))
 
 ;;; Fail-closed NaN-safe masked argmax matching C11 `kont_bitset_apply_and_argmax_f32`
 ;;; and CUDA `kont_cu_masked_argmax_f32_row`:
@@ -27,6 +67,10 @@
 ;;;   - Returns `-1` if no finite allowed logit exists (NEVER returns banned token `0`).
 (def (oracle-masked-argmax-f32 logits allowed-mask)
   => :fixnum
+  (unless (or (f32vector? logits) (vector? logits))
+    (error "oracle-masked-argmax-f32: logits must be f32vector or vector" logits))
+  (unless (or (not allowed-mask) (u8vector? allowed-mask) (vector? allowed-mask))
+    (error "oracle-masked-argmax-f32: allowed-mask must be #f, u8vector, or vector" allowed-mask))
   (let* ((n (if (f32vector? logits) (f32vector-length logits) (vector-length logits)))
          (get-lv (if (f32vector? logits)
                    (lambda (i) (exact->inexact (f32vector-ref logits i)))
@@ -74,6 +118,9 @@
 ;;; Inverse (`inverse? = #t`): `dst = signs * ((1/sqrt(block)) * H * src)`.
 (def (oracle-fwht-signed (src : :vector) signs (block : :fixnum) (inverse? : :boolean))
   => :vector
+  (unless (oracle-fwht-args-valid? src signs block)
+    (error "oracle-fwht-signed: requires positive power-of-two block dividing non-empty src and compatible signs"
+           (vector-length src) block))
   (let* ((width (vector-length src))
          (out (make-vector width 0.0))
          (inv-sqrt (/ 1.0 (sqrt (exact->inexact block)))))
@@ -117,6 +164,9 @@
 (def (oracle-looped-cd-hidden (s-final : :vector) (s-ref : :vector)
                               (omega : :flonum) (rms-match? : :boolean))
   => :vector
+  (unless (oracle-looped-cd-args-valid? s-final s-ref omega)
+    (error "oracle-looped-cd-hidden: requires equal non-empty vectors and finite omega"
+           (vector-length s-final) (vector-length s-ref) omega))
   (let* ((H (vector-length s-final))
          (out (make-vector H 0.0)))
     (let lp ((i 0 :- :fixnum))
@@ -162,6 +212,10 @@
                              (top-k : :fixnum) (rep-p : :flonum) (pres-p : :flonum)
                              (freq-p : :flonum) seed (base-step : :fixnum))
   => :vector
+  (unless (and (oracle-spec-coexec-args-valid? row-logits row-masks drafts cur-pos tpb base-step)
+               (finite? temp) (finite? top-p) (finite? min-p))
+    (error "oracle-spec-coexec-req: invalid speculative co-execution domain arguments"
+           cur-pos tpb base-step))
   (let* ((r0 (vector-ref row-logits 0))
          (V (if (f32vector? r0) (f32vector-length r0) (vector-length r0)))
          (m0 (vector-ref row-masks 0))
@@ -244,6 +298,8 @@
     (let lp ((r 0 :- :fixnum))
       (when (fx< r n)
         (let ((s (vector-ref req-specs r)))
+          (unless (and (vector? s) (fx= (vector-length s) 16))
+            (error "oracle-spec-coexec-wave: each request spec must be a 16-element vector" r))
           (vector-set! out r
             (oracle-spec-coexec-req
               (vector-ref s 0) (vector-ref s 1) (vector-ref s 2)

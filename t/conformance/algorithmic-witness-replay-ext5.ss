@@ -10,8 +10,6 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-async-spill-radix-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-topology-kv-tiered-eviction-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-cross-turn-prefix-reload-policy
-        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-        :tao3k/kontinuum/std/lease/host-uma-process-lease
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
@@ -21,7 +19,6 @@
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter
         :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
         :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
-        :tao3k/kontinuum/runtime/decode/causal-spec
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher
@@ -425,46 +422,6 @@
                        " defRoute=" (epistemic-dispatch-verdict-route v-def))
             (exit 0)))))))
 
-;; Witness #99 (`causal-spec-tree`):
-;; Naive unguarded speculative tree accepts cycles, leaks descendants of retracted nodes,
-;; and fails Theorem 16 disjointness or high-word 512-bit expert mask packing.
-(def (replay-causal-spec-tree-naive-cycle-and-retract wit)
-  (let* ((rseed (jint (jref wit "retractSeed")))
-         (hexp  (jint (jref wit "highExpert")))
-         (mexp  (jint (jref wit "maxExpert")))
-         (cyc   (ascent-certify-spec-tree (s32vector -1 2 1) 3))
-         (dag   (ascent-certify-spec-tree (s32vector -1 0 1 0) 4 (list rseed)))
-         (ret   (causal-spec-tree-cert-retracted-nodes dag))
-         (masks (causal-spec-tree-cert-ancestor-masks dag)))
-    (register-causal-expert-analyzer! #f)
-    (let* ((plan (ascent-govern-decode-experts
-                   (list 0 1 2 3 4 hexp mexp)
-                   '(0) '(1) (list (cons 2 hexp) (cons 3 4))
-                   '(2 3) '(3) (list hexp) 4))
-           (prot (append (causal-expert-budget-plan-must-pin plan)
-                         (causal-expert-budget-plan-causal-active plan)))
-           (ev   (causal-expert-budget-plan-safe-evict plan))
-           (disjoint? (let lp ((xs ev))
-                        (or (null? xs) (and (not (member (car xs) prot)) (lp (cdr xs))))))
-           (m8   (pack-experts->u64-mask8 (list -1 hexp mexp 512))))
-      (if (and (not (causal-spec-tree-cert-ok? cyc))
-               (causal-spec-tree-cert-ok? dag)
-               (member 1 ret) (member 2 ret) (not (member 3 ret))
-               (= (u64vector-ref masks 2) 7)
-               (= (u64vector-ref masks 3) 9)
-               disjoint?
-               (= (u64vector-ref m8 (fxarithmetic-shift-right hexp 6))
-                  (arithmetic-shift 1 (fxand hexp 63)))
-               (= (u64vector-ref m8 7) (arithmetic-shift 1 63)))
-        (begin
-          (displayln "[WITNESS-REJECTED] causal-spec-tree cycOk=" (causal-spec-tree-cert-ok? cyc)
-                     " ret=" ret " disjoint=" disjoint?)
-          (exit 1))
-        (begin
-          (displayln "[WITNESS-UNREJECTED] cycOk=" (causal-spec-tree-cert-ok? cyc)
-                     " ret=" ret " disjoint=" disjoint?)
-          (exit 0))))))
-
 ;; Witness #100 (`graph-dispatch-spec`):
 ;; Naive head-role split drops retrieval heads under strict 0-ULP audit and allows
 ;; negative post-softcap mu2 or out-of-range batch/head-dim admission.
@@ -538,38 +495,6 @@
         (exit 1))
       (begin
         (displayln "[WITNESS-UNREJECTED] res=" res " plan=" plan)
-        (exit 0)))))
-
-;; Witness #102 (`host-uma-process-lease`):
-;; Naive admission ignores lazy-mmap peer reservations, dual-primary exclusion,
-;; static UMA ceiling, and warn-pressure background reload blocking.
-(def (replay-host-uma-process-lease-naive-lazy-and-dual wit)
-  (let* ((tot   (jint (jref wit "totalRamMb")))
-         (avail (jint (jref wit "effectiveAvailMb")))
-         (gcap  (jint (jref wit "gpuWorkingSetCapMb")))
-         (req   (jint (jref wit "primaryReqMb")))
-         (over  (jint (jref wit "staticOverCapMb")))
-         (tel   (make-host-memory-telemetry
-                  tot avail avail 4096 0 0 0 0 0 0 50 gcap 0 0 0 0 12 8 4 #t))
-         (twarn (make-host-memory-telemetry
-                  tot 20000 20000 4096 0 0 0 0 0 1 50 gcap 0 0 0 0 12 8 4 #t))
-         (peer  (make-host-uma-process-reservation "uma-a" 81964 'primary req 0 req "gemma4" 1))
-         (res   (host-uma-windowserver-reserve-mib HostUmaCrossProcessGuard. tot #t))
-         (cap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
-         (v2    (host-uma-classify-admission HostUmaCrossProcessGuard. tel (list peer) 'primary req #t 0.0))
-         (vst   (host-uma-classify-admission HostUmaCrossProcessGuard. tel '() 'primary over #t 300.0))
-         (bg?   (host-uma-bg-reload-pressure-safe? telemetry: twarn)))
-    (if (and (= res 11468)
-             (= cap 21300)
-             (eq? (host-uma-admission-verdict-action v2) 'reject-timeout)
-             (eq? (host-uma-admission-verdict-action vst) 'reject-static)
-             (not bg?))
-      (begin
-        (displayln "[WITNESS-REJECTED] host-uma-process-lease res=" res " cap=" cap
-                   " v2=" (host-uma-admission-verdict-action v2))
-        (exit 1))
-      (begin
-        (displayln "[WITNESS-UNREJECTED] res=" res " cap=" cap " v2=" v2)
         (exit 0)))))
 
 ;; Witness #103 (`entropy-certificate-bridge`):
@@ -648,14 +573,10 @@
        (replay-epistemic-slot-slab-naive-stale-and-seqlock wit))
       ((string=? prop "naive-unbounded-frame-admit-dominates-vsync-headroom-and-slc-quota")
        (replay-epistemic-frame-scheduler-naive-overbudget wit))
-      ((string=? prop "naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert")
-       (replay-causal-spec-tree-naive-cycle-and-retract wit))
       ((string=? prop "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec")
        (replay-graph-dispatch-spec-naive-audit-drop wit))
       ((string=? prop "naive-short-prefix-and-protected-evict-match-law-twenty-nine")
        (replay-cross-turn-prefix-reload-naive-short-and-evict wit))
-      ((string=? prop "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound")
-       (replay-host-uma-process-lease-naive-lazy-and-dual wit))
       ((string=? prop "naive-floor-weaken-and-single-wave-relax-preserve-entropy-cert-law")
        (replay-entropy-certificate-bridge-naive-floor-and-relax wit))
       ((string=? prop "naive-cst-keyword-drift-and-unquoted-split-match-zero-cst-fold")

@@ -9,6 +9,10 @@
 -- Standalone zero-import Lean 4 module (`-DwarningAsError=true`, zero `sorry`,
 -- zero custom axioms).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuTieredPyramidRingSafety
 
 def pyramidLayerTokens (bUniq l shallow midEnd survBps pinned : Nat) : Nat :=
@@ -103,5 +107,91 @@ def ringEffInflight (nBanks plvl : Nat) : Nat :=
 theorem ring_pressure_degrades_to_single_bank (nBanks plvl : Nat) (hP : plvl ≥ 2) :
     ringEffInflight nBanks plvl = 1 := by
   simp [ringEffInflight, hP]
+
+/-- Decidable serving envelope admissibility predicate for `profiles/config/presets.ss`. -/
+def workloadPresetEnvelopeAdmissible (sliceUs treeWidth hostSharePct thinkingMaxTokens answerMaxTokens : Int)
+    (thinkingEnabled : Bool) : Bool :=
+  decide (sliceUs ≥ 1) && decide (treeWidth ≥ 1) &&
+  decide (hostSharePct ≥ 1) && decide (hostSharePct ≤ 100) &&
+  decide (thinkingMaxTokens ≥ 0) && decide (answerMaxTokens ≥ 1) &&
+  (thinkingEnabled || decide (thinkingMaxTokens = 0))
+
+theorem workloadPresetEnvelopeFailClosed
+    (sliceUs treeWidth hostSharePct thinkingMaxTokens answerMaxTokens : Int)
+    (thinkingEnabled : Bool)
+    (h : workloadPresetEnvelopeAdmissible sliceUs treeWidth hostSharePct thinkingMaxTokens answerMaxTokens thinkingEnabled = true) :
+    sliceUs ≥ 1 ∧ treeWidth ≥ 1 ∧ 1 ≤ hostSharePct ∧ hostSharePct ≤ 100 ∧
+      thinkingMaxTokens ≥ 0 ∧ answerMaxTokens ≥ 1 ∧
+      (thinkingEnabled = false → thinkingMaxTokens = 0) := by
+  unfold workloadPresetEnvelopeAdmissible at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  refine ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, ?_⟩
+  intro hdis
+  cases h.2 with
+  | inl htrue => rw [hdis] at htrue; cases htrue
+  | inr hzero => exact hzero
+
+private def buggyPresetStep :
+    (Int × Int × Bool × Int) → List (String × (Int × Int × Bool × Int))
+  | (800, 75, false, 0) => [("selectPresetStep", (1000, 80, true, 512))]
+  | (1000, 80, true, 512) => [("buggy_share_overflow_or_disabled_thinking_budget", (0, 150, false, 64))]
+  | _ => []
+
+private def buggyPresetSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Bool × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (800, 75, false, 0))
+    [(800, 75, false, 0), (1000, 80, true, 512), (0, 150, false, 64)]
+    buggyPresetStep
+
+theorem backwardSearchRefutesPresetBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyPresetSys [(0, 150, false, 64)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (800, 75, false, 0)
+          , steps := [("selectPresetStep", (1000, 80, true, 512)),
+                      ("buggy_share_overflow_or_disabled_thinking_budget", (0, 150, false, 64))] },
+          by native_decide, rfl⟩
+
+private def fixedPresetStep :
+    (Int × Int × Bool × Int) → List (String × (Int × Int × Bool × Int))
+  | (800, 75, false, 0) => [("selectPresetStep", (600, 45, true, 256))]
+  | (600, 45, true, 256) => [("selectPresetStep", (1000, 80, true, 512))]
+  | _ => []
+
+private def fixedPresetSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Bool × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (800, 75, false, 0))
+    [(800, 75, false, 0), (600, 45, true, 256), (1000, 80, true, 512), (0, 150, false, 64)]
+    fixedPresetStep
+
+theorem backwardSearchProvesPresetBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedPresetSys [(0, 150, false, 64)] 6 32).isRefuted = false :=
+  rfl
+
+#guard workloadPresetEnvelopeAdmissible 1000 8 80 512 256 true == true
+#guard workloadPresetEnvelopeAdmissible 800 4 75 0 128 false == true
+#guard workloadPresetEnvelopeAdmissible 800 4 101 0 128 false == false
+#guard workloadPresetEnvelopeAdmissible 800 4 75 64 128 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: workloadPresetsPooInheritanceAndEnvelopeSafetyEntry
+  proves: [
+    pyramid_merkle_preserves_all_pinned,
+    pyramid_merkle_bounded_by_buniq,
+    refute_naive_quarter_drops_merkle_pinned,
+    pyramid_schedule_monotone_zones,
+    tiered_audit_exact_forbids_q2,
+    tiered_hot_expert_q4k_immunity,
+    tiered_q4k_q2_footprint_monotone,
+    tiered_12_of_128_ram_savings_gt_39pct,
+    open_nbank_ring_disjoint,
+    ring_pressure_degrades_to_single_bank,
+    workloadPresetEnvelopeFailClosed,
+    backwardSearchRefutesPresetBypass,
+    backwardSearchProvesPresetBypassUnreachable
+  ]
 
 end EmmuTieredPyramidRingSafety

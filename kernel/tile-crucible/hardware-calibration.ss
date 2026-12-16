@@ -16,7 +16,7 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :clan/poo/object .o .@ .cc .call object?)
+        (only-in :clan/poo/object .o .@ .cc .call .has? object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool List Or Exactly element?)
         :tao3k/kontinuum/std/contracts/types
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
@@ -32,6 +32,10 @@
 (export
   CalibrationCaptureSourceSymbol
   HardwareCalibrationSnapshotContract
+  calibration-fallback-policy?
+  hardware-calibration-snapshot-valid?
+  compute-hardware-calibration-seal
+  verify-hardware-calibration-seal
   capture-hardware-wave-and-tier-calibration!
   hardware-calibration-snapshot->hash
   hardware-calibration-snapshot->json
@@ -88,10 +92,31 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def (%round-4dp (v : :real)) => :flonum
+  (unless (finite? v)
+    (error "hardware-calibration: non-finite real rejected" v))
   (/ (round (* (exact->inexact v) 10000.0)) 10000.0))
 
 (def (%round-3dp (v : :real)) => :flonum
+  (unless (finite? v)
+    (error "hardware-calibration: non-finite real rejected" v))
   (/ (round (* (exact->inexact v) 1000.0)) 1000.0))
+
+(def (calibration-fallback-policy? x) => :boolean
+  (if (memq x '(pareto-model-when-unavailable require-hardware)) #t #f))
+
+(def (%non-empty-string? x) => :boolean
+  (and (string? x) (fx> (string-length x) 0)))
+
+(def (%positive-finite-real? x) => :boolean
+  (and (real? x) (finite? x) (> x 0.0)))
+
+(def (%all-positive-finite-reals? xs) => :boolean
+  (if (and (pair? xs)
+           (let lp ((rem xs))
+             (cond ((null? rem) #t)
+                   ((%positive-finite-real? (car rem)) (lp (cdr rem)))
+                   (else #f))))
+    #t #f))
 
 (def (%fnv64-hex-string (s : :string)) => :string
   (let* ((h   (fnv64-u8vector (string->bytes s)))
@@ -109,8 +134,13 @@
        (bit-spd : :flonum)
        (pck-spd : :flonum)
        (saved-b : :integer)
-       (wave-lats : :list))
+       (wave-lats : :list)
+       (ov-json : :string))
   => :string
+  (unless (%all-positive-finite-reals? wave-lats)
+    (error "hardware-calibration: wave latencies must be non-empty positive finite reals" wave-lats))
+  (unless (%non-empty-string? ov-json)
+    (error "hardware-calibration: dynamic overlay JSON must be non-empty string" ov-json))
   (%fnv64-hex-string
     (call-with-output-string
       (lambda (p)
@@ -123,7 +153,58 @@
         (write (%round-3dp bit-spd) p) (display "|" p)
         (write (%round-3dp pck-spd) p) (display "|" p)
         (display (number->string saved-b) p) (display "|" p)
-        (for-each (lambda (x) (write (%round-3dp x) p) (display "," p)) wave-lats)))))
+        (for-each (lambda (x) (write (%round-3dp x) p) (display "," p)) wave-lats)
+        (display "|" p)
+        (display ov-json p)))))
+
+(def (compute-hardware-calibration-seal
+       plat-id src-sym cn-fac zs-fac fp-fac uma-spd bit-spd pck-spd saved-b wave-lats ov-json)
+  => :string
+  (unless (and (symbol? plat-id)
+               (element? CalibrationCaptureSourceSymbol src-sym)
+               (%positive-finite-real? cn-fac)
+               (%positive-finite-real? zs-fac)
+               (%positive-finite-real? fp-fac)
+               (%positive-finite-real? uma-spd)
+               (%positive-finite-real? bit-spd)
+               (%positive-finite-real? pck-spd)
+               (exact-integer? saved-b) (> saved-b 0)
+               (%all-positive-finite-reals? wave-lats)
+               (%non-empty-string? ov-json))
+    (error "compute-hardware-calibration-seal: invalid calibration seal inputs"
+           plat-id src-sym saved-b))
+  (%compute-calibration-seal
+    plat-id src-sym
+    (%round-4dp cn-fac) (%round-4dp zs-fac) (%round-4dp fp-fac)
+    (%round-3dp uma-spd) (%round-3dp bit-spd) (%round-3dp pck-spd)
+    saved-b wave-lats ov-json))
+
+(def (verify-hardware-calibration-seal snap) => :boolean
+  (if (not (and (object? snap)
+                (element? HardwareCalibrationSnapshotContract snap)))
+    #f
+    (let ((lats (.@ snap wave-lamport-latencies-us))
+          (ov   (.@ snap dynamic-overlay-json))
+          (dig  (.@ snap calibration-digest)))
+      (and (%all-positive-finite-reals? lats)
+           (%non-empty-string? ov)
+           (%non-empty-string? dig)
+           (string=? dig
+             (%compute-calibration-seal
+               (.@ snap platform-id)
+               (.@ snap capture-source)
+               (%round-4dp (.@ snap coalesced-narrow-factor))
+               (%round-4dp (.@ snap zero-shift-factor))
+               (%round-4dp (.@ snap fp32-epilogue-factor))
+               (%round-3dp (.@ snap uma-zero-copy-speedup))
+               (%round-3dp (.@ snap bitplane-stream-speedup))
+               (%round-3dp (.@ snap packstore-pagein-speedup))
+               (.@ snap total-staging-bytes-saved)
+               lats
+               ov))))))
+
+(def (hardware-calibration-snapshot-valid? snap) => :boolean
+  (verify-hardware-calibration-seal snap))
 
 (def (%extract-lamport-receipt wrep)
   (let lp ((rs (.@ wrep mode-receipts)))
@@ -183,6 +264,17 @@
        warmup-iters:    (warmup 1)
        timed-iters:     (iters 2)
        out-path:        (out-path #f))
+  (unless (calibration-fallback-policy? fb-policy)
+    (error "capture-hardware-wave-and-tier-calibration!: invalid fallback-policy" fb-policy))
+  (unless (and (fixnum? warmup) (fx>= warmup 0))
+    (error "capture-hardware-wave-and-tier-calibration!: warmup-iters must be non-negative fixnum" warmup))
+  (unless (and (fixnum? iters) (fx> iters 0))
+    (error "capture-hardware-wave-and-tier-calibration!: timed-iters must be positive fixnum" iters))
+  (unless (or (not out-path) (%non-empty-string? out-path))
+    (error "capture-hardware-wave-and-tier-calibration!: out-path must be #f or non-empty string" out-path))
+  (unless (and (object? req-act) (.has? req-act actuator-id) (.has? req-act is-healthy)
+               (procedure? (.@ req-act is-healthy)))
+    (error "capture-hardware-wave-and-tier-calibration!: invalid actuator capability" req-act))
   (let* ((base-mach  (cond
                        ((and (object? plat-spec) (element? MachineProfileContract plat-spec))
                         plat-spec)
@@ -241,28 +333,29 @@
                (ov-json  (%build-calibration-overlay-json fitted-cal))
                (seal     (%compute-calibration-seal
                            plat-id src-sym cn-fac zs-fac fp-fac
-                           uma-spd bit-spd pck-spd saved-b wave-lats))
-               (snap     (.o platform-id:               plat-id
-                             capture-source:            src-sym
-                             actuator-id:               (.@ eff-act actuator-id)
-                             hardware-healthy?:         hw-live?
-                             coalesced-narrow-factor:   cn-fac
-                             zero-shift-factor:         zs-fac
-                             fp32-epilogue-factor:      fp-fac
-                             uma-zero-copy-speedup:     uma-spd
-                             bitplane-stream-speedup:   bit-spd
-                             packstore-pagein-speedup:  pck-spd
-                             wave-presets-captured:     (length wave-reps)
-                             tier-transitions-captured: (.@ tier-suite transition-count)
-                             total-staging-bytes-saved: saved-b
-                             total-saved-migration-us:  saved-us
-                             total-uploaded-bytes:      tot-up
-                             total-nan-inf-words:       tot-bad
-                             all-cow-parents-intact?:   cow-ok?
-                             all-tier-digests-match?:   (.@ tier-suite all-digest-parity?)
-                             dynamic-overlay-json:      ov-json
-                             wave-lamport-latencies-us: wave-lats
-                             calibration-digest:        seal)))
+                           uma-spd bit-spd pck-spd saved-b wave-lats ov-json))
+               (snap     (force-object
+                           (.o platform-id:               plat-id
+                               capture-source:            src-sym
+                               actuator-id:               (.@ eff-act actuator-id)
+                               hardware-healthy?:         hw-live?
+                               coalesced-narrow-factor:   cn-fac
+                               zero-shift-factor:         zs-fac
+                               fp32-epilogue-factor:      fp-fac
+                               uma-zero-copy-speedup:     uma-spd
+                               bitplane-stream-speedup:   bit-spd
+                               packstore-pagein-speedup:  pck-spd
+                               wave-presets-captured:     (length wave-reps)
+                               tier-transitions-captured: (.@ tier-suite transition-count)
+                               total-staging-bytes-saved: saved-b
+                               total-saved-migration-us:  saved-us
+                               total-uploaded-bytes:      tot-up
+                               total-nan-inf-words:       tot-bad
+                               all-cow-parents-intact?:   cow-ok?
+                               all-tier-digests-match?:   (.@ tier-suite all-digest-parity?)
+                               dynamic-overlay-json:      ov-json
+                               wave-lamport-latencies-us: wave-lats
+                               calibration-digest:        seal))))
           (when (string? out-path)
             (write-hardware-calibration-snapshot! snap out-path))
           snap)))))
@@ -272,6 +365,8 @@
 ;; ---------------------------------------------------------------------------
 
 (def (hardware-calibration-snapshot->hash snap)
+  (unless (hardware-calibration-snapshot-valid? snap)
+    (error "hardware-calibration-snapshot->hash: invalid or unsealed HardwareCalibrationSnapshotContract" snap))
   (hash ("schema"                    "dsl/crucible-hardware-calibration")
         ("platform_id"               (symbol->string (.@ snap platform-id)))
         ("capture_source"            (symbol->string (.@ snap capture-source)))
@@ -299,8 +394,10 @@
   (:- (json->string (hardware-calibration-snapshot->hash snap)) :string))
 
 (def (write-hardware-calibration-snapshot! snap (target-path : :string)) => :string
-  (unless (element? HardwareCalibrationSnapshotContract snap)
+  (unless (hardware-calibration-snapshot-valid? snap)
     (error "write-hardware-calibration-snapshot!: invalid HardwareCalibrationSnapshotContract" snap))
+  (unless (%non-empty-string? target-path)
+    (error "write-hardware-calibration-snapshot!: target-path must be non-empty string" target-path))
   (let* ((dir (path-directory target-path))
          (tmp (string-append target-path ".tmp." (number->string (%next-cal-nonce!)))))
     (when (and (string? dir) (> (string-length dir) 0) (not (host-storage-file-exists? dir)))
@@ -330,7 +427,21 @@
                          (host-storage-call-with-input-file path-or-json (lambda (p) (read-line p #f))))))
              (ht  (and (string? raw) (string->json raw %cal-json-opts))))
         (if (not (and (hash-table? ht)
-                      (equal? (hash-get ht "schema") "dsl/crucible-hardware-calibration")))
+                      (equal? (hash-get ht "schema") "dsl/crucible-hardware-calibration")
+                      (%non-empty-string? (hash-get ht "platform_id"))
+                      (%non-empty-string? (hash-get ht "capture_source"))
+                      (%non-empty-string? (hash-get ht "actuator_id"))
+                      (%positive-finite-real? (hash-get ht "coalesced_narrow_factor"))
+                      (%positive-finite-real? (hash-get ht "zero_shift_factor"))
+                      (%positive-finite-real? (hash-get ht "fp32_epilogue_factor"))
+                      (%positive-finite-real? (hash-get ht "uma_zero_copy_speedup"))
+                      (%positive-finite-real? (hash-get ht "bitplane_stream_speedup"))
+                      (%positive-finite-real? (hash-get ht "packstore_pagein_speedup"))
+                      (exact-integer? (hash-get ht "total_staging_bytes_saved"))
+                      (> (hash-get ht "total_staging_bytes_saved") 0)
+                      (%positive-finite-real? (hash-get ht "total_saved_migration_us"))
+                      (%non-empty-string? (hash-get ht "dynamic_overlay_json"))
+                      (%all-positive-finite-reals? (hash-get ht "wave_lamport_latencies_us"))))
           (values #f 'invalid-calibration-schema)
           (let* ((plat-id   (string->symbol (hash-get ht "platform_id")))
                  (src-sym   (string->symbol (hash-get ht "capture_source")))
@@ -344,34 +455,36 @@
                  (pck-spd   (%round-3dp (hash-get ht "packstore_pagein_speedup")))
                  (saved-b   (hash-get ht "total_staging_bytes_saved"))
                  (saved-us  (%round-3dp (hash-get ht "total_saved_migration_us")))
+                 (ov-json   (hash-get ht "dynamic_overlay_json"))
                  (lats      (map %round-3dp (hash-get ht "wave_lamport_latencies_us")))
                  (claimed   (hash-get ht "calibration_digest"))
                  (expected  (%compute-calibration-seal
                               plat-id src-sym cn-fac zs-fac fp-fac
-                              uma-spd bit-spd pck-spd saved-b lats)))
+                              uma-spd bit-spd pck-spd saved-b lats ov-json)))
             (if (not (and (string? claimed) (string=? claimed expected)))
               (values #f 'calibration-digest-tampered)
-              (let ((snap (.o platform-id:               plat-id
-                              capture-source:            src-sym
-                              actuator-id:               act-id
-                              hardware-healthy?:         hw-ok?
-                              coalesced-narrow-factor:   cn-fac
-                              zero-shift-factor:         zs-fac
-                              fp32-epilogue-factor:      fp-fac
-                              uma-zero-copy-speedup:     uma-spd
-                              bitplane-stream-speedup:   bit-spd
-                              packstore-pagein-speedup:  pck-spd
-                              wave-presets-captured:     (hash-get ht "wave_presets_captured")
-                              tier-transitions-captured: (hash-get ht "tier_transitions_captured")
-                              total-staging-bytes-saved: saved-b
-                              total-saved-migration-us:  saved-us
-                              total-uploaded-bytes:      (hash-get ht "total_uploaded_bytes")
-                              total-nan-inf-words:       (hash-get ht "total_nan_inf_words")
-                              all-cow-parents-intact?:   (and (hash-get ht "all_cow_parents_intact") #t)
-                              all-tier-digests-match?:   (and (hash-get ht "all_tier_digests_match") #t)
-                              dynamic-overlay-json:      (hash-get ht "dynamic_overlay_json")
-                              wave-lamport-latencies-us: lats
-                              calibration-digest:        claimed)))
+              (let ((snap (force-object
+                            (.o platform-id:               plat-id
+                                capture-source:            src-sym
+                                actuator-id:               act-id
+                                hardware-healthy?:         hw-ok?
+                                coalesced-narrow-factor:   cn-fac
+                                zero-shift-factor:         zs-fac
+                                fp32-epilogue-factor:      fp-fac
+                                uma-zero-copy-speedup:     uma-spd
+                                bitplane-stream-speedup:   bit-spd
+                                packstore-pagein-speedup:  pck-spd
+                                wave-presets-captured:     (hash-get ht "wave_presets_captured")
+                                tier-transitions-captured: (hash-get ht "tier_transitions_captured")
+                                total-staging-bytes-saved: saved-b
+                                total-saved-migration-us:  saved-us
+                                total-uploaded-bytes:      (hash-get ht "total_uploaded_bytes")
+                                total-nan-inf-words:       (hash-get ht "total_nan_inf_words")
+                                all-cow-parents-intact?:   (and (hash-get ht "all_cow_parents_intact") #t)
+                                all-tier-digests-match?:   (and (hash-get ht "all_tier_digests_match") #t)
+                                dynamic-overlay-json:      ov-json
+                                wave-lamport-latencies-us: lats
+                                calibration-digest:        claimed))))
                 (if (element? HardwareCalibrationSnapshotContract snap)
                   (values #t snap)
                   (values #f 'calibration-contract-rejected))))))))))
@@ -386,9 +499,13 @@
        snap
        platform-spec: (plat-spec #f)
        ai-op-specs:   (ai-specs '()))
-  (unless (element? HardwareCalibrationSnapshotContract snap)
-    (error "apply-calibration-snapshot->machine-profile: invalid HardwareCalibrationSnapshotContract" snap))
+  (unless (hardware-calibration-snapshot-valid? snap)
+    (error "apply-calibration-snapshot->machine-profile: invalid or tampered HardwareCalibrationSnapshotContract" snap))
   (load-machine-profile
     (or plat-spec (.@ snap platform-id))
     dynamic-overlay: (.@ snap dynamic-overlay-json)
     ai-op-specs:     ai-specs))
+
+;; Eagerly materialize module-level POO contracts for thread-safe multicore readers.
+(force-object CalibrationCaptureSourceSymbol)
+(force-object HardwareCalibrationSnapshotContract)

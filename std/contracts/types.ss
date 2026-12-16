@@ -12,7 +12,7 @@
 ;;; and Yuanxu `Record`-based feature scope contract builders.
 
 (import :std/interface
-        (only-in :clan/poo/object .cc .mix object?)
+        (only-in :clan/poo/object .cc .mix object? force-object)
         (only-in :clan/poo/type
                  define-type Type Type. Function. Record
                  Object Symbol String Bool Unit Keyword List Pair Or OrFalse Exactly)
@@ -20,6 +20,11 @@
         (only-in :clan/poo/mop ClosGenericProtocol ClosMethodBundle ClosGenericFunction))
 
 (export
+  positive-finite-real?
+  non-negative-finite-real?
+  unit-interval-real?
+  quant-dtype-symbol?
+  accumulator-precision-symbol?
   PositiveInt
   NonNegativeInt
   PositiveReal
@@ -58,6 +63,24 @@
   make-feature-scope-contract
   StdContractsScopeType)
 
+(def (positive-finite-real? x) => :boolean
+  (if (and (real? x) (finite? x) (> x 0.0)) #t #f))
+
+(def (non-negative-finite-real? x) => :boolean
+  (if (and (real? x) (finite? x) (>= x 0.0)) #t #f))
+
+(def (unit-interval-real? x) => :boolean
+  (if (and (real? x) (finite? x) (>= x 0.0) (<= x 1.0)) #t #f))
+
+(def (quant-dtype-symbol? x) => :boolean
+  (if (memq x '(q4_0 q8_0 q4_k q5_k q6_k iq4_xs bf16 ptq1_0 f32)) #t #f))
+
+(def (accumulator-precision-symbol? x) => :boolean
+  (if (memq x '(fp32-zero-ulp fp16-high-throughput)) #t #f))
+
+(def (%non-empty-symbol? x) => :boolean
+  (if (and (symbol? x) (fx> (string-length (symbol->string x)) 0)) #t #f))
+
 (define-type (PositiveInt @ Type.)
   identity: 'std/positive-int
   .element?: (lambda (x) (and (exact-integer? x) (> x 0))))
@@ -68,15 +91,15 @@
 
 (define-type (PositiveReal @ Type.)
   identity: 'std/positive-real
-  .element?: (lambda (x) (and (real? x) (> x 0.0))))
+  .element?: positive-finite-real?)
 
 (define-type (NonNegativeReal @ Type.)
   identity: 'std/non-negative-real
-  .element?: (lambda (x) (and (real? x) (>= x 0.0))))
+  .element?: non-negative-finite-real?)
 
 (define-type (UnitIntervalReal @ Type.)
   identity: 'std/unit-interval-real
-  .element?: (lambda (x) (and (real? x) (>= x 0.0) (<= x 1.0))))
+  .element?: unit-interval-real?)
 
 (define-type QuantDtypeSymbol
   (Or (Exactly 'q4_0)
@@ -200,6 +223,15 @@
 ;; `Record`-based factory eliminating repetitive Yuanxu feature scope boilerplate.
 (def (make-feature-scope-contract scope-id slot-name expected-feature expected-impl
                                   required-export-slot: (required-export-slot #f))
+  (unless (and (%non-empty-symbol? scope-id)
+               (%non-empty-symbol? slot-name)
+               (%non-empty-symbol? expected-feature)
+               (%non-empty-symbol? expected-impl))
+    (error "make-feature-scope-contract: scope-id, slot-name, expected-feature, and expected-impl must be non-empty symbols"
+           scope-id slot-name expected-feature expected-impl))
+  (unless (or (not required-export-slot) (%non-empty-symbol? required-export-slot))
+    (error "make-feature-scope-contract: required-export-slot must be #f or non-empty symbol"
+           required-export-slot))
   (let* ((base-feat (Record feature: [(Exactly expected-feature)]
                             implementation: [(Exactly expected-impl)]))
          (feat-rec  (if required-export-slot
@@ -207,8 +239,9 @@
                                                 [(Or Object ProcedureType StructRecordType)]))
                             base-feat)
                       base-feat)))
-    (.cc (apply Record (list (string->keyword (symbol->string slot-name)) [feat-rec]))
-         identity: scope-id)))
+    (force-object
+      (.cc (apply Record (list (string->keyword (symbol->string slot-name)) [feat-rec]))
+           identity: scope-id))))
 
 ;; Sealed `Record` + `Function.` Yuanxu Scope Contract for `Std.Contracts`.
 (define-type StdContractsScopeType
@@ -261,3 +294,33 @@
                quant-dtype-bytes-per-weight: [(.cc Function. inputs: [Symbol] outputs: [PositiveReal])])
        identity: 'std/contracts-scope
        sealed: #t))
+
+;; Eagerly materialize all foundational POO contract types at module load time
+;; so concurrent multicore readers never race on lazy slot memoization.
+(for-each force-object
+  (list PositiveInt
+        NonNegativeInt
+        PositiveReal
+        NonNegativeReal
+        UnitIntervalReal
+        QuantDtypeSymbol
+        AccumulatorPrecisionSymbol
+        ScalarValueType
+        ProcedureType
+        HashTableType
+        VectorType
+        StructRecordType
+        DomainValueType
+        DiagnosticEntryType
+        FieldOffsetEntryType
+        FieldMaskEntryType
+        SlotBindingPairType
+        ProtocolContextType
+        WireDTypeInputType
+        QuantBlockSpecType
+        LifecycleResultType
+        SlotTraceThunkType
+        SlotTraceResultType
+        AlgorithmContract
+        EngineProtocolContract
+        StillSlabSchemaContract))

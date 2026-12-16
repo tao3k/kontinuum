@@ -10,6 +10,9 @@
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/testing/conformance-funflow
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 make-host-os-telemetry-capability
+                 with-host-os-telemetry-capability)
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability)
 
 (include "conformance-funflow-runner.ss")
@@ -117,6 +120,16 @@
 
     ;; 5. Exercise all public ISA facade predicates under default & minimal masks
     (cf-assert-eq! "default-boundary-ok" (substrate-framework-boundary-admissible?) #t)
+    (let ((tel8  (make-host-os-telemetry-capability
+                   'tel-8core (lambda () 'darwin) (lambda () 16384) (lambda () 65536) (lambda () 8)))
+          (def-h (make-hermetic-substrate-isa-caps-port 'default-thr-check)))
+      (with-host-os-telemetry-capability tel8
+        (lambda ()
+          (with-substrate-isa-caps-port-capability def-h
+            (lambda ()
+              (cf-assert-eq! "default-hermetic-uses-max-proc-count"
+                (substrate-caps-pool-threads (active-substrate-caps))
+                8))))))
     (cf-assert-true! "default-all-predicates-true"
       (and (substrate-has-sdot?) (substrate-has-i8mm?) (substrate-has-q4k-i8mm?)
            (substrate-has-fused-glu-i8mm?) (substrate-has-q6k-i8mm?)

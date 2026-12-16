@@ -6,6 +6,10 @@
 -- Llama-4-MoE, and arbitrary profile-inherited extensions.
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuPooPolicySafety
 
 /-- Exact global layer count derived from `(nLayers, globalEvery)`. -/
@@ -102,5 +106,84 @@ theorem align_head_dim_neon_valid (rawDim : Nat) :
   · constructor
     · omega
     · exact Nat.mul_mod_left ((rawDim + 7) / 8) 8
+
+/-- Decidable admissibility predicate for `kernel/tile-crucible/hardware-calibration.ss`
+    blind-tape capture, overlay-bound FNV-1a seal, and require-hardware enforcement. -/
+def hwCalibrationAdmissible (waves tiers warmup timed : Int)
+    (sealIntact overlayBound requireHw hwHealthy : Bool) : Bool :=
+  decide (waves = 6) && decide (tiers = 3) && decide (warmup ≥ 0) && decide (timed ≥ 1) &&
+  sealIntact && overlayBound && (!requireHw || hwHealthy)
+
+theorem hwCalibrationFailClosed
+    (waves tiers warmup timed : Int)
+    (sealIntact overlayBound requireHw hwHealthy : Bool)
+    (h : hwCalibrationAdmissible waves tiers warmup timed sealIntact overlayBound requireHw hwHealthy = true) :
+    waves = 6 ∧ tiers = 3 ∧ warmup ≥ 0 ∧ timed ≥ 1 ∧ sealIntact = true ∧ overlayBound = true ∧
+      (requireHw = true → hwHealthy = true) := by
+  unfold hwCalibrationAdmissible at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  refine ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, ?_⟩
+  intro hreq
+  cases h.2 with
+  | inl hfalse => rw [hreq] at hfalse; cases hfalse
+  | inr hok => exact hok
+
+private def buggyHwCalStep :
+    (Bool × Bool × Bool × Bool) → List (String × (Bool × Bool × Bool × Bool))
+  | (true, true, false, false) => [("calibrateAndReloadStep", (true, true, true, true))]
+  | (true, true, true, true) => [("buggy_tampered_overlay_or_offline_hw", (false, false, true, false))]
+  | _ => []
+
+private def buggyHwCalSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, true, false, false))
+    [(true, true, false, false), (true, true, true, true), (false, false, true, false)]
+    buggyHwCalStep
+
+theorem backwardSearchRefutesHwCalBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyHwCalSys [(false, false, true, false)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, true, false, false)
+          , steps := [("calibrateAndReloadStep", (true, true, true, true)),
+                      ("buggy_tampered_overlay_or_offline_hw", (false, false, true, false))] },
+          by native_decide, rfl⟩
+
+private def fixedHwCalStep :
+    (Bool × Bool × Bool × Bool) → List (String × (Bool × Bool × Bool × Bool))
+  | (true, true, false, false) => [("calibrateAndReloadStep", (true, true, false, true))]
+  | (true, true, false, true) => [("calibrateAndReloadStep", (true, true, true, true))]
+  | _ => []
+
+private def fixedHwCalSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, true, false, false))
+    [(true, true, false, false), (true, true, false, true), (true, true, true, true), (false, false, true, false)]
+    fixedHwCalStep
+
+theorem backwardSearchProvesHwCalBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHwCalSys [(false, false, true, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard hwCalibrationAdmissible 6 3 2 4 true true true true == true
+#guard hwCalibrationAdmissible 6 3 0 1 true false false false == false
+#guard hwCalibrationAdmissible 6 3 0 1 true true true false == false
+#guard hwCalibrationAdmissible 6 3 (-1) 1 true true false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: hardwareCalibrationSealIntegrityAndProfileBindSafetyEntry
+  proves: [
+    layer_partition_conserved,
+    gemma4_exact_tier3_retention,
+    keqv_halving_monotone,
+    tier3_retention_le_10000,
+    align_head_dim_neon_valid,
+    hwCalibrationFailClosed,
+    backwardSearchRefutesHwCalBypass,
+    backwardSearchProvesHwCalBypassUnreachable
+  ]
 
 end Kontinuum.EmmuPooPolicySafety

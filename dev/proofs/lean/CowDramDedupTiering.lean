@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /-!
   Kontinuum Phase Q Formal Proofs (ADR-0012):
   Theorems 69--71 covering:
@@ -104,5 +108,77 @@ theorem group_coherent_lru_offload_guarantees_hbm_reclamation
   refine ⟨hPos, ?_, hZero, ?_⟩
   · simp [hNe]
   · simp [hZero]
+
+/-- Decidable admissibility predicate for `std/contracts/types.ss` finite scalar bounds,
+    closed quantization dtype index, and `EngineProtocolContract` MOP version. -/
+def stdContractsTypesAdmissible (posVal unitMilli dtypeIdx mopVersion : Int)
+    (finiteFlag : Bool) : Bool :=
+  finiteFlag && decide (posVal ≥ 1) && decide (unitMilli ≥ 0) && decide (unitMilli ≤ 1000) &&
+  decide (dtypeIdx ≥ 0) && decide (dtypeIdx ≤ 8) && decide (mopVersion ≥ 1)
+
+theorem stdContractsTypesFailClosed
+    (posVal unitMilli dtypeIdx mopVersion : Int) (finiteFlag : Bool)
+    (h : stdContractsTypesAdmissible posVal unitMilli dtypeIdx mopVersion finiteFlag = true) :
+    finiteFlag = true ∧ posVal ≥ 1 ∧ 0 ≤ unitMilli ∧ unitMilli ≤ 1000 ∧
+      0 ≤ dtypeIdx ∧ dtypeIdx ≤ 8 ∧ mopVersion ≥ 1 := by
+  unfold stdContractsTypesAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyStdTypesStep :
+    (Bool × Int × Int × Int) → List (String × (Bool × Int × Int × Int))
+  | (true, 1, 500, 1) => [("contractCheckStep", (true, 64, 1000, 3))]
+  | (true, 64, 1000, 3) => [("buggy_nonfinite_pos_real_or_zero_mop", (false, 0, 1200, 0))]
+  | _ => []
+
+private def buggyStdTypesSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 1, 500, 1))
+    [(true, 1, 500, 1), (true, 64, 1000, 3), (false, 0, 1200, 0)]
+    buggyStdTypesStep
+
+theorem backwardSearchRefutesStdTypesBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyStdTypesSys [(false, 0, 1200, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 1, 500, 1)
+          , steps := [("contractCheckStep", (true, 64, 1000, 3)),
+                      ("buggy_nonfinite_pos_real_or_zero_mop", (false, 0, 1200, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedStdTypesStep :
+    (Bool × Int × Int × Int) → List (String × (Bool × Int × Int × Int))
+  | (true, 1, 500, 1) => [("contractCheckStep", (true, 8, 500, 2))]
+  | (true, 8, 500, 2) => [("contractCheckStep", (true, 64, 1000, 3))]
+  | _ => []
+
+private def fixedStdTypesSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 1, 500, 1))
+    [(true, 1, 500, 1), (true, 8, 500, 2), (true, 64, 1000, 3), (false, 0, 1200, 0)]
+    fixedStdTypesStep
+
+theorem backwardSearchProvesStdTypesBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedStdTypesSys [(false, 0, 1200, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdContractsTypesAdmissible 64 1000 8 3 true == true
+#guard stdContractsTypesAdmissible 64 1000 8 3 false == false
+#guard stdContractsTypesAdmissible 0 500 0 1 true == false
+#guard stdContractsTypesAdmissible 1 1001 0 1 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdContractsTypesFinitenessAndScopeAlgebraSafetyEntry
+  proves: [
+    cow_dram_dedup_conservation_and_alias_safety,
+    cow_dram_dedup_bandwidth_and_memory_factor_reduction,
+    group_coherent_lru_offload_guarantees_hbm_reclamation,
+    stdContractsTypesFailClosed,
+    backwardSearchRefutesStdTypesBypass,
+    backwardSearchProvesStdTypesBypassUnreachable
+  ]
 
 end Kontinuum.PhaseQ

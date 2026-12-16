@@ -17,9 +17,10 @@
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
 
 (import :std/encoding/json
-        (only-in :clan/poo/object .def .o .@ .ref .slot? .all-slots object?))
+        (only-in :clan/poo/object .def .o .@ .ref .slot? .all-slots object? force-object))
 
 (export
+  +workload-preset-domain-keys+
   WorkloadPresetBase.
   InteractiveLowLatencyPreset.
   DeepReasoningVerifiedPreset.
@@ -27,10 +28,16 @@
   HostSymbioticQuietPreset.
   EpistemicAnnihilationVerifiedPreset.
   DefaultWorkloadPresetCatalog.
+  workload-preset-serving-envelope-valid?
+  workload-preset-valid?
+  assert-default-workload-presets-valid!
   list-workload-presets
   resolve-workload-preset
   workload-preset->summary-hash
   workload-preset->bundle-json)
+
+(def +workload-preset-domain-keys+
+  '("models" "serving" "concurrency" "headroom" "tile-catalog" "epistemic-annihilation"))
 
 ;; Open POO base prototype for scientific serving workload intent presets.
 (.def (WorkloadPresetBase. @ [])
@@ -176,16 +183,70 @@
   host-symbiotic-quiet:            HostSymbioticQuietPreset.
   epistemic-annihilation-verified: EpistemicAnnihilationVerifiedPreset.)
 
+(def (%non-empty-string? x) => :boolean
+  (and (string? x) (fx> (string-length x) 0)))
+
+(def (workload-preset-serving-envelope-valid? sp) => :boolean
+  (if (not (hash-table? sp))
+    #f
+    (let ((slice-us  (hash-get sp "slice-us"))
+          (tree-w    (hash-get sp "max-tree-width"))
+          (share-pct (hash-get sp "host-share-pct"))
+          (yield-us  (hash-get sp "vsync-yield-us"))
+          (think?    (hash-get sp "enable-thinking"))
+          (think-tok (hash-get sp "thinking-max-tokens"))
+          (ans-tok   (hash-get sp "answer-max-tokens")))
+      (if (and (fixnum? slice-us) (fx> slice-us 0)
+               (fixnum? tree-w) (fx> tree-w 0)
+               (fixnum? share-pct) (fx>= share-pct 1) (fx<= share-pct 100)
+               (or (not yield-us) (and (fixnum? yield-us) (fx>= yield-us 0)))
+               (boolean? think?)
+               (fixnum? think-tok) (fx>= think-tok 0)
+               (or think? (fx= think-tok 0))
+               (fixnum? ans-tok) (fx> ans-tok 0))
+        #t #f))))
+
+(def (workload-preset-valid? preset) => :boolean
+  (if (not (and (object? preset)
+                (.slot? preset 'preset-id)
+                (.slot? preset 'title)
+                (.slot? preset 'description)))
+    #f
+    (let ((pid  (.@ preset preset-id))
+          (ttl  (.@ preset title))
+          (desc (.@ preset description))
+          (mp   (and (.slot? preset 'models-patch) (.@ preset models-patch)))
+          (sp   (and (.slot? preset 'serving-patch) (.@ preset serving-patch)))
+          (cp   (and (.slot? preset 'concurrency-patch) (.@ preset concurrency-patch)))
+          (hp   (and (.slot? preset 'headroom-patch) (.@ preset headroom-patch)))
+          (tp   (and (.slot? preset 'tile-catalog-patch) (.@ preset tile-catalog-patch)))
+          (ep   (and (.slot? preset 'epistemic-annihilation-patch)
+                     (.@ preset epistemic-annihilation-patch))))
+      (if (and (symbol? pid)
+               (fx> (string-length (symbol->string pid)) 0)
+               (%non-empty-string? ttl)
+               (%non-empty-string? desc)
+               (or (not mp) (hash-table? mp))
+               (or (not sp) (workload-preset-serving-envelope-valid? sp))
+               (or (not cp) (hash-table? cp))
+               (or (not hp) (hash-table? hp))
+               (or (not tp) (hash-table? tp))
+               (or (not ep) (hash-table? ep)))
+        #t #f))))
+
 (def (list-workload-presets (catalog DefaultWorkloadPresetCatalog.))
   (if (object? catalog) (.all-slots catalog) '()))
 
 (def (resolve-workload-preset preset-id (catalog DefaultWorkloadPresetCatalog.))
   (let ((sym (cond
-              ((symbol? preset-id) preset-id)
-              ((string? preset-id) (string->symbol preset-id))
+              ((and (symbol? preset-id) (fx> (string-length (symbol->string preset-id)) 0))
+               preset-id)
+              ((%non-empty-string? preset-id)
+               (string->symbol preset-id))
               (else #f))))
     (if (and sym (object? catalog) (.slot? catalog sym))
-      (.ref catalog sym)
+      (let ((cand (.ref catalog sym)))
+        (if (workload-preset-valid? cand) cand #f))
       #f)))
 
 (def (%preset-domains-hash preset)
@@ -206,6 +267,8 @@
     dm))
 
 (def (workload-preset->summary-hash preset)
+  (unless (workload-preset-valid? preset)
+    (error "workload-preset->summary-hash: invalid workload preset object" preset))
   (let ((dm (%preset-domains-hash preset)))
     (hash ("preset_id" (symbol->string (.@ preset preset-id)))
           ("title" (.@ preset title))
@@ -214,15 +277,35 @@
           ("domains" dm))))
 
 (def (workload-preset->bundle-json preset expected-digest: (expected-digest #f))
+  (unless (workload-preset-valid? preset)
+    (error "workload-preset->bundle-json: invalid workload preset object" preset))
+  (unless (or (not expected-digest) (%non-empty-string? expected-digest))
+    (error "workload-preset->bundle-json: expected-digest must be #f or non-empty string" expected-digest))
   (let ((root (hash ("domains" (%preset-domains-hash preset)))))
-    (when (and (string? expected-digest) (fx> (string-length expected-digest) 0))
+    (when expected-digest
       (hash-put! root "expected_digest" expected-digest))
     (json->string root)))
 
-;; Eagerly materialize all built-in POO workload preset slots at module load time
-;; so concurrent Actor-Fanout (`GAMBOPT=p4`) readers never race on lazy slot memoization.
-(for-each
-  (lambda (pid)
-    (let ((p (resolve-workload-preset pid DefaultWorkloadPresetCatalog.)))
-      (when p (workload-preset->summary-hash p))))
-  (list-workload-presets DefaultWorkloadPresetCatalog.))
+(def (assert-default-workload-presets-valid!) => :boolean
+  (let ((pids (list-workload-presets DefaultWorkloadPresetCatalog.)))
+    (unless (fx= (length pids) 5)
+      (error "assert-default-workload-presets-valid!: expected 5 built-in presets" pids))
+    (for-each
+      (lambda (pid)
+        (let ((p (resolve-workload-preset pid DefaultWorkloadPresetCatalog.)))
+          (unless (and p (eq? (.@ p preset-id) pid) (hash-table? (.@ p serving-patch)))
+            (error "assert-default-workload-presets-valid!: invalid built-in preset" pid))))
+      pids)
+    #t))
+
+;; Eagerly materialize all built-in POO workload preset prototypes and verify
+;; envelope invariants at module load time so concurrent readers never race.
+(for-each force-object
+  (list WorkloadPresetBase.
+        InteractiveLowLatencyPreset.
+        DeepReasoningVerifiedPreset.
+        DenseHighThroughputPreset.
+        HostSymbioticQuietPreset.
+        EpistemicAnnihilationVerifiedPreset.
+        DefaultWorkloadPresetCatalog.))
+(assert-default-workload-presets-valid!)

@@ -21,6 +21,7 @@
 (def +EXT4-SHARD+ "t/conformance/algorithmic-witness-replay-ext4.ss")
 (def +EXT5-SHARD+ "t/conformance/algorithmic-witness-replay-ext5.ss")
 (def +EXT6-SHARD+ "t/conformance/algorithmic-witness-replay-ext6.ss")
+(def +EXT7-SHARD+ "t/conformance/algorithmic-witness-replay-ext7.ss")
 
 (def (property->shard-path prop)
   (cond
@@ -139,13 +140,16 @@
                "naive-single-hop-datalog-matches-transitive-ascent-fixpoint-convergence"
                "naive-unmasked-cone-and-odd-seqlock-preserve-still-slab-freshness-law"
                "naive-unbounded-frame-admit-dominates-vsync-headroom-and-slc-quota"
-               "naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert"
                "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec"
                "naive-short-prefix-and-protected-evict-match-law-twenty-nine"
-               "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound"
                "naive-floor-weaken-and-single-wave-relax-preserve-entropy-cert-law"
                "naive-cst-keyword-drift-and-unquoted-split-match-zero-cst-fold"))
      +EXT5-SHARD+)
+    ;; Ext7 lightweight shard (`causal-spec-tree` & `host-uma-process-lease`)
+    ((member prop
+             '("naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert"
+               "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound"))
+     +EXT7-SHARD+)
     ;; Ext6 shard (#105+)
     ((member prop
              '("naive-spoof-and-packed-mtl-preserve-sparse-moe-working-set-bound"

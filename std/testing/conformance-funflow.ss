@@ -54,6 +54,7 @@
   reset-conformance-funflow-caught-count!
   ;; POO prototype & pure FunFlow conformance drivers
   ConformanceFunflowSpec.
+  conformance-funflow-spec-timeouts
   build-conformance-funflow-dag
   run-conformance-funflow-plan!
   run-conformance-attack-funflow-plan!)
@@ -140,6 +141,8 @@
   attack-probe-id:      ""
   worker-threads:       8
   worker-iters:         12
+  stage-timeout-sec:    30
+  plan-timeout-sec:     90
   replay-state!:        (lambda (_st) (void))
   boundary-check!:      (lambda () (void))
   properties:           '()
@@ -149,6 +152,13 @@
   attack-check!:        (lambda (_final-st _doc) (void)))
 
 (force-object ConformanceFunflowSpec.)
+
+(def (conformance-funflow-spec-timeouts spec)
+  (unless (object? spec)
+    (error "conformance-funflow-spec-timeouts: expected POO ConformanceFunflowSpec object" spec))
+  (values (.@ spec target-name)
+          (fxmax 1 (.@ spec stage-timeout-sec))
+          (fxmax 1 (.@ spec plan-timeout-sec))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; 3. Pure FunFlow DAG Construction & Frontier Execution
@@ -182,7 +192,9 @@
                        max-concurrency: (fxmax 1 n-thr))))
     (values (funflow-dag-build (list n1 n2 n3) strategy: strategy) strategy)))
 
-(def (%execute-funflow-dag! dag strategy stage-handlers)
+(def (%execute-funflow-dag! dag strategy stage-handlers
+                              stage-timeout-sec: (stage-timeout-sec 30)
+                              run-with-timeout!: (run-with-timeout! (lambda (_nid _sec thunk) (thunk))))
   (let* ((fp-table  (.ref dag 'fingerprints))
          (completed (make-hash-table-eq))
          (total     (length (.ref dag 'topological-order))))
@@ -199,7 +211,7 @@
               (let ((handler (hash-get stage-handlers nid)))
                 (unless (procedure? handler)
                   (error "conformance-funflow: missing handler for DAG stage" nid))
-                (handler)
+                (run-with-timeout! nid stage-timeout-sec handler)
                 (let ((fp (cond
                             ((hash-table? fp-table) (hash-ref fp-table nid ""))
                             ((pair? fp-table)
@@ -226,10 +238,12 @@
 
 (def (run-conformance-attack-funflow-plan! spec doc
                                            emit-probe!: emit-probe!
-                                           on-attack-rejected!: on-attack-rejected!)
+                                           on-attack-rejected!: on-attack-rejected!
+                                           run-with-timeout!: (run-with-timeout! (lambda (_nid _sec thunk) (thunk))))
   (let* ((target   (.@ spec target-name))
          (src      (.@ spec source-path))
          (probe-id (.@ spec attack-probe-id))
+         (s-tmo    (fxmax 1 (.@ spec stage-timeout-sec)))
          (steps    (cf-jlist (cf-jref doc "steps")))
          (_nonemp  (cf-assert-true! "attack-steps-nonempty" (pair? steps)))
          (final-st (cf-jref (car (reverse steps)) "state"))
@@ -245,7 +259,9 @@
         ((.@ spec attack-check!) final-st doc)
         (when (fx> (string-length probe-id) 0)
           (emit-probe! "backward-refute" probe-id))))
-    (%execute-funflow-dag! dag strategy handlers)
+    (%execute-funflow-dag! dag strategy handlers
+                           stage-timeout-sec: s-tmo
+                           run-with-timeout!: run-with-timeout!)
     (on-attack-rejected! target)))
 
 (def (run-conformance-funflow-plan! spec trace-paths
@@ -253,12 +269,14 @@
                                     emit-probe!: emit-probe!
                                     emit-ok!: emit-ok!
                                     run-parallel!: run-parallel!
-                                    on-attack-rejected!: on-attack-rejected!)
+                                    on-attack-rejected!: on-attack-rejected!
+                                    run-with-timeout!: (run-with-timeout! (lambda (_nid _sec thunk) (thunk))))
   (let-values (((dag strategy) (build-conformance-funflow-dag spec trace-paths)))
     (let ((handlers (make-hash-table-eq))
           (target   (.@ spec target-name))
           (b-probe  (.@ spec boundary-probe-id))
           (c-probe  (.@ spec concurrency-probe-id))
+          (s-tmo    (fxmax 1 (.@ spec stage-timeout-sec)))
           (replay!  (.@ spec replay-state!)))
       (hash-put! handlers 'itf-replay
         (lambda ()
@@ -269,7 +287,8 @@
                   (run-conformance-attack-funflow-plan!
                     spec doc
                     emit-probe!: emit-probe!
-                    on-attack-rejected!: on-attack-rejected!)
+                    on-attack-rejected!: on-attack-rejected!
+                    run-with-timeout!: run-with-timeout!)
                   (let ((states (cf-jlist (cf-jref doc "states"))))
                     (cf-assert-true! "itf-states-nonempty" (pair? states))
                     (for-each
@@ -294,5 +313,7 @@
             ((.@ spec worker-teardown!) ctx))
           (when (fx> (string-length c-probe) 0)
             (emit-probe! "concurrency" c-probe))))
-      (%execute-funflow-dag! dag strategy handlers)
+      (%execute-funflow-dag! dag strategy handlers
+                             stage-timeout-sec: s-tmo
+                             run-with-timeout!: run-with-timeout!)
       (emit-ok! target))))

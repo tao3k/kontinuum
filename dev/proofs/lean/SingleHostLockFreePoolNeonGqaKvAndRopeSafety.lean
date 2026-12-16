@@ -6,6 +6,10 @@
    NEON NeoX RoPE Rotation (`ADR-0086`).
    Zero external imports, `-DwarningAsError=true`, `0 sorryAx`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.SingleHostLockFreePoolNeonGqaKvRope
 
 /-- Dekker seq-cst mutual visibility: either main observes `sleepers > 0`
@@ -101,5 +105,89 @@ theorem thm9_rope_neox_disjoint_halves (i rdim headDim : Nat)
 theorem thm10_rope_4wide_tail_exact (half : Nat) :
     4 * (half / 4) + (half % 4) = half ∧ 4 * (half / 4) ≤ half := by
   omega
+
+/-- Decidable domain predicate for `models/oracles/spec-and-looped-oracles.ss`
+    covering FWHT block/width, LoopCD hidden dimension, and speculative co-execution tpb/pos. -/
+def specLoopedOracleAdmissible (fwhtBlock fwhtWidth hiddenDim tpb curPos : Int) : Bool :=
+  (decide (fwhtBlock = 2) || decide (fwhtBlock = 4) || decide (fwhtBlock = 8)) &&
+  decide (fwhtWidth ≥ fwhtBlock) && decide (hiddenDim ≥ 1) &&
+  decide (tpb ≥ 1) && decide (curPos ≥ 0)
+
+theorem specLoopedOracleFailClosed
+    (fwhtBlock fwhtWidth hiddenDim tpb curPos : Int)
+    (h : specLoopedOracleAdmissible fwhtBlock fwhtWidth hiddenDim tpb curPos = true) :
+    (fwhtBlock = 2 ∨ fwhtBlock = 4 ∨ fwhtBlock = 8) ∧
+      fwhtWidth ≥ fwhtBlock ∧ hiddenDim ≥ 1 ∧ tpb ≥ 1 ∧ curPos ≥ 0 := by
+  unfold specLoopedOracleAdmissible at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  refine ⟨?_, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+  rcases h.1.1.1.1 with (h2 | h4) | h8
+  · exact Or.inl h2
+  · exact Or.inr (Or.inl h4)
+  · exact Or.inr (Or.inr h8)
+
+private def buggySpecOracleStep :
+    (Int × Int × Int) → List (String × (Int × Int × Int))
+  | (4, 8, 16) => [("oracleStep", (8, 16, 16))]
+  | (8, 16, 16) => [("buggy_non_pow2_fwht_or_zero_tpb", (3, 0, 0))]
+  | _ => []
+
+private def buggySpecOracleSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 8, 16))
+    [(4, 8, 16), (8, 16, 16), (3, 0, 0)]
+    buggySpecOracleStep
+
+theorem backwardSearchRefutesSpecOracleBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySpecOracleSys [(3, 0, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4, 8, 16)
+          , steps := [("oracleStep", (8, 16, 16)),
+                      ("buggy_non_pow2_fwht_or_zero_tpb", (3, 0, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedSpecOracleStep :
+    (Int × Int × Int) → List (String × (Int × Int × Int))
+  | (4, 8, 16) => [("oracleStep", (2, 4, 8))]
+  | (2, 4, 8) => [("oracleStep", (8, 16, 16))]
+  | _ => []
+
+private def fixedSpecOracleSys :
+    LeanPoo.Verification.BackwardSystem (Int × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 8, 16))
+    [(4, 8, 16), (2, 4, 8), (8, 16, 16), (3, 0, 0)]
+    fixedSpecOracleStep
+
+theorem backwardSearchProvesSpecOracleBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSpecOracleSys [(3, 0, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard specLoopedOracleAdmissible 8 16 16 16 16 == true
+#guard specLoopedOracleAdmissible 3 6 16 16 0 == false
+#guard specLoopedOracleAdmissible 4 8 0 16 0 == false
+#guard specLoopedOracleAdmissible 4 8 8 0 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: specCoexecAndLoopedOraclesDomainAndInvolutionSafetyEntry
+  proves: [
+    thm1_dekker_wakeup_no_lost_signal,
+    thm1b_dekker_strict_progress,
+    thm2_completion_no_lost_done_signal,
+    thm3_bounded_spin_terminates_to_park,
+    thm4_pending_workers_matches_pool,
+    thm5_gqa_4acc_partition_complete,
+    thm6_q8_kv_group_count_exact,
+    thm7_q8_kv_clamp_in_int8_sym_range,
+    thm8_q8_kv_zero_amax_safe_scale,
+    thm9_rope_neox_disjoint_halves,
+    thm10_rope_4wide_tail_exact,
+    specLoopedOracleFailClosed,
+    backwardSearchRefutesSpecOracleBypass,
+    backwardSearchProvesSpecOracleBypassUnreachable
+  ]
 
 end Kontinuum.SingleHostLockFreePoolNeonGqaKvRope

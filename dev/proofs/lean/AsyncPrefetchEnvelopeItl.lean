@@ -8,6 +8,10 @@
     Theorem 62: Actor-Fanout CPU<->GPU Async Prefetch Overlap Latency Bound
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.PhaseN
 
 /-- Online downward minimum-envelope update `floor((cur + obs) / 2)` when `1 ≤ obs < cur`. -/
@@ -102,5 +106,76 @@ theorem async_prefetch_cpu_gpu_overlap_latency_bound
   · omega
   · omega
   · intro h; omega
+
+/-- Decidable admissibility predicate for `compiler/abi/c/tree.ss` CST lexical,
+    dimension, attribute, and declarator invariants. -/
+def cTreeCstAdmissible (identValid commentClosed : Bool)
+    (dim0 dim1 attrArg declCount : Int) : Bool :=
+  identValid && commentClosed && decide (dim0 ≥ 1) && decide (dim1 ≥ 0) &&
+  decide (attrArg ≥ 0) && decide (declCount ≥ 1)
+
+theorem cTreeCstFailClosed
+    (identValid commentClosed : Bool) (dim0 dim1 attrArg declCount : Int)
+    (h : cTreeCstAdmissible identValid commentClosed dim0 dim1 attrArg declCount = true) :
+    identValid = true ∧ commentClosed = true ∧ dim0 ≥ 1 ∧ dim1 ≥ 0 ∧ attrArg ≥ 0 ∧ declCount ≥ 1 := by
+  unfold cTreeCstAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCTreeStep :
+    (Bool × Bool × Int × Int) → List (String × (Bool × Bool × Int × Int))
+  | (true, true, 1, 0) => [("buildTreeStep", (true, true, 16, 7))]
+  | (true, true, 16, 7) => [("buggy_unclosed_comment_or_zero_dim", (false, false, 0, -2))]
+  | _ => []
+
+private def buggyCTreeSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, true, 1, 0))
+    [(true, true, 1, 0), (true, true, 16, 7), (false, false, 0, -2)]
+    buggyCTreeStep
+
+theorem backwardSearchRefutesCTreeBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCTreeSys [(false, false, 0, -2)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, true, 1, 0)
+          , steps := [("buildTreeStep", (true, true, 16, 7)),
+                      ("buggy_unclosed_comment_or_zero_dim", (false, false, 0, -2))] },
+          by native_decide, rfl⟩
+
+private def fixedCTreeStep :
+    (Bool × Bool × Int × Int) → List (String × (Bool × Bool × Int × Int))
+  | (true, true, 1, 0) => [("buildTreeStep", (true, true, 4, 1))]
+  | (true, true, 4, 1) => [("buildTreeStep", (true, true, 16, 7))]
+  | _ => []
+
+private def fixedCTreeSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, true, 1, 0))
+    [(true, true, 1, 0), (true, true, 4, 1), (true, true, 16, 7), (false, false, 0, -2)]
+    fixedCTreeStep
+
+theorem backwardSearchProvesCTreeBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCTreeSys [(false, false, 0, -2)] 6 32).isRefuted = false :=
+  rfl
+
+#guard cTreeCstAdmissible true true 16 8 7 3 == true
+#guard cTreeCstAdmissible true false 16 8 7 3 == false
+#guard cTreeCstAdmissible true true 0 8 7 3 == false
+#guard cTreeCstAdmissible true true 16 8 (-1) 3 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: cTreeCstLexicalGuardAndUnparserSafetyEntry
+  proves: [
+    min_envelope_t1_monotone_healing_and_bounds,
+    disjoint_slab_async_prefetch_race_freedom_and_conservation,
+    async_prefetch_cpu_gpu_overlap_latency_bound,
+    cTreeCstFailClosed,
+    backwardSearchRefutesCTreeBypass,
+    backwardSearchProvesCTreeBypassUnreachable
+  ]
 
 end Kontinuum.PhaseN

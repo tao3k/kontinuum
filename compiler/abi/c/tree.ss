@@ -25,6 +25,11 @@
   c-tok-str
   c-tok-dir
   c-tok-punct
+  c-valid-ident?
+  c-valid-directive?
+  c-valid-block-comment?
+  c-valid-punct?
+  c-binary-op-prec
   c-expr-prec
   c-wrap-prec
   ;; Expressions
@@ -148,6 +153,41 @@
                      (else (lp (fx+ i 1))))))
       #t #f)))
 
+(def (c-valid-ident? x) => :boolean
+  (if (string? x) (%valid-ident? x)
+      (if (symbol? x) (%valid-ident? (symbol->string x)) #f)))
+
+(def (c-valid-directive? x) => :boolean
+  (if (string? x) (%valid-directive? x) #f))
+
+(def (c-valid-block-comment? x) => :boolean
+  (if (not (string? x))
+    #f
+    (let ((n (string-length x)))
+      (if (and (fx>= n 4)
+               (char=? (string-ref x 0) #\/)
+               (char=? (string-ref x 1) #\*)
+               (char=? (string-ref x (fx- n 2)) #\*)
+               (char=? (string-ref x (fx- n 1)) #\/)
+               (let lp ((i 2))
+                 (cond ((fx>= i (fx- n 2)) #t)
+                       ((and (char=? (string-ref x i) #\*)
+                             (char=? (string-ref x (fx+ i 1)) #\/))
+                        #f)
+                       (else (lp (fx+ i 1))))))
+        #t #f))))
+
+(def (c-valid-punct? x) => :boolean
+  (if (not (string? x))
+    #f
+    (let ((n (string-length x)))
+      (if (and (fx> n 0)
+               (not (%has-char? x #\space))
+               (not (%has-char? x #\tab))
+               (not (%has-char? x #\newline))
+               (not (%has-char? x #\return)))
+        #t #f))))
+
 (def (%find-scope (s : :string))
   (let ((n (string-length s)))
     (let lp ((i 0))
@@ -187,6 +227,8 @@
   (make-c-tok 'directive s))
 
 (def (c-tok-punct (s : :string)) => c-tok
+  (unless (c-valid-punct? s)
+    (error "Invalid C punctuation token (empty or whitespace forbidden)" s))
   (make-c-tok 'punctuation s))
 
 (def (%commas (xs : :list)) => :list
@@ -212,6 +254,9 @@
     ((or (string=? op "*") (string=? op "/") (string=? op "%")) 120)
     (else 10)))
 
+(def (c-binary-op-prec (op : :string)) => :fixnum
+  (%bin-prec op))
+
 (def (c-expr-prec (e : c-node)) => :fixnum
   (case (c-node-kind e)
     ((AssignExpr)      10)
@@ -230,7 +275,9 @@
 
 ;; Expressions
 (def (c-ident val) => c-node
-  (let* ((s (if (symbol? val) (symbol->string val) val))
+  (let* ((s (cond ((symbol? val) (symbol->string val))
+                  ((string? val) val)
+                  (else (error "Expected identifier symbol or string" val))))
          (sc (%find-scope s)))
     (if sc
       (%node 'IdentExpr
@@ -343,9 +390,8 @@
   (%node 'DirectiveItem (list (%fld 'raw (list (c-tok-dir raw))))))
 
 (def (c-comment (raw : :string)) => c-node
-  (unless (and (fx>= (string-length raw) 4)
-               (char=? (string-ref raw 0) #\/) (char=? (string-ref raw 1) #\*))
-    (error "c-comment requires /* ... */ block comment" raw))
+  (unless (c-valid-block-comment? raw)
+    (error "c-comment requires well-formed /* ... */ block comment without embedded */" raw))
   (%node 'CommentItem (list (make-c-tok 'block-cmt raw))))
 
 (def (c-blank) => c-node (%node 'BlankLine '()))
@@ -363,6 +409,8 @@
     (%node 'TypeSpec (append qs (list bf) pr rs))))
 
 (def (c-struct-field (ty : c-node) name (dim0 #f)) => c-node
+  (when (and dim0 (not (and (fixnum? dim0) (fx> dim0 0))))
+    (error "Struct array field requires positive dimension" name dim0))
   (%node 'StructField
          (append (list (%fld 'type (list ty)) (%fld 'name (list (c-tok-ident name))))
                  (if dim0 (list (c-tok-punct "[") (%fld 'dim0 (list (c-tok-num (number->string dim0)))) (c-tok-punct "]")) '())
@@ -381,6 +429,8 @@
                  (list (c-tok-punct "}") (%fld 'name (list (c-tok-ident name))) (c-tok-punct ";")))))
 
 (def (c-static-assert (cond-e : c-node) (msg : :string)) => c-node
+  (when (or (%has-char? msg #\") (%has-char? msg #\newline) (%has-char? msg #\return))
+    (error "c-static-assert message forbids raw quotes or line breaks" msg))
   (%node 'StaticAssertDecl
          (list (c-tok-ident '_Static_assert) (c-tok-punct "(")
                (%fld 'cond (list cond-e)) (c-tok-punct ",")
@@ -388,6 +438,8 @@
                (c-tok-punct ")") (c-tok-punct ";"))))
 
 (def (c-metal-attr attr-name (attr-arg #f)) => c-node
+  (when (and attr-arg (not (and (fixnum? attr-arg) (fx>= attr-arg 0))))
+    (error "c-metal-attr requires non-negative fixnum attribute argument" attr-name attr-arg))
   (%node 'MetalAttr
          (append (list (c-tok-punct "[") (c-tok-punct "[") (%fld 'attr-name (list (c-tok-ident attr-name))))
                  (if attr-arg (list (c-tok-punct "(") (%fld 'attr-arg (list (c-tok-num (number->string attr-arg)))) (c-tok-punct ")")) '())
@@ -482,6 +534,8 @@
 (def (c-declarator name (dim0 #f) (init #f) (attr #f) (dim1 #f)) => c-node
   (when (and dim0 (not (and (fixnum? dim0) (fx> dim0 0))))
     (error "Array declaration requires positive dimension" name dim0))
+  (when (and dim1 (not (and dim0 (fixnum? dim1) (fx> dim1 0))))
+    (error "2D array declaration requires positive dim0 and dim1" name dim0 dim1))
   (%node 'Declarator
          (append (list (%fld 'name (list (c-tok-ident name))))
                  (if dim0 (list (c-tok-punct "[") (%fld 'dim0 (list (c-tok-num (number->string dim0)))) (c-tok-punct "]")) '())
@@ -490,6 +544,8 @@
                  (if init (list (c-tok-punct "=") (%fld 'init (list init))) '()))))
 
 (def (c-var-decl (ty : c-node) (decls : :list)) => c-node
+  (unless (pair? decls)
+    (error "c-var-decl requires at least one declarator" ty))
   (%node 'VarDeclStmt (append (list (%fld 'type (list ty))) (%commas decls) (list (c-tok-punct ";")))))
 
 (def (c-var-decl-init (ty : c-node) name (init : c-node)) => c-node

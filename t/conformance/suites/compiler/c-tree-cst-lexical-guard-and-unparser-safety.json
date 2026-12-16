@@ -1,0 +1,36 @@
+{
+  "name": "c-tree-cst-lexical-guard-and-unparser-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/c_tree_cst_lexical_guard_and_unparser_safety_spec.qnt",
+  "main": "c_tree_cst_lexical_guard_and_unparser_safety_spec",
+  "sources": [
+    "compiler/abi/c/tree.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (d0 <= 0 or d1 < 0 or aa < 0 or dc <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "c-tree-2d-dim-attr-and-paren-hazard-corner",
+      "predicate": "identValid and commentClosed and dim0 == 16 and dim1 == 8 and attrArg == 7 and declCount == 3 and parenWrapped and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unclosed-comment-zero-dim-or-neg-attr-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unclosed-comment-zero-dim-or-neg-attr-bypass",
+      "traceFile": "dev/proofs/attacks/c-tree-cst-lexical-guard-and-unparser-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

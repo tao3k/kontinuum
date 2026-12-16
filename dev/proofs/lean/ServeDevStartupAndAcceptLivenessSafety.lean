@@ -10,6 +10,9 @@ Mirrors `std/algorithms/serve-startup-budget-policy.ss` and
 Zero `sorry`, zero custom `axiom`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.ServeDevStartupAndAcceptLivenessSafety
 
 inductive StartupRole where
@@ -173,5 +176,20 @@ theorem sd8_canonical_production_witness :
     let umaOk := umaZeroGhostWaitAdmissible true false false 0 0 true false .rejectTimeout
     startupContractVerdict o1Ok accOk catOk umaOk = .admit := by
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serveDevStartupAndAcceptLivenessSafetyEntry
+  proves: [
+    sd1_admit_iff_all_four_laws,
+    sd2_open_listener_forbids_silent_hang,
+    sd3_red_neg_unguarded_accept_death_refuted,
+    sd4_red_neg_dyld4_o1_explosion_refuted,
+    sd5_red_neg_pair_catalog_id_refuted,
+    sd6_um1f_zero_ghost_wait_forbids_300s_hang,
+    sd7_active_peer_fifo_queue_preserved,
+    sd8_canonical_production_witness
+  ]
 
 end Kontinuum.ServeDevStartupAndAcceptLivenessSafety
