@@ -15,7 +15,7 @@
 ;;;       on every axis (`*ProfileClass`).
 ;;;     - POO-lowered AOT lowering into `final: #t` structs for Plane-3 `server/` hot paths.
 
-(import (only-in :clan/poo/object .def .o .@ .cc .call .has? .mix object? object<-alist)
+(import (only-in :clan/poo/object .def .o .@ .cc .call .has? .mix object? object<-alist force-object)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?)
         "runtime-core.ss"
@@ -86,9 +86,24 @@
 
 (def (state-kind-sym->code (sym : :symbol)) => :fixnum
   (case sym
-    ((mla-latent) 1)
+    ((paged-kv)     0)
+    ((mla-latent)   1)
     ((ssm-snapshot) 2)
-    (else 0)))
+    (else (error "Unknown profile state-kind symbol" sym))))
+
+(def (%check-patch-alist-unique-keys! patch-alist) => :void
+  (unless (list? patch-alist)
+    (error "Invalid profile config patch: expected alist" patch-alist))
+  (let ((seen '()))
+    (for-each
+      (lambda (entry)
+        (unless (and (pair? entry) (symbol? (car entry)))
+          (error "Invalid profile config patch entry" entry))
+        (when (memq (car entry) seen)
+          (error "Duplicate key in profile config patch" (car entry)))
+        (set! seen (cons (car entry) seen)))
+      patch-alist))
+  (void))
 
 ;; Open-recursive root mixin inherited by ALL 8 profile axes.
 ;; Eliminates external `cond` dispatch chains: every prototype owns its own
@@ -106,6 +121,7 @@
   .validated: (.call self .validate)
   .lowered:   (.call self .lower)
   .derive:    (lambda (patch-alist)
+                (%check-patch-alist-unique-keys! patch-alist)
                 (let ((res (validate-profile-patch-alist patch-alist #f)))
                   (unless (eq? res 'ok)
                     (error "Invalid profile config patch" res)))
@@ -290,6 +306,8 @@
               (validate-spec-policy! pol 0)
               pol))
   .admit: (lambda (ssm-slot-bytes)
+            (unless (and (fixnum? ssm-slot-bytes) (fx>= ssm-slot-bytes 0))
+              (error "SpeculationProfile .admit requires non-negative fixnum ssm-slot-bytes" ssm-slot-bytes))
             (.call self .validate)
             (let ((pol (lower-spec-profile-slots self)))
               (validate-spec-policy! pol ssm-slot-bytes)
@@ -446,32 +464,39 @@
               (explain-compiled-runtime-profile (.call self .lower)))
   .patch: (lambda (patch-alist)
             (.call self .validate)
+            (%check-patch-alist-unique-keys! patch-alist)
             (let ((res (validate-profile-patch-alist patch-alist #t)))
               (unless (eq? res 'ok)
                 (error "Hot-swap tuning patch rejected" res)))
             (let* ((srv-patch  (filter-patch-by-axes patch-alist '(serving assurance)))
                    (conc-patch (filter-patch-by-axes patch-alist '(concurrency)))
                    (mem-patch  (filter-patch-by-axes patch-alist '(memory-envelope)))
-                   (next-srv   (if (null? srv-patch)
-                                 (.@ self serving-profile)
-                                 (.call (.@ self serving-profile) .derive srv-patch)))
-                   (next-conc  (if (null? conc-patch)
-                                 (.@ self concurrency-profile)
-                                 (.call (.@ self concurrency-profile) .derive conc-patch)))
-                   (next-mem   (if (null? mem-patch)
-                                 (.@ self memory-envelope)
-                                 (.call (.@ self memory-envelope) .derive mem-patch)))
-                   (next-gen   (fx+ (.@ self generation) 1))
-                   (next-b     (.mix (.o serving-profile: next-srv
-                                         concurrency-profile: next-conc
-                                         memory-envelope: next-mem
-                                         generation: next-gen)
-                                     self))
-                   (cp         (.call next-b .lower))
-                   (chk        (validate-compiled-runtime-profile cp)))
-              (unless (eq? chk 'ok)
-                (error "Lowered hot-swap bundle rejected fail-closed" chk))
-              next-b)))
+                   (routed-len (fx+ (length srv-patch) (fx+ (length conc-patch) (length mem-patch)))))
+              (unless (fx= routed-len (length patch-alist))
+                (error "Hot-swap tuning patch contains unroutable axis slots" patch-alist))
+              (let* ((next-srv   (if (null? srv-patch)
+                                   (.@ self serving-profile)
+                                   (.call (.@ self serving-profile) .derive srv-patch)))
+                     (next-conc  (if (null? conc-patch)
+                                   (.@ self concurrency-profile)
+                                   (.call (.@ self concurrency-profile) .derive conc-patch)))
+                     (next-mem   (if (null? mem-patch)
+                                   (.@ self memory-envelope)
+                                   (.call (.@ self memory-envelope) .derive mem-patch)))
+                     (cur-gen    (.@ self generation))
+                     (next-gen   (if (and (fixnum? cur-gen) (fx>= cur-gen 0))
+                                   (fx+ cur-gen 1)
+                                   (error "Invalid bundle generation" cur-gen)))
+                     (next-b     (.mix (.o serving-profile: next-srv
+                                           concurrency-profile: next-conc
+                                           memory-envelope: next-mem
+                                           generation: next-gen)
+                                       self))
+                     (cp         (.call next-b .lower))
+                     (chk        (validate-compiled-runtime-profile cp)))
+                (unless (eq? chk 'ok)
+                  (error "Lowered hot-swap bundle rejected fail-closed" chk))
+                next-b))))
 
 ;; Backwards-compatible `*Config.` aliases so all existing models/platforms inherit upgraded MOP.
 (def ModelConfig. ModelProfile.)
@@ -588,24 +613,41 @@
 (def (patch-bundle bundle (patch-alist : :list))
   (.call bundle .patch patch-alist))
 
+(def (%strict-bool-meet (a : :t) (b : :t) (label : :symbol)) => :boolean
+  (unless (and (boolean? a) (boolean? b))
+    (error "compose-bundle: governance flag must be strictly boolean" label a b))
+  (or a b))
+
 (def (compose-bundle model-p hw-p kernel-p serving-p floor-p
                      (conc-p ConcurrencyProfile.)
                      (mem-p MemoryEnvelopeProfile.))
-  (let* ((eff-floor (.o require-poo-contract?: (or (.@ floor-p require-poo-contract?)
-                                                   (.@ serving-p require-poo-contract?))
-                        require-audit-0ulp?:   (or (.@ floor-p require-audit-0ulp?)
-                                                   (.@ serving-p require-audit-0ulp?))
-                        require-formal-proof?: (or (.@ floor-p require-formal-proof?)
-                                                   (.@ serving-p require-formal-proof?))))
-         (bundle    (.mix (.o model-profile: model-p
-                              hardware-profile: hw-p
-                              kernel-profile: kernel-p
-                              serving-profile: serving-p
-                              concurrency-profile: conc-p
-                              memory-envelope: mem-p
-                              governance-floor: eff-floor)
-                          ProfileBundle.)))
-    (.call bundle .validate)))
+  (unless (and (object? model-p) (object? hw-p) (object? kernel-p)
+               (object? serving-p) (object? floor-p)
+               (object? conc-p) (object? mem-p))
+    (error "compose-bundle: all profile axes and governance floor must be POO objects"))
+  (let* ((req-poo   (%strict-bool-meet (.@ floor-p require-poo-contract?)
+                                       (.@ serving-p require-poo-contract?)
+                                       'require-poo-contract?))
+         (req-audit (%strict-bool-meet (.@ floor-p require-audit-0ulp?)
+                                       (.@ serving-p require-audit-0ulp?)
+                                       'require-audit-0ulp?))
+         (req-proof (%strict-bool-meet (.@ floor-p require-formal-proof?)
+                                       (.@ serving-p require-formal-proof?)
+                                       'require-formal-proof?)))
+    (unless req-poo
+      (error "compose-bundle: Band-5 monotonic floor forbids require-poo-contract? = #f"))
+    (let* ((eff-floor (.o require-poo-contract?: req-poo
+                          require-audit-0ulp?:   req-audit
+                          require-formal-proof?: req-proof))
+           (bundle    (.mix (.o model-profile: model-p
+                                hardware-profile: hw-p
+                                kernel-profile: kernel-p
+                                serving-profile: serving-p
+                                concurrency-profile: conc-p
+                                memory-envelope: mem-p
+                                governance-floor: eff-floor)
+                            ProfileBundle.)))
+      (.call bundle .validate))))
 
 (def (validate-bundle bundle)
   (if (not (element? ProfileBundleContract bundle))
@@ -614,3 +656,27 @@
 
 (def (explain-bundle bundle) => :list
   (:- (.call bundle .explain) :list))
+
+(for-each force-object
+  (list ModelProfile.
+        HardwareProfile.
+        KernelDispatchProfile.
+        KernelProfile.
+        SpeculationProfile.
+        GqaCodeEditSpecProfile.
+        HybridSsmSpecProfile.
+        TightMem4GBSpecProfile.
+        ServingProfile.
+        ConcurrencyProfile.
+        MemoryEnvelopeProfile.
+        ProfileBundle.
+        ModelProfileClass
+        HardwareProfileClass
+        KernelDispatchProfileClass
+        KernelProfileClass
+        SpeculationProfileClass
+        HybridSsmSpecProfileClass
+        ServingProfileClass
+        ConcurrencyProfileClass
+        MemoryEnvelopeProfileClass
+        ProfileBundleClass))

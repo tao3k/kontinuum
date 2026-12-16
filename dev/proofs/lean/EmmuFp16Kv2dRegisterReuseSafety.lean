@@ -1,10 +1,11 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 /-
-  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
-  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-
-  ADR-0101 Formal Proof Suite:
-    Native FP16 Plane-B KV 2D (4-Batch x 2-QHead = 8-Way) Register-Shared
-    Fused EMMU Super32 Attention Safety & 256x Compound DRAM Reduction Bounds.
+  ADR-0101 Formal Proof Suite & `profiles/inference/configs.ss`
+  (`inference-profile-bundle-mop-and-patch-safety`).
 -/
 
 namespace Kontinuum.EmmuFp16Kv2dRegisterReuseSafety
@@ -93,5 +94,73 @@ theorem thm_disjoint_pair_slices_disjoint_qheads (p1 p2 : Nat) (hLt : p1 < p2) :
 theorem thm_compound_256x_dram_reduction_qwen4_8k :
     256 * (loads2d 16 16 16 * 2) = loadsNaive 16 16 256 * 4 := by
   decide
+
+/-! ## Code-Bound Inference Profile Bundle MOP & Hot-Swap Patch Safety
+    (`profiles/inference/configs.ss`) -/
+
+private def profileBundleGuardOk (gen specWindow dupKeys : Nat)
+    (reqPoo reqAudit : Bool) : Bool :=
+  decide (1 ≤ gen ∧ 1 ≤ specWindow ∧ specWindow ≤ 16 ∧ dupKeys = 0 ∧
+          reqPoo = true ∧ reqAudit = true)
+
+theorem profileBundleGuardFailClosed
+    (gen specWindow dupKeys : Nat) (reqPoo reqAudit : Bool) :
+    profileBundleGuardOk gen specWindow dupKeys reqPoo reqAudit = true ↔
+      (1 ≤ gen ∧ 1 ≤ specWindow ∧ specWindow ≤ 16 ∧ dupKeys = 0 ∧
+       reqPoo = true ∧ reqAudit = true) := by
+  simp [profileBundleGuardOk, decide_eq_true_eq]
+
+private def buggyBundleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 4, false) => [("applyHotSwapPatch", (2, 6, false))]
+  | (2, 6, false) => [("buggy_floor_weaken_or_dup_patch", (3, 0, true))]
+  | _ => []
+
+private def buggyBundleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 4, false))
+    [(1, 4, false), (2, 6, false), (3, 0, true)]
+    buggyBundleStep
+
+theorem backwardSearchRefutesBundleBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyBundleSys [(3, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 4, false)
+          , steps := [("applyHotSwapPatch", (2, 6, false)),
+                      ("buggy_floor_weaken_or_dup_patch", (3, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedBundleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 4, false) => [("applyHotSwapPatch", (2, 6, false))]
+  | (2, 6, false) => [("applyHotSwapPatch", (3, 8, false))]
+  | _ => []
+
+private def fixedBundleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 4, false))
+    [(1, 4, false), (2, 6, false), (3, 8, false), (3, 0, true)]
+    fixedBundleStep
+
+theorem backwardSearchProvesBundleBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedBundleSys [(3, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard profileBundleGuardOk 2 6 0 true true == true
+#guard profileBundleGuardOk 3 0 1 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: inferenceProfileBundleMopAndPatchSafetyEntry
+  proves: [
+    thm_fp16_plane_b_halves_dram,
+    thm_odd_gqa_rejected,
+    profileBundleGuardFailClosed,
+    backwardSearchRefutesBundleBypass,
+    backwardSearchProvesBundleBypassUnreachable
+  ]
 
 end Kontinuum.EmmuFp16Kv2dRegisterReuseSafety

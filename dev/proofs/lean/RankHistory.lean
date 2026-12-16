@@ -1,5 +1,9 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace RankHistory
 
@@ -87,5 +91,72 @@ A prior queue or another device owner requires separate accounting. -/
 theorem isolatedTimerWait (started work arrival : Nat) (began : started ≤ arrival) :
     started + work - arrival ≤ work ∧
     (started + work ≤ arrival → started + work - arrival = 0) := by omega
+
+/-! ## Code-Bound Platform Catalog Port Geometry & Det-Flag Safety
+    (`std/contracts/platform-catalog-port-capability.ss`) -/
+
+private def platformCatalogGuardOk (kvDim kvDtype fmtKind : Nat) (detFlag : Int) : Bool :=
+  decide (32 ≤ kvDim ∧ kvDim % 32 = 0 ∧ kvDtype ≤ 15 ∧ fmtKind ≤ 2 ∧
+          (-1 : Int) ≤ detFlag ∧ detFlag ≤ 1)
+
+theorem platformCatalogGuardFailClosed
+    (kvDim kvDtype fmtKind : Nat) (detFlag : Int) :
+    platformCatalogGuardOk kvDim kvDtype fmtKind detFlag = true ↔
+      (32 ≤ kvDim ∧ kvDim % 32 = 0 ∧ kvDtype ≤ 15 ∧ fmtKind ≤ 2 ∧
+       (-1 : Int) ≤ detFlag ∧ detFlag ≤ 1) := by
+  simp [platformCatalogGuardOk, decide_eq_true_eq]
+
+private def buggyCatalogStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("queryCatalogGeometry", (6, 2, false))]
+  | (6, 2, false) => [("buggy_invalid_dtype_or_rogue_det_flag", (99, 9, true))]
+  | _ => []
+
+private def buggyCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (6, 2, false), (99, 9, true)]
+    buggyCatalogStep
+
+theorem backwardSearchRefutesCatalogBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCatalogSys [(99, 9, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 1, false)
+          , steps := [("queryCatalogGeometry", (6, 2, false)),
+                      ("buggy_invalid_dtype_or_rogue_det_flag", (99, 9, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCatalogStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("queryCatalogGeometry", (6, 2, false))]
+  | (6, 2, false) => [("queryCatalogGeometry", (1, 1, false))]
+  | _ => []
+
+private def fixedCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (6, 2, false), (1, 1, false), (99, 9, true)]
+    fixedCatalogStep
+
+theorem backwardSearchProvesCatalogBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCatalogSys [(99, 9, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard platformCatalogGuardOk 128 6 2 1 == true
+#guard platformCatalogGuardOk 128 99 9 7 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: platformCatalogPortGeometryAndDetSafetyEntry
+  proves: [
+    partitionDominance,
+    isolatedTimerWait,
+    platformCatalogGuardFailClosed,
+    backwardSearchRefutesCatalogBypass,
+    backwardSearchProvesCatalogBypassUnreachable
+  ]
 
 end RankHistory

@@ -230,10 +230,25 @@
     ((2) "gguf")
     (else "unknown")))
 
+(def (%check-digest-u32-field name v) => :void
+  (unless (and (exact-integer? v) (>= v 0))
+    (error "dag-desc-compute-digest-fields: expected non-negative exact integer" name v))
+  (void))
+
 (def (dag-desc-compute-digest-fields
        flags cpu-gqa-min-ops cpu-mla-min-ops cpu-ssm-min-ops
        metal-moe-4sg-min-batch metal-moe-4sg-min-dim metal-moe-rms-min-batch
        metal-fused-swiglu-max-b metal-multi-proj-max-b cuda-graph-max-batch)
+  (%check-digest-u32-field 'flags flags)
+  (%check-digest-u32-field 'cpu-gqa-min-ops cpu-gqa-min-ops)
+  (%check-digest-u32-field 'cpu-mla-min-ops cpu-mla-min-ops)
+  (%check-digest-u32-field 'cpu-ssm-min-ops cpu-ssm-min-ops)
+  (%check-digest-u32-field 'metal-moe-4sg-min-batch metal-moe-4sg-min-batch)
+  (%check-digest-u32-field 'metal-moe-4sg-min-dim metal-moe-4sg-min-dim)
+  (%check-digest-u32-field 'metal-moe-rms-min-batch metal-moe-rms-min-batch)
+  (%check-digest-u32-field 'metal-fused-swiglu-max-b metal-fused-swiglu-max-b)
+  (%check-digest-u32-field 'metal-multi-proj-max-b metal-multi-proj-max-b)
+  (%check-digest-u32-field 'cuda-graph-max-batch cuda-graph-max-batch)
   (let* ((h +pc-fnv64-offset+)
          (h (%pc-fnv64-mix-u32 h flags))
          (h (%pc-fnv64-mix-u32 h cpu-gqa-min-ops))
@@ -249,7 +264,7 @@
 
 (def (kv-slot-bytes (kv-dim : :fixnum) (kv-dtype : :fixnum)) => :fixnum
   (cond
-   ((fx<= kv-dim 0) 0)
+   ((or (fx<= kv-dim 0) (fx< kv-dtype 0) (fx> kv-dtype 15)) 0)
    ((fx= kv-dtype +dtype-q8-0+)
     (if (not (fx= (fxmodulo kv-dim 32) 0))
       0
@@ -261,7 +276,7 @@
 
 (def (mla-slot-bytes (latent-dim : :fixnum) (kv-dtype : :fixnum)) => :fixnum
   (cond
-   ((fx<= latent-dim 0) 0)
+   ((or (fx<= latent-dim 0) (fx< kv-dtype 0) (fx> kv-dtype 15)) 0)
    ((fx= kv-dtype +dtype-q8-0+)
     (if (not (fx= (fxmodulo latent-dim 32) 0))
       0
@@ -391,6 +406,10 @@
        (id : :symbol := 'hermetic-platform-catalog-port)
        (format-kind : :fixnum := 0)
        (det-flag : :fixnum := 0))
+  (unless (and (fx>= format-kind +fmt-auto+) (fx<= format-kind +fmt-gguf+))
+    (error "make-hermetic-platform-catalog-port: format-kind out of range [0..2]" format-kind))
+  (unless (and (fx>= det-flag -1) (fx<= det-flag 1))
+    (error "make-hermetic-platform-catalog-port: det-flag out of range [-1..1]" det-flag))
   (make-platform-catalog-port-capability
     id
     (lambda (_path) format-kind)
@@ -424,11 +443,15 @@
 
 (def (substrate-probe-model-format-kind (path : :string)) => :fixnum
   (let ((r ((.@ (active-platform-catalog-port-capability) probe-model-format-kind) path)))
-    (if (fixnum? r) (:- r :fixnum) 0)))
+    (if (and (fixnum? r) (fx>= (:- r :fixnum) +fmt-auto+) (fx<= (:- r :fixnum) +fmt-gguf+))
+      (:- r :fixnum)
+      +fmt-auto+)))
 
 (def (substrate-resolve-linear-det-flag (backend-name : :string) (mode-str : :string) (weight-dtype : :fixnum)) => :fixnum
   (let ((r ((.@ (active-platform-catalog-port-capability) resolve-linear-det-flag) backend-name mode-str weight-dtype)))
-    (if (fixnum? r) (:- r :fixnum) 0)))
+    (if (and (fixnum? r) (fx>= (:- r :fixnum) -1) (fx<= (:- r :fixnum) 1))
+      (:- r :fixnum)
+      -1)))
 
 (def (probe-model-format-kind (path : :string)) => :fixnum
   (substrate-probe-model-format-kind path))

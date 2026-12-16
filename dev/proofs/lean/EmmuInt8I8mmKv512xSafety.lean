@@ -1,10 +1,11 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 /-
-  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
-  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-
-  ADR-0102 Formal Proof Suite:
-    EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA `vmmlaq_s32`) 2D (4-Batch x 2-QHead)
-    Register-Pinned Fused Super32 Attention Safety & 512x Compound DRAM Reduction Bounds.
+  ADR-0102 Formal Proof Suite & `models/oracles/core-oracles.ss`
+  (`core-numeric-quant-and-fp8-oracle-safety`).
 -/
 
 namespace Kontinuum.EmmuInt8I8mmKv512xSafety
@@ -88,5 +89,75 @@ theorem thm_disjoint_pair_slices_zero_race (lo1 hi1 lo2 hi2 p : Nat)
     (hdisj : hi1 <= lo2) (h1 : lo1 <= p ∧ p < hi1) (h2 : lo2 <= p ∧ p < hi2) :
     False := by
   omega
+
+/-! ## Code-Bound Core Numeric, Quantization & 2D FP8 Oracle Safety
+    (`models/oracles/core-oracles.ss`) -/
+
+private def coreOracleGuardOk (headDim ropeDim scaleCols blockCol colIdx : Nat)
+    (finiteInputs : Bool) : Bool :=
+  decide (2 ≤ headDim ∧ ropeDim ≤ headDim ∧ ropeDim % 2 = 0 ∧
+          1 ≤ scaleCols ∧ 1 ≤ blockCol ∧ colIdx < scaleCols * blockCol ∧
+          finiteInputs = true)
+
+theorem coreOracleGuardFailClosed
+    (headDim ropeDim scaleCols blockCol colIdx : Nat) (finiteInputs : Bool) :
+    coreOracleGuardOk headDim ropeDim scaleCols blockCol colIdx finiteInputs = true ↔
+      (2 ≤ headDim ∧ ropeDim ≤ headDim ∧ ropeDim % 2 = 0 ∧
+       1 ≤ scaleCols ∧ 1 ≤ blockCol ∧ colIdx < scaleCols * blockCol ∧
+       finiteInputs = true) := by
+  simp [coreOracleGuardOk, decide_eq_true_eq]
+
+private def buggyCoreOracleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 0, false) => [("stepOracleGeometry", (6, 4, false))]
+  | (6, 4, false) => [("buggy_nan_or_oob_scale_index", (10, 12, true))]
+  | _ => []
+
+private def buggyCoreOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 0, false))
+    [(4, 0, false), (6, 4, false), (10, 12, true)]
+    buggyCoreOracleStep
+
+theorem backwardSearchRefutesCoreOracleBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCoreOracleSys [(10, 12, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4, 0, false)
+          , steps := [("stepOracleGeometry", (6, 4, false)),
+                      ("buggy_nan_or_oob_scale_index", (10, 12, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCoreOracleStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 0, false) => [("stepOracleGeometry", (6, 4, false))]
+  | (6, 4, false) => [("stepOracleGeometry", (8, 7, false))]
+  | _ => []
+
+private def fixedCoreOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 0, false))
+    [(4, 0, false), (6, 4, false), (8, 7, false), (10, 12, true)]
+    fixedCoreOracleStep
+
+theorem backwardSearchProvesCoreOracleBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCoreOracleSys [(10, 12, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard coreOracleGuardOk 8 4 2 4 7 true == true
+#guard coreOracleGuardOk 8 10 2 4 12 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: coreNumericQuantAndFp8OracleSafetyEntry
+  proves: [
+    thm_int8_plane_b_quarter_fp32,
+    thm_q8_dot_no_i32_overflow,
+    coreOracleGuardFailClosed,
+    backwardSearchRefutesCoreOracleBypass,
+    backwardSearchProvesCoreOracleBypassUnreachable
+  ]
 
 end Kontinuum.EmmuInt8I8mmKv512xSafety

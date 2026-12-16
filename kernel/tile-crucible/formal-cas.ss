@@ -7,7 +7,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO raw mutex.
 
-(import (only-in :clan/poo/object .def .o .@ .call .cc .ref object?)
+(import (only-in :clan/poo/object .def .o .@ .call .cc .ref object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
         (only-in :std/encoding/hex hex-encode)
         :std/sync/atomic
@@ -226,6 +226,35 @@
 ;; 4. L2 Crash-Atomic Disk CAS Helpers (Byte-Compatible with `verify-formal-funflow.ss`)
 ;; ---------------------------------------------------------------------------
 
+(def (%safe-fp-hex-char? (c : :char)) => :boolean
+  (or (and (char>=? c #\0) (char<=? c #\9))
+      (and (char>=? c #\a) (char<=? c #\z))
+      (and (char>=? c #\A) (char<=? c #\Z))
+      (char=? c #\-)
+      (char=? c #\_)))
+
+(def (%valid-cas-fp-hex? (hex : :string)) => :boolean
+  (let ((n (string-length hex)))
+    (if (and (fx> n 0)
+             (fx<= n 128)
+             (let lp ((i 0))
+               (cond
+                 ((fx= i n) #t)
+                 ((%safe-fp-hex-char? (string-ref hex i)) (lp (fx+ i 1)))
+                 (else #f))))
+      #t
+      #f)))
+
+(def (%alist-pairs? xs) => :boolean
+  (if (and (list? xs)
+           (let lp ((rem xs))
+             (cond
+               ((null? rem) #t)
+               ((pair? (car rem)) (lp (cdr rem)))
+               (else #f))))
+    #t
+    #f))
+
 (def (%fp->hex (fp : :string)) => :string
   (if (and (>= (string-length fp) 7)
            (string=? (substring fp 0 7) "sha256:"))
@@ -233,7 +262,11 @@
     fp))
 
 (def (formal-cas-node-path (cas-dir : :string) (fp : :string)) => :string
-  (string-append cas-dir "/nodes/" (%fp->hex fp) ".ss"))
+  (let ((hex (%fp->hex fp)))
+    (when (or (fx= (string-length cas-dir) 0)
+              (not (%valid-cas-fp-hex? hex)))
+      (error "formal-cas-node-path: invalid cas-dir or unsafe fingerprint" cas-dir fp))
+    (string-append cas-dir "/nodes/" hex ".ss")))
 
 (def (%ensure-cas-nodes-dir! (cas-dir : :string)) => :void
   (let ((ndir (string-append cas-dir "/nodes")))
@@ -242,16 +275,20 @@
   (void))
 
 (def (formal-cas-disk-hit? (cas-dir : :string) (id : :symbol) (fp : :string)) => :boolean
-  (let ((p (formal-cas-node-path cas-dir fp)))
-    (and (host-storage-file-exists? p)
-         (with-catch
-           %tile-formal-cas-record-fault-false!
-           (lambda ()
-             (let ((rec (host-storage-call-with-input-file p read)))
-               (and (list? rec)
-                    (equal? (assq 'id rec) (cons 'id id))
-                    (equal? (assq 'fingerprint rec) (cons 'fingerprint fp))
-                    (equal? (assq 'status rec) '(status . ok)))))))))
+  (let ((hex (%fp->hex fp)))
+    (if (or (fx= (string-length cas-dir) 0)
+            (not (%valid-cas-fp-hex? hex)))
+      #f
+      (let ((p (string-append cas-dir "/nodes/" hex ".ss")))
+        (and (host-storage-file-exists? p)
+             (with-catch
+               %tile-formal-cas-record-fault-false!
+               (lambda ()
+                 (let ((rec (host-storage-call-with-input-file p read)))
+                   (and (%alist-pairs? rec)
+                        (equal? (assq 'id rec) (cons 'id id))
+                        (equal? (assq 'fingerprint rec) (cons 'fingerprint fp))
+                        (equal? (assq 'status rec) '(status . ok)))))))))))
 
 (def (formal-cas-write-receipt! (cas-dir : :string) (fp : :string) rec) => :string
   (%ensure-cas-nodes-dir! cas-dir)
@@ -394,6 +431,7 @@
       ((procedure? rfn)
        (let ((ok? (with-catch
                     (lambda (e)
+                      (%tile-formal-cas-record-fault! e)
                       (display "[formal-cas] verification runner failed: " (host-console-error-port))
                       (display-exception e (host-console-error-port))
                       #f)
@@ -411,11 +449,46 @@
                   (exp-rc (caddr c)))
              (if (not (and (string? exe) (host-storage-file-exists? exe)))
                (values 'prover-binary-missing -1 (max 0 (- (%now-ms) t0)))
-               (let-values (((rc _out _to?)
+               (let-values (((rc _out to?)
                              (host-process-run-capture exe args stderr-to-stdout?: #t)))
-                 (if (= rc exp-rc)
-                   (lp (cdr rest))
-                   (values 'failed rc (max 0 (- (%now-ms) t0)))))))))))))
+                 (cond
+                   (to? (values 'prover-timed-out rc (max 0 (- (%now-ms) t0))))
+                   ((= rc exp-rc) (lp (cdr rest)))
+                   (else (values 'failed rc (max 0 (- (%now-ms) t0))))))))))))))
+
+(def (%run-premise-bridge premise-fn) => :boolean
+  (if (procedure? premise-fn)
+    (if (with-catch
+          (lambda (e)
+            (%tile-formal-cas-record-fault! e)
+            (display "[formal-cas] premise bridge failed: " (host-console-error-port))
+            (display-exception e (host-console-error-port))
+            #f)
+          (lambda () (and (premise-fn) #t)))
+      #t
+      #f)
+    #t))
+
+(def (%units-have-duplicate-node-id? (units : :list)) => :boolean
+  (let ((seen (make-hash-table-eq)))
+    (if (let lp ((rem units))
+          (cond
+            ((null? rem) #f)
+            ((hash-key? seen (.@ (car rem) node-id)) #t)
+            (else
+             (hash-put! seen (.@ (car rem) node-id) #t)
+             (lp (cdr rem)))))
+      #t
+      #f)))
+
+(def (%units-have-empty-proof-files? (units : :list)) => :boolean
+  (if (let lp ((rem units))
+        (cond
+          ((null? rem) #f)
+          ((null? (.@ (car rem) proof-files)) #t)
+          (else (lp (cdr rem)))))
+    #t
+    #f))
 
 ;; ---------------------------------------------------------------------------
 ;; 6. Asymmetric FunFlow DAG Gate (Stage-A Formal CAS + Stage-B Premise Bridge)
@@ -454,7 +527,7 @@
        (.cc FormalGateReceiptBase.
          admitted?: #f reason: 'invalid-formal-proof-unit policy: gate-policy elapsed-ms: 0))
       ((null? units)
-       (let ((b-ok? (if (procedure? premise-fn) (and (premise-fn) #t) #t)))
+       (let ((b-ok? (%run-premise-bridge premise-fn)))
          (.cc FormalGateReceiptBase.
            admitted?:          b-ok?
            reason:             (if b-ok? 'admitted-empty-formal-gate 'premise-bridge-violated)
@@ -462,6 +535,18 @@
            dag-digest:         "sha256:empty"
            premise-bridge-ok?: b-ok?
            elapsed-ms:         (max 0 (- (%now-ms) t0)))))
+      ((%units-have-duplicate-node-id? units)
+       (.cc FormalGateReceiptBase.
+         admitted?: #f
+         reason: 'duplicate-formal-node-id
+         policy: gate-policy
+         elapsed-ms: (max 0 (- (%now-ms) t0))))
+      ((%units-have-empty-proof-files? units)
+       (.cc FormalGateReceiptBase.
+         admitted?: #f
+         reason: 'empty-formal-proof-files
+         policy: gate-policy
+         elapsed-ms: (max 0 (- (%now-ms) t0))))
       (else
        (let ((missing-file?
                (let lp-u ((us units))
@@ -587,18 +672,12 @@
                                        (cache-store-insert! l1 fp "formal-cas" rec (%now-ms)))
                                      (lp-run (cdr todo) (fx+ exec-cnt 1) (cons rec recs) #f))
                                    (lp-run '() (fx+ exec-cnt 1) (cons rec recs)
-                                           (if (eq? st 'prover-binary-missing)
-                                             'prover-binary-missing
-                                             'formal-proof-failed)))))))
+                                           (cond
+                                             ((eq? st 'prover-binary-missing) 'prover-binary-missing)
+                                             ((eq? st 'prover-timed-out) 'prover-timed-out)
+                                             (else 'formal-proof-failed))))))))
                           (else
-                           (let ((b-ok? (if (procedure? premise-fn)
-                                          (with-catch
-                                            (lambda (e)
-                                              (display "[formal-cas] premise bridge failed: " (host-console-error-port))
-                                              (display-exception e (host-console-error-port))
-                                              #f)
-                                            (lambda () (and (premise-fn) #t)))
-                                          #t)))
+                           (let ((b-ok? (%run-premise-bridge premise-fn)))
                              (.cc FormalGateReceiptBase.
                                admitted?:          b-ok?
                                reason:             (if b-ok? 'admitted 'premise-bridge-violated)
@@ -613,3 +692,14 @@
                                elapsed-ms:         (max 0 (- (%now-ms) t0))
                                node-fingerprints:  fp-pairs
                                node-receipts:      (reverse recs))))))))))))))))))
+
+(for-each force-object
+  (list TileFormalL1CacheDomain.
+        FormalProofUnitBase.
+        TileGeometryFormalUnit.
+        FusedBlueprintDpsFormalUnit.
+        ZeroShiftNarrowMmaFormalUnit.
+        ShannonBoundaryFormalUnit.
+        TileCrucibleCasCoherencyQuintUnit.
+        ShannonBoundaryOpenTuningQuintUnit.
+        FormalGateReceiptBase.))
