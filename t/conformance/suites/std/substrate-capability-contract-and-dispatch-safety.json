@@ -1,0 +1,36 @@
+{
+  "name": "substrate-capability-contract-and-dispatch-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/substrate_capability_contract_and_dispatch_safety_spec.qnt",
+  "main": "substrate_capability_contract_and_dispatch_safety_spec",
+  "sources": [
+    "std/contracts/substrate-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sl < 0 or sl > 5 or mb <= 0 or rc <= 0 or nh <= 0 or nk <= 0 or (nh % nk != 0) or dp < 0 or tk < 0 or pb <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "substrate-5slice-scope-and-dispatch-corner",
+      "predicate": "activeSlices == 5 and maxBlocks >= 64 and nHeads == 16 and nKvHeads == 4 and plasBudget >= 16 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-forged-slice-or-neg-arg-dispatch-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "forged-nonproc-slice-cross-slice-reg-or-neg-arg-bypass",
+      "traceFile": "dev/proofs/attacks/substrate-capability-contract-and-dispatch-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -22,7 +22,7 @@
 ;;; Pure Gerbil Scheme + `:clan/poo/object`, real `f32vector` IEEE-754 verification,
 ;;; ZERO `Any`, ZERO C/FFI, ZERO `eval`, ZERO raw mutexes, `< 800` lines.
 
-(import (only-in :clan/poo/object .def .o .@ .cc object?)
+(import (only-in :clan/poo/object .def .o .@ .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol Bool Or Exactly List)
         (only-in :clan/poo/number Real)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
@@ -82,8 +82,23 @@
   max-vsync-slice-us:        1500
   min-ui-headroom-us:        4333)
 
+(force-object MimoOperatorPhaseSymbol)
+(force-object EGraphRewriteRuleSymbol)
+(force-object KernelHardwareEnvelope.)
+
+(def (%finite-real? x)
+  (and (real? x) (finite? x)))
+
+(def (%nonneg-exact-int? x)
+  (and (exact-integer? x) (>= x 0)))
+
+(def (%pos-exact-int? x)
+  (and (exact-integer? x) (> x 0)))
+
 ;; Exact IEEE-754 binary32 rounding via Gambit unboxed `f32vector` storage
 (def (f32-round x)
+  (unless (%finite-real? x)
+    (error "f32-round: expected finite real" x))
   (let ((buf (make-f32vector 1 0.0)))
     (f32vector-set! buf 0 (exact->inexact x))
     (f32vector-ref buf 0)))
@@ -103,8 +118,15 @@
 ;; ---------------------------------------------------------------------------
 
 (def (compute-directed-affine-vs-isotropic-upper q-vec k-min-vec k-max-vec)
+  (unless (and (f32vector? q-vec) (f32vector? k-min-vec) (f32vector? k-max-vec))
+    (error "compute-directed-affine-vs-isotropic-upper: expected f32vectors"))
   (let ((dim (f32vector-length q-vec))
         (eps (.@ KernelHardwareEnvelope. affine-outward-eps)))
+    (unless (and (> dim 0)
+                 (= dim (f32vector-length k-min-vec))
+                 (= dim (f32vector-length k-max-vec)))
+      (error "compute-directed-affine-vs-isotropic-upper: non-empty matching dims required"
+             dim (f32vector-length k-min-vec) (f32vector-length k-max-vec)))
     (let lp ((d 0) (aff-acc 0.0) (q-norm-sq 0.0) (k-norm-sq 0.0))
       (if (= d dim)
         (let* ((aff-safe (if (>= aff-acc 0.0)
@@ -118,18 +140,32 @@
                                        iso-bound)))
         (let* ((qd   (f32vector-ref q-vec d))
                (kmin (f32vector-ref k-min-vec d))
-               (kmax (f32vector-ref k-max-vec d))
-               (kabs (max (abs kmin) (abs kmax)))
-               (term (if (>= qd 0.0) (* qd kmax) (* qd kmin))))
-          (lp (+ d 1)
-              (+ aff-acc term)
-              (+ q-norm-sq (* qd qd))
-              (+ k-norm-sq (* kabs kabs))))))))
+               (kmax (f32vector-ref k-max-vec d)))
+          (unless (and (%finite-real? qd) (%finite-real? kmin) (%finite-real? kmax))
+            (error "compute-directed-affine-vs-isotropic-upper: non-finite vector entry" d))
+          (when (> kmin kmax)
+            (error "compute-directed-affine-vs-isotropic-upper: inverted interval kmin > kmax" d kmin kmax))
+          (let* ((kabs (max (abs kmin) (abs kmax)))
+                 (term (if (>= qd 0.0) (* qd kmax) (* qd kmin))))
+            (lp (+ d 1)
+                (+ aff-acc term)
+                (+ q-norm-sq (* qd qd))
+                (+ k-norm-sq (* kabs kabs)))))))))
 
 (def (evaluate-super-affine-ieee-annihilation
       q-vec k-min-vec k-max-vec v-abs-max m-running o-running-vec
       rem-blocks fp-tie-margin-ok?
       (naive-fixed-threshold? #f))
+  (unless (and (%finite-real? v-abs-max) (>= v-abs-max 0.0))
+    (error "evaluate-super-affine-ieee-annihilation: v-abs-max must be finite non-negative" v-abs-max))
+  (unless (%finite-real? m-running)
+    (error "evaluate-super-affine-ieee-annihilation: m-running must be finite" m-running))
+  (unless (%pos-exact-int? rem-blocks)
+    (error "evaluate-super-affine-ieee-annihilation: rem-blocks must be positive integer" rem-blocks))
+  (unless (boolean? fp-tie-margin-ok?)
+    (error "evaluate-super-affine-ieee-annihilation: fp-tie-margin-ok? must be boolean" fp-tie-margin-ok?))
+  (unless (and (f32vector? o-running-vec) (> (f32vector-length o-running-vec) 0))
+    (error "evaluate-super-affine-ieee-annihilation: non-empty f32vector o-running-vec required"))
   (let* ((bounds (compute-directed-affine-vs-isotropic-upper q-vec k-min-vec k-max-vec))
          (s-max  (.@ bounds directed-affine-upper))
          (gap    (- s-max m-running))
@@ -158,10 +194,13 @@
                 directed-affine-upper:  s-max
                 isotropic-cs-upper:     (.@ bounds isotropic-cs-upper)
                 cumulative-upper-bound: cum-up))
-          (let* ((od-abs (abs (f32vector-ref o-running-vec d)))
-                 (coord-ok? (and (>= od-abs o-flr)
-                                 (<= cum-up (* od-abs q-ulp)))))
-            (lp (+ d 1) (and all-coords-annihilated? coord-ok?))))))))
+          (let ((od (f32vector-ref o-running-vec d)))
+            (unless (%finite-real? od)
+              (error "evaluate-super-affine-ieee-annihilation: non-finite o-running entry" d))
+            (let* ((od-abs (abs od))
+                   (coord-ok? (and (>= od-abs o-flr)
+                                   (<= cum-up (* od-abs q-ulp)))))
+              (lp (+ d 1) (and all-coords-annihilated? coord-ok?)))))))))
 
 (def (execute-super-affine-attention-step
       q-vec k-block-rows v-block-rows k-min-vec k-max-vec v-abs-max
@@ -523,76 +562,90 @@
       supports-setmaxnreg? coherent-device-fence?
       step-epoch deps-per-stage estimated-slice-us
       (max-sram-override : :fixnum := -1))
-  (let ((max-resident (* gpu-cores k-resident))
-        (max-regs     (.@ KernelHardwareEnvelope. max-metal-regs-per-thread))
-        (max-sram     (if (> max-sram-override 0)
-                        max-sram-override
-                        (.@ KernelHardwareEnvelope. max-stage-sram-bytes)))
-        (max-slice    (.@ KernelHardwareEnvelope. max-vsync-slice-us)))
-    (cond
-     ((or (<= launched-threadgroups 0) (> launched-threadgroups max-resident))
-      (.o admitted?: #f
-          reason:    'metal-watchdog-oversubscribed-spin-rejected))
-     ((not coherent-device-fence?)
-      (.o admitted?: #f
-          reason:    'agx-missing-coherent-device-fence-rejected))
-     ((> estimated-slice-us max-slice)
-      (.o admitted?: #f
-          reason:    'vsync-microquantum-budget-exceeded))
-     (else
-      (let* ((best   (egraph-extract-best eg root-id))
-             (stages (flatten-ast-to-cps-stages (.@ best ast))))
-        (if (and (not supports-setmaxnreg?)
-                 (let over-lp ((xs stages))
-                   (if (null? xs)
-                     #f
-                     (or (> (.@ (car xs) regs) max-regs)
-                         (> (.@ (car xs) sram) max-sram)
-                         (over-lp (cdr xs))))))
-          (.o admitted?: #f
-              reason:    'metal-register-or-sram-envelope-exceeded)
-          ;; Partition into zero-spill persistent CPS super-stages on Metal
-          ;; (<= 56 regs union & <= max-sram per super-stage), or 1 unified
-          ;; PTX `setmaxnreg` megakernel on Hopper/Blackwell
-          (let ((super-stages
-                 (if supports-setmaxnreg?
-                   (list stages)
-                   (let part-lp ((xs stages) (cur '()) (cur-sram 0) (cur-kind #f) (groups '()))
+  (cond
+   ((or (not (%pos-exact-int? gpu-cores))
+        (not (%pos-exact-int? k-resident))
+        (not (%nonneg-exact-int? step-epoch))
+        (not (%pos-exact-int? deps-per-stage))
+        (not (%nonneg-exact-int? estimated-slice-us))
+        (not (boolean? supports-setmaxnreg?))
+        (not (boolean? coherent-device-fence?)))
+    (.o admitted?: #f
+        reason:    'invalid-cps-megakernel-parameters-rejected))
+   (else
+    (let ((max-resident (* gpu-cores k-resident))
+          (max-regs     (.@ KernelHardwareEnvelope. max-metal-regs-per-thread))
+          (max-sram     (if (> max-sram-override 0)
+                          max-sram-override
+                          (.@ KernelHardwareEnvelope. max-stage-sram-bytes)))
+          (max-slice    (.@ KernelHardwareEnvelope. max-vsync-slice-us)))
+      (cond
+       ((or (not (%pos-exact-int? launched-threadgroups)) (> launched-threadgroups max-resident))
+        (.o admitted?: #f
+            reason:    'metal-watchdog-oversubscribed-spin-rejected))
+       ((not coherent-device-fence?)
+        (.o admitted?: #f
+            reason:    'agx-missing-coherent-device-fence-rejected))
+       ((> estimated-slice-us max-slice)
+        (.o admitted?: #f
+            reason:    'vsync-microquantum-budget-exceeded))
+       (else
+        (let* ((best   (egraph-extract-best eg root-id))
+               (stages (flatten-ast-to-cps-stages (.@ best ast))))
+          (if (and (not supports-setmaxnreg?)
+                   (let over-lp ((xs stages))
                      (if (null? xs)
-                       (reverse (if (null? cur) groups (cons (reverse cur) groups)))
-                       (let* ((st (car xs))
-                              (op (.@ st op))
-                              (kind (cond
-                                     ((memq op '(gdn-wy-recurrence)) 'recurrent-envelope)
-                                     ((memq op '(gqa-super-attn)) 'attention-envelope)
-                                     ((memq op '(moe-routed-ffn)) 'moe-envelope)
-                                     (else (or cur-kind 'dense-envelope))))
-                              (next-sram (+ cur-sram (quotient (.@ st sram) 2))))
-                         (if (and (pair? cur)
-                                  (or (not (eq? kind cur-kind))
-                                      (> next-sram max-sram)))
-                           (part-lp xs '() 0 #f (cons (reverse cur) groups))
-                           (part-lp (cdr xs) (cons st cur) next-sram kind groups))))))))
-            (.o admitted?:             #t
-                reason:                'admitted-cps-persistent-megakernel
-                extracted-cost:        (.@ best cost)
-                extracted-ast:         (.@ best ast)
-                cps-continuation-ops:  (length stages)
-                super-stage-count:     (length super-stages)
-                launched-threadgroups: launched-threadgroups
-                max-resident-slots:    max-resident
-                fence-protocol:        'msl-coherent-device-release-acquire
-                stage-ticket-start:    (* step-epoch deps-per-stage)
-                stage-ticket-complete: (+ (* step-epoch deps-per-stage) deps-per-stage)
-                estimated-slice-us:    estimated-slice-us))))))))
+                       #f
+                       (or (> (.@ (car xs) regs) max-regs)
+                           (> (.@ (car xs) sram) max-sram)
+                           (over-lp (cdr xs))))))
+            (.o admitted?: #f
+                reason:    'metal-register-or-sram-envelope-exceeded)
+            ;; Partition into zero-spill persistent CPS super-stages on Metal
+            ;; (<= 56 regs union & <= max-sram per super-stage), or 1 unified
+            ;; PTX `setmaxnreg` megakernel on Hopper/Blackwell
+            (let ((super-stages
+                   (if supports-setmaxnreg?
+                     (list stages)
+                     (let part-lp ((xs stages) (cur '()) (cur-sram 0) (cur-kind #f) (groups '()))
+                       (if (null? xs)
+                         (reverse (if (null? cur) groups (cons (reverse cur) groups)))
+                         (let* ((st (car xs))
+                                (op (.@ st op))
+                                (kind (cond
+                                       ((memq op '(gdn-wy-recurrence)) 'recurrent-envelope)
+                                       ((memq op '(gqa-super-attn)) 'attention-envelope)
+                                       ((memq op '(moe-routed-ffn)) 'moe-envelope)
+                                       (else (or cur-kind 'dense-envelope))))
+                                (next-sram (+ cur-sram (quotient (.@ st sram) 2))))
+                           (if (and (pair? cur)
+                                    (or (not (eq? kind cur-kind))
+                                        (> next-sram max-sram)))
+                             (part-lp xs '() 0 #f (cons (reverse cur) groups))
+                             (part-lp (cdr xs) (cons st cur) next-sram kind groups))))))))
+              (.o admitted?:             #t
+                  reason:                'admitted-cps-persistent-megakernel
+                  extracted-cost:        (.@ best cost)
+                  extracted-ast:         (.@ best ast)
+                  cps-continuation-ops:  (length stages)
+                  super-stage-count:     (length super-stages)
+                  launched-threadgroups: launched-threadgroups
+                  max-resident-slots:    max-resident
+                  fence-protocol:        'msl-coherent-device-release-acquire
+                  stage-ticket-start:    (* step-epoch deps-per-stage)
+                  stage-ticket-complete: (+ (* step-epoch deps-per-stage) deps-per-stage)
+                  estimated-slice-us:    estimated-slice-us))))))))))
 
 (def (verify-agx-ticketed-ring-handoff
       consumer-epoch deps-per-stage producer-epoch producer-done coherent-fence?)
-  (let ((producer-ticket (+ (* producer-epoch deps-per-stage) producer-done))
-        (target-ticket   (+ (* consumer-epoch deps-per-stage) deps-per-stage)))
-    (and coherent-fence?
-         (= producer-epoch consumer-epoch)
-         (= producer-ticket target-ticket))))
+  (and (eq? coherent-fence? #t)
+       (%nonneg-exact-int? consumer-epoch)
+       (%pos-exact-int? deps-per-stage)
+       (%nonneg-exact-int? producer-epoch)
+       (%nonneg-exact-int? producer-done)
+       (= producer-epoch consumer-epoch)
+       (= (+ (* producer-epoch deps-per-stage) producer-done)
+          (+ (* consumer-epoch deps-per-stage) deps-per-stage))))
 
 ;; ---------------------------------------------------------------------------
 ;; 4. Phase-Split Masked MIMO `8x8` Dark-Slot Multiplexing Scheduler
@@ -602,33 +655,47 @@
       phase primary-rows same-parent-tree-wy-rows dirty-kv-scrub-blocks
       alien-session-dense-rows alien-session-kv-rows
       row-expert-mask primary-spine-expert-mask)
-  (let ((total-rows (+ primary-rows same-parent-tree-wy-rows dirty-kv-scrub-blocks
-                       alien-session-dense-rows alien-session-kv-rows))
-        (mma-rows   (.@ KernelHardwareEnvelope. simdgroup-mma-rows))
-        (off-spine  (bitwise-and row-expert-mask (bitwise-not primary-spine-expert-mask))))
-    (cond
-     ((or (< primary-rows 1) (> total-rows mma-rows) (> dirty-kv-scrub-blocks 1))
-      (.o admitted?: #f
-          reason:    'mimo-tile-row-or-scrub-budget-exceeded))
-     ((> alien-session-kv-rows 0)
-      (.o admitted?: #f
-          reason:    'mimo-alien-session-kv-thrash-rejected))
-     ((and (eq? phase 'attention-or-gdn) (> alien-session-dense-rows 0))
-      (.o admitted?: #f
-          reason:    'mimo-attention-phase-masks-alien-rows))
-     ((and (eq? phase 'routed-moe) (not (= off-spine 0)))
-      (.o admitted?: #f
-          reason:    'mimo-off-spine-moe-expert-rejected))
-     (else
-      (.o admitted?:                 #t
-          reason:                    'admitted-zero-extra-dram-mimo-wave
-          phase:                     phase
-          active-mma-rows:           total-rows
-          baseline-siso-rows:        primary-rows
-          matrix-utilization-pct:    (* 100.0 (/ total-rows mma-rows))
-          extra-weight-dram-bytes:   0
-          extra-alien-kv-dram-bytes: 0
-          extra-off-spine-moe-bytes: 0)))))
+  (cond
+   ((not (memq phase '(dense-projection attention-or-gdn routed-moe)))
+    (.o admitted?: #f
+        reason:    'mimo-unknown-operator-phase-rejected))
+   ((or (not (%nonneg-exact-int? primary-rows))
+        (not (%nonneg-exact-int? same-parent-tree-wy-rows))
+        (not (%nonneg-exact-int? dirty-kv-scrub-blocks))
+        (not (%nonneg-exact-int? alien-session-dense-rows))
+        (not (%nonneg-exact-int? alien-session-kv-rows))
+        (not (%nonneg-exact-int? row-expert-mask))
+        (not (%nonneg-exact-int? primary-spine-expert-mask)))
+    (.o admitted?: #f
+        reason:    'mimo-negative-or-invalid-row-count-rejected))
+   (else
+    (let ((total-rows (+ primary-rows same-parent-tree-wy-rows dirty-kv-scrub-blocks
+                         alien-session-dense-rows alien-session-kv-rows))
+          (mma-rows   (.@ KernelHardwareEnvelope. simdgroup-mma-rows))
+          (off-spine  (bitwise-and row-expert-mask (bitwise-not primary-spine-expert-mask))))
+      (cond
+       ((or (< primary-rows 1) (> total-rows mma-rows) (> dirty-kv-scrub-blocks 1))
+        (.o admitted?: #f
+            reason:    'mimo-tile-row-or-scrub-budget-exceeded))
+       ((> alien-session-kv-rows 0)
+        (.o admitted?: #f
+            reason:    'mimo-alien-session-kv-thrash-rejected))
+       ((and (eq? phase 'attention-or-gdn) (> alien-session-dense-rows 0))
+        (.o admitted?: #f
+            reason:    'mimo-attention-phase-masks-alien-rows))
+       ((and (eq? phase 'routed-moe) (not (= off-spine 0)))
+        (.o admitted?: #f
+            reason:    'mimo-off-spine-moe-expert-rejected))
+       (else
+        (.o admitted?:                 #t
+            reason:                    'admitted-zero-extra-dram-mimo-wave
+            phase:                     phase
+            active-mma-rows:           total-rows
+            baseline-siso-rows:        primary-rows
+            matrix-utilization-pct:    (* 100.0 (/ total-rows mma-rows))
+            extra-weight-dram-bytes:   0
+            extra-alien-kv-dram-bytes: 0
+            extra-off-spine-moe-bytes: 0)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. Non-Prefix `< 256 B` Byzantine Epistemic Trace-JIT Admission Gate
@@ -639,13 +706,13 @@
   (let ((max-bytes (.@ KernelHardwareEnvelope. max-trace-cartridge-bytes))
         (min-k     (.@ KernelHardwareEnvelope. min-k-anonymity)))
     (cond
-     ((or (<= payload-bytes 0) (> payload-bytes max-bytes))
+     ((or (not (%pos-exact-int? payload-bytes)) (> payload-bytes max-bytes))
       (.o admitted?: #f reason: 'trace-cartridge-size-exceeded))
-     ((> raw-prompt-tokens-leaked 0)
+     ((or (not (%nonneg-exact-int? raw-prompt-tokens-leaked)) (> raw-prompt-tokens-leaked 0))
       (.o admitted?: #f reason: 'trace-cartridge-raw-prompt-leak-rejected))
-     ((< k-anonymity-support min-k)
+     ((or (not (%nonneg-exact-int? k-anonymity-support)) (< k-anonymity-support min-k))
       (.o admitted?: #f reason: 'trace-cartridge-k-anonymity-insufficient))
-     ((not local-target-zero-ulp-verified?)
+     ((not (eq? local-target-zero-ulp-verified? #t))
       (.o admitted?: #f reason: 'trace-cartridge-unverified-splice-rejected))
      (else
       (.o admitted?:     #t

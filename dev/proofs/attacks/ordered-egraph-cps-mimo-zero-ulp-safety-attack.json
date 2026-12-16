@@ -1,0 +1,53 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "ordered-egraph-cps-mimo-zero-ulp-safety",
+  "name": "inverted-interval-neg-mimo-row-or-bogus-phase-bypass",
+  "depth": 2,
+  "initial": {
+    "phaseCode": 1,
+    "primaryRows": 1,
+    "totalRows": 4,
+    "alienKvRows": 0,
+    "launchedTgs": 16,
+    "maxResident": 32,
+    "sliceUs": 600,
+    "fenceOk": true,
+    "cartridgeBytes": 128,
+    "kAnon": 8,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "scheduleAndAdmitStep",
+      "state": {
+        "phaseCode": 3,
+        "primaryRows": 2,
+        "totalRows": 8,
+        "alienKvRows": 0,
+        "launchedTgs": 32,
+        "maxResident": 32,
+        "sliceUs": 900,
+        "fenceOk": true,
+        "cartridgeBytes": 192,
+        "kAnon": 16,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_neg_row_or_bogus_phase",
+      "state": {
+        "phaseCode": 9,
+        "primaryRows": 12,
+        "totalRows": 12,
+        "alienKvRows": 2,
+        "launchedTgs": 64,
+        "maxResident": 32,
+        "sliceUs": 2500,
+        "fenceOk": false,
+        "cartridgeBytes": 512,
+        "kAnon": 2,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

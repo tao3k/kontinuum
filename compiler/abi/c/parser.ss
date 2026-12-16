@@ -14,7 +14,7 @@
 ;;;   `parse-c->tree`, and `verify-c-tree-roundtrip!` (dual `c-tree` + native
 ;;;   `gerbil-parser` CST isomorphism proof).
 
-(import (only-in :clan/poo/object .def .@ .call)
+(import (only-in :clan/poo/object .def .@ .call object? force-object)
         (only-in :clan/poo/mop .defmethod)
         (only-in :gerbil-parser/language-support/entry
                  deflanguage-parser-loader
@@ -49,6 +49,7 @@
         c-splice-line-continuations
         parse-c-phase2
         ;; Native `gerbil-parser` POO/MOP Reverse-Parser (Unparser) surface
+        c-syntax-item?
         KontCUnparserPolicy.
         c-tree->syntax-node
         syntax-node->c-tree
@@ -75,9 +76,21 @@
 (def +c-syntax-contract+
   (language-metadata-ref (language-parser-entry-ref c-language 'metadata) 'contract))
 
+(def (%assert-safe-c-source! src (ctx : :string)) => :string
+  (unless (string? src)
+    (error (string-append ctx ": expected C source string") src))
+  (let ((n (string-length src)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (when (char=? (string-ref src i) #\nul)
+          (error (string-append ctx ": embedded NUL byte in C source") i))
+        (lp (fx+ i 1)))))
+  src)
+
 ;;; ISO C11 §5.1.1.2 Translation Stage 2: splice `\<newline>` line continuations
 ;;; so headers containing multi-line `#define` masks parse cleanly as single directives.
 (def (c-splice-line-continuations (src : :string)) => :string
+  (%assert-safe-c-source! src "c-splice-line-continuations")
   (let ((n (string-length src))
         (out (open-output-string)))
     (let lp ((i 0))
@@ -96,6 +109,7 @@
     (get-output-string out)))
 
 (def (parse-c-phase2 (source : :string))
+  (%assert-safe-c-source! source "parse-c-phase2")
   (parse-c (c-splice-line-continuations source)))
 
 ;;; =========================================================================
@@ -115,8 +129,10 @@
                 BreakStmt ExprStmt InlineFnDecl KernelDecl)
   unary-nodes: '(UnaryExpr))
 
-;; Validate `KontCUnparserPolicy.` against `gerbil-parser`'s `UnparserPolicyContract` at load time.
+;; Validate `KontCUnparserPolicy.` against `gerbil-parser`'s `UnparserPolicyContract`
+;; and eagerly materialize all POO slots for race-free concurrent reads.
 ((.@ UnparserPolicyClass .validate) KontCUnparserPolicy.)
+(force-object KontCUnparserPolicy.)
 
 (def (%emit-kont-struct-node policy node depth out)
   (let ((pad   (.call policy .indent-str depth))
@@ -162,14 +178,25 @@
 
 (def +c-extra-token-kinds+ '(whitespace line-cmt block-cmt))
 
+(def (c-syntax-item? item) => :boolean
+  (if (or (c-node? item) (c-field? item) (c-tok? item)
+          (syntax-node? item) (syntax-field? item) (token? item))
+    #t #f))
+
 (def (c-tree->syntax-node item)
   (cond
     ((c-node? item)
-     (cst-node (c-node-kind item)
-               (map c-tree->syntax-node (c-node-children item))))
+     (let ((chs (c-node-children item)))
+       (unless (list? chs)
+         (error "c-tree->syntax-node: c-node children must be a list" chs))
+       (cst-node (c-node-kind item)
+                 (map c-tree->syntax-node chs))))
     ((c-field? item)
-     (cst-field (c-field-name item)
-                (map c-tree->syntax-node (c-field-children item))))
+     (let ((chs (c-field-children item)))
+       (unless (list? chs)
+         (error "c-tree->syntax-node: c-field children must be a list" chs))
+       (cst-field (c-field-name item)
+                  (map c-tree->syntax-node chs))))
     ((c-tok? item)
      (cst-tok (c-tok-kind item) (c-tok-lexeme item)))
     ((or (syntax-node? item) (syntax-field? item) (token? item))
@@ -180,23 +207,29 @@
 (def (syntax-node->c-tree item)
   (cond
     ((syntax-node? item)
-     (make-c-node (syntax-node-kind item)
-                  (let lp ((xs (syntax-node-children item)) (acc '()))
-                    (if (null? xs)
-                      (reverse acc)
-                      (let ((ch (car xs)))
-                        (if (and (token? ch) (memq (token-kind ch) +c-extra-token-kinds+))
-                          (lp (cdr xs) acc)
-                          (lp (cdr xs) (cons (syntax-node->c-tree ch) acc))))))))
+     (let ((chs (syntax-node-children item)))
+       (unless (list? chs)
+         (error "syntax-node->c-tree: syntax-node children must be a list" chs))
+       (make-c-node (syntax-node-kind item)
+                    (let lp ((xs chs) (acc '()))
+                      (if (null? xs)
+                        (reverse acc)
+                        (let ((ch (car xs)))
+                          (if (and (token? ch) (memq (token-kind ch) +c-extra-token-kinds+))
+                            (lp (cdr xs) acc)
+                            (lp (cdr xs) (cons (syntax-node->c-tree ch) acc)))))))))
     ((syntax-field? item)
-     (make-c-field (syntax-field-name item)
-                   (let lp ((xs (syntax-field-children item)) (acc '()))
-                     (if (null? xs)
-                       (reverse acc)
-                       (let ((ch (car xs)))
-                         (if (and (token? ch) (memq (token-kind ch) +c-extra-token-kinds+))
-                           (lp (cdr xs) acc)
-                           (lp (cdr xs) (cons (syntax-node->c-tree ch) acc))))))))
+     (let ((chs (syntax-field-children item)))
+       (unless (list? chs)
+         (error "syntax-node->c-tree: syntax-field children must be a list" chs))
+       (make-c-field (syntax-field-name item)
+                     (let lp ((xs chs) (acc '()))
+                       (if (null? xs)
+                         (reverse acc)
+                         (let ((ch (car xs)))
+                           (if (and (token? ch) (memq (token-kind ch) +c-extra-token-kinds+))
+                             (lp (cdr xs) acc)
+                             (lp (cdr xs) (cons (syntax-node->c-tree ch) acc)))))))))
     ((token? item)
      (make-c-tok (token-kind item) (token-lexeme item)))
     ((or (c-node? item) (c-field? item) (c-tok? item))
@@ -206,14 +239,16 @@
 
 ;;; Canonical Replay via `gerbil-parser`'s native `parse-artifact->cst`!
 (def (parse-artifact->c-tree artifact) => c-node
-  (unless (parse-artifact-success? artifact)
-    (error "Cannot project failed ParseArtifact to c/tree CST" (assq 'diagnostics artifact)))
+  (unless (and (pair? artifact) (parse-artifact-success? artifact))
+    (error "Cannot project failed ParseArtifact to c/tree CST"
+           (if (pair? artifact) (assq 'diagnostics artifact) artifact)))
   (let ((root (syntax-node->c-tree (.call KontCUnparserPolicy. .from-artifact artifact))))
     (unless (c-node? root)
       (error "ParseArtifact replay did not yield single c-node root"))
     (using (r root :- c-node) r)))
 
 (def (parse-c->tree (source : :string) (phase2? : :boolean := #f)) => c-node
+  (%assert-safe-c-source! source "parse-c->tree")
   (let* ((eff (if phase2? (c-splice-line-continuations source) source))
          (art (parse-c eff)))
     (unless (and (parse-artifact-success? art)
@@ -223,10 +258,18 @@
 
 ;;; Reverse-parse (unparse) ANY `c-node` or `gerbil-parser` `syntax-node` via POO/MOP `KontCUnparserPolicy.`.
 (def (unparse-c-tree tree (policy KontCUnparserPolicy.)) => :string
+  (unless (or (c-node? tree) (syntax-node? tree))
+    (error "unparse-c-tree: expected c-node or syntax-node root" tree))
+  (unless (object? policy)
+    (error "unparse-c-tree: expected unparser policy object" policy))
   (let ((cst (if (c-node? tree) (c-tree->syntax-node tree) tree)))
     (:- (.call policy .unparse cst) :string)))
 
 (def (unparse-c-artifact artifact (policy KontCUnparserPolicy.)) => :string
+  (unless (and (pair? artifact) (parse-artifact-success? artifact))
+    (error "unparse-c-artifact: expected successful ParseArtifact" artifact))
+  (unless (object? policy)
+    (error "unparse-c-artifact: expected unparser policy object" policy))
   (:- (unparse-artifact artifact policy) :string))
 
 ;;; Dual exact tree-level roundtrip proof:

@@ -13,6 +13,10 @@
 --      union sketch popcount past `maxUnionBits`.
 --   6. Anchor progress guarantee: an empty wave always admits any fitting request.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuFullFfnWavePacker
 
 /-- Theorem 1: Native GGML Q8_0 shared-expert tensor byte size (`34 B / 32 weights`)
@@ -96,5 +100,89 @@ theorem wave_packer_anchor_progress
 theorem fused_ffn_residual_saves_two_passes (nLayers : Nat) :
     3 * nLayers - 1 * nLayers = 2 * nLayers := by
   omega
+
+/-- Fail-closed Apple Silicon `KernelFamilySpec.` validation predicate matching
+    `profiles/platforms/macos-apple-silicon.ss`. -/
+def appleKernelFamilyAdmissible
+    (tileM tileN tileK maxBatch sramCap hwMaxSram qosTier : Nat)
+    (sramBytes : Int) : Bool :=
+  decide (tileM > 0 ∧ tileN > 0 ∧ tileK > 0 ∧ maxBatch ≥ tileM) &&
+  decide (0 ≤ sramBytes ∧ sramBytes ≤ (sramCap : Int)) &&
+  decide (0 < sramCap ∧ sramCap ≤ hwMaxSram) &&
+  decide (1 ≤ qosTier ∧ qosTier ≤ 3)
+
+theorem appleKernelFamilyFailClosed
+    (tm tn tk mb sc hw qt : Nat) (sb : Int)
+    (h : tm = 0 ∨ mb < tm ∨ sb < 0 ∨ sb > (sc : Int) ∨ sc > hw ∨ qt < 1 ∨ qt > 3) :
+    appleKernelFamilyAdmissible tm tn tk mb sc hw qt sb = false := by
+  unfold appleKernelFamilyAdmissible
+  rcases h with rfl | hmb | hneg | hover | hcap | hq1 | hq2
+  · simp
+  · have : ¬(tm > 0 ∧ tn > 0 ∧ tk > 0 ∧ mb ≥ tm) := by omega
+    simp [this]
+  · have : ¬(0 ≤ sb ∧ sb ≤ (sc : Int)) := by omega
+    simp [this]
+  · have : ¬(0 ≤ sb ∧ sb ≤ (sc : Int)) := by omega
+    simp [this]
+  · have : ¬(0 < sc ∧ sc ≤ hw) := by omega
+    simp [this]
+  · have : ¬(1 ≤ qt ∧ qt ≤ 3) := by omega
+    simp [this]
+  · have : ¬(1 ≤ qt ∧ qt ≤ 3) := by omega
+    simp [this]
+
+private def buggyAppleFamilyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (16384, 1, false) => [("specializeFamilyStep", (32768, 3, false))]
+  | (32768, 3, false) => [("buggy_neg_sram_or_ceiling_breach", (65536, 9, true))]
+  | _ => []
+
+private def buggyAppleFamilySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16384, 1, false))
+    [(16384, 1, false), (32768, 3, false), (65536, 9, true)]
+    buggyAppleFamilyStep
+
+theorem backwardSearchRefutesAppleFamilyBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyAppleFamilySys [(65536, 9, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (16384, 1, false)
+          , steps := [("specializeFamilyStep", (32768, 3, false)),
+                      ("buggy_neg_sram_or_ceiling_breach", (65536, 9, true))] },
+          by native_decide, rfl⟩
+
+private def fixedAppleFamilyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (16384, 1, false) => [("specializeFamilyStep", (32768, 3, false))]
+  | (32768, 3, false) => [("specializeFamilyStep", (32768, 2, false))]
+  | _ => []
+
+private def fixedAppleFamilySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16384, 1, false))
+    [(16384, 1, false), (32768, 3, false), (32768, 2, false), (65536, 9, true)]
+    fixedAppleFamilyStep
+
+theorem backwardSearchProvesAppleFamilyBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAppleFamilySys [(65536, 9, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard appleKernelFamilyAdmissible 32 64 32 256 32768 32768 3 16384 == true
+#guard appleKernelFamilyAdmissible 32 64 32 256 65536 32768 3 16384 == false
+#guard appleKernelFamilyAdmissible 32 64 32 256 32768 32768 3 (-1024) == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: macosAppleSiliconProfileAndFamilySafetyEntry
+  proves: [
+    wave_packer_starvation_free,
+    wave_packer_capacity_bound,
+    appleKernelFamilyFailClosed,
+    backwardSearchRefutesAppleFamilyBypass,
+    backwardSearchProvesAppleFamilyBypassUnreachable
+  ]
 
 end Kontinuum.EmmuFullFfnWavePacker

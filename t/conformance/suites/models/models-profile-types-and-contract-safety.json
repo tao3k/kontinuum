@@ -1,0 +1,36 @@
+{
+  "name": "models-profile-types-and-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_profile_types_and_contract_safety_spec.qnt",
+  "main": "models_profile_types_and_contract_safety_spec",
+  "sources": [
+    "models/profile/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (plen <= 0 or bcnt <= 0 or bcnt > 128 or ffn < 1 or ffn > 2 or bk < 1 or bk > 3 or reg < 1 or reg > 3) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "model-profile-contract-and-bindings-corner",
+      "predicate": "profileIdLen >= 7 and bindingCount >= 32 and ffnCode == 2 and backendCode == 3 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-empty-profile-id-or-unsafe-pattern-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-profile-id-empty-bindings-or-traversal-pat-bypass",
+      "traceFile": "dev/proofs/attacks/models-profile-types-and-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

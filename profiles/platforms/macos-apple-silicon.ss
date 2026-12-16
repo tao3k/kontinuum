@@ -14,7 +14,7 @@
 ;;;     - `./specs/apple-silicon-dispatch.json` (`38` rules + genesis, `9` overlays, `19` families)
 ;;;     - `./specs/apple-silicon-staged-specs.json` (`9` tables / `101` staged specs)
 
-(import (only-in :clan/poo/object .def .@ .cc .call .ref)
+(import (only-in :clan/poo/object .def .@ .cc .call .ref .has? object? force-object)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/platform-spec-contracts)
@@ -30,6 +30,9 @@
         AppleStagedSpecsProfile.
         +apple8-m2pro-q2t-rules+
         KernelFamilySpec.
+        +apple-tdp-qos-tiers+
+        apple-kernel-family-valid?
+        apple-spec-group-keys
         +apple8-semantic-kernel-families+
         specialize-kernel-family
         +ref-hw-apple8-m2pro-32gb+
@@ -150,14 +153,22 @@
         (cons 'ptq-fast     +macos-apple-silicon-ptq1-x3-fast-specs+)
         (cons 'vpt-amx      +macos-apple-silicon-vpt-amx-specs+)))
 
+(def (apple-spec-group-keys)
+  (map car +apple-spec-group-alist+))
+
 (def (%resolve-spec-groups keys)
-  (let lp ((ks keys) (acc '()))
+  (unless (list? keys)
+    (error "Apple Silicon staged spec groups must be a list" keys))
+  (let lp ((ks keys) (seen '()) (acc '()))
     (if (null? ks)
       acc
-      (let ((hit (assq (car ks) +apple-spec-group-alist+)))
+      (let* ((k   (car ks))
+             (hit (assq k +apple-spec-group-alist+)))
         (unless hit
-          (error "Unknown Apple Silicon staged spec group" (car ks)))
-        (lp (cdr ks) (append acc (cdr hit)))))))
+          (error "Unknown Apple Silicon staged spec group" k))
+        (when (memq k seen)
+          (error "Duplicate Apple Silicon staged spec group" k))
+        (lp (cdr ks) (cons k seen) (append acc (cdr hit)))))))
 
 (def +kernel-profile-apple8-base+
   (lower-kernel-profile
@@ -204,21 +215,55 @@
 
 ;; Semantic Parameterized POO Kernel-Family Registry (`REQ-EMMU-61`):
 ;; Base defaults decoded from `apple-silicon-dispatch.json` (`kernel-family-defaults`).
+(def +apple-tdp-qos-tiers+
+  '(efficiency-background balanced performance-foreground))
+
+(def %apple-max-sram-bytes
+  (.ref AppleDispatchBundleProfile. 'max-sram-bytes))
+
 (def %apple-family-defaults
   (.ref AppleDispatchBundleProfile. 'kernel-family-defaults))
 
+(def (apple-kernel-family-valid? spec)
+  (if (and (object? spec)
+           (.has? spec family-id)
+           (.has? spec tile-m)
+           (.has? spec tile-n)
+           (.has? spec tile-k)
+           (.has? spec max-batch)
+           (.has? spec sram-bytes)
+           (.has? spec sram-cap-bytes)
+           (.has? spec tdp-qos-tier))
+    (let ((fid (.@ spec family-id))
+          (tm  (.@ spec tile-m))
+          (tn  (.@ spec tile-n))
+          (tk  (.@ spec tile-k))
+          (mb  (.@ spec max-batch))
+          (sb  (.@ spec sram-bytes))
+          (sc  (.@ spec sram-cap-bytes))
+          (qt  (.@ spec tdp-qos-tier)))
+      (and (symbol? fid)
+           (> (string-length (symbol->string fid)) 0)
+           (fixnum? tm) (> tm 0)
+           (fixnum? tn) (> tn 0)
+           (fixnum? tk) (> tk 0)
+           (fixnum? mb) (>= mb tm)
+           (fixnum? sb) (>= sb 0)
+           (fixnum? sc) (> sc 0) (<= sc %apple-max-sram-bytes)
+           (<= sb sc)
+           (if (memq qt +apple-tdp-qos-tiers+) #t #f)))
+    #f))
+
 (.def (KernelFamilySpec. @ [%apple-family-defaults])
-  .valid?:
-    (lambda (spec)
-      (and (> (.@ spec tile-m) 0) (> (.@ spec tile-n) 0) (> (.@ spec tile-k) 0)
-           (<= (.@ spec sram-bytes) (.@ spec sram-cap-bytes))
-           (>= (.@ spec max-batch) (.@ spec tile-m)))))
+  .valid?: apple-kernel-family-valid?)
 
 (def (specialize-kernel-family (base KernelFamilySpec.)
                                family-id: (fid #f)
                                tile-m: (tm #f) tile-n: (tn #f) tile-k: (tk #f)
                                max-batch: (mb #f) sram-bytes: (sb #f)
                                sram-cap-bytes: (sc #f) tdp-qos-tier: (qt #f))
+  (unless (object? base)
+    (error "specialize-kernel-family: expected base POO prototype object" base))
   (let ((sp (.cc base
                  family-id: (or fid (.@ base family-id))
                  tile-m: (or tm (.@ base tile-m))
@@ -230,6 +275,7 @@
                  tdp-qos-tier: (or qt (.@ base tdp-qos-tier)))))
     (unless (.call KernelFamilySpec. .valid? sp)
       (error "Invalid KernelFamilySpec specialization" sp))
+    (force-object sp)
     sp))
 
 (def +apple8-semantic-kernel-families+
@@ -244,3 +290,15 @@
            sram-cap-bytes: (.ref f 'sram-cap-bytes)
            tdp-qos-tier: (.ref f 'tdp-qos-tier)))
        (.ref AppleDispatchBundleProfile. 'semantic-kernel-families)))
+
+;; Eagerly materialize module-level POO contracts and profiles for race-free concurrent reads.
+(force-object AppleHardwareContract)
+(force-object AppleHostProfileContract)
+(force-object AppleDispatchBundleContract)
+(force-object AppleStagedSpecsContract)
+(force-object AppleHostProfileBase.)
+(force-object AppleSiliconProProfile.)
+(force-object AppleSiliconMaxProfile.)
+(force-object AppleDispatchBundleProfile.)
+(force-object AppleStagedSpecsProfile.)
+(force-object KernelFamilySpec.)

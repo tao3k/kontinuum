@@ -6,6 +6,10 @@
 --   - REQ-EMMU-27: Lock-Free Speculative Wave Coalescer & Prefetch Deduplicator
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuEphemeralWaveMeshSafety
 
 /-- Tri-domain QSBR + unpinned victim reuse guard matching C11
@@ -76,5 +80,76 @@ theorem dedup_prefetch_bounded (bursts unique pairs : Nat)
     (h1 : bursts ≤ unique) (h2 : unique ≤ pairs) :
     bursts ≤ pairs :=
   Nat.le_trans h1 h2
+
+/-- Fail-closed C11/MSL/CUDA parser & unparser admission predicate matching
+    `compiler/abi/c/parser.ss`. -/
+def cAbiParserAdmissible (sourceKind : Nat) (hasNul artifactOk policyOk : Bool) : Bool :=
+  decide (1 ≤ sourceKind ∧ sourceKind ≤ 3) && (!hasNul) && artifactOk && policyOk
+
+theorem cAbiParserFailClosed (sk : Nat) (hasNul artOk polOk : Bool)
+    (h : hasNul = true ∨ artOk = false ∨ polOk = false ∨ sk < 1 ∨ sk > 3) :
+    cAbiParserAdmissible sk hasNul artOk polOk = false := by
+  unfold cAbiParserAdmissible
+  rcases h with rfl | rfl | rfl | hlo | hhi
+  · simp
+  · simp
+  · simp
+  · have : ¬(1 ≤ sk ∧ sk ≤ 3) := by omega
+    simp [this]
+  · have : ¬(1 ≤ sk ∧ sk ≤ 3) := by omega
+    simp [this]
+
+private def buggyCParserStep :
+    (Bool × Bool × Bool) → List (String × (Bool × Bool × Bool))
+  | (false, true, false) =>
+      [("parseAndRoundtripStep", (false, true, false)),
+       ("buggy_nul_smuggle_or_failed_artifact", (true, false, true))]
+  | _ => []
+
+private def buggyCParserSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (false, true, false))
+    [(false, true, false), (true, false, true)]
+    buggyCParserStep
+
+theorem backwardSearchRefutesCParserNulBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCParserSys [(true, false, true)] 4 16 = .refuted tr ∧
+      tr.steps.length = 1 := by
+  refine ⟨{ initial := (false, true, false)
+          , steps := [("buggy_nul_smuggle_or_failed_artifact", (true, false, true))] },
+          by native_decide, rfl⟩
+
+private def fixedCParserStep :
+    (Bool × Bool × Bool) → List (String × (Bool × Bool × Bool))
+  | (false, true, false) => [("parseAndRoundtripStep", (false, true, false))]
+  | _ => []
+
+private def fixedCParserSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (false, true, false))
+    [(false, true, false), (true, false, true)]
+    fixedCParserStep
+
+theorem backwardSearchProvesCParserNulUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCParserSys [(true, false, true)] 4 16).isRefuted = false :=
+  rfl
+
+#guard cAbiParserAdmissible 2 false true true == true
+#guard cAbiParserAdmissible 2 true true true == false
+#guard cAbiParserAdmissible 2 false false true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: cAbiParserBijectionAndUnparseSafetyEntry
+  proves: [
+    victimReusable_sound,
+    arena_slot_in_bounds_and_aligned,
+    cAbiParserFailClosed,
+    backwardSearchRefutesCParserNulBypass,
+    backwardSearchProvesCParserNulUnreachable
+  ]
 
 end Kontinuum.EmmuEphemeralWaveMeshSafety

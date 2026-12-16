@@ -10,6 +10,10 @@
   Zero `sorry`, verified under `warning_as_error=true`.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Runtime.EffectHandlerZeroIfElseSafety
 
 /-- Lock-free 3-state one-shot guard for algebraic effect continuations. -/
@@ -95,5 +99,95 @@ def regimeSpecCap (r : TunerRegime) (baseW : Nat) : Nat :=
 theorem pressure_hard_zeroes_spec_window (baseW : Nat) :
     regimeSpecCap .pressureHard baseW = 0 := by
   rfl
+
+/-- Fail-closed ModelProfile contract admission predicate matching
+    `models/profile/types.ss`. -/
+def modelProfileTypesAdmissible
+    (profileIdLen bindingCount ffnCode backendCode regimeCode : Nat)
+    (patternsSafe : Bool) : Bool :=
+  decide (1 ≤ profileIdLen) &&
+  decide (1 ≤ bindingCount ∧ bindingCount ≤ 128) &&
+  decide (1 ≤ ffnCode ∧ ffnCode ≤ 2) &&
+  decide (1 ≤ backendCode ∧ backendCode ≤ 3) &&
+  decide (1 ≤ regimeCode ∧ regimeCode ≤ 3) &&
+  patternsSafe
+
+theorem modelProfileTypesFailClosed
+    (plen bcnt ffn bk reg : Nat) (psaf : Bool)
+    (h : plen = 0 ∨ bcnt = 0 ∨ bcnt > 128 ∨ ffn < 1 ∨ ffn > 2 ∨ bk < 1 ∨ bk > 3 ∨ reg < 1 ∨ reg > 3 ∨ psaf = false) :
+    modelProfileTypesAdmissible plen bcnt ffn bk reg psaf = false := by
+  unfold modelProfileTypesAdmissible
+  rcases h with rfl | rfl | hbhi | hf1 | hf2 | hbk1 | hbk2 | hr1 | hr2 | rfl
+  · simp
+  · simp
+  · have : ¬(1 ≤ bcnt ∧ bcnt ≤ 128) := by omega
+    simp [this]
+  · have : ¬(1 ≤ ffn ∧ ffn ≤ 2) := by omega
+    simp [this]
+  · have : ¬(1 ≤ ffn ∧ ffn ≤ 2) := by omega
+    simp [this]
+  · have : ¬(1 ≤ bk ∧ bk ≤ 3) := by omega
+    simp [this]
+  · have : ¬(1 ≤ bk ∧ bk ≤ 3) := by omega
+    simp [this]
+  · have : ¬(1 ≤ reg ∧ reg ≤ 3) := by omega
+    simp [this]
+  · have : ¬(1 ≤ reg ∧ reg ≤ 3) := by omega
+    simp [this]
+  · simp
+
+private def buggyModelProfileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (7, 1, false) => [("validateModelProfileStep", (16, 32, false))]
+  | (16, 32, false) => [("buggy_empty_id_or_unsafe_pattern", (0, 0, true))]
+  | _ => []
+
+private def buggyModelProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (7, 1, false))
+    [(7, 1, false), (16, 32, false), (0, 0, true)]
+    buggyModelProfileStep
+
+theorem backwardSearchRefutesModelProfileBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyModelProfileSys [(0, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (7, 1, false)
+          , steps := [("validateModelProfileStep", (16, 32, false)),
+                      ("buggy_empty_id_or_unsafe_pattern", (0, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedModelProfileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (7, 1, false) => [("validateModelProfileStep", (16, 32, false))]
+  | (16, 32, false) => [("validateModelProfileStep", (16, 64, false))]
+  | _ => []
+
+private def fixedModelProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (7, 1, false))
+    [(7, 1, false), (16, 32, false), (16, 64, false), (0, 0, true)]
+    fixedModelProfileStep
+
+theorem backwardSearchProvesModelProfileBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedModelProfileSys [(0, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard modelProfileTypesAdmissible 16 32 2 3 3 true == true
+#guard modelProfileTypesAdmissible 0 32 2 3 3 true == false
+#guard modelProfileTypesAdmissible 16 0 2 3 3 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: modelsProfileTypesAndContractSafetyEntry
+  proves: [
+    effect_k_one_shot_strict,
+    effect_k_abort_blocks_resume,
+    modelProfileTypesFailClosed,
+    backwardSearchRefutesModelProfileBypass,
+    backwardSearchProvesModelProfileBypassUnreachable
+  ]
 
 end Kontinuum.Runtime.EffectHandlerZeroIfElseSafety

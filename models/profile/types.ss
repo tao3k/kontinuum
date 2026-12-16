@@ -6,7 +6,7 @@
 ;;; (ZERO `Any` / `:t` types). Every model config (e.g. `models/qwen35`)
 ;;; is simply a declarative POO config object checked by `ModelProfileContract`.
 
-(import (only-in :clan/poo/object .cc .o .@ object?)
+(import (only-in :clan/poo/object .cc .o .@ .has? object? force-object)
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol Object List element?)
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
@@ -14,7 +14,8 @@
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/weight-binding-core)
 
-(export FfnKindSymbol
+(export NonEmptyProfileIdSymbol
+        FfnKindSymbol
         PlanBackendSymbol
         PlanRegimeSymbol
         WeightBindingEntryType
@@ -22,7 +23,52 @@
         CompiledPlanType
         ModelProfileContract
         ModelProfileConfigType
-        ModelProfileScopeType)
+        ModelProfileScopeType
+        non-empty-profile-id?
+        ffn-kind-symbol?
+        plan-backend-symbol?
+        plan-regime-symbol?
+        weight-bindings-valid?
+        model-profile-config-valid?)
+
+(def (non-empty-profile-id? x) => :boolean
+  (and (symbol? x) (fx> (string-length (symbol->string x)) 0)))
+
+(def (ffn-kind-symbol? x) => :boolean
+  (if (memq x '(dense-swiglu sparse-moe)) #t #f))
+
+(def (plan-backend-symbol? x) => :boolean
+  (if (memq x '(cpu-portable apple-metal cuda-sm90)) #t #f))
+
+(def (plan-regime-symbol? x) => :boolean
+  (if (memq x '(decode prefill mixed)) #t #f))
+
+(def (weight-bindings-valid? xs) => :boolean
+  (if (and (pair? xs)
+           (let lp ((rest xs) (cnt 0))
+             (cond
+              ((null? rest) (fx<= cnt +wbt-max-entries+))
+              ((not (pair? rest)) #f)
+              (else
+               (let ((e (car rest)))
+                 (if (and (weight-binding-entry? e)
+                          (non-empty-profile-id? (weight-binding-entry-role e))
+                          (symbol? (weight-binding-entry-layer-filter e))
+                          (symbol? (weight-binding-entry-transform e))
+                          (fixnum? (weight-binding-entry-flags e))
+                          (fx>= (weight-binding-entry-flags e) 0)
+                          (string? (weight-binding-entry-gguf-pat e))
+                          (string? (weight-binding-entry-st-pat e))
+                          (or (fx> (string-length (weight-binding-entry-gguf-pat e)) 0)
+                              (fx> (string-length (weight-binding-entry-st-pat e)) 0))
+                          (weight-binding-pattern-safe? (weight-binding-entry-gguf-pat e) 2)
+                          (weight-binding-pattern-safe? (weight-binding-entry-st-pat e) 2))
+                   (lp (cdr rest) (fx+ cnt 1))
+                   #f))))))
+    #t #f))
+
+(define-type (NonEmptyProfileIdSymbol @ Type.)
+  .element?: non-empty-profile-id?)
 
 (define-type FfnKindSymbol (Or (Exactly 'dense-swiglu) (Exactly 'sparse-moe)))
 
@@ -42,7 +88,11 @@
   .element?: compiled-plan?)
 
 (define-type (NonEmptyWeightBindingsConstraint @ Type.)
-  .element?: (lambda (v) (and (object? v) (pair? (.@ v weight-bindings)))))
+  .element?:
+    (lambda (v)
+      (and (object? v)
+           (.has? v weight-bindings)
+           (weight-bindings-valid? (.@ v weight-bindings)))))
 
 ;; Single module Profile Contract every declarative model config must satisfy.
 (def ModelProfileContract
@@ -51,7 +101,7 @@
        extra-fields: 'delegate
        constraints: (list NonEmptyWeightBindingsConstraint)
        responsibilities:
-       (.o profile-id: Symbol
+       (.o profile-id: NonEmptyProfileIdSymbol
            attention-kind: AttentionKindSymbol
            ffn-kind: FfnKindSymbol
            state-kind: StateKindSymbol
@@ -62,8 +112,11 @@
            explicit-ssm-q-scale?: Bool
            weight-bindings: (List WeightBindingEntryType))))
 
+(def (model-profile-config-valid? cfg) => :boolean
+  (if (element? ModelProfileContract cfg) #t #f))
+
 (define-type (ModelProfileConfigType @ Type.)
-  .element?: (lambda (x) (element? ModelProfileContract x)))
+  .element?: model-profile-config-valid?)
 
 (define-type (PatchAlistType @ Type.)
   .element?: list?)
@@ -80,3 +133,17 @@
                        outputs: [CompiledPlanType])])
        identity: 'models-profile/scope
        sealed: #t))
+
+;; Eagerly materialize module-level POO types and contracts for race-free concurrent reads.
+(force-object NonEmptyProfileIdSymbol)
+(force-object FfnKindSymbol)
+(force-object PlanBackendSymbol)
+(force-object PlanRegimeSymbol)
+(force-object WeightBindingEntryType)
+(force-object CompiledWeightBindingTableType)
+(force-object CompiledPlanType)
+(force-object NonEmptyWeightBindingsConstraint)
+(force-object ModelProfileContract)
+(force-object ModelProfileConfigType)
+(force-object PatchAlistType)
+(force-object ModelProfileScopeType)
