@@ -39,12 +39,14 @@ import QuintProjection.IcsMultiStratumVirtualEmmuKvCompositionSpec
 import QuintProjection.IcsRadixPrefixBatchMultiTenantEmmuKvSpec
 import QuintProjection.IcsAsyncKontslbSpillPipelineTenMillionSpec
 import QuintProjection.IcsTopologyCertifiedKvAndTieredHostEvictionSpec
+import QuintProjection.IcsCrossTurnPrefixAsyncReloadTieringSpec
+import QuintProjection.IcsCrossProcessUmaWindowServerGuardSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (40/40 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (42/42 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -211,6 +213,14 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_topology_certified_kv_and_tiered_host_eviction_spec.qnt"
       "ics_topology_certified_kv_and_tiered_host_eviction_spec"
-      (fun _ => IcsTopologyCertifiedKvAndTieredHostEviction.artifact) ]
+      (fun _ => IcsTopologyCertifiedKvAndTieredHostEviction.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_cross_turn_prefix_async_reload_tiering_spec.qnt"
+      "ics_cross_turn_prefix_async_reload_tiering_spec"
+      (fun _ => IcsCrossTurnPrefixAsyncReloadTiering.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_cross_process_uma_windowserver_guard_spec.qnt"
+      "ics_cross_process_uma_windowserver_guard_spec"
+      (fun _ => IcsCrossProcessUmaWindowServerGuard.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

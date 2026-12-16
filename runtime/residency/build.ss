@@ -404,5 +404,7 @@
         "epistemic-radix-batch-tenant-closure"
         "epistemic-async-spill-radix-closure"
         "epistemic-topology-kv-tiered-eviction-closure"
+        "epistemic-cross-turn-async-reload-worker"
+        "epistemic-cross-turn-prefix-reload-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

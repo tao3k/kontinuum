@@ -12,6 +12,7 @@
         "ledger"
         "objects"
         "host-os-probe"
+        "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"
         "memory-floor-governor"

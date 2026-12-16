@@ -22,13 +22,11 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  hex-decode-byte utf8-trailing-incomplete-bytes)
         (only-in :tao3k/kontinuum/std/contracts/decision-head-session-capability
-                 make-decision-head-model-session-capability
-                 register-decision-head-model-session-capability!)
+                 make-decision-head-model-session-capability register-decision-head-model-session-capability!)
+        (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease
+                 with-acquired-model-uma-lease host-uma-release-model-lease!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-                 c-kont-tok-load
-                 c-kont-tok-destroy
-                 c-kont-tok-encode-into-s32
-                 c-kont-tok-decode-piece-into-u8)
+                 c-kont-tok-load c-kont-tok-destroy c-kont-tok-encode-into-s32 c-kont-tok-decode-piece-into-u8)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/runtime/decode/gguf-mmap-store
@@ -292,6 +290,7 @@
 ;;  10: utf8-pend-u8 (u8vector len 8)
 ;;  11: utf8-pend-len (u32vector len 1)
 (def +graph-mtp-hooks+ (make-concurrent-table 16 eq? eq?-hash))
+(def +session-uma-leases+ (make-concurrent-table 16 eq? eq?-hash))
 
 (def (mg-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes)
   (gpu-prog-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes))
@@ -339,53 +338,54 @@
       (if (pair? kept) kept raw-eos))))
 
 (def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
-  (let ((store (gguf-mmap-store-open gguf-path)))
-    (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
-    (let* ((arch    (mg-meta-str store "general.architecture" ""))
-           (builder (or (and resolve-builder (resolve-builder arch))
-                        (hash-get (atomic-box-ref +model-arch-registry-box+ (memory-order acquire))
-                                  arch))))
-      (unless builder
-        (gguf-mmap-store-close! store)
-        (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
-      (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path)))
-            (g   (gpu-prog-create store max-seq-len)))
-        (unless (and tok g)
-          (when tok (c-kont-tok-destroy tok))
-          (when g (gpu-prog-close! g))
-          (gguf-mmap-store-close! store)
-          (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
-        (.call (active-graph-pipeline-profile) .stage-libraries! g)
-        (let-values (((encode-turns-fn raw-eos-ids clean-bytes-fn) (builder store g max-seq-len)))
-          (let ((eos-ids (%sanitize-session-eos-ids tok raw-eos-ids)))
-          (gpu-prog-reset! g)
-          (let ((mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
-                (tenc (make-metal-tape-encoder g DispatchPolicy.)))
-            (when mtp
-              (concurrent-table-delete! +graph-mtp-hooks+ g)
-              (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
-                ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
-            ;; slots 14..16: cached tape-encoder, lazy ranked-core box, reusable step scratch
-            (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
-                    0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp
-                    tenc (make-atomic-box #f)
-                    (vector (make-u32vector 4 0) (make-s32vector 1 0)
-                            (make-s32vector 1 -1) (make-u32vector 4 0)
-                            (make-u8vector 256 0))))))))))
+  (with-acquired-model-uma-lease gguf-path max-seq-len
+    (lambda (uma-hdl)
+      (let ((store (gguf-mmap-store-open gguf-path)))
+        (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
+        (let* ((arch    (mg-meta-str store "general.architecture" ""))
+               (builder (or (and resolve-builder (resolve-builder arch))
+                            (hash-get (atomic-box-ref +model-arch-registry-box+ (memory-order acquire)) arch))))
+          (unless builder
+            (gguf-mmap-store-close! store)
+            (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
+          (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path)))
+                (g   (gpu-prog-create store max-seq-len)))
+            (unless (and tok g)
+              (when tok (c-kont-tok-destroy tok))
+              (when g (gpu-prog-close! g))
+              (gguf-mmap-store-close! store)
+              (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
+            (.call (active-graph-pipeline-profile) .stage-libraries! g)
+            (let-values (((encode-turns-fn raw-eos-ids clean-bytes-fn) (builder store g max-seq-len)))
+              (let ((eos-ids (%sanitize-session-eos-ids tok raw-eos-ids)))
+                (gpu-prog-reset! g)
+                (let ((mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
+                      (tenc (make-metal-tape-encoder g DispatchPolicy.)))
+                  (when mtp
+                    (concurrent-table-delete! +graph-mtp-hooks+ g)
+                    (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
+                      ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
+                  (let ((sess (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
+                                      0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp
+                                      tenc (make-atomic-box #f)
+                                      (vector (make-u32vector 4 0) (make-s32vector 1 0)
+                                              (make-s32vector 1 -1) (make-u32vector 4 0)
+                                              (make-u8vector 256 0)))))
+                    (concurrent-table-set! +session-uma-leases+ sess uma-hdl)
+                    sess))))))))))
 
 (def (model-session-close! sess)
   (when (vector? sess)
     (let ((pool (concurrent-table-ref +session-gdn-pools+ sess #f)))
-      (when pool
-        (concurrent-table-delete! +session-gdn-pools+ sess)
-        (gdn-pool-drain-tickets! pool)))
+      (when pool (concurrent-table-delete! +session-gdn-pools+ sess) (gdn-pool-drain-tickets! pool)))
     (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
-      (when mtp
-        ((vector-ref mtp 3))
-        (vector-set! sess 13 #f)))
+      (when mtp ((vector-ref mtp 3)) (vector-set! sess 13 #f)))
     (when (vector-ref sess 3) (c-kont-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
     (when (vector-ref sess 2) (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
-    (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))))
+    (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))
+    ;; Release machine-wide UMA lease strictly AFTER GPU & mmap memory is physically freed!
+    (let ((uma-hdl (concurrent-table-ref +session-uma-leases+ sess #f)))
+      (when uma-hdl (concurrent-table-delete! +session-uma-leases+ sess) (host-uma-release-model-lease! uma-hdl)))))
 
 (def (model-session-reset! sess)
   (let ((pool (concurrent-table-ref +session-gdn-pools+ sess #f)))

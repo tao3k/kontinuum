@@ -39,6 +39,7 @@
         "epistemic-radix-batch-tenant-policy"
         "epistemic-async-spill-radix-policy"
         "epistemic-topology-kv-tiered-eviction-policy"
+        "epistemic-cross-turn-prefix-reload-policy"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"
