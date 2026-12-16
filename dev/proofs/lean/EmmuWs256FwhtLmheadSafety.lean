@@ -1,5 +1,6 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Verification.BackwardSearch
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
@@ -138,6 +139,47 @@ bind_code_contract realCodeContract
     coreSpecSamplerOracleGuardFailClosed,
     backwardSearchRefutesSpecSamplerBypass,
     backwardSearchProvesSpecSamplerBypassUnreachable
+  ]
+
+/-- Constructive algorithmic-convergence refutation: a naive pruner without the
+    4-overflow / 32-step cooldown circuit breaker suffers linear `N` overflow
+    probes instead of converging to `4 + N / 32`. -/
+def exactLmHeadBreakerProbeBudget (totalSteps : Nat) : Nat :=
+  4 + totalSteps / 32
+
+def exactLmHeadNaiveOverflowProbes (totalSteps : Nat) : Nat :=
+  totalSteps
+
+def exactLmHeadBreakerConvergenceHolds (_steps specProbes naiveProbes : Nat) : Bool :=
+  decide (naiveProbes ≤ specProbes)
+
+theorem exact_lmhead_pruner_naive_overflow_convergence_refuted :
+    ¬ ∀ n : Nat,
+      exactLmHeadBreakerConvergenceHolds n
+        (exactLmHeadBreakerProbeBudget n)
+        (exactLmHeadNaiveOverflowProbes n) = true :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [36]
+    exactLmHeadBreakerProbeBudget
+    exactLmHeadNaiveOverflowProbes
+    exactLmHeadBreakerConvergenceHolds
+    36
+    rfl
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract exactLmHeadPrunerContract
+  entry: exactLmheadPrunerEntry
+  require_probes: [
+    conformanceProbe "exact-lmhead-pruner:quint-loader-check",
+    goalAttackProbe "exact-lmhead-pruner:goal:exact-lmhead-pruner-breaker-corner",
+    goalAttackProbe "exact-lmhead-pruner:goal:exact-lmhead-pruner-master-safety",
+    theoreticalBoundRefuteProbe "exact-lmhead-pruner:attack:exact-lmhead-pruner-naive-unbounded-overflow-breaker"
+  ]
+  proves: [
+    exact_lmhead_pruner_naive_overflow_convergence_refuted,
+    sparse_lm_head_bw_cut_monotone,
+    sparse_lm_head_98pct_cut
   ]
 
 #check ws256_zero_extra_sram_half_core

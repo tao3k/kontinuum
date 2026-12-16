@@ -150,6 +150,7 @@
             (cf-assert-eq! "bench-accepted" (cdr (assq 'kontinuum-accepted? bench)) #t)
             (cf-assert-true! "bench-masked-pos" (fx> (cdr (assq 'kontinuum-syntax-masks bench)) 0))
             (cf-assert-true! "bench-backtracks-pos" (fx>= (cdr (assq 'kontinuum-backtracks bench)) 2))
+            (cf-assert-true! "bench-wasted-pos" (fx> (cdr (assq 'kontinuum-wasted bench)) 0))
             (cf-assert-true! "bench-cuts-waste"
               (fx< (cdr (assq 'kontinuum-wasted bench)) (cdr (assq 'baseline-wasted bench)))))
           (let ((empty-base (baseline-generate-then-retry bp '())))

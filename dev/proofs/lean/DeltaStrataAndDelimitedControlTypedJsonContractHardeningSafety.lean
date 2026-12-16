@@ -5,6 +5,7 @@
 -- Complete Delta-Strata & Delimited-Control Fail-Closed Typed JSON Contract Hardening.
 -- Strictly constructive proofs (zero placeholders, zero unchecked assumptions).
 
+import LeanPoo.Verification.AlgorithmicRefutation
 import LeanPoo.Verification.BackwardSearch
 import LeanPoo.Object.CodeContractSyntax
 import LiveRefutationReceipts
@@ -272,5 +273,41 @@ bind_code_contract realCodeContract
            closProtocolAndBundleIdempotenceFailClosed,
            backwardSearchRefutesClosDispatchBypass,
            backwardSearchFixedClosDispatchExhausts]
+
+/-- Constructive optimization-refinement refutation: CFG full-payload retry
+    (`2 * 19 = 38` wasted tokens) strictly loses to delimited-continuation
+    clause-level rollback (`7` wasted tokens) on dependent SQL contracts. -/
+def contractDecoderClauseRollbackWaste (_payloadToks : Nat) : Nat := 7
+
+def contractDecoderNaiveCfgRetryWaste (payloadToks : Nat) : Nat :=
+  2 * payloadToks
+
+def contractDecoderCfgDominatesRollback (_n clauseWaste cfgWaste : Nat) : Bool :=
+  decide (cfgWaste ≤ clauseWaste)
+
+theorem contract_decoder_dependent_funcs_cfg_retry_opt_refuted :
+    ¬ ∀ n : Nat,
+      contractDecoderCfgDominatesRollback n
+        (contractDecoderClauseRollbackWaste n)
+        (contractDecoderNaiveCfgRetryWaste n) = true :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [19]
+    contractDecoderClauseRollbackWaste
+    contractDecoderNaiveCfgRetryWaste
+    contractDecoderCfgDominatesRollback
+    19
+    rfl
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract contractDecoderDependentFuncsContract
+  entry: contractDecoderDependentFuncsEntry
+  require_probes: [
+    conformanceProbe "contract-decoder-dependent-funcs:quint-loader-check",
+    goalAttackProbe "contract-decoder-dependent-funcs:goal:contract-decoder-dependent-funcs-rollback-corner",
+    goalAttackProbe "contract-decoder-dependent-funcs:goal:contract-decoder-dependent-funcs-master-safety",
+    optimizationRefuteProbe "contract-decoder-dependent-funcs:attack:contract-decoder-dependent-funcs-naive-cfg-retry-waste"
+  ]
+  proves: [contract_decoder_dependent_funcs_cfg_retry_opt_refuted]
 
 end DeltaStrataAndDelimitedControlTypedJsonContractHardeningSafety

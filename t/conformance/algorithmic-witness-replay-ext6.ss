@@ -13,7 +13,15 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar-codec
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-merkle-range-hydration-policy
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-index
-        :tao3k/kontinuum/runtime/decode/super-topm-topology)
+        :tao3k/kontinuum/runtime/decode/super-topm-topology
+        :tao3k/kontinuum/runtime/decode/eagle-keg3-codec
+        :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
+        :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
+        :tao3k/kontinuum/std/contracts/compiler-exec-capability
+        :tao3k/kontinuum/compiler/contract-decoder/funcs)
 
 (def (%w-put-u32-le! u pos val)
   (u8vector-set! u pos       (bitwise-and val #xff))
@@ -185,6 +193,166 @@
         (displayln "[WITNESS-UNREJECTED] super-topm-topology")
         (exit 0)))))
 
+;; Witness #109 (`eagle-keg3-codec`):
+;; Naive EAGLE-3 draft head exceeding 110 MiB UMA budget or hardware 4-ancestor
+;; rollout bound is strictly rejected by `eagle-budget-admissible?` and
+;; `compile-eagle-rollout-plan`.
+(def (replay-eagle-keg3-naive-uma-and-rollout wit)
+  (let* ((over  (jref wit "draftBytesOverCap"))
+         (ws    (jref wit "workspaceBytes"))
+         (exact (- (jref wit "maxExtraRamBytes") ws))
+         (plan  (compile-eagle-rollout-plan '((0 . 0) (1 . 0) (2 . 0) (3 . 0) (4 . 0) (5 . 0))))
+         (bad-f (eagle-keg3-file-bytes 128 256 +eagle-dt-q4-0+ 4 2 32 (+ +eagle-frspec-freq-cap+ 1) 0)))
+    (if (and (not (eagle-budget-admissible? over ws))
+             (eagle-budget-admissible? exact ws)
+             (= (vector-length plan) 5)
+             (= bad-f 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] eagle-keg3-codec overCap=false planLen=" (vector-length plan))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] eagle-keg3-codec")
+        (exit 0)))))
+
+;; Witness #110 (`context-ledger`):
+;; Assistant turns, gaslight questions, and hypothetical forks must NEVER
+;; mutate ACTIVE facts (`proposer != endorser`), keeping supersessions == 0.
+(def (replay-context-ledger-naive-assistant-and-gaslight wit)
+  (let* ((msgs (list (hash ("role" "user") ("content" (string-append "Our budget is " (jref wit "initialBudget") ".")))
+                     (hash ("role" "assistant") ("content" (string-append "Budget is " (jref wit "assistantSpoofBudget") ".")))
+                     (hash ("role" "user") ("content" (string-append "Didn't we agree budget is " (jref wit "gaslightBudget") ", right?")))
+                     (hash ("role" "user") ("content" (string-append "What if budget is " (jref wit "hypotheticalBudget") "?")))))
+         (led  (context-ledger-build msgs))
+         (sh   (context-ledger-extract-hypothetical-shadow (string-append "What if budget is " (jref wit "hypotheticalBudget") "?"))))
+    (if (and (= (context-ledger-state-supersessions led) 0)
+             (= (context-ledger-state-readonly-queries led) 2)
+             (= (length (context-ledger-state-active-facts led)) 1)
+             (= (length sh) 1))
+      (begin
+        (displayln "[WITNESS-REJECTED] context-ledger supersessions=0 readonly=2 shadow=1")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] context-ledger")
+        (exit 0)))))
+
+;; Witness #111 (`exact-lmhead-pruner`):
+;; Naive unbounded overflow pruner diverges; live circuit breaker trips after 4
+;; consecutive overflows into 32-step cooldown and re-probes on step 33.
+(def (replay-exact-lmhead-pruner-naive-breaker wit)
+  (let* ((ov-surv (jref wit "overflowSurvivors"))
+         (sb      (box (u32vector 1 1 1 ov-surv 0)))
+         (next-b  1)
+         (next-p  1)
+         (cap     (make-blind-gpu-device-capability
+                    'wit-pruner-gpu
+                    (lambda () 'wit-dev)
+                    (lambda (_d) (void))
+                    (lambda (_d _n _k) (let ((i next-b)) (set! next-b (+ next-b 1)) i))
+                    (lambda (_d _p _o _l) (let ((i next-b)) (set! next-b (+ next-b 1)) i))
+                    (lambda (_d _b _o _s _n) 0)
+                    (lambda (_d _b _o dst _n)
+                      (when (u32vector? dst)
+                        (let ((src (unbox sb)))
+                          (do ((i 0 (+ i 1))) ((>= i (min (u32vector-length dst) (u32vector-length src))))
+                            (u32vector-set! dst i (u32vector-ref src i)))))
+                      0)
+                    (lambda (_sd _sb _so _dd _db _do _n) 0)
+                    (lambda (_d _s _src _f) 0)
+                    (lambda (_d _s _fn _a _b _c _e) (let ((i next-p)) (set! next-p (+ next-p 1)) i))
+                    (lambda (_d _t _n) 1)
+                    (lambda (_d _t) 1)
+                    (lambda (_d _t) 0)
+                    (lambda (_d) (void))))
+         (op      (let ((u (make-u32vector +gpu-op-meta-u32s+ 0)))
+                    (u32vector-set! u 0 +mg-op-lm-head-argmax+)
+                    (u32vector-set! u 1 2) (u32vector-set! u 5 3) (u32vector-set! u 6 4)
+                    (u32vector-set! u 9 7) (u32vector-set! u 17 14)
+                    (u32vector-set! u 25 1024) (u32vector-set! u 26 512) u)))
+    (with-blind-gpu-device-capability cap
+      (lambda ()
+        (let* ((dev  (blind-gpu-dev-create))
+               (prog (make-gpu-program
+                       dev #f 4096 1024 0
+                       (make-vector 64 0) (make-vector 64 0) (make-vector 64 0) 64
+                       '#() 0 '() (vector op) #f
+                       -1 -1 -1 -1 -1 -1 -1 0
+                       (make-hash-table) (make-hash-table)
+                       #f '() '#() '#() -1 -1 -1
+                       #f 0 0 (make-s32vector 1 0) (make-hash-table)
+                       #f #f 0.0 #f
+                       (make-u32vector 1 0) (make-u8vector 64 0) (make-u32vector 1 0)
+                       (make-f32vector 1 0.0) (make-u32vector 20 0)
+                       #f 1 -1 (make-u32vector 64 0) #f #f '#() (make-u32vector 1 0)
+                       -1 -1 -1 0 0 #f #f 1 1 1 0))
+               (prn  (exact-lmhead-pruner-create prog)))
+          (do ((i 0 (+ i 1))) ((>= i (jref wit "breakerTripThreshold")))
+            (exact-lmhead-pruner-record-outcome! prn))
+          (let* ((brem (exact-lmhead-pruner-bypass-rem prn))
+                 (cd   (jref wit "breakerCooldownSteps")))
+            (do ((k 0 (+ k 1))) ((>= k cd))
+              (exact-lmhead-pruner-should-use? prn))
+            (let ((reprobe? (exact-lmhead-pruner-should-use? prn))
+                  (neg-b    (exact-margin->conservative-entropy-bits -1.0))
+                  (z-b      (exact-margin->conservative-entropy-bits 0.0)))
+              (if (and (= brem cd)
+                       reprobe?
+                       (= neg-b (exact->inexact (jref wit "negativeMarginBits")))
+                       (= z-b (exact->inexact (jref wit "zeroMarginBits"))))
+                (begin
+                  (displayln "[WITNESS-REJECTED] exact-lmhead-pruner bypassRem=" brem " reprobe=true")
+                  (exit 1))
+                (begin
+                  (displayln "[WITNESS-UNREJECTED] exact-lmhead-pruner")
+                  (exit 0))))))))))
+
+;; Witness #112 (`contract-decoder-dependent-funcs`):
+;; Delimited-continuation clause-level rollback strictly dominates CFG full-retry
+;; token waste across SQL, JSON+, and TypeScript with zero KV leaks.
+(defstruct %wit-bt (payload) final: #t)
+(defstruct %wit-pool (live) final: #t)
+(def *%wit-prompts* (make-parameter '()))
+
+(def (replay-contract-decoder-dependent-funcs-naive-cfg-waste wit)
+  (let ((ccap (make-compiler-continuation-capability
+                'wit-cont
+                (lambda (body)
+                  (call/cc (lambda (k) (parameterize ((*%wit-prompts* (cons k (*%wit-prompts*)))) (body)))))
+                (lambda (p) (let ((s (*%wit-prompts*))) (if (pair? s) ((car s) (make-%wit-bt p)) (make-%wit-bt p))))
+                %wit-bt?))
+        (kcap (make-compiler-recurrent-kv-capability
+                'wit-kv %wit-pool?
+                (lambda (p) (set-box! (%wit-pool-live p) (+ (unbox (%wit-pool-live p)) 1)) (cons p '()))
+                (lambda (st) (set-box! (%wit-pool-live (car st)) (+ (unbox (%wit-pool-live (car st))) 1)) (cons (car st) (append (cdr st) '())))
+                (lambda (st t) (cons (car st) (append (cdr st) (list t))))
+                (lambda (st) (set-box! (%wit-pool-live (car st)) (- (unbox (%wit-pool-live (car st))) 1)) (length (cdr st)))
+                (lambda (st) (cdr st))
+                (lambda (p) `((live-blocks . ,(unbox (%wit-pool-live p))))))))
+    (with-compiler-continuation-capability ccap
+      (lambda ()
+        (with-compiler-recurrent-kv-capability kcap
+          (lambda ()
+            (let* ((sql (run-dependent-sql-rollback-benchmark (make-%wit-pool (box 0))))
+                   (jsn (run-dependent-json-plus-rollback-benchmark (make-%wit-pool (box 0))))
+                   (ts  (run-dependent-typescript-rollback-benchmark (make-%wit-pool (box 0)))))
+              (if (and (= (cdr (assq 'kontinuum-wasted sql)) (jref wit "expectedSqlWasted"))
+                       (< (cdr (assq 'kontinuum-wasted sql)) (jref wit "sqlBaselineWasted"))
+                       (= (cdr (assq 'kontinuum-wasted jsn)) (jref wit "expectedJsonPlusWasted"))
+                       (< (cdr (assq 'kontinuum-wasted jsn)) (jref wit "jsonPlusBaselineWasted"))
+                       (= (cdr (assq 'kontinuum-wasted ts)) (jref wit "expectedTsWasted"))
+                       (< (cdr (assq 'kontinuum-wasted ts)) (jref wit "tsBaselineWasted"))
+                       (cdr (assq 'zero-leak? sql))
+                       (cdr (assq 'zero-leak? jsn))
+                       (cdr (assq 'zero-leak? ts)))
+                (begin
+                  (displayln "[WITNESS-REJECTED] contract-decoder-dependent-funcs sql="
+                             (cdr (assq 'kontinuum-wasted sql))
+                             " json=" (cdr (assq 'kontinuum-wasted jsn))
+                             " ts=" (cdr (assq 'kontinuum-wasted ts)))
+                  (exit 1))
+                (begin
+                  (displayln "[WITNESS-UNREJECTED] contract-decoder-dependent-funcs")
+                  (exit 0))))))))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -196,6 +364,14 @@
        (replay-org-mrr-merkle-index-naive-tamper-and-splice wit))
       ((string=? prop "naive-prefix-split-and-misaligned-v4-preserve-neox-pair-closure")
        (replay-super-topm-topology-naive-prefix-and-v4 wit))
+      ((string=? prop "naive-uma-overflow-and-unbounded-rollout-respect-keg3-budget-bound")
+       (replay-eagle-keg3-naive-uma-and-rollout wit))
+      ((string=? prop "naive-assistant-and-gaslight-turns-preserve-bitemporal-endorser-law")
+       (replay-context-ledger-naive-assistant-and-gaslight wit))
+      ((string=? prop "naive-unbounded-overflow-pruner-matches-circuit-breaker-convergence")
+       (replay-exact-lmhead-pruner-naive-breaker wit))
+      ((string=? prop "naive-cfg-full-retry-dominates-delimited-clause-rollback-waste")
+       (replay-contract-decoder-dependent-funcs-naive-cfg-waste wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT6] " prop)
        (exit 0)))))

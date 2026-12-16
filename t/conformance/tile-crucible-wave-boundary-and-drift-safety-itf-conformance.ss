@@ -217,6 +217,15 @@
         (let ((h (wave-boundary-receipt->hash rcpt)))
           (cf-assert-eq! "rcpt-hash-admitted" (hash-ref h "admitted") #t)
           (cf-assert-eq! "rcpt-hash-reason" (hash-ref h "reason") "admitted"))))
+    (let* ((mig-spec (hash ("schema" +wave-boundary-spec-schema-id+)
+                           ("boundary_edges" (list (mk-migration-edge)))))
+           (mig-rcpt (validate-and-price-wave-boundary-spec mig-spec))
+           (mig-bl   (.@ mig-rcpt boundary-ledger)))
+      (cf-assert-eq! "mig-admitted" (.@ mig-rcpt admitted?) #t)
+      (cf-assert-eq! "mig-mat-bytes" (.@ mig-bl materialized-bytes) 512)
+      (cf-assert-eq! "mig-ep-bytes" (.@ mig-bl epistemic-min-bytes) 256)
+      (cf-assert-true! "mig-exp-ratio-exact"
+        (< (abs (- (.@ mig-bl entropy-expansion-ratio) 2.0)) 1e-6)))
     (let ((rep (.o trial-receipts:
                      (list (.o prologue-id: 'sparse-index-gather epilogue-id: 'closed-set-shortlist
                                batch-m: 4 dim-n: 64 dim-k: 64 measured-us: 12.0 predicted-us: 10.0)

@@ -85,6 +85,17 @@
       ;; 2. Machine validation, SRAM/MMA ceiling enforcement, CAS registry, and explain
       (cf-assert-true! "validate-base-ok" (eq? (validate-machine-profile! base-mach) base-mach))
       (cf-assert-true! "validate-base-cached" (eq? (validate-machine-profile! base-mach) base-mach))
+      ;; Validating a second machine below the 256-entry cap must preserve the first entry in cache.
+      (let* ((m1 (%make-test-machine 'wave30-cache-m1))
+             (m2 (%make-test-machine 'wave30-cache-m2))
+             (m1-hw (.@ m1 hardware))
+             (m1-ops-cell (.@ (.@ m1 ops) ops))
+             (m1-bad-op (.mix (.o sram-bytes: (fx+ (.@ m1-hw core-sram-bytes) 1))
+                              (car m1-ops-cell))))
+        (cf-assert-true! "validate-cache-m1-ok" (eq? (validate-machine-profile! m1) m1))
+        (cf-assert-true! "validate-cache-m2-ok" (eq? (validate-machine-profile! m2) m2))
+        (set-car! m1-ops-cell m1-bad-op)
+        (cf-assert-true! "validate-cache-m1-retained" (eq? (validate-machine-profile! m1) m1)))
       (cf-assert-true! "validate-non-obj-err"
         (cf-rejects-error? (lambda () (validate-machine-profile! #f))))
       (let* ((hw (.@ base-mach hardware))

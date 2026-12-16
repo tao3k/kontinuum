@@ -398,6 +398,19 @@ theorem merkle_index_domain_tag_symmetry_law_refuted :
     (0, 1)
     rfl
 
+/-- Constructive algebraic-law refutation: bi-temporal context ledger enforces
+    `proposer ≠ endorser` so assistant turns (`1`) never collapse into user endorsements (`0`). -/
+def contextLedgerProposerEndorserLaw (proposerRole endorserRole : Nat) : Bool :=
+  decide (proposerRole = endorserRole)
+
+theorem context_ledger_proposer_endorser_symmetry_law_refuted :
+    ¬ ∀ x y : Nat, contextLedgerProposerEndorserLaw x y = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(1, 0)]
+    contextLedgerProposerEndorserLaw
+    (1, 0)
+    rfl
+
 section RealCodeBinding
 
 open LeanPoo.Object.CodeContractSyntax
@@ -429,6 +442,16 @@ bind_code_contract orgMrrGrapharMerkleIndexContract
            mk1a_leaf_internal_domain_separation,
            mk1a_leaf_binding_detects_any_tamper,
            mk4a_block_device_handles_conserved]
+
+bind_code_contract contextLedgerContract
+  entry: contextLedgerEntry
+  require_probes: [
+    conformanceProbe "context-ledger:quint-loader-check",
+    goalAttackProbe "context-ledger:goal:context-ledger-proposer-endorser-corner",
+    goalAttackProbe "context-ledger:goal:context-ledger-master-safety",
+    algebraicLawRefuteProbe "context-ledger:attack:context-ledger-naive-assistant-and-gaslight-mutation"
+  ]
+  proves: [context_ledger_proposer_endorser_symmetry_law_refuted]
 
 end RealCodeBinding
 

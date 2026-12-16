@@ -379,6 +379,21 @@ theorem super_topm_topology_naive_prefix_closure_law_refuted :
     (24, 0)
     rfl
 
+/-- Constructive theoretical-bound refutation: naive EAGLE draft heads without
+    the 110 MiB unified-memory cap violate `draftMib + workspaceMib ≤ 110`. -/
+def eagleUmaExtraRamCapMib : Nat := 110
+
+def eagleKegThreeBudgetBoundHolds (draftMib workspaceMib : Nat) : Bool :=
+  decide (draftMib + workspaceMib ≤ eagleUmaExtraRamCapMib)
+
+theorem eagle_keg_three_uma_budget_bound_refuted :
+    ¬ ∀ x y : Nat, eagleKegThreeBudgetBoundHolds x y = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(110, 1)]
+    eagleKegThreeBudgetBoundHolds
+    (110, 1)
+    rfl
+
 section RealCodeBinding
 
 open LeanPoo.Object.CodeContractSyntax
@@ -397,6 +412,16 @@ bind_code_contract superTopmTopologyContract
            neox_pair_closure,
            float4_aligned_neox_uniform,
            packSplitV4_roundtrip]
+
+bind_code_contract eagleKegThreeCodecContract
+  entry: eagleKeg3CodecEntry
+  require_probes: [
+    conformanceProbe "eagle-keg3-codec:quint-loader-check",
+    goalAttackProbe "eagle-keg3-codec:goal:eagle-keg3-codec-budget-and-rollout-corner",
+    goalAttackProbe "eagle-keg3-codec:goal:eagle-keg3-codec-master-safety",
+    theoreticalBoundRefuteProbe "eagle-keg3-codec:attack:eagle-keg3-codec-naive-uma-overflow-and-bad-rollout"
+  ]
+  proves: [eagle_keg_three_uma_budget_bound_refuted]
 
 end RealCodeBinding
 

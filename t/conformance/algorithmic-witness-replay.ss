@@ -151,7 +151,11 @@
              '("naive-spoof-and-packed-mtl-preserve-sparse-moe-working-set-bound"
                "naive-full-cold-read-and-zombie-cut-match-law-thirty-hydration"
                "naive-unverified-slice-and-offset-splice-preserve-merkle-index-law"
-               "naive-prefix-split-and-misaligned-v4-preserve-neox-pair-closure"))
+               "naive-prefix-split-and-misaligned-v4-preserve-neox-pair-closure"
+               "naive-uma-overflow-and-unbounded-rollout-respect-keg3-budget-bound"
+               "naive-assistant-and-gaslight-turns-preserve-bitemporal-endorser-law"
+               "naive-unbounded-overflow-pruner-matches-circuit-breaker-convergence"
+               "naive-cfg-full-retry-dominates-delimited-clause-rollback-waste"))
      +EXT6-SHARD+)
     (else #f)))
 

@@ -42,7 +42,8 @@
       "epistemic-async-spill-radix-policy",
       "epistemic-topology-kv-tiered-eviction",
       "cross-turn-prefix-reload-policy",
-      "epistemic-merkle-range-hydration-policy"
+      "epistemic-merkle-range-hydration-policy",
+      "context-ledger"
     ]
   }
 }

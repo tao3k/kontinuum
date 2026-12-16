@@ -91,7 +91,10 @@
       "host-uma-process-lease",
       "byte-codec-endian-varint-and-bounds-safety",
       "epistemic-collapse-continuum-safety",
-      "host-uma-weight-profile"
+      "host-uma-weight-profile",
+      "depth-exit-waterfill-continuum-safety",
+      "host-thread-port-capability-and-lease-safety",
+      "nodecode-value-and-path-refutation-safety"
     ]
   }
 }

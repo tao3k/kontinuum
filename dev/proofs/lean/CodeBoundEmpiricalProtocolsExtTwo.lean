@@ -126,6 +126,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "super-topm-topology:goal:super-topm-topology-split-corner",
                      goalAttackProbe "super-topm-topology:goal:super-topm-topology-master-safety",
                      algebraicLawRefuteProbe "super-topm-topology:attack:super-topm-topology-naive-prefix-and-misaligned-v4"]
+  bind: eagleKegThreeCodecProtocol entry: eagleKeg3CodecEntry
+    require_probes: [conformanceProbe "eagle-keg3-codec:quint-loader-check",
+                     goalAttackProbe "eagle-keg3-codec:goal:eagle-keg3-codec-budget-and-rollout-corner",
+                     goalAttackProbe "eagle-keg3-codec:goal:eagle-keg3-codec-master-safety",
+                     theoreticalBoundRefuteProbe "eagle-keg3-codec:attack:eagle-keg3-codec-naive-uma-overflow-and-bad-rollout"]
+  bind: contextLedgerProtocol entry: contextLedgerEntry
+    require_probes: [conformanceProbe "context-ledger:quint-loader-check",
+                     goalAttackProbe "context-ledger:goal:context-ledger-proposer-endorser-corner",
+                     goalAttackProbe "context-ledger:goal:context-ledger-master-safety",
+                     algebraicLawRefuteProbe "context-ledger:attack:context-ledger-naive-assistant-and-gaslight-mutation"]
+  bind: exactLmHeadPrunerProtocol entry: exactLmheadPrunerEntry
+    require_probes: [conformanceProbe "exact-lmhead-pruner:quint-loader-check",
+                     goalAttackProbe "exact-lmhead-pruner:goal:exact-lmhead-pruner-breaker-corner",
+                     goalAttackProbe "exact-lmhead-pruner:goal:exact-lmhead-pruner-master-safety",
+                     theoreticalBoundRefuteProbe "exact-lmhead-pruner:attack:exact-lmhead-pruner-naive-unbounded-overflow-breaker"]
+  bind: contractDecoderDependentFuncsProtocol entry: contractDecoderDependentFuncsEntry
+    require_probes: [conformanceProbe "contract-decoder-dependent-funcs:quint-loader-check",
+                     goalAttackProbe "contract-decoder-dependent-funcs:goal:contract-decoder-dependent-funcs-rollback-corner",
+                     goalAttackProbe "contract-decoder-dependent-funcs:goal:contract-decoder-dependent-funcs-master-safety",
+                     optimizationRefuteProbe "contract-decoder-dependent-funcs:attack:contract-decoder-dependent-funcs-naive-cfg-retry-waste"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExtTwo

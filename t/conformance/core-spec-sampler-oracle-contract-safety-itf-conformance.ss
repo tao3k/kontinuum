@@ -133,6 +133,23 @@
                   (list (cons 2 500.0) (cons 0 +nan.0)) 0.8 0.9 0.05 3 1.2 0.2 0.1 77 3 2 #t)))
         (cf-assert-eq! "stoch-det" s1 s2)
         (cf-assert-true! "stoch-allowed" (fx< (vector-ref s1 0) 4)))
+      ;; Stochastic sampling must sample non-greedy tail tokens when top-p=1.0,
+      ;; and nucleus top-p=0.5 must strictly prune the tail when p0 > 0.5.
+      (let* ((two-logits '#(1.0 0.0))
+             (seen-tail-full?
+               (let lp ((st 0) (seen? #f))
+                 (if (fx>= st 24)
+                   seen?
+                   (let ((r (oracle-sample-logits-ex two-logits #f '() '() 1.0 1.0 0.0 0 1.0 0.0 0.0 42 st 0 #f)))
+                     (lp (fx+ st 1) (or seen? (fx= (vector-ref r 0) 1)))))))
+             (seen-tail-nuc?
+               (let lp ((st 0) (seen? #f))
+                 (if (fx>= st 24)
+                   seen?
+                   (let ((r (oracle-sample-logits-ex two-logits #f '() '() 1.0 0.5 0.0 0 1.0 0.0 0.0 42 st 0 #f)))
+                     (lp (fx+ st 1) (or seen? (fx= (vector-ref r 0) 1))))))))
+        (cf-assert-true! "stoch-full-samples-tail" seen-tail-full?)
+        (cf-assert-eq! "stoch-top-p-prunes-tail" seen-tail-nuc? #f))
       ;; Unsatisfiable mask -> -1
       (let ((u (oracle-sample-logits-ex logits '#u8(0 0 0 0 0) '() '() 0.0 1.0 0.0 0 1.0 0.0 0.0 1 0 0 #f)))
         (cf-assert-eq! "unsat-mask-neg1" (vector-ref u 0) -1))

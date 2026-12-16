@@ -90,7 +90,14 @@
       "tile-crucible-wave-schedule-solver-safety",
       "tokenizer-and-ternary-oracle-boundary-safety",
       "org-mrr-graphar-merkle-index",
-      "super-topm-topology"
+      "super-topm-topology",
+      "contract-decoder-objects-and-dfa-state-safety",
+      "core-spec-sampler-oracle-contract-safety",
+      "platform-profile-capability-and-routing-safety",
+      "tile-crucible-wave-boundary-and-drift-safety",
+      "eagle-keg3-codec",
+      "exact-lmhead-pruner",
+      "contract-decoder-dependent-funcs"
     ]
   }
 }

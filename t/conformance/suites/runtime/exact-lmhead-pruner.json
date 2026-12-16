@@ -1,0 +1,36 @@
+{
+  "name": "exact-lmhead-pruner",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/post-bandwidth-prose-moe/pruner_cegar_moe_lookahead_spec.qnt",
+  "main": "pruner_cegar_moe_lookahead_spec",
+  "sources": [
+    "runtime/decode/exact-lmhead-pruner.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/exact-lmhead-pruner-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "exact-lmhead-pruner-breaker-corner",
+      "predicate": "prunerFastPathCount >= 1 and prunerFullFallbackCount >= 1 and argmaxCorruptionCount == 0 and prunerGammaSoftcapMismatchCount == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "exact-lmhead-pruner-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "exact-lmhead-pruner-naive-unbounded-overflow-breaker"
+    }
+  ]
+}
