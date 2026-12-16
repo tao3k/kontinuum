@@ -45,6 +45,9 @@
   (struct-out epistemic-memory-query-result)
   (struct-out epistemic-dsl-ingest-receipt)
   epistemic-memory-session-open!
+  epistemic-memory-session-open-structured!
+  epistemic-memory-session-ensure-org-text!
+  epistemic-memory-session-org-materialized?
   epistemic-memory-session-append-entry!
   epistemic-memory-session-close-entry!
   epistemic-memory-session-ingest-llm-dsl!
@@ -62,15 +65,16 @@
   epistemic-memory-session-release!)
 
 (defstruct epistemic-memory-live-session
-  ((cut-session       : epistemic-causal-cut-session)
-   (evo-state         : epistemic-memory-evolution-state)
-   (rule-engine       : epistemic-homoiconic-rule-engine)
-   (hydration-receipt : org-dsl-hydration-receipt)
-   (org-text          : :string)
-   (source-id         : :string)
-   (reviser           : :t)
-   (emitter           : :t)
-   (controller        : :t))
+  ((cut-session        : epistemic-causal-cut-session)
+   (evo-state          : epistemic-memory-evolution-state)
+   (rule-engine        : epistemic-homoiconic-rule-engine)
+   (hydration-receipt  : org-dsl-hydration-receipt)
+   (org-text           : :string)
+   (org-ssot-loader    : :t)       ;; `#f` when materialized, or 0-arg thunk returning canonical `.org`
+   (source-id          : :string)
+   (reviser            : :t)
+   (emitter            : :t)
+   (controller         : :t))
   transparent: #t
   final: #t)
 
@@ -121,7 +125,75 @@
          (reng  (create-epistemic-homoiconic-rule-engine))
          (hrec  (ics-org-hydrate-homoiconic-dsl-ssot! reng org-text compiler: compiler)))
     (make-epistemic-memory-live-session
-      csess est reng hrec org-text source-id reviser emitter controller)))
+      csess est reng hrec org-text #f source-id reviser emitter controller)))
+
+;; Materialize deferred canonical `orgize` `.org` SSOT strictly on demand
+;; (`Theorem MK-2b`: bit-exact parity with eager `ics-sediment-hydrate-to-org-ssot`!).
+(def (epistemic-memory-session-ensure-org-text!
+       (msess : epistemic-memory-live-session)) => :string
+  (using (ms msess :- epistemic-memory-live-session)
+    (let ((ldr ms.org-ssot-loader))
+      (when (procedure? ldr)
+        (let ((doc (:- (ldr) :string)))
+          (set! ms.org-text doc)
+          (set! ms.org-ssot-loader #f)))
+      ms.org-text)))
+
+(def (epistemic-memory-session-org-materialized?
+       (msess : epistemic-memory-live-session)) => :boolean
+  (not (procedure? (epistemic-memory-live-session-org-ssot-loader msess))))
+
+;; Law 30 Direct Structured Cut Open (`Theorems MK-2a & MK-2b`):
+;; Mounts verified `(epistemic-org-graph, raw-text-by-id)` directly onto
+;; `epistemic-chat-causal-cut-open-graph!` with `0` eager `org-document-from-specs`
+;; and `0` eager `org-scan-projection-document` reparses! Re-verifies every
+;; rule descriptor `(list rule-id proposer endorser endorser-rank canonical-sexpr)`
+;; strictly through `StrictFourGateCompiler.` and retains `org-ssot-loader` for
+;; lossless on-demand `orgize` `.org` SSOT export/mutation.
+(def (epistemic-memory-session-open-structured!
+       (ekv : epistemic-chat-ics-emmu-kv)
+       (graph : epistemic-org-graph)
+       (raw-text-by-id : :t)
+       (org-ssot-loader : :procedure)
+       verified-rule-specs: (rule-specs : :list := '())
+       source-id:           (source-id : :string := "session/law30-direct-cut.org")
+       evo-ctrl-opt:        (evo-ctrl-opt #f)
+       reviser:             (reviser EpistemicMemoryBeliefReviser.)
+       emitter:             (emitter OrgHomoiconicRuleEmitter.)
+       controller:          (controller EpistemicMemorySelfEvolutionController.)
+       compiler:            (compiler StrictFourGateCompiler.))
+  => epistemic-memory-live-session
+  (let* ((csess (epistemic-chat-causal-cut-open-graph! ekv graph raw-text-by-id))
+         (est   (make-epistemic-memory-evolution-controller evo-ctrl-opt: evo-ctrl-opt))
+         (reng  (create-epistemic-homoiconic-rule-engine))
+         (adm-q 0)
+         (regrd 0)
+         (rej-n 0)
+         (rej-ids '()))
+    (for-each
+      (lambda (spec)
+        (let* ((rid   (list-ref spec 0))
+               (prop  (list-ref spec 1))
+               (endr  (list-ref spec 2))
+               (erank (list-ref spec 3))
+               (sexp  (list-ref spec 4)))
+          (let-values (((ok? _rsn _cal _verdict meta)
+                        (epistemic-rule-engine-admit-sexpr!
+                          reng sexp proposer: prop compiler: compiler)))
+            (if (not ok?)
+              (begin (set! rej-n (fx+ rej-n 1)) (set! rej-ids (cons rid rej-ids)))
+              (begin
+                (set! adm-q (fx+ adm-q 1))
+                (when (and (string? endr) (fx>= erank 3)
+                           (epistemic-rule-engine-endorse!
+                             reng (homoiconic-rule-meta-rule-id meta) endr
+                             rank: erank compiler: compiler))
+                  (set! regrd (fx+ regrd 1))))))))
+      rule-specs)
+    (let ((hrec (make-org-dsl-hydration-receipt
+                  (length rule-specs) adm-q regrd 0 rej-n (reverse rej-ids) '() '())))
+      (make-epistemic-memory-live-session
+        csess est reng hrec "" org-ssot-loader source-id reviser emitter controller))))
 
 ;; Non-destructively append a typed `memory-entry-descriptor` to `.org` SSOT strictly
 ;; via CLOS-MOP `orgize` AST (`0` sidecars), reload index, evaluate active rules + `DRed`.
@@ -134,7 +206,8 @@
        event-kind: (event-kind : :symbol := 'audit-query)
        tenant:     (tenant (make-default-ics-tenant-scope)))
   (using (ms msess :- epistemic-memory-live-session)
-    (let* ((updated-org (ics-org-append-memory-entry ms.org-text desc level: level emitter: ms.emitter)))
+    (let* ((base-org    (epistemic-memory-session-ensure-org-text! msess))
+           (updated-org (ics-org-append-memory-entry base-org desc level: level emitter: ms.emitter)))
       (set! ms.org-text updated-org)
       (epistemic-chat-causal-cut-reload-corpus! ms.cut-session updated-org source-id: ms.source-id)
       (let* ((idx  (epistemic-causal-cut-session-graph-index ms.cut-session))
@@ -171,8 +244,9 @@
        query-kt:     (query-kt : :fixnum := 202612151500)
        tenant:       (tenant (make-default-ics-tenant-scope)))
   (using (ms msess :- epistemic-memory-live-session)
-    (let ((updated-org (ics-org-close-headline-with-timestamp
-                         ms.org-text target-id closed-ts done-keyword: done-kw)))
+    (let* ((base-org    (epistemic-memory-session-ensure-org-text! msess))
+           (updated-org (ics-org-close-headline-with-timestamp
+                          base-org target-id closed-ts done-keyword: done-kw)))
       (set! ms.org-text updated-org)
       (epistemic-chat-causal-cut-reload-corpus! ms.cut-session updated-org source-id: ms.source-id)
       (let* ((idx   (epistemic-causal-cut-session-graph-index ms.cut-session))
@@ -217,7 +291,8 @@
         ((eq? (dsl-calibration-receipt-head-kind cal) 'org-workflow)
          (let-values (((_policy updated-org)
                        (ics-org-upsert-workflow-todo-header
-                         ms.org-text (dsl-calibration-receipt-parsed-form cal))))
+                         (epistemic-memory-session-ensure-org-text! msess)
+                         (dsl-calibration-receipt-parsed-form cal))))
            (set! ms.org-text updated-org)
            (epistemic-chat-causal-cut-reload-corpus! ms.cut-session updated-org source-id: ms.source-id)
            (make-epistemic-dsl-ingest-receipt
@@ -241,7 +316,7 @@
                #f 'rejected cal verdict)
              (let* ((rid (homoiconic-rule-meta-rule-id meta))
                     (upd (ics-org-append-homoiconic-rule
-                           ms.org-text meta
+                           (epistemic-memory-session-ensure-org-text! msess) meta
                            lifecycle: 'quarantined level: level emitter: ms.emitter)))
                (set! ms.org-text upd)
                (epistemic-chat-causal-cut-reload-corpus! ms.cut-session upd source-id: ms.source-id)
@@ -270,7 +345,8 @@
                  rank: rank golden-false-prunings: gfp compiler: compiler)))
       (when ok?
         (let ((upd (ics-org-update-homoiconic-rule-lifecycle
-                     ms.org-text rule-id 'active-persistent
+                     (epistemic-memory-session-ensure-org-text! msess)
+                     rule-id 'active-persistent
                      endorser: endorser endorser-rank: rank)))
           (set! ms.org-text upd)
           (epistemic-chat-causal-cut-reload-corpus! ms.cut-session upd source-id: ms.source-id)))
@@ -284,7 +360,8 @@
     (let ((ok? (epistemic-rule-engine-refute! ms.rule-engine rule-id)))
       (when ok?
         (let ((upd (ics-org-update-homoiconic-rule-lifecycle
-                     ms.org-text rule-id 'excised-zero-byte)))
+                     (epistemic-memory-session-ensure-org-text! msess)
+                     rule-id 'excised-zero-byte)))
           (set! ms.org-text upd)
           (epistemic-chat-causal-cut-reload-corpus! ms.cut-session upd source-id: ms.source-id)))
       ok?)))
@@ -296,6 +373,7 @@
   (using (ms msess :- epistemic-memory-live-session)
     (let ((excised (epistemic-rule-engine-gc! ms.rule-engine max-idle-epochs: max-idle)))
       (when (fx> excised 0)
+        (epistemic-memory-session-ensure-org-text! msess)
         (let ((reg (epistemic-homoiconic-rule-engine-registry ms.rule-engine)))
           (for-each
             (lambda (meta)
@@ -420,7 +498,7 @@
 
 (def (epistemic-memory-session-export-org-ssot
        (msess : epistemic-memory-live-session)) => :string
-  (epistemic-memory-live-session-org-text msess))
+  (epistemic-memory-session-ensure-org-text! msess))
 
 (def (epistemic-memory-session-release! (msess : epistemic-memory-live-session)) => :void
   (epistemic-chat-causal-cut-release! (epistemic-memory-live-session-cut-session msess)))
@@ -433,6 +511,9 @@
   zero-lossy-summary?:    #t
   zero-prompt-injection?: #t
   open!:                  epistemic-memory-session-open!
+  open-structured!:       epistemic-memory-session-open-structured!
+  ensure-org-text!:       epistemic-memory-session-ensure-org-text!
+  org-materialized?:      epistemic-memory-session-org-materialized?
   append-entry!:          epistemic-memory-session-append-entry!
   close-entry!:           epistemic-memory-session-close-entry!
   ingest-llm-dsl!:        epistemic-memory-session-ingest-llm-dsl!

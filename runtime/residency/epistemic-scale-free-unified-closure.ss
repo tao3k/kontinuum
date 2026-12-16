@@ -441,7 +441,7 @@
            (msess  p.memory-sess-opt)
            (org-s  (or org-text-opt
                        (and (epistemic-memory-live-session? msess)
-                            (epistemic-memory-live-session-org-text
+                            (epistemic-memory-session-export-org-ssot
                               (:- msess epistemic-memory-live-session)))
                        ""))
            (rev-ret (if (epistemic-memory-live-session? msess)

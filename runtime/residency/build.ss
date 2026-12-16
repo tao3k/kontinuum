@@ -406,5 +406,6 @@
         "epistemic-topology-kv-tiered-eviction-closure"
         "epistemic-cross-turn-async-reload-worker"
         "epistemic-cross-turn-prefix-reload-closure"
+        "epistemic-merkle-direct-hydration-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

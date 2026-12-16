@@ -41,12 +41,13 @@ import QuintProjection.IcsAsyncKontslbSpillPipelineTenMillionSpec
 import QuintProjection.IcsTopologyCertifiedKvAndTieredHostEvictionSpec
 import QuintProjection.IcsCrossTurnPrefixAsyncReloadTieringSpec
 import QuintProjection.IcsCrossProcessUmaWindowServerGuardSpec
+import QuintProjection.IcsMerkleRangeColdHydrationSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (42/42 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (43/43 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -221,6 +222,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_cross_process_uma_windowserver_guard_spec.qnt"
       "ics_cross_process_uma_windowserver_guard_spec"
-      (fun _ => IcsCrossProcessUmaWindowServerGuard.artifact) ]
+      (fun _ => IcsCrossProcessUmaWindowServerGuard.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_merkle_range_cold_hydration_spec.qnt"
+      "ics_merkle_range_cold_hydration_spec"
+      (fun _ => IcsMerkleRangeColdHydration.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
