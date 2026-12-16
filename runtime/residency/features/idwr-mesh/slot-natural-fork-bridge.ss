@@ -33,7 +33,7 @@
                  natural-fork-corouter-admissible?
                  natural-fork-stream-cursor-step
                  natural-fork-stratum-anchor-blocks
-                 natural-fork-radix-prefix-reusable?
+                 natural-fork-spine-prefix-reusable?
                  natural-fork-trigger-b-frontier-valid?
                  natural-fork-update-tail-newlines
                  natural-fork-trigger-b-join-separator)
@@ -167,7 +167,7 @@
       (with-catch
         (lambda (e) (%record-fault! "sync-stratum-anchors" e) 0)
         (lambda ()
-          (let* ((eff-pfx (if (natural-fork-radix-prefix-reusable?
+          (let* ((eff-pfx (if (natural-fork-spine-prefix-reusable?
                                 req-slot live-slot req-epoch live-epoch prefix-toks total-toks evict-pending?)
                             prefix-toks
                             0))

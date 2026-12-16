@@ -36,8 +36,8 @@
                  trace-jit-wave-bridge? trace-jit-bridge-stats)
         (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
                  graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses)
-        (only-in "slot-radix-prefix-ledger.ss"
-                 slot-radix-prefix-ledger? slot-radix-prefix-ledger-stats))
+        (only-in "slot-spine-slab-ledger.ss"
+                 slot-spine-slab-ledger? slot-spine-slab-ledger-stats))
 
 (export
   worker-collect-acceleration-json
@@ -172,8 +172,8 @@
                          ("reused_live_root" (and (vector-ref nf-opt 6) #t))
                          ("re_prefill_tokens" (vector-ref nf-opt 7)))
                    #f))
-         (rl-h   (if (slot-radix-prefix-ledger? rl-opt)
-                   (let ((st (slot-radix-prefix-ledger-stats rl-opt)))
+         (sl-h   (if (slot-spine-slab-ledger? rl-opt)
+                   (let ((st (slot-spine-slab-ledger-stats rl-opt)))
                      (hash ("branches_tracked" (%alist-ref st 'branches-tracked 0))
                            ("max_branches" (%alist-ref st 'max-branches 16))
                            ("lcp_hits" (%alist-ref st 'lcp-hits 0))
@@ -185,7 +185,9 @@
                            ("slab_host_mb" (%round2 (%alist-ref st 'slab-host-mb 0.0)))
                            ("slab_spills" (%alist-ref st 'slab-spills 0))
                            ("slab_restores" (%alist-ref st 'slab-restores 0))
-                           ("slab_tokens_saved" (%alist-ref st 'slab-tokens-saved 0))))
+                           ("slab_tokens_saved" (%alist-ref st 'slab-tokens-saved 0))
+                           ("slab_zero_drift_certified" (%alist-ref st 'slab-zero-drift-certified 0))
+                           ("slab_drift_rejects" (%alist-ref st 'slab-drift-rejects 0))))
                    #f))
          (root   (hash ("active_layers" layers)
                        ("weight_wiring" wire-h)
@@ -198,7 +200,7 @@
     (when tape-h (hash-put! root "tape_cache" tape-h))
     (when cmor-h (hash-put! root "certificate_morph" cmor-h))
     (when nf-h   (hash-put! root "natural_fork" nf-h))
-    (when rl-h   (hash-put! root "radix_ledger" rl-h))
+    (when sl-h   (hash-put! root "spine_slab_ledger" sl-h))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

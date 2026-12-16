@@ -25,7 +25,7 @@
                  trace-jit-slot-scope-valid?)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy
                  +dyadic-prefill-max-chunk+)
-        "weight-wiring-scheduler.ss" "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-radix-prefix-ledger.ss"
+        "weight-wiring-scheduler.ss" "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-spine-slab-ledger.ss"
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -59,7 +59,7 @@
   (struct-out full-rt-worker-ctx) make-full-rt-worker-state full-rt-worker-active? full-rt-worker-close!
   full-rt-worker-evict-prefix-cache! full-rt-worker-prefix-stats full-rt-worker-release-prefix-locked!
   full-rt-worker-drain-evict-locked! full-rt-select-prefix-reuse-strategy full-rt-worker-begin-chat-lcp-locked!
-  full-rt-worker-sync-radix-anchors-locked! full-rt-worker-invalidate-trace-jit-locked!
+  full-rt-worker-sync-spine-anchors-locked! full-rt-worker-invalidate-trace-jit-locked!
   full-rt-worker-ensure-trace-jit-locked! full-rt-worker-cancel-and-drain-prefetch-locked!
   full-rt-worker-spawn-weight-wiring-locked! full-rt-worker-resume-weight-wiring-locked!
   full-rt-worker-wiring-stats full-rt-worker-upgrade-arena-locked! full-rt-worker-run-span-first-stream!
@@ -104,7 +104,7 @@
    wiring
    actuator
    mimo-gdn-pool
-   radix-ledger)
+   spine-slab-ledger)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -116,7 +116,7 @@
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
-      (create-weight-wiring-state) #f #f (create-slot-radix-prefix-ledger 16))))
+      (create-weight-wiring-state) #f #f (create-slot-spine-slab-ledger 16))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -158,7 +158,7 @@
       (set! (full-rt-worker-ctx-eph-tail-nt st) -1)
       (set! (full-rt-worker-ctx-eph-tail-th st) -1))
     (when count-evict?
-      (slot-radix-prefix-ledger-clear! (full-rt-worker-ctx-radix-ledger st))
+      (slot-spine-slab-ledger-clear! (full-rt-worker-ctx-spine-slab-ledger st))
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
       (when (full-rt-worker-ctx-rt st)
@@ -260,7 +260,7 @@
           (let ((tenc (and w.rt (make-metal-tape-encoder (model-session-graph w.rt)))))
             (%full-rt-span-cleanup-step! "free-c4-stack" (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
           (set! w.c4-stack #f))
-        (slot-radix-prefix-ledger-clear! w.radix-ledger)
+        (slot-spine-slab-ledger-clear! w.spine-slab-ledger)
         (slot-natural-fork-release-pool! w.mimo-gdn-pool)
         (set! w.mimo-gdn-pool #f)
         (set! w.actuator #f)
@@ -356,13 +356,14 @@
                 (lambda ()
                   (with-prefill-chunk-cap +dyadic-prefill-max-chunk+
                     (lambda ()
-                      (slot-radix-prefix-ledger-maybe-spill-live!
-                        (full-rt-worker-ctx-radix-ledger w) prog rl-slot rl-slot rl-ack
-                        nominal? live-ok? rl-evp? has-rec? eph-tail live-toks (full-rt-worker-ctx-live-kv-len w) live-lcp)
-                      (let ((pool (model-session-gdn-pool rt))
-                            (slab-k (slot-radix-prefix-ledger-try-restore-slab!
-                                      (full-rt-worker-ctx-radix-ledger w) prog rl-slot rl-ack rl-evp?
-                                      pids n-pids best-live has-rec?)))
+                      (let ((pool (model-session-gdn-pool rt)))
+                        (slot-spine-slab-ledger-maybe-spill-branch!
+                          (full-rt-worker-ctx-spine-slab-ledger w) prog pool rl-slot rl-slot rl-ack
+                          nominal? live-ok? rl-evp? has-rec? eph-tail live-toks (full-rt-worker-ctx-live-kv-len w) live-lcp
+                          (full-rt-worker-ctx-mt-slot-id w) (full-rt-worker-ctx-mt-slot-epoch w) (full-rt-worker-ctx-mt-pf-toks w) pids best-live)
+                        (let ((slab-k (slot-spine-slab-ledger-try-restore-slab!
+                                        (full-rt-worker-ctx-spine-slab-ledger w) prog rl-slot rl-ack rl-evp?
+                                        pids n-pids best-live has-rec?)))
                         (cond
                           ((fx> slab-k 0)
                            (%frt-ack-super32-rewind! w 0)
@@ -437,7 +438,7 @@
                            (full-rt-worker-release-prefix-locked! w #f)
                            (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
                            (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))))
+                             (cons (:- tot :fixnum) (:- sv :fixnum))))))))))
                 (lambda (_deny) (cons -99 0))
                 #f 'primary-gen #f wbox))
              (ntok (:- (car res) :fixnum))
@@ -723,23 +724,23 @@
     (values (vector gtoks gwvs r2acc r2acc tau100 sp-ms)
             (not (fx= (atomic-fxbox-ref brk-b (memory-order acquire)) 0)))))
 
-;; Fail-closed cross-model Trace-JIT & Law 26 Radix-Prefix invalidation on slot hot-swap.
+;; Fail-closed cross-model Trace-JIT & Law 26 Stratum-Spine Slab invalidation on slot hot-swap.
 (def (full-rt-worker-invalidate-trace-jit-locked! (st : full-rt-worker-ctx)) => :void
-  (slot-radix-prefix-ledger-clear! (full-rt-worker-ctx-radix-ledger st))
+  (slot-spine-slab-ledger-clear! (full-rt-worker-ctx-spine-slab-ledger st))
   (set! (full-rt-worker-ctx-trace-jit st) #f)
   (set! (full-rt-worker-ctx-trace-jit-slot st) 0)
   (set! (full-rt-worker-ctx-trace-jit-vocab st) 0)
   (void))
 
-;; Law 25/26 multi-branch Host-RAM radix-prefix & stratum Super32 anchor sync (`SAC-22`/`SAC-25`).
-(def (full-rt-worker-sync-radix-anchors-locked!
+;; Law 25/26 multi-branch Host-RAM stratum-spine & Super32 anchor sync (`SAC-22`/`SAC-25`).
+(def (full-rt-worker-sync-spine-anchors-locked!
        (st : full-rt-worker-ctx) (req-slot : :fixnum) (saved-toks : :fixnum) (total-toks : :fixnum)) => :fixnum
   (let* ((rt   (full-rt-worker-ctx-rt st))
          (pids (if rt (model-session-last-prompt-ids rt) '()))
          (ack  (full-rt-worker-ctx-prefix-evict-ack st))
          (evp? (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b st) (memory-order acquire)) :fixnum) ack))))
-    (slot-radix-prefix-ledger-sync-anchors!
-      (full-rt-worker-ctx-radix-ledger st) (full-rt-worker-ctx-c4-stack st)
+    (slot-spine-slab-ledger-sync-anchors!
+      (full-rt-worker-ctx-spine-slab-ledger st) (full-rt-worker-ctx-c4-stack st)
       req-slot (full-rt-worker-ctx-active-slot st) ack ack
       (if (list? pids) pids '())
       (list (length (full-rt-worker-ctx-prefix-pf-toks st)) (length (full-rt-worker-ctx-mt-pf-toks st)))
@@ -794,7 +795,6 @@
                      c4 prog tenc active-turns avail-ram-mb floor-ram-mb
                      allow-sync-pack?: #t swap-used-mb: swap-used-mb pressure-level: pressure-level)))
         (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
-        (slot-natural-fork-enable-pruner-quiescent! (full-rt-worker-ctx-actuator st) active-turns avail-ram-mb floor-ram-mb)
-        (slot-prewarm-after-upgrade! prog tenc c4 up? gdn-pool-opt: pool)
-        up?)
+        (let ((prn? (slot-natural-fork-enable-pruner-quiescent! (full-rt-worker-ctx-actuator st) active-turns avail-ram-mb floor-ram-mb)))
+          (slot-prewarm-after-upgrade! prog tenc c4 up? gdn-pool-opt: pool pruner-enabled?: prn?)) up?)
       #f)))

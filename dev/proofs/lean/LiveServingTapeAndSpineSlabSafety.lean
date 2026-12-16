@@ -2,11 +2,11 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Namespace: Proofs.Lean.Runtime.LiveServingTapeAndRadixLedger
-  Feature:   LiveServingTapeAndRadixLedgerSafety
+  Namespace: Proofs.Lean.Runtime.LiveServingTapeAndSpineSlab
+  Feature:   LiveServingTapeAndSpineSlabSafety
 
   Unbounded universal safety proofs and kernel-verified `BackwardSearch`
-  reverse-thinking refutation for Constitutional `54.02` + Law 26 live serving:
+  reverse-thinking refutation for Constitutional `54.02` + Law 26/27/28 live serving:
     1. `SAC-23` (`tape-handle-rebind-admissible?`): O(1) `stage-slot = 0 -> 1`
        compiled tape-template handle rebind cloning requires positive dispatch
        count, complete 256B backing buffer, and pairwise-disjoint non-negative
@@ -15,15 +15,15 @@
        mid-stream natural-fork frontier-token commit fails closed on unlatched
        state, `< 2` headings, negative/EOS frontier token, `< 48` remaining
        budget, or zero observed `B = 1` tokens.
-    3. `SAC-25` (`radix-ledger-branch-lookup-admissible?`): Constitutional
-       Law 26 (`RC-1c`/`RC-1d`) live multi-branch Host-RAM radix-prefix ledger
-       fails closed on cross-slot/cross-epoch mismatch, pending eviction,
+    3. `SAC-25` (`spine-ledger-branch-lookup-admissible?`): Constitutional
+       Law 26 (`RC-1c`/`RC-1d`) live multi-branch Host-RAM stratum-spine slab
+       ledger fails closed on cross-slot/cross-epoch mismatch, pending eviction,
        out-of-bounds LCP, or branch-table occupancy overflow (`cross-scope-hits = 0`).
-    4. `SAC-28a` (`radix-slab-spill-admissible?`) & `SAC-28b`
-       (`radix-slab-restore-admissible?`): Constitutional Law 26/27 GPU-zero
-       Host-RAM branch-divergence KV+GDN slab spill & 1-CB direct-to-live restore
-       enforce nominal-pressure-only spill, Maxwell's Demon divergence & gain
-       guards, bounded Host-RAM caps, strict `(slot, epoch)` isolation, and
+    4. `SAC-28a` (`spine-slab-spill-admissible?`) & `SAC-28b`
+       (`spine-slab-restore-admissible?`): Constitutional Law 26/27 GPU-zero
+       Host-RAM branch-divergence KV+GDN spine-slab spill & 1-CB direct-to-live
+       restore enforce nominal-pressure-only spill, Maxwell's Demon divergence &
+       gain guards, bounded Host-RAM caps, strict `(slot, epoch)` isolation, and
        `0-ULP` recurrent GDN / SWA rewind safety (`[RED-NEG 97]`, `ZP-1c`).
     5. `SAC-29` (`natural-fork-trigger-b-join-separator`): `Trigger-B` mid-stream
        join separator emits `""` when `tailNl ≥ 2`, `"\n"` when `tailNl = 1`,
@@ -32,7 +32,7 @@
 
 import LeanPoo.Verification.BackwardSearch
 
-namespace Kontinuum.LiveServingTapeAndRadixLedger
+namespace Kontinuum.LiveServingTapeAndSpineSlab
 
 open LeanPoo.Verification
 
@@ -73,8 +73,8 @@ def naturalForkTriggerBFrontierValid
   decide (remToks ≥ 48) &&
   decide (observedCount > 0)
 
-/-- Pure model of Law 26 `radix-ledger-branch-lookup-admissible?` (`SAC-25`). -/
-def radixLedgerBranchLookupAdmissible
+/-- Pure model of Law 26 `spine-ledger-branch-lookup-admissible?` (`SAC-25`). -/
+def spineLedgerBranchLookupAdmissible
     (reqSlot entrySlot reqEpoch entryEpoch entryLcp totalToks : Nat)
     (evictPending : Bool) (maxBranches activeBranches : Nat) : Bool :=
   decide (reqSlot > 0) &&
@@ -86,8 +86,8 @@ def radixLedgerBranchLookupAdmissible
   decide (maxBranches > 0) &&
   decide (activeBranches ≤ maxBranches)
 
-/-- Pure model of Law 26/27 `radix-slab-spill-admissible?` (`SAC-28a`). -/
-def radixSlabSpillAdmissible
+/-- Pure model of Law 26/27 `spine-slab-spill-admissible?` (`SAC-28a`). -/
+def spineSlabSpillAdmissible
     (nominal liveOk ooppCompacted evictPending hasRecur : Bool)
     (ephTail liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge : Nat) : Bool :=
   nominal &&
@@ -104,8 +104,8 @@ def radixSlabSpillAdmissible
   decide (slabBytes ≤ maxSingleBytes) &&
   decide (maxSingleBytes ≤ maxTotalBytes)
 
-/-- Pure model of Law 26/27 `radix-slab-restore-admissible?` (`SAC-28b`). -/
-def radixSlabRestoreAdmissible
+/-- Pure model of Law 26/27 `spine-slab-restore-admissible?` (`SAC-28b`). -/
+def spineSlabRestoreAdmissible
     (reqSlot entrySlot reqEpoch entryEpoch : Nat)
     (evictPending hasRecur rewindable : Bool)
     (slabLen lcpLen liveReuseLen totalToks minRestoreToks : Nat) : Bool :=
@@ -202,28 +202,28 @@ theorem natural_fork_trigger_b_frontier_sound
     unfold naturalForkTriggerBFrontierValid
     simp [hR, hH, hT, hE, hRem, hObs]
 
-/-- Theorem SAC-25 (Law 26 `RC-1c`/`RC-1d` Bounded Multi-Branch Radix Ledger Isolation):
-`radixLedgerBranchLookupAdmissible` strictly enforces zero cross-slot or
+/-- Theorem SAC-25 (Law 26 `RC-1c`/`RC-1d` Bounded Multi-Branch Stratum-Spine Ledger Isolation):
+`spineLedgerBranchLookupAdmissible` strictly enforces zero cross-slot or
 cross-epoch bleed, zero reuse during pending eviction, positive bounded LCP,
 and bounded host-RAM branch table occupancy (`activeBranches ≤ maxBranches`). -/
-theorem radix_ledger_branch_lookup_isolated_and_bounded
+theorem spine_ledger_branch_lookup_isolated_and_bounded
     (reqSlot entrySlot reqEpoch entryEpoch entryLcp totalToks : Nat)
     (evictPending : Bool) (maxBranches activeBranches : Nat) :
     ((reqSlot = 0 ∨ reqSlot ≠ entrySlot ∨ reqEpoch ≠ entryEpoch ∨
       entryLcp = 0 ∨ entryLcp > totalToks ∨ evictPending = true ∨
       maxBranches = 0 ∨ activeBranches > maxBranches) →
-      radixLedgerBranchLookupAdmissible
+      spineLedgerBranchLookupAdmissible
         reqSlot entrySlot reqEpoch entryEpoch entryLcp totalToks
         evictPending maxBranches activeBranches = false) ∧
     ((reqSlot > 0 ∧ reqSlot = entrySlot ∧ reqEpoch = entryEpoch ∧
       entryLcp > 0 ∧ entryLcp ≤ totalToks ∧ evictPending = false ∧
       maxBranches > 0 ∧ activeBranches ≤ maxBranches) →
-      radixLedgerBranchLookupAdmissible
+      spineLedgerBranchLookupAdmissible
         reqSlot entrySlot reqEpoch entryEpoch entryLcp totalToks
         evictPending maxBranches activeBranches = true) := by
   constructor
   · intro h
-    unfold radixLedgerBranchLookupAdmissible
+    unfold spineLedgerBranchLookupAdmissible
     rcases h with rfl | hSl | hEp | rfl | hGt | rfl | rfl | hOv
     · simp
     · simp [hSl]
@@ -237,12 +237,12 @@ theorem radix_ledger_branch_lookup_isolated_and_bounded
       simp [hNot]
   · intro ⟨hPos, hSl, hEp, hLcp, hLe, hEv, hMax, hAct⟩
     subst hSl
-    unfold radixLedgerBranchLookupAdmissible
+    unfold spineLedgerBranchLookupAdmissible
     simp [hPos, hEp, hLcp, hLe, hEv, hMax, hAct]
 
 /-! ## 3. Kernel-Verified `BackwardSearch` Reverse-Thinking Refutation -/
 
-inductive TapeRadixState where
+inductive TapeSpineState where
   | idle
   | safeLiveServing
   | badAliasedHandleRebind
@@ -250,7 +250,7 @@ inductive TapeRadixState where
   | badCrossScopeBranchBleed
   deriving DecidableEq, Repr
 
-inductive TapeRadixAction where
+inductive TapeSpineAction where
   | legacyAliasedRebind
   | legacyFreezeFrontierOnLatch
   | legacyCrossScopeBranchLookup
@@ -259,89 +259,89 @@ inductive TapeRadixAction where
   | safeBoundedScopedBranchLookup
   deriving DecidableEq, Repr
 
-def legacyTapeRadixStepRel : TapeRadixState → TapeRadixAction → TapeRadixState → Prop
+def legacyTapeSpineStepRel : TapeSpineState → TapeSpineAction → TapeSpineState → Prop
   | .idle, .legacyAliasedRebind,          .badAliasedHandleRebind        => True
   | .idle, .legacyFreezeFrontierOnLatch,  .badTriggerBBurstFrontierDrift => True
   | .idle, .legacyCrossScopeBranchLookup, .badCrossScopeBranchBleed      => True
   | _, _, _ => False
 
-def legacyTapeRadixPreds : TapeRadixState → List (TapeRadixAction × TapeRadixState)
+def legacyTapeSpinePreds : TapeSpineState → List (TapeSpineAction × TapeSpineState)
   | .badAliasedHandleRebind        => [(.legacyAliasedRebind, .idle)]
   | .badTriggerBBurstFrontierDrift => [(.legacyFreezeFrontierOnLatch, .idle)]
   | .badCrossScopeBranchBleed      => [(.legacyCrossScopeBranchLookup, .idle)]
   | _ => []
 
-def legacyTapeRadixSys : BackwardSystem TapeRadixState TapeRadixAction where
+def legacyTapeSpineSys : BackwardSystem TapeSpineState TapeSpineAction where
   isInit := fun s => decide (s = .idle)
-  stepRel := legacyTapeRadixStepRel
-  predecessors := legacyTapeRadixPreds
+  stepRel := legacyTapeSpineStepRel
+  predecessors := legacyTapeSpinePreds
   pred_sound := by
     intro s a prev hMem
-    cases s <;> simp [legacyTapeRadixPreds] at hMem
+    cases s <;> simp [legacyTapeSpinePreds] at hMem
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
 
-def safeTapeRadixStepRel : TapeRadixState → TapeRadixAction → TapeRadixState → Prop
+def safeTapeSpineStepRel : TapeSpineState → TapeSpineAction → TapeSpineState → Prop
   | .idle, .safeBijectiveStageSlotClone,   .safeLiveServing => True
   | .idle, .safeTrackLatestBurstFrontier,  .safeLiveServing => True
   | .idle, .safeBoundedScopedBranchLookup, .safeLiveServing => True
   | _, _, _ => False
 
-def safeTapeRadixPreds : TapeRadixState → List (TapeRadixAction × TapeRadixState)
+def safeTapeSpinePreds : TapeSpineState → List (TapeSpineAction × TapeSpineState)
   | .safeLiveServing =>
       [(.safeBijectiveStageSlotClone, .idle),
        (.safeTrackLatestBurstFrontier, .idle),
        (.safeBoundedScopedBranchLookup, .idle)]
   | _ => []
 
-def safeTapeRadixSys : BackwardSystem TapeRadixState TapeRadixAction where
+def safeTapeSpineSys : BackwardSystem TapeSpineState TapeSpineAction where
   isInit := fun s => decide (s = .idle)
-  stepRel := safeTapeRadixStepRel
-  predecessors := safeTapeRadixPreds
+  stepRel := safeTapeSpineStepRel
+  predecessors := safeTapeSpinePreds
   pred_sound := by
     intro s a prev hMem
-    cases s <;> simp [safeTapeRadixPreds] at hMem
+    cases s <;> simp [safeTapeSpinePreds] at hMem
     rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
 
 /-- Theorem SAC-26 (Reverse-Thinking Refutation): Kernel `backwardSearch`
 constructively synthesizes counterexample `AttackTrace`s reaching aliased
 stage-slot handle rebind, `Trigger-B` burst frontier-token drift, and
-cross-scope Law 26 radix branch bleed. -/
-theorem legacy_tape_radix_refuted_by_backward_search :
-    (∃ tr, backwardSearch legacyTapeRadixSys [.badAliasedHandleRebind] 4 16 = .refuted tr) ∧
-    (∃ tr, backwardSearch legacyTapeRadixSys [.badTriggerBBurstFrontierDrift] 4 16 = .refuted tr) ∧
-    (∃ tr, backwardSearch legacyTapeRadixSys [.badCrossScopeBranchBleed] 4 16 = .refuted tr) := by
+cross-scope Law 26 stratum-spine branch bleed. -/
+theorem legacy_tape_spine_refuted_by_backward_search :
+    (∃ tr, backwardSearch legacyTapeSpineSys [.badAliasedHandleRebind] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyTapeSpineSys [.badTriggerBBurstFrontierDrift] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyTapeSpineSys [.badCrossScopeBranchBleed] 4 16 = .refuted tr) := by
   exact ⟨⟨{ initial := .idle, steps := [(.legacyAliasedRebind, .badAliasedHandleRebind)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacyFreezeFrontierOnLatch, .badTriggerBBurstFrontierDrift)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacyCrossScopeBranchLookup, .badCrossScopeBranchBleed)] }, rfl⟩⟩
 
 /-- Theorem SAC-27 (Safe Exhaustion): Kernel `backwardSearch` exhausts ALL 3
 bad states under the enforced SSOT safe system with ZERO reachable attacks. -/
-theorem safe_tape_radix_exhausts_all_bad_states :
-    backwardSearch safeTapeRadixSys
+theorem safe_tape_spine_exhausts_all_bad_states :
+    backwardSearch safeTapeSpineSys
       [.badAliasedHandleRebind, .badTriggerBBurstFrontierDrift, .badCrossScopeBranchBleed] 4 16 =
     .exhausted 3 := rfl
 
 /-! ## 4. Unbounded Universal Safety Theorems for Law 26/27 Host-RAM Slabs & Trigger-B Join (`SAC-28..30`) -/
 
 /-- Theorem SAC-28a (Law 26/27 Branch-Divergence Spill Safety & Maxwell's Demon Guard):
-`radixSlabSpillAdmissible` fails closed under non-nominal pressure, unaligned/compacted KV,
+`spineSlabSpillAdmissible` fails closed under non-nominal pressure, unaligned/compacted KV,
 pending eviction, recurrent ephemeral-tail pollution (`hasRecur = true ∧ ephTail > 0`),
 linear continuation (`liveKvLen < liveLcp + minDiverge`), or Host-RAM budget violation;
 and whenever admitted, guarantees bounded Host-RAM (`slabBytes ≤ maxTotalBytes`),
 genuine branch divergence, and zero recurrent ephemeral-tail waste. -/
-theorem radix_slab_spill_bounded_and_divergent
+theorem spine_slab_spill_bounded_and_divergent
     (nominal liveOk ooppCompacted evictPending hasRecur : Bool)
     (ephTail liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge : Nat) :
     ((nominal = false ∨ liveOk = false ∨ ooppCompacted = true ∨ evictPending = true ∨
       (hasRecur = true ∧ ephTail > 0) ∨
       liveKvLen < minToks ∨ liveKvLen < liveLcp + minDiverge ∨
       slabBytes = 0 ∨ slabBytes > maxSingleBytes ∨ maxSingleBytes > maxTotalBytes) →
-      radixSlabSpillAdmissible
+      spineSlabSpillAdmissible
         nominal liveOk ooppCompacted evictPending hasRecur ephTail
         liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge = false) ∧
-    (radixSlabSpillAdmissible
+    (spineSlabSpillAdmissible
         nominal liveOk ooppCompacted evictPending hasRecur ephTail
         liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge = true →
       nominal = true ∧ ooppCompacted = false ∧ evictPending = false ∧
@@ -349,7 +349,7 @@ theorem radix_slab_spill_bounded_and_divergent
       liveKvLen ≥ liveLcp + minDiverge ∧ slabBytes ≤ maxTotalBytes) := by
   constructor
   · intro h
-    unfold radixSlabSpillAdmissible
+    unfold spineSlabSpillAdmissible
     rcases h with rfl | rfl | rfl | rfl | ⟨rfl, hEph⟩ | hMin | hDiv | rfl | hSb | hTot
     · simp
     · simp
@@ -367,27 +367,27 @@ theorem radix_slab_spill_bounded_and_divergent
     · have hNot : ¬ (maxSingleBytes ≤ maxTotalBytes) := by omega
       simp [hNot]
   · intro hAdmit
-    unfold radixSlabSpillAdmissible at hAdmit
+    unfold spineSlabSpillAdmissible at hAdmit
     simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hAdmit
     rcases hAdmit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNom, _⟩, hComp⟩, hEv⟩, hRec⟩, _⟩, _⟩, _⟩, hDiv⟩, _⟩, _⟩, hSb⟩, hTot⟩
     exact ⟨hNom, hComp, hEv, hRec, hDiv, by omega⟩
 
 /-- Theorem SAC-28b (Law 26/27 `0-ULP` Host-RAM Slab Restore Soundness & `[RED-NEG 97]` GDN Safety):
-`radixSlabRestoreAdmissible` strictly rejects cross-slot/cross-epoch access, pending eviction,
+`spineSlabRestoreAdmissible` strictly rejects cross-slot/cross-epoch access, pending eviction,
 non-improving restore (`lcpLen ≤ liveReuseLen`), full-prompt saturation (`lcpLen ≥ totalToks`),
 ANY recurrent GDN rewind (`hasRecur = true ∧ lcpLen < slabLen`), and ANY non-rewindable SWA
 tail rewind (`rewindable = false ∧ lcpLen < slabLen`). -/
-theorem radix_slab_restore_isolated_and_zero_ulp_exact
+theorem spine_slab_restore_isolated_and_zero_ulp_exact
     (reqSlot entrySlot reqEpoch entryEpoch : Nat)
     (evictPending hasRecur rewindable : Bool)
     (slabLen lcpLen liveReuseLen totalToks minRestoreToks : Nat) :
     ((reqSlot = 0 ∨ reqSlot ≠ entrySlot ∨ reqEpoch ≠ entryEpoch ∨ evictPending = true ∨
       lcpLen ≤ liveReuseLen ∨ lcpLen ≥ totalToks ∨ lcpLen > slabLen ∨
       (hasRecur = true ∧ lcpLen < slabLen) ∨ (rewindable = false ∧ lcpLen < slabLen)) →
-      radixSlabRestoreAdmissible
+      spineSlabRestoreAdmissible
         reqSlot entrySlot reqEpoch entryEpoch evictPending hasRecur rewindable
         slabLen lcpLen liveReuseLen totalToks minRestoreToks = false) ∧
-    (radixSlabRestoreAdmissible
+    (spineSlabRestoreAdmissible
         reqSlot entrySlot reqEpoch entryEpoch evictPending hasRecur rewindable
         slabLen lcpLen liveReuseLen totalToks minRestoreToks = true →
       reqSlot = entrySlot ∧ reqEpoch = entryEpoch ∧ evictPending = false ∧
@@ -395,7 +395,7 @@ theorem radix_slab_restore_isolated_and_zero_ulp_exact
       (lcpLen = slabLen ∨ (hasRecur = false ∧ rewindable = true))) := by
   constructor
   · intro h
-    unfold radixSlabRestoreAdmissible
+    unfold spineSlabRestoreAdmissible
     rcases h with rfl | hSl | hEp | rfl | hGain | hSat | hGt | ⟨rfl, hLt⟩ | ⟨rfl, hLt⟩
     · simp
     · simp [hSl]
@@ -412,7 +412,7 @@ theorem radix_slab_restore_isolated_and_zero_ulp_exact
     · have hNe : lcpLen ≠ slabLen := by omega
       simp [hNe]
   · intro hAdmit
-    unfold radixSlabRestoreAdmissible at hAdmit
+    unfold spineSlabRestoreAdmissible at hAdmit
     simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hAdmit
     rcases hAdmit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hSl⟩, hEp⟩, _⟩, _⟩, hEv⟩, _⟩, _⟩, hGain⟩, hSat⟩, _⟩, _⟩, hExact⟩
     exact ⟨hSl, hEp, hEv, hGain, hSat, hExact⟩
@@ -506,4 +506,224 @@ theorem slab_restore_backward_search_refutation_and_exhaustion :
          ⟨{ initial := .idle, steps := [(.legacySpillUnderSwapPressure, .badPressureSwapSpill)] }, rfl⟩,
          rfl⟩
 
-end Kontinuum.LiveServingTapeAndRadixLedger
+-- ============================================================================
+-- 8. Constitutional Law 28 Zero-Drift & Pre-Ephemeral `mt-anchor` Slabs (`SAC-31..34`)
+-- ============================================================================
+
+/-- Mirrors `spine-slab-topology-certify-zero-drift?` (`std/algorithms/serving-acceleration-policy.ss`). -/
+def spineSlabTopologyCertifyZeroDrift
+    (exactTopoBytes observedBundleBytes nGlobal nSwa recurFixedBytes : Nat)
+    (hasRecur : Bool) : Bool :=
+  decide (exactTopoBytes > 0) &&
+  decide (exactTopoBytes = observedBundleBytes) &&
+  decide (nGlobal + nSwa > 0) &&
+  (if hasRecur then decide (recurFixedBytes > 0) else decide (recurFixedBytes = 0))
+
+/-- Mirrors `spine-slab-topology-fingerprint-match?`. -/
+def spineSlabTopologyFingerprintMatch
+    (slabNg liveNg slabNs liveNs slabRecB liveRecB slabGbpt liveGbpt slabSbpt liveSbpt : Nat) : Bool :=
+  decide (slabNg = liveNg) &&
+  decide (slabNs = liveNs) &&
+  decide (liveNg + liveNs > 0) &&
+  decide (slabRecB = liveRecB) &&
+  decide (slabGbpt = liveGbpt) &&
+  decide (slabSbpt = liveSbpt)
+
+/-- Mirrors `spine-slab-mt-anchor-spill-admissible?`. -/
+def spineSlabMtAnchorSpillAdmissible
+    (nominal liveOk ooppCompacted evictPending hasRecur : Bool)
+    (ephTail : Nat) (mtSlotValid : Bool) (bestLiveReuse : Nat)
+    (mtIsLivePrefix kvPrefixIntact : Bool)
+    (mtLen liveKvLen mtLcp slabBytes maxSingleSlabBytes maxTotalHostBytes minToks minDiverge : Nat) : Bool :=
+  hasRecur &&
+  decide (ephTail > 0) &&
+  mtSlotValid &&
+  decide (bestLiveReuse = 0) &&
+  mtIsLivePrefix &&
+  kvPrefixIntact &&
+  decide (mtLen ≤ liveKvLen) &&
+  spineSlabSpillAdmissible
+    nominal liveOk ooppCompacted evictPending true 0
+    mtLen mtLcp slabBytes maxSingleSlabBytes maxTotalHostBytes minToks minDiverge
+
+/-- Mirrors `slot-prewarm-pruner-upgrade-needed?`. -/
+def slotPrewarmPrunerUpgradeNeeded
+    (activeTurns : Nat) (prunerEnabled hasBodyOnlyCache : Bool) : Bool :=
+  decide (activeTurns = 0) && prunerEnabled && !hasBodyOnlyCache
+
+/-- Theorem SAC-31a (Constitutional Law 28 `0`-Byte Live-Topology Drift Certification):
+Any byte drift (`exactTopoBytes ≠ observedBundleBytes`), zero attention layers, or recurrent
+buffer mismatch is fail-closed rejected; admission implies literal `0`-byte drift. -/
+theorem spine_slab_topology_zero_drift_fail_closed
+    (exactTopoBytes observedBundleBytes nGlobal nSwa recurFixedBytes : Nat)
+    (hasRecur : Bool) :
+    ((exactTopoBytes ≠ observedBundleBytes ∨ exactTopoBytes = 0 ∨ nGlobal + nSwa = 0 ∨
+      (hasRecur = true ∧ recurFixedBytes = 0) ∨ (hasRecur = false ∧ recurFixedBytes > 0)) →
+      spineSlabTopologyCertifyZeroDrift exactTopoBytes observedBundleBytes nGlobal nSwa recurFixedBytes hasRecur = false) ∧
+    (spineSlabTopologyCertifyZeroDrift exactTopoBytes observedBundleBytes nGlobal nSwa recurFixedBytes hasRecur = true →
+      exactTopoBytes > 0 ∧ exactTopoBytes = observedBundleBytes ∧ nGlobal + nSwa > 0) := by
+  constructor
+  · intro hBad
+    unfold spineSlabTopologyCertifyZeroDrift
+    rcases hBad with hDrift | hZero | hNoAttn | ⟨hRecT, hRecZ⟩ | ⟨hRecF, hRecPos⟩
+    · simp [hDrift]
+    · simp [hZero]
+    · simp [hNoAttn]
+    · simp [hRecT, hRecZ]
+    · have hNe : recurFixedBytes ≠ 0 := by omega
+      simp [hRecF, hNe]
+  · intro hOk
+    unfold spineSlabTopologyCertifyZeroDrift at hOk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hOk
+    rcases hOk with ⟨⟨⟨hPos, hEq⟩, hAttn⟩, _⟩
+    exact ⟨hPos, hEq, hAttn⟩
+
+/-- Theorem SAC-31b (Law 28 Fail-Closed Live Hardware-Topology Fingerprint Fence):
+Any mismatch across `(ng, ns, recB, gbpt, sbpt)` or empty live attention topology is rejected,
+and admission implies exact 5-tuple hardware-topology identity. -/
+theorem spine_slab_topology_fingerprint_fail_closed
+    (slabNg liveNg slabNs liveNs slabRecB liveRecB slabGbpt liveGbpt slabSbpt liveSbpt : Nat) :
+    spineSlabTopologyFingerprintMatch
+      slabNg liveNg slabNs liveNs slabRecB liveRecB slabGbpt liveGbpt slabSbpt liveSbpt = true ↔
+    (slabNg = liveNg ∧ slabNs = liveNs ∧ liveNg + liveNs > 0 ∧
+     slabRecB = liveRecB ∧ slabGbpt = liveGbpt ∧ slabSbpt = liveSbpt) := by
+  unfold spineSlabTopologyFingerprintMatch
+  simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc]
+
+/-- Theorem SAC-32 (Constitutional Law 26/27/28 Pre-Ephemeral `mt-anchor` Spill Soundness):
+Recurrent GDN `mt-anchor` spill rejects non-zero live reuse (never disturbs reusable live state),
+non-prefix anchor tokens, wrapped SWA KV, or non-nominal / oversized slabs, and admission
+guarantees exact `0-ULP` `[0..mtLen)` KV intactness + bounded Host-RAM footprint (`0 B` GPU). -/
+theorem spine_slab_mt_anchor_spill_zero_ulp_sound
+    (nominal liveOk ooppCompacted evictPending hasRecur : Bool)
+    (ephTail : Nat) (mtSlotValid : Bool) (bestLiveReuse : Nat)
+    (mtIsLivePrefix kvPrefixIntact : Bool)
+    (mtLen liveKvLen mtLcp slabBytes maxSingleSlabBytes maxTotalHostBytes minToks minDiverge : Nat) :
+    ((hasRecur = false ∨ ephTail = 0 ∨ mtSlotValid = false ∨ bestLiveReuse > 0 ∨
+      mtIsLivePrefix = false ∨ kvPrefixIntact = false ∨ mtLen > liveKvLen) →
+      spineSlabMtAnchorSpillAdmissible
+        nominal liveOk ooppCompacted evictPending hasRecur ephTail mtSlotValid bestLiveReuse
+        mtIsLivePrefix kvPrefixIntact mtLen liveKvLen mtLcp slabBytes maxSingleSlabBytes
+        maxTotalHostBytes minToks minDiverge = false) ∧
+    (spineSlabMtAnchorSpillAdmissible
+        nominal liveOk ooppCompacted evictPending hasRecur ephTail mtSlotValid bestLiveReuse
+        mtIsLivePrefix kvPrefixIntact mtLen liveKvLen mtLcp slabBytes maxSingleSlabBytes
+        maxTotalHostBytes minToks minDiverge = true →
+      hasRecur = true ∧ ephTail > 0 ∧ bestLiveReuse = 0 ∧
+      mtIsLivePrefix = true ∧ kvPrefixIntact = true ∧ mtLen ≤ liveKvLen ∧
+      mtLen ≥ minToks ∧ mtLen - mtLcp ≥ minDiverge ∧ slabBytes ≤ maxTotalHostBytes) := by
+  constructor
+  · intro hBad
+    unfold spineSlabMtAnchorSpillAdmissible
+    rcases hBad with hNr | hEz | hInv | hLive | hNoPfx | hWrap | hGt
+    · simp [hNr]
+    · simp [hEz]
+    · simp [hInv]
+    · have hNe : bestLiveReuse ≠ 0 := by omega
+      simp [hNe]
+    · simp [hNoPfx]
+    · simp [hWrap]
+    · have hNotLe : ¬ (mtLen ≤ liveKvLen) := by omega
+      simp [hNotLe]
+  · intro hOk
+    unfold spineSlabMtAnchorSpillAdmissible at hOk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hOk
+    rcases hOk with ⟨⟨⟨⟨⟨⟨⟨hRec, hEph⟩, _⟩, hZero⟩, hPfx⟩, hKv⟩, hLe⟩, hSpill⟩
+    unfold spineSlabSpillAdmissible at hSpill
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hSpill
+    rcases hSpill with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, hMin⟩, hDiv⟩, _⟩, _⟩, hSb⟩, hTot⟩
+    exact ⟨hRec, hEph, hZero, hPfx, hKv, hLe, hMin, by omega, by omega⟩
+
+/-- Theorem SAC-33 (Quiescent One-Shot Pruner Body-Only Prewarm Upgrade):
+Hot-path turns (`activeTurns > 0`), disabled pruner, or already-cached body-only templates
+incur zero upgrade work (`false`). -/
+theorem slot_prewarm_pruner_upgrade_quiescent_once
+    (activeTurns : Nat) (prunerEnabled hasBodyOnlyCache : Bool) :
+    slotPrewarmPrunerUpgradeNeeded activeTurns prunerEnabled hasBodyOnlyCache = true ↔
+    (activeTurns = 0 ∧ prunerEnabled = true ∧ hasBodyOnlyCache = false) := by
+  unfold slotPrewarmPrunerUpgradeNeeded
+  cases prunerEnabled <;> cases hasBodyOnlyCache <;> simp
+
+inductive Law28AnchorState where
+  | idle
+  | safeCertifiedAnchor
+  | badTopologyByteDrift
+  | badCrossTopologyMount
+  | badLiveReuseDisturb
+  | badWrappedKvAnchorSpill
+  deriving DecidableEq, Repr
+
+inductive Law28AnchorAction where
+  | legacyAcceptDriftedSlab
+  | legacyMountWrongTopology
+  | legacyClobberLiveReuseForSpill
+  | legacySpillWrappedSwaAnchor
+  | safeCertifiedZeroDriftSpill
+  | safeFingerprintVerifiedRestore
+  deriving DecidableEq, Repr
+
+def legacyLaw28StepRel : Law28AnchorState → Law28AnchorAction → Law28AnchorState → Prop
+  | .idle, .legacyAcceptDriftedSlab,        .badTopologyByteDrift    => True
+  | .idle, .legacyMountWrongTopology,       .badCrossTopologyMount   => True
+  | .idle, .legacyClobberLiveReuseForSpill, .badLiveReuseDisturb     => True
+  | .idle, .legacySpillWrappedSwaAnchor,    .badWrappedKvAnchorSpill => True
+  | _, _, _ => False
+
+def legacyLaw28Preds : Law28AnchorState → List (Law28AnchorAction × Law28AnchorState)
+  | .badTopologyByteDrift    => [(.legacyAcceptDriftedSlab, .idle)]
+  | .badCrossTopologyMount   => [(.legacyMountWrongTopology, .idle)]
+  | .badLiveReuseDisturb     => [(.legacyClobberLiveReuseForSpill, .idle)]
+  | .badWrappedKvAnchorSpill => [(.legacySpillWrappedSwaAnchor, .idle)]
+  | _ => []
+
+def legacyLaw28Sys : BackwardSystem Law28AnchorState Law28AnchorAction where
+  isInit := fun s => decide (s = .idle)
+  stepRel := legacyLaw28StepRel
+  predecessors := legacyLaw28Preds
+  pred_sound := by
+    intro s a prev hMem
+    cases s <;> simp [legacyLaw28Preds] at hMem
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+
+def safeLaw28StepRel : Law28AnchorState → Law28AnchorAction → Law28AnchorState → Prop
+  | .idle, .safeCertifiedZeroDriftSpill,    .safeCertifiedAnchor => True
+  | .idle, .safeFingerprintVerifiedRestore, .safeCertifiedAnchor => True
+  | _, _, _ => False
+
+def safeLaw28Preds : Law28AnchorState → List (Law28AnchorAction × Law28AnchorState)
+  | .safeCertifiedAnchor =>
+      [(.safeCertifiedZeroDriftSpill, .idle),
+       (.safeFingerprintVerifiedRestore, .idle)]
+  | _ => []
+
+def safeLaw28Sys : BackwardSystem Law28AnchorState Law28AnchorAction where
+  isInit := fun s => decide (s = .idle)
+  stepRel := safeLaw28StepRel
+  predecessors := safeLaw28Preds
+  pred_sound := by
+    intro s a prev hMem
+    cases s <;> simp [safeLaw28Preds] at hMem
+    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
+
+/-- Theorem SAC-34 (Kernel `BackwardSearch` Refutation & Safe Exhaustion for Law 28 & `mt-anchor`):
+Constructively refutes byte-drifted capture, cross-topology mount, live-reuse disturbance,
+and wrapped-SWA anchor spill under legacy transitions, and exhausts all 4 bad states under
+the SSOT safe system (`0` reachable attacks). -/
+theorem law28_anchor_backward_search_refutation_and_exhaustion :
+    (∃ tr, backwardSearch legacyLaw28Sys [.badTopologyByteDrift] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyLaw28Sys [.badCrossTopologyMount] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyLaw28Sys [.badLiveReuseDisturb] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyLaw28Sys [.badWrappedKvAnchorSpill] 4 16 = .refuted tr) ∧
+    backwardSearch safeLaw28Sys
+      [.badTopologyByteDrift, .badCrossTopologyMount,
+       .badLiveReuseDisturb, .badWrappedKvAnchorSpill] 4 16 = .exhausted 4 := by
+  exact ⟨⟨{ initial := .idle, steps := [(.legacyAcceptDriftedSlab, .badTopologyByteDrift)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyMountWrongTopology, .badCrossTopologyMount)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyClobberLiveReuseForSpill, .badLiveReuseDisturb)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacySpillWrappedSwaAnchor, .badWrappedKvAnchorSpill)] }, rfl⟩,
+         rfl⟩
+
+end Kontinuum.LiveServingTapeAndSpineSlab

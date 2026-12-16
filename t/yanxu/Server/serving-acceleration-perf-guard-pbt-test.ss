@@ -44,7 +44,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-natural-fork-bridge
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-radix-prefix-ledger)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-spine-slab-ledger)
 
 (export serving-acceleration-perf-guard-pbt-test
         resumable-wiring-and-holographic-moe-perf-spec-test)
@@ -447,12 +447,12 @@
       (check (slot-prewarm-tier-plan #f 0 #t #t #f) => 'full-splitk)
       (check (slot-prewarm-tier-plan #t 1 #f #t #f) => 'noop)
       (check (slot-prewarm-tier-plan #f 0 #t #f #f) => 'noop)
-      (check (natural-fork-radix-prefix-reusable? 1 1 3 3 64 128 #f) => #t)
-      (check (natural-fork-radix-prefix-reusable? 1 2 3 3 64 128 #f) => #f)
-      (check (natural-fork-radix-prefix-reusable? 1 1 3 4 64 128 #f) => #f)
-      (check (natural-fork-radix-prefix-reusable? 1 1 3 3 0 128 #f) => #f)
-      (check (natural-fork-radix-prefix-reusable? 1 1 3 3 129 128 #f) => #f)
-      (check (natural-fork-radix-prefix-reusable? 1 1 3 3 64 128 #t) => #f))
+      (check (natural-fork-spine-prefix-reusable? 1 1 3 3 64 128 #f) => #t)
+      (check (natural-fork-spine-prefix-reusable? 1 2 3 3 64 128 #f) => #f)
+      (check (natural-fork-spine-prefix-reusable? 1 1 3 4 64 128 #f) => #f)
+      (check (natural-fork-spine-prefix-reusable? 1 1 3 3 0 128 #f) => #f)
+      (check (natural-fork-spine-prefix-reusable? 1 1 3 3 129 128 #f) => #f)
+      (check (natural-fork-spine-prefix-reusable? 1 1 3 3 64 128 #t) => #f))
 
     (test-case "10. SAC-23 O(1) stage-slot bijective handle-rebind clone is byte-exact and immutable"
       (check (tape-handle-rebind-admissible? 2 512 10 11 20 21 30 31) => #t)
@@ -505,71 +505,71 @@
         (check (atomic-fxbox-ref (vector-ref tb 5) (memory-order acquire)) => 402)
         (check (atomic-fxbox-ref (vector-ref tb 2) (memory-order acquire)) => 3)))
 
-    (test-case "12. SAC-25 Law 26 live multi-branch Host-RAM radix-prefix ledger & telemetry"
-      (check (radix-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #f 16 2) => #t)
-      (check (radix-ledger-branch-lookup-admissible? 1 2 0 0 12 64 #f 16 2) => #f)
-      (check (radix-ledger-branch-lookup-admissible? 1 1 0 1 12 64 #f 16 2) => #f)
-      (check (radix-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #t 16 2) => #f)
-      (check (radix-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #f 2  3) => #f)
-      (let ((lg (create-slot-radix-prefix-ledger 2)))
+    (test-case "12. SAC-25 Law 26 live multi-branch Host-RAM stratum-spine slab ledger & telemetry"
+      (check (spine-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #f 16 2) => #t)
+      (check (spine-ledger-branch-lookup-admissible? 1 2 0 0 12 64 #f 16 2) => #f)
+      (check (spine-ledger-branch-lookup-admissible? 1 1 0 1 12 64 #f 16 2) => #f)
+      (check (spine-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #t 16 2) => #f)
+      (check (spine-ledger-branch-lookup-admissible? 1 1 0 0 12 64 #f 2  3) => #f)
+      (let ((lg (create-slot-spine-slab-ledger 2)))
         ;; Branch A on (slot=1, epoch=0)
-        (slot-radix-prefix-ledger-record-and-project! lg 1 1 0 0 '(10 20 30 40) '(32) 0 64 #f)
+        (slot-spine-slab-ledger-record-and-project! lg 1 1 0 0 '(10 20 30 40) '(32) 0 64 #f)
         ;; Branch B on (slot=1, epoch=0)
-        (slot-radix-prefix-ledger-record-and-project! lg 1 1 0 0 '(70 80 90) '() 0 64 #f)
+        (slot-spine-slab-ledger-record-and-project! lg 1 1 0 0 '(70 80 90) '() 0 64 #f)
         ;; Switch back to Branch A extension -> MUST hit Branch A and inherit boundary 32!
         (let-values (((bnds lcp)
-                      (slot-radix-prefix-ledger-record-and-project!
+                      (slot-spine-slab-ledger-record-and-project!
                         lg 1 1 0 0 '(10 20 30 40 50 60) '() 4 96 #f)))
           (check (>= lcp 4) => #t)
           (check (and (member 32 bnds) #t) => #t))
         ;; Cross-slot (slot=2) & cross-epoch (epoch=1) probes MUST reject with 0 cross-scope hits!
-        (let-values (((_b1 l1) (slot-radix-prefix-ledger-record-and-project! lg 2 2 0 0 '(10 20 30) '() 0 64 #f))
-                     ((_b2 l2) (slot-radix-prefix-ledger-record-and-project! lg 1 1 1 1 '(10 20 30) '() 0 64 #f)))
+        (let-values (((_b1 l1) (slot-spine-slab-ledger-record-and-project! lg 2 2 0 0 '(10 20 30) '() 0 64 #f))
+                     ((_b2 l2) (slot-spine-slab-ledger-record-and-project! lg 1 1 1 1 '(10 20 30) '() 0 64 #f)))
           (check l1 => 0)
           (check l2 => 0))
-        ;; Telemetry JSON carries radix_ledger cleanly <= 4096 B with cross_scope_hits == 0
-        (let* ((st  (slot-radix-prefix-ledger-stats lg))
+        ;; Telemetry JSON carries spine_slab_ledger cleanly <= 4096 B with cross_scope_hits == 0
+        (let* ((st  (slot-spine-slab-ledger-stats lg))
                (u8  (worker-collect-acceleration-json #f #f #f 0 1024 0 0 #f 0 0 #f #f lg))
                (obj (worker-decode-acceleration-json u8))
-               (rl  (and (hash-table? obj) (hash-get obj "radix_ledger"))))
+               (sl  (and (hash-table? obj) (hash-get obj "spine_slab_ledger"))))
           (check (<= (cdr (assq 'branches-tracked st)) 2) => #t)
           (check (>= (cdr (assq 'lcp-hits st)) 1) => #t)
           (check (>= (cdr (assq 'cross-scope-rejects st)) 2) => #t)
           (check (cdr (assq 'cross-scope-hits st)) => 0)
           (check (>= (cdr (assq 'evictions st)) 1) => #t)
           (check (<= (u8vector-length u8) 4096) => #t)
-          (check (hash-table? rl) => #t)
-          (check (hash-get rl "cross_scope_hits") => 0))))
+          (check (hash-table? sl) => #t)
+          (check (hash-get sl "cross_scope_hits") => 0))))
 
     (test-case "13. SAC-28a/28b Law 26/27 GPU-zero Host-RAM slab spill/restore policy & live GPU roundtrip"
       ;; Spill admission (`SAC-28a`): linear continuation & recurrent eph-tail MUST NOT spill; divergence under nominal DOES spill
-      (check (radix-slab-spill-admissible? #t #t #f #f #f 0 192 4 16000000 134217728 268435456 96 32) => #t)
-      (check (radix-slab-spill-admissible? #t #t #f #f #t 0 192 4 16000000 134217728 268435456 96 32) => #t)
-      (check (radix-slab-spill-admissible? #t #t #f #f #t 4 192 4 16000000 134217728 268435456 96 32) => #f)
-      (check (radix-slab-spill-admissible? #t #t #f #f #f 0 192 180 16000000 134217728 268435456 96 32) => #f)
-      (check (radix-slab-spill-admissible? #f #t #f #f #f 0 192 4 16000000 134217728 268435456 96 32) => #f)
-      (check (radix-slab-spill-admissible? #t #t #t #f #f 0 192 4 16000000 134217728 268435456 96 32) => #f)
-      (check (radix-slab-spill-admissible? #t #t #f #t #f 0 192 4 16000000 134217728 268435456 96 32) => #f)
-      (check (radix-slab-spill-admissible? #t #t #f #f #f 0 192 4 200000000 134217728 268435456 96 32) => #f)
+      (check (spine-slab-spill-admissible? #t #t #f #f #f 0 192 4 16000000 134217728 268435456 96 32) => #t)
+      (check (spine-slab-spill-admissible? #t #t #f #f #t 0 192 4 16000000 134217728 268435456 96 32) => #t)
+      (check (spine-slab-spill-admissible? #t #t #f #f #t 4 192 4 16000000 134217728 268435456 96 32) => #f)
+      (check (spine-slab-spill-admissible? #t #t #f #f #f 0 192 180 16000000 134217728 268435456 96 32) => #f)
+      (check (spine-slab-spill-admissible? #f #t #f #f #f 0 192 4 16000000 134217728 268435456 96 32) => #f)
+      (check (spine-slab-spill-admissible? #t #t #t #f #f 0 192 4 16000000 134217728 268435456 96 32) => #f)
+      (check (spine-slab-spill-admissible? #t #t #f #t #f 0 192 4 16000000 134217728 268435456 96 32) => #f)
+      (check (spine-slab-spill-admissible? #t #t #f #f #f 0 192 4 200000000 134217728 268435456 96 32) => #f)
       ;; Restore admission (`SAC-28b`): recurrent GDN forbids partial rewind; origin-rewindable attn allows it
-      (check (radix-slab-restore-admissible? 1 1 0 0 #f #t #f 160 160 4 200 32) => #t)
-      (check (radix-slab-restore-admissible? 1 1 0 0 #f #t #f 160 120 4 200 32) => #f)
-      (check (radix-slab-restore-admissible? 1 1 0 0 #f #f #t 160 120 4 200 32) => #t)
-      (check (radix-slab-restore-admissible? 1 1 0 0 #f #f #f 160 120 4 200 32) => #f)
-      (check (radix-slab-restore-admissible? 1 2 0 0 #f #f #t 160 120 4 200 32) => #f)
-      (check (radix-slab-restore-admissible? 1 1 0 1 #f #f #t 160 120 4 200 32) => #f)
-      (check (radix-slab-restore-admissible? 1 1 0 0 #t #f #t 160 120 4 200 32) => #f)
-      (check (radix-slab-restore-admissible? 1 1 0 0 #f #f #t 160 64  64 200 32) => #f)
+      (check (spine-slab-restore-admissible? 1 1 0 0 #f #t #f 160 160 4 200 32) => #t)
+      (check (spine-slab-restore-admissible? 1 1 0 0 #f #t #f 160 120 4 200 32) => #f)
+      (check (spine-slab-restore-admissible? 1 1 0 0 #f #f #t 160 120 4 200 32) => #t)
+      (check (spine-slab-restore-admissible? 1 1 0 0 #f #f #f 160 120 4 200 32) => #f)
+      (check (spine-slab-restore-admissible? 1 2 0 0 #f #f #t 160 120 4 200 32) => #f)
+      (check (spine-slab-restore-admissible? 1 1 0 1 #f #f #t 160 120 4 200 32) => #f)
+      (check (spine-slab-restore-admissible? 1 1 0 0 #t #f #t 160 120 4 200 32) => #f)
+      (check (spine-slab-restore-admissible? 1 1 0 0 #f #f #t 160 64  64 200 32) => #f)
       ;; Telemetry JSON carries slab fields cleanly <= 4096 B
-      (let* ((lg  (create-slot-radix-prefix-ledger 4 16777216))
+      (let* ((lg  (create-slot-spine-slab-ledger 4 16777216))
              (u8  (worker-collect-acceleration-json #f #f #f 0 1024 0 0 #f 0 0 #f #f lg))
              (obj (worker-decode-acceleration-json u8))
-             (rl  (and (hash-table? obj) (hash-get obj "radix_ledger"))))
+             (sl  (and (hash-table? obj) (hash-get obj "spine_slab_ledger"))))
         (check (<= (u8vector-length u8) 4096) => #t)
-        (check (hash-get rl "slab_count") => 0)
-        (check (hash-get rl "slab_spills") => 0)
-        (check (hash-get rl "slab_restores") => 0)
-        (check (hash-get rl "slab_tokens_saved") => 0)))
+        (check (hash-get sl "slab_count") => 0)
+        (check (hash-get sl "slab_spills") => 0)
+        (check (hash-get sl "slab_restores") => 0)
+        (check (hash-get sl "slab_tokens_saved") => 0)))
 
     (test-case "14. SAC-29 Trigger-B trailing-newline tracker & exact paragraph join separator"
       (check (natural-fork-trigger-b-join-separator 0) => "\n\n")
@@ -588,4 +588,55 @@
         (slot-natural-fork-observe-b1-token! tb 502 "Intro")
         (check (atomic-fxbox-ref (vector-ref tb 6) (memory-order acquire)) => 0)
         (check (natural-fork-trigger-b-join-separator
-                 (atomic-fxbox-ref (vector-ref tb 6) (memory-order acquire))) => "\n\n")))))
+                 (atomic-fxbox-ref (vector-ref tb 6) (memory-order acquire))) => "\n\n")))
+
+    (test-case "15. SAC-31a/31b Law 28 0-byte live-topology drift certification & fingerprint fence"
+      ;; Exact 0-byte drift passes for both Gemma-4 (25 SWA + 5 Global, 0 recur) and OpenJEV-4B (8 Global, >0 recur)
+      (check (spine-slab-topology-certify-zero-drift? 53162803 53162803 5 25 0 #f) => #t)
+      (check (spine-slab-topology-certify-zero-drift? 15204352 15204352 8 0 10485760 #t) => #t)
+      ;; Any 1-byte drift, zero layers, or recur disagreement MUST fail closed
+      (check (spine-slab-topology-certify-zero-drift? 53162803 53162804 5 25 0 #f) => #f)
+      (check (spine-slab-topology-certify-zero-drift? 0 0 5 25 0 #f) => #f)
+      (check (spine-slab-topology-certify-zero-drift? 1024 1024 0 0 0 #f) => #f)
+      (check (spine-slab-topology-certify-zero-drift? 15204352 15204352 8 0 0 #t) => #f)
+      (check (spine-slab-topology-certify-zero-drift? 53162803 53162803 5 25 1024 #f) => #f)
+      ;; Fingerprint fence rejects any mismatch across (ng, ns, rec-b, gbpt, sbpt)
+      (check (spine-slab-topology-fingerprint-match? 8 8 0 0 10485760 10485760 32768 32768 0 0) => #t)
+      (check (spine-slab-topology-fingerprint-match? 8 5 0 0 10485760 10485760 32768 32768 0 0) => #f)
+      (check (spine-slab-topology-fingerprint-match? 8 8 0 25 10485760 10485760 32768 32768 0 0) => #f)
+      (check (spine-slab-topology-fingerprint-match? 8 8 0 0 10485760 0 32768 32768 0 0) => #f)
+      (check (spine-slab-topology-fingerprint-match? 8 8 0 0 10485760 10485760 32768 65536 0 0) => #f)
+      (check (spine-slab-topology-fingerprint-match? 0 0 0 0 0 0 0 0 0 0) => #f))
+
+    (test-case "16. SAC-32/33 Recurrent mt-anchor pre-think spill soundness & quiescent pruner upgrade"
+      ;; Recurrent GDN with eph-tail=4, best-live-reuse=0, intact prefix -> ADMITTED
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #t 4 #t 0 #t #t 146 223 0 15204352 134217728 268435456 96 32) => #t)
+      ;; Must REJECT if best-live-reuse > 0 (never disturb reusable live state!), non-prefix, wrapped KV, or non-recurrent
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #t 4 #t 146 #t #t 146 223 0 15204352 134217728 268435456 96 32) => #f)
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #t 4 #t 0 #f #t 146 223 0 15204352 134217728 268435456 96 32) => #f)
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #t 4 #t 0 #t #f 146 223 0 15204352 134217728 268435456 96 32) => #f)
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #f 4 #t 0 #t #t 146 223 0 15204352 134217728 268435456 96 32) => #f)
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #t 0 #t 0 #t #t 146 223 0 15204352 134217728 268435456 96 32) => #f)
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #t 4 #f 0 #t #t 146 223 0 15204352 134217728 268435456 96 32) => #f)
+      (check (spine-slab-mt-anchor-spill-admissible?
+               #t #t #f #f #t 4 #t 0 #t #t 240 223 0 15204352 134217728 268435456 96 32) => #f)
+      ;; SAC-33 quiescent one-shot pruner body-only upgrade
+      (check (slot-prewarm-pruner-upgrade-needed? 0 #t #f) => #t)
+      (check (slot-prewarm-pruner-upgrade-needed? 1 #t #f) => #f)
+      (check (slot-prewarm-pruner-upgrade-needed? 0 #f #f) => #f)
+      (check (slot-prewarm-pruner-upgrade-needed? 0 #t #t) => #f)
+      ;; Telemetry JSON carries Law 28 slab_zero_drift_certified & slab_drift_rejects <= 4096 B
+      (let* ((lg  (create-slot-spine-slab-ledger 4 16777216))
+             (u8  (worker-collect-acceleration-json #f #f #f 0 1024 0 0 #f 0 0 #f #f lg))
+             (obj (worker-decode-acceleration-json u8))
+             (sl  (and (hash-table? obj) (hash-get obj "spine_slab_ledger"))))
+        (check (<= (u8vector-length u8) 4096) => #t)
+        (check (hash-get sl "slab_zero_drift_certified") => 0)
+        (check (hash-get sl "slab_drift_rejects") => 0)))))

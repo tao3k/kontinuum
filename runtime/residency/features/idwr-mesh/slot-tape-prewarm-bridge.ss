@@ -54,7 +54,9 @@
                  compiled-tape-template-tape-u8
                  clone-compiled-tape-template-rebind-handles)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-                 slot-prewarm-tier-plan tape-handle-rebind-admissible?)
+                 slot-prewarm-tier-plan
+                 slot-prewarm-pruner-upgrade-needed?
+                 tape-handle-rebind-admissible?)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
@@ -154,6 +156,7 @@
 ;;     so no duplicate `ArgmaxInvariantCert.` prewarm pass is needed.
 (def (slot-prewarm-zero-recompile-tapes! prog tenc (c4-opt #f) (widths '(1 2 4 8))
                                          full-splitk?: (full-splitk? : :boolean := #t)
+                                         pruner-enabled?: (pruner-enabled? : :boolean := #f)
                                          gdn-pool-opt: (gdn-pool-opt #f)
                                          preserve-stats?: (preserve-stats? : :boolean := #f)) => :fixnum
   (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
@@ -256,8 +259,9 @@
                         (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
                         (set! ncmp (fx+ ncmp 1)))))
                   ;; Prewarm body-only `0..(nops-1)` for fused `ExactBitplaneLmHeadPruner.`
-                  ;; (`Q6_K` pruner runs on non-recurrent `B = 1` linear/non-linear & suffix-verify `B in widths`).
-                  (when (and (fx> nops 1) (or full-splitk? (not (gpu-prog-has-recurrent? prog))))
+                  ;; (`Q6_K` pruner runs on `B = 1` linear/non-linear & suffix-verify `B in widths`).
+                  (when (and (fx> nops 1)
+                             (or full-splitk? pruner-enabled? (not (gpu-prog-has-recurrent? prog))))
                     (for-each
                       (lambda (bw)
                         (run-m #t #f bw 256
@@ -302,11 +306,21 @@
                                 (lambda ()
                                   (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
                                   (set! ncmp (fx+ ncmp 1))))
+                              (when (and (fx> nops 1) (or full-splitk? pruner-enabled?))
+                                (run-m #t #f bw 256
+                                  (lambda ()
+                                    (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) bw 256 #f 0)
+                                    (set! ncmp (fx+ ncmp 1)))))
                               (when (procedure? mode-fn)
                                 (run-m #f #f bw 0
                                   (lambda ()
                                     (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
-                                    (set! ncmp (fx+ ncmp 1)))))))
+                                    (set! ncmp (fx+ ncmp 1))))
+                                (when (and (fx> nops 1) (or full-splitk? pruner-enabled?))
+                                  (run-m #f #f bw 0
+                                    (lambda ()
+                                      (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) bw 0 #f 0)
+                                      (set! ncmp (fx+ ncmp 1))))))))
                           widths))
                       '(0 1 2)))
                   (lambda ()
@@ -318,17 +332,37 @@
             (set! (graph-tape-encoder-cache-misses tenc) (if preserve-stats? saved-misses 0))
             ncmp))) :fixnum))))
 
+(def (%tape-cache-has-body-only? tenc (nops : :fixnum)) => :boolean
+  (if (fx<= nops 1)
+    #t
+    (let ((ht (graph-tape-encoder-tape-cache tenc))
+          (target (fx- nops 1))
+          (found? #f))
+      (hash-for-each
+        (lambda (k _v)
+          (when (and (not found?) (list? k) (fx>= (length k) 4)
+                     (equal? (list-ref k 2) target))
+            (set! found? #t)))
+        ht)
+      found?)))
+
 (def (slot-prewarm-after-upgrade! prog tenc c4-opt (upgraded? : :boolean)
-                                  gdn-pool-opt: (gdn-pool-opt #f)) => :fixnum
-  (let* ((empty? (fx= (hash-length (graph-tape-encoder-tape-cache tenc)) 0))
-         (tier   (slot-prewarm-tier-plan #f 0 #t upgraded? empty?)))
+                                  gdn-pool-opt: (gdn-pool-opt #f)
+                                  pruner-enabled?: (pruner-enabled? : :boolean := #f)) => :fixnum
+  (let* ((nops   (:- (gpu-prog-op-count prog) :fixnum))
+         (empty? (fx= (hash-length (graph-tape-encoder-tape-cache tenc)) 0))
+         (tier   (slot-prewarm-tier-plan #f 0 #t upgraded? empty?))
+         (prn-up? (slot-prewarm-pruner-upgrade-needed?
+                    0 pruner-enabled? (%tape-cache-has-body-only? tenc nops))))
     (cond
       ((eq? tier 'full-splitk)
        (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8)
-                                           full-splitk?: #t gdn-pool-opt: gdn-pool-opt
+                                           full-splitk?: #t pruner-enabled?: pruner-enabled?
+                                           gdn-pool-opt: gdn-pool-opt
                                            preserve-stats?: (not empty?)))
-      ((eq? tier 'live-cold)
+      ((or (eq? tier 'live-cold) prn-up?)
        (slot-prewarm-zero-recompile-tapes! prog tenc c4-opt '(1 2 4 8)
-                                           full-splitk?: #f gdn-pool-opt: gdn-pool-opt
-                                           preserve-stats?: #f))
+                                           full-splitk?: #f pruner-enabled?: pruner-enabled?
+                                           gdn-pool-opt: gdn-pool-opt
+                                           preserve-stats?: (not empty?)))
       (else 0))))

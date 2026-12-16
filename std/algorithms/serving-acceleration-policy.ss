@@ -29,14 +29,18 @@
   natural-fork-stratum-anchor-blocks
   mcone-wave-requires-lmhead?
   slot-prewarm-tier-plan
-  natural-fork-radix-prefix-reusable?
+  natural-fork-spine-prefix-reusable?
   tape-handle-rebind-admissible?
   natural-fork-trigger-b-frontier-valid?
-  radix-ledger-branch-lookup-admissible?
-  radix-slab-spill-admissible?
-  radix-slab-restore-admissible?
+  spine-ledger-branch-lookup-admissible?
+  spine-slab-spill-admissible?
+  spine-slab-restore-admissible?
   natural-fork-update-tail-newlines
-  natural-fork-trigger-b-join-separator)
+  natural-fork-trigger-b-join-separator
+  spine-slab-topology-certify-zero-drift?
+  spine-slab-topology-fingerprint-match?
+  spine-slab-mt-anchor-spill-admissible?
+  slot-prewarm-pruner-upgrade-needed?)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -335,11 +339,11 @@
      'live-cold)
     (else 'noop)))
 
-;; Constitutional Law 26 (`RC-1c`/`RC-1d`) fail-closed live prefix-reuse guard:
+;; Constitutional Law 26 (`RC-1c`/`RC-1d`) fail-closed live stratum-spine reuse guard:
 ;; permits zero-reset LCP KV/GDN and stratum anchor reuse ONLY when slot IDs
 ;; and tenant/graph epochs match identically, `0 < lcp-len <= live-kv-len`,
 ;; and no pending eviction/invalidation is latched.
-(def (natural-fork-radix-prefix-reusable?
+(def (natural-fork-spine-prefix-reusable?
        (req-slot : :fixnum)
        (live-slot : :fixnum)
        (req-epoch : :fixnum)
@@ -403,11 +407,12 @@
        (fx>= rem-toks 48)
        (fx> observed-count 0)))
 
-;; Constitutional Law 26 (`RC-1c`/`RC-1d`, `SAC-25`) live multi-branch host-RAM
-;; radix-prefix ledger lookup guard: admits branch LCP reuse ONLY within identical
+;; Constitutional Law 26 (`RC-1c`/`RC-1d`, `SAC-25`) live multi-branch Host-RAM
+;; stratum-spine slab ledger lookup guard (stateless OpenAI wire projection onto
+;; `0 B`-GPU EMUU-KV slabs): admits branch LCP reuse ONLY within identical
 ;; `(slot, epoch)` scope with valid positive `entry-lcp <= total-toks`, zero
 ;; pending eviction, and bounded branch table occupancy `0 <= active <= max`.
-(def (radix-ledger-branch-lookup-admissible?
+(def (spine-ledger-branch-lookup-admissible?
        (req-slot : :fixnum)
        (entry-slot : :fixnum)
        (req-epoch : :fixnum)
@@ -417,14 +422,14 @@
        (evict-pending? : :boolean)
        (max-branches : :fixnum)
        (active-branches : :fixnum)) => :boolean
-  (and (natural-fork-radix-prefix-reusable?
+  (and (natural-fork-spine-prefix-reusable?
          req-slot entry-slot req-epoch entry-epoch entry-lcp total-toks evict-pending?)
        (fx> max-branches 0)
        (fx>= active-branches 0)
        (fx<= active-branches max-branches)))
 
 ;; Constitutional Law 26/27 (`SAC-28a`) GPU-zero Host-RAM branch-divergence KV+GDN
-;; slab spill admission guard (Maxwell's Demon):
+;; spine-slab spill admission guard (Maxwell's Demon):
 ;;   - Spills ONLY under nominal host pressure (`0` swap pressure), uncompacted live KV,
 ;;     zero pending eviction, substantial branch length (`>= min-toks`) and divergence
 ;;     (`live-kv-len - live-lcp >= min-diverge`), so linear continuations & short prompts
@@ -432,7 +437,7 @@
 ;;   - Rejects recurrent GDN post-decode spills when `eph-tail > 0` (e.g. stripped
 ;;     ephemeral `<think>` blocks baked into non-rewindable GDN state, `[RED-NEG 97]`).
 ;;   - Enforces strict bounded single-slab and total Host-RAM byte caps (`0 B` GPU).
-(def (radix-slab-spill-admissible?
+(def (spine-slab-spill-admissible?
        (nominal? : :boolean)
        (live-ok? : :boolean)
        (oopp-compacted? : :boolean)
@@ -470,7 +475,7 @@
 ;;     (`has-recur? = #t`) require exact prefix match `lcp-len == slab-len`; non-recurrent
 ;;     models permit rewind `lcp-len <= slab-len` ONLY when `rewindable? = #t` (all layers
 ;;     captured from origin `sp-st == 0`).
-(def (radix-slab-restore-admissible?
+(def (spine-slab-restore-admissible?
        (req-slot : :fixnum)
        (entry-slot : :fixnum)
        (req-epoch : :fixnum)
@@ -483,7 +488,7 @@
        (live-reuse-len : :fixnum)
        (total-toks : :fixnum)
        (min-restore-toks : :fixnum)) => :boolean
-  (and (natural-fork-radix-prefix-reusable?
+  (and (natural-fork-spine-prefix-reusable?
          req-slot entry-slot req-epoch entry-epoch lcp-len total-toks evict-pending?)
        (fx> min-restore-toks 0)
        (fx>= lcp-len min-restore-toks)
@@ -512,3 +517,96 @@
     ((fx>= tail-nl-count 2) "")
     ((fx= tail-nl-count 1)  "\n")
     (else                   "\n\n")))
+
+;; Constitutional Law 28 (`TC-1a`, `SAC-31a`): Hardware-topology-certified exact
+;; `0-byte` drift gate for live Host-RAM `"EMKV2"` KV+GDN slabs (`0` hardcoded heads):
+;; admits capture ONLY when exact live-topology bytes match observed bundle bytes
+;; with literally `0` byte drift, at least one attention layer is present, and
+;; recurrent state bytes strictly agree with `has-recur?`.
+(def (spine-slab-topology-certify-zero-drift?
+       (exact-topo-bytes : :integer)
+       (observed-bundle-bytes : :integer)
+       (n-global : :fixnum)
+       (n-swa : :fixnum)
+       (recur-fixed-bytes : :integer)
+       (has-recur? : :boolean)) => :boolean
+  (and (> exact-topo-bytes 0)
+       (= exact-topo-bytes observed-bundle-bytes)
+       (fx>= n-global 0)
+       (fx>= n-swa 0)
+       (fx> (fx+ n-global n-swa) 0)
+       (if has-recur?
+         (> recur-fixed-bytes 0)
+         (= recur-fixed-bytes 0))))
+
+;; Constitutional Law 28 (`SAC-31b`): Fail-closed live hardware-topology
+;; fingerprint fence on Host-RAM slab restore (`0` cross-topology mount bleed).
+(def (spine-slab-topology-fingerprint-match?
+       (slab-ng : :fixnum)
+       (live-ng : :fixnum)
+       (slab-ns : :fixnum)
+       (live-ns : :fixnum)
+       (slab-rec-b : :integer)
+       (live-rec-b : :integer)
+       (slab-gbpt : :integer)
+       (live-gbpt : :integer)
+       (slab-sbpt : :integer)
+       (live-sbpt : :integer)) => :boolean
+  (and (fx= slab-ng live-ng)
+       (fx= slab-ns live-ns)
+       (fx> (fx+ live-ng live-ns) 0)
+       (= slab-rec-b live-rec-b)
+       (= slab-gbpt live-gbpt)
+       (= slab-sbpt live-sbpt)))
+
+;; Constitutional Law 26/27/28 (`SAC-32`): Maxwell's Demon pre-ephemeral (`mt-anchor`)
+;; Host-RAM spill admission guard for recurrent GDN models (`has-recur? = #t, eph-tail > 0`).
+;; Admits restoring `mt-slot` (captured before stripped `<think>` tail) and spilling
+;; `[0..mt-len)` KV + 24x GDN ONLY when:
+;;   - `best-live-reuse == 0` (guaranteed branch reset; NEVER disturbs reusable live state),
+;;   - `mt-pf-toks` is an exact prefix of intact uncompacted `live-toks` (`kv-prefix-intact?`),
+;;   - substantial branch length (`mt-len >= min-toks`) & divergence (`mt-len - mt-lcp >= min-diverge`),
+;;   - nominal host pressure, zero pending eviction, and bounded Host-RAM byte caps (`0 B` GPU).
+(def (spine-slab-mt-anchor-spill-admissible?
+       (nominal? : :boolean)
+       (live-ok? : :boolean)
+       (oopp-compacted? : :boolean)
+       (evict-pending? : :boolean)
+       (has-recur? : :boolean)
+       (eph-tail : :fixnum)
+       (mt-slot-valid? : :boolean)
+       (best-live-reuse : :fixnum)
+       (mt-is-live-prefix? : :boolean)
+       (kv-prefix-intact? : :boolean)
+       (mt-len : :fixnum)
+       (live-kv-len : :fixnum)
+       (mt-lcp : :fixnum)
+       (slab-bytes : :integer)
+       (max-single-slab-bytes : :integer)
+       (max-total-host-bytes : :integer)
+       (min-toks : :fixnum)
+       (min-diverge : :fixnum)) => :boolean
+  (and has-recur?
+       (fx> eph-tail 0)
+       mt-slot-valid?
+       (fx= best-live-reuse 0)
+       mt-is-live-prefix?
+       kv-prefix-intact?
+       (fx<= mt-len live-kv-len)
+       (spine-slab-spill-admissible?
+         nominal? live-ok? oopp-compacted? evict-pending? #t 0
+         mt-len mt-lcp slab-bytes
+         max-single-slab-bytes max-total-host-bytes
+         min-toks min-diverge)))
+
+;; Pure SSOT quiescent post-turn pruner body-only (`0..(nops-1)`) prewarm guard (`SAC-33`):
+;; compiles missing `0..(nops-1)` templates (including recurrent `save-r = #t` verify
+;; classes) ONCE on quiescent idle (`active-turns == 0`) ONLY when the Q6_K pruner
+;; activated and body-only templates are absent — adding `0 ms` when already cached.
+(def (slot-prewarm-pruner-upgrade-needed?
+       (active-turns : :fixnum)
+       (pruner-enabled? : :boolean)
+       (has-body-only-cache? : :boolean)) => :boolean
+  (and (fx= active-turns 0)
+       pruner-enabled?
+       (not has-body-only-cache?)))

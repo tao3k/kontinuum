@@ -184,9 +184,9 @@ def slotPrewarmTierPlan
   else
     .noop
 
-/-- Pure model of `natural-fork-radix-prefix-reusable?` (Law 26 `RC-1c`/`RC-1d`):
-fail-closed tenant/slot/epoch prefix reuse guard. -/
-def naturalForkRadixPrefixReusable
+/-- Pure model of `natural-fork-spine-prefix-reusable?` (Law 26 `RC-1c`/`RC-1d`):
+fail-closed tenant/slot/epoch stratum-spine reuse guard. -/
+def naturalForkSpinePrefixReusable
     (reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen : Nat)
     (evictPending : Bool) : Bool :=
   (reqSlot > 0) &&
@@ -593,21 +593,21 @@ theorem slot_prewarm_tier_plan_sound
   · unfold slotPrewarmTierPlan
     simp
 
-/-- Theorem SAC-22 (Law 26 `RC-1c`/`RC-1d` Live Tenant/Slot/Epoch Prefix Isolation):
-`naturalForkRadixPrefixReusable` fails closed on cross-slot mismatch, stale epoch
+/-- Theorem SAC-22 (Law 26 `RC-1c`/`RC-1d` Live Tenant/Slot/Epoch Stratum-Spine Isolation):
+`naturalForkSpinePrefixReusable` fails closed on cross-slot mismatch, stale epoch
 mismatch, zero LCP, out-of-bounds LCP (`lcpLen > liveKvLen`), or pending eviction. -/
-theorem natural_fork_radix_prefix_reusable_isolated
+theorem natural_fork_spine_prefix_reusable_isolated
     (reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen : Nat)
     (evictPending : Bool) :
     ((reqSlot = 0 ∨ reqSlot ≠ liveSlot ∨ reqEpoch ≠ liveEpoch ∨ lcpLen = 0 ∨
       lcpLen > liveKvLen ∨ evictPending = true) →
-      naturalForkRadixPrefixReusable reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen evictPending = false) ∧
+      naturalForkSpinePrefixReusable reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen evictPending = false) ∧
     ((reqSlot > 0 ∧ reqSlot = liveSlot ∧ reqEpoch = liveEpoch ∧ lcpLen > 0 ∧
       lcpLen ≤ liveKvLen ∧ evictPending = false) →
-      naturalForkRadixPrefixReusable reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen evictPending = true) := by
+      naturalForkSpinePrefixReusable reqSlot liveSlot reqEpoch liveEpoch lcpLen liveKvLen evictPending = true) := by
   constructor
   · intro h
-    unfold naturalForkRadixPrefixReusable
+    unfold naturalForkSpinePrefixReusable
     rcases h with rfl | hSlot | hEp | rfl | hGt | rfl
     · simp
     · simp [hSlot]
@@ -618,7 +618,7 @@ theorem natural_fork_radix_prefix_reusable_isolated
     · simp
   · intro ⟨hPos, hSlot, hEp, hLcp, hLe, hEv⟩
     subst hSlot
-    unfold naturalForkRadixPrefixReusable
+    unfold naturalForkSpinePrefixReusable
     simp [hPos, hEp, hLcp, hLe, hEv]
 
 /-! ## 3. Kernel-Verified `BackwardSearch` Reverse-Thinking Refutation -/
@@ -795,6 +795,6 @@ bind_code_contract servingAccelerationConvergenceContract
            hologram_sync_zero_tape_invalidation,
            mcone_wave_requires_lmhead_exact,
            slot_prewarm_tier_plan_sound,
-           natural_fork_radix_prefix_reusable_isolated]
+           natural_fork_spine_prefix_reusable_isolated]
 
 end Kontinuum.ServingAccelerationConvergence
