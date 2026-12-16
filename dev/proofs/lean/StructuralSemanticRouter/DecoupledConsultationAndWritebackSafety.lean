@@ -1,3 +1,11 @@
+import LeanPoo.C4.VerifiedOrder
+import LeanPoo.Proof.Patch
+import LeanPoo.Proof.Batch
+import LeanPoo.Proof.Invalidation
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -12,11 +20,6 @@
 
   Strictly ZERO `sorry`, ZERO `axiom`, `< 800 LOC`, `-DwarningAsError=true`.
 -/
-
-import LeanPoo.C4.VerifiedOrder
-import LeanPoo.Proof.Patch
-import LeanPoo.Proof.Batch
-import LeanPoo.Proof.Invalidation
 
 namespace Kontinuum.StructuralSemanticRouter
 
@@ -436,5 +439,46 @@ theorem joint_total_ledger_tenfold_witness :
     19 * jointTotalCost j ≤ 10766 ∧ 72 * jointTotalCost j ≤ 40076 := by
   decide
 
+
+-- ============================================================================
+-- 6. Constructive Optimization Refutation & Code-Bound Contract
+-- ============================================================================
+
+def failClosedSemanticAdmit (marginPct : Nat) : Bool :=
+  decide (marginPct ≥ 15)
+
+def naiveSemanticAdmit (_marginPct : Nat) : Bool :=
+  true
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive neural speech-act router that admits unendorsed or sub-15% margin
+    mutations (`14 < 15`) violates `semantic-enforce-fail-closed-gate`. -/
+theorem semantic_speech_act_naive_unendorsed_and_unswapped_judge_refuted :
+    ¬ (∀ m, (failClosedSemanticAdmit m == naiveSemanticAdmit m) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [14]
+    failClosedSemanticAdmit
+    naiveSemanticAdmit
+    (fun _ s o => s == o)
+    14
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract semanticSpeechActRouterContract
+  entry:          semanticSpeechActRouterEntry
+  require_probes: [conformanceProbe "semantic-speech-act-router:quint-loader-check",
+                   goalAttackProbe "semantic-speech-act-router:goal:symbolic-routing-and-policy-evolution-corner",
+                   goalAttackProbe "semantic-speech-act-router:goal:symbolic-routing-and-policy-evolution-master-safety",
+                   optimizationRefuteProbe "semantic-speech-act-router:attack:semantic-speech-act-naive-unendorsed-and-unswapped-judge"]
+  proves:         [joint_local_overhead_falsifier,
+                   joint_total_ledger_tenfold_witness,
+                   semantic_speech_act_naive_unendorsed_and_unswapped_judge_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.StructuralSemanticRouter

@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "semantic-speech-act-router",
+  "kind": "optimization-refinement",
+  "property": "naive-unendorsed-update-and-single-pass-judge-match-fail-closed-router",
+  "witness": {
+    "lowMarginBp": 1499,
+    "highMarginBp": 4000,
+    "minProbBp": 5500,
+    "minMarginBp": 800
+  },
+  "expected": "naive unendorsed active-state mutation and single-pass position-biased judge match fail-closed semantic router",
+  "actual": "semantic-enforce-fail-closed-gate downgrades unendorsed or sub-1500bp updates to read-only-status-audit and semantic-judge-entailment-live! rejects S2 position-bias flips"
+}

@@ -1,0 +1,36 @@
+{
+  "name": "event-driven-wire-guard",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/event_driven_evolution_fabric_spec.qnt",
+  "main": "event_driven_evolution_fabric_spec",
+  "sources": [
+    "reasoning/evolution/features/event-driven-wire-guard/objects.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/event-driven-wire-guard-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "event-driven-wire-guard-hostile-storm-corner",
+      "predicate": "stopped and (peerDisc.get(1) or peerDisc.get(2))",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "event-driven-wire-guard-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "event-driven-wire-guard-naive-backoff-and-dup-storm"
+    }
+  ]
+}

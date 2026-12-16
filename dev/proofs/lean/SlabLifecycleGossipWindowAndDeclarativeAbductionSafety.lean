@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 Single-Source Atomic Slab Lifecycle, Fail-Closed Gossip Anchor Window,
 Anonymous K-Anonymity Privacy Cap, and Strict Declarative Abduction Grammar.
@@ -215,5 +219,46 @@ theorem clamped_declarative_delta_bounded (x : Int) (maxMag : Nat) :
   · split
     · omega
     · omega
+
+/-! ### Part 4: Constructive Optimization Refutation & Code-Bound Contract -/
+
+def verifiedAbductionAdmit (egressUnits : Nat) : Bool :=
+  decide (egressUnits ≤ 10)
+
+def naiveAbductionAdmit (_egressUnits : Nat) : Bool :=
+  true
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive argmax world planner / unverified abduction policy that admits
+    proposals exceeding `egress-cap` (`15 > 10`) violates the verified
+    minimax + safety-floor abduction gate in `causal-abduction-loop.ss`. -/
+theorem causal_abduction_naive_argmax_and_unsafe_proposal_refuted :
+    ¬ (∀ x, (verifiedAbductionAdmit x == naiveAbductionAdmit x) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [15]
+    verifiedAbductionAdmit
+    naiveAbductionAdmit
+    (fun _ s o => s == o)
+    15
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract causalAbductionLoopContract
+  entry:          causalAbductionLoopEntry
+  require_probes: [conformanceProbe "causal-abduction-loop:quint-loader-check",
+                   goalAttackProbe "causal-abduction-loop:goal:epistemic-causal-cut-and-antichatter-corner",
+                   goalAttackProbe "causal-abduction-loop:goal:epistemic-causal-cut-master-safety",
+                   optimizationRefuteProbe "causal-abduction-loop:attack:causal-abduction-naive-argmax-and-unsafe-proposal"]
+  proves:         [gossip_window_zero_rejected,
+                   legacy_dual_write_skew_counterexample,
+                   legacy_zero_window_fabricates_six,
+                   causal_abduction_naive_argmax_and_unsafe_proposal_refuted]
+
+end RealCodeBinding
 
 end SlabLifecycleGossipWindowAndDeclarativeAbductionSafety

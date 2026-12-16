@@ -18,6 +18,7 @@
 (def +EXT1-SHARD+ "t/conformance/algorithmic-witness-replay-ext.ss")
 (def +EXT2-SHARD+ "t/conformance/algorithmic-witness-replay-ext2.ss")
 (def +EXT3-SHARD+ "t/conformance/algorithmic-witness-replay-ext3.ss")
+(def +EXT4-SHARD+ "t/conformance/algorithmic-witness-replay-ext4.ss")
 
 (def (property->shard-path prop)
   (cond
@@ -101,6 +102,13 @@
                "naive-cycle-edge-and-low-authority-override-preserve-symbiotic-dag-law"
                "naive-unclamped-forgetting-and-asymmetric-covariance-preserve-rls-pd-law"))
      +EXT3-SHARD+)
+    ;; Ext4 shard (#69+)
+    ((member prop
+             '("naive-argmax-world-and-unsafe-abduction-match-minimax-gate"
+               "naive-undirected-reach-and-retracted-edge-match-mvcc-query-law"
+               "naive-uncapped-backoff-and-dup-disconnect-match-event-wire-guard"
+               "naive-unendorsed-update-and-single-pass-judge-match-fail-closed-router"))
+     +EXT4-SHARD+)
     (else #f)))
 
 (def (main . args)

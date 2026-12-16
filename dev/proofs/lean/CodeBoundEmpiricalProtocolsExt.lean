@@ -405,6 +405,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "sherman-morrison-rls:goal:nonlinear-coupling-collapse-and-discovery-corner",
                      goalAttackProbe "sherman-morrison-rls:goal:nonlinear-coupling-master-safety",
                      algebraicLawRefuteProbe "sherman-morrison-rls:attack:sherman-morrison-naive-unclamped-and-asymmetric-cov"]
+  bind: causalAbductionLoopProtocol entry: causalAbductionLoopEntry
+    require_probes: [conformanceProbe "causal-abduction-loop:quint-loader-check",
+                     goalAttackProbe "causal-abduction-loop:goal:epistemic-causal-cut-and-antichatter-corner",
+                     goalAttackProbe "causal-abduction-loop:goal:epistemic-causal-cut-master-safety",
+                     optimizationRefuteProbe "causal-abduction-loop:attack:causal-abduction-naive-argmax-and-unsafe-proposal"]
+  bind: epistemicGraphQueryEngineProtocol entry: epistemicGraphQueryEngineEntry
+    require_probes: [conformanceProbe "epistemic-graph-query-engine:quint-loader-check",
+                     goalAttackProbe "epistemic-graph-query-engine:goal:org-contract-dred-and-publish-corner",
+                     goalAttackProbe "epistemic-graph-query-engine:goal:org-contract-emmu-kv-master-safety",
+                     algebraicLawRefuteProbe "epistemic-graph-query-engine:attack:epistemic-query-naive-unfiltered-reach-and-retracted-cycle"]
+  bind: eventDrivenWireGuardProtocol entry: eventDrivenWireGuardEntry
+    require_probes: [conformanceProbe "event-driven-wire-guard:quint-loader-check",
+                     goalAttackProbe "event-driven-wire-guard:goal:event-driven-wire-guard-hostile-storm-corner",
+                     goalAttackProbe "event-driven-wire-guard:goal:event-driven-wire-guard-master-safety",
+                     theoreticalBoundRefuteProbe "event-driven-wire-guard:attack:event-driven-wire-guard-naive-backoff-and-dup-storm"]
+  bind: semanticSpeechActRouterProtocol entry: semanticSpeechActRouterEntry
+    require_probes: [conformanceProbe "semantic-speech-act-router:quint-loader-check",
+                     goalAttackProbe "semantic-speech-act-router:goal:symbolic-routing-and-policy-evolution-corner",
+                     goalAttackProbe "semantic-speech-act-router:goal:symbolic-routing-and-policy-evolution-master-safety",
+                     optimizationRefuteProbe "semantic-speech-act-router:attack:semantic-speech-act-naive-unendorsed-and-unswapped-judge"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExt

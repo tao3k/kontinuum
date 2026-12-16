@@ -28,7 +28,11 @@
       "epistemic-dyadic-tiered-uma",
       "epistemic-prefix-floor-tiered-disk",
       "epistemic-causal-lookahead-prefetch",
-      "epistemic-gql-org-symbiotic"
+      "epistemic-gql-org-symbiotic",
+      "causal-abduction-loop",
+      "epistemic-graph-query-engine",
+      "event-driven-wire-guard",
+      "semantic-speech-act-router"
     ]
   }
 }

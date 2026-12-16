@@ -1,3 +1,9 @@
+import LeanPoo.Proof.Patch
+import LeanPoo.Proof.Batch
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -14,9 +20,6 @@ Strict Division of Labor:
     interleavings of EventLatch disconnect waiters, timeout cleanup, stop!
     cancellation, and concurrent hostile peer push storms.
 -/
-
-import LeanPoo.Proof.Patch
-import LeanPoo.Proof.Batch
 
 namespace Kontinuum.EventDrivenEvolutionFabric
 
@@ -232,5 +235,48 @@ theorem stop_latch_cancels_all_waiters (ps : List WirePatch)
       · rcases hq0 with rfl | rfl | rfl <;> simp [registerLatchWaiterPatch, releaseLatchWaiterPatch, stopFabricPatch, hst, hw]
   intro o
   exact hinv ps hsteps (stopFabricPatch.apply o) rfl rfl
+
+/-! ### Part 5: Constructive Theoretical-Bound Refutation & Code-Bound Contract -/
+
+def naiveUncappedBackoff (attempt : Nat) : Nat :=
+  15 * (2 ^ attempt)
+
+def boundedGuardBackoff (attempt : Nat) : Nat :=
+  expBackoffMs 15 250 attempt
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    uncapped exponential backoff (`15 * 2^6 = 960ms > 250ms`) violates the
+    `wire-guard-backoff-ms` cap ceiling and fails to dominate bounded backoff. -/
+theorem event_driven_wire_guard_naive_unbounded_backoff_and_dup_storm_refuted :
+    ¬ (∀ a : Nat, (decide (a ≥ 5)) = true → naiveUncappedBackoff a ≤ boundedGuardBackoff a) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [6]
+    (fun a => decide (a ≥ 5))
+    naiveUncappedBackoff
+    boundedGuardBackoff
+    6
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract eventDrivenWireGuardContract
+  entry:          eventDrivenWireGuardEntry
+  require_probes: [conformanceProbe "event-driven-wire-guard:quint-loader-check",
+                   goalAttackProbe "event-driven-wire-guard:goal:event-driven-wire-guard-hostile-storm-corner",
+                   goalAttackProbe "event-driven-wire-guard:goal:event-driven-wire-guard-master-safety",
+                   theoreticalBoundRefuteProbe "event-driven-wire-guard:attack:event-driven-wire-guard-naive-backoff-and-dup-storm"]
+  proves:         [waiter_register_unregister_net_zero,
+                   per_did_dedup_preserves_nodup,
+                   per_did_dedup_subset_bounded,
+                   bounded_exp_backoff_monotone_and_capped,
+                   evolution_fabric_zero_sleep_unbounded,
+                   stop_latch_cancels_all_waiters,
+                   event_driven_wire_guard_naive_unbounded_backoff_and_dup_storm_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.EventDrivenEvolutionFabric

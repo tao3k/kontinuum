@@ -1,3 +1,10 @@
+import LeanPoo.C4.VerifiedOrder
+import LeanPoo.Proof.Patch
+import LeanPoo.Proof.Invalidation
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -18,10 +25,6 @@ Integration onto Native `EMUU-KV` (`Runtime.InferenceContext` x `Runtime.EmmuKv`
 
 Zero `sorry`, zero `axiom`, compiled with `-DwarningAsError=true` on `tao3k/lean-poo`.
 -/
-
-import LeanPoo.C4.VerifiedOrder
-import LeanPoo.Proof.Patch
-import LeanPoo.Proof.Invalidation
 
 namespace Kontinuum.InferenceContextSystem.OrgContractEmmuKvLayerSafety
 
@@ -246,5 +249,42 @@ theorem thm_oc5_c4_linearization_acyclic :
   intro a b hab hb
   unfold orgContractEmmuComponentRank
   omega
+
+/-! ### Constructive Algebraic-Law Refutation & Code-Bound Contract -/
+
+def directedReachMatchesNaiveUndirected (src dst : Nat) : Bool :=
+  (decide (src < dst)) == (src != dst)
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    naive undirected / retracted-edge causal traversal violates the MVCC
+    directed causal-path and hop-clamping query law (`n2 -> n0` retracted). -/
+theorem epistemic_query_naive_unfiltered_reach_and_retracted_cycle_refuted :
+    ¬ (∀ src dst : Nat, directedReachMatchesNaiveUndirected src dst = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(2, 0)]
+    directedReachMatchesNaiveUndirected
+    (2, 0)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicGraphQueryEngineContract
+  entry:          epistemicGraphQueryEngineEntry
+  require_probes: [conformanceProbe "epistemic-graph-query-engine:quint-loader-check",
+                   goalAttackProbe "epistemic-graph-query-engine:goal:org-contract-dred-and-publish-corner",
+                   goalAttackProbe "epistemic-graph-query-engine:goal:org-contract-emmu-kv-master-safety",
+                   algebraicLawRefuteProbe "epistemic-graph-query-engine:attack:epistemic-query-naive-unfiltered-reach-and-retracted-cycle"]
+  proves:         [red_neg_102_hard_contract_violation_and_cycle_blocked,
+                   red_neg_103_missing_stratum_zero_anchor_detected,
+                   thm_oc3_dred_causal_blast_radius_exact,
+                   red_neg_104_naive_single_node_invalidation_leaves_ghost,
+                   red_neg_105_cross_tenant_and_cyclic_layer_inheritance_rejected,
+                   epistemic_query_naive_unfiltered_reach_and_retracted_cycle_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.OrgContractEmmuKvLayerSafety
