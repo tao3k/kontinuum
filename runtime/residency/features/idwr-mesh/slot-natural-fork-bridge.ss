@@ -31,11 +31,15 @@
                  natural-fork-hole-token-budget
                  lightweight-accel-floor-ram-mb
                  natural-fork-corouter-admissible?
-                 natural-fork-stream-cursor-step)
+                 natural-fork-stream-cursor-step
+                 natural-fork-stratum-anchor-blocks)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-                 c4-rewriter-stack? c4-rewriter-stack-active-holographic-moe-corouter)
+                 c4-rewriter-stack? c4-rewriter-stack-active-certified-super32
+                 c4-rewriter-stack-active-holographic-moe-corouter)
+        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+                 certified-super32-bank? certified-super32-bank-set-org-anchors!)
         (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
                  holographic-moe-corouter? holographic-moe-corouter-certificate
                  holographic-moe-corouter-set-certificate!
@@ -80,6 +84,7 @@
   slot-natural-fork-release-pool!
   slot-natural-fork-extract-user-prompt
   slot-natural-fork-enable-pruner-quiescent!
+  slot-natural-fork-sync-stratum-anchors!
   slot-natural-fork-try-trigger-a!
   slot-natural-fork-make-trigger-b-state
   slot-natural-fork-observe-b1-token!
@@ -139,6 +144,22 @@
       (with-catch
         (lambda (e) (%record-fault! "enable-pruner" e) #f)
         (lambda () (and (.call act .enable-exact-lmhead-pruner!) #t))))))
+
+;; Law 25 `CS-1c` / `CS-1d`: pin bounded multi-turn conversational stratum
+;; boundaries into attached `CertifiedSuper32` hardware `anchor_mask` (`0` GPU
+;; waves, `0` tape invalidations), automatically pruning zombie anchors beyond LCP.
+(def (slot-natural-fork-sync-stratum-anchors!
+       c4-opt (boundary-toks : :list) (prefix-toks : :fixnum) (total-toks : :fixnum)
+       (max-anchors : :fixnum := 16)) => :fixnum
+  (let ((cs32 (and (c4-rewriter-stack? c4-opt)
+                   (c4-rewriter-stack-active-certified-super32 c4-opt))))
+    (if (not (certified-super32-bank? cs32))
+      0
+      (with-catch
+        (lambda (e) (%record-fault! "sync-stratum-anchors" e) 0)
+        (lambda ()
+          (let ((blks (natural-fork-stratum-anchor-blocks boundary-toks prefix-toks total-toks max-anchors)))
+            (certified-super32-bank-set-org-anchors! cs32 blks)))))))
 
 ;; Commit ONE frontier token into live GPU KV/GDN (`run-lmhead = 0, advance-pos = 1`,
 ;; `0` re-prefill tokens, Lean Theorems 47 & 49). Returns `(values new-pos nan-flag)`.

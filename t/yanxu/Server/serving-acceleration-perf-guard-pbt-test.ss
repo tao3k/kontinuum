@@ -423,4 +423,15 @@
                    ((n3 l3 a3) (natural-fork-stream-cursor-step 4 4 #t)))
         (check (list n1 l1 a1) => '(0 #t #f))
         (check (list n2 l2 a2) => '(1 #f #t))
-        (check (list n3 l3 a3) => '(4 #f #f))))))
+        (check (list n3 l3 a3) => '(4 #f #f)))
+      ;; SAC-17..19: descending-stem lane scheduling & Law 25 CS-1c/1d stratum anchor pinning
+      (let ((ord (natural-fork-order-lanes-by-stem-desc
+                   '((a . 3) (b . 7) (c . 5) (d . 7) (e . 2)) cdr)))
+        (check (map car ord) => '(b d c a e)))
+      (check (natural-fork-stratum-anchor-blocks '(64 256 900) 300 420 16) => '(0 2 8 9 13))
+      ;; Zombie boundary beyond surviving LCP prefix (900 >= 300) MUST be pruned!
+      (check (member 28 (natural-fork-stratum-anchor-blocks '(64 256 900) 300 420 16)) => #f)
+      ;; Cap keeps Sink Block 0 and most recent stratum anchors
+      (check (natural-fork-stratum-anchor-blocks '(32 64 96 128 160) 192 256 4) => '(0 5 6 7))
+      (check (natural-fork-stratum-anchor-blocks '(32) 0 0 16) => '())
+      (check (natural-fork-stratum-anchor-blocks '(32) 0 128 0) => '()))))

@@ -46,6 +46,8 @@
         "thought-graph-ascent-bridge.ss"
         "thought-graph-wy-fold.ss"
         "thought-graph-mcone-actor.ss"
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
+                 natural-fork-order-lanes-by-stem-desc)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
@@ -335,7 +337,13 @@
                                  ht))
                      (w0-acts  (map (lambda (id) (hash-get act-ht id)) w0-ids))
                      (c-st     (causal-commit-dag-wave! cworld c-plan w0-acts (exact->inexact eff-cap)))
-                     (wave0    (map (lambda (id) (hash-get hole-ht id)) w0-ids))
+                     (wave0-raw (map (lambda (id) (hash-get hole-ht id)) w0-ids))
+                     (wave0    (natural-fork-order-lanes-by-stem-desc
+                                 wave0-raw
+                                 (lambda (h)
+                                   (let ((hid (thought-ast-hole-id (:- h thought-ast-hole))))
+                                     (length (or (hash-get stem-ht hid) '()))))))
+                     (w0-ord   (map (lambda (h) (thought-ast-hole-id (:- h thought-ast-hole))) wave0))
                      (w-n      (length wave0))
                      ;; Inter-Wave Multi-Hop DAG Context Handoff (Wave k >= 1 receives solved dep lemmas!)
                      (ho-txt   (%build-interwave-handoff-text cworld vt0 wave0 solved-txt))
@@ -343,10 +351,7 @@
                      (w-pfx    (if has-ho?
                                  (append prefix-toks (encode-text-fn ho-txt))
                                  prefix-toks))
-                     (stems    (map (lambda (h)
-                                      (let ((hid (thought-ast-hole-id (:- h thought-ast-hole))))
-                                        (or (hash-get stem-ht hid) '())))
-                                    wave0))
+                     (stems    (map (lambda (hid) (or (hash-get stem-ht hid) '())) w0-ord))
                      (live-w0  (and (fx= waves-exec 0) (not has-ho?) (fixnum? reuse-live-prefix-pos)
                                     reuse-live-prefix-pos))
                      (qrep     (if (eq? c-st 'committed)
@@ -360,7 +365,7 @@
                                    on-prefix-plan: on-prefix-plan
                                    on-wave-complete: on-wave-complete
                                    on-lane-event: (and (procedure? on-lane-event)
-                                                       (let ((hv (list->vector w0-ids)))
+                                                       (let ((hv (list->vector w0-ord)))
                                                          (lambda (jid tok done?)
                                                            (when (and (fx>= jid 0) (fx< jid (vector-length hv)))
                                                              (on-lane-event (vector-ref hv jid) tok done?)))))

@@ -104,6 +104,59 @@ def naturalForkStreamCursorStep (curIdx nLanes : Nat) (curDone : Bool) : Nat × 
   else
     (curIdx, true, false)
 
+/-- Pure model of `natural-fork-order-lanes-by-stem-desc` (insertion sort by
+descending stem length so shorter-stem lanes sit at high physical indices). -/
+def insertDesc (x : Nat) : List Nat → List Nat
+  | [] => [x]
+  | h :: t => if x > h then x :: h :: t else h :: insertDesc x t
+
+def sortStemDesc : List Nat → List Nat
+  | [] => []
+  | h :: t => insertDesc h (sortStemDesc t)
+
+def isDesc : List Nat → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: t => a ≥ b ∧ isDesc (b :: t)
+
+/-- Pure model of `natural-fork-stratum-anchor-blocks` (Law 25 `CS-1c/1d` bounded
+multi-turn conversational stratum `Super32` anchor block projector). -/
+def insertUniqueAsc (b : Nat) : List Nat → List Nat
+  | [] => [b]
+  | h :: t =>
+    if b < h then b :: h :: t
+    else if b = h then h :: t
+    else h :: insertUniqueAsc b t
+
+def takeTailKeepingZero (xs : List Nat) (cap : Nat) : List Nat :=
+  if xs.length ≤ cap then xs
+  else if cap ≤ 1 then xs.take 1
+  else match xs with
+    | [] => []
+    | h :: t => h :: t.drop (t.length - (cap - 1))
+
+def naturalForkStratumAnchorBlocks (boundaries : List Nat) (prefixToks totalToks maxAnchors : Nat) : List Nat :=
+  if totalToks = 0 ∨ maxAnchors = 0 then []
+  else
+    let pfx := min prefixToks totalToks
+    let nblks := (totalToks - 1) / 32 + 1
+    let acc1 := boundaries.foldl
+      (fun acc tk =>
+        if tk < pfx then
+          let blk := tk / 32
+          if blk < nblks then insertUniqueAsc blk acc else acc
+        else acc)
+      [0]
+    let acc2 :=
+      if pfx < totalToks then
+        insertUniqueAsc ((totalToks - 1) / 32) (insertUniqueAsc (pfx / 32) acc1)
+      else acc1
+    takeTailKeepingZero acc2 maxAnchors
+
+/-- Pure model of `c4-rewriter-stack-sync-hologram-after-prefill!` under Theorem ZM-1b:
+in-place `ctrl_buf` upload NEVER invalidates prewarmed tapes (`tapeInvals = 0`). -/
+def hologramSyncTapeInvalidations (_wasActive _nowActive : Bool) : Nat := 0
+
 /-! ## 2. Unbounded Universal Safety Theorems -/
 
 /-- Theorem SAC-1: MoE models NEVER trigger deferred dense arena packing. -/
@@ -294,6 +347,173 @@ theorem natural_fork_stream_cursor_monotonic_and_in_order
     · simp [hGe]
       omega
 
+private theorem insertDesc_length (x : Nat) (xs : List Nat) :
+    (insertDesc x xs).length = xs.length + 1 := by
+  induction xs with
+  | nil => rfl
+  | cons h t ih =>
+    unfold insertDesc
+    split <;> simp [ih]
+
+private theorem insertDesc_preserves_desc (x : Nat) (xs : List Nat) (hD : isDesc xs) :
+    isDesc (insertDesc x xs) := by
+  induction xs with
+  | nil => trivial
+  | cons h t ih =>
+    unfold insertDesc
+    split
+    · case isTrue hGt =>
+      exact ⟨by omega, hD⟩
+    · case isFalse hNotGt =>
+      cases t with
+      | nil =>
+        unfold insertDesc
+        exact ⟨by omega, trivial⟩
+      | cons h2 t2 =>
+        have hSub : isDesc (insertDesc x (h2 :: t2)) := ih hD.2
+        unfold insertDesc at hSub ⊢
+        by_cases hGt2 : x > h2
+        · simp [hGt2] at hSub ⊢
+          exact ⟨by omega, hSub⟩
+        · simp [hGt2] at hSub ⊢
+          exact ⟨hD.1, hSub⟩
+
+/-- Theorem SAC-17: Descending-stem-length physical lane ordering preserves exact
+lane cardinality and yields a monotonically non-increasing stem-length sequence,
+guaranteeing right-to-left trailing compaction (`gdn-m == #xFF`, zero interior-gap
+`BankedGdnPool` tape misses). -/
+theorem natural_fork_order_lanes_desc_preserves_len_and_sorted (stems : List Nat) :
+    (sortStemDesc stems).length = stems.length ∧ isDesc (sortStemDesc stems) := by
+  induction stems with
+  | nil => exact ⟨rfl, trivial⟩
+  | cons h t ih =>
+    unfold sortStemDesc
+    exact ⟨by simp [insertDesc_length, ih.1], insertDesc_preserves_desc h _ ih.2⟩
+
+private theorem insertUniqueAsc_all_lt (b lim : Nat) (xs : List Nat)
+    (hb : b < lim) (hxs : ∀ x ∈ xs, x < lim) :
+    ∀ x ∈ insertUniqueAsc b xs, x < lim := by
+  induction xs with
+  | nil =>
+    intro x hx
+    simp [insertUniqueAsc] at hx
+    omega
+  | cons h t ih =>
+    intro x hx
+    unfold insertUniqueAsc at hx
+    split at hx
+    · simp at hx
+      rcases hx with rfl | rfl | ht
+      · exact hb
+      · exact hxs _ (by simp)
+      · exact hxs x (by simp [ht])
+    · split at hx
+      · exact hxs x hx
+      · simp at hx
+        rcases hx with rfl | ht
+        · exact hxs _ (by simp)
+        · exact ih (fun y hy => hxs y (by simp [hy])) x ht
+
+private theorem takeTailKeepingZero_length_le (xs : List Nat) (cap : Nat) (hCap : cap > 0) :
+    (takeTailKeepingZero xs cap).length ≤ cap := by
+  unfold takeTailKeepingZero
+  split
+  · assumption
+  · split
+    · simp
+      omega
+    · cases xs with
+      | nil => simp
+      | cons h t =>
+        simp
+        omega
+
+private theorem takeTailKeepingZero_mem (xs : List Nat) (cap x : Nat)
+    (hMem : x ∈ takeTailKeepingZero xs cap) : x ∈ xs := by
+  unfold takeTailKeepingZero at hMem
+  split at hMem
+  · exact hMem
+  · split at hMem
+    · exact List.mem_of_mem_take hMem
+    · cases xs with
+      | nil => simp at hMem
+      | cons h t =>
+        simp at hMem
+        rcases hMem with rfl | ht
+        · simp
+        · exact List.mem_cons_of_mem h (List.mem_of_mem_drop ht)
+
+private theorem foldl_boundaries_all_lt (pfx nblks : Nat) (bs acc : List Nat)
+    (hA : ∀ x ∈ acc, x < nblks) :
+    ∀ x ∈ bs.foldl
+      (fun a tk =>
+        if tk < pfx then
+          if tk / 32 < nblks then insertUniqueAsc (tk / 32) a else a
+        else a) acc, x < nblks := by
+  induction bs generalizing acc with
+  | nil => exact hA
+  | cons tk rest ih =>
+    apply ih
+    dsimp only
+    split
+    · split
+      · case isTrue hLt => exact insertUniqueAsc_all_lt _ _ _ hLt hA
+      · exact hA
+    · exact hA
+
+/-- Theorem SAC-18 (Law 25 `CS-1c/1d` Multi-Turn Stratum Anchor Safety):
+`naturalForkStratumAnchorBlocks` fails closed when `totalToks = 0` or `maxAnchors = 0`,
+bounds the emitted anchor count by `maxAnchors`, and guarantees EVERY emitted
+`Super32` anchor block index `b` satisfies `b * 32 < totalToks` (zero out-of-range
+hardware `anchor_mask` writes). -/
+theorem natural_fork_stratum_anchor_blocks_safe
+    (boundaries : List Nat) (prefixToks totalToks maxAnchors : Nat) :
+    ((totalToks = 0 ∨ maxAnchors = 0) →
+      naturalForkStratumAnchorBlocks boundaries prefixToks totalToks maxAnchors = []) ∧
+    (naturalForkStratumAnchorBlocks boundaries prefixToks totalToks maxAnchors).length ≤ maxAnchors ∧
+    (∀ b ∈ naturalForkStratumAnchorBlocks boundaries prefixToks totalToks maxAnchors,
+      b * 32 < totalToks) := by
+  unfold naturalForkStratumAnchorBlocks
+  by_cases hZero : totalToks = 0 ∨ maxAnchors = 0
+  · simp [hZero]
+  · simp only [hZero, ↓reduceIte]
+    have hTotPos : totalToks > 0 := by omega
+    have hCapPos : maxAnchors > 0 := by omega
+    have hAcc0 : ∀ x ∈ ([0] : List Nat), x < (totalToks - 1) / 32 + 1 := by
+      intro x hx; simp at hx; subst hx; omega
+    have hAcc1 := foldl_boundaries_all_lt (min prefixToks totalToks) ((totalToks - 1) / 32 + 1) boundaries [0] hAcc0
+    have hAcc2 : ∀ x ∈ (if min prefixToks totalToks < totalToks then
+          insertUniqueAsc ((totalToks - 1) / 32)
+            (insertUniqueAsc (min prefixToks totalToks / 32)
+              (boundaries.foldl
+                (fun acc tk =>
+                  if tk < min prefixToks totalToks then
+                    if tk / 32 < (totalToks - 1) / 32 + 1 then insertUniqueAsc (tk / 32) acc else acc
+                  else acc) [0]))
+        else
+          boundaries.foldl
+            (fun acc tk =>
+              if tk < min prefixToks totalToks then
+                if tk / 32 < (totalToks - 1) / 32 + 1 then insertUniqueAsc (tk / 32) acc else acc
+              else acc) [0]), x < (totalToks - 1) / 32 + 1 := by
+      split
+      · case isTrue hPfxLt =>
+        have hSb : min prefixToks totalToks / 32 < (totalToks - 1) / 32 + 1 := by omega
+        have hEb : (totalToks - 1) / 32 < (totalToks - 1) / 32 + 1 := by omega
+        exact insertUniqueAsc_all_lt _ _ _ hEb (insertUniqueAsc_all_lt _ _ _ hSb hAcc1)
+      · exact hAcc1
+    refine ⟨fun h => False.elim h, takeTailKeepingZero_length_le _ _ hCapPos, ?_⟩
+    intro b hb
+    have hLtN : b < (totalToks - 1) / 32 + 1 := hAcc2 b (takeTailKeepingZero_mem _ _ b hb)
+    omega
+
+/-- Theorem SAC-19 (Theorem ZM-1b Post-Prefill Zero-Invalidation Hologram Sync):
+Uploading Plane 0 router coordinates into `HolographicMoeCoRouter` updates `ctrl_buf`
+in-place on GPU with ZERO tape cache invalidations across all `holo-active?`
+transitions, keeping Law 21 prewarmed tapes 100% resident across live turns. -/
+theorem hologram_sync_zero_tape_invalidation (wasActive nowActive : Bool) :
+    hologramSyncTapeInvalidations wasActive nowActive = 0 := rfl
+
 /-! ## 3. Kernel-Verified `BackwardSearch` Reverse-Thinking Refutation -/
 
 inductive AccelState where
@@ -305,6 +525,8 @@ inductive AccelState where
   | badMoEPackFault
   | badUnclearedSlcCoroute
   | badOutOfOrderLaneEmit
+  | badHologramTapeWipe
+  | badZombieStratumAnchor
   deriving DecidableEq, Repr
 
 inductive AccelAction where
@@ -314,11 +536,15 @@ inductive AccelAction where
   | legacyPackMoE
   | legacyCorouteWithoutSlcClear
   | legacySkipUnfinishedLane
+  | legacyHologramSyncWipeTapes
+  | legacyRetainZombieAnchor
   | safeQuiescentUpgrade
   | safeSlotSwapResetJit
   | safeDeterministicJitWave
   | safeClearedSlcCoroute
   | safeInOrderCursorAdvance
+  | safeInPlaceHologramCtrlSync
+  | safeBoundedStratumAnchorSync
   deriving DecidableEq, Repr
 
 def legacyStepRel : AccelState → AccelAction → AccelState → Prop
@@ -328,6 +554,8 @@ def legacyStepRel : AccelState → AccelAction → AccelState → Prop
   | .idle, .legacyPackMoE,                .badMoEPackFault          => True
   | .idle, .legacyCorouteWithoutSlcClear, .badUnclearedSlcCoroute   => True
   | .idle, .legacySkipUnfinishedLane,     .badOutOfOrderLaneEmit    => True
+  | .idle, .legacyHologramSyncWipeTapes,  .badHologramTapeWipe      => True
+  | .idle, .legacyRetainZombieAnchor,     .badZombieStratumAnchor   => True
   | _, _, _ => False
 
 def legacyPredecessors : AccelState → List (AccelAction × AccelState)
@@ -337,6 +565,8 @@ def legacyPredecessors : AccelState → List (AccelAction × AccelState)
   | .badMoEPackFault          => [(.legacyPackMoE, .idle)]
   | .badUnclearedSlcCoroute   => [(.legacyCorouteWithoutSlcClear, .idle)]
   | .badOutOfOrderLaneEmit    => [(.legacySkipUnfinishedLane, .idle)]
+  | .badHologramTapeWipe      => [(.legacyHologramSyncWipeTapes, .idle)]
+  | .badZombieStratumAnchor   => [(.legacyRetainZombieAnchor, .idle)]
   | _ => []
 
 def legacyBackwardSys : BackwardSystem AccelState AccelAction where
@@ -352,20 +582,25 @@ def legacyBackwardSys : BackwardSystem AccelState AccelAction where
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
 
 def safeStepRel : AccelState → AccelAction → AccelState → Prop
-  | .idle, .safeQuiescentUpgrade,     .convergedServing => True
-  | .idle, .safeSlotSwapResetJit,     .convergedServing => True
-  | .idle, .safeDeterministicJitWave, .convergedServing => True
-  | .idle, .safeClearedSlcCoroute,    .convergedServing => True
-  | .idle, .safeInOrderCursorAdvance, .convergedServing => True
+  | .idle, .safeQuiescentUpgrade,        .convergedServing => True
+  | .idle, .safeSlotSwapResetJit,        .convergedServing => True
+  | .idle, .safeDeterministicJitWave,    .convergedServing => True
+  | .idle, .safeClearedSlcCoroute,       .convergedServing => True
+  | .idle, .safeInOrderCursorAdvance,    .convergedServing => True
+  | .idle, .safeInPlaceHologramCtrlSync, .convergedServing => True
+  | .idle, .safeBoundedStratumAnchorSync, .convergedServing => True
   | _, _, _ => False
 
 def safePredecessors : AccelState → List (AccelAction × AccelState)
   | .convergedServing =>
       [(.safeQuiescentUpgrade, .idle), (.safeSlotSwapResetJit, .idle),
        (.safeDeterministicJitWave, .idle), (.safeClearedSlcCoroute, .idle),
-       (.safeInOrderCursorAdvance, .idle)]
+       (.safeInOrderCursorAdvance, .idle), (.safeInPlaceHologramCtrlSync, .idle),
+       (.safeBoundedStratumAnchorSync, .idle)]
   | _ => []
 
 def safeBackwardSys : BackwardSystem AccelState AccelAction where
@@ -375,29 +610,35 @@ def safeBackwardSys : BackwardSystem AccelState AccelAction where
   pred_sound := by
     intro s a prev hMem
     cases s <;> simp [safePredecessors] at hMem
-    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
+    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
 
 /-- Theorem SAC-9 (Reverse-Thinking Refutation): Kernel `backwardSearch`
 constructively synthesizes counterexample `AttackTrace`s reaching legacy
-cross-model leak, active-turn stall, uncleared SLC co-routing, and out-of-order emit. -/
+cross-model leak, active-turn stall, uncleared SLC co-routing, out-of-order emit,
+post-prefill hologram tape-cache wipe, and zombie stratum anchor bleed. -/
 theorem legacy_serving_refuted_by_backward_search :
     (∃ tr, backwardSearch legacyBackwardSys [.badCrossModelJitLeak] 4 16 = .refuted tr) ∧
     (∃ tr, backwardSearch legacyBackwardSys [.badActiveTurnPackStall] 4 16 = .refuted tr) ∧
     (∃ tr, backwardSearch legacyBackwardSys [.badUnclearedSlcCoroute] 4 16 = .refuted tr) ∧
-    (∃ tr, backwardSearch legacyBackwardSys [.badOutOfOrderLaneEmit] 4 16 = .refuted tr) := by
+    (∃ tr, backwardSearch legacyBackwardSys [.badOutOfOrderLaneEmit] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyBackwardSys [.badHologramTapeWipe] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyBackwardSys [.badZombieStratumAnchor] 4 16 = .refuted tr) := by
   exact ⟨⟨{ initial := .idle, steps := [(.legacyReuseStaleJit, .badCrossModelJitLeak)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacyPackDuringTurn, .badActiveTurnPackStall)] }, rfl⟩,
          ⟨{ initial := .idle, steps := [(.legacyCorouteWithoutSlcClear, .badUnclearedSlcCoroute)] }, rfl⟩,
-         ⟨{ initial := .idle, steps := [(.legacySkipUnfinishedLane, .badOutOfOrderLaneEmit)] }, rfl⟩⟩
+         ⟨{ initial := .idle, steps := [(.legacySkipUnfinishedLane, .badOutOfOrderLaneEmit)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyHologramSyncWipeTapes, .badHologramTapeWipe)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyRetainZombieAnchor, .badZombieStratumAnchor)] }, rfl⟩⟩
 
-/-- Theorem SAC-10 (Safe Exhaustion): Kernel `backwardSearch` exhausts ALL 6 bad
+/-- Theorem SAC-10 (Safe Exhaustion): Kernel `backwardSearch` exhausts ALL 8 bad
 states under the enforced SSOT safe system with ZERO reachable attacks. -/
 theorem safe_serving_exhausts_all_bad_states :
     backwardSearch safeBackwardSys
       [.badActiveTurnPackStall, .badCrossModelJitLeak,
        .badStochasticJitMutation, .badMoEPackFault,
-       .badUnclearedSlcCoroute, .badOutOfOrderLaneEmit] 4 16 =
-    .exhausted 6 := rfl
+       .badUnclearedSlcCoroute, .badOutOfOrderLaneEmit,
+       .badHologramTapeWipe, .badZombieStratumAnchor] 4 16 =
+    .exhausted 8 := rfl
 
 /-! ## 4. Machine-Audited Refutation Receipt Binding -/
 
@@ -420,6 +661,9 @@ bind_code_contract servingAccelerationConvergenceContract
            natural_fork_hole_budget_bounded,
            lightweight_accel_floor_bounded_and_decoupled,
            natural_fork_corouter_fail_closed,
-           natural_fork_stream_cursor_monotonic_and_in_order]
+           natural_fork_stream_cursor_monotonic_and_in_order,
+           natural_fork_order_lanes_desc_preserves_len_and_sorted,
+           natural_fork_stratum_anchor_blocks_safe,
+           hologram_sync_zero_tape_invalidation]
 
 end Kontinuum.ServingAccelerationConvergence

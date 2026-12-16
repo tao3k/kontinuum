@@ -135,7 +135,19 @@
                  ((n3 l3 a3) (natural-fork-stream-cursor-step 3 3 #t)))
       (%assert-eq! "cursor-live" (list n1 l1 a1) '(0 #t #f))
       (%assert-eq! "cursor-adv"  (list n2 l2 a2) '(1 #f #t))
-      (%assert-eq! "cursor-sat"  (list n3 l3 a3) '(3 #f #f)))))
+      (%assert-eq! "cursor-sat"  (list n3 l3 a3) '(3 #f #f)))
+    (%assert-eq! "lanes-desc-stable"
+                 (map car (natural-fork-order-lanes-by-stem-desc '((a . 3) (b . 7) (c . 5) (d . 7)) cdr))
+                 '(b d c a))
+    (%assert-eq! "stratum-anchors-l25"
+                 (natural-fork-stratum-anchor-blocks '(64 256 900) 300 420 16)
+                 '(0 2 8 9 13))
+    (%assert-eq! "stratum-anchors-cap"
+                 (natural-fork-stratum-anchor-blocks '(32 64 96 128 160) 192 256 4)
+                 '(0 5 6 7))
+    (%assert-eq! "stratum-anchors-fail-closed"
+                 (natural-fork-stratum-anchor-blocks '(32) 0 0 16)
+                 '())))
 
 (def (%verify-itf-file! path)
   (let* ((doc    (%read-json-file path))

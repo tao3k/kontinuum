@@ -24,7 +24,9 @@
   natural-fork-hole-token-budget
   lightweight-accel-floor-ram-mb
   natural-fork-corouter-admissible?
-  natural-fork-stream-cursor-step)
+  natural-fork-stream-cursor-step
+  natural-fork-order-lanes-by-stem-desc
+  natural-fork-stratum-anchor-blocks)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -215,3 +217,77 @@
       ((fx>= cur tot) (values tot #f #f))
       (cur-done?      (values (fx+ cur 1) #f #t))
       (else           (values cur #t #f)))))
+
+;; Stable descending-stem-length physical lane ordering for `M-Cone` waves:
+;; places longer-stem lanes at lower physical lane indices `0, 1, ...` and
+;; shorter-stem lanes at higher indices `..., W-2, W-1` so non-EOS completions
+;; exit strictly right-to-left via trailing compaction (`gdn-m == #xFF`, ZERO
+;; interior-gap `BankedGdnPool` tape misses while preserving `hole-id` output order).
+(def (natural-fork-order-lanes-by-stem-desc (items : :list) len-fn) => :list
+  (def (insert-desc it (acc : :list)) => :list
+    (let ((li (:- (len-fn it) :fixnum)))
+      (let lp ((xs acc :- :list) (rev-pfx '() :- :list))
+        => :list
+        (if (null? xs)
+          (append (reverse rev-pfx) (list it))
+          (let ((lh (:- (len-fn (car xs)) :fixnum)))
+            (if (fx> li lh)
+              (append (reverse rev-pfx) (cons it xs))
+              (lp (cdr xs) (cons (car xs) rev-pfx))))))))
+  (let lp ((rem items :- :list) (sorted '() :- :list))
+    => :list
+    (if (null? rem)
+      sorted
+      (lp (cdr rem) (insert-desc (car rem) sorted)))))
+
+;; Law 25 `CS-1c` / `CS-1d` bounded multi-turn conversational stratum `Super32`
+;; anchor block projector:
+;;   - Retains prior turn boundary blocks strictly inside the surviving LCP
+;;     prefix (`0 <= tok < prefix-toks`), pruning zombie anchors beyond a rewind;
+;;   - Projects the active turn stratum `[prefix-toks, total-toks)` to its exact
+;;     32-token `Super32` start & end blocks plus Sink Block `0`;
+;;   - Returns a strictly ascending, duplicate-free list of block indices `b`
+;;     satisfying `b * 32 < total-toks` and `(length res) <= max-anchors`.
+(def (natural-fork-stratum-anchor-blocks
+       (boundary-toks : :list)
+       (prefix-toks : :fixnum)
+       (total-toks : :fixnum)
+       (max-anchors : :fixnum := 16)) => :list
+  (def (insert-u (b : :fixnum) (xs : :list)) => :list
+    (cond
+      ((null? xs) (list b))
+      ((fx< b (:- (car xs) :fixnum)) (cons b xs))
+      ((fx= b (:- (car xs) :fixnum)) xs)
+      (else (cons (car xs) (insert-u b (cdr xs))))))
+  (def (take-tail-keeping-zero (xs : :list) (cap : :fixnum)) => :list
+    (let ((n (length xs)))
+      (cond
+        ((fx<= n cap) xs)
+        ((fx<= cap 1) (if (pair? xs) (list (car xs)) '()))
+        (else
+         (let* ((head0 (car xs))
+                (rest  (cdr xs))
+                (drop  (fxmax 0 (fx- (length rest) (fx- cap 1)))))
+           (let lp ((r rest :- :list) (d drop :- :fixnum)) => :list
+             (if (or (fx<= d 0) (null? r))
+               (cons head0 r)
+               (lp (cdr r) (fx- d 1)))))))))
+  (if (or (fx<= total-toks 0) (fx<= max-anchors 0))
+    '()
+    (let* ((pfx   (fxmax 0 (fxmin prefix-toks total-toks)))
+           (nblks (fx+ (fxquotient (fx- total-toks 1) 32) 1))
+           (acc0  (list 0))
+           (acc1  (let lp ((bs boundary-toks :- :list) (acc acc0 :- :list)) => :list
+                    (if (null? bs)
+                      acc
+                      (let ((tk (car bs)))
+                        (if (and (fixnum? tk) (fx>= (:- tk :fixnum) 0) (fx< (:- tk :fixnum) pfx))
+                          (let ((blk (fxquotient (:- tk :fixnum) 32)))
+                            (lp (cdr bs) (if (fx< blk nblks) (insert-u blk acc) acc)))
+                          (lp (cdr bs) acc))))))
+           (acc2  (if (fx< pfx total-toks)
+                    (let ((sb (fxquotient pfx 32))
+                          (eb (fxquotient (fx- total-toks 1) 32)))
+                      (insert-u eb (insert-u sb acc1)))
+                    acc1)))
+      (take-tail-keeping-zero acc2 max-anchors))))

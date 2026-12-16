@@ -588,24 +588,20 @@
       #f)))
 
 ;; Post-prefill closed-loop hologram sync (`DyadicWideWaveAndSlcLifecycleSafety.lean`
-;; Theorem DW-5b): reads Plane 0 holographic router coordinates from `HolographicRouterTap.`
-;; and uploads them into `HolographicMoeCoRouter.`, re-syncing `stack` if `holo-active?`
-;; transitioned. Returns the number of uploaded coordinates (`0` when inactive/dense).
+;; Theorem DW-5b + `Theorem ZM-1b`): reads Plane 0 holographic router coordinates
+;; from `HolographicRouterTap.` and uploads them into `HolographicMoeCoRouter.`
+;; (which updates `16 B` GPU `ctrl_buf` in-place with ZERO tape invalidation so
+;; Law 21 prewarmed tapes remain 100% resident across all live turns).
 (def (c4-rewriter-stack-sync-hologram-after-prefill!
        (stack : c4-rewriter-stack)
        (tenc : graph-tape-encoder)) => :fixnum
   (let ((tap (c4-rewriter-stack-active-holographic-tap stack))
         (cr  (c4-rewriter-stack-active-holographic-moe-corouter stack)))
     (if (and tap cr)
-      (let* ((coords (holographic-router-tap-read-coords! (:- tap holographic-router-tap)))
-             (c      (:- cr holographic-moe-corouter))
-             (ep0    (holographic-moe-corouter-cert-epoch c))
-             (nset   (if (pair? coords)
-                       (holographic-moe-corouter-upload-coords! c coords)
-                       0)))
-        (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
-          (c4-rewriter-stack-sync! stack tenc))
-        nset)
+      (let ((coords (holographic-router-tap-read-coords! (:- tap holographic-router-tap))))
+        (if (pair? coords)
+          (holographic-moe-corouter-upload-coords! (:- cr holographic-moe-corouter) coords)
+          0))
       0)))
 
 (def (c4-rewriter-stack-active-layers (stack : c4-rewriter-stack)) => :list
