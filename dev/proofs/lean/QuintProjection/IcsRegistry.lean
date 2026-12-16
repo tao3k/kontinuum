@@ -34,12 +34,13 @@ import QuintProjection.IcsZeroReprefillFocalPrewarmSpec
 import QuintProjection.IcsZeroRecompileDyadicTieredUmaSpec
 import QuintProjection.IcsPrefixFloorDiskTierSlabSpec
 import QuintProjection.IcsStreamingKontslbCausalLookaheadSpec
+import QuintProjection.IcsDirectLiveFusedMountCausalFanoutSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (35/35 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (36/36 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -186,6 +187,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_streaming_kontslb_causal_lookahead_spec.qnt"
       "ics_streaming_kontslb_causal_lookahead_spec"
-      (fun _ => IcsStreamingKontslbCausalLookahead.artifact) ]
+      (fun _ => IcsStreamingKontslbCausalLookahead.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_direct_live_fused_mount_causal_fanout_spec.qnt"
+      "ics_direct_live_fused_mount_causal_fanout_spec"
+      (fun _ => IcsDirectLiveFusedMountCausalFanout.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

@@ -394,7 +394,9 @@
         "epistemic-zero-reprefill-closure"
         "epistemic-dyadic-tiered-uma-closure"
         "epistemic-emmu-kv-slab-codec"
+        "epistemic-direct-mount-slab-codec"
         "epistemic-prefix-floor-disk-tier-closure"
         "epistemic-causal-lookahead-disk-closure"
+        "epistemic-direct-mount-fanout-closure"
         "epistemic-chat-mimo-flash"
         "multi-island-route-and-fingerprint-policy")))

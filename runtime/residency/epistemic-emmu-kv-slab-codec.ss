@@ -40,6 +40,8 @@
   (struct-out emkv-cpu-topology-spec)
   ics-capture-emkv-cpu-topology-spec
   ics-verify-emkv2-payload-cpu
+  ics-parse-verified-emkv2-plan
+  ics-submit-blit-list-1cb!
   ics-layer-checkpoint-span
   ics-emmu-kv-checkpoint-admissible?
   ics-topology-arch-fingerprint
@@ -122,6 +124,85 @@
           (let ((rc (gpu-prog-wait-ticket! prog tk)))
             (gpu-prog-release-tickets! prog)
             (fx= rc 0)))))))
+
+(def (ics-submit-blit-list-1cb! prog (blits : :list)) => :boolean
+  (%submit-blit-list-1cb! prog blits))
+
+;; Pure CPU validation & plan extraction for Direct-to-Live 1-CB / Dual-Target 1-CB mount (`DL-1b`).
+;; Returns `(values ok? meta-len tok-len tbytes a-meta r-meta)` with ZERO GPU allocations!
+(def (ics-parse-verified-emkv2-plan
+       prog (topo : ics-gpu-topology) (raw : :u8vector) (expected-tokens : :list))
+  (let ((rlen (if (u8vector? raw) (u8vector-length raw) 0)))
+    (if (fx< rlen +emkv-hdr-bytes+)
+      (values #f 0 0 0 '() '())
+      (let* ((ver      (%get-u32-le raw 8))
+             (tok-len  (%get-u32-le raw 12))
+             (n-attn   (%get-u32-le raw 16))
+             (n-rec    (%get-u32-le raw 20))
+             (n-toks   (%get-u32-le raw 24))
+             (arch-fp  (%get-u32-le raw 28))
+             (tbytes   (%get-u64-le raw 32))
+             (exp-len  (length expected-tokens))
+             (live-fp  (ics-topology-arch-fingerprint prog topo))
+             (layers   (ics-gpu-topology-attn-layers topo))
+             (rspecs   (%recur-live-specs prog))
+             (has-gdn  (ics-gpu-topology-has-gdn-layers? topo))
+             (meta-len (fx+ +emkv-hdr-bytes+ (fx* n-toks 4) (fx* n-attn 12) (fx* n-rec 8))))
+        (if (not (and (u8-slice=? raw 0 +emkv-codec-magic+ 0 8)
+                      (= ver +emkv-codec-version+)
+                      (= arch-fp live-fp)
+                      (= tok-len exp-len)
+                      (= n-toks exp-len)
+                      (= n-rec (length rspecs))
+                      (or (not has-gdn) (> n-rec 0))
+                      (= rlen (+ meta-len tbytes))
+                      (ics-emmu-kv-checkpoint-admissible? topo tok-len)))
+          (values #f 0 0 0 '() '())
+          (let ((toks-ok?
+                  (let lp ((xs expected-tokens) (off +emkv-hdr-bytes+))
+                    (cond
+                      ((null? xs) #t)
+                      ((not (= (%get-u32-le raw off) (:- (car xs) :fixnum))) #f)
+                      (else (lp (cdr xs) (fx+ off 4)))))))
+            (if (not toks-ok?)
+              (values #f 0 0 0 '() '())
+              (let* ((a-off  (fx+ +emkv-hdr-bytes+ (fx* n-toks 4)))
+                     (r-off  (fx+ a-off (fx* n-attn 12)))
+                     (a-meta '())
+                     (r-meta '())
+                     (sum-b  0)
+                     (ok?    #t))
+                (do ((i 0 (fx+ i 1))) ((or (not ok?) (fx>= i n-attn)))
+                  (let* ((o  (fx+ a-off (fx* i 12)))
+                         (li (:- (%get-u32-le raw o) :fixnum))
+                         (kb (:- (%get-u32-le raw (fx+ o 4)) :fixnum))
+                         (dc (:- (%get-u32-le raw (fx+ o 8)) :fixnum)))
+                    (if (or (fx< li 0) (fx>= li (vector-length layers)))
+                      (set! ok? #f)
+                      (let* ((ly (vector-ref layers li))
+                             (eb (%layer-checkpoint-byte-size ly tok-len))
+                             (ed (%dtype->code (ics-gpu-attn-layer-info-dtype ly))))
+                        (if (not (and (fx= kb eb) (fx= dc ed)))
+                          (set! ok? #f)
+                          (begin
+                            (set! a-meta (cons (vector li kb) a-meta))
+                            (set! sum-b (+ sum-b (* 2 kb)))))))))
+                (let lp ((rs rspecs) (i 0))
+                  (when (and ok? (pair? rs))
+                    (let* ((o    (fx+ r-off (fx* i 8)))
+                           (ri   (:- (%get-u32-le raw o) :fixnum))
+                           (sz   (:- (%get-u32-le raw (fx+ o 4)) :fixnum))
+                           (lbid (:- (vector-ref (car rs) 1) :fixnum))
+                           (esz  (:- (vector-ref (car rs) 2) :fixnum)))
+                      (if (not (and (fx= ri i) (fx= sz esz)))
+                        (set! ok? #f)
+                        (begin
+                          (set! r-meta (cons (vector lbid sz) r-meta))
+                          (set! sum-b (+ sum-b sz))
+                          (lp (cdr rs) (fx+ i 1)))))))
+                (if (and ok? (= sum-b tbytes))
+                  (values #t meta-len (:- tok-len :fixnum) tbytes (reverse a-meta) (reverse r-meta))
+                  (values #f 0 0 0 '() '()))))))))))
 
 (def (%recur-live-specs prog) => :list
   (%ensure-recur-scanned! prog)
@@ -538,147 +619,79 @@
 ;; Returns `physical-emmu-kv-bundle` on success, or `#f` fail-closed.
 (def (ics-decode-and-upload-physical-emmu-kv-bundle!
        prog (topo : ics-gpu-topology) (raw : :u8vector) (expected-tokens : :list))
-  (let ((rlen (if (u8vector? raw) (u8vector-length raw) 0)))
-    (if (fx< rlen +emkv-hdr-bytes+)
+  (let-values (((ok? meta-len tok-len tbytes a-meta r-meta)
+                (ics-parse-verified-emkv2-plan prog topo raw expected-tokens)))
+    (if (not ok?)
       #f
-      (let* ((ver     (%get-u32-le raw 8))
-             (tok-len (%get-u32-le raw 12))
-             (n-attn  (%get-u32-le raw 16))
-             (n-rec   (%get-u32-le raw 20))
-             (n-toks  (%get-u32-le raw 24))
-             (arch-fp (%get-u32-le raw 28))
-             (tbytes  (%get-u64-le raw 32))
-             (exp-len (length expected-tokens))
-             (live-fp (ics-topology-arch-fingerprint prog topo))
-             (layers  (ics-gpu-topology-attn-layers topo))
-             (rspecs  (%recur-live-specs prog))
-             (has-gdn (ics-gpu-topology-has-gdn-layers? topo))
-             (meta-len (fx+ +emkv-hdr-bytes+ (fx* n-toks 4) (fx* n-attn 12) (fx* n-rec 8))))
-        (if (not (and (u8-slice=? raw 0 +emkv-codec-magic+ 0 8)
-                      (= ver +emkv-codec-version+)
-                      (= arch-fp live-fp)
-                      (= tok-len exp-len)
-                      (= n-toks exp-len)
-                      (= n-rec (length rspecs))
-                      (or (not has-gdn) (> n-rec 0))
-                      (= rlen (+ meta-len tbytes))
-                      (ics-emmu-kv-checkpoint-admissible? topo tok-len)))
+      ;; All checks passed! Upload tensor bytes via 1 Shared staging buffer + 1 CB blit.
+      (let* ((tbytes-fx (:- tbytes :fixnum))
+             (stage     (gpu-prog-alloc-raw-buf! prog tbytes-fx 0))
+             (abufs     '())
+             (rsnaps    '())
+             (blits     '())
+             (ab-tot    0)
+             (soff      0)
+             (done?     #f))
+        (if (fx< stage 0)
           #f
-          ;; Verify exact token-for-token identity BEFORE touching GPU!
-          (let ((toks-ok?
-                  (let lp ((xs expected-tokens) (off +emkv-hdr-bytes+))
-                    (cond
-                      ((null? xs) #t)
-                      ((not (= (%get-u32-le raw off) (:- (car xs) :fixnum))) #f)
-                      (else (lp (cdr xs) (fx+ off 4)))))))
-            (if (not toks-ok?)
-              #f
-              ;; Verify every attention layer shape & recurrent buffer size BEFORE GPU alloc!
-              (let* ((a-off  (fx+ +emkv-hdr-bytes+ (fx* n-toks 4)))
-                     (r-off  (fx+ a-off (fx* n-attn 12)))
-                     (a-meta '())
-                     (r-meta '())
-                     (sum-b  0)
-                     (ok?    #t))
-                (do ((i 0 (fx+ i 1))) ((or (not ok?) (fx>= i n-attn)))
-                  (let* ((o  (fx+ a-off (fx* i 12)))
-                         (li (:- (%get-u32-le raw o) :fixnum))
-                         (kb (:- (%get-u32-le raw (fx+ o 4)) :fixnum))
-                         (dc (:- (%get-u32-le raw (fx+ o 8)) :fixnum)))
-                    (if (or (fx< li 0) (fx>= li (vector-length layers)))
-                      (set! ok? #f)
-                      (let* ((ly (vector-ref layers li))
-                             (eb (%layer-checkpoint-byte-size ly tok-len))
-                             (ed (%dtype->code (ics-gpu-attn-layer-info-dtype ly))))
-                        (if (not (and (fx= kb eb) (fx= dc ed)))
-                          (set! ok? #f)
-                          (begin
-                            (set! a-meta (cons (vector li kb) a-meta))
-                            (set! sum-b (+ sum-b (* 2 kb)))))))))
-                (let lp ((rs rspecs) (i 0))
-                  (when (and ok? (pair? rs))
-                    (let* ((o    (fx+ r-off (fx* i 8)))
-                           (ri   (:- (%get-u32-le raw o) :fixnum))
-                           (sz   (:- (%get-u32-le raw (fx+ o 4)) :fixnum))
-                           (lbid (:- (vector-ref (car rs) 1) :fixnum))
-                           (esz  (:- (vector-ref (car rs) 2) :fixnum)))
-                      (if (not (and (fx= ri i) (fx= sz esz)))
-                        (set! ok? #f)
-                        (begin
-                          (set! r-meta (cons (vector lbid sz) r-meta))
-                          (set! sum-b (+ sum-b sz))
-                          (lp (cdr rs) (fx+ i 1)))))))
-                (if (not (and ok? (= sum-b tbytes)))
-                  #f
-                  ;; All checks passed! Upload tensor bytes via 1 Shared staging buffer + 1 CB blit.
-                  (let* ((tbytes-fx (:- tbytes :fixnum))
-                         (stage     (gpu-prog-alloc-raw-buf! prog tbytes-fx 0))
-                         (abufs     '())
-                         (rsnaps    '())
-                         (blits     '())
-                         (ab-tot    0)
-                         (soff      0)
-                         (done?     #f))
-                    (if (fx< stage 0)
-                      #f
-                      (dynamic-wind
-                        void
-                        (lambda ()
-                          ;; Stream payload directly from `raw[meta-len..]` into Metal 3 Shared staging
-                          ;; via ONE bounded `<= 4 MiB` sliding buffer (`ZP-1a`, ZERO full-slab `subu8vector`!).
-                          (when (fx> tbytes-fx 0)
-                            (let* ((xlen (fxmin tbytes-fx +emkv-stream-chunk-bytes+))
-                                   (xfer (make-u8vector xlen 0)))
-                              (let lp ((pos 0))
-                                (when (fx< pos tbytes-fx)
-                                  (let* ((nb  (fxmin xlen (fx- tbytes-fx pos)))
-                                         (src (fx+ meta-len pos)))
-                                    (subu8vector-move! raw src (fx+ src nb) xfer 0)
-                                    (when (fx< (gpu-prog-write-u8! prog stage pos xfer nb) 0)
-                                      (error "ics-decode-and-upload: gpu-prog-write-u8! failed"))
-                                    (lp (fx+ pos nb)))))))
-                          (for-each
-                            (lambda (am)
-                              (let* ((li   (:- (vector-ref am 0) :fixnum))
-                                     (kb   (:- (vector-ref am 1) :fixnum))
-                                     (ksnp (gpu-prog-alloc-raw-buf! prog kb 1))
-                                     (vsnp (gpu-prog-alloc-raw-buf! prog kb 1)))
-                                (set! ab-tot (+ ab-tot (* 2 kb)))
-                                (set! abufs (cons (vector li ksnp vsnp kb) abufs))
-                                (set! blits (cons (vector stage soff ksnp 0 kb) blits))
-                                (set! soff (fx+ soff kb))
-                                (set! blits (cons (vector stage soff vsnp 0 kb) blits))
-                                (set! soff (fx+ soff kb))))
-                            (reverse a-meta))
-                          (for-each
-                            (lambda (rm)
-                              (let* ((lbid (:- (vector-ref rm 0) :fixnum))
-                                     (sz   (:- (vector-ref rm 1) :fixnum))
-                                     (sbid (gpu-prog-alloc-raw-buf! prog sz 1)))
-                                (set! rsnaps (cons (vector lbid sbid sz) rsnaps))
-                                (set! blits (cons (vector stage soff sbid 0 sz) blits))
-                                (set! soff (fx+ soff sz))))
-                            (reverse r-meta))
-                          (unless (%submit-blit-list-1cb! prog (reverse blits))
-                            (error "ics-decode-and-upload: 1-CB stage->GPU blit failed"))
-                          (set! done? #t)
-                          (make-physical-emmu-kv-bundle
-                            (make-ics-emmu-kv-slab tok-len 0 ab-tot (reverse abufs) #f)
-                            (reverse rsnaps)
-                            tbytes
-                            #f))
-                        (lambda ()
-                          (gpu-prog-free-buf! prog stage)
-                          (unless done?
-                            (for-each
-                              (lambda (ent)
-                                (gpu-prog-free-buf! prog (:- (vector-ref ent 1) :fixnum))
-                                (gpu-prog-free-buf! prog (:- (vector-ref ent 2) :fixnum)))
-                              abufs)
-                            (for-each
-                              (lambda (rs)
-                                (gpu-prog-free-buf! prog (:- (vector-ref rs 1) :fixnum)))
-                              rsnaps)))))))))))))))
+          (dynamic-wind
+            void
+            (lambda ()
+              ;; Stream payload directly from `raw[meta-len..]` into Metal 3 Shared staging
+              ;; via ONE bounded `<= 4 MiB` sliding buffer (`ZP-1a`, ZERO full-slab `subu8vector`!).
+              (when (fx> tbytes-fx 0)
+                (let* ((xlen (fxmin tbytes-fx +emkv-stream-chunk-bytes+))
+                       (xfer (make-u8vector xlen 0)))
+                  (let lp ((pos 0))
+                    (when (fx< pos tbytes-fx)
+                      (let* ((nb  (fxmin xlen (fx- tbytes-fx pos)))
+                             (src (fx+ meta-len pos)))
+                        (subu8vector-move! raw src (fx+ src nb) xfer 0)
+                        (when (fx< (gpu-prog-write-u8! prog stage pos xfer nb) 0)
+                          (error "ics-decode-and-upload: gpu-prog-write-u8! failed"))
+                        (lp (fx+ pos nb)))))))
+              (for-each
+                (lambda (am)
+                  (let* ((li   (:- (vector-ref am 0) :fixnum))
+                         (kb   (:- (vector-ref am 1) :fixnum))
+                         (ksnp (gpu-prog-alloc-raw-buf! prog kb 1))
+                         (vsnp (gpu-prog-alloc-raw-buf! prog kb 1)))
+                    (set! ab-tot (+ ab-tot (* 2 kb)))
+                    (set! abufs (cons (vector li ksnp vsnp kb) abufs))
+                    (set! blits (cons (vector stage soff ksnp 0 kb) blits))
+                    (set! soff (fx+ soff kb))
+                    (set! blits (cons (vector stage soff vsnp 0 kb) blits))
+                    (set! soff (fx+ soff kb))))
+                a-meta)
+              (for-each
+                (lambda (rm)
+                  (let* ((lbid (:- (vector-ref rm 0) :fixnum))
+                         (sz   (:- (vector-ref rm 1) :fixnum))
+                         (sbid (gpu-prog-alloc-raw-buf! prog sz 1)))
+                    (set! rsnaps (cons (vector lbid sbid sz) rsnaps))
+                    (set! blits (cons (vector stage soff sbid 0 sz) blits))
+                    (set! soff (fx+ soff sz))))
+                r-meta)
+              (unless (%submit-blit-list-1cb! prog (reverse blits))
+                (error "ics-decode-and-upload: 1-CB stage->GPU blit failed"))
+              (set! done? #t)
+              (make-physical-emmu-kv-bundle
+                (make-ics-emmu-kv-slab tok-len 0 ab-tot (reverse abufs) #f)
+                (reverse rsnaps)
+                tbytes
+                #f))
+            (lambda ()
+              (gpu-prog-free-buf! prog stage)
+              (unless done?
+                (for-each
+                  (lambda (ent)
+                    (gpu-prog-free-buf! prog (:- (vector-ref ent 1) :fixnum))
+                    (gpu-prog-free-buf! prog (:- (vector-ref ent 2) :fixnum)))
+                  abufs)
+                (for-each
+                  (lambda (rs)
+                    (gpu-prog-free-buf! prog (:- (vector-ref rs 1) :fixnum)))
+                  rsnaps)))))))))
 
 (.def EmmuKvPhysicalSlabCodec.
   feature-name:                  'constitutional-law-model-blind-emmu-kv-slab-codec
