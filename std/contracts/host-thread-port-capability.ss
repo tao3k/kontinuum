@@ -20,7 +20,7 @@
 ;;; Strictly ZERO upward imports, ZERO raw mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .mix)
+        (only-in :clan/poo/object .def .o .@ .mix .slot? object?)
         (only-in :clan/poo/type define-type Record)
         (only-in :tao3k/kontinuum/std/types/still-slab still-slab-set-yield-hook!)
         "types.ss"
@@ -149,8 +149,11 @@
   thread-receive:     %host-thread-receive)
 
 (def (make-host-thread-capability (id : :symbol) overrides)
-  (.mix (.mix (.o provider-id: id registered?: #t) overrides)
-        DefaultHostThreadCap.))
+  (unless (object? overrides)
+    (error "make-host-thread-capability requires POO object overrides" overrides))
+  (materialize-capability-slice!
+    (.mix (.mix (.o provider-id: id registered?: #t) overrides)
+          DefaultHostThreadCap.)))
 
 ;; ── Pure-Scheme Deterministic Hermetic Virtual Thread Engine ───────────────
 ;; Zero OS threads spawned; lock-free atomic CAS mailboxes and state transitions.
@@ -214,12 +217,32 @@
           (atomic-box-set! cur-box prev (memory-order release))))))
   vt)
 
+(def %vth-terminated-sentinel (gensym 'hermetic-thread-terminated))
+
+(def (%vth-terminate! vt) => :void
+  (let ((sbox (%hermetic-virtual-thread-state-box vt)))
+    (let lp ()
+      (let ((cur (atomic-box-ref sbox (memory-order acquire))))
+        (cond
+          ((or (eq? cur 'normally-terminated)
+               (eq? cur 'abnormally-terminated))
+           (void))
+          (else
+           (atomic-box-compare-and-swap!
+             (%hermetic-virtual-thread-result-box vt)
+             (void)
+             %vth-terminated-sentinel
+             (memory-order acquire-release))
+           (if (eq? (atomic-box-compare-and-swap! sbox cur 'abnormally-terminated (memory-order acquire-release)) cur)
+             (void)
+             (lp))))))))
+
 (def (make-hermetic-host-thread-capability
        (id : :symbol := 'hermetic-host-thread)
        main-thread-id:   (%main-id : :fixnum := 1)
        main-thread-name: (%main-name 'hermetic-main-thread)
        deny-spawn?:      (%deny-spawn? : :boolean := #f))
-  (let* ((safe-main-id (fxmax 1 (fxand %main-id #x3FFFFFFF)))
+  (let* ((safe-main-id (fxmax 1 (fxmin #x3FFFFFFE (fxand %main-id #x3FFFFFFF))))
          (main-vt (make-%hermetic-virtual-thread
                     safe-main-id %main-name void
                     (make-atomic-box 'running)
@@ -233,109 +256,123 @@
            (lambda (thunk name)
              (when %deny-spawn?
                (error "hermetic-host-thread: thread creation blocked" name))
-             (let ((vid (fxmax 1 (fxand (atomic-fxbox-fetch-add! %next-id-box 1 (memory-order acquire-release))
-                                        #x3FFFFFFF))))
+             (unless (procedure? thunk)
+               (error "hermetic-host-thread: thunk must be a procedure" name thunk))
+             (let* ((raw-vid (fxmax 1 (fxand (atomic-fxbox-fetch-add! %next-id-box 1 (memory-order acquire-release))
+                                             #x3FFFFFFF)))
+                    (vid (if (fx= raw-vid safe-main-id)
+                           (fx+ (fxmodulo raw-vid #x3FFFFFFE) 1)
+                           raw-vid)))
                (atomic-fxbox-fetch-add! %spawns-box 1 (memory-order relaxed))
                (make-%hermetic-virtual-thread
                  vid name thunk
                  (make-atomic-box 'created)
                  (make-atomic-box (void))
                  (make-atomic-box '()))))))
-    (.mix (.o provider-id:  id
-              registered?:  #t
-              spawns-box:   %spawns-box
-              yields-box:   %yields-box
-              make-thread:
-                (lambda (thunk rest)
-                  (let ((nm (if (pair? rest) (car rest) 'hermetic-thread)))
-                    (%alloc-vth thunk nm)))
-              start-thread!:
-                (lambda (th)
-                  (if (%hermetic-virtual-thread? th)
-                    (%vth-run-inline! th %cur-box)
-                    th))
-              join-thread!:
-                (lambda (th rest)
-                  (if (%hermetic-virtual-thread? th)
-                    (begin
-                      (when (eq? (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))
-                                 'created)
-                        (%vth-run-inline! th %cur-box))
+    (materialize-capability-slice!
+      (.mix (.o provider-id:  id
+                registered?:  #t
+                spawns-box:   %spawns-box
+                yields-box:   %yields-box
+                make-thread:
+                  (lambda (thunk rest)
+                    (let ((nm (if (pair? rest) (car rest) 'hermetic-thread)))
+                      (%alloc-vth thunk nm)))
+                start-thread!:
+                  (lambda (th)
+                    (if (%hermetic-virtual-thread? th)
+                      (%vth-run-inline! th %cur-box)
+                      th))
+                join-thread!:
+                  (lambda (th rest)
+                    (if (%hermetic-virtual-thread? th)
+                      (begin
+                        (when (eq? (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))
+                                   'created)
+                          (%vth-run-inline! th %cur-box))
+                        (let ((st (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))))
+                          (if (eq? st 'abnormally-terminated)
+                            (if (and (pair? rest) (pair? (cdr rest)))
+                              (cadr rest)
+                              (let ((err-val (atomic-box-ref (%hermetic-virtual-thread-result-box th) (memory-order acquire))))
+                                (if (eq? err-val %vth-terminated-sentinel)
+                                  (error "hermetic-host-thread: thread terminated" (%hermetic-virtual-thread-name th))
+                                  (raise err-val))))
+                            (atomic-box-ref (%hermetic-virtual-thread-result-box th) (memory-order acquire)))))
+                      (%host-join-thread! th rest)))
+                terminate-thread!:
+                  (lambda (th)
+                    (if (%hermetic-virtual-thread? th)
+                      (%vth-terminate! th)
+                      (void)))
+                yield!:
+                  (lambda ()
+                    (atomic-fxbox-fetch-add! %yields-box 1 (memory-order relaxed))
+                    (void))
+                current-thread:
+                  (lambda ()
+                    (atomic-box-ref %cur-box (memory-order acquire)))
+                current-thread-id:
+                  (lambda ()
+                    (let ((cur (atomic-box-ref %cur-box (memory-order acquire))))
+                      (if (%hermetic-virtual-thread? cur)
+                        (:- (%hermetic-virtual-thread-id cur) :fixnum)
+                        safe-main-id)))
+                thread-state:
+                  (lambda (th)
+                    (if (%hermetic-virtual-thread? th)
+                      (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))
+                      (%host-thread-state th)))
+                thread-terminated?:
+                  (lambda (th)
+                    (if (%hermetic-virtual-thread? th)
                       (let ((st (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))))
-                        (if (eq? st 'abnormally-terminated)
-                          (if (and (pair? rest) (pair? (cdr rest)))
-                            (cadr rest)
-                            (raise (atomic-box-ref (%hermetic-virtual-thread-result-box th) (memory-order acquire))))
-                          (atomic-box-ref (%hermetic-virtual-thread-result-box th) (memory-order acquire)))))
-                    (%host-join-thread! th rest)))
-              terminate-thread!:
-                (lambda (th)
-                  (if (%hermetic-virtual-thread? th)
-                    (begin
-                      (atomic-box-set! (%hermetic-virtual-thread-state-box th)
-                                       'abnormally-terminated (memory-order release))
-                      (void))
-                    (void)))
-              yield!:
-                (lambda ()
-                  (atomic-fxbox-fetch-add! %yields-box 1 (memory-order relaxed))
-                  (void))
-              current-thread:
-                (lambda ()
-                  (atomic-box-ref %cur-box (memory-order acquire)))
-              current-thread-id:
-                (lambda ()
-                  (let ((cur (atomic-box-ref %cur-box (memory-order acquire))))
-                    (if (%hermetic-virtual-thread? cur)
-                      (:- (%hermetic-virtual-thread-id cur) :fixnum)
-                      safe-main-id)))
-              thread-state:
-                (lambda (th)
-                  (if (%hermetic-virtual-thread? th)
-                    (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))
-                    (%host-thread-state th)))
-              thread-terminated?:
-                (lambda (th)
-                  (if (%hermetic-virtual-thread? th)
-                    (let ((st (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))))
-                      (or (eq? st 'normally-terminated)
-                          (eq? st 'abnormally-terminated)))
-                    (%host-thread-terminated? th)))
-              thread-alive?:
-                (lambda (th)
-                  (if (%hermetic-virtual-thread? th)
-                    (let ((st (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))))
-                      (not (or (eq? st 'normally-terminated)
-                               (eq? st 'abnormally-terminated))))
-                    (%native-thread-alive? th)))
-              spawn:
-                (lambda (fn args)
-                  (let ((vt (%alloc-vth (lambda () (apply fn args)) 'hermetic-spawn)))
-                    (%vth-run-inline! vt %cur-box)))
-              spawn/name:
-                (lambda (name fn args)
-                  (let ((vt (%alloc-vth (lambda () (apply fn args)) name)))
-                    (%vth-run-inline! vt %cur-box)))
-              thread-send:
-                (lambda (th msg)
-                  (if (%hermetic-virtual-thread? th)
-                    (%vth-mailbox-push! th msg)
-                    (%host-thread-send th msg)))
-              thread-receive:
-                (lambda (rest)
-                  (let ((cur (atomic-box-ref %cur-box (memory-order acquire))))
-                    (if (%hermetic-virtual-thread? cur)
-                      (%vth-mailbox-pop! cur
-                                         (and (pair? rest) (pair? (cdr rest)))
-                                         (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) #f))
-                      (%host-thread-receive rest)))))
-          HostThreadCap.)))
+                        (or (eq? st 'normally-terminated)
+                            (eq? st 'abnormally-terminated)))
+                      (%host-thread-terminated? th)))
+                thread-alive?:
+                  (lambda (th)
+                    (if (%hermetic-virtual-thread? th)
+                      (let ((st (atomic-box-ref (%hermetic-virtual-thread-state-box th) (memory-order acquire))))
+                        (not (or (eq? st 'normally-terminated)
+                                 (eq? st 'abnormally-terminated))))
+                      (%native-thread-alive? th)))
+                spawn:
+                  (lambda (fn args)
+                    (unless (procedure? fn)
+                      (error "hermetic-host-thread: spawn requires procedure" fn))
+                    (let ((vt (%alloc-vth (lambda () (apply fn args)) 'hermetic-spawn)))
+                      (%vth-run-inline! vt %cur-box)))
+                spawn/name:
+                  (lambda (name fn args)
+                    (unless (procedure? fn)
+                      (error "hermetic-host-thread: spawn/name requires procedure" name fn))
+                    (let ((vt (%alloc-vth (lambda () (apply fn args)) name)))
+                      (%vth-run-inline! vt %cur-box)))
+                thread-send:
+                  (lambda (th msg)
+                    (if (%hermetic-virtual-thread? th)
+                      (%vth-mailbox-push! th msg)
+                      (%host-thread-send th msg)))
+                thread-receive:
+                  (lambda (rest)
+                    (let ((cur (atomic-box-ref %cur-box (memory-order acquire))))
+                      (if (%hermetic-virtual-thread? cur)
+                        (%vth-mailbox-pop! cur
+                                           (and (pair? rest) (pair? (cdr rest)))
+                                           (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) #f))
+                        (%host-thread-receive rest)))))
+            HostThreadCap.))))
 
 (def (hermetic-host-thread-spawn-count cap) => :fixnum
-  (:- (atomic-fxbox-ref (.@ cap spawns-box) (memory-order acquire)) :fixnum))
+  (if (and (object? cap) (.slot? cap 'spawns-box))
+    (:- (atomic-fxbox-ref (.@ cap spawns-box) (memory-order acquire)) :fixnum)
+    0))
 
 (def (hermetic-host-thread-yield-count cap) => :fixnum
-  (:- (atomic-fxbox-ref (.@ cap yields-box) (memory-order acquire)) :fixnum))
+  (if (and (object? cap) (.slot? cap 'yields-box))
+    (:- (atomic-fxbox-ref (.@ cap yields-box) (memory-order acquire)) :fixnum)
+    0))
 
 (def (host-thread-capability? x) => :boolean
   (capability-slice-instance? x HostThreadCap.))

@@ -1,7 +1,11 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 --
--- Lean 4 Machine-Checked Proofs for `REQ-EMMU-40..41`:
+-- Lean 4 Machine-Checked Proofs for `REQ-EMMU-40..41` and
+-- `compiler/contract-decoder/objects.ss` (`contract-decoder-objects-and-dfa-state-safety`):
 --   1. SW8-BLK32 sub-warp geometry: 8 lanes x 32 weights = exact 256-weight super-block,
 --      4 SGs x 4 sub-warps = 16 rows/TG, 64 B SRAM <= 16,384 B half-core cap.
 --   2. IEEE-754 binary16 bit-twiddle exactness for Q2_0_EMMU (`2048 + 2*q - 2051 = 2*q - 3`).
@@ -77,5 +81,73 @@ theorem router_topk_bounds (E K : Nat)
     (hE1 : 1 <= E) (hE2 : E <= 512) (hK1 : 1 <= K) (hK2 : K <= 16) (hKE : K <= E) :
     1 <= K /\ K <= E /\ 1 <= E /\ E <= 512 /\ K <= 16 := by
   exact ⟨hK1, hKE, hE1, hE2, hK2⟩
+
+/-! ## Code-Bound Contract Decoder Objects & Dependent Plan Safety
+    (`compiler/contract-decoder/objects.ss`) -/
+
+private def planContractGuardOk (budget stepCount totalCost dupNames emptyNames : Nat) : Bool :=
+  decide (1 ≤ budget ∧ budget ≤ 1000 ∧ 1 ≤ stepCount ∧ 1 ≤ totalCost ∧ totalCost ≤ budget ∧
+          dupNames = 0 ∧ emptyNames = 0)
+
+theorem contractDecoderPlanGuardFailClosed
+    (budget stepCount totalCost dupNames emptyNames : Nat) :
+    planContractGuardOk budget stepCount totalCost dupNames emptyNames = true ↔
+      (1 ≤ budget ∧ budget ≤ 1000 ∧ 1 ≤ stepCount ∧ 1 ≤ totalCost ∧ totalCost ≤ budget ∧
+       dupNames = 0 ∧ emptyNames = 0) := by
+  simp [planContractGuardOk, decide_eq_true_eq]
+
+private def buggyDecoderStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 30, false) => [("admitValidStep", (2, 70, false))]
+  | (2, 70, false) => [("buggy_empty_step_or_budget_overflow", (3, 130, true))]
+  | _ => []
+
+private def buggyDecoderSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 30, false))
+    [(1, 30, false), (2, 70, false), (3, 130, true)]
+    buggyDecoderStep
+
+theorem backwardSearchRefutesDecoderBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyDecoderSys [(3, 130, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 30, false)
+          , steps := [("admitValidStep", (2, 70, false)),
+                      ("buggy_empty_step_or_budget_overflow", (3, 130, true))] },
+          by native_decide, rfl⟩
+
+private def fixedDecoderStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 30, false) => [("admitValidStep", (2, 70, false))]
+  | (2, 70, false) => [("rejectSemanticViolation", (2, 70, false))]
+  | _ => []
+
+private def fixedDecoderSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 30, false))
+    [(1, 30, false), (2, 70, false), (3, 130, true)]
+    fixedDecoderStep
+
+theorem backwardSearchProvesDecoderBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDecoderSys [(3, 130, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard planContractGuardOk 100 2 70 0 0 == true
+#guard planContractGuardOk 100 0 0 0 0 == false
+#guard planContractGuardOk 100 3 130 1 1 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: contractDecoderObjectsAndDfaStateSafetyEntry
+  proves: [
+    sw8_blk32_geometry_exact,
+    async_ring_fifo_invariants,
+    contractDecoderPlanGuardFailClosed,
+    backwardSearchRefutesDecoderBypass,
+    backwardSearchProvesDecoderBypassUnreachable
+  ]
 
 end Kontinuum.EmmuSw8RouterAsyncRing

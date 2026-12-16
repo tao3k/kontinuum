@@ -1,0 +1,36 @@
+{
+  "name": "platform-profile-capability-and-routing-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/platform_profile_capability_and_routing_safety_spec.qnt",
+  "main": "platform_profile_capability_and_routing_safety_spec",
+  "sources": [
+    "profiles/platforms/funcs.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sram < 16384 or mmas < 2) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "platform-profile-overlay-and-cas-registry-corner",
+      "predicate": "registeredProfiles >= 2 and admittedOps >= 2 and catalogEntries >= 2 and rejectedOverlays >= 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-malformed-overlay-or-sram-ceiling-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "malformed-ops-overlay-bad-mixin-or-sram-ceiling-bypass",
+      "traceFile": "dev/proofs/attacks/platform-profile-capability-and-routing-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

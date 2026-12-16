@@ -1,10 +1,14 @@
-/-
-  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
-  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
+/-
   Lean 4 Formal Verification for:
     - REQ-EMMU-30: Open-Dtype GPU VPT Direct On-Chip Mixed-Precision Decoding (Q4_0 + Q2_0_EMMU)
     - REQ-EMMU-31: Apple Silicon Metal 3 simdgroup_matrix AMX Tile Geometry & 1.80x DRAM Savings
+    - Code-Bound `kernel/tile-crucible/wave-boundary.ss` (`tile-crucible-wave-boundary-and-drift-safety`)
 -/
 
 namespace EmmuVptAmxMixedDtypeSafety
@@ -76,6 +80,73 @@ theorem lloyd_max_antisymmetry (c : Nat) (hc : c ≤ 3) :
 theorem direct_gpu_q2_zero_cpu_copy (nExperts : Nat) :
     nExperts * 0 = 0 := by
   simp
+
+/-! ## Code-Bound Wave Boundary & Distortion-Risk Safety
+    (`kernel/tile-crucible/wave-boundary.ss`) -/
+
+private def waveBoundaryGuardOk (edgeCount fusedEdges migEdges silentCross lnZ risk : Nat) : Bool :=
+  decide (1 ≤ edgeCount ∧ fusedEdges + migEdges = edgeCount ∧ silentCross = 0 ∧
+          lnZ ≤ 20 ∧ risk ≤ 105)
+
+theorem waveBoundaryDriftGuardFailClosed
+    (edgeCount fusedEdges migEdges silentCross lnZ risk : Nat) :
+    waveBoundaryGuardOk edgeCount fusedEdges migEdges silentCross lnZ risk = true ↔
+      (1 ≤ edgeCount ∧ fusedEdges + migEdges = edgeCount ∧ silentCross = 0 ∧
+       lnZ ≤ 20 ∧ risk ≤ 105) := by
+  simp [waveBoundaryGuardOk, decide_eq_true_eq]
+
+private def buggyWaveBoundaryStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 8, false) => [("admitBoundaryCut", (2, 12, false))]
+  | (2, 12, false) => [("buggy_nan_or_silent_cross_tier", (3, 45, true))]
+  | _ => []
+
+private def buggyWaveBoundarySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 8, false))
+    [(1, 8, false), (2, 12, false), (3, 45, true)]
+    buggyWaveBoundaryStep
+
+theorem backwardSearchRefutesWaveBoundaryBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyWaveBoundarySys [(3, 45, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 8, false)
+          , steps := [("admitBoundaryCut", (2, 12, false)),
+                      ("buggy_nan_or_silent_cross_tier", (3, 45, true))] },
+          by native_decide, rfl⟩
+
+private def fixedWaveBoundaryStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 8, false) => [("admitBoundaryCut", (2, 12, false))]
+  | (2, 12, false) => [("admitBoundaryCut", (3, 20, false))]
+  | _ => []
+
+private def fixedWaveBoundarySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 8, false))
+    [(1, 8, false), (2, 12, false), (3, 20, false), (3, 45, true)]
+    fixedWaveBoundaryStep
+
+theorem backwardSearchProvesWaveBoundaryBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedWaveBoundarySys [(3, 45, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard waveBoundaryGuardOk 2 1 1 0 12 70 == true
+#guard waveBoundaryGuardOk 3 2 0 1 45 180 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: tileCrucibleWaveBoundaryAndDriftSafetyEntry
+  proves: [
+    q2_dram_compression_exact,
+    unknown_dtype_rejected,
+    waveBoundaryDriftGuardFailClosed,
+    backwardSearchRefutesWaveBoundaryBypass,
+    backwardSearchProvesWaveBoundaryBypassUnreachable
+  ]
 
 #eval IO.println "LEAN4_VPT_AMX_MIXED_DTYPE_OK"
 

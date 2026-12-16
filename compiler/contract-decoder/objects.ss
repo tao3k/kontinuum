@@ -120,7 +120,13 @@
   .element?: (lambda (v) (and (exact-integer? v) (<= 1 v 1000))))
 
 (define-type (StepListType @ Type.)
-  .element?: (lambda (v) (and (list? v) (list-every (lambda (s) (element? PlanStepContract s)) v))))
+  .element?: (lambda (v)
+               (and (list? v)
+                    (pair? v)
+                    (list-every (lambda (s)
+                                  (and (element? PlanStepContract s)
+                                       (fx> (string-length (.@ s name)) 0)))
+                                v))))
 
 (define-type PlanStepContract
   (.cc (Record name: [String]
@@ -131,6 +137,9 @@
   (.cc (Record budget: [PositiveBudget]
                steps: [StepListType])
        identity: 'kontinuum.plan))
+
+(for-each force-object
+          (list PositiveBudget PositiveCost StepListType PlanStepContract PlanBudgetContract))
 
 ;;; Parse source using the compiled Gerbil-Parser machine and emit ParseArtifact v1.
 (def (parse-plan-source (source : :string))
@@ -158,14 +167,16 @@
             ((string=? lex1 "budget")
              ;; budget = <num> ;
              (set! budget-val (string->number (token-event-lexeme ev3)))
-             (loop (cdr tail)))
+             (loop (if (pair? tail) (cdr tail) '())))
             ((string=? lex1 "step")
              ;; step <name> = <cost> ;
-             (let* ((step-name (token-event-lexeme ev2))
-                    (cost-ev (car tail))
-                    (cost-num (string->number (token-event-lexeme cost-ev))))
-               (set! step-acc (cons (.o name: step-name cost: cost-num) step-acc))
-               (loop (cddr tail))))
+             (if (pair? tail)
+               (let* ((step-name (token-event-lexeme ev2))
+                      (cost-ev (car tail))
+                      (cost-num (string->number (token-event-lexeme cost-ev))))
+                 (set! step-acc (cons (.o name: step-name cost: cost-num) step-acc))
+                 (loop (if (pair? (cdr tail)) (cddr tail) '())))
+               (loop '())))
             (else
              (loop (cons* ev2 ev3 tail))))))
         ([_ . tail]
@@ -303,6 +314,8 @@
                                       (model-step-fn : :procedure)
                                       (max-steps : :fixnum := 64))
   => decode-report
+  (when (fx<= max-steps 0)
+    (error "decode-with-structural-contract requires max-steps > 0" max-steps))
   (let ((tokens-generated 0)
         (tokens-wasted 0)
         (syntax-masked 0)
@@ -369,16 +382,18 @@
                     ;; Reclaim bad statement's KV blocks, ban the offending value/step token,
                     ;; and immediately backtrack via delimited continuation!
                     (begin
-                      (let* ((wasted (- (length next-prefix) (length checkpoint-prefix)))
+                      (let* ((wasted (fxmax 0 (- (length next-prefix) (length checkpoint-prefix))))
                              ;; Ban the offending token based on which POO semantic invariant failed:
                              ;; - duplicate-step-name -> ban the step name token (4 tokens before end)
                              ;; - budget-exceeded     -> ban the cost token (2 tokens before end)
                              (dup-err? (list-any (lambda (iss) (and (pair? iss) (eq? (car iss) 'duplicate-step-name))) issues))
-                             (ban-offset (if dup-err? 4 2))
-                             (before-bad (list-drop-right next-prefix ban-offset))
-                             (bad-tok (list-ref (reverse next-prefix) (- ban-offset 1))))
+                             (plen (length next-prefix))
+                             (ban-offset (fxmin plen (if dup-err? 4 2))))
                         (set! tokens-wasted (+ tokens-wasted wasted))
-                        (ban-token! before-bad bad-tok)
+                        (when (fx>= ban-offset 1)
+                          (let ((before-bad (list-drop-right next-prefix ban-offset))
+                                (bad-tok (list-ref (reverse next-prefix) (fx- ban-offset 1))))
+                            (ban-token! before-bad bad-tok)))
                         (set! kv-reclaimed (+ kv-reclaimed (compiler-cap-state-reclaim! next-st)))
                         (compiler-cap-backtrack! issues)))))))))))
 

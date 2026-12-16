@@ -1,0 +1,44 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-crucible-wave-boundary-and-drift-safety",
+  "name": "nan-timing-spoofed-marlin-bool-or-silent-cross-tier-bypass",
+  "depth": 2,
+  "initial": {
+    "edgeCount": 1,
+    "fusedEdges": 1,
+    "migrationEdges": 0,
+    "silentCrossTier": 0,
+    "lnZDriftMilli": 8,
+    "riskMilliNats": 40,
+    "mConeEffectiveRows": 16,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "admitBoundaryCut",
+      "state": {
+        "edgeCount": 2,
+        "fusedEdges": 1,
+        "migrationEdges": 1,
+        "silentCrossTier": 0,
+        "lnZDriftMilli": 12,
+        "riskMilliNats": 70,
+        "mConeEffectiveRows": 16,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_nan_or_silent_cross_tier",
+      "state": {
+        "edgeCount": 3,
+        "fusedEdges": 2,
+        "migrationEdges": 0,
+        "silentCrossTier": 1,
+        "lnZDriftMilli": 45,
+        "riskMilliNats": 180,
+        "mConeEffectiveRows": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

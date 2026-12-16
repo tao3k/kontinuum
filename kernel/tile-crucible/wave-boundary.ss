@@ -12,7 +12,7 @@
 (import :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
         :std/list/walist
-        (only-in :clan/poo/object .def .o .@ .cc object?)
+        (only-in :clan/poo/object .def .o .@ .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
         :tao3k/kontinuum/std/contracts/types
         "./wave-schedule-solver.ss" :std/sync/atomic)
@@ -126,8 +126,20 @@
 ;; 2. Safe Closed-Alphabet Accessors (ZERO `eval`)
 ;; ---------------------------------------------------------------------------
 
+(def (%alist-obj? v) => :boolean
+  (if (and (list? v)
+           (let lp ((xs v))
+             (cond ((null? xs) #t)
+                   ((pair? (car xs)) (lp (cdr xs)))
+                   (else #f))))
+    #t
+    #f))
+
 (def (%obj? v) => :boolean
-  (or (hash-table? v) (WAList? v) (list? v)))
+  (or (hash-table? v) (WAList? v) (%alist-obj? v)))
+
+(def (%finite-real? v) => :boolean
+  (if (and (real? v) (finite? (exact->inexact v))) #t #f))
 
 (def %wb-not-found (gensym 'wb-not-found))
 
@@ -160,7 +172,7 @@
 ;; ---------------------------------------------------------------------------
 
 (def (validate-distortion-risk-envelope env (lims DefaultDistortionRiskLimits.))
-  (if (not (%obj? env))
+  (if (not (and (%obj? env) (object? lims)))
     (values #f 'invalid-distortion-envelope #f)
     (let ((b-ulp   (%get env "batch_ulp_diff"      'batch-ulp-diff 0))
           (c-ulp   (%get env "cow_ulp_diff"        'cow-ulp-diff 0))
@@ -207,15 +219,15 @@
 ;; ---------------------------------------------------------------------------
 
 (def (validate-boundary-cut-edge edge (lims DefaultDistortionRiskLimits.))
-  (if (not (%obj? edge))
+  (if (not (and (%obj? edge) (object? lims)))
     (values #f 'edge-not-object #f)
     (let ((mode      (%sym (%get edge "sync_mode"           'sync-mode #f)))
           (ptier     (%sym (%get edge "prod_tier"           'prod-tier 'hot-gpu)))
           (ctier     (%sym (%get edge "cons_tier"           'cons-tier 'hot-gpu)))
           (mig       (%sym (%get edge "residency_migration" 'residency-migration 'no-migration-needed)))
           (stat      (%sym (%get edge "sufficient_stat"     'sufficient-stat 'full-tile)))
-          (pcow?     (and (%get edge "prod_cow"             'prod-cow #f) #t))
-          (ccow?     (and (%get edge "cons_cow"             'cons-cow #f) #t))
+          (pcow-raw  (%get edge "prod_cow"                  'prod-cow #f))
+          (ccow-raw  (%get edge "cons_cow"                  'cons-cow #f))
           (sram      (%get edge "combined_sram_bytes"       'combined-sram-bytes 16384))
           (icache    (%get edge "combined_icache_ops"       'combined-icache-ops 16))
           (raw-b     (%get edge "raw_bytes"                 'raw-bytes 4096))
@@ -226,6 +238,12 @@
           (tile-us   (%get edge "per_tile_us"               'per-tile-us 6.0))
           (sm-cont   (%get edge "sm_contention_us"          'sm-contention-us 0.0)))
       (cond
+        ((not (and (boolean? pcow-raw) (boolean? ccow-raw)))
+         (values #f 'malformed-boundary-flags #f))
+        ((not (and (fixnum? tiles) (fx> tiles 0)
+                   (%finite-real? tile-us) (> (exact->inexact tile-us) 0.0)
+                   (%finite-real? sm-cont) (>= (exact->inexact sm-cont) 0.0)))
+         (values #f 'malformed-boundary-timing #f))
         ((not (and mode (element? BoundarySyncModeSymbol mode)))
          (values #f 'unknown-boundary-sync-mode #f))
         ((not (and (%valid-tier? ptier) (%valid-tier? ctier)))
@@ -239,10 +257,11 @@
         ((and (not (eq? ptier ctier))
               (or (eq? mode 'fused-in-register) (eq? mig 'no-migration-needed)))
          (values #f 'silent-cross-tier-edge-forbidden #f))
-        ((and (eq? mode 'fused-in-register) pcow? ccow?)
+        ((and (eq? mode 'fused-in-register) pcow-raw ccow-raw)
          (values #f 'destructive-stateful-cow-fusion-forbidden #f))
         ((and (eq? mode 'fused-in-register)
               (or (not (fixnum? sram)) (not (fixnum? icache))
+                  (fx< sram 0) (fx< icache 0)
                   (fx> sram (.@ lims max-sram-bytes))
                   (fx> icache (.@ lims max-icache-ops))))
          (values #f 'megakernel-codebook-ceiling-exceeded #f))
@@ -252,13 +271,13 @@
                    (or (eq? mode 'fused-in-register)
                        (and (fx<= epist-b proj-b) (fx<= proj-b raw-b)))))
          (values #f 'lossy-boundary-mutual-info-dropped #f))
-        ((and (real? sm-cont) (> (exact->inexact sm-cont) 0.0)
+        ((and (> (exact->inexact sm-cont) 0.0)
               (not (eq? mode 'anti-preempt-delayed)))
          (values #f 'unmitigated-concurrent-sm-contention #f))
         (else
-         (let* ((nt      (max 1 (if (fixnum? tiles) tiles 4)))
+         (let* ((nt      tiles)
                 (tus     (max 0.1 (exact->inexact tile-us)))
-                (sc-us   (max 0.0 (exact->inexact sm-cont)))
+                (sc-us   (exact->inexact sm-cont))
                 (mat-b   (if (eq? mode 'fused-in-register) 0 proj-b))
                 (work-us (* (exact->inexact nt) tus))
                 (wait-us (case mode
@@ -278,55 +297,64 @@
 
 (def (validate-epistemic-cut-envelope ep-spec (ttft-bps : :fixnum := 10000)
                                       (lims DefaultDistortionRiskLimits.))
-  (if (not ep-spec)
-    (values #t 'admitted
-            (.o vcv-bits-per-ms:         128.0
-                nsr-zero-dram-pct:       85.0
-                l3-ecm-wakeups:          1
-                interior-donor-hit-rows: 0
-                m-cone-effective-rows:   16
-                matrix-knee-crossed?:    #t
-                ttft-regression-bps:     ttft-bps))
-    (if (not (%obj? ep-spec))
-      (values #f 'epistemic-envelope-not-object #f)
-      (let ((sch        (%get ep-spec "schema"                   'schema +epistemic-cut-envelope-schema-id+))
-            (cut-ok?    (and (%get ep-spec "marlin_cut_matched"  'marlin-cut-matched #t) #t))
-            (grant-ok?  (and (%get ep-spec "marlin_grant_active" 'marlin-grant-active #t) #t))
-            (donors     (%get ep-spec "donor_rows_adopted"       'donor-rows-adopted 0))
-            (holes      (%get ep-spec "m_cone_parallel_holes"    'm-cone-parallel-holes 2))
-            (overlap    (%get ep-spec "m_cone_overlap_count"     'm-cone-overlap-count 0))
-            (gqa        (%get ep-spec "gqa_fold_ratio"           'gqa-fold-ratio 8))
-            (v-bits     (%get ep-spec "verified_entropy_bits"    'verified-entropy-bits 256.0))
-            (elap-ms    (%get ep-spec "elapsed_ms"               'elapsed-ms 2.0))
-            (nsr-pct    (%get ep-spec "nsr_zero_dram_pct"        'nsr-zero-dram-pct 88.0))
-            (wakeups    (%get ep-spec "l3_ecm_wakeups"           'l3-ecm-wakeups 1)))
-        (cond
-          ((not (and (string? sch) (string=? sch +epistemic-cut-envelope-schema-id+)))
-           (values #f 'invalid-epistemic-schema #f))
-          ((not (and (fixnum? donors) (fx>= donors 0)
-                     (fixnum? holes) (fx>= holes 1)
-                     (fixnum? overlap) (fx>= overlap 0)
-                     (fixnum? gqa) (fx>= gqa 1)
-                     (fixnum? wakeups) (fx>= wakeups 0)))
-           (values #f 'malformed-epistemic-scalars #f))
-          ((and (fx> donors 0) (not (and cut-ok? grant-ok?)))
-           (values #f 'unauthorized-or-stale-marlin-donor #f))
-          ((fx> overlap 0)
-           (values #f 'overlapping-m-cone-causal-race #f))
-          (else
-           (let* ((meff  (fx* gqa holes))
-                  (knee? (fx>= meff (.@ lims matrix-knee-rows)))
-                  (vb    (max 0.0 (exact->inexact v-bits)))
-                  (ems   (max 0.001 (exact->inexact elap-ms)))
-                  (vcv   (if (<= vb 0.0) 0.0 (%round-3 (/ vb ems)))))
-             (values #t 'admitted
-                     (.o vcv-bits-per-ms:         vcv
-                         nsr-zero-dram-pct:       (%round-3 (max 0.0 (min 100.0 (exact->inexact nsr-pct))))
-                         l3-ecm-wakeups:          wakeups
-                         interior-donor-hit-rows: donors
-                         m-cone-effective-rows:   meff
-                         matrix-knee-crossed?:    knee?
-                         ttft-regression-bps:     ttft-bps)))))))))
+  (cond
+    ((or (not (object? lims)) (fx<= ttft-bps 0))
+     (values #f 'malformed-epistemic-scalars #f))
+    ((not ep-spec)
+     (values #t 'admitted
+             (.o vcv-bits-per-ms:         128.0
+                 nsr-zero-dram-pct:       85.0
+                 l3-ecm-wakeups:          1
+                 interior-donor-hit-rows: 0
+                 m-cone-effective-rows:   16
+                 matrix-knee-crossed?:    #t
+                 ttft-regression-bps:     ttft-bps)))
+    ((not (%obj? ep-spec))
+     (values #f 'epistemic-envelope-not-object #f))
+    (else
+     (let ((sch        (%get ep-spec "schema"                   'schema +epistemic-cut-envelope-schema-id+))
+           (cut-raw    (%get ep-spec "marlin_cut_matched"       'marlin-cut-matched #t))
+           (grant-raw  (%get ep-spec "marlin_grant_active"      'marlin-grant-active #t))
+           (donors     (%get ep-spec "donor_rows_adopted"       'donor-rows-adopted 0))
+           (holes      (%get ep-spec "m_cone_parallel_holes"    'm-cone-parallel-holes 2))
+           (overlap    (%get ep-spec "m_cone_overlap_count"     'm-cone-overlap-count 0))
+           (gqa        (%get ep-spec "gqa_fold_ratio"           'gqa-fold-ratio 8))
+           (v-bits     (%get ep-spec "verified_entropy_bits"    'verified-entropy-bits 256.0))
+           (elap-ms    (%get ep-spec "elapsed_ms"               'elapsed-ms 2.0))
+           (nsr-pct    (%get ep-spec "nsr_zero_dram_pct"        'nsr-zero-dram-pct 88.0))
+           (wakeups    (%get ep-spec "l3_ecm_wakeups"           'l3-ecm-wakeups 1)))
+       (cond
+         ((not (and (string? sch) (string=? sch +epistemic-cut-envelope-schema-id+)))
+          (values #f 'invalid-epistemic-schema #f))
+         ((not (and (boolean? cut-raw) (boolean? grant-raw)))
+          (values #f 'malformed-epistemic-flags #f))
+         ((not (and (fixnum? donors) (fx>= donors 0)
+                    (fixnum? holes) (fx>= holes 1)
+                    (fixnum? overlap) (fx>= overlap 0)
+                    (fixnum? gqa) (fx>= gqa 1)
+                    (fixnum? wakeups) (fx>= wakeups 0)
+                    (%finite-real? v-bits) (>= (exact->inexact v-bits) 0.0)
+                    (%finite-real? elap-ms) (> (exact->inexact elap-ms) 0.0)
+                    (%finite-real? nsr-pct) (>= (exact->inexact nsr-pct) 0.0) (<= (exact->inexact nsr-pct) 100.0)))
+          (values #f 'malformed-epistemic-scalars #f))
+         ((and (fx> donors 0) (not (and cut-raw grant-raw)))
+          (values #f 'unauthorized-or-stale-marlin-donor #f))
+         ((fx> overlap 0)
+          (values #f 'overlapping-m-cone-causal-race #f))
+         (else
+          (let* ((meff  (fx* gqa holes))
+                 (knee? (fx>= meff (.@ lims matrix-knee-rows)))
+                 (vb    (exact->inexact v-bits))
+                 (ems   (max 0.001 (exact->inexact elap-ms)))
+                 (vcv   (if (<= vb 0.0) 0.0 (%round-3 (/ vb ems)))))
+            (values #t 'admitted
+                    (.o vcv-bits-per-ms:         vcv
+                        nsr-zero-dram-pct:       (%round-3 (exact->inexact nsr-pct))
+                        l3-ecm-wakeups:          wakeups
+                        interior-donor-hit-rows: donors
+                        m-cone-effective-rows:   meff
+                        matrix-knee-crossed?:    knee?
+                        ttft-regression-bps:     ttft-bps)))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 6. Full Three-Horizon Wave-Boundary Validator & Report-Derived Default Ledgers
@@ -516,3 +544,13 @@
         ("reason"           (symbol->string (.@ rcpt reason)))
         ("boundary_ledger"  (shannon-boundary-ledger->hash (.@ rcpt boundary-ledger)))
         ("epistemic_ledger" (epistemic-throughput-ledger->hash (.@ rcpt epistemic-ledger)))))
+
+(for-each force-object
+          (list DefaultDistortionRiskLimits.
+                BoundarySyncModeSymbol
+                MigrationEffectSymbol
+                SufficientStatSymbol
+                ShannonBoundaryLedgerContract
+                EpistemicThroughputLedgerContract
+                DistortionRiskEnvelopeContract
+                WaveBoundaryValidationReceiptContract))

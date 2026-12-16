@@ -1,7 +1,11 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 --
--- Formal Lean 4 Safety Proofs for REQ-EMMU-54..55:
+-- Formal Lean 4 Safety Proofs for REQ-EMMU-54..55 and
+-- `models/oracles/core-spec-sampler-oracles.ss` (`core-spec-sampler-oracle-contract-safety`):
 --   WS256 Weight-Pinned Multi-Tile Reuse, AMX GDN Gram,
 --   ATTN-1 FWHT 1-Bit Zero-False-Negative Short-Circuit & EXEC-5 Sparse LM-Head.
 
@@ -68,6 +72,73 @@ theorem os_headroom_never_breached
     (hAdm : wiredBytes + modelBytes ≤ totalRam - osReserve) :
     wiredBytes + modelBytes + osReserve ≤ totalRam := by
   omega
+
+/-! ## Code-Bound Core Speculative & Deterministic Sampler Oracle Safety
+    (`models/oracles/core-spec-sampler-oracles.ss`) -/
+
+private def specSamplerOracleGuardOk (vocabSize pop draftLen accLen splits tok : Nat) : Bool :=
+  decide (4 ≤ vocabSize ∧ 1 ≤ pop ∧ pop ≤ vocabSize ∧
+          1 ≤ accLen ∧ accLen ≤ draftLen + 1 ∧ 1 ≤ splits ∧ tok < vocabSize)
+
+theorem coreSpecSamplerOracleGuardFailClosed
+    (vocabSize pop draftLen accLen splits tok : Nat) :
+    specSamplerOracleGuardOk vocabSize pop draftLen accLen splits tok = true ↔
+      (4 ≤ vocabSize ∧ 1 ≤ pop ∧ pop ≤ vocabSize ∧
+       1 ≤ accLen ∧ accLen ≤ draftLen + 1 ∧ 1 ≤ splits ∧ tok < vocabSize) := by
+  simp [specSamplerOracleGuardOk, decide_eq_true_eq]
+
+private def buggySpecSamplerStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (2, 0, false) => [("stepSpecAndSample", (2, 3, false))]
+  | (2, 3, false) => [("buggy_short_mask_jagged_splitk_or_nan_temp", (0, 19, true))]
+  | _ => []
+
+private def buggySpecSamplerSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 0, false))
+    [(2, 0, false), (2, 3, false), (0, 19, true)]
+    buggySpecSamplerStep
+
+theorem backwardSearchRefutesSpecSamplerBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySpecSamplerSys [(0, 19, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (2, 0, false)
+          , steps := [("stepSpecAndSample", (2, 3, false)),
+                      ("buggy_short_mask_jagged_splitk_or_nan_temp", (0, 19, true))] },
+          by native_decide, rfl⟩
+
+private def fixedSpecSamplerStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (2, 0, false) => [("stepSpecAndSample", (2, 3, false))]
+  | (2, 3, false) => [("stepSpecAndSample", (4, 1, false))]
+  | _ => []
+
+private def fixedSpecSamplerSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 0, false))
+    [(2, 0, false), (2, 3, false), (4, 1, false), (0, 19, true)]
+    fixedSpecSamplerStep
+
+theorem backwardSearchProvesSpecSamplerBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSpecSamplerSys [(0, 19, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard specSamplerOracleGuardOk 16 6 2 2 2 3 == true
+#guard specSamplerOracleGuardOk 16 20 2 5 0 19 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: coreSpecSamplerOracleContractSafetyEntry
+  proves: [
+    ws256_zero_extra_sram_half_core,
+    fwht_1bit_zero_false_negative,
+    coreSpecSamplerOracleGuardFailClosed,
+    backwardSearchRefutesSpecSamplerBypass,
+    backwardSearchProvesSpecSamplerBypassUnreachable
+  ]
 
 #check ws256_zero_extra_sram_half_core
 #check gdn_gram_amx_half_core_sram

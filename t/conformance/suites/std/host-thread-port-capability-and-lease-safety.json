@@ -1,0 +1,36 @@
+{
+  "name": "host-thread-port-capability-and-lease-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/host_thread_port_capability_and_lease_safety_spec.qnt",
+  "main": "host_thread_port_capability_and_lease_safety_spec",
+  "sources": [
+    "std/contracts/host-thread-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (denySpawnActive or spawnedCount < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "hermetic-vthread-spawn-mailbox-and-yield-corner",
+      "predicate": "spawnedCount >= 2 and yieldCount >= 2 and terminatedCount >= 2 and mailboxDepth >= 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-terminal-regression-or-deny-spawn-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "terminal-state-regression-deny-spawn-or-bad-thunk-bypass",
+      "traceFile": "dev/proofs/attacks/host-thread-port-capability-and-lease-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

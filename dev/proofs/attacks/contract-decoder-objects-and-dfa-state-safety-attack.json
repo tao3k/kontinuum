@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "contract-decoder-objects-and-dfa-state-safety",
+  "name": "empty-step-duplicate-name-or-budget-overflow-bypass",
+  "depth": 2,
+  "initial": {
+    "budgetLimit": 100,
+    "stepCount": 1,
+    "totalCost": 30,
+    "duplicateNames": 0,
+    "emptyNames": 0,
+    "backtracks": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "admitValidStep",
+      "state": {
+        "budgetLimit": 100,
+        "stepCount": 2,
+        "totalCost": 70,
+        "duplicateNames": 0,
+        "emptyNames": 0,
+        "backtracks": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_empty_step_or_budget_overflow",
+      "state": {
+        "budgetLimit": 100,
+        "stepCount": 3,
+        "totalCost": 130,
+        "duplicateNames": 1,
+        "emptyNames": 1,
+        "backtracks": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

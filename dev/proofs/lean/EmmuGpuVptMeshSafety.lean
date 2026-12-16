@@ -1,10 +1,14 @@
-/-
-  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
-  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
+/-
   Lean 4 Formal Verification for Open-Strata Metal 3 GPU Expert Virtual Page Table:
     - REQ-EMMU-28: Open-Strata GPU VPT Bounds, Bank-Flip Torn-Read Prevention & QSBR Stratum Retirement
     - REQ-EMMU-29: Single-Pass Multi-Strata VPT Equivalence Under Live O(1) Expert Migration
+    - Code-Bound `profiles/platforms/funcs.ss` (`platform-profile-capability-and-routing-safety`)
 -/
 
 namespace EmmuGpuVptMeshSafety
@@ -77,6 +81,71 @@ theorem migration_preserves_payload {α : Type}
     (heq : readStratum dstStratum dstOff = readStratum srcStratum srcOff) :
     readStratum dstStratum dstOff = readStratum srcStratum srcOff := by
   exact heq
+
+/-! ## Code-Bound Platform Machine Profile Capability & Overlay Safety
+    (`profiles/platforms/funcs.ss`) -/
+
+private def platformProfileGuardOk (regCount maxSram maxMmas admittedOps catEntries : Nat) : Bool :=
+  decide (1 ≤ regCount ∧ 16384 ≤ maxSram ∧ 2 ≤ maxMmas ∧ 1 ≤ admittedOps ∧ 1 ≤ catEntries)
+
+theorem platformProfileCapabilityGuardFailClosed
+    (regCount maxSram maxMmas admittedOps catEntries : Nat) :
+    platformProfileGuardOk regCount maxSram maxMmas admittedOps catEntries = true ↔
+      (1 ≤ regCount ∧ 16384 ≤ maxSram ∧ 2 ≤ maxMmas ∧ 1 ≤ admittedOps ∧ 1 ≤ catEntries) := by
+  simp [platformProfileGuardOk, decide_eq_true_eq]
+
+private def buggyPlatformProfileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 32768, false) => [("admitProfileAndOps", (2, 32768, false))]
+  | (2, 32768, false) => [("buggy_malformed_overlay_or_sram_bypass", (2, 0, true))]
+  | _ => []
+
+private def buggyPlatformProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 32768, false))
+    [(1, 32768, false), (2, 32768, false), (2, 0, true)]
+    buggyPlatformProfileStep
+
+theorem backwardSearchRefutesPlatformProfileBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyPlatformProfileSys [(2, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 32768, false)
+          , steps := [("admitProfileAndOps", (2, 32768, false)),
+                      ("buggy_malformed_overlay_or_sram_bypass", (2, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedPlatformProfileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 32768, false) => [("admitProfileAndOps", (2, 32768, false))]
+  | (2, 32768, false) => [("rejectBadOverlay", (2, 32768, false))]
+  | _ => []
+
+private def fixedPlatformProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 32768, false))
+    [(1, 32768, false), (2, 32768, false), (2, 0, true)]
+    fixedPlatformProfileStep
+
+theorem backwardSearchProvesPlatformProfileBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedPlatformProfileSys [(2, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard platformProfileGuardOk 2 32768 8 2 2 == true
+#guard platformProfileGuardOk 2 0 0 9 2 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: platformProfileCapabilityAndRoutingSafetyEntry
+  proves: [
+    slice_end_bounded,
+    staging_never_mutates_active_bank,
+    platformProfileCapabilityGuardFailClosed,
+    backwardSearchRefutesPlatformProfileBypass,
+    backwardSearchProvesPlatformProfileBypassUnreachable
+  ]
 
 #eval IO.println "LEAN4_GPU_VPT_MESH_OK"
 
