@@ -52,6 +52,7 @@
   ics-free-physical-emmu-kv-bundle!
   ics-encode-physical-emmu-kv-bundle
   ics-decode-and-upload-physical-emmu-kv-bundle!
+  ics-direct-live-mount-emkv2-transient!
   EmmuKvPhysicalSlabCodec.)
 
 (def +emkv-codec-magic+        (string->bytes "EMKV2\0\0\0"))
@@ -692,6 +693,62 @@
                   (lambda (rs)
                     (gpu-prog-free-buf! prog (:- (vector-ref rs 1) :fixnum)))
                   rsnaps)))))))))
+
+;; Direct-to-Live 1-CB Zero-Duplicate-Snapshot mount with transient Shared stage (`0 B` persistent GPU!).
+;; Validates full `"EMKV2"` header + exact tokens + shapes on CPU before touching GPU, writes `raw`
+;; into ONE transient Shared staging buffer (freed unconditionally in `dynamic-wind`), blits directly
+;; `stage[meta-len..] -> Live EMUU-KV + Live GDN` in ONE single CommandBuffer, and enforces `PF-1c`.
+(def (ics-direct-live-mount-emkv2-transient!
+       prog (topo : ics-gpu-topology) (raw : :u8vector) (expected-tokens : :list))
+  (let-values (((ok? meta-len tok-len tbytes a-meta r-meta)
+                (ics-parse-verified-emkv2-plan prog topo raw expected-tokens)))
+    (if (not ok?)
+      (values #f 0)
+      (let* ((rlen  (u8vector-length raw))
+             (stage (gpu-prog-alloc-raw-buf! prog rlen 0)))
+        (if (fx< stage 0)
+          (values #f 0)
+          (dynamic-wind
+            void
+            (lambda ()
+              (if (fx< (gpu-prog-write-u8! prog stage 0 raw rlen) 0)
+                (values #f 0)
+                (let ((layers (ics-gpu-topology-attn-layers topo))
+                      (blits  '())
+                      (soff   meta-len))
+                  (for-each
+                    (lambda (am)
+                      (let* ((li (:- (vector-ref am 0) :fixnum))
+                             (kb (:- (vector-ref am 1) :fixnum))
+                             (ly (vector-ref layers li)))
+                        (let-values (((sp-st sp-len) (ics-layer-checkpoint-span ly tok-len)))
+                          (using (l ly :- ics-gpu-attn-layer-info)
+                            (if (eq? l.dtype 'f16)
+                              (let ((dst-off (fx* sp-st l.h-kv l.head-dim 2)))
+                                (set! blits (cons (vector stage soff l.k-bid dst-off kb) blits))
+                                (set! soff (fx+ soff kb))
+                                (set! blits (cons (vector stage soff l.v-bid dst-off kb) blits))
+                                (set! soff (fx+ soff kb)))
+                              (let ((hsb (fx* sp-len l.head-dim 4)) (kb0 soff) (vb0 (fx+ soff kb)))
+                                (do ((h 0 (fx+ h 1))) ((fx>= h l.h-kv))
+                                  (let ((doff (fx* (fx+ (fx* h l.kv-cap) sp-st) l.head-dim 4))
+                                        (hoff (fx* h hsb)))
+                                    (set! blits (cons (vector stage (fx+ kb0 hoff) l.k-bid doff hsb) blits))
+                                    (set! blits (cons (vector stage (fx+ vb0 hoff) l.v-bid doff hsb) blits))))
+                                (set! soff (fx+ soff (fx* 2 kb)))))))))
+                    a-meta)
+                  (for-each
+                    (lambda (rm)
+                      (let ((lbid (:- (vector-ref rm 0) :fixnum))
+                            (sz   (:- (vector-ref rm 1) :fixnum)))
+                        (set! blits (cons (vector stage soff lbid 0 sz) blits))
+                        (set! soff (fx+ soff sz))))
+                    r-meta)
+                  (if (%submit-blit-list-1cb! prog (reverse blits))
+                    (begin (gpu-prog-invalidate-emuu-kv-from! prog 0) (values #t tbytes))
+                    (values #f 0)))))
+            (lambda ()
+              (gpu-prog-free-buf! prog stage))))))))
 
 (.def EmmuKvPhysicalSlabCodec.
   feature-name:                  'constitutional-law-model-blind-emmu-kv-slab-codec

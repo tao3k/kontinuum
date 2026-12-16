@@ -24,7 +24,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-try-set-once!)
+                 atomic-box-update! atomic-box-try-set-once! atomic-fxbox-update!)
         (only-in :clan/poo/object .@ .call .has?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  natural-fork-turn-admissible?
@@ -34,7 +34,9 @@
                  natural-fork-stream-cursor-step
                  natural-fork-stratum-anchor-blocks
                  natural-fork-radix-prefix-reusable?
-                 natural-fork-trigger-b-frontier-valid?)
+                 natural-fork-trigger-b-frontier-valid?
+                 natural-fork-update-tail-newlines
+                 natural-fork-trigger-b-join-separator)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
@@ -392,7 +394,7 @@
                 StreamingNaturalForkCompiler. c4-opt emit-text-fn ""))))))))
 
 ;; Trigger B stateful observer for live `B = 1` newline-boundary monitoring (`< 0.01 ms`).
-;; Vector layout: `#(enabled? max-probe count-box chunks-rev-box fork-headings-box last-tok-box)`
+;; Vector layout: `#(enabled? max-probe count-box chunks-rev-box fork-headings-box last-tok-box tail-nl-box)`
 (def (slot-natural-fork-make-trigger-b-state
        prog (turns-str : :string) (max-toks : :fixnum)
        (temp : :flonum) (think? : :boolean) (strat-nm : :string))
@@ -403,7 +405,8 @@
                    (:- (gpu-prog-pos prog) :fixnum) (:- (gpu-prog-max-seq prog) :fixnum)))
          (obs    (.@ StreamingNaturalForkCompiler. stream-observer))
          (mprobe (fxmin (:- (.@ obs probe-max-tokens) :fixnum) (fxquotient max-toks 2))))
-    (vector admit? mprobe (make-atomic-fxbox 0) (make-atomic-box '()) (make-atomic-box #f) (make-atomic-fxbox -1))))
+    (vector admit? mprobe (make-atomic-fxbox 0) (make-atomic-box '()) (make-atomic-box #f)
+            (make-atomic-fxbox -1) (make-atomic-fxbox 0))))
 
 (def (slot-natural-fork-trigger-b-ready? tb-st) => :boolean
   (and (vector? tb-st) (vector-ref tb-st 0)
@@ -411,10 +414,13 @@
 
 (def (slot-natural-fork-observe-b1-token! tb-st (tok-id : :fixnum) (piece : :string)) => :void
   (when (and (vector? tb-st) (vector-ref tb-st 0))
-    ;; Always track latest emitted uncommitted frontier token & count even after
-    ;; `fork-headings-box` latches mid-burst during multi-token speculative waves (`SAC-24`).
+    ;; Always track latest emitted uncommitted frontier token, count, & trailing newlines even
+    ;; after `fork-headings-box` latches mid-burst during multi-token speculative waves (`SAC-24`/`SAC-29`).
     (let ((cnt (fx+ (atomic-fxbox-fetch-add! (vector-ref tb-st 2) 1 (memory-order acquire-release)) 1)))
       (atomic-fxbox-set! (vector-ref tb-st 5) tok-id (memory-order release))
+      (when (fx>= (vector-length tb-st) 7)
+        (atomic-fxbox-update! (vector-ref tb-st 6)
+                              (lambda (cur) (natural-fork-update-tail-newlines cur piece))))
       (when (and (not (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire)))
                  (fx<= cnt (vector-ref tb-st 1)))
         (atomic-box-update! (vector-ref tb-st 3) (lambda (cur) (cons piece cur)))
@@ -434,6 +440,9 @@
        rt prog tenc tb-st (rem-toks : :fixnum) gdn-pool-opt (c4-opt #f) (emit-text-fn #f))
   (let* ((hdgs (and (vector? tb-st) (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire))))
          (ltok (if (vector? tb-st) (atomic-fxbox-ref (vector-ref tb-st 5) (memory-order acquire)) -1))
+         (tnl  (if (and (vector? tb-st) (fx>= (vector-length tb-st) 7))
+                 (atomic-fxbox-ref (vector-ref tb-st 6) (memory-order acquire))
+                 0))
          (obsn (if (vector? tb-st) (atomic-fxbox-ref (vector-ref tb-st 2) (memory-order acquire)) 0))
          (eos? (and (fx>= ltok 0) (and (memv ltok (model-session-eos-ids rt)) #t))))
     (if (not (natural-fork-trigger-b-frontier-valid?
@@ -444,7 +453,8 @@
         (lambda ()
           (%run-live-root-mcone!
             rt prog tenc hdgs ltok rem-toks gdn-pool-opt 'mid-stream-natural-fork
-            StreamingNaturalForkCompiler. c4-opt emit-text-fn "\n\n"))))))
+            StreamingNaturalForkCompiler. c4-opt emit-text-fn
+            (natural-fork-trigger-b-join-separator tnl)))))))
 
 ;; Stream assembled UTF-8 text in `<= 192 B` wire chunks via caller-supplied chunk sink.
 (def (slot-natural-fork-emit-text! (txt : :string) broken? chunk-fn flush-fn) => :void

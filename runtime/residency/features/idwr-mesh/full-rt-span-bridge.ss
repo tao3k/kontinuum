@@ -323,16 +323,16 @@
              (mt-ok?    (and (fx>= (full-rt-worker-ctx-mt-slot-id w) 0)
                              (fx> mt-len 0)
                              (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids))))
-        (let-values (((reuse-strat _reuse-len)
+        (let-values (((reuse-strat reuse-len)
                       (full-rt-select-prefix-reuse-strategy
                         n-pids clen (and pf-ok? (fx= clen (fx- n-pids 1))) pf-ok?
                         mt-len mt-ok? live-ok? (full-rt-worker-ctx-live-kv-len w) live-lcp has-rec?)))
-          (let* ((exact-sl? (eq? reuse-strat 'exact-slot))
-                 (mt-sl?    (eq? reuse-strat 'mt-slot))
-                 (live-ex?  (eq? reuse-strat 'live-exact))
-                 (gqa-rw?   (eq? reuse-strat 'gqa-rewind))
-                 (slot-ok?  (eq? reuse-strat 'prefix-slot))
-                 (wbox      (make-atomic-box 0))
+          (let* ((exact-sl? (eq? reuse-strat 'exact-slot)) (mt-sl? (eq? reuse-strat 'mt-slot))
+                 (live-ex?  (eq? reuse-strat 'live-exact)) (gqa-rw? (eq? reuse-strat 'gqa-rewind))
+                 (slot-ok?  (eq? reuse-strat 'prefix-slot)) (rl-slot (full-rt-worker-ctx-active-slot w))
+                 (rl-ack    (full-rt-worker-ctx-prefix-evict-ack w))
+                 (rl-evp?   (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b w) (memory-order acquire)) :fixnum) rl-ack)))
+                 (best-live (if (eq? reuse-strat 'reset) 0 (:- reuse-len :fixnum))) (wbox (make-atomic-box 0))
              (snap-mt!
                (lambda ()
                  (when (and nominal? (fx> new-anc 0) (fx> n-pids 1))
@@ -356,8 +356,21 @@
                 (lambda ()
                   (with-prefill-chunk-cap +dyadic-prefill-max-chunk+
                     (lambda ()
-                      (let ((pool (model-session-gdn-pool rt)))
+                      (slot-radix-prefix-ledger-maybe-spill-live!
+                        (full-rt-worker-ctx-radix-ledger w) prog rl-slot rl-slot rl-ack
+                        nominal? live-ok? rl-evp? has-rec? eph-tail live-toks (full-rt-worker-ctx-live-kv-len w) live-lcp)
+                      (let ((pool (model-session-gdn-pool rt))
+                            (slab-k (slot-radix-prefix-ledger-try-restore-slab!
+                                      (full-rt-worker-ctx-radix-ledger w) prog rl-slot rl-ack rl-evp?
+                                      pids n-pids best-live has-rec?)))
                         (cond
+                          ((fx> slab-k 0)
+                           (%frt-ack-super32-rewind! w 0)
+                           (let ((dpf (fxmax 0 (fx- n-pids slab-k 1))))
+                             (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor!
+                                                      rt pids slab-k new-anc (and (fx> new-anc slab-k) snap-mt!))))
+                               (cons (:- tot :fixnum) (:- sv :fixnum)))))
                           (exact-sl?
                            (let-values (((rc _rp _re _rt)
                                          (gdn-pool-restore-slot-async!

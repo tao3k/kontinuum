@@ -19,6 +19,15 @@
        Law 26 (`RC-1c`/`RC-1d`) live multi-branch Host-RAM radix-prefix ledger
        fails closed on cross-slot/cross-epoch mismatch, pending eviction,
        out-of-bounds LCP, or branch-table occupancy overflow (`cross-scope-hits = 0`).
+    4. `SAC-28a` (`radix-slab-spill-admissible?`) & `SAC-28b`
+       (`radix-slab-restore-admissible?`): Constitutional Law 26/27 GPU-zero
+       Host-RAM branch-divergence KV+GDN slab spill & 1-CB direct-to-live restore
+       enforce nominal-pressure-only spill, Maxwell's Demon divergence & gain
+       guards, bounded Host-RAM caps, strict `(slot, epoch)` isolation, and
+       `0-ULP` recurrent GDN / SWA rewind safety (`[RED-NEG 97]`, `ZP-1c`).
+    5. `SAC-29` (`natural-fork-trigger-b-join-separator`): `Trigger-B` mid-stream
+       join separator emits `""` when `tailNl ≥ 2`, `"\n"` when `tailNl = 1`,
+       and `"\n\n"` when `tailNl = 0`, preventing double blank lines (`\n\n\n\n`).
 -/
 
 import LeanPoo.Verification.BackwardSearch
@@ -76,6 +85,48 @@ def radixLedgerBranchLookupAdmissible
   (!evictPending) &&
   decide (maxBranches > 0) &&
   decide (activeBranches ≤ maxBranches)
+
+/-- Pure model of Law 26/27 `radix-slab-spill-admissible?` (`SAC-28a`). -/
+def radixSlabSpillAdmissible
+    (nominal liveOk ooppCompacted evictPending hasRecur : Bool)
+    (ephTail liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge : Nat) : Bool :=
+  nominal &&
+  liveOk &&
+  (!ooppCompacted) &&
+  (!evictPending) &&
+  ((!hasRecur) || decide (ephTail = 0)) &&
+  decide (minToks > 0) &&
+  decide (minDiverge > 0) &&
+  decide (liveKvLen ≥ minToks) &&
+  decide (liveKvLen ≥ liveLcp + minDiverge) &&
+  decide (slabBytes > 0) &&
+  decide (maxSingleBytes > 0) &&
+  decide (slabBytes ≤ maxSingleBytes) &&
+  decide (maxSingleBytes ≤ maxTotalBytes)
+
+/-- Pure model of Law 26/27 `radix-slab-restore-admissible?` (`SAC-28b`). -/
+def radixSlabRestoreAdmissible
+    (reqSlot entrySlot reqEpoch entryEpoch : Nat)
+    (evictPending hasRecur rewindable : Bool)
+    (slabLen lcpLen liveReuseLen totalToks minRestoreToks : Nat) : Bool :=
+  decide (reqSlot > 0) &&
+  decide (reqSlot = entrySlot) &&
+  decide (reqEpoch = entryEpoch) &&
+  decide (lcpLen > 0) &&
+  decide (lcpLen ≤ totalToks) &&
+  (!evictPending) &&
+  decide (minRestoreToks > 0) &&
+  decide (lcpLen ≥ minRestoreToks) &&
+  decide (lcpLen > liveReuseLen) &&
+  decide (lcpLen < totalToks) &&
+  decide (slabLen > 0) &&
+  decide (lcpLen ≤ slabLen) &&
+  (decide (lcpLen = slabLen) || ((!hasRecur) && rewindable))
+
+/-- Pure model of `natural-fork-trigger-b-join-separator` (`SAC-29`), returning the
+number of inserted `\n` bytes (`0`, `1`, or `2`). -/
+def triggerBJoinNewlines (tailNl : Nat) : Nat :=
+  if tailNl ≥ 2 then 0 else if tailNl = 1 then 1 else 2
 
 /-! ## 2. Unbounded Universal Safety Theorems (`SAC-23..25`) -/
 
@@ -271,5 +322,188 @@ theorem safe_tape_radix_exhausts_all_bad_states :
     backwardSearch safeTapeRadixSys
       [.badAliasedHandleRebind, .badTriggerBBurstFrontierDrift, .badCrossScopeBranchBleed] 4 16 =
     .exhausted 3 := rfl
+
+/-! ## 4. Unbounded Universal Safety Theorems for Law 26/27 Host-RAM Slabs & Trigger-B Join (`SAC-28..30`) -/
+
+/-- Theorem SAC-28a (Law 26/27 Branch-Divergence Spill Safety & Maxwell's Demon Guard):
+`radixSlabSpillAdmissible` fails closed under non-nominal pressure, unaligned/compacted KV,
+pending eviction, recurrent ephemeral-tail pollution (`hasRecur = true ∧ ephTail > 0`),
+linear continuation (`liveKvLen < liveLcp + minDiverge`), or Host-RAM budget violation;
+and whenever admitted, guarantees bounded Host-RAM (`slabBytes ≤ maxTotalBytes`),
+genuine branch divergence, and zero recurrent ephemeral-tail waste. -/
+theorem radix_slab_spill_bounded_and_divergent
+    (nominal liveOk ooppCompacted evictPending hasRecur : Bool)
+    (ephTail liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge : Nat) :
+    ((nominal = false ∨ liveOk = false ∨ ooppCompacted = true ∨ evictPending = true ∨
+      (hasRecur = true ∧ ephTail > 0) ∨
+      liveKvLen < minToks ∨ liveKvLen < liveLcp + minDiverge ∨
+      slabBytes = 0 ∨ slabBytes > maxSingleBytes ∨ maxSingleBytes > maxTotalBytes) →
+      radixSlabSpillAdmissible
+        nominal liveOk ooppCompacted evictPending hasRecur ephTail
+        liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge = false) ∧
+    (radixSlabSpillAdmissible
+        nominal liveOk ooppCompacted evictPending hasRecur ephTail
+        liveKvLen liveLcp slabBytes maxSingleBytes maxTotalBytes minToks minDiverge = true →
+      nominal = true ∧ ooppCompacted = false ∧ evictPending = false ∧
+      (hasRecur = false ∨ ephTail = 0) ∧
+      liveKvLen ≥ liveLcp + minDiverge ∧ slabBytes ≤ maxTotalBytes) := by
+  constructor
+  · intro h
+    unfold radixSlabSpillAdmissible
+    rcases h with rfl | rfl | rfl | rfl | ⟨rfl, hEph⟩ | hMin | hDiv | rfl | hSb | hTot
+    · simp
+    · simp
+    · simp
+    · simp
+    · have hNe : ephTail ≠ 0 := by omega
+      simp [hNe]
+    · have hNot : ¬ (liveKvLen ≥ minToks) := by omega
+      simp [hNot]
+    · have hNot : ¬ (liveKvLen ≥ liveLcp + minDiverge) := by omega
+      simp [hNot]
+    · simp
+    · have hNot : ¬ (slabBytes ≤ maxSingleBytes) := by omega
+      simp [hNot]
+    · have hNot : ¬ (maxSingleBytes ≤ maxTotalBytes) := by omega
+      simp [hNot]
+  · intro hAdmit
+    unfold radixSlabSpillAdmissible at hAdmit
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hAdmit
+    rcases hAdmit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNom, _⟩, hComp⟩, hEv⟩, hRec⟩, _⟩, _⟩, _⟩, hDiv⟩, _⟩, _⟩, hSb⟩, hTot⟩
+    exact ⟨hNom, hComp, hEv, hRec, hDiv, by omega⟩
+
+/-- Theorem SAC-28b (Law 26/27 `0-ULP` Host-RAM Slab Restore Soundness & `[RED-NEG 97]` GDN Safety):
+`radixSlabRestoreAdmissible` strictly rejects cross-slot/cross-epoch access, pending eviction,
+non-improving restore (`lcpLen ≤ liveReuseLen`), full-prompt saturation (`lcpLen ≥ totalToks`),
+ANY recurrent GDN rewind (`hasRecur = true ∧ lcpLen < slabLen`), and ANY non-rewindable SWA
+tail rewind (`rewindable = false ∧ lcpLen < slabLen`). -/
+theorem radix_slab_restore_isolated_and_zero_ulp_exact
+    (reqSlot entrySlot reqEpoch entryEpoch : Nat)
+    (evictPending hasRecur rewindable : Bool)
+    (slabLen lcpLen liveReuseLen totalToks minRestoreToks : Nat) :
+    ((reqSlot = 0 ∨ reqSlot ≠ entrySlot ∨ reqEpoch ≠ entryEpoch ∨ evictPending = true ∨
+      lcpLen ≤ liveReuseLen ∨ lcpLen ≥ totalToks ∨ lcpLen > slabLen ∨
+      (hasRecur = true ∧ lcpLen < slabLen) ∨ (rewindable = false ∧ lcpLen < slabLen)) →
+      radixSlabRestoreAdmissible
+        reqSlot entrySlot reqEpoch entryEpoch evictPending hasRecur rewindable
+        slabLen lcpLen liveReuseLen totalToks minRestoreToks = false) ∧
+    (radixSlabRestoreAdmissible
+        reqSlot entrySlot reqEpoch entryEpoch evictPending hasRecur rewindable
+        slabLen lcpLen liveReuseLen totalToks minRestoreToks = true →
+      reqSlot = entrySlot ∧ reqEpoch = entryEpoch ∧ evictPending = false ∧
+      lcpLen > liveReuseLen ∧ lcpLen < totalToks ∧
+      (lcpLen = slabLen ∨ (hasRecur = false ∧ rewindable = true))) := by
+  constructor
+  · intro h
+    unfold radixSlabRestoreAdmissible
+    rcases h with rfl | hSl | hEp | rfl | hGain | hSat | hGt | ⟨rfl, hLt⟩ | ⟨rfl, hLt⟩
+    · simp
+    · simp [hSl]
+    · simp [hEp]
+    · simp
+    · have hNot : ¬ (lcpLen > liveReuseLen) := by omega
+      simp [hNot]
+    · have hNot : ¬ (lcpLen < totalToks) := by omega
+      simp [hNot]
+    · have hNot : ¬ (lcpLen ≤ slabLen) := by omega
+      simp [hNot]
+    · have hNe : lcpLen ≠ slabLen := by omega
+      simp [hNe]
+    · have hNe : lcpLen ≠ slabLen := by omega
+      simp [hNe]
+  · intro hAdmit
+    unfold radixSlabRestoreAdmissible at hAdmit
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hAdmit
+    rcases hAdmit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hSl⟩, hEp⟩, _⟩, _⟩, hEv⟩, _⟩, _⟩, hGain⟩, hSat⟩, _⟩, _⟩, hExact⟩
+    exact ⟨hSl, hEp, hEv, hGain, hSat, hExact⟩
+
+/-- Theorem SAC-29 (`Trigger-B` Paragraph-Break Normal Form):
+For every trailing newline count `tailNl ≤ 2`, appending `triggerBJoinNewlines tailNl`
+yields exact paragraph break count `tailNl + triggerBJoinNewlines tailNl = 2` (never 3 or 4). -/
+theorem trigger_b_join_newlines_exact_paragraph_break (tailNl : Nat) (hLe : tailNl ≤ 2) :
+    tailNl + triggerBJoinNewlines tailNl = 2 := by
+  unfold triggerBJoinNewlines
+  by_cases h2 : tailNl ≥ 2
+  · simp [h2]; omega
+  · by_cases h1 : tailNl = 1
+    · simp [h1]
+    · simp [h2, h1]; omega
+
+inductive SlabRestoreState where
+  | idle
+  | safeSlabServing
+  | badGdnPartialRewind
+  | badSwaTailRewind
+  | badPressureSwapSpill
+  deriving DecidableEq, Repr
+
+inductive SlabRestoreAction where
+  | legacyRewindGdnSlab
+  | legacyRewindWrappedSwaSlab
+  | legacySpillUnderSwapPressure
+  | safeExactGdnSlabRestore
+  | safeOriginRewindableAttnRestore
+  | safeNominalDivergenceSpill
+  deriving DecidableEq, Repr
+
+def legacySlabStepRel : SlabRestoreState → SlabRestoreAction → SlabRestoreState → Prop
+  | .idle, .legacyRewindGdnSlab,          .badGdnPartialRewind  => True
+  | .idle, .legacyRewindWrappedSwaSlab,   .badSwaTailRewind     => True
+  | .idle, .legacySpillUnderSwapPressure, .badPressureSwapSpill => True
+  | _, _, _ => False
+
+def legacySlabPreds : SlabRestoreState → List (SlabRestoreAction × SlabRestoreState)
+  | .badGdnPartialRewind  => [(.legacyRewindGdnSlab, .idle)]
+  | .badSwaTailRewind     => [(.legacyRewindWrappedSwaSlab, .idle)]
+  | .badPressureSwapSpill => [(.legacySpillUnderSwapPressure, .idle)]
+  | _ => []
+
+def legacySlabSys : BackwardSystem SlabRestoreState SlabRestoreAction where
+  isInit := fun s => decide (s = .idle)
+  stepRel := legacySlabStepRel
+  predecessors := legacySlabPreds
+  pred_sound := by
+    intro s a prev hMem
+    cases s <;> simp [legacySlabPreds] at hMem
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+
+def safeSlabStepRel : SlabRestoreState → SlabRestoreAction → SlabRestoreState → Prop
+  | .idle, .safeExactGdnSlabRestore,         .safeSlabServing => True
+  | .idle, .safeOriginRewindableAttnRestore, .safeSlabServing => True
+  | .idle, .safeNominalDivergenceSpill,      .safeSlabServing => True
+  | _, _, _ => False
+
+def safeSlabPreds : SlabRestoreState → List (SlabRestoreAction × SlabRestoreState)
+  | .safeSlabServing =>
+      [(.safeExactGdnSlabRestore, .idle),
+       (.safeOriginRewindableAttnRestore, .idle),
+       (.safeNominalDivergenceSpill, .idle)]
+  | _ => []
+
+def safeSlabSys : BackwardSystem SlabRestoreState SlabRestoreAction where
+  isInit := fun s => decide (s = .idle)
+  stepRel := safeSlabStepRel
+  predecessors := safeSlabPreds
+  pred_sound := by
+    intro s a prev hMem
+    cases s <;> simp [safeSlabPreds] at hMem
+    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
+
+/-- Theorem SAC-30 (Kernel `BackwardSearch` Refutation & Safe Exhaustion for Host-RAM Slabs):
+Constructively refutes partial GDN rewind (`[RED-NEG 97]`), wrapped SWA tail rewind (`ZP-1c`),
+and swap-pressure slab spills under legacy transitions, and exhausts all 3 bad states under
+the SSOT safe system (`0` reachable attacks). -/
+theorem slab_restore_backward_search_refutation_and_exhaustion :
+    (∃ tr, backwardSearch legacySlabSys [.badGdnPartialRewind] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacySlabSys [.badSwaTailRewind] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacySlabSys [.badPressureSwapSpill] 4 16 = .refuted tr) ∧
+    backwardSearch safeSlabSys
+      [.badGdnPartialRewind, .badSwaTailRewind, .badPressureSwapSpill] 4 16 = .exhausted 3 := by
+  exact ⟨⟨{ initial := .idle, steps := [(.legacyRewindGdnSlab, .badGdnPartialRewind)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyRewindWrappedSwaSlab, .badSwaTailRewind)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacySpillUnderSwapPressure, .badPressureSwapSpill)] }, rfl⟩,
+         rfl⟩
 
 end Kontinuum.LiveServingTapeAndRadixLedger

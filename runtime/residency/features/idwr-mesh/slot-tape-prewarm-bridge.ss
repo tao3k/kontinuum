@@ -301,7 +301,12 @@
                               (run-m #t #f bw 256
                                 (lambda ()
                                   (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
-                                  (set! ncmp (fx+ ncmp 1))))))
+                                  (set! ncmp (fx+ ncmp 1))))
+                              (when (procedure? mode-fn)
+                                (run-m #f #f bw 0
+                                  (lambda ()
+                                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
+                                    (set! ncmp (fx+ ncmp 1)))))))
                           widths))
                       '(0 1 2)))
                   (lambda ()

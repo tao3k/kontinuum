@@ -32,7 +32,11 @@
   natural-fork-radix-prefix-reusable?
   tape-handle-rebind-admissible?
   natural-fork-trigger-b-frontier-valid?
-  radix-ledger-branch-lookup-admissible?)
+  radix-ledger-branch-lookup-admissible?
+  radix-slab-spill-admissible?
+  radix-slab-restore-admissible?
+  natural-fork-update-tail-newlines
+  natural-fork-trigger-b-join-separator)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -418,3 +422,93 @@
        (fx> max-branches 0)
        (fx>= active-branches 0)
        (fx<= active-branches max-branches)))
+
+;; Constitutional Law 26/27 (`SAC-28a`) GPU-zero Host-RAM branch-divergence KV+GDN
+;; slab spill admission guard (Maxwell's Demon):
+;;   - Spills ONLY under nominal host pressure (`0` swap pressure), uncompacted live KV,
+;;     zero pending eviction, substantial branch length (`>= min-toks`) and divergence
+;;     (`live-kv-len - live-lcp >= min-diverge`), so linear continuations & short prompts
+;;     incur `0.00 ms` spill overhead.
+;;   - Rejects recurrent GDN post-decode spills when `eph-tail > 0` (e.g. stripped
+;;     ephemeral `<think>` blocks baked into non-rewindable GDN state, `[RED-NEG 97]`).
+;;   - Enforces strict bounded single-slab and total Host-RAM byte caps (`0 B` GPU).
+(def (radix-slab-spill-admissible?
+       (nominal? : :boolean)
+       (live-ok? : :boolean)
+       (oopp-compacted? : :boolean)
+       (evict-pending? : :boolean)
+       (has-recur? : :boolean)
+       (eph-tail : :fixnum)
+       (live-kv-len : :fixnum)
+       (live-lcp : :fixnum)
+       (slab-bytes : :integer)
+       (max-single-slab-bytes : :integer)
+       (max-total-host-bytes : :integer)
+       (min-toks : :fixnum)
+       (min-diverge : :fixnum)) => :boolean
+  (and nominal?
+       live-ok?
+       (not oopp-compacted?)
+       (not evict-pending?)
+       (or (not has-recur?) (fx= eph-tail 0))
+       (fx> min-toks 0)
+       (fx> min-diverge 0)
+       (fx>= live-kv-len min-toks)
+       (fx>= live-lcp 0)
+       (fx>= (fx- live-kv-len live-lcp) min-diverge)
+       (> slab-bytes 0)
+       (> max-single-slab-bytes 0)
+       (<= slab-bytes max-single-slab-bytes)
+       (<= max-single-slab-bytes max-total-host-bytes)))
+
+;; Constitutional Law 26/27 (`SAC-28b`) fail-closed Host-RAM KV+GDN slab restore guard:
+;;   - Strict `(slot, epoch)` scope isolation (`cross-scope-hits == 0` always) & zero
+;;     pending eviction.
+;;   - Maxwell's Demon gain guard: `lcp-len >= min-restore-toks`, `lcp-len > live-reuse-len`,
+;;     and `lcp-len < total-toks` (leaves >= 1 frontier token).
+;;   - Exact `0-ULP` recurrence/SWA safety (`[RED-NEG 97]`, `ZP-1c`): recurrent GDN models
+;;     (`has-recur? = #t`) require exact prefix match `lcp-len == slab-len`; non-recurrent
+;;     models permit rewind `lcp-len <= slab-len` ONLY when `rewindable? = #t` (all layers
+;;     captured from origin `sp-st == 0`).
+(def (radix-slab-restore-admissible?
+       (req-slot : :fixnum)
+       (entry-slot : :fixnum)
+       (req-epoch : :fixnum)
+       (entry-epoch : :fixnum)
+       (evict-pending? : :boolean)
+       (has-recur? : :boolean)
+       (rewindable? : :boolean)
+       (slab-len : :fixnum)
+       (lcp-len : :fixnum)
+       (live-reuse-len : :fixnum)
+       (total-toks : :fixnum)
+       (min-restore-toks : :fixnum)) => :boolean
+  (and (natural-fork-radix-prefix-reusable?
+         req-slot entry-slot req-epoch entry-epoch lcp-len total-toks evict-pending?)
+       (fx> min-restore-toks 0)
+       (fx>= lcp-len min-restore-toks)
+       (fx> lcp-len live-reuse-len)
+       (fx< lcp-len total-toks)
+       (fx> slab-len 0)
+       (fx<= lcp-len slab-len)
+       (or (fx= lcp-len slab-len)
+           (and (not has-recur?) rewindable?))))
+
+;; Pure SSOT `Trigger-B` trailing-newline state update & paragraph join separator (`SAC-29`):
+;; eliminates redundant `\n\n\n\n` breaks when the `B = 1` outline already ended in `\n\n`.
+(def (natural-fork-update-tail-newlines (cur-nl : :fixnum) (piece : :string)) => :fixnum
+  (let ((n (string-length piece)))
+    (let lp ((i 0 :- :fixnum) (nl (fxmax 0 (fxmin 2 cur-nl)) :- :fixnum)) => :fixnum
+      (if (fx>= i n)
+        nl
+        (let ((ch (string-ref piece i)))
+          (cond
+            ((char=? ch #\newline) (lp (fx+ i 1) (fxmin 2 (fx+ nl 1))))
+            ((char=? ch #\return)  (lp (fx+ i 1) nl))
+            (else                  (lp (fx+ i 1) 0))))))))
+
+(def (natural-fork-trigger-b-join-separator (tail-nl-count : :fixnum)) => :string
+  (cond
+    ((fx>= tail-nl-count 2) "")
+    ((fx= tail-nl-count 1)  "\n")
+    (else                   "\n\n")))
