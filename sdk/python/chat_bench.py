@@ -220,9 +220,11 @@ class ManagedServer:
                 )
             gxi = str(self.toolchain_home / "bin" / "gxi")
             expr = (
-                "(import :tao3k/kontinuum/server/delimited-control/cli) "
-                f'(main "serve" "{self.port}" "--model-root" {json.dumps(models_root)} '
-                f'"--gemma-gguf" {json.dumps(gemma_gguf)} "--qwen-gguf" {json.dumps(qwen_gguf)})'
+                '(begin '
+                '(load-module "tao3k/kontinuum/server/delimited-control/serve") '
+                '((eval (quote tao3k/kontinuum/server/delimited-control/serve#main)) '
+                f'"serve" "{self.port}" "--model-root" {json.dumps(models_root)} '
+                f'"--gemma-gguf" {json.dumps(gemma_gguf)} "--qwen-gguf" {json.dumps(qwen_gguf)}))'
             )
             fb_tag = f"gxi-fallback: {stale_reason}" if stale_reason else "gxi-fallback"
             return [gxi, self.gambit_opts, "-e", expr], f"idwr-sse [{fb_tag}] ({self.spec.default_model}, worker_port={self.port + 1})"
@@ -242,7 +244,13 @@ class ManagedServer:
                     f"Missing AOT binary `{self.serve_bin}` and Actor-Fanout `gxi` (run `just build-serve-libs`)"
                 )
             gxi = str(self.toolchain_home / "bin" / "gxi")
-            cmd = [gxi, self.gambit_opts, "-e", '(import :tao3k/kontinuum/server/http-plane/kontinuum-serve) (main)']
+            cmd = [
+                gxi,
+                self.gambit_opts,
+                "-e",
+                '(begin (load-module "tao3k/kontinuum/server/http-plane/kontinuum-serve") '
+                '((eval (quote tao3k/kontinuum/server/http-plane/kontinuum-serve#main))))',
+            ]
             label = f"{model_rel} [serve-dev, backend={self.env.get('KONTINUUM_BACKEND')}, dtype={self.env.get('KONTINUUM_DTYPE')}]"
             return cmd, label
 
@@ -293,7 +301,7 @@ class ManagedServer:
                         print(f"[server] ready in {time.perf_counter() - t0:.2f}s (pid={self.proc.pid})", flush=True)
                         return self.base_url
             except Exception:
-                time.sleep(0.15)
+                time.sleep(0.05)
 
         self.stop(quiet=True)
         tail = "\n".join(list(self.logs)[-30:])

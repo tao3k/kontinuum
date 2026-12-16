@@ -13,6 +13,7 @@
 (export
   +worker-pipe-arm-byte+
   +async-prefetch-guard-mb+
+  +dyadic-prefill-max-chunk+
   full-rt-select-prefix-reuse-strategy
   full-rt-compute-async-prefetch-budget-mb
   worker-usage-string
@@ -23,6 +24,7 @@
 
 (def +worker-pipe-arm-byte+    65)  ;; ASCII 'A' parent-pipe watchdog arm handshake
 (def +async-prefetch-guard-mb+ 512) ;; Safety headroom above floor before async read-ahead
+(def +dyadic-prefill-max-chunk+ 64) ;; Max dyadic prefill chunk (`epistemic-dyadic-tiered-uma-policy`)
 
 ;; SSOT longest-prefix KV/GDN reuse selector (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`).
 ;; Strictly selects the valid reuse candidate with maximum reusable token count,

@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
                  host-default-loopback-address host-port-close! host-port-write-subu8vector!)
@@ -32,6 +32,8 @@
   prompt->seed-token
   WorkerSessionController.
   make-worker-session-controller
+  session-spawn-worker-async!
+  session-await-worker!
   session-open-worker!
   session-run-prompt!
   session-summary
@@ -94,23 +96,50 @@
              (string=? bn "gxtest")
              (string-prefix? "gxi-" bn)))))
 
-(def (session-open-worker! sess (gxi-bin (car (host-process-command-line))) (port-override #f))
+(def +default-dev-worker-script+ "t/yanxu/Server/idwr-moe-worker-proc.ss")
+
+(def (%use-compiled-moe-worker-main? is-gxi? script)
+  (and is-gxi?
+       (or (not (string? script))
+           (string=? script "")
+           (string=? script +default-dev-worker-script+))))
+
+(def (session-spawn-worker-async! sess (gxi-bin (car (host-process-command-line))) (port-override #f))
   (let* ((gxi-bin (%resolve-worker-gxi-bin gxi-bin))
          (port (or port-override (.@ sess tcp-port)))
          (p-opt (string-append "-:p" (number->string (fxmax 1 (host-os-port-processor-count)))))
          (is-gxi? (%gxi-interpreter-bin? gxi-bin))
-         (argv (if is-gxi?
-                 (list p-opt (.@ sess worker-script) (number->string port))
-                 (list p-opt "worker" (number->string port))))
+         (script (.@ sess worker-script))
+         (use-compiled-worker? (%use-compiled-moe-worker-main? is-gxi? script))
+         (arm-pipe? (or (not is-gxi?) use-compiled-worker?))
+         (argv (cond
+                 ((not is-gxi?)
+                  (list p-opt "worker" (number->string port)))
+                 (use-compiled-worker?
+                  (list p-opt "-e"
+                        (string-append
+                          "(begin "
+                          "(load-module \"tao3k/kontinuum/server/idwr-mesh/moe-worker-main\") "
+                          "((eval (quote tao3k/kontinuum/server/idwr-mesh/moe-worker-main#main)) \""
+                          (number->string port) "\"))")))
+                 (else
+                  (list p-opt script (number->string port)))))
          (proc (host-process-spawn gxi-bin argv
-                                   stdin?: (not is-gxi?) stdout?: #t stderr?: #f)))
+                                   stdin?: arm-pipe? stdout?: #t stderr?: #f)))
+    (list proc arm-pipe? port)))
+
+(def (session-await-worker! sess handle)
+  (let* ((proc (car handle))
+         (arm-pipe? (cadr handle))
+         (port (caddr handle)))
     (let wait-ready ()
       (let ((line (read-line proc)))
         (when (eof-object? line) (error "WorkerSessionController: worker exited before READY"))
         (unless (string-prefix? "MOE_WORKER_READY" line)
           (wait-ready))))
-    ;; Arm zero-polling parent-pipe EOF watchdog on AOT worker (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`)
-    (unless is-gxi?
+    ;; Arm zero-polling parent-pipe EOF watchdog on AOT & compiled-dev worker
+    ;; (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`).
+    (when arm-pipe?
       (with-catch %worker-session-record-fault!
         (lambda ()
           (let ((arm (make-u8vector 1 65)))
@@ -120,6 +149,9 @@
     (atomic-box-set! (.@ sess client-box) (make-remote-moe-worker-client port (host-default-loopback-address)))
     (atomic-box-set! (.@ sess closed-box) #f)
     (remote-moe-vm-telemetry (atomic-box-ref (.@ sess client-box)) 6144)))
+
+(def (session-open-worker! sess (gxi-bin (car (host-process-command-line))) (port-override #f))
+  (session-await-worker! sess (session-spawn-worker-async! sess gxi-bin port-override)))
 
 (def (session-run-prompt! sess prompt-str task-kind target-tokens
                           (headroom-mb 6144) (mid-headroom-mb 0))

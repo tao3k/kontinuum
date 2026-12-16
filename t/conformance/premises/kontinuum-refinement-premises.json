@@ -99,6 +99,144 @@
       "roots": ["t/conformance/suites"],
       "suffixes": [".json"],
       "requiredTokens": ["\"extends\""]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "single-authority-collapse-forbid-${self.tag}",
+      "domain": "single-authority-anti-fallback",
+      "kind": "forbidPattern",
+      "roots": [
+        "runtime/residency/features/idwr-mesh",
+        "server/delimited-control"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "byte-dfa-engine", "pat": "std/algorithms/byte-dfa" },
+        { "tag": "compile-regex-c-dfa", "pat": "compile-regex->c-dfa" },
+        { "tag": "quotient-json-schema", "pat": "quotient-json-schema" },
+        { "tag": "quotient-dfa-collapse", "pat": "quotient-dfa-collapse" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "nodecode-schema-projection-no-silent-string-coercion",
+      "domain": "single-authority-anti-fallback",
+      "kind": "forbidSequenceAfter",
+      "roots": ["runtime/residency/features/idwr-mesh"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "trigger": "%yuanxu-node->schema-walist",
+      "resetTrigger": "(def ",
+      "windowLines": 45,
+      "forbiddenTokens": [
+        "(else (walist",
+        "(else             (walist"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "nodecode-lr-stream-no-unconstrained-else-fallback",
+      "domain": "single-authority-anti-fallback",
+      "kind": "forbidSequenceAfter",
+      "roots": ["runtime/residency/features/idwr-mesh"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "trigger": "(memq 'number kinds)",
+      "resetTrigger": "(def ",
+      "windowLines": 25,
+      "forbiddenTokens": [
+        "resolve-decode-strategy"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "gateway-response-format-must-guard-lr-snapshot",
+      "domain": "single-authority-anti-fallback",
+      "kind": "callsiteMustGuard",
+      "roots": ["server/delimited-control"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "calleeTokens": [
+        "(slot-dfa-normalize-and-compile-lr-snapshot"
+      ],
+      "guardTokens": [
+        "invalid-response-format"
+      ],
+      "windowLines": 6
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "coordinator-zero-gpu-stack-import-${self.tag}",
+      "domain": "coordinator-isolation",
+      "kind": "forbidPattern",
+      "roots": ["server/delimited-control"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "slot-dfa-gpu-bridge", "pat": "idwr-mesh/slot-dfa-collapse-bridge" },
+        { "tag": "slot-collapse-gpu-bridge", "pat": "idwr-mesh/slot-collapse-nodecode-bridge" },
+        { "tag": "models-mtl-graph", "pat": "models/mtl-graph/" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "startup-boot-plane-forbid-monolithic-governor-${self.tag}",
+      "domain": "startup-decoupling",
+      "kind": "forbidPattern",
+      "roots": ["${self.root}"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "memory-governor/governor",
+      "$variants": [
+        { "tag": "route-dispatch", "root": "server/wire/features/route-dispatch" },
+        { "tag": "residency-wave-guard", "root": "runtime/residency/features/residency-wave-guard" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "startup-boot-plane-forbid-eager-shader-ast-${self.tag}",
+      "domain": "startup-decoupling",
+      "kind": "forbidPattern",
+      "roots": ["${self.root}"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "graph-ast/graph-pipeline-objects",
+      "$variants": [
+        { "tag": "mtl-graph", "root": "models/mtl-graph" },
+        { "tag": "idwr-mesh", "root": "runtime/residency/features/idwr-mesh" },
+        { "tag": "delimited-control", "root": "server/delimited-control" }
+      ]
     }
   ]
 }

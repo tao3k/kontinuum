@@ -27,6 +27,7 @@
         "http-session-routes"
         "http-proof-routes"
         "http-sse"
+        "serve"
         "cli"
         "features/continuation-checkpoint/types"
         "features/crash-recovery/types"

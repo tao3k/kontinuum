@@ -36,7 +36,7 @@
                  create-event-latch
                  event-latch-wait-since!)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -48,6 +48,7 @@
         :tao3k/kontinuum/server/delimited-control/workflow-engine
         :tao3k/kontinuum/server/delimited-control/incremental-reverify
         :tao3k/kontinuum/server/delimited-control/http-sse
+        :tao3k/kontinuum/server/delimited-control/serve
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout! host-console-read-line)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-models-root)
@@ -59,6 +60,7 @@
   idwr-control-plane-cli-admitted?
   idwr-cli-dag-workflow-admitted?
   run-idwr-control-plane-cli!
+  make-bound-openai-sse-gateway!
   main)
 
 (def (idwr-control-plane-cli-admitted? cmds fork-ok park-ok hib-ok res-ok max-ab coord-gpu exit-zero nan)
@@ -609,23 +611,6 @@
                              (%discover-first-gguf-in-dir sub))))
              (or hit (lp (cdr entries))))))))
 
-(def (%parse-delimited-serve-args rest)
-  (let lp ((xs rest) (hport 19440) (model-root (host-models-root)) (g-gguf #f) (q-gguf #f))
-    (if (null? xs)
-      (values hport model-root g-gguf q-gguf)
-      (let ((a (car xs)) (tl (cdr xs)))
-        (cond
-         ((and (string=? a "--model-root") (pair? tl))
-          (lp (cdr tl) hport (car tl) g-gguf q-gguf))
-         ((and (string=? a "--gemma-gguf") (pair? tl))
-          (lp (cdr tl) hport model-root (car tl) q-gguf))
-         ((and (string=? a "--qwen-gguf") (pair? tl))
-          (lp (cdr tl) hport model-root g-gguf (car tl)))
-         ((string->number a)
-          (lp tl (string->number a) model-root g-gguf q-gguf))
-         (else
-          (lp tl hport model-root g-gguf q-gguf)))))))
-
 (def (%make-lazy-gguf-tokenizer path)
   (let ((tok-box (make-atomic-box #f)))
     (values
@@ -642,29 +627,31 @@
           (when t
             (gguf-tok-close! t)))))))
 
+(def (make-bound-openai-sse-gateway! hport wport worker-proc model-root g-arg q-arg)
+  (let* ((g-path (or g-arg (%discover-gguf-under-root model-root "gemma")))
+         (q-path (or q-arg (%discover-gguf-under-root model-root "qwen"))))
+    (let-values (((tok-g close-tok-g!) (%make-lazy-gguf-tokenizer g-path))
+                 ((tok-q close-tok-q!) (%make-lazy-gguf-tokenizer q-path)))
+      (let* ((sess  (make-worker-session-controller wport))
+             (_     (begin
+                      (atomic-box-set! (.@ sess proc-box) worker-proc)
+                      (atomic-box-set! (.@ sess client-box) (make-remote-moe-worker-client wport (host-default-loopback-address)))
+                      (atomic-box-set! (.@ sess closed-box) #f)))
+             (plane (make-idwr-delimited-control-plane sess))
+             (gw    (attach-openai-sse-gateway-actors!
+                      (make-openai-sse-gateway hport sess plane tok-g tok-q)))
+             (close! (lambda ()
+                       (detach-openai-sse-gateway-actors! gw)
+                       (session-close! sess)
+                       (close-tok-g!)
+                       (close-tok-q!))))
+        (values gw sess close!)))))
+
 (def (main . args)
   ;; `kontinuum serve [http-port] [--model-root DIR] [--gemma-gguf PATH] [--qwen-gguf PATH]`
   ;; launches the OpenAI SSE gateway; `kontinuum [worker-port]` launches the interactive REPL.
   (if (and (pair? args) (string=? (car args) "serve"))
-    (let-values (((hport model-root g-arg q-arg) (%parse-delimited-serve-args (cdr args))))
-      (let* ((wport  (+ hport 1))
-             (g-path (or g-arg (%discover-gguf-under-root model-root "gemma")))
-             (q-path (or q-arg (%discover-gguf-under-root model-root "qwen"))))
-        (let-values (((tok-g close-tok-g!) (%make-lazy-gguf-tokenizer g-path))
-                     ((tok-q close-tok-q!) (%make-lazy-gguf-tokenizer q-path)))
-          (let* ((sess  (make-worker-session-controller wport))
-                 (plane (make-idwr-delimited-control-plane sess))
-                 (gw    (make-openai-sse-gateway hport sess plane tok-g tok-q)))
-            (try
-              (session-open-worker! sess)
-              (start-openai-sse-gateway! gw)
-              (host-console-displayln "KONTINUUM_OPENAI_SSE_READY http://" (host-default-loopback-address) ":" hport " (0 MB GPU Coordinator)")
-              (host-console-flush-stdout!)
-              (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
-              (finally
-                (stop-openai-sse-gateway! gw)
-                (session-close! sess)
-                (close-tok-g!)
-                (close-tok-q!)))))))
+    (let-values (((hport model-root g-arg q-arg) (parse-delimited-serve-args (cdr args))))
+      (run-delimited-serve! hport model-root g-arg q-arg))
     (let ((port (if (pair? args) (or (string->number (car args)) 19437) 19437)))
       (run-idwr-control-plane-cli! port #f))))

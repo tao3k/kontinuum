@@ -24,7 +24,11 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
-        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy)
+        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
+        (only-in "admission-gate.ss" %gov-floor-gov)
+        (rename-in "admission-gate.ss"
+                   (memory-governor-admit-allowed? %gate-admit-allowed?)
+                   (memory-governor-record-reject! %gate-record-reject!)))
 
 (export reset-memory-governor!
         configure-memory-governor!
@@ -86,9 +90,7 @@
         MemoryGovernorTelemetryCollector.
         MemoryGovernorEngine.)
 
-;; Lock-free atomic slots binding serving-plane governor to
-;; `MemoryFloorGovernor`, `CrossPlaneMemoryArbitrator`, and `ColdKvSubbitCompactor`.
-(def %gov-floor-gov    (make-atomic-box #f))
+;; Shared atomic slot `%gov-floor-gov` comes from `admission-gate.ss`.
 (def %gov-arbitrator   (make-atomic-box #f))
 (def %gov-kv-compactor (make-atomic-box #f))
 (def %gov-dram-fabric  (make-atomic-box #f))
@@ -298,13 +300,12 @@
                   hysteresis-us-per-mib: hyst-us fold-result: fold-res))))
       (else (values 'unattached 0)))))
 
+;; Direct module-local bindings preserving binary AOT ABI for all downstream callers.
 (def (memory-governor-admit-allowed?) => :boolean
-  (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
-    (and (gov-policy-admit-allowed?)
-         (or (not fg) (floor-governor-admit-allowed? fg)))))
+  (%gate-admit-allowed?))
 
 (def (memory-governor-record-reject!) => :void
-  (gov-policy-record-reject!))
+  (%gate-record-reject!))
 
 (def (configure-memory-governor! (budget-mb : :fixnum)
                                  (soft-pct : :fixnum := 0)

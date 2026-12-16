@@ -21,6 +21,7 @@
         "packstore-cloud-daemon"
         "packstore-ratelimit-audit"
         "packstore-tenant-auth-policy"
+        "remote-moe-worker-client"
         "remote-moe-worker"
         "worker-session"
         "moe-worker-main"

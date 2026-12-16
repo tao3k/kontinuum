@@ -24,7 +24,7 @@
         (only-in :clan/poo/mop .defgeneric prototype)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        (only-in :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
+        (only-in :tao3k/kontinuum/runtime/residency/features/memory-governor/admission-gate
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!)
         :tao3k/kontinuum/server/wire/route-contract

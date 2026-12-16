@@ -6,10 +6,10 @@
 ;;; Zero raw mutexes, escape-safe `dynamic-wind` handoff over `:std/sync/atomic`
 ;;; and `:std/sync/completion`.
 
-(import :std/actor
-        :std/sync/atomic
+(import :std/sync/atomic
         :std/sync/completion
-        :gerbil/runtime/thread)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-spawn/name))
 
 (export make-completion-fifo-gate
         call-with-completion-fifo-gate
@@ -50,11 +50,10 @@
          (released? (void))
          (entered? (release-now!))
          ((Completion? prev)
-          (spawn-actor
+          (host-thread-spawn/name 'fifo-gate-cancel-handoff
             (lambda ()
               (with-catch %completion-gate-record-fault! (lambda () (completion-wait! (:- prev Completion))))
-              (release-now!))
-            '() 'fifo-gate-cancel-handoff #f))
+              (release-now!))))
          (else (release-now!)))))))
 
 (defrule (with-completion-fifo-gate gate body ...)

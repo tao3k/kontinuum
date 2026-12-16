@@ -14,7 +14,7 @@
         (only-in :clan/poo/mop .defgeneric)
         :std/vector/u8vector
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
-        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8)
+        (only-in :tao3k/kontinuum/std/ops/noncrypto-hash-ops +fnv64-offset+ fnv64-mix-u8)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-file-info-size

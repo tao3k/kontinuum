@@ -231,17 +231,25 @@
          (make-host-uma-admission-verdict
            'admit-now 'admit-within-windowserver-floor pool-proj cap-mib res-mib al-res al-prim 0))
         (else
-         (let ((rsn (cond
-                      (pres-bad?           'kernel-pressure-critical)
-                      (swap-bad?           'active-host-swapout-detected)
-                      (prim-blk?           'cross-process-primary-slot-occupied)
-                      (pool-blk?           'windowserver-uma-budget-contended)
-                      (live-blk?           'live-host-avail-below-anti-swap-margin)
-                      (kv-blk?             'dirty-kv-exceeds-zero-swap-cushion)
-                      ((not at-fifo-head?) 'awaiting-fifo-queue-turn)
-                      (else                'transient-uma-contention))))
+         (let* ((rsn (cond
+                       (pres-bad?           'kernel-pressure-critical)
+                       (swap-bad?           'active-host-swapout-detected)
+                       (prim-blk?           'cross-process-primary-slot-occupied)
+                       (pool-blk?           'windowserver-uma-budget-contended)
+                       (live-blk?           'live-host-avail-below-anti-swap-margin)
+                       (kv-blk?             'dirty-kv-exceeds-zero-swap-cushion)
+                       ((not at-fifo-head?) 'awaiting-fifo-queue-turn)
+                       (else                'transient-uma-contention)))
+                ;; Zero-Ghost-Wait Liveness (`UM-1f`): if ZERO Kontinuum peers hold UMA
+                ;; memory (`al-res = 0`, `al-prim = 0`, at FIFO head) and there is NO active
+                ;; swap/pressure spike, waiting 300s in a FIFO queue cannot be unblocked by
+                ;; any peer lease release — fail closed immediately with exact diagnostics!
+                (no-peer-headroom?
+                  (and at-fifo-head? (not pres-bad?) (not swap-bad?)
+                       (fx= al-res 0) (fx= al-prim 0)
+                       (or live-blk? kv-blk?))))
            (make-host-uma-admission-verdict
-             (if can-wait? 'queue-fifo-wait 'reject-timeout)
+             (if (and can-wait? (not no-peer-headroom?)) 'queue-fifo-wait 'reject-timeout)
              rsn pool-proj cap-mib res-mib al-res al-prim 0)))))))
 
 ;; `UM-1c` + `[RED-NEG-UM-7]`: Live pressure gate for background Host-RAM cold reloads!
@@ -416,7 +424,12 @@
                          (not (%str-has-ci? cmd "check-engineering-checklist"))
                          (not (%str-has-ci? cmd "itf-conformance"))
                          (not (%str-has-ci? cmd "gxtest"))
-                         (not (%str-has-ci? cmd "gxc")))
+                         (not (%str-has-ci? cmd "gxc"))
+                         ;; 0-MB-GPU Delimited-Control Coordinator passes `--gemma-gguf` on argv
+                         ;; without ever mapping GPU weights; never self-deadlock its child Worker!
+                         (not (%str-has-ci? cmd "delimited-control/serve"))
+                         (not (%str-has-ci? cmd "delimited-control/cli"))
+                         (not (%str-has-ci? cmd "kontinuum gateway")))
                 (let* ((heavy-model?
                          (or (%str-has-ci? cmd "gemma") (%str-has-ci? cmd "26b")
                              (%str-has-ci? cmd "27b")   (%str-has-ci? cmd "32b")

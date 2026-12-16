@@ -24,7 +24,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-try-set-once! atomic-fxbox-update!)
+                 atomic-box-update! atomic-box-try-set-once! atomic-box-get-or-init! atomic-fxbox-update!)
         (only-in :clan/poo/object .@ .call .has?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  natural-fork-turn-admissible?
@@ -68,18 +68,43 @@
                  banked-gdn-pool? create-banked-gdn-pool)
         (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
                  mimo-discover-min-kv-cap mimo-live-root-reuse-admissible?
-                 mimo-release-gdn-pool!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
-                 execute-mcone-single-request!
-                 thought-mcone-report-waves-executed thought-mcone-report-total-tokens
-                 thought-mcone-report-elapsed-ms thought-mcone-report-bpat-gb
-                 thought-mcone-report-bpat-reduction-x thought-mcone-report-nan-count
-                 thought-mcone-report-hole-outputs)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
-                 cone-compile-spec cone-route-lanes cone-assemble-output)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends
-                 StreamingNaturalForkCompiler. ReactiveStreamForkObserver.
-                 extract-prompt-enumerated-items stream-fork-observe-text))
+                 mimo-release-gdn-pool!))
+
+;; On-demand loader for the `thought-graph-*` M-Cone compiler stack (`~376` `.o1`
+;; modules): keeps Worker `MOE_WORKER_READY` boot fast while AOT (`kontinuum.ss`)
+;; links them statically so `(hash-key? __modules ...)` hits in O(1).
+(def +tg-mcone-engine-mod+
+  "tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine")
+(def +tg-mcone-compiler-mod+
+  "tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler")
+(def +tg-cone-frontends-mod+
+  "tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends")
+
+(def *tg-ops-box* (make-atomic-box #f))
+(def (%ensure-tg-ops!)
+  (atomic-box-get-or-init!
+    *tg-ops-box*
+    (lambda ()
+      (unless (hash-key? __modules +tg-mcone-engine-mod+)
+        (load-module +tg-mcone-engine-mod+))
+      (unless (hash-key? __modules +tg-mcone-compiler-mod+)
+        (load-module +tg-mcone-compiler-mod+))
+      (unless (hash-key? __modules +tg-cone-frontends-mod+)
+        (load-module +tg-cone-frontends-mod+))
+      (vector
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#execute-mcone-single-request!)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-waves-executed)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-total-tokens)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-bpat-gb)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-bpat-reduction-x)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-nan-count)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-hole-outputs)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler#cone-compile-spec)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler#cone-route-lanes)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler#cone-assemble-output)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends#StreamingNaturalForkCompiler.)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends#extract-prompt-enumerated-items)
+        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends#stream-fork-observe-text)))))
 
 (export
   slot-natural-fork-fault-count
@@ -278,15 +303,26 @@
 (def (%run-live-root-mcone!
        rt prog tenc (headings : :list) (frontier-tok : :fixnum)
        (rem-toks : :fixnum) gdn-pool-opt (trigger-sym : :symbol)
-       (compiler StreamingNaturalForkCompiler.)
+       compiler
        (c4-opt #f) (emit-text-fn #f) (prefix-str : :string := ""))
-  (let* ((t0       (%now-ms))
+  (let* ((ops      (%ensure-tg-ops!))
+         (exec-m!  (vector-ref ops 0))
+         (rep-wvs  (vector-ref ops 1))
+         (rep-toks (vector-ref ops 2))
+         (rep-bpat (vector-ref ops 3))
+         (rep-redx (vector-ref ops 4))
+         (rep-nan  (vector-ref ops 5))
+         (rep-outs (vector-ref ops 6))
+         (c-spec   (vector-ref ops 7))
+         (c-route  (vector-ref ops 8))
+         (c-asm    (vector-ref ops 9))
+         (t0       (%now-ms))
          (has-rec? (and (gpu-prog-has-recurrent? prog) #t))
          (has-moe? (and (gpu-program-has-moe? prog) #t))
-         (dag      (cone-compile-spec compiler headings)))
+         (dag      (c-spec compiler headings)))
     (if (not (.@ dag valid?))
       #f
-      (let-values (((fb? eff-w) (cone-route-lanes compiler (length headings) has-rec? 0)))
+      (let-values (((fb? eff-w) (c-route compiler (length headings) has-rec? 0)))
         (if (or fb? (fx< eff-w 2))
           #f
           (let* ((fields   (.@ dag fields))
@@ -329,7 +365,7 @@
                                   (when use-holo?
                                     (holographic-moe-corouter-set-certificate! hcr ArgmaxInvariantCert.)))
                                 (lambda ()
-                                  (execute-mcone-single-request!
+                                  (exec-m!
                                     prog tenc '() stems dec-fn
                                     encode-text-fn: enc-fn
                                     initial-source: (.@ dag thought-ast-src)
@@ -349,19 +385,19 @@
                                 (lambda ()
                                   (when use-holo?
                                     (holographic-moe-corouter-set-certificate! hcr prev-cert))))))
-                        (if (not (fx= (thought-mcone-report-nan-count rep) 0))
+                        (if (not (fx= (rep-nan rep) 0))
                           #f
                           (let ((streamed? (if (procedure? finish-ev) (and (finish-ev) #t) #f)))
                             (let-values (((md _vals ok? _st)
-                                          (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
+                                          (c-asm compiler dag (rep-outs rep))))
                               (if (not ok?)
                                 #f
                                 (vector md
-                                        (thought-mcone-report-total-tokens rep)
-                                        (thought-mcone-report-waves-executed rep)
+                                        (rep-toks rep)
+                                        (rep-wvs rep)
                                         eff-w
-                                        (thought-mcone-report-bpat-gb rep)
-                                        (thought-mcone-report-bpat-reduction-x rep)
+                                        (rep-bpat rep)
+                                        (rep-redx rep)
                                         (atomic-box-ref reused-b)
                                         (atomic-box-ref repref-b)
                                         live-pos
@@ -385,13 +421,16 @@
       (with-catch
         (lambda (e) (%record-fault! "trigger-a" e) #f)
         (lambda ()
-          (let* ((obs   (.@ StreamingNaturalForkCompiler. stream-observer))
-                 (items (extract-prompt-enumerated-items u-txt (.@ obs max-headings))))
+          (let* ((ops   (%ensure-tg-ops!))
+                 (comp  (vector-ref ops 10))
+                 (ext!  (vector-ref ops 11))
+                 (obs   (.@ comp stream-observer))
+                 (items (ext! u-txt (.@ obs max-headings))))
             (if (fx< (length items) (.@ obs min-headings))
               #f
               (%run-live-root-mcone!
                 rt prog tenc items frontier-tok max-toks gdn-pool-opt 'prompt-enumerated
-                StreamingNaturalForkCompiler. c4-opt emit-text-fn ""))))))))
+                comp c4-opt emit-text-fn ""))))))))
 
 ;; Trigger B stateful observer for live `B = 1` newline-boundary monitoring (`< 0.01 ms`).
 ;; Vector layout: `#(enabled? max-probe count-box chunks-rev-box fork-headings-box last-tok-box tail-nl-box)`
@@ -403,8 +442,11 @@
                    (fl> temp 1e-4) think? (string=? strat-nm "b1-baseline")
                    (string-length u-txt) max-toks
                    (:- (gpu-prog-pos prog) :fixnum) (:- (gpu-prog-max-seq prog) :fixnum)))
-         (obs    (.@ StreamingNaturalForkCompiler. stream-observer))
-         (mprobe (fxmin (:- (.@ obs probe-max-tokens) :fixnum) (fxquotient max-toks 2))))
+         (mprobe (if admit?
+                   (let* ((comp (vector-ref (%ensure-tg-ops!) 10))
+                          (obs  (.@ comp stream-observer)))
+                     (fxmin (:- (.@ obs probe-max-tokens) :fixnum) (fxquotient max-toks 2)))
+                   0)))
     (vector admit? mprobe (make-atomic-fxbox 0) (make-atomic-box '()) (make-atomic-box #f)
             (make-atomic-fxbox -1) (make-atomic-fxbox 0))))
 
@@ -430,8 +472,9 @@
                   (and (fx< k plen)
                        (or (char=? (string-ref piece k) #\newline) (has-nl? (fx+ k 1)))))
             (let* ((txt (apply string-append (reverse (atomic-box-ref (vector-ref tb-st 3) (memory-order acquire)))))
-                   (obs (.@ StreamingNaturalForkCompiler. stream-observer))
-                   (res (stream-fork-observe-text obs txt)))
+                   (ops (%ensure-tg-ops!))
+                   (obs (.@ (vector-ref ops 10) stream-observer))
+                   (res ((vector-ref ops 12) obs txt)))
               (when (.@ res ready?)
                 (atomic-box-try-set-once! (vector-ref tb-st 4) (.@ res headings)))))))))
   (void))
@@ -453,7 +496,7 @@
         (lambda ()
           (%run-live-root-mcone!
             rt prog tenc hdgs ltok rem-toks gdn-pool-opt 'mid-stream-natural-fork
-            StreamingNaturalForkCompiler. c4-opt emit-text-fn
+            (vector-ref (%ensure-tg-ops!) 10) c4-opt emit-text-fn
             (natural-fork-trigger-b-join-separator tnl)))))))
 
 ;; Stream assembled UTF-8 text in `<= 192 B` wire chunks via caller-supplied chunk sink.

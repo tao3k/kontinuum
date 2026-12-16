@@ -16,7 +16,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-try-set-once!)
+                 atomic-box-update! atomic-box-try-set-once! atomic-box-get-or-init!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
                  +ecc-max-closed-options+
@@ -56,7 +56,19 @@
                  model-session-prefill-delta!
                  model-session-last-prompt-ids
                  model-session-decode-token->utf8!
-                 model-session-eos-ids))
+                 model-session-eos-ids)
+        "slot-collapse-strategy-codec.ss")
+
+(def +slot-dfa-collapse-bridge-mod+
+  "tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-collapse-bridge")
+(def *slot-dfa-run-stream-fn-box* (make-atomic-box #f))
+(def (%resolve-slot-dfa-run-stream!)
+  (atomic-box-get-or-init!
+    *slot-dfa-run-stream-fn-box*
+    (lambda ()
+      (unless (hash-key? __modules +slot-dfa-collapse-bridge-mod+)
+        (load-module +slot-dfa-collapse-bridge-mod+))
+      (eval 'tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-collapse-bridge#slot-dfa-run-stream!))))
 
 (export
   slot-collapse-strategy?
@@ -131,105 +143,6 @@
 (def (%parse-nonneg-int (s : :string) (default : :fixnum)) => :fixnum
   (let ((v (string->number s)))
     (if (and (fixnum? v) (fx>= v 0)) v default)))
-
-(def (slot-collapse-strategy? strat-nm) => :boolean
-  (and (string? strat-nm)
-       (or (%str-prefix? "ecc-nodecode:" strat-nm)
-           (%str-prefix? "ecc-nodecode-de:" strat-nm)
-           (%str-prefix? "ecc-holedag:" strat-nm))))
-
-;; Encode Tier 1/2 closed-set No-Decode parameters onto strategy wire string:
-;; `max-risk-mnats` (`<= 105` DPI envelope), `min-margin-bp`, `auto-esc?`, and options.
-(def (slot-collapse-encode-nodecode-strategy (max-risk-mnats : :fixnum)
-                                             (min-margin-bp : :fixnum)
-                                             (auto-esc? : :boolean)
-                                             (options : :list)) => :string
-  (string-append "ecc-nodecode:"
-                 (number->string (fxmax 0 (fxmin 105 max-risk-mnats))) ":"
-                 (number->string (fxmax 0 (fxmin 10000 min-margin-bp))) ":"
-                 (if auto-esc? "1" "0") ":"
-                 (%join-char options +unit-sep-char+)))
-
-;; Extended Tier 1 wire encoding enabling Certified Mid-Layer Depth Early-Exit + 0L Resume:
-;; `depth-layer`: `0` = full depth, `-1` = auto `L_max - 2`, `> 0` = explicit `l*`.
-(def (slot-collapse-encode-nodecode-depth-strategy (max-risk-mnats : :fixnum)
-                                                   (min-margin-bp : :fixnum)
-                                                   (auto-esc? : :boolean)
-                                                   (depth-layer : :fixnum)
-                                                   (tail-lip-milli : :fixnum)
-                                                   (options : :list)) => :string
-  (let ((dl-s (if (fx< depth-layer 0) "auto" (number->string (fxmin 255 depth-layer))))
-        (lm   (if (fx> tail-lip-milli 0) tail-lip-milli +dewc-default-tail-lip-milli+)))
-    (string-append "ecc-nodecode-de:"
-                   (number->string (fxmax 0 (fxmin 105 max-risk-mnats))) ":"
-                   (number->string (fxmax 0 (fxmin 10000 min-margin-bp))) ":"
-                   (if auto-esc? "1" "0") ":"
-                   dl-s ":"
-                   (number->string lm) ":"
-                   (%join-char options +unit-sep-char+))))
-
-;; Parse a `hole_template` string containing `{{enum:a|b|c}}` and `{{span}}` / `{{span:16}}`
-;; into ordered segment descriptors:
-;;   - `(list 'skeleton text)`
-;;   - `(list 'closed options-list)`
-;;   - `(list 'open max-toks stop-delim-char-or-empty)`
-;; Returns `(values ok? segments n-skeleton n-closed n-open)`.
-(def (slot-collapse-parse-hole-template (tmpl : :string))
-  (let ((n (string-length tmpl)))
-    (if (fx<= n 0)
-      (values #f '() 0 0 0)
-      (let lp ((pos 0) (segs '()) (ns 0) (nc 0) (no 0))
-        (if (fx>= pos n)
-          (let ((out (reverse segs)))
-            (values (ecc-hole-dag-partition-valid? (length out) ns nc no 0)
-                    out ns nc no))
-          (let ((o-idx (%str-index-from tmpl "{{" pos)))
-            (if (not o-idx)
-              (let ((tail (substring tmpl pos n)))
-                (lp n (if (fx> (string-length tail) 0)
-                        (cons (list 'skeleton tail) segs) segs)
-                    (if (fx> (string-length tail) 0) (fx+ ns 1) ns) nc no))
-              (let ((c-idx (%str-index-from tmpl "}}" (fx+ o-idx 2))))
-                (if (not c-idx)
-                  (values #f '() 0 0 0)
-                  (let* ((lit   (substring tmpl pos o-idx))
-                         (segs1 (if (fx> (string-length lit) 0)
-                                  (cons (list 'skeleton lit) segs) segs))
-                         (ns1   (if (fx> (string-length lit) 0) (fx+ ns 1) ns))
-                         (spec  (substring tmpl (fx+ o-idx 2) c-idx))
-                         (nxt   (fx+ c-idx 2))
-                         (delim (if (fx< nxt n) (string (string-ref tmpl nxt)) "")))
-                    (cond
-                      ((%str-prefix? "enum:" spec)
-                       (let ((opts (%split-char (substring spec 5 (string-length spec)) #\|)))
-                         (if (and (fx>= (length opts) 2)
-                                  (fx<= (length opts) +ecc-max-closed-options+))
-                           (lp nxt (cons (list 'closed opts) segs1) ns1 (fx+ nc 1) no)
-                           (values #f '() 0 0 0))))
-                      ((or (string=? spec "span") (%str-prefix? "span:" spec))
-                       (let ((lim (if (fx> (string-length spec) 5)
-                                    (fxmax 1 (fxmin 256 (%parse-nonneg-int (substring spec 5 (string-length spec)) 24)))
-                                    24)))
-                         (lp nxt (cons (list 'open lim delim) segs1) ns1 nc (fx+ no 1))))
-                      (else
-                       (values #f '() 0 0 0)))))))))))))
-
-;; Encode parsed Hole-DAG segments onto strategy wire string.
-(def (slot-collapse-encode-holedag-strategy (max-risk-mnats : :fixnum)
-                                            (min-margin-bp : :fixnum)
-                                            (segments : :list)) => :string
-  (let ((parts
-         (map (lambda (seg)
-                (case (car seg)
-                  ((skeleton) (string-append "S:" (cadr seg)))
-                  ((closed)   (string-append "C:" (%join-char (cadr seg) +unit-sep-char+)))
-                  ((open)     (string-append "O:" (number->string (cadr seg)) ":" (caddr seg)))
-                  (else       "S:")))
-              segments)))
-    (string-append "ecc-holedag:"
-                   (number->string (fxmax 0 (fxmin 105 max-risk-mnats))) ":"
-                   (number->string (fxmax 0 (fxmin 10000 min-margin-bp))) ":"
-                   (%join-char parts +record-sep-char+))))
 
 (def (%parse-nodecode-strategy (strat-nm : :string))
   (cond
@@ -592,6 +505,9 @@
         (vector 0 0 0 0 0 (inexact->exact (round (- (%now-ms) t0))) #f #f))
       (lambda ()
         (cond
+          ((slot-dfa-strategy? strat-nm)
+           ((%resolve-slot-dfa-run-stream!)
+             rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
           ((or (%str-prefix? "ecc-nodecode:" strat-nm)
                (%str-prefix? "ecc-nodecode-de:" strat-nm))
            (let-values (((ok-p? mc mm esc? dl lip opts) (%parse-nodecode-strategy strat-nm)))

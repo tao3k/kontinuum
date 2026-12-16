@@ -1912,6 +1912,13 @@ def main() -> int:
                 "(run-box (make-atomic-fxbox 1))",
                 "(atomic-fxbox-take-flag! run-box)",
                 "(atomic-fxbox-ref run-box (memory-order acquire))",
+            ),
+        ),
+        (
+            "server/idwr-mesh/remote-moe-worker-client.ss",
+            (
+                "remote-moe-worker-client-fault-count",
+                "reset-remote-moe-worker-client-fault-count!",
                 "seq-box:   (make-atomic-fxbox 100)",
             ),
         ),

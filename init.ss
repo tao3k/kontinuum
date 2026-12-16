@@ -410,6 +410,12 @@
     :profiles (assurance.formal-bounded)
     :test-dir "./t"
 
+  ;; ── External Yuanxu Modules (Official JSON Schema Normalization & Validation) ──
+  :load-modules (from: :tao3k/yuanxu/init ModulesSource)
+    mode: explicit
+    mount: YuanxuModules
+    (json-schema)
+
   ;; ── Yuanxu-Managed LLM-Task, Metal Hardware & E2E Benchmarks ──
   ;; Strictly excluded from top-level production builds via `.make-spec-without`
   ;; in `build.ss` and compiled on demand via `build.ss --benchmarks`

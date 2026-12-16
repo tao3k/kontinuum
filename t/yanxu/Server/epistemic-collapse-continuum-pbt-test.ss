@@ -9,7 +9,9 @@
 (import :std/test
         :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
         :tao3k/kontinuum/std/algorithms/depth-exit-waterfill-continuum-policy
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-nodecode-bridge
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler
         :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
         :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway)
 
@@ -154,4 +156,98 @@
           (check (hash-get th "parked_rd_envelope") => 1)
           (check (hash-get th "dpi_short_circuits") => 1)
           (check (hash-get th "conservation_ok") => #t)
-          (check (hash-get th "fault_count") => 0)))))))
+          (check (hash-get th "fault_count") => 0))))
+
+    (test-case "NVPR-20..22: Standard OpenAI response_format -> Yuanxu json-schema + gerbil-parser LALR(1)"
+      (idwr-ecc-reset!)
+      ;; 1. Standard OpenAI `regex` alternation compiles cleanly to `ecc-dfa:` LALR(1)
+      (let-values (((ok1? t1 eff1 mode1 _m1 err1 _d1)
+                    (idwr-ecc-extract-request-plan
+                      (hash ("response_format" (hash ("type" "regex") ("pattern" "(read_file|read_dir|write_file)"))))
+                      "tree-spec" 0.0)))
+        (check ok1? => #t)
+        (check t1 => +ecc-tier-three-hole-dag-collapse+)
+        (check (slot-collapse-strategy? eff1) => #t)
+        (check (string-prefix? "ecc-dfa:" eff1) => #t)
+        (check (string-prefix? "lr:regex:" mode1) => #t)
+        (check err1 => #f))
+      ;; 2. Standard OpenAI `json_schema` (nested depth=3 + $defs/$ref!) compiles cleanly
+      (let-values (((ok2? t2 eff2 mode2 _m2 err2 _d2)
+                    (idwr-ecc-extract-request-plan
+                      (hash ("response_format"
+                             (hash ("type" "json_schema")
+                                   ("json_schema"
+                                    (hash ("name" "nested_triage")
+                                          ("schema"
+                                           (hash ("type" "object")
+                                                 ("$defs" (hash ("Region" (hash ("type" "string") ("enum" (list "us" "eu"))))))
+                                                 ("properties"
+                                                  (hash ("meta"
+                                                         (hash ("type" "object")
+                                                               ("properties"
+                                                                (hash ("env"
+                                                                       (hash ("type" "object")
+                                                                             ("properties"
+                                                                              (hash ("region" (hash ("$ref" "#/$defs/Region")))
+                                                                                    ("tier" (hash ("type" "string") ("enum" (list "prod" "stage"))))))
+                                                                             ("required" (list "region" "tier"))))))
+                                                               ("required" (list "env"))))
+                                                        ("reason" (hash ("type" "string")))))
+                                                 ("required" (list "meta" "reason")))))))))
+                      "tree-spec" 0.0)))
+        (check ok2? => #t)
+        (check t2 => +ecc-tier-three-hole-dag-collapse+)
+        (check (string-prefix? "ecc-dfa:" eff2) => #t)
+        (check (string-prefix? "lr:json_schema:" mode2) => #t)
+        (check err2 => #f))
+      ;; 3. Standard `{"type":"text"}` passes through unconstrained to Tier 4
+      (let-values (((ok3? t3 eff3 _m3 _meta3 err3 _d3)
+                    (idwr-ecc-extract-request-plan
+                      (hash ("response_format" (hash ("type" "text"))))
+                      "tree-spec" 0.0)))
+        (check ok3? => #t)
+        (check t3 => +ecc-tier-four-plas-wavefront+)
+        (check eff3 => "tree-spec")
+        (check err3 => #f))
+      ;; 4. Malformed or unsupported `response_format` fails closed cleanly (ZERO silent fallback!)
+      (let-values (((ok4? _t4 _eff4 _m4 _meta4 err4 _d4)
+                    (idwr-ecc-extract-request-plan
+                      (hash ("response_format" (hash ("type" "bogus_mode"))))
+                      "tree-spec" 0.0)))
+        (check ok4? => #f)
+        (check err4 => "invalid-response-format"))
+      (let-values (((ok5? _t5 _eff5 _m5 _meta5 err5 _d5)
+                    (idwr-ecc-extract-request-plan
+                      (hash ("response_format" (hash ("type" "regex") ("pattern" "[A-Z]{2}-[0-9]{4}"))))
+                      "tree-spec" 0.0)))
+        (check ok5? => #f)
+        (check err5 => "invalid-response-format"))
+      ;; 5. Direct Yuanxu `(json-schema)` `$defs`/`$ref` + `:gerbil-parser` depth=3 LALR(1) walk
+      (let* ((deep-s "{\"type\":\"object\",\"$defs\":{\"Region\":{\"type\":\"string\",\"enum\":[\"us\",\"eu\"]}},\"properties\":{\"meta\":{\"type\":\"object\",\"properties\":{\"env\":{\"type\":\"object\",\"properties\":{\"region\":{\"$ref\":\"#/$defs/Region\"},\"tier\":{\"type\":\"string\",\"enum\":[\"prod\",\"stage\"]}},\"required\":[\"region\",\"tier\"]}},\"required\":[\"env\"]},\"reason\":{\"type\":\"string\"}},\"required\":[\"meta\",\"reason\"]}")
+             (snap   (slot-dfa-normalize-and-compile-lr-snapshot "json-schema" deep-s)))
+        (check (grammar-turn-snapshot? snap) => #t)
+        (let ((bpe (make-closure-bpe-codec-iface (lambda (_s) (list 1)) (lambda (_ts) "x"))))
+          (let-values (((_iface raw) (make-lr-structural-oracle-iface snap bpe)))
+            ;; Walk 9 forced literals (`{"meta":{"env":{"region":`) -> closed `("us" "eu")` -> 3 forced -> closed `("prod" "stage")` -> 5 forced -> `(str)` -> `}` -> ACCEPTED
+            (let lp ((forced 0) (closed 0) (opens 0))
+              (cond
+                ((lr-structural-oracle-accepted? raw)
+                 (check forced => 18)
+                 (check closed => 2)
+                 (check opens => 1))
+                (else
+                 (let* ((exp (grammar-snapshot-state-expectation snap (lr-structural-oracle-state raw)))
+                        (fl  (lr-state-expectation-forced-literal exp))
+                        (ls  (lr-state-expectation-literals exp))
+                        (ks  (lr-state-expectation-token-kinds exp)))
+                   (cond
+                     ((string? fl)
+                      (check (lr-structural-oracle-advance-lexeme! raw fl) => #t)
+                      (lp (+ forced 1) closed opens))
+                     ((and (null? ks) (pair? ls))
+                      (check (lr-structural-oracle-advance-lexeme! raw (car ls)) => #t)
+                      (lp forced (+ closed 1) opens))
+                     ((memq 'str ks)
+                      (check (lr-structural-oracle-advance-lexeme! raw "\"verified\"") => #t)
+                      (lp forced closed (+ opens 1)))
+                     (else (check 'unexpected-lr-state => 'never))))))))))))))

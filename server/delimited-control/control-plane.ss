@@ -24,7 +24,7 @@
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 

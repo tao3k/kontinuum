@@ -10,33 +10,22 @@
 ;;; Strictly ZERO direct C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`,
 ;;; ZERO raw `mutex-lock!`, ZERO `thread-sleep!`.
 
-(import :std/interface
-        :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
-                 make-completion-fifo-gate with-completion-fifo-gate)
+(import :std/interface :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
-                 full-rt-select-prefix-reuse-strategy
-                 full-rt-compute-async-prefetch-budget-mb)
-        (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy
-                 breaker-open-should-refresh-host-telemetry?)
-        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-                 trace-jit-slot-scope-valid?)
-        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy
-                 +dyadic-prefill-max-chunk+)
+                 +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-open-should-refresh-host-telemetry?)
+        (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy trace-jit-slot-scope-valid?)
         "weight-wiring-scheduler.ss" "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-spine-slab-ledger.ss"
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
-        :tao3k/kontinuum/models/mtl-graph/registry
-        :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/models/mtl-graph/registry :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/decode/device-program :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-                 c4-rewriter-stack? c4-rewriter-stack-free-owned!
-                 c4-rewriter-stack-active-certified-super32
-                 rewriter-stack-upgrade-deferred-arena!)
+                 c4-rewriter-stack? c4-rewriter-stack-free-owned! c4-rewriter-stack-active-certified-super32 rewriter-stack-upgrade-deferred-arena!)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
                  certified-super32-bank? certified-super32-bank-acknowledge-prefix-rewind!)
         :tao3k/kontinuum/runtime/decode/engine
@@ -44,16 +33,12 @@
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
-        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
-                 host-clock-now-s host-storage-file-exists? host-storage-file-size)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-file-size)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
-                 host-thread-current host-thread-join! host-thread-spawn/name)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current host-thread-join! host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!)
-        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-fxbox-update! atomic-fxbox-try-transition!))
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-fxbox-update! atomic-fxbox-try-transition!))
 
 (export
   (struct-out full-rt-worker-ctx) make-full-rt-worker-state full-rt-worker-active? full-rt-worker-close!
@@ -253,8 +238,10 @@
         (full-rt-worker-release-prefix-locked! w #f)
         (set! w.live-kv-rev '())
         (set! w.live-kv-len 0)
-        (when (span-kernel-supervisor? w.span-sup)
-          (%full-rt-span-cleanup-step! "stop-span-sup" (lambda () (stop-span-kernel-supervisor! w.span-sup)))
+        (when w.span-sup
+          (let ((ops (atomic-box-ref %span-actor-ops-box (memory-order acquire))))
+            (when (and (vector? ops) ((vector-ref ops 0) w.span-sup))
+              (%full-rt-span-cleanup-step! "stop-span-sup" (lambda () ((vector-ref ops 2) w.span-sup)))))
           (set! w.span-sup #f))
         (when (c4-rewriter-stack? w.c4-stack)
           (let ((tenc (and w.rt (make-metal-tape-encoder (model-session-graph w.rt)))))
@@ -666,9 +653,21 @@
 (implement WaveActuatorIface idwr-metal-wave-actuator
   (exec-coalesced-wave! %idwr-act-wave!))
 
-;; Execute Opcode 27 `"span-first"` over ONE persistent TCP socket using
-;; `execute-span-turn-actor!` (`'fast-abort` algebraic effect handler), returning
-;; `(values tel-summary-vec broken?)`.
+(def +span-actor-mod+ "tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor")
+(def %span-actor-gate (make-completion-fifo-gate 'full-rt-span-actor-load))
+(def %span-actor-ops-box (make-atomic-box #f))
+(def (%ensure-span-actor-ops!)
+  (or (atomic-box-ref %span-actor-ops-box (memory-order acquire))
+      (with-completion-fifo-gate %span-actor-gate
+        (or (atomic-box-ref %span-actor-ops-box (memory-order acquire))
+            (begin (unless (hash-key? __modules +span-actor-mod+) (load-module +span-actor-mod+))
+                   (let ((ops (vector (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec#span-kernel-supervisor?)
+                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor#start-span-kernel-supervisor!)
+                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor#stop-span-kernel-supervisor!)
+                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec#execute-span-turn-actor!)
+                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec#make-span-turn-request))))
+                     (atomic-box-set! %span-actor-ops-box ops (memory-order release)) ops))))))
+
 (def (full-rt-worker-run-span-first-stream! (st : full-rt-worker-ctx)
                                             (bk : decode-backend)
                                             conn (seq : :fixnum)
@@ -677,10 +676,11 @@
                                             (wave-buf : :u8vector) (out-u8 : :u8vector)
                                             (rss0 : :fixnum) step-cnt-box
                                             (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum))
-  (let* ((rt    (full-rt-worker-ctx-rt st))
+  (let* ((sops  (%ensure-span-actor-ops!))
+         (rt    (full-rt-worker-ctx-rt st))
          (t-sp0 (host-clock-now-s))
          (sup   (or (full-rt-worker-ctx-span-sup st)
-                    (let ((s (start-span-kernel-supervisor!)))
+                    (let ((s ((vector-ref sops 1))))
                       (set! (full-rt-worker-ctx-span-sup st) s)
                       s)))
          (pids  (model-session-last-prompt-ids rt))
@@ -706,9 +706,9 @@
                      ""
                      (let ((pl (:- (model-session-decode-token->utf8! rt tid #f out-u8) :fixnum)))
                        (if (fx> pl 0) (utf8->string (subu8vector out-u8 0 pl)) "")))))
-         (rcpt  (execute-span-turn-actor!
+         (rcpt  ((vector-ref sops 3)
                   sup
-                  (make-span-turn-request
+                  ((vector-ref sops 4)
                     (string-append "idwr-" (number->string seq))
                     "idwr-metal" #t max-toks 1
                     (:- (model-session-next-input-tok rt) :fixnum)

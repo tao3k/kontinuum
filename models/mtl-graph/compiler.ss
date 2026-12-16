@@ -13,7 +13,7 @@
 (import (only-in :clan/poo/object .@ .+ .call)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :clan/poo/type validate)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-lazy
                  active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  substrate-sparse-expert-create-controller

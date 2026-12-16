@@ -13,6 +13,8 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         (only-in :tao3k/kontinuum/std/telemetry/objects
                  make-still-telemetry-sink telemetry-sink-record-slot!
@@ -20,7 +22,15 @@
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
         :tao3k/kontinuum/std/algorithms/depth-exit-waterfill-continuum-policy
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-nodecode-bridge
+        (only-in :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
+                 response-format-spec?
+                 response-format-spec-kind
+                 response-format-spec-key
+                 response-format-spec-payload
+                 canonical-json-string
+                 parse-response-format)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-strategy-codec
+                 slot-dfa-encode-strategy
                  slot-collapse-encode-nodecode-strategy
                  slot-collapse-encode-nodecode-depth-strategy
                  slot-collapse-encode-holedag-strategy
@@ -118,6 +128,23 @@
 (def (idwr-ecc-fault-count) => :fixnum (%telem-read 14))
 (def (reset-idwr-ecc-fault-count!) => :void (telemetry-sink-reset! %ecc-telem-sink) (void))
 (def (%ecc-record-fault! _e) (%telem-add! 14 1) (void))
+
+(def +rf-validator-mod+
+  "tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler")
+(def %rf-validator-gate (make-completion-fifo-gate 'ecc-rf-validator))
+(def %rf-validator-box  (make-atomic-box #f))
+(def slot-dfa-normalize-and-compile-lr-snapshot
+  (lambda (kstr pay)
+    (let ((fn (or (atomic-box-ref %rf-validator-box (memory-order acquire))
+                  (with-completion-fifo-gate %rf-validator-gate
+                    (or (atomic-box-ref %rf-validator-box (memory-order acquire))
+                        (begin
+                          (unless (hash-key? __modules +rf-validator-mod+)
+                            (load-module +rf-validator-mod+))
+                          (let ((v (eval 'tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler#slot-dfa-normalize-and-compile-lr-snapshot)))
+                            (atomic-box-set! %rf-validator-box v (memory-order release))
+                            v)))))))
+      (fn kstr pay))))
 
 (def (idwr-ecc-world-epoch) => :fixnum
   (atomic-fxbox-ref *ecc-world-epoch* (memory-order acquire)))
@@ -244,6 +271,7 @@
   (let* ((temp-milli (inexact->exact (round (* temp 1000.0))))
          (spec-ok?   (%request-spec-complete? req))
          (has-def?   (%request-has-defeaters? req))
+         (rf-raw     (and (hash-table? req) (hash-get req "response_format")))
          (opts-raw   (and (hash-table? req) (hash-get req "decision_options")))
          (htmp-raw   (and (hash-table? req) (hash-get req "hole_template")))
          (max-r-raw  (and (hash-table? req) (hash-get req "max_risk_mnats")))
@@ -254,6 +282,41 @@
          (min-margin (if (and (fixnum? mm-raw) (fx>= mm-raw 0) (fx<= mm-raw 10000)) mm-raw +ecc-default-min-margin-bp+))
          (auto-esc?  (not (and (hash-table? req) (eq? (hash-get req "auto_escalate") #f)))))
     (cond
+      ((and rf-raw (not (void? rf-raw)))
+       (let ((rf-spec (with-catch
+                        (lambda (e) (%ecc-record-fault! e) 'invalid)
+                        (lambda () (parse-response-format rf-raw)))))
+         (cond
+           ((eq? rf-spec 'invalid)
+            (values #f +ecc-tier-four-plas-wavefront+ base-strategy "base" '()
+                    "invalid-response-format" "response_format must be a valid OpenAI json_schema, regex, or json_object"))
+           ((not (response-format-spec? rf-spec))
+            (values #t +ecc-tier-four-plas-wavefront+ base-strategy "base" '() #f #f))
+           (else
+            (let* ((knd  (response-format-spec-kind rf-spec))
+                   (kstr (cond ((eq? knd 'json-schema) "json-schema")
+                               ((eq? knd 'regex)       "regex")
+                               ((eq? knd 'json-lines)  "json-lines")
+                               (else "")))
+                   (pay  (cond ((eq? knd 'json-schema) (canonical-json-string (response-format-spec-payload rf-spec)))
+                               ((eq? knd 'regex)       (:- (response-format-spec-payload rf-spec) :string))
+                               (else ""))))
+              (cond
+                ((fx= (string-length kstr) 0)
+                 ;; Unconstrained `json_object` passes transparently to base strategy (never pretends LALR closed-set).
+                 (values #t +ecc-tier-four-plas-wavefront+ base-strategy "base" '() #f #f))
+                ((not (slot-dfa-normalize-and-compile-lr-snapshot kstr pay))
+                 (values #f +ecc-tier-four-plas-wavefront+ base-strategy "base" '()
+                         "invalid-response-format"
+                         "response_format schema or pattern rejected by Yuanxu json-schema / gerbil-parser LALR(1)"))
+                (else
+                 (let* ((tier (ecc-collapse-tier-select spec-ok? temp-milli #f #t #f 0 #f has-def?))
+                        (eff  (if (eq? tier +ecc-tier-three-hole-dag-collapse+)
+                                (slot-dfa-encode-strategy max-risk min-margin kstr pay)
+                                base-strategy)))
+                   (values #t tier eff (string-append "lr:" (response-format-spec-key rf-spec))
+                           `((lr-kind . ,kstr) (max-risk-mnats . ,max-risk))
+                           #f #f)))))))))
       ((and htmp-raw (not (string? htmp-raw)))
        (values #f +ecc-tier-four-plas-wavefront+ base-strategy "base" '() "invalid-hole-template" "hole_template must be a string"))
       ((and (string? htmp-raw) (fx> (string-length htmp-raw) 0))

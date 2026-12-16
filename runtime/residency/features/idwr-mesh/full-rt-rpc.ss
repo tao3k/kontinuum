@@ -14,17 +14,18 @@
 ;;;     - 27 (`+op-idwr-full-stream+`):  [64B header + turns_wire + strat] -> streaming frames
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  with-completion-fifo-gate)
-        (only-in :clan/poo/object .@ .call)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+        (only-in :clan/poo/object .o .@ .call)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-lazy
                  active-graph-pipeline-profile)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
                  full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
                  turn-release-once-next)
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-footprint-kb)
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl current-enable-thinking?)
         :tao3k/kontinuum/runtime/decode/types
@@ -45,8 +46,10 @@
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
+        (only-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
+                 default-vsync-pre-wave-guard vsync-pre-wave-guard-bank)
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
+        "full-rt-rpc-client.ss"
         "full-rt-span-bridge.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-hw-available-ram-bytes host-os-detailed-memory-telemetry
@@ -60,10 +63,7 @@
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
-  +op-idwr-full-prefill+
-  +op-idwr-full-step+
-  +op-idwr-full-stream+
-  +op-idwr-full-warm+
+  (import: "full-rt-rpc-client.ss")
   full-rt-compute-async-prefetch-budget-mb
   make-full-rt-worker-state
   full-rt-worker-close!
@@ -74,24 +74,11 @@
   full-rt-worker-handle-step!
   full-rt-worker-handle-stream!
   full-rt-worker-handle-warm!
-  remote-moe-full-prefill!
-  remote-moe-full-step!
-  remote-moe-full-warm!
-  remote-moe-full-stream!
-  open-remote-moe-full-stream!
+  make-full-rt-direct-host
+  full-rt-direct-dispatch-frame!
+  full-rt-direct-host-close!
   full-rt-rpc-io-fault-count
-  reset-full-rt-rpc-io-fault-count!
-  remote-moe-full-stream-next!
-  remote-moe-full-stream-close!)
-
-(def +full-rpc-magic+       #x4B4D4F45)
-(def +full-rpc-frame-bytes+ 64)
-(def +op-idwr-full-prefill+ 25)
-(def +op-idwr-full-step+    26)
-(def +op-idwr-full-stream+  27)
-(def +op-idwr-full-warm+    28)
-(def +stream-status-token+  10)
-(def +stream-status-done+   11)
+  reset-full-rt-rpc-io-fault-count!)
 
 (def (%put-u32! buf idx val)
   (u8-put-u32-le! buf (* idx 4) (inexact->exact (max 0 val))))
@@ -282,7 +269,7 @@
                 (let* ((rt  (full-rt-worker-ctx-rt st))
                        (vs  (model-session-vocab-size rt))
                        (dt  (max 1 (- (%now-us) t0)))
-                       (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                       (rss (quotient (host-os-port-footprint-kb) 1024)))
                   ;; Spawn generation-guarded off-lock MAP_SHARED MADV_WILLNEED PTE pre-wiring
                   ;; synchronously under gate so teardown always joins deterministically!
                   (when (string? prefetch-gguf)
@@ -323,7 +310,7 @@
                 (let* ((rt  (full-rt-worker-ctx-rt st))
                        (vs  (model-session-vocab-size rt))
                        (dt  (max 1 (- (%now-us) t0)))
-                       (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                       (rss (quotient (host-os-port-footprint-kb) 1024)))
                   (if (<= ntoks 0)
                     (begin
                       (display "[full-rt-worker] begin-chat failed ntoks=" (host-console-error-port))
@@ -361,7 +348,7 @@
                                (lambda () (model-session-next-piece! rt temp seed out-u8 out-u4))
                                (lambda (_d) -99) #f 'primary-gen)
                              :fixnum))
-                   (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                   (rss (quotient (host-os-port-footprint-kb) 1024)))
               (if (< plen 0)
                 (begin
                   (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
@@ -390,9 +377,13 @@
     (lambda (e)
       (display "[full-rt-worker] stream error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
-      (%full-rt-rpc-step! "stream-error-reply" (lambda ()
-        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
-        (force-output conn))))
+      (let* ((os   (open-output-string))
+             (_    (display-exception e os))
+             (emsg (get-output-string os))
+             (ecod (if (str-find-sub emsg "host-uma-acquire-model-lease!") 1 0)))
+        (%full-rt-rpc-step! "stream-error-reply" (lambda ()
+          (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 (list ecod)) 0 64 conn)
+          (force-output conn)))))
     (lambda ()
       (let* ((slot      (max 1 (%get-u32 req 4)))
              (tlen      (%get-u32 req 5))
@@ -437,7 +428,7 @@
                                  (full-rt-worker-sync-spine-anchors-locked! st slot saved-toks ntoks turns-str think-val))))
                        (vs   (model-session-vocab-size rt))
                        (dt   (max 1 (- (%now-us) t0)))
-                       (rss0 (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                       (rss0 (quotient (host-os-port-footprint-kb) 1024)))
                   (if (<= ntoks 0)
                     (begin
                       (display "[full-rt-worker] stream begin-chat failed ntoks=" (host-console-error-port))
@@ -583,7 +574,7 @@
                                          (%sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
                              (eos-len (if (atomic-box-ref broken?) 0
                                           (model-session-decode-token->utf8! rt 0 #t out-u8)))
-                             (rss-end (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                             (rss-end (quotient (host-os-port-footprint-kb) 1024)))
                         (full-rt-worker-drain-evict-locked! st)
                         (flush-wave!)
                         (unless (atomic-box-ref broken?)
@@ -620,180 +611,30 @@
                               (full-rt-worker-resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure))))))))))))
               (finally (release-turn-once!)))))))))
 
-(def (%client-next-seq! client) => :fixnum
-  (fx+ (atomic-fxbox-fetch-add! (.@ client seq-box) 1 (memory-order relaxed)) 1))
+;; Lightweight direct host for `moe-worker-main` handling all full-model Metal
+;; chat / warm / No-Decode opcodes (`25..28`) without loading legacy sliding-MoE
+;; or inline-router modules.
+(def (make-full-rt-direct-host p-registry)
+  (.o profile-registry: p-registry
+      active-slot-box:  (make-atomic-box 0)
+      swap-cnt-box:     (make-atomic-box 0)
+      step-cnt-box:     (make-atomic-box 0)
+      full-rt-state:    (make-full-rt-worker-state)))
 
-;; Coordinator-side RPC clients (0 MB GPU in Coordinator!)
-(def (remote-moe-full-prefill! client slot turns-str)
-  (let* ((seq (%client-next-seq! client))
-         (pbytes (string->utf8 turns-str))
-         (plen (u8vector-length pbytes))
-         (hdr (%enc-frame +op-idwr-full-prefill+ seq 0 (list slot plen)))
-         (conn (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
-                                      port-number: (.@ client tcp-port)
-                                      coalesce: #f))))
-    (try
-      (%write-frame+payload! conn hdr pbytes plen)
-      (force-output conn)
-      (let ((rep (%read-exact-bytes conn 64)))
-        (unless (and rep (= (%get-u32 rep 0) +full-rpc-magic+)
-                     (= (%get-u32 rep 1) +op-idwr-full-prefill+)
-                     (= (%get-u32 rep 2) seq) (= (%get-u32 rep 3) 1))
-          (error "remote-moe-full-prefill!: worker prefill failed" slot))
-        `((active-slot   . ,(%get-u32 rep 4))
-          (vocab-size    . ,(%get-u32 rep 5))
-          (prompt-tokens . ,(%get-u32 rep 6))
-          (prefill-ms    . ,(/ (%get-u32 rep 7) 1000.0))
-          (rss-mb        . ,(%get-u32 rep 8))))
-      (finally (%full-rt-rpc-step! "prefill-client-close" (lambda () (host-port-close! conn)))))))
+(def (full-rt-direct-host-close! host)
+  (let ((st (.@ host full-rt-state)))
+    (when st (full-rt-worker-close! st)))
+  (atomic-box-set! (.@ host active-slot-box) 0))
 
-(def (remote-moe-full-step! client (temperature 0.0) (seed 42))
-  (let* ((seq (%client-next-seq! client))
-         (tm (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
-         (hdr (%enc-frame +op-idwr-full-step+ seq 0 (list tm (max 1 seed))))
-         (conn (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
-                                      port-number: (.@ client tcp-port)
-                                      coalesce: #f))))
-    (try
-      (host-port-write-subu8vector! hdr 0 64 conn)
-      (force-output conn)
-      (let ((rep (%read-exact-bytes conn 64)))
-        (unless (and rep (= (%get-u32 rep 0) +full-rpc-magic+)
-                     (= (%get-u32 rep 1) +op-idwr-full-step+)
-                     (= (%get-u32 rep 2) seq) (= (%get-u32 rep 3) 1))
-          (error "remote-moe-full-step!: worker step failed"))
-        (let* ((plen (%get-u32 rep 8))
-               (pbuf (if (> plen 0) (%read-exact-bytes conn plen) (make-u8vector 0)))
-               (piece (if pbuf (utf8->string pbuf) "")))
-          `((tok-id  . ,(%get-u32 rep 4))
-            (is-eos  . ,(= 1 (%get-u32 rep 5)))
-            (nan-inf . ,(%get-u32 rep 6))
-            (step-ms . ,(/ (%get-u32 rep 7) 1000.0))
-            (rss-mb  . ,(%get-u32 rep 9))
-            (piece   . ,piece))))
-      (finally (%full-rt-rpc-step! "step-client-close" (lambda () (host-port-close! conn)))))))
-
-;; Barrier-free persistent single-TCP stream cursor (`rpcReconnects == 0`) so
-;; callers inside `:std/control` delimited continuations can safely capture!
-;; Handle layout: #(conn seq vs nprompt emitted last-rss closed?)
-(def (open-remote-moe-full-stream! client slot turns-str max-tokens
-                                   (temperature 0.0) (seed 42)
-                                   (strategy-name "tree-spec")
-                                   (enable-thinking? 'inherit))
-  (let* ((seq (%client-next-seq! client))
-         (tbytes (string->utf8 turns-str))
-         (tlen   (u8vector-length tbytes))
-         (sbytes (string->utf8 (if (string? strategy-name) strategy-name "tree-spec")))
-         (slen   (u8vector-length sbytes))
-         (tm     (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
-         (th-w   (cond ((eq? enable-thinking? #t) 1) ((eq? enable-thinking? #f) 2) (else 0)))
-         (hdr    (%enc-frame +op-idwr-full-stream+ seq 0
-                   (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen th-w)))
-         (conn   (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
-                                        port-number: (.@ client tcp-port)
-                                        coalesce: #f))))
-    (let ((pkt (make-u8vector (+ 64 tlen slen) 0)))
-      (subu8vector-move! hdr 0 64 pkt 0)
-      (when (> tlen 0) (subu8vector-move! tbytes 0 tlen pkt 64))
-      (when (> slen 0) (subu8vector-move! sbytes 0 slen pkt (+ 64 tlen)))
-      (host-port-write-subu8vector! pkt 0 (+ 64 tlen slen) conn)
-      (force-output conn))
-    (let ((ack (%read-exact-bytes conn 64)))
-      (unless (and ack (= (%get-u32 ack 0) +full-rpc-magic+)
-                   (= (%get-u32 ack 1) +op-idwr-full-stream+)
-                   (= (%get-u32 ack 2) seq) (= (%get-u32 ack 3) 1))
-        (%full-rt-rpc-step! "stream-open-fail-close" (lambda () (host-port-close! conn)))
-        (error "open-remote-moe-full-stream!: worker prefill/stream open failed" slot))
-      (vector conn seq (%get-u32 ack 5) (%get-u32 ack 6) 0 (%get-u32 ack 8) #f))))
-
-(def (remote-moe-full-stream-close! h)
-  (when (and (vector? h) (not (vector-ref h 6)))
-    (vector-set! h 6 #t)
-    (%full-rt-rpc-step! "stream-client-close" (lambda () (host-port-close! (vector-ref h 0))))))
-
-;; Reads next event from the persistent TCP stream without dynamic-wind barriers:
-;;   - returns `(list 'token step tid piece)`
-;;   - or `(cons 'done summary-alist)` (and closes the TCP socket)
-(def (remote-moe-full-stream-next! h)
-  (let* ((conn    (vector-ref h 0))
-         (vs      (vector-ref h 2))
-         (nprompt (vector-ref h 3))
-         (emitted (vector-ref h 4))
-         (last-rss (vector-ref h 5))
-         (frm     (%read-exact-bytes conn 64)))
-    (if (or (not frm) (not (= (%get-u32 frm 0) +full-rpc-magic+)))
-      (begin
-        (remote-moe-full-stream-close! h)
-        (cons 'done
-              `((vocab-size            . ,vs)
-                (prompt-tokens-encoded . ,nprompt)
-                (tokens-generated      . ,emitted)
-                (end-rss-mb            . ,last-rss)
-                (total-nan-inf         . 0))))
-      (let ((st (%get-u32 frm 3)))
-        (cond
-         ((= st +stream-status-token+)
-          (let* ((tid   (%get-u32 frm 4))
-                 (step  (%get-u32 frm 5))
-                 (plen  (%get-u32 frm 6))
-                 (rss   (%get-u32 frm 7))
-                 (pbuf  (if (> plen 0) (%read-exact-bytes conn plen) (make-u8vector 0)))
-                 (piece (if pbuf (utf8->string pbuf) "")))
-            (vector-set! h 4 (+ emitted 1))
-            (vector-set! h 5 rss)
-            (list 'token step tid piece)))
-         ((= st +stream-status-done+)
-          (let* ((mlen  (%get-u32 frm 13))
-                 (mbuf  (if (and (fx> mlen 0) (fx<= mlen 4096)) (%read-exact-bytes conn mlen) #f))
-                 (accel (and mbuf (worker-decode-acceleration-json mbuf))))
-            (remote-moe-full-stream-close! h)
-            (cons 'done
-                  `((vocab-size            . ,vs)
-                    (prompt-tokens-encoded . ,nprompt)
-                    (tokens-generated      . ,(%get-u32 frm 4))
-                    (waves                 . ,(%get-u32 frm 5))
-                    (draft-proposed        . ,(%get-u32 frm 6))
-                    (draft-accepted        . ,(%get-u32 frm 7))
-                    (avg-tau               . ,(/ (%get-u32 frm 8) 100.0))
-                    (elapsed-ms            . ,(%get-u32 frm 9))
-                    (end-rss-mb            . ,(%get-u32 frm 10))
-                    (total-nan-inf         . ,(%get-u32 frm 11))
-                    (finish-reason         . ,(if (= (%get-u32 frm 12) 1) 'length 'stop))
-                    (acceleration          . ,accel)))))
-         (else
-          (remote-moe-full-stream-close! h)
-          (error "remote-moe-full-stream-next!: worker stream error status" st)))))))
-
-(def (remote-moe-full-warm! client slot)
-  (let* ((seq  (%client-next-seq! client))
-         (req  (%enc-frame +op-idwr-full-warm+ seq 0 (list slot)))
-         (conn (host-transport-open-tcp-client
-                 (list server-address: (.@ client host-addr)
-                       port-number:    (.@ client tcp-port)
-                       coalesce:       #f))))
-    (try
-      (host-port-write-subu8vector! req 0 64 conn)
-      (force-output conn)
-      (let ((rep (%read-exact-bytes conn 64)))
-        (unless (and rep (= (%get-u32 rep 0) +full-rpc-magic+) (= (%get-u32 rep 3) 1))
-          (error "remote-moe-full-warm!: worker error" slot))
-        `((active-slot . ,(%get-u32 rep 4))
-          (vocab-size  . ,(%get-u32 rep 5))
-          (warm-ms     . ,(/ (%get-u32 rep 6) 1000.0))
-          (rss-mb      . ,(%get-u32 rep 7))))
-      (finally (%full-rt-rpc-step! "warm-client-close" (lambda () (host-port-close! conn)))))))
-
-;; Convenience wrapper for non-continuation callers.
-(def (remote-moe-full-stream! client slot turns-str max-tokens
-                              (temperature 0.0) (seed 42)
-                              (strategy-name "tree-spec")
-                              (on-piece-fn #f)
-                              (enable-thinking? 'inherit))
-  (let ((h (open-remote-moe-full-stream! client slot turns-str max-tokens temperature seed strategy-name enable-thinking?)))
-    (let lp ()
-      (let ((ev (remote-moe-full-stream-next! h)))
-        (if (eq? (car ev) 'token)
-          (begin
-            (when on-piece-fn (on-piece-fn (cadr ev) (caddr ev) (cadddr ev)))
-            (lp))
-          (cdr ev))))))
+(def (full-rt-direct-dispatch-frame! host conn req op seq) => :boolean
+  (let ((st (.@ host full-rt-state)))
+    (cond
+      ((fx= op +op-idwr-full-prefill+)
+       (full-rt-worker-handle-prefill! host st conn req seq void) #t)
+      ((fx= op +op-idwr-full-step+)
+       (full-rt-worker-handle-step! host st conn req seq) #t)
+      ((fx= op +op-idwr-full-stream+)
+       (full-rt-worker-handle-stream! host st conn req seq void) #t)
+      ((fx= op +op-idwr-full-warm+)
+       (full-rt-worker-handle-warm! host st conn req seq void) #t)
+      (else #f))))

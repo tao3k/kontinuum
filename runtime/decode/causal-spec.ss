@@ -26,8 +26,7 @@
                  make-causal-expert-analyzer-capability
                  register-causal-expert-analyzer-capability!
                  unregister-causal-expert-analyzer-capability!
-                 invoke-causal-expert-analyzer-cap!)
-        :gerbil-ascent/program/api)
+                 invoke-causal-expert-analyzer-cap!))
 
 (export
   (struct-out causal-spec-tree-cert)
@@ -60,57 +59,24 @@
   id: tao3k/kontinuum#causal-expert-budget-plan)
 
 ;; -------------------------------------------------------------------------
-;; 1. Live `:gerbil-ascent` Speculative Tree Ancestor & Retraction Program
+;; 1. Lazy `:gerbil-ascent` Speculative Tree Ancestor & Retraction Bridge
 ;; -------------------------------------------------------------------------
 
-(def (%make-spec-tree-ascent-program)
-  (relational-program
-   (relation node_id (n) '())
-   (relation parent_edge (child par) '())
-   (relation retracted_seed (n) '())
-
-   (relation ancestor (child anc))
-   (relation cycle_node (n))
-   (relation retracted_cone (n))
-   (relation live_node (n))
-
-   ;; Transitive causal ancestry (strictly upward along parent_edge)
-   (rule (ancestor ?c ?p)
-     (parent_edge ?c ?p))
-   (rule (ancestor ?c ?a)
-     (parent_edge ?c ?m)
-     (ancestor ?m ?a))
-
-   ;; Fail-closed cycle detection
-   (rule (cycle_node ?n)
-     (ancestor ?n ?n))
-
-   ;; Bi-temporal / branch rejection retraction cone (downward pruning, confined to `node_id`!)
-   (rule (retracted_cone ?x)
-     (node_id ?x)
-     (retracted_seed ?x))
-   (rule (retracted_cone ?c)
-     (parent_edge ?c ?p)
-     (retracted_cone ?p))
-
-   ;; Stratified negation: live speculative nodes outside retracted cone
-   (rule (live_node ?n)
-     (node_id ?n)
-     (not (retracted_cone ?n)))
-
-   (limits 256 4096 16384)))
-
+(def +causal-spec-ascent-mod+ "tao3k/kontinuum/runtime/decode/causal-spec-ascent")
 (def %spec-tree-ascent-mu (make-completion-fifo-gate 'kont-spec-tree-ascent))
-(def %spec-tree-ascent-prog-box (make-atomic-box #f))
+(def %spec-tree-ascent-fn-box (make-atomic-box #f))
 (def %spec-tree-cert-cache (make-hash-table))
 
-(def (%get-spec-tree-ascent-prog)
-  (or (atomic-box-ref %spec-tree-ascent-prog-box (memory-order acquire))
+(def (%get-spec-tree-ascent-runner)
+  (or (atomic-box-ref %spec-tree-ascent-fn-box (memory-order acquire))
       (with-completion-fifo-gate %spec-tree-ascent-mu
-        (or (atomic-box-ref %spec-tree-ascent-prog-box (memory-order acquire))
-            (let ((p (%make-spec-tree-ascent-program)))
-              (atomic-box-set! %spec-tree-ascent-prog-box p (memory-order release))
-              p)))))
+        (or (atomic-box-ref %spec-tree-ascent-fn-box (memory-order acquire))
+            (begin
+              (unless (hash-key? __modules +causal-spec-ascent-mod+)
+                (load-module +causal-spec-ascent-mod+))
+              (let ((fn (eval 'tao3k/kontinuum/runtime/decode/causal-spec-ascent#ascent-run-spec-tree-datalog)))
+                (atomic-box-set! %spec-tree-ascent-fn-box fn (memory-order release))
+                fn))))))
 
 (def (%spec-tree-topo-key parents-s32 n retracted-list)
   (let lp ((i 0) (acc (list retracted-list)))
@@ -204,18 +170,9 @@
                          (if (>= i n) (reverse acc)
                              (lp (+ i 1) (cons (list i (s32vector-ref parents-s32 i)) acc)))))
                      (ret-rows (map list retracted-list))
-                     (prog (%get-spec-tree-ascent-prog))
-                     (sess (relational-open-program-session prog)))
-                (relational-program-transaction!
-                  sess
-                  `((node_id        . ,node-rows)
-                    (parent_edge    . ,edge-rows)
-                    (retracted_seed . ,ret-rows)))
-                (let* ((res       (relational-program-session-run sess))
-                       (cycles    (map car (relational-program-query res 'cycle_node)))
-                       (retracted (map car (relational-program-query res 'retracted_cone)))
-                       (live      (relational-program-query res 'live_node))
-                       (anc-pairs (relational-program-query res 'ancestor)))
+                     (run-fn   (%get-spec-tree-ascent-runner)))
+                (let-values (((cycles retracted live anc-pairs)
+                              (run-fn node-rows edge-rows ret-rows)))
                   ;; Initialize self-bit (1 << i) for every node i
                   (let lp ((i 0))
                     (when (< i n)

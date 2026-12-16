@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/std/lease/slice-residency-governor
-        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/admission-gate
         "./types.ss"
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine

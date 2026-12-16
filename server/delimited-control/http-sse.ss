@@ -14,15 +14,15 @@
 
 (import :gerbil/runtime/thread
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line host-process-handle-status)
-        :std/actor
+        (only-in :std/actor/state actor-local-state)
         (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc remote-moe-full-warm!)
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client remote-moe-full-warm!)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
@@ -57,6 +57,10 @@
   IdwrOpenAiSseGateway.
   make-openai-sse-gateway
   delimited-gateway-with-serialized-admission!
+  dispatch-openai-sse-parsed-request!
+  dispatch-openai-sse-connection!
+  attach-openai-sse-gateway-actors!
+  detach-openai-sse-gateway-actors!
   start-openai-sse-gateway!
   stop-openai-sse-gateway! http-sse-fault-count reset-http-sse-fault-count!)
 
@@ -519,7 +523,7 @@
                                         (with-catch %http-sse-record-fault!
                                           (lambda ()
                                             (http-send-sse-json! conn
-                                              (hash ("error" (with-output-to-string (lambda () (display-exception e))))))
+                                              (hash ("error" (let ((os (open-output-string))) (display-exception e os) (get-output-string os)))))
                                             (let ((done (string->utf8 "data: [DONE]\n\n")))
                                               (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
                                               (force-output conn)))))
@@ -596,22 +600,17 @@
                             (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
                             (force-output conn))))))))))))))))))))))
 
-(def (%dispatch-http-conn! gw conn)
+(def (dispatch-openai-sse-parsed-request! gw conn rl bd auth-hdr)
   (try
     (with-catch
       (lambda (e)
         (with-catch %http-sse-record-fault!
           (lambda ()
             (http-send-json! conn "500 Internal Server Error"
-              (hash ("error" (with-output-to-string (lambda () (display-exception e)))))))))
+              (hash ("error" (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))))))
       (lambda ()
-        (let ((req (%read-http-request conn)))
-          (when req
-            (let ((rl       (car req))
-                  (bd       (cadr req))
-                  (auth-hdr (if (and (pair? (cdr req)) (pair? (cddr req))) (caddr req) "")))
-              (cond
-               ((rc-http-request-line-match? rl "GET" "/health")
+        (cond
+         ((rc-http-request-line-match? rl "GET" "/health")
                 (let* ((hib?  (not (not (delimited-gateway-flag-ref (.@ gw hibernated-atomic)))))
                        (vm    (darwin-vm-pressure-probe 6144))
                        (avail (cdr (assq 'avail-ram-mb vm))))
@@ -733,8 +732,20 @@
                               ("active_big" 0)
                               ("worker_rss_mb" (atomic-box-ref (.@ pl tool-park-rss-box)))))))))
                (else
-                (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))))
+                (http-send-json! conn "404 Not Found" (hash ("error" "not_found")))))))
     (finally (with-catch %http-sse-record-fault! (lambda () (host-port-close! conn))))))
+
+(def (%dispatch-http-conn! gw conn)
+  (let ((req (with-catch %http-sse-record-fault-false! (lambda () (%read-http-request conn)))))
+    (if req
+      (dispatch-openai-sse-parsed-request! gw conn (car req) (cadr req) (if (and (pair? (cdr req)) (pair? (cddr req))) (caddr req) ""))
+      (with-catch %http-sse-record-fault! (lambda () (host-port-close! conn))))))
+
+(def (dispatch-openai-sse-connection! gw conn)
+  (unless (eq? (delimited-gateway-dispatch-client-actor! gw (lambda () (%dispatch-http-conn! gw conn))) #t)
+    (with-catch %http-sse-record-fault! (lambda () (http-send-json! conn "503 Service Unavailable" (hash ("error" "adaptive_actor_pool_backpressure"))) (host-port-close! conn)))))
+(def (attach-openai-sse-gateway-actors! gw) (start-delimited-gateway-config-actor! gw) (start-delimited-gateway-adaptive-pool! gw) gw)
+(def (detach-openai-sse-gateway-actors! gw) (stop-delimited-gateway-adaptive-pool! gw) (stop-delimited-gateway-config-actor! gw))
 
 (def (start-openai-sse-gateway! gw)
   (start-delimited-gateway-config-actor! gw)

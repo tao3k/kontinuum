@@ -16,6 +16,7 @@
         "control-ops"
         "event-latch-ops"
         "runtime-paths"
+        "noncrypto-hash-ops"
         "hash-ops"
         "tensor-ops"
         "byte-codec-ops"

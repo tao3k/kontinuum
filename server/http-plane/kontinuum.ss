@@ -24,6 +24,23 @@
         (rename-in :tao3k/kontinuum/server/idwr-mesh/moe-worker-main (main worker-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
+        ;; Static AOT link roots for on-demand Worker compiler bridges (zero dev `dlopen` tax).
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+                 active-graph-pipeline-profile)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-collapse-bridge
+                 slot-dfa-run-stream!)
+        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends
+                 StreamingNaturalForkCompiler.)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+                 idwr-emmu-rt-open)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+                 moe-fast-rpc-dispatch-frame!)
+        (only-in :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
+                 ascent-verify-workflow-schedule)
+        (only-in :tao3k/kontinuum/runtime/decode/causal-spec-ascent
+                 ascent-run-spec-tree-datalog)
+        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+                 start-span-kernel-supervisor!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-env-get host-process-exit!)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout!))
