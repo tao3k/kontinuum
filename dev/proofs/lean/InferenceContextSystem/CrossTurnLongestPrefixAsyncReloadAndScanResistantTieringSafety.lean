@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -481,5 +485,45 @@ theorem red_neg_ct7_cross_tenant_reload_and_eviction_blocked :
     asyncColdReloadCommitAllowed badReload = false ∧
     planScanResistantVictims 1 134 234 [tenantBEntry] = [] := by
   decide
+
+/-- Constructive optimization-refinement refutation: naive intra-batch prefix lookup
+    returns prefix length `1` when a valid cross-turn prefix of length `len >= 2` is hot. -/
+def crossTurnExactPrefixLen (len : Nat) : Nat :=
+  len
+
+def crossTurnNaiveIntraPrefixLen (len : Nat) : Nat :=
+  if len ≤ 1 then len else 1
+
+theorem cross_turn_prefix_reload_naive_short_prefix_refuted :
+    ¬ ∀ n : Nat, (crossTurnExactPrefixLen n == crossTurnNaiveIntraPrefixLen n) = true :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [2]
+    crossTurnExactPrefixLen
+    crossTurnNaiveIntraPrefixLen
+    (fun _ s o => s == o)
+    2
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract crossTurnPrefixReloadPolicyContract
+  entry: crossTurnPrefixReloadPolicyEntry
+  require_probes: [
+    conformanceProbe "cross-turn-prefix-reload-policy:quint-loader-check",
+    goalAttackProbe "cross-turn-prefix-reload-policy:goal:cross-turn-prefix-reload-policy-tier-corner",
+    goalAttackProbe "cross-turn-prefix-reload-policy:goal:cross-turn-prefix-reload-policy-master-safety",
+    optimizationRefuteProbe "cross-turn-prefix-reload-policy:attack:cross-turn-prefix-reload-policy-naive-short-prefix-and-protected-evict"
+  ]
+  proves: [cross_turn_prefix_reload_naive_short_prefix_refuted,
+           ct1a_cross_turn_dominates_member,
+           ct1b_async_reload_commit_sound,
+           ct1c_scan_resistant_zero_protected_evictions,
+           ct1d_all_victims_committed_and_same_tenant]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.CrossTurnPrefixAsyncReloadTiering

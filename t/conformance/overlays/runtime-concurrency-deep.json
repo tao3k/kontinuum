@@ -82,7 +82,9 @@
       "epistemic-slot-slab",
       "epistemic-frame-scheduler",
       "causal-spec-tree",
-      "graph-dispatch-spec"
+      "graph-dispatch-spec",
+      "entropy-certificate-bridge",
+      "thought-graph-fold"
     ]
   }
 }

@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 -- ShannonEntropyBpat/SchemaMconeAndMoeCausalSafety.lean
@@ -289,5 +293,46 @@ theorem mcone_interwave_dag_handoff_and_boundary_cegar_blast_radius
     (cMask &&& uMask = 0) ∧
     (rewinds ≤ maxRewinds) := by
   exact ⟨by omega, ⟨hBlastPos, by omega, by omega, hBlastLt⟩, hOrthMask, hRew⟩
+
+/-- Constructive optimization-refinement refutation: naive raw semicolon splitting
+    over-counts clauses whenever string payloads contain quoted semicolons. -/
+def thoughtGraphFoldExactClauseCount (quotedSemiCount : Nat) : Nat :=
+  let _ := quotedSemiCount
+  4
+
+def thoughtGraphFoldNaiveSplitClauseCount (quotedSemiCount : Nat) : Nat :=
+  4 + quotedSemiCount
+
+theorem thought_graph_fold_naive_keyword_drift_refuted :
+    ¬ ∀ q : Nat,
+        (thoughtGraphFoldExactClauseCount q == thoughtGraphFoldNaiveSplitClauseCount q) = true :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [1]
+    thoughtGraphFoldExactClauseCount
+    thoughtGraphFoldNaiveSplitClauseCount
+    (fun _ s o => s == o)
+    1
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract thoughtGraphFoldContract
+  entry: thoughtGraphFoldEntry
+  require_probes: [
+    conformanceProbe "thought-graph-fold:quint-loader-check",
+    goalAttackProbe "thought-graph-fold:goal:thought-graph-fold-span-corner",
+    goalAttackProbe "thought-graph-fold:goal:thought-graph-fold-master-safety",
+    optimizationRefuteProbe "thought-graph-fold:attack:thought-graph-fold-naive-cst-keyword-drift-and-unquoted-split"
+  ]
+  proves: [thought_graph_fold_naive_keyword_drift_refuted,
+           algebraic_schema_mcone_zero_prompt_maxwell_and_bpat_dominance,
+           moe_causal_cone_zero_drop_kv_and_logit_exactness,
+           mcone_interwave_dag_handoff_and_boundary_cegar_blast_radius]
+
+end RealCodeBinding
 
 end ShannonEntropyBpatRedBlue

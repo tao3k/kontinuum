@@ -1,4 +1,7 @@
 import LeanPoo.C4.VerifiedOrder
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -319,5 +322,39 @@ theorem red_neg_ec5_refute_underboosted_slc :
     4000 + 3 + 2 > 35 + 2 ∧
     scoreScaled false false 35 1 > scoreScaled false true 3 1 := by
   decide
+
+/-- Constructive algebraic-law refutation: naive governor-only selection ignores
+    the caller strictness floor (`certMeetStrictest caller gov != gov` when `caller > gov`). -/
+def entropyBridgeFloorIgnoreLaw (callerRank govRank : Nat) : Bool :=
+  certMeetStrictest callerRank govRank == certStrictnessRank govRank
+
+theorem entropy_certificate_bridge_naive_floor_weaken_law_refuted :
+    ¬ ∀ a b : Nat, entropyBridgeFloorIgnoreLaw a b = true :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [(2, 0)]
+    entropyBridgeFloorIgnoreLaw
+    (2, 0)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract entropyCertificateBridgeContract
+  entry: entropyCertificateBridgeEntry
+  require_probes: [
+    conformanceProbe "entropy-certificate-bridge:quint-loader-check",
+    goalAttackProbe "entropy-certificate-bridge:goal:entropy-certificate-bridge-morph-corner",
+    goalAttackProbe "entropy-certificate-bridge:goal:entropy-certificate-bridge-master-safety",
+    algebraicLawRefuteProbe "entropy-certificate-bridge:attack:entropy-certificate-bridge-naive-floor-weaken-and-single-wave-relax"
+  ]
+  proves: [entropy_certificate_bridge_naive_floor_weaken_law_refuted,
+           theorem_ec1a_immediate_surprisal_tighten,
+           theorem_ec1b_hysteresis_blocks_single_wave_relax,
+           theorem_ec1c_caller_floor_immutable]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.EntropyCertifiedSlcCoRouting

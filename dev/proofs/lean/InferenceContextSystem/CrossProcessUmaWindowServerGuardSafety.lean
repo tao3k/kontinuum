@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -375,5 +379,48 @@ theorem red_neg_um7_bg_cold_reload_blocked_under_pressure_or_swap :
     bgColdReloadPressureSafe telWarn = false ∧
     bgColdReloadPressureSafe telLow = false := by
   decide
+
+/-- Constructive theoretical-bound refutation: naive dual-primary admission overcommits
+    past the `21,300 MiB` WindowServer UMA cap on a `32 GiB` unified-memory host. -/
+def umaGuardPrecond (projectedMb : Nat) : Bool :=
+  decide (21300 < projectedMb)
+
+def umaGuardNaiveOvercommitCost (projectedMb : Nat) : Nat :=
+  projectedMb - 21300
+
+def umaGuardProtectedOvercommitCost (_projectedMb : Nat) : Nat :=
+  0
+
+theorem host_uma_process_lease_naive_dual_primary_bound_refuted :
+    ¬ ∀ x : Nat, umaGuardPrecond x = true →
+        umaGuardNaiveOvercommitCost x ≤ umaGuardProtectedOvercommitCost x :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [30516]
+    umaGuardPrecond
+    umaGuardNaiveOvercommitCost
+    umaGuardProtectedOvercommitCost
+    30516
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract hostUmaProcessLeaseContract
+  entry: hostUmaProcessLeaseEntry
+  require_probes: [
+    conformanceProbe "host-uma-process-lease:quint-loader-check",
+    goalAttackProbe "host-uma-process-lease:goal:host-uma-process-lease-guard-corner",
+    goalAttackProbe "host-uma-process-lease:goal:host-uma-process-lease-master-safety",
+    theoreticalBoundRefuteProbe "host-uma-process-lease:attack:host-uma-process-lease-naive-lazy-mmap-and-dual-primary"
+  ]
+  proves: [host_uma_process_lease_naive_dual_primary_bound_refuted,
+           um1a_admit_preserves_windowserver_floor,
+           um1b_single_primary_cross_process,
+           um1e_fifo_admit_sound]
+
+end RealCodeBinding
 
 end Kontinuum.Residency.CrossProcessUmaWindowServerGuard

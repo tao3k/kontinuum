@@ -1,0 +1,36 @@
+{
+  "name": "thought-graph-fold",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/thought-graph-ast-ascent-cegar/thought_graph_ast_ascent_cegar.qnt",
+  "main": "thought_graph_ast_ascent_cegar",
+  "sources": [
+    "runtime/decode/features/structural-grammar/thought-graph-fold.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/thought-graph-fold-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "thought-graph-fold-span-corner",
+      "predicate": "lineageEpoch > 0 and foldCstDivergenceViolations == 0 and charOffsetSkewViolations == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "thought-graph-fold-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "thought-graph-fold-naive-cst-keyword-drift-and-unquoted-split"
+    }
+  ]
+}

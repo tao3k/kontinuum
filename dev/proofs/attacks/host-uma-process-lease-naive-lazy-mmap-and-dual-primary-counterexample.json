@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "host-uma-process-lease",
+  "kind": "theoretical-bound",
+  "property": "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound",
+  "witness": {
+    "totalRamMb": 32768,
+    "effectiveAvailMb": 28000,
+    "gpuWorkingSetCapMb": 21845,
+    "primaryReqMb": 15258,
+    "staticOverCapMb": 30000
+  },
+  "expected": {
+    "reserveMb": 11468,
+    "effectiveCapMb": 21300,
+    "secondPrimaryAction": "reject-timeout",
+    "staticAction": "reject-static",
+    "bgReloadUnderWarn": false
+  },
+  "actual": {
+    "reserveMb": 4096,
+    "effectiveCapMb": 28672,
+    "secondPrimaryAction": "admit-now",
+    "staticAction": "queue-fifo-wait",
+    "bgReloadUnderWarn": true
+  }
+}

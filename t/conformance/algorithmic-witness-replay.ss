@@ -139,7 +139,11 @@
                "naive-unmasked-cone-and-odd-seqlock-preserve-still-slab-freshness-law"
                "naive-unbounded-frame-admit-dominates-vsync-headroom-and-slc-quota"
                "naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert"
-               "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec"))
+               "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec"
+               "naive-short-prefix-and-protected-evict-match-law-twenty-nine"
+               "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound"
+               "naive-floor-weaken-and-single-wave-relax-preserve-entropy-cert-law"
+               "naive-cst-keyword-drift-and-unquoted-split-match-zero-cst-fold"))
      +EXT5-SHARD+)
     (else #f)))
 

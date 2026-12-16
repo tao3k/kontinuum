@@ -9,6 +9,14 @@
         :std/sync/atomic
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-async-spill-radix-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-topology-kv-tiered-eviction-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-cross-turn-prefix-reload-policy
+        :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+        :tao3k/kontinuum/std/lease/host-uma-process-lease
+        :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
+        :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+        :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter
         :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
@@ -494,6 +502,129 @@
           (displayln "[WITNESS-UNREJECTED] clamped=" clamped " p-aud=" p-aud)
           (exit 0))))))
 
+;; Witness #101 (`cross-turn-prefix-reload-policy`):
+;; Naive intra-batch short-prefix lookup and unprotected LRU eviction miss the
+;; resident longest cross-turn prefix, allow GPU handles during cold reload, and
+;; evict protected multi-turn parents ahead of probationary leaves.
+(def (replay-cross-turn-prefix-reload-naive-short-and-evict wit)
+  (let* ((ten    (jref wit "tenant"))
+         (ften   (jref wit "foreignTenant"))
+         (lbytes (jint (jref wit "longBytes")))
+         (sbytes (jint (jref wit "shortBytes")))
+         (pbytes (jint (jref wit "parentBytes")))
+         (vbytes (jint (jref wit "leafBytes")))
+         (abytes (jint (jref wit "admitBytes")))
+         (mcap   (jint (jref wit "maxCap")))
+         (p-long (make-cross-turn-prefix-probe ten "c12" '("s1" "s2") 2 #t #f #t #t #t #t lbytes))
+         (p-shrt (make-cross-turn-prefix-probe ten "c1"  '("s1")      1 #t #f #t #t #t #t sbytes))
+         (p-for  (make-cross-turn-prefix-probe ften "c123" '("s1" "s2" "s3") 3 #t #f #t #t #t #t lbytes))
+         (res    (cross-turn-select-longest-prefix CrossTurnPrefixReloadPolicy. ten (list p-for p-shrt p-long)))
+         (fence  (make-async-cold-reload-fence-spec ten "c12" '("s1" "s2") 1 "sha-ok" 4096))
+         (v-gpu  (async-cold-reload-evaluate-fence CrossTurnPrefixReloadPolicy. fence ten 1 '() "sha-ok" 1 0))
+         (parent (make-scan-resistant-eviction-candidate ten "parent" pbytes 1 2 #t #t))
+         (leaf   (make-scan-resistant-eviction-candidate ten "leaf"   vbytes 5 1 #f #t))
+         (plan   (scan-resistant-plan-eviction CrossTurnPrefixReloadPolicy. ten "new" abytes mcap (list parent leaf))))
+    (if (and (cross-turn-prefix-resolution-found? res)
+             (= (cross-turn-prefix-resolution-prefix-len res) 2)
+             (= (cross-turn-prefix-resolution-fg-disk-bytes res) 0)
+             (not (async-cold-reload-verdict-commit-allowed? v-gpu))
+             (scan-resistant-eviction-plan-admitted? plan)
+             (= (scan-resistant-eviction-plan-probationary-evicted plan) 1)
+             (= (scan-resistant-eviction-plan-protected-evicted plan) 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] cross-turn-prefix-reload-policy len="
+                   (cross-turn-prefix-resolution-prefix-len res)
+                   " victims=" (scan-resistant-eviction-plan-victim-cone-ids plan))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] res=" res " plan=" plan)
+        (exit 0)))))
+
+;; Witness #102 (`host-uma-process-lease`):
+;; Naive admission ignores lazy-mmap peer reservations, dual-primary exclusion,
+;; static UMA ceiling, and warn-pressure background reload blocking.
+(def (replay-host-uma-process-lease-naive-lazy-and-dual wit)
+  (let* ((tot   (jint (jref wit "totalRamMb")))
+         (avail (jint (jref wit "effectiveAvailMb")))
+         (gcap  (jint (jref wit "gpuWorkingSetCapMb")))
+         (req   (jint (jref wit "primaryReqMb")))
+         (over  (jint (jref wit "staticOverCapMb")))
+         (tel   (make-host-memory-telemetry
+                  tot avail avail 4096 0 0 0 0 0 0 50 gcap 0 0 0 0 12 8 4 #t))
+         (twarn (make-host-memory-telemetry
+                  tot 20000 20000 4096 0 0 0 0 0 1 50 gcap 0 0 0 0 12 8 4 #t))
+         (peer  (make-host-uma-process-reservation "uma-a" 81964 'primary req 0 req "gemma4" 1))
+         (res   (host-uma-windowserver-reserve-mib HostUmaCrossProcessGuard. tot #t))
+         (cap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
+         (v2    (host-uma-classify-admission HostUmaCrossProcessGuard. tel (list peer) 'primary req #t 0.0))
+         (vst   (host-uma-classify-admission HostUmaCrossProcessGuard. tel '() 'primary over #t 300.0))
+         (bg?   (host-uma-bg-reload-pressure-safe? telemetry: twarn)))
+    (if (and (= res 11468)
+             (= cap 21300)
+             (eq? (host-uma-admission-verdict-action v2) 'reject-timeout)
+             (eq? (host-uma-admission-verdict-action vst) 'reject-static)
+             (not bg?))
+      (begin
+        (displayln "[WITNESS-REJECTED] host-uma-process-lease res=" res " cap=" cap
+                   " v2=" (host-uma-admission-verdict-action v2))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] res=" res " cap=" cap " v2=" v2)
+        (exit 0)))))
+
+;; Witness #103 (`entropy-certificate-bridge`):
+;; Naive entropy bridge weakens a caller-pinned ZeroUlpExact floor or relaxes
+;; prematurely on a single calm wave instead of respecting dwell and snap-back.
+(def (replay-entropy-certificate-bridge-naive-floor-and-relax wit)
+  (let* ((calm   (jint (jref wit "calmEntropyMbits")))
+         (spike  (jint (jref wit "spikeEntropyMbits")))
+         (wmar   (jint (jref wit "wideMarginMilli")))
+         (nmar   (jint (jref wit "narrowMarginMilli")))
+         (b-pin  (create-entropy-certificate-bridge caller-floor: ZeroUlpExactCert.))
+         (b-rel  (create-entropy-certificate-bridge caller-floor: BoundedKlCert.)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i 4))
+      (entropy-certificate-bridge-observe-wave! b-pin #t calm wmar))
+    (let-values (((r1 _m1) (entropy-certificate-bridge-observe-wave! b-rel #t calm wmar)))
+      (let-values (((r2 _m2) (entropy-certificate-bridge-observe-wave! b-rel #t calm wmar)))
+        (let-values (((r3 _m3) (entropy-certificate-bridge-observe-wave! b-rel #t calm wmar)))
+          (let-values (((rs _ms) (entropy-certificate-bridge-observe-wave! b-rel #t calm nmar)))
+            (let-values (((rp _mp) (entropy-certificate-bridge-observe-wave! b-pin #t spike wmar)))
+              (if (and (= (cdr (assq 'eff-rank (entropy-certificate-bridge-stats b-pin))) +cert-rank-zero-ulp+)
+                       (= r1 +cert-rank-zero-ulp+)
+                       (= r2 +cert-rank-zero-ulp+)
+                       (= r3 +cert-rank-argmax+)
+                       (= rs +cert-rank-zero-ulp+)
+                       (= rp +cert-rank-zero-ulp+))
+                (begin
+                  (displayln "[WITNESS-REJECTED] entropy-certificate-bridge r1=" r1
+                             " r3=" r3 " snap=" rs)
+                  (exit 1))
+                (begin
+                  (displayln "[WITNESS-UNREJECTED] r1=" r1 " r2=" r2 " r3=" r3 " rs=" rs)
+                  (exit 0))))))))))
+
+;; Witness #104 (`thought-graph-fold`):
+;; Naive semicolon clause splitting and unrouted reserved keywords corrupt
+;; UTF-8 clause counts and diverge from exact CST hole extraction.
+(def (replay-thought-graph-fold-naive-keyword-and-split wit)
+  (let* ((doc (jref wit "doc"))
+         (cls (scan-thought-clause-regions-fast doc)))
+    (let-values (((cst-holes cst-gid cst-gdeps _root) (parse-thought-graph->holes doc))
+                 ((fld-holes fld-gid fld-gdeps _bndl) (fold-thought-source->holes doc)))
+      (if (and (= (length cls) 4)
+               (= (length fld-holes) 3)
+               (eq? fld-gid 'g0)
+               (equal? cst-holes fld-holes)
+               (eq? cst-gid fld-gid)
+               (equal? cst-gdeps fld-gdeps))
+        (begin
+          (displayln "[WITNESS-REJECTED] thought-graph-fold clauses=" (length cls)
+                     " holes=" (length fld-holes) " goal=" fld-gid)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] clauses=" (length cls) " holes=" (length fld-holes))
+          (exit 0))))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -521,6 +652,14 @@
        (replay-causal-spec-tree-naive-cycle-and-retract wit))
       ((string=? prop "naive-head-split-under-audit-and-negative-mu2-match-dispatch-spec")
        (replay-graph-dispatch-spec-naive-audit-drop wit))
+      ((string=? prop "naive-short-prefix-and-protected-evict-match-law-twenty-nine")
+       (replay-cross-turn-prefix-reload-naive-short-and-evict wit))
+      ((string=? prop "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound")
+       (replay-host-uma-process-lease-naive-lazy-and-dual wit))
+      ((string=? prop "naive-floor-weaken-and-single-wave-relax-preserve-entropy-cert-law")
+       (replay-entropy-certificate-bridge-naive-floor-and-relax wit))
+      ((string=? prop "naive-cst-keyword-drift-and-unquoted-split-match-zero-cst-fold")
+       (replay-thought-graph-fold-naive-keyword-and-split wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT5] " prop)
        (exit 0)))))

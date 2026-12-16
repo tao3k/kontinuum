@@ -86,6 +86,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "graph-dispatch-spec:goal:graph-dispatch-spec-custody-corner",
                      goalAttackProbe "graph-dispatch-spec:goal:graph-dispatch-spec-master-safety",
                      optimizationRefuteProbe "graph-dispatch-spec:attack:graph-dispatch-spec-naive-unclamped-batch-and-audit-drop"]
+  bind: crossTurnPrefixReloadPolicyProtocol entry: crossTurnPrefixReloadPolicyEntry
+    require_probes: [conformanceProbe "cross-turn-prefix-reload-policy:quint-loader-check",
+                     goalAttackProbe "cross-turn-prefix-reload-policy:goal:cross-turn-prefix-reload-policy-tier-corner",
+                     goalAttackProbe "cross-turn-prefix-reload-policy:goal:cross-turn-prefix-reload-policy-master-safety",
+                     optimizationRefuteProbe "cross-turn-prefix-reload-policy:attack:cross-turn-prefix-reload-policy-naive-short-prefix-and-protected-evict"]
+  bind: hostUmaProcessLeaseProtocol entry: hostUmaProcessLeaseEntry
+    require_probes: [conformanceProbe "host-uma-process-lease:quint-loader-check",
+                     goalAttackProbe "host-uma-process-lease:goal:host-uma-process-lease-guard-corner",
+                     goalAttackProbe "host-uma-process-lease:goal:host-uma-process-lease-master-safety",
+                     theoreticalBoundRefuteProbe "host-uma-process-lease:attack:host-uma-process-lease-naive-lazy-mmap-and-dual-primary"]
+  bind: entropyCertificateBridgeProtocol entry: entropyCertificateBridgeEntry
+    require_probes: [conformanceProbe "entropy-certificate-bridge:quint-loader-check",
+                     goalAttackProbe "entropy-certificate-bridge:goal:entropy-certificate-bridge-morph-corner",
+                     goalAttackProbe "entropy-certificate-bridge:goal:entropy-certificate-bridge-master-safety",
+                     algebraicLawRefuteProbe "entropy-certificate-bridge:attack:entropy-certificate-bridge-naive-floor-weaken-and-single-wave-relax"]
+  bind: thoughtGraphFoldProtocol entry: thoughtGraphFoldEntry
+    require_probes: [conformanceProbe "thought-graph-fold:quint-loader-check",
+                     goalAttackProbe "thought-graph-fold:goal:thought-graph-fold-span-corner",
+                     goalAttackProbe "thought-graph-fold:goal:thought-graph-fold-master-safety",
+                     optimizationRefuteProbe "thought-graph-fold:attack:thought-graph-fold-naive-cst-keyword-drift-and-unquoted-split"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExtTwo

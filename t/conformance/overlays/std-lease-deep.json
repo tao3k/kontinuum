@@ -87,7 +87,8 @@
       "simd-kernels",
       "clos-contract-protocol-and-bundle-safety",
       "staged-codec-plan-and-slot-contract-safety",
-      "gpu-crucible-capability-and-raii-scope-safety"
+      "gpu-crucible-capability-and-raii-scope-safety",
+      "host-uma-process-lease"
     ]
   }
 }
