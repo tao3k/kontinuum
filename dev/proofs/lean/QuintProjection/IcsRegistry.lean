@@ -46,12 +46,13 @@ import QuintProjection.IcsPerExpertSlicedGpuBindingSpec
 import QuintProjection.IcsPreWiredExpertSlabPoolSpec
 import QuintProjection.IcsHolographicResidencyCoRoutingSpec
 import QuintProjection.IcsFactSeededOoppAndLcpCutSpec
+import QuintProjection.IcsOrgSubSectionStructuralFoldSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (47/47 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (48/48 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -246,6 +247,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_fact_seeded_oopp_and_lcp_cut_spec.qnt"
       "ics_fact_seeded_oopp_and_lcp_cut_spec"
-      (fun _ => IcsFactSeededOoppAndLcpCut.artifact) ]
+      (fun _ => IcsFactSeededOoppAndLcpCut.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_org_sub_section_structural_fold_spec.qnt"
+      "ics_org_sub_section_structural_fold_spec"
+      (fun _ => IcsOrgSubSectionStructuralFold.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

@@ -438,7 +438,8 @@
        tenant:        (tenant (make-default-ics-tenant-scope))
        certificate:   (cert ArgmaxInvariantCert.)
        evict-turn-chatter?: (evict-chatter? : :boolean := #t)
-       enable-thinking?: (enable-thinking? : :boolean := #f)) => epistemic-memory-query-result
+       enable-thinking?: (enable-thinking? : :boolean := #f)
+       enable-folding?:  (enable-folding? : :boolean := #t)) => epistemic-memory-query-result
   (using (ms msess :- epistemic-memory-live-session)
     (let* ((idx   (epistemic-causal-cut-session-graph-index ms.cut-session))
            (ctx   (make-epistemic-mvcc-query-ctx
@@ -453,8 +454,9 @@
                     active-branch: active-branch max-hops: max-hops
                     tenant: tenant certificate: cert
                     external-defeats: edefs
-                    evict-turn-chatter?: evict-chatter?
-                    enable-thinking?: enable-thinking?))
+                     evict-turn-chatter?: evict-chatter?
+                     enable-thinking?: enable-thinking?
+                     enable-folding?: enable-folding?))
            (mnt   (epistemic-causal-cut-plan-mount-order-ids (epistemic-causal-cut-query-report-cut-plan qrep)))
            (leak  (%count-overlap mnt (memory-revision-receipt-all-retired-ids rev))))
       (let-values (((obs snap)

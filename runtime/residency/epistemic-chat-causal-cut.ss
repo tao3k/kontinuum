@@ -74,12 +74,20 @@
                  epistemic-context-bridge-set-thought-delimiters!
                  epistemic-context-bridge-begin-turn!)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-fact-skeleton-drafter
-                 cut-prefix-entry
-                 make-cut-prefix-entry
-                 cut-prefix-entry-end-tok-pos
-                 cut-prefix-entry-gdn-slot-id
-                 fg-compute-lcp-len
                  fg-empty-thought-closure-delta)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-org-subsection-folder
+                 folded-cut-prefix-entry
+                 make-folded-cut-prefix-entry
+                 folded-cut-prefix-entry-end-tok-pos
+                 folded-cut-prefix-entry-gdn-slot-id
+                 org-fold-projection-receipt-projected-text
+                 org-fold-projection-receipt-unfold-mask
+                 org-fold-projection-receipt-folded-bytes-saved
+                 org-fold-projection-receipt-auto-unfold-triggered?
+                 sf-parse-org-subsection-index
+                 sf-project-org-section-for-query
+                 sf-compute-lcp-len
+                 sf-tok-cache-key)
         (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
                  execute-mcone-single-request!
                  thought-mcone-report-converged?
@@ -113,6 +121,7 @@
   epistemic-chat-causal-cut-reload-corpus!
   epistemic-chat-causal-cut-query!
   epistemic-chat-causal-cut-law34-stats
+  epistemic-chat-causal-cut-law35-stats
   epistemic-chat-causal-cut-commit-turn-output!
   epistemic-chat-causal-cut-execute-mcone!
   epistemic-chat-causal-cut-release!)
@@ -156,7 +165,7 @@
   (when pool
     (for-each
       (lambda (e)
-        (let ((sl (cut-prefix-entry-gdn-slot-id (:- e cut-prefix-entry))))
+        (let ((sl (folded-cut-prefix-entry-gdn-slot-id (:- e folded-cut-prefix-entry))))
           (when (fx>= sl 0)
             (gdn-pool-release-slot! pool sl))))
       entries))
@@ -205,7 +214,14 @@
    (lcp-reused-tokens-total     : :fixnum)
    (lcp-partial-hits-total      : :fixnum)
    (empty-thought-bypasses-tot  : :fixnum)
-   (empty-thought-delta-toks    : :fixnum))
+   (empty-thought-delta-toks    : :fixnum)
+   ;; Law 35 (`SF-1a..1e`): Lossless Org sub-section folding + epoch-fenced token cache
+   (section-fold-index-ht       : :t)
+   (section-tok-cache-ht        : :t)
+   (folded-bytes-saved-tot      : :fixnum)
+   (auto-unfold-triggers-tot    : :fixnum)
+   (tok-cache-hits-tot          : :fixnum)
+   (tok-cache-misses-tot        : :fixnum))
   transparent: #t
   final: #t)
 
@@ -272,7 +288,8 @@
            (dht  (make-hash-table)))
       (make-epistemic-causal-cut-session
         ekv drv idx raw-text-by-id dht ms 0 '() '() 0 -1 0 0 0
-        '() 1 #f 0 0 0 0))))
+        '() 1 #f 0 0 0 0
+        (make-hash-table) (make-hash-table) 0 0 0 0))))
 
 (def (epistemic-chat-causal-cut-open-corpus!
        (ekv : epistemic-chat-ics-emmu-kv)
@@ -300,14 +317,52 @@
           (set! ls.empty-thought-probe-cache pair)
           pair))))
 
+(def (%ensure-section-fold-index! (ls : epistemic-causal-cut-session) (sid : :string) (raw : :string))
+  (or (hash-ref ls.section-fold-index-ht sid #f)
+      (let ((idx (sf-parse-org-subsection-index raw)))
+        (hash-put! ls.section-fold-index-ht sid idx)
+        idx)))
+
 (def (%ensure-causal-cut-mounted!
        (csess : epistemic-causal-cut-session)
        (cplan : epistemic-causal-cut-plan)
-       cert)
+       cert
+       raw-query
+       (prompt-text : :string)
+       (enable-folding? : :boolean := #t))
   (using (ls csess :- epistemic-causal-cut-session)
     (let* ((mnt-ids  (epistemic-causal-cut-plan-mount-order-ids cplan))
            (sh-ids   (epistemic-causal-cut-plan-shadowed-ids cplan))
-           (cut-key  (epistemic-fnv1a-64-normalized (string-join mnt-ids "|")))
+           (proj-ht  (make-hash-table))
+           ;; Law 35 (`SF-1a`/`SF-1b`): Lossless Org-Element sub-section folding + auto-unfold!
+           (sec-data
+             (map (lambda (sid)
+                    (let* ((slab (epistemic-demand-causal-node-slab! cplan sid))
+                           (raw  (if (and (pair? slab) (string? (cdr slab)))
+                                   (cdr slab)
+                                   (hash-ref ls.raw-text-by-id sid "")))
+                           (fidx (%ensure-section-fold-index! ls sid raw))
+                           (frec (sf-project-org-section-for-query
+                                   fidx raw-query prompt-text enable-folding?: enable-folding?))
+                           (ptxt (org-fold-projection-receipt-projected-text frec))
+                           (fmsk (org-fold-projection-receipt-unfold-mask frec))
+                           (dig  (epistemic-fnv1a-64-normalized ptxt))
+                           (sh?  (and (member sid sh-ids) #t)))
+                      (hash-put! proj-ht sid ptxt)
+                      (set! ls.folded-bytes-saved-tot
+                        (fx+ ls.folded-bytes-saved-tot
+                             (org-fold-projection-receipt-folded-bytes-saved frec)))
+                      (when (org-fold-projection-receipt-auto-unfold-triggered? frec)
+                        (set! ls.auto-unfold-triggers-tot (fx+ ls.auto-unfold-triggers-tot 1)))
+                      (vector sid fmsk dig #f sh? ptxt)))
+                  mnt-ids))
+           (cut-key  (epistemic-fnv1a-64-normalized
+                       (string-join
+                         (map (lambda (sv)
+                                (string-append (:- (vector-ref sv 0) :string) ":"
+                                               (number->string (:- (vector-ref sv 1) :fixnum))))
+                              sec-data)
+                         "|")))
            (drv      ls.drv)
            (sess     (epistemic-chat-driver-sess drv))
            (prog     (model-session-graph sess))
@@ -325,21 +380,11 @@
               (unless (fx= rc 0)
                 (error "epistemic-chat-causal-cut: gdn restore failed" rc))))
           (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total ls.active-cut-len))
-          (values #t 0.0 0 0))
-        ;; Law 34 (`FG-1a`): Prefix-monotonic C4 Causal-Cut LCP Delta Mount!
-        (let* ((tm0 (%now-ms))
-               (sec-data
-                 (map (lambda (sid)
-                        (let* ((slab (epistemic-demand-causal-node-slab! cplan sid))
-                               (txt  (if (and (pair? slab) (string? (cdr slab)))
-                                       (cdr slab)
-                                       (hash-ref ls.raw-text-by-id sid "")))
-                               (dig  (epistemic-fnv1a-64-normalized txt))
-                               (sh?  (and (member sid sh-ids) #t)))
-                          (vector sid dig #f sh? txt)))
-                      mnt-ids))
+          (values #t 0.0 0 0 proj-ht))
+        ;; Law 34 + Law 35 (`FG-1a` + `SF-1c`/`SF-1d`): Fold-mask-isolated C4 LCP Delta Mount!
+        (let* ((tm0     (%now-ms))
                (evals   (length sec-data))
-               (lcp     (fg-compute-lcp-len
+               (lcp     (sf-compute-lcp-len
                           ls.mounted-prefix-entries sec-data ls.corpus-epoch
                           require-gdn-slot?: (and has-gdn? (not (not pool)))))
                (kept-e  (%take-first ls.mounted-prefix-entries lcp))
@@ -349,10 +394,12 @@
           (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
           (%release-prefix-gdn-slots! pool drop-e)
           (let* ((lcp-pos (if (fx> lcp 0)
-                            (cut-prefix-entry-end-tok-pos (:- (list-ref kept-e (fx- lcp 1)) cut-prefix-entry))
+                            (folded-cut-prefix-entry-end-tok-pos
+                              (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
                             0))
                  (lcp-gdn (if (fx> lcp 0)
-                            (cut-prefix-entry-gdn-slot-id (:- (list-ref kept-e (fx- lcp 1)) cut-prefix-entry))
+                            (folded-cut-prefix-entry-gdn-slot-id
+                              (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
                             -1))
                  (toks-acc (if (fx> lcp 0) (%take-first ls.active-cut-tokens lcp-pos) '()))
                  (cur-pos  lcp-pos)
@@ -372,15 +419,25 @@
                 (epistemic-chat-reset! drv)))
             (let lp ((xs rem-d) (first? (fx= lcp 0)))
               (when (pair? xs)
-                (let* ((sv   (:- (car xs) :vector))
-                       (sid  (:- (vector-ref sv 0) :string))
-                       (dig  (:- (vector-ref sv 1) :integer))
-                       (txt  (:- (vector-ref sv 4) :string))
-                       (ts   (if first?
-                               (ics-session-encode-anchor-tokens sess txt)
-                               (model-session-encode-text sess txt)))
-                       (tn   (length ts))
-                       (npos (fx+ cur-pos tn)))
+                (let* ((sv    (:- (car xs) :vector))
+                       (sid   (:- (vector-ref sv 0) :string))
+                       (fmsk  (:- (vector-ref sv 1) :fixnum))
+                       (dig   (:- (vector-ref sv 2) :integer))
+                       (txt   (:- (vector-ref sv 5) :string))
+                       (ckey  (sf-tok-cache-key sid fmsk dig ls.corpus-epoch first?))
+                       (ctok  (hash-ref ls.section-tok-cache-ht ckey #f))
+                       (ts    (if ctok
+                                (begin
+                                  (set! ls.tok-cache-hits-tot (fx+ ls.tok-cache-hits-tot 1))
+                                  ctok)
+                                (let ((enc (if first?
+                                             (ics-session-encode-anchor-tokens sess txt)
+                                             (model-session-encode-text sess txt))))
+                                  (set! ls.tok-cache-misses-tot (fx+ ls.tok-cache-misses-tot 1))
+                                  (hash-put! ls.section-tok-cache-ht ckey enc)
+                                  enc)))
+                       (tn    (length ts))
+                       (npos  (fx+ cur-pos tn)))
                   (when (fx> tn 0)
                     (with-six-law-oopp-context
                       (lambda () (model-session-prefill-delta! sess (%list->s32 ts) npos))
@@ -392,11 +449,13 @@
                     (set! toks-acc (append toks-acc ts))
                     (set! cur-pos npos)
                     (set! pf-spent (fx+ pf-spent tn))
-                    (set! new-ent (cons (make-cut-prefix-entry sid dig ls.corpus-epoch npos gslot) new-ent)))
+                    (set! new-ent
+                      (cons (make-folded-cut-prefix-entry sid fmsk dig ls.corpus-epoch npos gslot) new-ent)))
                   (lp (cdr xs) #f))))
             (let* ((final-e (reverse new-ent))
                    (tip-sl  (if (pair? final-e)
-                              (cut-prefix-entry-gdn-slot-id (:- (list-ref final-e (fx- (length final-e) 1)) cut-prefix-entry))
+                              (folded-cut-prefix-entry-gdn-slot-id
+                                (:- (list-ref final-e (fx- (length final-e) 1)) folded-cut-prefix-entry))
                               -1)))
               (when (and bk (certified-super32-bank? bk) (fx> cur-pos 32))
                 (certified-super32-bank-clear-org-excludes! (:- bk certified-super32-bank))
@@ -409,7 +468,7 @@
               (set! ls.mounted-prefix-entries final-e)
               (set! ls.gdn-tip-slot-id tip-sl)
               (set! ls.demand-eval-count (fx+ ls.demand-eval-count evals))
-              (values (fx> lcp 0) (flmax 0.0 (fl- (%now-ms) tm0)) pf-spent evals))))))))
+              (values (fx> lcp 0) (flmax 0.0 (fl- (%now-ms) tm0)) pf-spent evals proj-ht))))))))
 
 ;; ============================================================================
 ;; 3. Scale-Free Epistemic Causal-Cut Query + Anti-Chatter Turn Output Commit
@@ -429,6 +488,7 @@
        external-defeats: (external-defeats : :list := '())
        evict-turn-chatter?: (evict-chatter? : :boolean := #t)
        enable-thinking?: (enable-thinking? : :boolean := #f)
+       enable-folding?:  (enable-folding? : :boolean := #t)
        stale-in-cut:     (stale-in-cut : :fixnum := 0)) => epistemic-causal-cut-query-report
   (using (ls csess :- epistemic-causal-cut-session)
     (let* ((ctx    (make-epistemic-mvcc-query-ctx
@@ -445,7 +505,9 @@
         (make-epistemic-causal-cut-query-report
           #f (epistemic-causal-cut-plan-reason cplan) cplan #f c4-ms 0.0 0.0 0.0
           log-t 0 100.0 0 (length (epistemic-causal-cut-plan-shadowed-ids cplan)) 0 0 0.0 0 0 #f "")
-        (let-values (((hit? mnt-ms pf-base evals) (%ensure-causal-cut-mounted! csess cplan cert)))
+        (let-values (((hit? mnt-ms pf-base evals proj-ht)
+                      (%ensure-causal-cut-mounted!
+                        csess cplan cert raw-query prompt-text enable-folding?)))
           (let* ((drv    ls.drv)
                  (sess   (epistemic-chat-driver-sess drv))
                  (prog   (model-session-graph sess))
@@ -493,7 +555,8 @@
                          (f-ids (epistemic-causal-cut-plan-focal-ids cplan))
                          (f-sps (map (lambda (fid)
                                        (let ((sh? (and (member fid sh-id) #t)))
-                                         (vector dom #t #f sh? (hash-ref ls.raw-text-by-id fid ""))))
+                                         (vector dom #t #f sh?
+                                                 (hash-ref proj-ht fid (hash-ref ls.raw-text-by-id fid "")))))
                                      f-ids)))
                     ;; Single-pass grounded corpus + query tail ring sync (`cutIndexPasses = 1`!)
                     (epistemic-context-bridge-seed-grounded-nodes! ecb dom (cons g-nd sh-ns) clear-prev?: #t)
@@ -578,6 +641,7 @@
                         t))
                (ng    (make-epistemic-org-graph all-n (append e0 new-edges) nht)))
           (hash-put! ls.raw-text-by-id new-section-id proj)
+          (hash-remove! ls.section-fold-index-ht new-section-id)
           (set! ls.graph-index (epistemic-build-org-graph-index ng))
           (set! ls.total-admitted-causal-n (fx+ ls.total-admitted-causal-n 1))))
       arec)))
@@ -614,7 +678,11 @@
         (make-epistemic-causal-cut-mcone-report
           #f (epistemic-causal-cut-plan-reason cplan) cplan #f c4-ms 0 0 0.0 0.0 0.0 1.0 0
           log-t 0 100.0 0 0 '())
-        (let-values (((hit? _mnt-ms pf-base _evals) (%ensure-causal-cut-mounted! csess cplan cert)))
+        (let-values (((hit? _mnt-ms pf-base _evals _proj-ht)
+                      (%ensure-causal-cut-mounted!
+                        csess cplan cert raw-query
+                        (string-join (map (lambda (pr) (:- (cdr pr) :string)) hole-prompts-alist) " ")
+                        #t)))
           (let* ((drv   ls.drv)
                  (sess  (epistemic-chat-driver-sess drv))
                  (prog  (model-session-graph sess))
@@ -657,6 +725,16 @@
       (empty-thought-bypasses   . ,ls.empty-thought-bypasses-tot)
       (empty-thought-delta-toks . ,ls.empty-thought-delta-toks))))
 
+(def (epistemic-chat-causal-cut-law35-stats (csess : epistemic-causal-cut-session)) => :list
+  (using (ls csess :- epistemic-causal-cut-session)
+    `((corpus-epoch          . ,ls.corpus-epoch)
+      (folded-bytes-saved    . ,ls.folded-bytes-saved-tot)
+      (auto-unfold-triggers  . ,ls.auto-unfold-triggers-tot)
+      (tok-cache-hits        . ,ls.tok-cache-hits-tot)
+      (tok-cache-misses      . ,ls.tok-cache-misses-tot)
+      (fold-index-entries    . ,(hash-length ls.section-fold-index-ht))
+      (tok-cache-entries     . ,(hash-length ls.section-tok-cache-ht)))))
+
 (def (epistemic-chat-causal-cut-reload-corpus!
        (csess : epistemic-causal-cut-session)
        (org-text : :string)
@@ -674,6 +752,8 @@
       (set! ls.active-cut-digest 0)
       (set! ls.mounted-prefix-entries '())
       (set! ls.gdn-tip-slot-id -1)
+      (set! ls.section-fold-index-ht (make-hash-table))
+      (set! ls.section-tok-cache-ht (make-hash-table))
       (set! ls.corpus-epoch (fx+ ls.corpus-epoch 1))))
   (void))
 
