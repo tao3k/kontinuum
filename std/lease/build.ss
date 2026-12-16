@@ -15,6 +15,7 @@
         "host-uma-weight-profile"
         "per-expert-sliced-residency"
         "pre-wired-expert-slab-pool"
+        "holographic-residency-corouting"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

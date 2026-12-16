@@ -24,7 +24,9 @@
 ;;; Strictly pure Gerbil-POO: ZERO C/FFI, ZERO raw mutexes, ZERO mutable globals.
 
 (import (only-in :clan/poo/object .def .o .@ .call .has? object?)
-        (only-in :clan/poo/type Type. define-type))
+        (only-in :clan/poo/type Type. define-type)
+        (only-in :tao3k/kontinuum/std/lease/holographic-residency-corouting
+                 hr-res-mass-floor-q16))
 
 (export
   InformationCertificateType
@@ -56,6 +58,7 @@
   cert-moe-corouting-alpha-q16
   cert-moe-corouting-budget
   cert-moe-corouting-mass-floor-q16
+  cert-residency-mass-floor-q16
   cert-admit-lossy-blocklist?
   cert-admit-lossy-oopp-drop?)
 
@@ -490,3 +493,9 @@
              (a-q16 (inexact->exact (flround (fl* alpha 65536.0))))
              (raw   (fx+ 22938 (fxquotient (fx* 41287 a-q16) 65536))))
         (fxmax 22938 (fxmin 64225 raw))))))
+
+;; Law 33 (`HR-1b`/`HR-1c`): Continuous Q16 residency surviving-mass floor for
+;; Cache-Aware Resident-First Cold-Miss Mass Pruning (`65536` for `ZeroUlpExactCert.`,
+;; monotonically in `[39322..64225]` (`[60%..98%]`) for non-exact certificates).
+(def (cert-residency-mass-floor-q16 cert) => :fixnum
+  (hr-res-mass-floor-q16 (cert-moe-corouting-alpha-q16 cert)))

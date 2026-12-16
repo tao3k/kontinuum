@@ -36,6 +36,9 @@
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
         :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
+        (only-in :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-set-certificate!)
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
@@ -96,6 +99,15 @@
 (def (epistemic-chat-logit-entropy-sensor (drv : epistemic-chat-driver))
   (c4-rewriter-stack-active-logit-entropy-sensor (epistemic-chat-driver-c4-stack drv)))
 
+;; Law 33 (`HR-1b`/`HR-1c`): Propagate active `InformationCertificate.` to Law 32's
+;; zero-copy Dual-Regime expert-slab driver in O(1) (`0` GPU alloc, `0` tape recompile!).
+(def (%sync-pre-wired-slab-cert! (drv : epistemic-chat-driver) cert) => :boolean
+  (let* ((prog (jacobi-device-driver-prog (epistemic-chat-driver-jdrv drv)))
+         (pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (if pdrv
+      (begin (pre-wired-expert-slab-driver-set-certificate! pdrv cert) #t)
+      #f)))
+
 ;; Attach (or reconfigure) Law 7 continuous-certificate `CertifiedSuper32AttentionBank.`
 ;; (`B = 1..16`, `is_tree in {0, 1, 2}`) onto `drv`'s `C4RewriterStack.`.
 ;; Returns the active `certified-super32-bank`, or `#f` if the model has zero Global FP16 layers.
@@ -122,19 +134,21 @@
           #f)
         (let ((b (:- bank certified-super32-bank)))
           (certified-super32-bank-set-certificate! b cert)
+          (%sync-pre-wired-slab-cert! drv cert)
           (c4-rewriter-stack-set-certified-super32! d.c4-stack tenc b)
           b)))))
 
 ;; Dynamically morph the continuous `InformationCertificate.` IN-PLACE on GPU
-;; (`wave_ctrl` for Law 7 `CertifiedSuper32` + `ctrl_buf` for Law 8 `HolographicMoeCoRouter.`)
-;; with ZERO CPU tape recompiles (`Theorem ZM-1b`), invoking `c4-rewriter-stack-sync!`
-;; ONLY on a one-time Split-K structural promotion!
+;; (`wave_ctrl` for Law 7 `CertifiedSuper32`, `ctrl_buf` for Law 8 `HolographicMoeCoRouter.`,
+;; and Law 33 `PreWiredExpertSlabDriver.` Resident-First mass floor) with ZERO CPU tape
+;; recompiles (`Theorem ZM-1b`), invoking `c4-rewriter-stack-sync!` ONLY on Split-K promotion!
 (def (epistemic-chat-set-certified-certificate!
        (drv : epistemic-chat-driver)
        cert) => :boolean
   (let ((b  (epistemic-chat-certified-super32-bank drv))
-        (cr (epistemic-chat-holographic-moe-corouter drv)))
-    (if (and (not b) (not cr))
+        (cr (epistemic-chat-holographic-moe-corouter drv))
+        (pw (%sync-pre-wired-slab-cert! drv cert)))
+    (if (and (not b) (not cr) (not pw))
       #f
       (using (d drv :- epistemic-chat-driver)
         (let ((need-sync? #f))
@@ -163,7 +177,9 @@
           (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (certified-super32-bank? b)
         (c4-rewriter-stack-set-certified-super32! d.c4-stack tenc #f)
-        (certified-super32-bank-free! (:- b certified-super32-bank)))))
+        (certified-super32-bank-free! (:- b certified-super32-bank))
+        (unless (epistemic-chat-holographic-moe-corouter drv)
+          (%sync-pre-wired-slab-cert! drv ZeroUlpExactCert.)))))
   (void))
 
 (def (epistemic-chat-certified-super32-stats (drv : epistemic-chat-driver))
@@ -253,6 +269,7 @@
         (let ((c (:- cr holographic-moe-corouter)))
           (holographic-moe-corouter-set-certificate! c cert)
           (holographic-moe-corouter-set-spine-rows! c spine-rows)
+          (%sync-pre-wired-slab-cert! drv cert)
           (c4-rewriter-stack-set-holographic-moe-corouter! d.c4-stack tenc c)
           c)))))
 
@@ -304,7 +321,9 @@
           (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (holographic-moe-corouter? cr)
         (c4-rewriter-stack-set-holographic-moe-corouter! d.c4-stack tenc #f)
-        (holographic-moe-corouter-free! (:- cr holographic-moe-corouter)))))
+        (holographic-moe-corouter-free! (:- cr holographic-moe-corouter))
+        (unless (epistemic-chat-certified-super32-bank drv)
+          (%sync-pre-wired-slab-cert! drv ZeroUlpExactCert.)))))
   (void))
 
 (def (epistemic-chat-holographic-moe-corouter-stats (drv : epistemic-chat-driver))

@@ -2,35 +2,25 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Constitutional Law 32: Zero-Copy Dual-Regime Hot-Core/Probation Expert-Slab
-;;; Pool, Right-Aligned Hot-Last Prefill & Batched 8-Slice Metal 3 Driver
-;;; (`runtime/decode/pre-wired-expert-slab-driver.ss`).
+;;; Constitutional Laws 32 & 33: Zero-Copy Dual-Regime Expert-Slab Pool,
+;;; Right-Aligned Hot-Last Prefill, Batched 8-Slice Metal 3 Driver &
+;;; Cache-Aware Holographic Co-Routing (`runtime/decode/pre-wired-expert-slab-driver.ss`).
 ;;;
-;;; Unifies Law 31 zero-copy (`0 B` duplicate anonymous RAM -> preserves 100% of
-;;; macOS's clean OS file cache!) with ALL Law 32 (`PW-1a..1e`) breakthroughs:
-;;;   1. UM-2a-bounded adaptive per-layer resident capacity (`PW-1a`: `C_cap = 28`
-;;;      on 32 GiB Mac -> `4,854 <= 4,901 MiB`, `3.15x` wired collapse, `Δswap=0`).
-;;;   2. Dual-Regime Protected Hot Core (`C_cap - K = 20`) + Probation (`K = 8`)
-;;;      decaying LFU-Recency residency with `O(1)` `s32vector` lookup & strict
-;;;      epoch-quiesced eviction (`PW-1c`, `PW-1d`).
-;;;   3. Right-Aligned Frequency-Ascending Prefill Micro-Waves (`PW-1d`):
-;;;      cold tail waves execute first, leaving the exact top-`C_cap` hottest prompt
-;;;      experts 100% resident zero-copy as `B=1` decode begins (`4x` higher `tok[0]` hit!).
-;;;   4. Batched Zero-Copy `8slice_batch` GPU Kernels (`mg_moe_gu_8slice_batch_q4_0`
-;;;      + `mg_moe_down_8slice_batch_q4_0`, `11/12` POD buffers, ZERO `blit-zero`,
-;;;      ZERO `memcpy`, ZERO `tk-B` wait on `nw=1`!) -> `3x-4x` faster `B=4..8`
-;;;      OOPP speculative verification & `1.5x-2x` faster prefill with `0-ULP` parity!
-;;;
-;;; Strict Constitutional Boundaries:
-;;;   - ZERO C/FFI imports (talks ONLY through `device-program.ss` & `graph-dispatch-encoder.ss`).
-;;;   - ZERO model-name hardcodes, ZERO raw boxes/mutexes.
+;;; Unifies Law 31/32 zero-copy residency (`PW-1a..1e`: `C_cap = 28`, `0 B` dup RAM,
+;;; `8slice`/`8slice_batch` kernels) with Law 33 (`HR-1a..1e`: zero-weight co-router
+;;; elimination + continuous `InformationCertificate.` Resident-First cold-miss pruning).
+;;; Strict boundaries: ZERO C/FFI imports, ZERO model-name hardcodes, ZERO raw mutexes.
 
 (import :std/sync/concurrent
+        (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile
                  host-uma-probe-gguf-weight-profile
                  host-uma-weight-profile-active-working-set-mib)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+        :tao3k/kontinuum/std/lease/holographic-residency-corouting
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss"
         "device-program.ss"
         "graph-dispatch-encoder.ss"
@@ -49,6 +39,9 @@
   pre-wired-expert-slab-driver-bind-hook
   pre-wired-expert-slab-driver-finalize!
   pre-wired-expert-slab-driver-for-prog
+  pre-wired-expert-slab-driver-set-certificate!
+  pre-wired-expert-slab-driver-set-mass-floor-q16!
+  pre-wired-expert-slab-driver-mass-floor-q16
   pre-wired-expert-slab-driver-close!
   pre-wired-expert-slab-driver-stats)
 
@@ -135,15 +128,57 @@
    (micro-waves     : :fixnum)
    (slice-binds     : :fixnum)
    (slice-unbinds   : :fixnum)
-   (closed?         : :boolean))
+   (closed?         : :boolean)
+   ;; Law 33 (`HR-1a..1e`) Cache-Aware Holographic Co-Routing state & telemetry (tail fields for ABI)
+   (cert-kind          : :symbol)
+   (cert-alpha-q16     : :fixnum)
+   (res-mass-floor-q16 : :fixnum)
+   (tmp-ws-f32         : :f32vector)
+   (tmp-out-f32        : :f32vector)
+   (hr-zero-w-skipped  : :fixnum)
+   (hr-cold-dropped    : :fixnum)
+   (hr-rows-pruned     : :fixnum)
+   (hr-rows-exact      : :fixnum)
+   (hr-renorm-writes   : :fixnum))
   transparent: #t)
 
-(def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := ""))
-  => pre-wired-expert-slab-driver
+(def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := "")) => pre-wired-expert-slab-driver
   (make-pre-wired-expert-slab-driver
     prog store #f gguf-path '() (make-vector 0 #f) '() 0 #f (make-vector 0 #f) #f
     -1 -1 -1 -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
-    (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f))
+    (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f
+    'zero-ulp-exact 0 +hr-q16-one+ (make-f32vector 512 0.0) (make-f32vector 8 0.0) 0 0 0 0 0))
+
+(def (pre-wired-expert-slab-driver-set-certificate! (drv : pre-wired-expert-slab-driver) cert) => :fixnum
+  (let* ((c  (coerce-information-certificate cert))
+         (aq (cert-moe-corouting-alpha-q16 c))
+         (fl (cert-residency-mass-floor-q16 c)))
+    (set! (pre-wired-expert-slab-driver-cert-kind drv) (.@ c kind))
+    (set! (pre-wired-expert-slab-driver-cert-alpha-q16 drv) aq)
+    (set! (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) fl)
+    fl))
+
+(def (pre-wired-expert-slab-driver-set-mass-floor-q16! (drv : pre-wired-expert-slab-driver) (floor-q16 : :fixnum)) => :fixnum
+  (let ((cl (hr-clamp-floor-q16 floor-q16)))
+    (set! (pre-wired-expert-slab-driver-cert-kind drv) (if (fx>= cl +hr-q16-one+) 'zero-ulp-exact 'custom-q16))
+    (set! (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (if (fx>= cl +hr-q16-one+) 0 16076))
+    (set! (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cl)
+    cl))
+
+(def (%hr-record-stats! (drv : pre-wired-expert-slab-driver)
+                        (zw : :fixnum) (cd : :fixnum) (rp : :fixnum) (re : :fixnum)) => :void
+  (set! (pre-wired-expert-slab-driver-hr-zero-w-skipped drv)
+    (fx+ (pre-wired-expert-slab-driver-hr-zero-w-skipped drv) zw))
+  (set! (pre-wired-expert-slab-driver-hr-cold-dropped drv)
+    (fx+ (pre-wired-expert-slab-driver-hr-cold-dropped drv) cd))
+  (set! (pre-wired-expert-slab-driver-hr-rows-pruned drv)
+    (fx+ (pre-wired-expert-slab-driver-hr-rows-pruned drv) rp))
+  (set! (pre-wired-expert-slab-driver-hr-rows-exact drv)
+    (fx+ (pre-wired-expert-slab-driver-hr-rows-exact drv) re))
+  (void))
+
+(def (pre-wired-expert-slab-driver-mass-floor-q16 (drv : pre-wired-expert-slab-driver)) => :fixnum
+  (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
 
 ;; Pure-Scheme `current-gpu-prog-bind-weight-hook`:
 ;;   - Dense tensors -> dedicated exact-span `bit 62` zero-copy slice (`wholeFileChunksBound = 0`).
@@ -330,6 +365,7 @@
        (lay : pre-wired-slab-layer)
        (B : :fixnum)
        (ids-u32 : :u32vector)
+       (ws-f32 : :f32vector)
        (tail-end : :fixnum)
        (pos0 : :fixnum)
        (lm? : :boolean)
@@ -354,14 +390,26 @@
          (cnts  (make-s32vector E 0))
          (tot-p (fx* B K))
          (pstr-u32 (%align-up tot-p 64))) ;; 256-byte aligned per-group stride in `bk-slot-buf`
+    (let-values (((zw cd rp re ren?)
+                  (hr-prune-batch-resident-first!
+                    pool li B K E ids-u32 ws-f32
+                    (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)
+                    (hr-default-k-min K)
+                    (fx> B +hr-max-corouted-batch+))))
+      (%hr-record-stats! drv zw cd rp re)
+      (when ren?
+        (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)
+        (set! (pre-wired-expert-slab-driver-hr-renorm-writes drv)
+          (fx+ (pre-wired-expert-slab-driver-hr-renorm-writes drv) 1))))
     (do ((i 0 (fx+ i 1))) ((fx>= i tot-p))
       (let ((eid (u32vector-ref ids-u32 i)))
         (when (and (fx>= eid 0) (fx< eid E))
           (s32vector-set! cnts eid (fx+ (s32vector-ref cnts eid) 1)))))
-    (let* ((freq-al (let lp ((e 0) (acc '()))
-                      (if (fx>= e E) acc
-                        (let ((c (s32vector-ref cnts e)))
-                          (lp (fx+ e 1) (if (fx> c 0) (cons (cons e c) acc) acc))))))
+    (let* ((freq-raw (let lp ((e 0) (acc '()))
+                       (if (fx>= e E) acc
+                         (let ((c (s32vector-ref cnts e)))
+                           (lp (fx+ e 1) (if (fx> c 0) (cons (cons e c) acc) acc))))))
+           (freq-al (if (null? freq-raw) '((0 . 1)) freq-raw))
            (waves   (pre-wired-pool-partition-prefill-waves freq-al cap))
            (nw      (length waves))
            (max-grp (%ceil-div cap 8)))
@@ -393,8 +441,11 @@
                         (s32vector-set! gmap (car es) k)
                         (slp (cdr es) (fx+ k 1))))
                     (do ((i 0 (fx+ i 1))) ((fx>= i tot-p))
-                      (u32vector-set! bks (fx+ base i)
-                        (s32vector-ref gmap (u32vector-ref ids-u32 i))))
+                      (let ((eid (u32vector-ref ids-u32 i)))
+                        (u32vector-set! bks (fx+ base i)
+                          (if (and (fx>= eid 0) (fx< eid E))
+                            (s32vector-ref gmap eid)
+                            +slot-absent-u32+))))
                     (glp (cdr gs) (fx+ gi 1)))))
               (gpu-prog-write-u32! prog bk-id 0 bks (fx* ng pstr-u32))
               (let-values (((tail-u8 tail-nd _sr)
@@ -506,21 +557,45 @@
                          (ids  (if (fx<= need (u32vector-length (pre-wired-expert-slab-driver-tmp-ids-u32 drv)))
                                  (pre-wired-expert-slab-driver-tmp-ids-u32 drv)
                                  (let ((nv (make-u32vector need 0)))
-                                   (set! (pre-wired-expert-slab-driver-tmp-ids-u32 drv) nv) nv))))
+                                   (set! (pre-wired-expert-slab-driver-tmp-ids-u32 drv) nv) nv)))
+                         (ws   (if (fx<= need (f32vector-length (pre-wired-expert-slab-driver-tmp-ws-f32 drv)))
+                                 (pre-wired-expert-slab-driver-tmp-ws-f32 drv)
+                                 (let ((nw (make-f32vector need 0.0)))
+                                   (set! (pre-wired-expert-slab-driver-tmp-ws-f32 drv) nw) nw))))
                     (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch drv))
                     (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
+                    (gpu-prog-read-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws need)
                     (if (fx= B 1)
                       (let* ((ep   (fx+ (pre-wired-expert-slab-driver-wave-epoch drv) 1))
-                             (eids (let elp ((k 0) (acc '()))
-                                     (if (fx>= k K) (reverse acc)
-                                       (elp (fx+ k 1) (cons (u32vector-ref ids k) acc))))))
+                             (li   (pre-wired-slab-layer-layer-idx lay))
+                             (eids (let elp ((k 0) (a '())) (if (fx>= k K) (reverse a) (elp (fx+ k 1) (cons (u32vector-ref ids k) a)))))
+                             (wlst (let wlp ((k 0) (a '())) (if (fx>= k K) (reverse a) (wlp (fx+ k 1) (cons (f32vector-ref ws k) a))))))
                         (set! (pre-wired-expert-slab-driver-wave-epoch drv) ep)
-                        (%materialize-layer-dual-regime! drv lay eids ep #f)
-                        (let ((tk-C (%submit-layer-b1-dual!
-                                      drv enc lay eids tail-end pos0 (and last? lm?) akb ep)))
-                          (lp (fx+ idx 1) tk-C tk-B)))
+                        (let-values (((ke kw zw cd ren?)
+                                      (hr-prune-row-resident-first
+                                        pool li eids wlst
+                                        (hr-b1-mass-floor-q16
+                                          (pre-wired-expert-slab-driver-cert-alpha-q16 drv)
+                                          (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
+                                        (hr-default-k-min K))))
+                          (%hr-record-stats! drv zw cd (if (fx> cd 0) 1 0) (if (fx> cd 0) 0 1))
+                          (let* ((deg? (null? ke))
+                                 (fe   (if deg? (list (car eids)) ke))
+                                 (fw   (if deg? '(0.0) kw))
+                                 (fn   (length fe)))
+                            (when (or ren? deg?)
+                              (let ((ov (pre-wired-expert-slab-driver-tmp-out-f32 drv)))
+                                (let cp ((r fw) (k 0))
+                                  (when (pair? r) (f32vector-set! ov k (car r)) (cp (cdr r) (fx+ k 1))))
+                                (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ov fn)
+                                (set! (pre-wired-expert-slab-driver-hr-renorm-writes drv)
+                                  (fx+ (pre-wired-expert-slab-driver-hr-renorm-writes drv) 1))))
+                            (%materialize-layer-dual-regime! drv lay fe ep #f)
+                            (let ((tk-C (%submit-layer-b1-dual!
+                                          drv enc lay fe tail-end pos0 (and last? lm?) akb ep)))
+                              (lp (fx+ idx 1) tk-C tk-B)))))
                       (let ((tk-C (%submit-layer-batch-8slice!
-                                    drv enc lay B ids tail-end pos0 (and last? lm?) akb)))
+                                    drv enc lay B ids ws tail-end pos0 (and last? lm?) akb)))
                         (lp (fx+ idx 1) tk-C tk-B)))))))))))))
 
 ;; Finalize Law 32 Zero-Copy Dual-Regime Driver (`PW-1a..1e`):
@@ -706,4 +781,11 @@
               (cons 'micro-waves          (pre-wired-expert-slab-driver-micro-waves drv))
               (cons 'slice-binds          (pre-wired-expert-slab-driver-slice-binds drv))
               (cons 'slice-unbinds        (pre-wired-expert-slab-driver-slice-unbinds drv))
+              (cons 'cert-kind            (pre-wired-expert-slab-driver-cert-kind drv))
+              (cons 'res-mass-floor-q16   (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
+              (cons 'hr-zero-w-skipped    (pre-wired-expert-slab-driver-hr-zero-w-skipped drv))
+              (cons 'hr-cold-dropped      (pre-wired-expert-slab-driver-hr-cold-dropped drv))
+              (cons 'hr-rows-pruned       (pre-wired-expert-slab-driver-hr-rows-pruned drv))
+              (cons 'hr-rows-exact        (pre-wired-expert-slab-driver-hr-rows-exact drv))
+              (cons 'hr-renorm-writes     (pre-wired-expert-slab-driver-hr-renorm-writes drv))
               (cons 'closed?              (pre-wired-expert-slab-driver-closed? drv)))))))
