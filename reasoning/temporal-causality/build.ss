@@ -38,6 +38,7 @@
         "epistemic-multi-stratum-composition-policy"
         "epistemic-radix-batch-tenant-policy"
         "epistemic-async-spill-radix-policy"
+        "epistemic-topology-kv-tiered-eviction-policy"
         "epistemic-causal-world-bridge"
         "causal-cert-verifier"
         "context-ledger"

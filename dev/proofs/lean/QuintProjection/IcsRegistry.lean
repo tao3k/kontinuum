@@ -38,12 +38,13 @@ import QuintProjection.IcsDirectLiveFusedMountCausalFanoutSpec
 import QuintProjection.IcsMultiStratumVirtualEmmuKvCompositionSpec
 import QuintProjection.IcsRadixPrefixBatchMultiTenantEmmuKvSpec
 import QuintProjection.IcsAsyncKontslbSpillPipelineTenMillionSpec
+import QuintProjection.IcsTopologyCertifiedKvAndTieredHostEvictionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (39/39 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (40/40 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -206,6 +207,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_async_kontslb_spill_pipeline_ten_million_spec.qnt"
       "ics_async_kontslb_spill_pipeline_ten_million_spec"
-      (fun _ => IcsAsyncKontslbSpillPipelineTenMillion.artifact) ]
+      (fun _ => IcsAsyncKontslbSpillPipelineTenMillion.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_topology_certified_kv_and_tiered_host_eviction_spec.qnt"
+      "ics_topology_certified_kv_and_tiered_host_eviction_spec"
+      (fun _ => IcsTopologyCertifiedKvAndTieredHostEviction.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
