@@ -34,6 +34,7 @@
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/per-expert-sliced-driver
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
                  oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
@@ -43,98 +44,31 @@
         :tao3k/kontinuum/models/mtl-graph/session-lineage)
 
 (export
-  ;; Constants matching `kont_mg_op_kind_t`
-  +mg-none-buf+
-  +mg-none-w+
-  +mg-op-embed+
-  +mg-op-rmsnorm+
-  +mg-op-rmsnorm-add+
-  +mg-op-merge-norm-scale+
-  +mg-op-linear+
-  +mg-op-glu-linear+
-  +mg-op-qkv-prep+
-  +mg-op-gqa-attn+
-  +mg-op-router-topk+
-  +mg-op-moe-gu+
-  +mg-op-moe-down-acc+
-  +mg-op-shexp-down-add+
-  +mg-op-hc-group-rmsnorm+
-  +mg-op-hc-down-inject+
-  +mg-op-hc-up-mix+
-  +mg-op-hc-post-inject+
-  +mg-op-ple-gate-conv+
-  +mg-op-gdn-conv-silu+
-  +mg-op-gdn-l2norm-qk+
-  +mg-op-gdn-recurrence+
-  +mg-op-lm-head-argmax+
-  +mg-op-residual-add+
-  +mg-op-broadcast-concat+
-  ;; Store metadata & tensor discovery helpers
-  mg-meta-str
-  mg-meta-u32
-  mg-meta-f32
-  mg-meta-u64-vec
-  mg-has-tensor?
-  mg-tensor-info
-  ;; Graph builder primitives
-  mg-alloc-scratch!
-  mg-alloc-decode-scratch!
-  mg-alloc-state!
-  mg-alloc-kv!
-  mg-bind-w!
-  mg-bind-w-opt!
-  mg-bind-ple!
-  mg-emit!
-  mg-set-output!
-  mg-copy-buf!
-  mg-register-graph-mtp!
-  ;; Tokenizer & wire-turn helpers for Scheme model modules
-  mg-tok-encode-list
-  mg-parse-turns-wire
-  mg-clean-spm-bytes
-  ;; Architecture Registry & Session Lifecycle
-  register-model-arch!
-  registered-model-arches
-  open-model-session
-  model-session-close!
-  model-session-reset!
-  model-session-vocab-size
-  model-session-op-count
-  model-session-arch
-  model-session-graph
-  model-session-eos-ids
-  model-session-mtp-draft-fn
-  model-session-mtp-advance!
-  model-session-ranked-shortlist-core
-  model-session-next-input-tok
-  model-session-last-prompt-ids
-  model-session-decode-token->utf8!
-  model-session-decode-tokens->string
-  model-session-hidden-size
-  model-session-read-hidden-f32!
-  model-session-encode-text
-  model-session-encode-chat-tokens
-  model-session-forward-hidden!
-  model-session-copy-hidden-to-buf!
-  model-session-blit-hidden-to-buf-async!
-  current-enable-thinking?
-  model-session-begin-chat!
-  model-session-begin-chat-ex!
-  model-session-begin-chat-with-encoded-tokens!
-  model-session-begin-chat-with-prefix!
-  model-session-begin-chat-with-encoded-prefix!
-  model-session-continue-encoded-from-lcp!
-  model-session-ephemeral-tail-len
-  model-session-turn-boundary-tokens
-  model-session-continue-encoded-with-anchor!
-  model-session-prefill-delta!
-  with-prefill-chunk-cap
-  model-session-inject-tokens!
-  model-session-attach-gdn-pool!
-  model-session-gdn-pool
-  model-session-snapshot-slot!
-  model-session-rewind-slot-with-role-update!
-  model-session-next-piece! mtl-graph-dsl-fault-count reset-mtl-graph-dsl-fault-count!)
+  +mg-none-buf+ +mg-none-w+
+  +mg-op-embed+ +mg-op-rmsnorm+ +mg-op-rmsnorm-add+ +mg-op-merge-norm-scale+
+  +mg-op-linear+ +mg-op-glu-linear+ +mg-op-qkv-prep+ +mg-op-gqa-attn+
+  +mg-op-router-topk+ +mg-op-moe-gu+ +mg-op-moe-down-acc+ +mg-op-shexp-down-add+
+  +mg-op-hc-group-rmsnorm+ +mg-op-hc-down-inject+ +mg-op-hc-up-mix+ +mg-op-hc-post-inject+
+  +mg-op-ple-gate-conv+ +mg-op-gdn-conv-silu+ +mg-op-gdn-l2norm-qk+ +mg-op-gdn-recurrence+
+  +mg-op-lm-head-argmax+ +mg-op-residual-add+ +mg-op-broadcast-concat+
+  mg-meta-str mg-meta-u32 mg-meta-f32 mg-meta-u64-vec mg-has-tensor? mg-tensor-info
+  mg-alloc-scratch! mg-alloc-decode-scratch! mg-alloc-state! mg-alloc-kv!
+  mg-bind-w! mg-bind-w-opt! mg-bind-ple! mg-emit! mg-set-output! mg-copy-buf! mg-register-graph-mtp!
+  mg-tok-encode-list mg-parse-turns-wire mg-clean-spm-bytes
+  register-model-arch! registered-model-arches open-model-session model-session-close! model-session-reset!
+  model-session-vocab-size model-session-op-count model-session-arch model-session-graph model-session-eos-ids
+  model-session-mtp-draft-fn model-session-mtp-advance! model-session-ranked-shortlist-core
+  model-session-next-input-tok model-session-last-prompt-ids model-session-decode-token->utf8! model-session-decode-tokens->string
+  model-session-hidden-size model-session-read-hidden-f32! model-session-encode-text model-session-encode-chat-tokens
+  model-session-forward-hidden! model-session-copy-hidden-to-buf! model-session-blit-hidden-to-buf-async!
+  current-enable-thinking? model-session-begin-chat! model-session-begin-chat-ex!
+  model-session-begin-chat-with-encoded-tokens! model-session-begin-chat-with-prefix!
+  model-session-begin-chat-with-encoded-prefix! model-session-continue-encoded-from-lcp!
+  model-session-ephemeral-tail-len model-session-turn-boundary-tokens model-session-continue-encoded-with-anchor!
+  model-session-prefill-delta! with-prefill-chunk-cap model-session-inject-tokens!
+  model-session-attach-gdn-pool! model-session-gdn-pool model-session-snapshot-slot!
+  model-session-rewind-slot-with-role-update! model-session-next-piece!
+  mtl-graph-dsl-fault-count reset-mtl-graph-dsl-fault-count!)
 (def *mtl-graph-dsl-fault-count* (make-atomic-fxbox 0)) (def (mtl-graph-dsl-fault-count) => :fixnum (atomic-fxbox-ref *mtl-graph-dsl-fault-count* (memory-order acquire))) (def (reset-mtl-graph-dsl-fault-count!) => :void (atomic-fxbox-set! *mtl-graph-dsl-fault-count* 0 (memory-order release)) (void)) (def (%mtl-graph-dsl-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *mtl-graph-dsl-fault-count* 1 (memory-order relaxed)) #f) (def (%mtl-graph-dsl-record-fault-empty-str! _e) => :string (atomic-fxbox-fetch-add! *mtl-graph-dsl-fault-count* 1 (memory-order relaxed)) "")
 
 (def current-enable-thinking? (make-parameter #t))
@@ -337,42 +271,49 @@
                        (lp (cdr xs) (if p1? acc (cons id acc))))))))
       (if (pair? kept) kept raw-eos))))
 
-(def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
+(def (%open-model-session-impl gguf-path max-seq-len tok-gguf-path resolve-builder req-sliced?)
   (with-acquired-model-uma-lease gguf-path max-seq-len
     (lambda (uma-hdl)
       (let ((store (gguf-mmap-store-open gguf-path)))
         (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
-        (let* ((arch    (mg-meta-str store "general.architecture" ""))
-               (builder (or (and resolve-builder (resolve-builder arch))
-                            (hash-get (atomic-box-ref +model-arch-registry-box+ (memory-order acquire)) arch))))
-          (unless builder
-            (gguf-mmap-store-close! store)
-            (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
-          (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path)))
-                (g   (gpu-prog-create store max-seq-len)))
-            (unless (and tok g)
-              (when tok (c-kont-tok-destroy tok))
-              (when g (gpu-prog-close! g))
-              (gguf-mmap-store-close! store)
-              (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
-            (.call (active-graph-pipeline-profile) .stage-libraries! g)
-            (let-values (((encode-turns-fn raw-eos-ids clean-bytes-fn) (builder store g max-seq-len)))
-              (let ((eos-ids (%sanitize-session-eos-ids tok raw-eos-ids)))
-                (gpu-prog-reset! g)
-                (let ((mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
-                      (tenc (make-metal-tape-encoder g DispatchPolicy.)))
-                  (when mtp
-                    (concurrent-table-delete! +graph-mtp-hooks+ g)
-                    (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
-                      ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
-                  (let ((sess (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
-                                      0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp
-                                      tenc (make-atomic-box #f)
-                                      (vector (make-u32vector 4 0) (make-s32vector 1 0)
-                                              (make-s32vector 1 -1) (make-u32vector 4 0)
-                                              (make-u8vector 256 0)))))
-                    (concurrent-table-set! +session-uma-leases+ sess uma-hdl)
-                    sess))))))))))
+        (if (and req-sliced? (not (gguf-store-supports-per-expert-sliced? store)))
+          (begin (gguf-mmap-store-close! store) (host-uma-release-model-lease! uma-hdl)
+                 (%open-model-session-impl gguf-path max-seq-len tok-gguf-path resolve-builder #f))
+          (let* ((arch (mg-meta-str store "general.architecture" ""))
+                 (builder (or (and resolve-builder (resolve-builder arch))
+                              (hash-get (atomic-box-ref +model-arch-registry-box+ (memory-order acquire)) arch))))
+            (unless builder (gguf-mmap-store-close! store)
+              (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
+            (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path))) (g (gpu-prog-create store max-seq-len)))
+              (unless (and tok g)
+                (when tok (c-kont-tok-destroy tok)) (when g (gpu-prog-close! g)) (gguf-mmap-store-close! store)
+                (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
+              (.call (active-graph-pipeline-profile) .stage-libraries! g)
+              (let ((drv (and req-sliced? (per-expert-sliced-driver-create g store))))
+                (let-values (((encode-turns-fn raw-eos-ids clean-bytes-fn)
+                              (if drv
+                                (parameterize ((current-gpu-prog-bind-weight-hook (per-expert-sliced-driver-bind-hook drv)))
+                                  (builder store g max-seq-len))
+                                (builder store g max-seq-len))))
+                  (let* ((eos-ids (%sanitize-session-eos-ids tok raw-eos-ids))
+                         (_ (gpu-prog-reset! g))
+                         (mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
+                         (tenc (make-metal-tape-encoder g DispatchPolicy.)))
+                    (when drv (per-expert-sliced-driver-finalize! drv tenc))
+                    (when mtp
+                      (concurrent-table-delete! +graph-mtp-hooks+ g)
+                      (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
+                        ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
+                    (let ((sess (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn 0 #f #f
+                                        (make-u8vector 8 0) (make-u32vector 1 0) '() mtp tenc (make-atomic-box #f)
+                                        (vector (make-u32vector 4 0) (make-s32vector 1 0) (make-s32vector 1 -1)
+                                                (make-u32vector 4 0) (make-u8vector 256 0)))))
+                      (concurrent-table-set! +session-uma-leases+ sess uma-hdl) sess)))))))))
+    per-expert-sliced-gpu?: req-sliced?))
+
+(def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
+  (%open-model-session-impl gguf-path max-seq-len tok-gguf-path resolve-builder
+                            (gguf-header-requests-per-expert-sliced? gguf-path)))
 
 (def (model-session-close! sess)
   (when (vector? sess)
@@ -381,9 +322,10 @@
     (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
       (when mtp ((vector-ref mtp 3)) (vector-set! sess 13 #f)))
     (when (vector-ref sess 3) (c-kont-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
-    (when (vector-ref sess 2) (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
+    (when (vector-ref sess 2)
+      (let ((d (per-expert-sliced-driver-for-prog (vector-ref sess 2)))) (when d (per-expert-sliced-driver-close! d)))
+      (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
     (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))
-    ;; Release machine-wide UMA lease strictly AFTER GPU & mmap memory is physically freed!
     (let ((uma-hdl (concurrent-table-ref +session-uma-leases+ sess #f)))
       (when uma-hdl (concurrent-table-delete! +session-uma-leases+ sess) (host-uma-release-model-lease! uma-hdl)))))
 

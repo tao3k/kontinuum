@@ -590,7 +590,7 @@
       0
       (let* ((max-cb   (apply max chunks))
            (nops     (gpu-prog-op-count prog))
-           (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
+           (meta     (and (oopp-prefill-enabled?) (not (graph-tape-has-range-submit-hook? enc)) (scan-gpu-prog-oopp-meta prog)))
            (elig?    (and meta (oopp-graph-meta-eligible? meta)))
            (tail-len (%clamp-int 512 64 1024))
            (cin      (make-s32vector max-cb 0))

@@ -602,13 +602,14 @@
        telemetry-fn:    (tel-fn : :t := #f)
        pid-alive-fn:    (alive-fn : :t := #f)
        peer-scan-fn:    (peer-fn : :t := #f)
+       per-expert-sliced-gpu?: (sliced? : :boolean := #f)
        policy:          (policy : :t := HostUmaCrossProcessGuard.))
   => host-uma-lease-handle
   (let-values (((est-role est-prof)
                 (host-uma-estimate-session-profile
                   gguf-path max-seq-len
                   read-only-mmap?: #t
-                  per-expert-sliced-gpu?: #f
+                  per-expert-sliced-gpu?: sliced?
                   policy: policy)))
     (let* ((role      (if (symbol? role-ov) role-ov est-role))
            (wprof     (if (fixnum? tot-ov)
@@ -722,8 +723,12 @@
                     #t))))))))))
 
 ;; Unwind-safe RAII helper for `open-model-session` (acquires BEFORE mmap/Metal!).
-(def (with-acquired-model-uma-lease (gguf-path : :string) (max-seq-len : :fixnum) body-fn)
-  (let ((hdl (host-uma-acquire-model-lease! gguf-path max-seq-len)))
+(def (with-acquired-model-uma-lease
+       (gguf-path : :string)
+       (max-seq-len : :fixnum)
+       body-fn
+       per-expert-sliced-gpu?: (sliced? : :boolean := #f))
+  (let ((hdl (host-uma-acquire-model-lease! gguf-path max-seq-len per-expert-sliced-gpu?: sliced?)))
     (with-catch
       (lambda (e) (host-uma-release-model-lease! hdl) (raise e))
       (lambda () (body-fn hdl)))))

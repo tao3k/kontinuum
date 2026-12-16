@@ -102,6 +102,9 @@ struct kont_gpu_device {
     id<MTLBuffer> __strong               *mmap_chunks;
     uint64_t                             *chunk_starts;
     uint64_t                             *chunk_lens;
+    uint8_t                              *chunk_states;
+    uint8_t                              *chunk_dedicated;
+    uint32_t                             *chunk_mmaps;
     uint32_t                              n_chunks;
     uint32_t                              cap_chunks;
 
@@ -112,6 +115,8 @@ struct kont_gpu_device {
     uint32_t                              cap_bufs;
 
     kont_gpu_wref_t                      *weights;
+    uint8_t                              *weight_states;
+    uint64_t                             *weight_retire_epoch;
     uint32_t                              n_weights;
     uint32_t                              cap_weights;
 
@@ -161,8 +166,12 @@ static int dev_grow_chunks_locked(kont_gpu_device_t *d, uint32_t need) {
     id<MTLBuffer> __strong *n_chunks = (id<MTLBuffer> __strong *)calloc(nc, sizeof(*n_chunks));
     uint64_t *n_starts = (uint64_t *)calloc(nc, sizeof(*n_starts));
     uint64_t *n_lens   = (uint64_t *)calloc(nc, sizeof(*n_lens));
-    if (!n_chunks || !n_starts || !n_lens) {
+    uint8_t  *n_states = (uint8_t *)calloc(nc, sizeof(*n_states));
+    uint8_t  *n_dedic  = (uint8_t *)calloc(nc, sizeof(*n_dedic));
+    uint32_t *n_mmaps  = (uint32_t *)calloc(nc, sizeof(*n_mmaps));
+    if (!n_chunks || !n_starts || !n_lens || !n_states || !n_dedic || !n_mmaps) {
         free(n_chunks); free(n_starts); free(n_lens);
+        free(n_states); free(n_dedic); free(n_mmaps);
         return 0;
     }
     for (uint32_t i = 0u; i < d->n_chunks; ++i) {
@@ -170,12 +179,19 @@ static int dev_grow_chunks_locked(kont_gpu_device_t *d, uint32_t need) {
         d->mmap_chunks[i] = nil;
         n_starts[i] = d->chunk_starts[i];
         n_lens[i]   = d->chunk_lens[i];
+        n_states[i] = d->chunk_states[i];
+        n_dedic[i]  = d->chunk_dedicated[i];
+        n_mmaps[i]  = d->chunk_mmaps[i];
     }
     free(d->mmap_chunks); free(d->chunk_starts); free(d->chunk_lens);
-    d->mmap_chunks  = n_chunks;
-    d->chunk_starts = n_starts;
-    d->chunk_lens   = n_lens;
-    d->cap_chunks   = nc;
+    free(d->chunk_states); free(d->chunk_dedicated); free(d->chunk_mmaps);
+    d->mmap_chunks     = n_chunks;
+    d->chunk_starts    = n_starts;
+    d->chunk_lens      = n_lens;
+    d->chunk_states    = n_states;
+    d->chunk_dedicated = n_dedic;
+    d->chunk_mmaps     = n_mmaps;
+    d->cap_chunks      = nc;
     return 1;
 }
 
@@ -211,13 +227,22 @@ static int dev_grow_weights_locked(kont_gpu_device_t *d, uint32_t need) {
     while (nc < need) nc *= 2u;
     if (nc > KONT_GPU_BUF_DUMMY) return 0;
     kont_gpu_wref_t *arr = (kont_gpu_wref_t *)calloc(nc, sizeof(*arr));
-    if (!arr) return 0;
+    uint8_t  *n_states = (uint8_t *)calloc(nc, sizeof(*n_states));
+    uint64_t *n_epochs = (uint64_t *)calloc(nc, sizeof(*n_epochs));
+    if (!arr || !n_states || !n_epochs) {
+        free(arr); free(n_states); free(n_epochs);
+        return 0;
+    }
     if (d->weights && d->n_weights > 0u) {
         memcpy(arr, d->weights, d->n_weights * sizeof(*arr));
+        memcpy(n_states, d->weight_states, d->n_weights * sizeof(*n_states));
+        memcpy(n_epochs, d->weight_retire_epoch, d->n_weights * sizeof(*n_epochs));
     }
-    free(d->weights);
-    d->weights = arr;
-    d->cap_weights = nc;
+    free(d->weights); free(d->weight_states); free(d->weight_retire_epoch);
+    d->weights             = arr;
+    d->weight_states       = n_states;
+    d->weight_retire_epoch = n_epochs;
+    d->cap_weights         = nc;
     return 1;
 }
 
@@ -295,9 +320,29 @@ static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
             d->buf_retire_epoch[i] = 0ULL;
         }
     }
+    for (uint32_t w = 0u; w < d->n_weights; ++w) {
+        if (d->weight_states[w] == KONT_SLOT_QUARANTINED &&
+            d->weight_retire_epoch[w] <= d->completed_epoch) {
+            uint32_t ci = d->weights[w].chunk;
+            if (ci < d->n_chunks && d->chunk_dedicated[ci]) {
+                d->mmap_chunks[ci]     = nil;
+                d->chunk_states[ci]    = KONT_SLOT_FREE;
+                d->chunk_dedicated[ci] = 0u;
+                d->chunk_starts[ci]    = 0ULL;
+                d->chunk_lens[ci]      = 0ULL;
+                d->chunk_mmaps[ci]     = 0u;
+            }
+            d->weight_states[w]       = KONT_SLOT_FREE;
+            d->weight_retire_epoch[w] = 0ULL;
+            d->weights[w].chunk       = 0u;
+            d->weights[w].off         = 0ULL;
+            d->weights[w].n_bytes     = 0ULL;
+        }
+    }
 }
 
-static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, void *mmap_base, uint64_t mlen,
+static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, uint32_t mmap_idx,
+                                    void *mmap_base, uint64_t mlen,
                                     uint32_t *out_base, uint32_t *out_n) {
     uint64_t max_buf = (uint64_t)[d->dev maxBufferLength];
     size_t ps = (size_t)sysconf(_SC_PAGESIZE);
@@ -314,7 +359,10 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, void *mmap_base, uint6
     uint32_t nc = 0u;
     while (cur < mlen) {
         if (!dev_grow_chunks_locked(d, base_idx + nc + 1u)) {
-            for (uint32_t k = 0u; k < nc; ++k) d->mmap_chunks[base_idx + k] = nil;
+            for (uint32_t k = 0u; k < nc; ++k) {
+                d->mmap_chunks[base_idx + k]  = nil;
+                d->chunk_states[base_idx + k] = KONT_SLOT_FREE;
+            }
             return 0;
         }
         uint64_t rem = mlen - cur;
@@ -326,12 +374,19 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, void *mmap_base, uint6
                                                    options:MTLResourceStorageModeShared
                                                deallocator:nil];
         if (!b) {
-            for (uint32_t k = 0u; k < nc; ++k) d->mmap_chunks[base_idx + k] = nil;
+            for (uint32_t k = 0u; k < nc; ++k) {
+                d->mmap_chunks[base_idx + k]  = nil;
+                d->chunk_states[base_idx + k] = KONT_SLOT_FREE;
+            }
             return 0;
         }
-        d->chunk_starts[base_idx + nc] = cur;
-        d->chunk_lens[base_idx + nc]   = clen;
-        d->mmap_chunks[base_idx + nc]  = b;
+        uint32_t ci = base_idx + nc;
+        d->chunk_starts[ci]    = cur;
+        d->chunk_lens[ci]      = clen;
+        d->mmap_chunks[ci]     = b;
+        d->chunk_states[ci]    = KONT_SLOT_LIVE;
+        d->chunk_dedicated[ci] = 0u;
+        d->chunk_mmaps[ci]     = mmap_idx;
         nc++;
         if (cur + clen >= mlen) break;
         cur += step;
@@ -341,9 +396,29 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, void *mmap_base, uint6
     return nc > 0u;
 }
 
-static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_path) {
+static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_path,
+                                      int need_coarse_chunks) {
+    int existing = -1;
     for (uint32_t i = 0u; i < d->n_mmaps; ++i) {
-        if (d->mmaps[i].path && strcmp(d->mmaps[i].path, file_path) == 0) return (int)i;
+        if (d->mmaps[i].path && strcmp(d->mmaps[i].path, file_path) == 0) {
+            existing = (int)i;
+            break;
+        }
+    }
+    if (existing >= 0) {
+        if (need_coarse_chunks && d->mmaps[existing].n_chunks == 0u) {
+            uint32_t cbase = 0u, nc = 0u;
+            if (!dev_map_zc_chunks_locked(d, (uint32_t)existing,
+                                          d->mmaps[existing].mmap_base,
+                                          d->mmaps[existing].mmap_len,
+                                          &cbase, &nc)) {
+                return -1;
+            }
+            d->mmaps[existing].chunk_base = cbase;
+            d->mmaps[existing].n_chunks   = nc;
+            d->n_chunks += nc;
+        }
+        return existing;
     }
     if (!dev_grow_mmaps_locked(d, d->n_mmaps + 1u)) return -1;
     int fd = open(file_path, O_RDONLY);
@@ -358,15 +433,9 @@ static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_pat
     close(fd);
     if (base == MAP_FAILED) return -1;
 
-    uint32_t cbase = 0u, nc = 0u;
-    if (!dev_map_zc_chunks_locked(d, base, mlen, &cbase, &nc)) {
-        munmap(base, (size_t)mlen);
-        return -1;
-    }
     size_t plen = strlen(file_path);
     char *dup = (char *)malloc(plen + 1u);
     if (!dup) {
-        for (uint32_t k = 0u; k < nc; ++k) d->mmap_chunks[cbase + k] = nil;
         munmap(base, (size_t)mlen);
         return -1;
     }
@@ -375,9 +444,20 @@ static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_pat
     d->mmaps[idx].path       = dup;
     d->mmaps[idx].mmap_base  = base;
     d->mmaps[idx].mmap_len   = mlen;
-    d->mmaps[idx].chunk_base = cbase;
-    d->mmaps[idx].n_chunks   = nc;
-    d->n_chunks += nc;
+    d->mmaps[idx].chunk_base = 0u;
+    d->mmaps[idx].n_chunks   = 0u;
+    if (need_coarse_chunks) {
+        uint32_t cbase = 0u, nc = 0u;
+        if (!dev_map_zc_chunks_locked(d, idx, base, mlen, &cbase, &nc)) {
+            d->n_mmaps--;
+            free(dup);
+            munmap(base, (size_t)mlen);
+            return -1;
+        }
+        d->mmaps[idx].chunk_base = cbase;
+        d->mmaps[idx].n_chunks   = nc;
+        d->n_chunks += nc;
+    }
     return (int)idx;
 }
 
@@ -698,8 +778,11 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
     @autoreleasepool {
         kont_gpu_dev_release_tickets(d);
         pthread_rwlock_wrlock(&d->lock);
-        for (uint32_t i = 0u; i < d->n_chunks; ++i) d->mmap_chunks[i] = nil;
+        for (uint32_t i = 0u; i < d->n_chunks; ++i) {
+            d->mmap_chunks[i] = nil;
+        }
         free(d->mmap_chunks); free(d->chunk_starts); free(d->chunk_lens);
+        free(d->chunk_states); free(d->chunk_dedicated); free(d->chunk_mmaps);
         for (uint32_t i = 0u; i < d->n_mmaps; ++i) {
             if (d->mmaps[i].mmap_base && d->mmaps[i].mmap_len > 0ULL) {
                 munmap(d->mmaps[i].mmap_base, (size_t)d->mmaps[i].mmap_len);
@@ -709,7 +792,7 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
         free(d->mmaps);
         for (uint32_t i = 0u; i < d->n_bufs; ++i) d->bufs[i] = nil;
         free(d->bufs); free(d->buf_states); free(d->buf_retire_epoch);
-        free(d->weights);
+        free(d->weights); free(d->weight_states); free(d->weight_retire_epoch);
         for (uint32_t i = 0u; i < KONT_GPU_MAX_LIB_SLOTS; ++i) {
             d->libs[i] = nil;
             dev_free_lazy_lib(&d->lazy_libs[i]);
@@ -795,8 +878,47 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
 int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                                      const char *file_path,
                                      uint64_t byte_off, uint64_t byte_len) {
-    if (!d || !file_path || !file_path[0] || byte_len == 0ULL) return -1;
-    const uint64_t advise_flag = (1ULL << 63);
+    if (!d || byte_len == 0ULL) return -1;
+    const uint64_t advise_flag    = (1ULL << 63);
+    const uint64_t dedicated_flag = (1ULL << 62);
+    const uint64_t unbind_flag    = (1ULL << 61);
+    /* Epoch-quiesced unbind of a dedicated zero-copy weight handle (`bit 61`). */
+    if ((byte_len & unbind_flag) != 0ULL) {
+        uint32_t wid = (uint32_t)byte_off;
+        @autoreleasepool {
+            pthread_rwlock_wrlock(&d->lock);
+            dev_advance_epoch_and_drain_locked(d);
+            if (wid >= d->n_weights || d->weight_states[wid] != KONT_SLOT_LIVE) {
+                pthread_rwlock_unlock(&d->lock);
+                return -1;
+            }
+            uint32_t ci = d->weights[wid].chunk;
+            if (ci >= d->n_chunks || !d->chunk_dedicated[ci]) {
+                pthread_rwlock_unlock(&d->lock);
+                return -2;
+            }
+            if (d->n_active_tickets > 0u) {
+                d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
+                d->weight_retire_epoch[wid] = d->submit_epoch;
+                d->chunk_states[ci]         = KONT_SLOT_QUARANTINED;
+            } else {
+                d->mmap_chunks[ci]          = nil;
+                d->chunk_states[ci]         = KONT_SLOT_FREE;
+                d->chunk_dedicated[ci]      = 0u;
+                d->chunk_starts[ci]         = 0ULL;
+                d->chunk_lens[ci]           = 0ULL;
+                d->chunk_mmaps[ci]          = 0u;
+                d->weight_states[wid]       = KONT_SLOT_FREE;
+                d->weight_retire_epoch[wid] = 0ULL;
+                d->weights[wid].chunk       = 0u;
+                d->weights[wid].off         = 0ULL;
+                d->weights[wid].n_bytes     = 0ULL;
+            }
+            pthread_rwlock_unlock(&d->lock);
+            return 0;
+        }
+    }
+    if (!file_path || !file_path[0]) return -1;
     if ((byte_len & advise_flag) != 0ULL) {
         uint64_t advise_len = byte_len & ~advise_flag;
         if (advise_len == 0ULL) return -1;
@@ -824,80 +946,96 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
         pthread_rwlock_unlock(&d->lock);
         return (rc == 0) ? 0 : -4;
     }
+    int is_dedicated = ((byte_len & dedicated_flag) != 0ULL) ? 1 : 0;
+    uint64_t real_len = is_dedicated ? (byte_len & ~dedicated_flag) : byte_len;
+    if (real_len == 0ULL) return -1;
     @autoreleasepool {
         pthread_rwlock_wrlock(&d->lock);
-        int ri = dev_ensure_file_map_locked(d, file_path);
+        dev_advance_epoch_and_drain_locked(d);
+        int ri = dev_ensure_file_map_locked(d, file_path, is_dedicated ? 0 : 1);
         if (ri < 0) { pthread_rwlock_unlock(&d->lock); return -2; }
         const kont_gpu_mmap_reg_t *reg = &d->mmaps[ri];
-        if (byte_off > reg->mmap_len || byte_len > reg->mmap_len - byte_off) {
+        if (byte_off > reg->mmap_len || real_len > reg->mmap_len - byte_off) {
             pthread_rwlock_unlock(&d->lock);
             return -3;
         }
-        for (uint32_t k = 0u; k < reg->n_chunks; ++k) {
-            uint32_t ci = reg->chunk_base + k;
-            uint64_t cs = d->chunk_starts[ci], cl = d->chunk_lens[ci];
-            if (byte_off >= cs && byte_off + byte_len <= cs + cl) {
-                uint64_t rel_off = byte_off - cs;
-                /* Exact deduplication: reuse existing weight_id for identical span */
-                for (uint32_t w = 0u; w < d->n_weights; ++w) {
-                    if (d->weights[w].chunk == ci &&
-                        d->weights[w].off == rel_off &&
-                        d->weights[w].n_bytes == byte_len) {
-                        pthread_rwlock_unlock(&d->lock);
-                        return (int32_t)w;
+        if (!is_dedicated) {
+            for (uint32_t k = 0u; k < reg->n_chunks; ++k) {
+                uint32_t ci = reg->chunk_base + k;
+                if (d->chunk_states[ci] != KONT_SLOT_LIVE || d->chunk_dedicated[ci]) continue;
+                uint64_t cs = d->chunk_starts[ci], cl = d->chunk_lens[ci];
+                if (byte_off >= cs && byte_off + real_len <= cs + cl) {
+                    uint64_t rel_off = byte_off - cs;
+                    for (uint32_t w = 0u; w < d->n_weights; ++w) {
+                        if (d->weight_states[w] == KONT_SLOT_LIVE &&
+                            d->weights[w].chunk == ci &&
+                            d->weights[w].off == rel_off &&
+                            d->weights[w].n_bytes == real_len) {
+                            pthread_rwlock_unlock(&d->lock);
+                            return (int32_t)w;
+                        }
                     }
-                }
-                if (!dev_grow_weights_locked(d, d->n_weights + 1u)) {
+                    int32_t reuse_w = -1;
+                    for (uint32_t w = 0u; w < d->n_weights; ++w) {
+                        if (d->weight_states[w] == KONT_SLOT_FREE) { reuse_w = (int32_t)w; break; }
+                    }
+                    uint32_t wid = 0u;
+                    if (reuse_w >= 0) {
+                        wid = (uint32_t)reuse_w;
+                    } else {
+                        if (!dev_grow_weights_locked(d, d->n_weights + 1u)) {
+                            pthread_rwlock_unlock(&d->lock);
+                            return -1;
+                        }
+                        wid = d->n_weights++;
+                    }
+                    d->weights[wid].chunk       = ci;
+                    d->weights[wid].off         = rel_off;
+                    d->weights[wid].n_bytes     = real_len;
+                    d->weight_states[wid]       = KONT_SLOT_LIVE;
+                    d->weight_retire_epoch[wid] = 0ULL;
                     pthread_rwlock_unlock(&d->lock);
-                    return -1;
+                    return (int32_t)wid;
                 }
-                uint32_t wid = d->n_weights++;
-                d->weights[wid].chunk   = ci;
-                d->weights[wid].off     = rel_off;
-                d->weights[wid].n_bytes = byte_len;
-                pthread_rwlock_unlock(&d->lock);
-                return (int32_t)wid;
             }
         }
-        /* Fallback for oversized/boundary-spanning tensors: create a dedicated
-         * page-aligned zero-copy MTLBuffer covering ONLY this tensor span so we
-         * never force monolithic 16 GiB whole-file GPU wiring. */
+        /* Dedicated page-aligned zero-copy MTLBuffer covering STRICTLY this byte span
+         * (used for `bit 62` per-slice zero-copy residency and oversized spans). */
         size_t ps = (size_t)sysconf(_SC_PAGESIZE);
         uint64_t pmask = ~(uint64_t)(ps - 1u);
         uint64_t aligned_off = byte_off & pmask;
         uint64_t rel_off = byte_off - aligned_off;
-        uint64_t span_end = byte_off + byte_len;
+        uint64_t span_end = byte_off + real_len;
         uint64_t aligned_end = (span_end + ps - 1u) & pmask;
         if (aligned_end > reg->mmap_len) aligned_end = reg->mmap_len;
         uint64_t aligned_len = aligned_end - aligned_off;
-        /* Check existing dedicated chunks first for exact dedup */
-        for (uint32_t ci = 0u; ci < d->n_chunks; ++ci) {
-            uint64_t cs = d->chunk_starts[ci], cl = d->chunk_lens[ci];
-            if (d->mmap_chunks[ci] != nil &&
-                cs == aligned_off && cl == aligned_len &&
-                byte_off >= cs && byte_off + byte_len <= cs + cl) {
-                for (uint32_t w = 0u; w < d->n_weights; ++w) {
-                    if (d->weights[w].chunk == ci &&
-                        d->weights[w].off == rel_off &&
-                        d->weights[w].n_bytes == byte_len) {
-                        pthread_rwlock_unlock(&d->lock);
-                        return (int32_t)w;
-                    }
-                }
-                if (!dev_grow_weights_locked(d, d->n_weights + 1u)) {
-                    pthread_rwlock_unlock(&d->lock);
-                    return -1;
-                }
-                uint32_t wid = d->n_weights++;
-                d->weights[wid].chunk   = ci;
-                d->weights[wid].off     = rel_off;
-                d->weights[wid].n_bytes = byte_len;
+        /* Exact dedup across live chunks belonging to the same mapped file `ri` */
+        for (uint32_t w = 0u; w < d->n_weights; ++w) {
+            if (d->weight_states[w] != KONT_SLOT_LIVE) continue;
+            uint32_t ci = d->weights[w].chunk;
+            if (ci < d->n_chunks &&
+                d->chunk_states[ci] == KONT_SLOT_LIVE &&
+                d->chunk_dedicated[ci] == (uint8_t)is_dedicated &&
+                d->chunk_mmaps[ci] == (uint32_t)ri &&
+                d->mmap_chunks[ci] != nil &&
+                d->chunk_starts[ci] == aligned_off &&
+                d->chunk_lens[ci] == aligned_len &&
+                d->weights[w].off == rel_off &&
+                d->weights[w].n_bytes == real_len) {
                 pthread_rwlock_unlock(&d->lock);
-                return (int32_t)wid;
+                return (int32_t)w;
             }
         }
-        if (!dev_grow_chunks_locked(d, d->n_chunks + 1u) ||
-            !dev_grow_weights_locked(d, d->n_weights + 1u)) {
+        int32_t reuse_c = -1;
+        for (uint32_t i = 0u; i < d->n_chunks; ++i) {
+            if (d->chunk_states[i] == KONT_SLOT_FREE) { reuse_c = (int32_t)i; break; }
+        }
+        int32_t reuse_w = -1;
+        for (uint32_t w = 0u; w < d->n_weights; ++w) {
+            if (d->weight_states[w] == KONT_SLOT_FREE) { reuse_w = (int32_t)w; break; }
+        }
+        if ((reuse_c < 0 && !dev_grow_chunks_locked(d, d->n_chunks + 1u)) ||
+            (reuse_w < 0 && !dev_grow_weights_locked(d, d->n_weights + 1u))) {
             pthread_rwlock_unlock(&d->lock);
             return -1;
         }
@@ -909,14 +1047,19 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
             pthread_rwlock_unlock(&d->lock);
             return -4;
         }
-        uint32_t ci = d->n_chunks++;
-        d->chunk_starts[ci] = aligned_off;
-        d->chunk_lens[ci]   = aligned_len;
-        d->mmap_chunks[ci]  = tb;
-        uint32_t wid = d->n_weights++;
-        d->weights[wid].chunk   = ci;
-        d->weights[wid].off     = rel_off;
-        d->weights[wid].n_bytes = byte_len;
+        uint32_t ci  = (reuse_c >= 0) ? (uint32_t)reuse_c : d->n_chunks++;
+        uint32_t wid = (reuse_w >= 0) ? (uint32_t)reuse_w : d->n_weights++;
+        d->chunk_starts[ci]         = aligned_off;
+        d->chunk_lens[ci]           = aligned_len;
+        d->mmap_chunks[ci]          = tb;
+        d->chunk_states[ci]         = KONT_SLOT_LIVE;
+        d->chunk_dedicated[ci]      = (uint8_t)is_dedicated;
+        d->chunk_mmaps[ci]          = (uint32_t)ri;
+        d->weights[wid].chunk       = ci;
+        d->weights[wid].off         = rel_off;
+        d->weights[wid].n_bytes     = real_len;
+        d->weight_states[wid]       = KONT_SLOT_LIVE;
+        d->weight_retire_epoch[wid] = 0ULL;
         pthread_rwlock_unlock(&d->lock);
         return (int32_t)wid;
     }
@@ -1171,9 +1314,11 @@ static inline id<MTLBuffer> dev_resolve_handle_locked(kont_gpu_device_t *d, uint
     uint32_t tag = h & KONT_GPU_BUF_TAG_MASK;
     uint32_t idx = h & KONT_GPU_BUF_IDX_MASK;
     if (tag == KONT_GPU_BUF_WEIGHT) {
-        if (idx < d->n_weights) {
+        if (idx < d->n_weights && d->weight_states[idx] == KONT_SLOT_LIVE) {
             const kont_gpu_wref_t *w = &d->weights[idx];
-            if (w->chunk < d->n_chunks && d->mmap_chunks[w->chunk]) {
+            if (w->chunk < d->n_chunks &&
+                d->chunk_states[w->chunk] == KONT_SLOT_LIVE &&
+                d->mmap_chunks[w->chunk]) {
                 *base_off = (NSUInteger)w->off;
                 return d->mmap_chunks[w->chunk];
             }
@@ -1320,57 +1465,61 @@ int32_t kont_gpu_dev_poll_ticket(kont_gpu_device_t *d, int32_t ticket) {
 
 int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
     if (!d || ticket < 0) return -1;
-    id<MTLCommandBuffer> cb = nil;
-    pthread_rwlock_rdlock(&d->lock);
-    if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket] || !d->ticket_cbs[ticket]) {
+    @autoreleasepool {
+        id<MTLCommandBuffer> cb = nil;
+        pthread_rwlock_rdlock(&d->lock);
+        if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket] || !d->ticket_cbs[ticket]) {
+            pthread_rwlock_unlock(&d->lock);
+            return -1;
+        }
+        cb = d->ticket_cbs[ticket];
         pthread_rwlock_unlock(&d->lock);
-        return -1;
-    }
-    cb = d->ticket_cbs[ticket];
-    pthread_rwlock_unlock(&d->lock);
 
-    /* Wait strictly outside structural rwlock */
-    if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
-    MTLCommandBufferStatus st = cb.status;
+        /* Wait strictly outside structural rwlock */
+        if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
+        MTLCommandBufferStatus st = cb.status;
 
-    pthread_rwlock_wrlock(&d->lock);
-    if ((uint32_t)ticket < d->cap_tickets && d->ticket_cbs[ticket] == cb) {
-        d->ticket_cbs[ticket]    = nil;
-        d->ticket_active[ticket] = 0u;
-        d->ticket_epochs[ticket] = 0ULL;
-        dev_advance_epoch_and_drain_locked(d);
+        pthread_rwlock_wrlock(&d->lock);
+        if ((uint32_t)ticket < d->cap_tickets && d->ticket_cbs[ticket] == cb) {
+            d->ticket_cbs[ticket]    = nil;
+            d->ticket_active[ticket] = 0u;
+            d->ticket_epochs[ticket] = 0ULL;
+            dev_advance_epoch_and_drain_locked(d);
+        }
+        if (d->bin_archive_dirty && d->n_active_tickets == 0u) {
+            dev_flush_binary_archive_locked(d);
+        }
+        pthread_rwlock_unlock(&d->lock);
+        return (st == MTLCommandBufferStatusCompleted) ? 0 : -3;
     }
-    if (d->bin_archive_dirty && d->n_active_tickets == 0u) {
-        dev_flush_binary_archive_locked(d);
-    }
-    pthread_rwlock_unlock(&d->lock);
-    return (st == MTLCommandBufferStatusCompleted) ? 0 : -3;
 }
 
 void kont_gpu_dev_release_tickets(kont_gpu_device_t *d) {
     if (!d) return;
-    for (;;) {
-        id<MTLCommandBuffer> cb = nil;
-        uint32_t found = 0u;
-        pthread_rwlock_rdlock(&d->lock);
-        for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
-            if (d->ticket_active[k] && d->ticket_cbs[k]) {
-                cb = d->ticket_cbs[k];
-                found = k;
-                break;
+    @autoreleasepool {
+        for (;;) {
+            id<MTLCommandBuffer> cb = nil;
+            uint32_t found = 0u;
+            pthread_rwlock_rdlock(&d->lock);
+            for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
+                if (d->ticket_active[k] && d->ticket_cbs[k]) {
+                    cb = d->ticket_cbs[k];
+                    found = k;
+                    break;
+                }
             }
+            pthread_rwlock_unlock(&d->lock);
+            if (!cb) break;
+            if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
+            pthread_rwlock_wrlock(&d->lock);
+            if (found < d->cap_tickets && d->ticket_cbs[found] == cb) {
+                d->ticket_cbs[found]    = nil;
+                d->ticket_active[found] = 0u;
+                d->ticket_epochs[found] = 0ULL;
+                dev_advance_epoch_and_drain_locked(d);
+            }
+            pthread_rwlock_unlock(&d->lock);
         }
-        pthread_rwlock_unlock(&d->lock);
-        if (!cb) break;
-        if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
-        pthread_rwlock_wrlock(&d->lock);
-        if (found < d->cap_tickets && d->ticket_cbs[found] == cb) {
-            d->ticket_cbs[found]    = nil;
-            d->ticket_active[found] = 0u;
-            d->ticket_epochs[found] = 0ULL;
-            dev_advance_epoch_and_drain_locked(d);
-        }
-        pthread_rwlock_unlock(&d->lock);
     }
 }
 

@@ -40,11 +40,17 @@ int32_t  kont_gpu_dev_alloc_buf(kont_gpu_device_t *dev, uint64_t n_bytes, uint32
 
 /* Bind `[byte_off, byte_off + byte_len)` inside `file_path` as a zero-copy GPU
  * weight handle. Lazily opens/mmaps `file_path` (`MAP_SHARED`, read-only) and
- * chunk-maps via `newBufferWithBytesNoCopy:` without any file-format knowledge.
- * When `(byte_len & (1ULL << 63)) != 0`, acts as a read-locked `MADV_WILLNEED`
- * PTE-wiring advise sentinel over `[byte_off, byte_off + (byte_len & ~(1ULL<<63)))`
- * on an already-mapped file (returns 0 on success, < 0 on error).
- * Otherwise returns weight_id (`>= 0`) or `< 0` on error. */
+ * maps via `newBufferWithBytesNoCopy:` without any file-format knowledge.
+ * High-bit mode sentinels in `byte_len` (zero new FFI entry points):
+ *   - bit 63 (`1ULL << 63`): read-locked `MADV_WILLNEED` PTE-wiring advise over
+ *     `[byte_off, byte_off + (byte_len & ~(1ULL<<63)))` (returns 0 on success).
+ *   - bit 62 (`1ULL << 62`): bind a dedicated page-aligned zero-copy slice
+ *     covering ONLY `[align_down(byte_off), align_up(byte_off + len))` without
+ *     creating coarse 256 MiB overlapping chunks (recycles freed slice slots).
+ *   - bit 61 (`1ULL << 61`): epoch-quiesced unbind of dedicated weight handle
+ *     `wid = (uint32_t)byte_off`, quarantining while GPU tickets are in flight
+ *     and purging via `MTLPurgeableStateEmpty` once `completed_epoch >= retire_epoch`.
+ * Otherwise binds via coarse chunk map and returns weight_id (`>= 0`) or `< 0`. */
 int32_t  kont_gpu_dev_bind_file_range(kont_gpu_device_t *dev,
                                       const char *file_path,
                                       uint64_t byte_off,

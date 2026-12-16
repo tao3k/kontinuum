@@ -23,7 +23,8 @@
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object? force-object)
+        :std/sync/concurrent
+        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object? force-object object-revision)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Type. Record Symbol Bool element?)
         (only-in :clan/poo/mop
@@ -156,6 +157,20 @@
 (def current-capability-overrides (make-parameter '()))
 (def %cap-invoke-fast-cache (make-atomic-box (cons -1 #f)))
 (def %cap-pred-fast-cache   (make-atomic-box (cons -1 #f)))
+(def %verified-unreg-fallbacks (make-concurrent-table 32 eq? eq?-hash))
+
+(def (%verified-unregistered-fallback? fb) => :boolean
+  (if (not (object? fb))
+    #f
+    (let* ((rev (object-revision fb))
+           (hit (concurrent-table-ref %verified-unreg-fallbacks fb #f)))
+      (if (and (fixnum? hit) (fx= hit rev) (not (.@ fb registered?)))
+        #t
+        (let ((ok? (and (prototype-instance? UnregisteredCapabilitySlice. fb)
+                        (not (.@ fb registered?)))))
+          (when ok?
+            (concurrent-table-set! %verified-unreg-fallbacks fb (object-revision fb)))
+          ok?)))))
 
 ;; Soundness check for generation-guarded O(1) registered capability dispatch:
 ;; returns `#t` iff every method currently installed on `gf` is an unqualified
@@ -300,9 +315,7 @@
 
 (def (resolve-capability-slice (sname : :symbol) (fallback-unregistered #f))
   (when fallback-unregistered
-    (unless (and (object? fallback-unregistered)
-                 (prototype-instance? UnregisteredCapabilitySlice. fallback-unregistered)
-                 (not (.@ fallback-unregistered registered?)))
+    (unless (%verified-unregistered-fallback? fallback-unregistered)
       (error "resolve-capability-slice: fallback must be an unregistered UnregisteredCapabilitySlice. subtype"
              sname fallback-unregistered)))
   (or (active-capability-slice sname)

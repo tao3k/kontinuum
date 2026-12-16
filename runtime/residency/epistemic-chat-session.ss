@@ -189,8 +189,8 @@
          ;; `Q4_0_GPU` mode selection, PVM bank creation, Super32, and warmup (`[RED-NEG 59]`).
          (_topo  (when g (gpu-prog-has-recurrent? g)))
          (tenc   (make-metal-tape-encoder g))
-         (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
-                       (else (not (not enable-q4gpu?)))))
+         (use-q4 (and (not (graph-tape-has-range-submit-hook? tenc))
+                      (if (eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g) (not (not enable-q4gpu?)))))
          (c4stk  (create-c4-rewriter-stack))
          (_ssf   (c4-rewriter-stack-attach-superstage! c4stk tenc))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))

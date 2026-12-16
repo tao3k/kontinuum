@@ -6,7 +6,8 @@
 ;;; ZERO Metal/CUDA/C-FFI imports: packs 256B `kont_gpu_dispatch_t` POD records driven
 ;;; by POO `DispatchPolicy.` (`graph-dispatch-spec.ss` + `unified-wave-compiler.ss`).
 
-(import (only-in :clan/poo/object .def .o .@ .+ .call object-revision object-%state)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .def .o .@ .+ .call object-revision object-%state)
         (only-in :clan/poo/object/state make-object-state object-state-revision depend-on-state! invalidate-state!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         (only-in :tao3k/kontinuum/std/lease/dispatch-residency-governor
@@ -14,21 +15,15 @@
                  derive-adaptive-dispatch-policy default-dispatch-residency-governor)
         "graph-dispatch-spec.ss" "unified-wave-compiler.ss")
 
-(export
-  +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
-  +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+
-  DispatchPolicy. (struct-out graph-tape-encoder)
-  new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency!
-  graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
-  graph-tape-set-shortlist! graph-tape-clear-shortlist!
-  graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
-  graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook!
-  graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
-  graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf!
-  graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
-  graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg!
-  graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
-  graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range!)
+(export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
+        +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+ DispatchPolicy. (struct-out graph-tape-encoder)
+        new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency! graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
+        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
+        graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook! graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
+        graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
+        graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf! graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
+        graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
+        graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range-raw! graph-tape-submit-range!)
 
 (def +gpu-disp-bytes+ 256)
 (def +gpu-disp-tg+ 0) (def +gpu-disp-threads+ 1) (def +gpu-disp-indirect+ 2)
@@ -114,11 +109,14 @@
 (def (graph-tape-clear-op-rewriter! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-op-rewriter enc) #f))
 (def (graph-tape-set-post-op-hook! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-post-op-hook enc) (cons tag fn)))
 (def (graph-tape-clear-post-op-hook! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-post-op-hook enc) #f))
+(def +graph-tape-range-hooks+ (make-concurrent-table 16 eq? eq?-hash))
+(def (graph-tape-set-range-submit-hook! (enc : graph-tape-encoder) fn) (concurrent-table-set! +graph-tape-range-hooks+ enc fn))
+(def (graph-tape-clear-range-submit-hook! (enc : graph-tape-encoder)) (concurrent-table-delete! +graph-tape-range-hooks+ enc))
+(def (graph-tape-has-range-submit-hook? (enc : graph-tape-encoder)) (if (concurrent-table-ref +graph-tape-range-hooks+ enc #f) #t #f))
 (def (graph-tape-set-pre-submit-hook! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-pre-submit-hook enc) (cons tag fn)))
 (def (graph-tape-clear-pre-submit-hook! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-pre-submit-hook enc) #f))
 (def (graph-tape-run-pre-submit! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
-  (let ((psh (graph-tape-encoder-pre-submit-hook enc)))
-    (when psh ((cdr psh) enc op-start op-end B pos0 run-lm? akb))))
+  (let ((psh (graph-tape-encoder-pre-submit-hook enc))) (when psh ((cdr psh) enc op-start op-end B pos0 run-lm? akb))))
 (def (graph-tape-set-moe-rho-buf! (enc : graph-tape-encoder) (buf-id : :fixnum))
   (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-clear-moe-rho-buf! (enc : graph-tape-encoder))
@@ -792,8 +790,10 @@
                   (hash-put! ht (if non-dyadic? ekey dkey) tpl)
                   (values cp nd save-r))))))))))
 
+(def (graph-tape-submit-range-raw! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
+  (let-values (((tape nd save-r) (graph-tape-compile-or-patch-range! enc op-start op-end B pos0 (not (fx= run-lmhead 0)) akb)))
+    ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0))))
 (def (graph-tape-submit-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
-  (let ((lm? (not (fx= run-lmhead 0))))
+  (let ((lm? (not (fx= run-lmhead 0))) (rh (concurrent-table-ref +graph-tape-range-hooks+ enc #f)))
     (graph-tape-run-pre-submit! enc op-start op-end B pos0 lm? akb)
-    (let-values (((tape nd save-r) (graph-tape-compile-or-patch-range! enc op-start op-end B pos0 lm? akb)))
-      ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0)))))
+    (if rh (rh enc op-start op-end B pos0 run-lmhead akb) (graph-tape-submit-range-raw! enc op-start op-end B pos0 run-lmhead akb))))

@@ -13,6 +13,7 @@
         "objects"
         "host-os-probe"
         "host-uma-weight-profile"
+        "per-expert-sliced-residency"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"
