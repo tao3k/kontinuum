@@ -75,7 +75,7 @@
 
 (def (oracle-lineage-row-full-blocks (pos : :fixnum) (max-blks : :fixnum) (tpb : :fixnum))
   => :fixnum
-  (if (or (fx<= tpb 0) (fx< pos 0))
+  (if (or (fx<= tpb 0) (fx<= max-blks 0) (fx< pos 0))
     0
     (let ((full (fxquotient (fx+ pos 1) tpb)))
       (if (fx> full max-blks) max-blks full))))
@@ -87,19 +87,25 @@
                                 (max-blks : :fixnum)
                                 (tpb : :fixnum))
   => :fixnum
-  (let* ((fa (oracle-lineage-row-full-blocks (u32vector-ref pos-vec a) max-blks tpb))
-         (fb (oracle-lineage-row-full-blocks (u32vector-ref pos-vec b) max-blks tpb))
-         (lim (if (fx< fa fb) fa fb))
-         (oa (fx* a max-blks))
-         (ob (fx* b max-blks)))
-    (let lp ((k 0))
-      (if (fx>= k lim)
-        k
-        (let ((ba (s32vector-ref pt (fx+ oa k)))
-              (bb (s32vector-ref pt (fx+ ob k))))
-          (if (and (fx>= ba 0) (fx= ba bb))
-            (lp (fx+ k 1))
-            k))))))
+  (let ((n-pos (u32vector-length pos-vec))
+        (n-pt  (s32vector-length pt)))
+    (if (or (fx< a 0) (fx< b 0) (fx>= a n-pos) (fx>= b n-pos)
+            (fx<= max-blks 0) (fx<= tpb 0)
+            (fx> (fx* (fx+ (fxmax a b) 1) max-blks) n-pt))
+      0
+      (let* ((fa (oracle-lineage-row-full-blocks (u32vector-ref pos-vec a) max-blks tpb))
+             (fb (oracle-lineage-row-full-blocks (u32vector-ref pos-vec b) max-blks tpb))
+             (lim (if (fx< fa fb) fa fb))
+             (oa (fx* a max-blks))
+             (ob (fx* b max-blks)))
+        (let lp ((k 0))
+          (if (fx>= k lim)
+            k
+            (let ((ba (s32vector-ref pt (fx+ oa k)))
+                  (bb (s32vector-ref pt (fx+ ob k))))
+              (if (and (fx>= ba 0) (fx= ba bb))
+                (lp (fx+ k 1))
+                k))))))))
 
 (def (%lineage-cmp-rows (pt : :s32vector)
                         (pos-vec : :u32vector)
@@ -135,7 +141,9 @@
                                   (B : :fixnum)
                                   (max-blks : :fixnum)
                                   (tpb : :fixnum))
-  (if (or (fx< B 2) (fx> B 256) (fx<= max-blks 0) (not (fx= tpb 16)))
+  (if (or (fx< B 2) (fx> B 256) (fx<= max-blks 0) (not (fx= tpb 16))
+          (fx> B (u32vector-length pos-vec))
+          (fx> (fx* B max-blks) (s32vector-length pt)))
     (values #f 0 0 0 '#() '#())
     (let ((sorted (make-vector B 0)))
       (let lp ((i 0))
@@ -194,7 +202,7 @@
                     (let* ((cnt (if (fx< rem tg-rows) rem tg-rows))
                            (sh (if (fx< cnt 2)
                                  0
-                                 (let slp ((k 1)
+                                 (let slp ((k 2)
                                            (acc (oracle-lineage-lcp-blocks
                                                   pt pos-vec
                                                   (vector-ref sorted pos)
@@ -223,6 +231,7 @@
 
 (def (oracle-cuda-lineage-gqa-allowed? (flags : :integer) (batch-size : :fixnum))
   => :boolean
-  (and (not (= (bitwise-and flags 16777216) 0))
+  (and (>= flags 0)
+       (not (= (bitwise-and flags 16777216) 0))
        (fx>= batch-size 2)
        (fx<= batch-size 256)))

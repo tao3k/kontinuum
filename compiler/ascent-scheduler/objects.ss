@@ -254,7 +254,67 @@
     (make-ascent-scheduler
       sess res (make-atomic-box snap) (make-completion-fifo-gate 'ascent-scheduler-update))))
 
+(def (%validate-scheduler-row! rel row)
+  (unless (list? row)
+    (error "scheduler-update!: relation row must be a list" rel row))
+  (let ((unary? (memq rel '(hbm_pressure fact_invalidated))))
+    (unless (fx= (length row) (if unary? 1 2))
+      (error "scheduler-update!: relation row arity mismatch" rel row))
+    (for-each
+      (lambda (v)
+        (unless (fixnum? v)
+          (error "scheduler-update!: relation tuple elements must be fixnums" rel row)))
+      row)
+    (case rel
+      ((cont_status)
+       (let ((st (cadr row)))
+         (unless (or (fx= st +status-ready+)
+                     (fx= st +status-suspended+)
+                     (fx= st +status-pruned+))
+           (error "scheduler-update!: invalid cont_status code" row))))
+      ((block_tier)
+       (let ((tr (cadr row)))
+         (unless (or (fx= tr +tier-hbm+)
+                     (fx= tr +tier-dram+)
+                     (fx= tr +tier-rdma+))
+           (error "scheduler-update!: invalid block_tier code" row))))
+      ((hbm_pressure)
+       (let ((fl (car row)))
+         (unless (or (fx= fl 0) (fx= fl 1))
+           (error "scheduler-update!: invalid hbm_pressure flag" row))))
+      ((cont_overlap)
+       (let ((fl (cadr row)))
+         (unless (or (fx= fl 0) (fx= fl 1))
+           (error "scheduler-update!: invalid cont_overlap flag" row))))
+      ((cont_eta node_load cont_sla_slack)
+       (when (fx< (cadr row) 0)
+         (error "scheduler-update!: negative metric value rejected" rel row)))
+      ((node_cap)
+       (when (fx<= (cadr row) 0)
+         (error "scheduler-update!: node_cap must be positive" row)))
+      ((cont_kv cont_prefix node_prefix branch_fact_dep fact_invalidated cont_waits_on cont_lineage)
+       (void))
+      (else
+       (error "scheduler-update!: unknown scheduler EDB relation" rel)))))
+
+(def (%validate-scheduler-replacements! replacements)
+  (unless (list? replacements)
+    (error "scheduler-update!: replacements must be an alist" replacements))
+  (for-each
+    (lambda (entry)
+      (unless (and (pair? entry) (symbol? (car entry)) (list? (cdr entry)))
+        (error "scheduler-update!: malformed relation replacement entry" entry))
+      (let ((rel  (car entry))
+            (rows (cdr entry)))
+        (unless (memq rel '(cont_status cont_eta cont_kv cont_prefix block_tier hbm_pressure
+                            node_prefix node_load node_cap branch_fact_dep fact_invalidated
+                            cont_waits_on cont_sla_slack cont_overlap cont_lineage))
+          (error "scheduler-update!: unknown scheduler EDB relation" rel))
+        (for-each (lambda (row) (%validate-scheduler-row! rel row)) rows)))
+    replacements))
+
 (def (scheduler-update! (sched : ascent-scheduler) (replacements : :list))
+  (%validate-scheduler-replacements! replacements)
   (using (s sched :- ascent-scheduler)
     (with-completion-fifo-gate s.update-gate
       (relational-program-transaction! s.session replacements)
@@ -298,6 +358,9 @@
 ;;; Benchmark retained incremental Gerbil-Ascent session over N live cluster ticks.
 (def (benchmark-ascent-incremental-ticks (num-ticks : :fixnum := 40) (num-conts : :fixnum := 12))
   => :list
+  (when (or (fx<= num-ticks 0) (fx<= num-conts 0))
+    (error "benchmark-ascent-incremental-ticks: num-ticks and num-conts must be positive"
+           num-ticks num-conts))
   (let* ((sched (create-ascent-scheduler))
          (t0 (host-clock-now-s))
          (affine-total 0)

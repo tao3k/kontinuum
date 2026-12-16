@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "staged-json-wire-codec-and-still-ring-safety",
+  "name": "negative-offset-min-fixnum-or-ring-overflow-bypass",
+  "depth": 2,
+  "initial": {
+    "encodedCount": 1,
+    "activeBorrows": 0,
+    "ringCap": 4,
+    "rejectedWrites": 0,
+    "unsafeOverflow": false
+  },
+  "steps": [
+    {
+      "action": "encodeValid",
+      "state": {
+        "encodedCount": 2,
+        "activeBorrows": 1,
+        "ringCap": 4,
+        "rejectedWrites": 0,
+        "unsafeOverflow": false
+      }
+    },
+    {
+      "action": "buggy_write_negative_offset_wrong_type_or_overflow_ring",
+      "state": {
+        "encodedCount": 3,
+        "activeBorrows": 5,
+        "ringCap": 4,
+        "rejectedWrites": 0,
+        "unsafeOverflow": true
+      }
+    }
+  ]
+}

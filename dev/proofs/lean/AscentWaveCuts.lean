@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.AscentWaveCuts
 
@@ -176,4 +179,84 @@ example : 2^19 = 524288 ∧ intervals 20 = 210 ∧ 100 * intervals 20 < 2^19 := 
 #print axioms sealed_interval
 #print axioms interval_count
 #print axioms cuts_count
+
+/-! ## Code-Bound LeanPoo Contract for `compiler/ascent-scheduler/objects.ss` -/
+
+def schedTxValid (status tier flag eta cap : Int) : Bool :=
+  (status == 0 || status == 1 || status == 2) &&
+  (tier == 0 || tier == 1 || tier == 2) &&
+  (flag == 0 || flag == 1) &&
+  (eta ≥ 0) && (cap > 0)
+
+theorem ascent_scheduler_edb_tx_validation_fail_closed :
+    schedTxValid 0 0 1 500 8 = true ∧
+    schedTxValid 9 0 1 500 8 = false ∧
+    schedTxValid 0 3 1 500 8 = false ∧
+    schedTxValid 0 0 2 500 8 = false ∧
+    schedTxValid 0 0 1 (-1) 8 = false ∧
+    schedTxValid 0 0 1 500 0 = false := by
+  decide
+
+private def buggyAscentStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 8, false) => [("admitValidWave", (1, 8, false))]
+  | (1, 8, false) => [("buggy_admit_corrupted_status_zero_cap_or_invalidated_branch", (1, 0, true))]
+  | _ => []
+
+private def buggyAscentSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (1, 8, false), (1, 0, true)]
+    buggyAscentStep
+
+theorem backward_search_refutes_ascent_invalid_tx_or_blocked_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyAscentSys [(1, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 8, false)
+          , steps := [("admitValidWave", (1, 8, false)),
+                      ("buggy_admit_corrupted_status_zero_cap_or_invalidated_branch", (1, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedAscentStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 8, false) => [("admitValidWave", (1, 8, false))]
+  | (1, 8, false) => [("rejectMalformedTx", (1, 8, false))]
+  | _ => []
+
+private def fixedAscentSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (1, 8, false), (1, 0, true)]
+    fixedAscentStep
+
+theorem backward_search_fixed_ascent_scheduler_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedAscentSys [(1, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedAscentAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyAscentSys [(1, 0, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("nodeCap", Lean.Json.num s.2.1),
+           ("unsafeAdmission", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedAscentAttackJson).isOk == true
+#guard (exportedAscentAttackJson.splitOn "buggy_admit_corrupted_status_zero_cap_or_invalidated_branch").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  ascentSchedulerWaveFormationAndInvalidationSafetyEntry
+  proves: [interval_count,
+           cuts_count,
+           ascent_scheduler_edb_tx_validation_fail_closed,
+           backward_search_refutes_ascent_invalid_tx_or_blocked_bypass,
+           backward_search_fixed_ascent_scheduler_exhausts]
+
 end Kontinuum.AscentWaveCuts

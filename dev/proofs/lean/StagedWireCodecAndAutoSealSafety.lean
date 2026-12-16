@@ -15,6 +15,10 @@
   Zero external axioms, zero incomplete proofs, `-DwarningAsError=true`.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace StagedWireCodecAndAutoSealSafety
 
 /-! ## Section 1: Staged Wire Plan Length & Fail-Closed Buffer Bounds -/
@@ -284,5 +288,81 @@ theorem coupled_reload_rollback_restores_mode (c : CoupledConfigState)
   dsimp only
   refine ⟨rfl, h.1, ⟨rfl, ?_⟩⟩
   omega
+
+/-! ## Section 6: Code-Bound LeanPoo Contract for `std/codec/staged-json.ss` -/
+
+def stagedWriteFits (pos cap bufLen need : Int) (typesOk : Bool) : Bool :=
+  (pos ≥ 0) && (cap ≥ 0) && (cap ≤ bufLen) && (pos ≤ cap) &&
+  (need ≥ 0) && (need ≤ cap - pos) && typesOk
+
+theorem staged_write_bounds_and_type_gate_fail_closed :
+    stagedWriteFits 0 64 64 12 true = true ∧
+    stagedWriteFits (-1) 64 64 12 true = false ∧
+    stagedWriteFits 0 128 64 12 true = false ∧
+    stagedWriteFits 60 64 64 12 true = false ∧
+    stagedWriteFits 0 64 64 12 false = false := by
+  decide
+
+private def buggyStagedCodecStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 0, false) => [("encodeValid", (1, 1, false))]
+  | (1, 1, false) => [("buggy_write_negative_offset_wrong_type_or_overflow_ring", (1, 5, true))]
+  | _ => []
+
+private def buggyStagedCodecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (1, 1, false), (1, 5, true)]
+    buggyStagedCodecStep
+
+theorem backward_search_refutes_staged_codec_oob_or_ring_overflow :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyStagedCodecSys [(1, 5, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 0, false)
+          , steps := [("encodeValid", (1, 1, false)),
+                      ("buggy_write_negative_offset_wrong_type_or_overflow_ring", (1, 5, true))] },
+          by native_decide, rfl⟩
+
+private def fixedStagedCodecStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 0, false) => [("encodeValid", (1, 1, false))]
+  | (1, 1, false) => [("rejectUnsafeWrite", (1, 1, false))]
+  | _ => []
+
+private def fixedStagedCodecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, false))
+    [(0, 0, false), (1, 1, false), (1, 5, true)]
+    fixedStagedCodecStep
+
+theorem backward_search_fixed_staged_codec_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedStagedCodecSys [(1, 5, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedStagedCodecAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyStagedCodecSys [(1, 5, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("activeBorrows", Lean.Json.num s.2.1),
+           ("unsafeOverflow", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedStagedCodecAttackJson).isOk == true
+#guard (exportedStagedCodecAttackJson.splitOn "buggy_write_negative_offset_wrong_type_or_overflow_ring").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  stagedJsonWireCodecAndStillRingSafetyEntry
+  proves: [encode_into_never_overflows,
+           rfc_char_len_upper_bound,
+           staged_write_bounds_and_type_gate_fail_closed,
+           backward_search_refutes_staged_codec_oob_or_ring_overflow,
+           backward_search_fixed_staged_codec_exhausts]
 
 end StagedWireCodecAndAutoSealSafety

@@ -62,11 +62,14 @@
   (##still-copy (make-u8vector (fxmax 256 cap) 0)))
 
 (def (still-u8vector-copy (src : :u8vector) (start : :fixnum) (end : :fixnum)) => :u8vector
-  (let* ((len (fxmax 0 (fx- end start)))
-         (out (make-u8vector len 0)))
-    (when (fx> len 0)
-      (##subu8vector-move! src start end out 0))
-    (##still-copy out)))
+  (let ((slen (##u8vector-length src)))
+    (when (or (##fx< start 0) (##fx< end start) (##fx> end slen))
+      (error "still-u8vector-copy: slice out of range" start end slen))
+    (let* ((len (##fx- end start))
+           (out (make-u8vector len 0)))
+      (when (##fx> len 0)
+        (##subu8vector-move! src start end out 0))
+      (##still-copy out))))
 
 (def +hex-digits-u8+ (##still-copy (string->utf8 "0123456789abcdef")))
 (def +json-true-u8+  (##still-copy (json->u8vector #t)))
@@ -77,8 +80,10 @@
 
 (def (staged-write-raw-bytes! (dst : :u8vector) (pos : :fixnum) (cap : :fixnum)
                               (src : :u8vector)) => :fixnum
-  (let ((n (##u8vector-length src)))
-    (if (##fx> (##fx+ pos n) cap)
+  (let ((n (##u8vector-length src))
+        (dlen (##u8vector-length dst)))
+    (if (or (##fx< pos 0) (##fx< cap 0) (##fx> cap dlen) (##fx> pos cap)
+            (##fx> n (##fx- cap pos)))
       -1
       (begin
         (when (##fx> n 0)
@@ -93,26 +98,47 @@
   (staged-write-raw-bytes! dst pos cap (if b +json-true-u8+ +json-false-u8+)))
 
 (def (staged-fixnum-decimal-len (v : :fixnum)) => :fixnum
-  (let ((neg? (##fx< v 0)))
-    (let lp ((x (if neg? (##fx- 0 v) v)) (d 1))
+  (if (##fx< v 0)
+    ;; Peel one digit first so `most-negative-fixnum` never wraps on negation.
+    (let ((q (##fx- 0 (##fxquotient v 10))))
+      (if (##fx= q 0)
+        2
+        (let lp ((x q) (d 2))
+          (if (##fx< x 10)
+            (##fx+ d 1)
+            (lp (##fxquotient x 10) (##fx+ d 1))))))
+    (let lp ((x v) (d 1))
       (if (##fx< x 10)
-        (if neg? (##fx+ d 1) d)
+        d
         (lp (##fxquotient x 10) (##fx+ d 1))))))
 
 (def (staged-write-fixnum-decimal! (dst : :u8vector) (pos : :fixnum) (cap : :fixnum)
                                    (v : :fixnum)) => :fixnum
   (let* ((dlen (staged-fixnum-decimal-len v))
-         (end  (##fx+ pos dlen)))
-    (if (##fx> end cap)
+         (blen (##u8vector-length dst)))
+    (if (or (##fx< pos 0) (##fx< cap 0) (##fx> cap blen) (##fx> pos cap)
+            (##fx> dlen (##fx- cap pos)))
       -1
-      (let ((neg? (##fx< v 0)))
-        (when neg? (##u8vector-set! dst pos 45))
-        (let lp ((x (if neg? (##fx- 0 v) v)) (idx (##fx- end 1)))
-          (##u8vector-set! dst idx (##fx+ 48 (##fxremainder x 10)))
-          (let ((q (##fxquotient x 10)))
-            (if (##fx> q 0)
-              (lp q (##fx- idx 1))
-              end)))))))
+      (let ((end (##fx+ pos dlen)))
+        (if (##fx< v 0)
+          (let ((q (##fx- 0 (##fxquotient v 10)))
+                (r (##fx- 0 (##fxremainder v 10))))
+            (##u8vector-set! dst pos 45)
+            (##u8vector-set! dst (##fx- end 1) (##fx+ 48 r))
+            (if (##fx= q 0)
+              end
+              (let lp ((x q) (idx (##fx- end 2)))
+                (##u8vector-set! dst idx (##fx+ 48 (##fxremainder x 10)))
+                (let ((nq (##fxquotient x 10)))
+                  (if (##fx> nq 0)
+                    (lp nq (##fx- idx 1))
+                    end)))))
+          (let lp ((x v) (idx (##fx- end 1)))
+            (##u8vector-set! dst idx (##fx+ 48 (##fxremainder x 10)))
+            (let ((q (##fxquotient x 10)))
+              (if (##fx> q 0)
+                (lp q (##fx- idx 1))
+                end))))))))
 
 (def (%codepoint-utf8-len (cp : :fixnum)) => :fixnum
   (cond
@@ -137,55 +163,58 @@
 
 (def (staged-write-json-escaped-str! (dst : :u8vector) (pos : :fixnum) (cap : :fixnum)
                                      (s : :string)) => :fixnum
-  (let ((n (##string-length s)))
-    (let lp ((i 0) (p pos))
-      (if (##fx>= i n)
-        p
-        (let ((cp (##char->integer (##string-ref s i))))
-          (cond
-            ((and (##fx>= cp 32) (##fx< cp 128) (not (##fx= cp 34)) (not (##fx= cp 92)))
-             (if (##fx>= p cap) -1
-               (begin (##u8vector-set! dst p cp) (lp (##fx+ i 1) (##fx+ p 1)))))
-            ((or (##fx= cp 34) (##fx= cp 92) (##fx= cp 8) (##fx= cp 12)
-                 (##fx= cp 10) (##fx= cp 13) (##fx= cp 9))
-             (if (##fx> (##fx+ p 2) cap) -1
-               (begin
-                 (##u8vector-set! dst p 92)
-                 (##u8vector-set! dst (##fx+ p 1)
-                   (cond ((##fx= cp 34) 34) ((##fx= cp 92) 92) ((##fx= cp 8) 98)
-                         ((##fx= cp 12) 102) ((##fx= cp 10) 110) ((##fx= cp 13) 114) (else 116)))
-                 (lp (##fx+ i 1) (##fx+ p 2)))))
-            ((##fx< cp 32)
-             (if (##fx> (##fx+ p 6) cap) -1
-               (begin
-                 (##u8vector-set! dst p 92)
-                 (##u8vector-set! dst (##fx+ p 1) 117)
-                 (##u8vector-set! dst (##fx+ p 2) 48)
-                 (##u8vector-set! dst (##fx+ p 3) 48)
-                 (##u8vector-set! dst (##fx+ p 4) (##u8vector-ref +hex-digits-u8+ (##fxand (##fxarithmetic-shift-right cp 4) 15)))
-                 (##u8vector-set! dst (##fx+ p 5) (##u8vector-ref +hex-digits-u8+ (##fxand cp 15)))
-                 (lp (##fx+ i 1) (##fx+ p 6)))))
-            ((##fx< cp #x800)
-             (if (##fx> (##fx+ p 2) cap) -1
-               (begin
-                 (##u8vector-set! dst p (##fxior #xC0 (##fxarithmetic-shift-right cp 6)))
-                 (##u8vector-set! dst (##fx+ p 1) (##fxior #x80 (##fxand cp #x3F)))
-                 (lp (##fx+ i 1) (##fx+ p 2)))))
-            ((##fx< cp #x10000)
-             (if (##fx> (##fx+ p 3) cap) -1
-               (begin
-                 (##u8vector-set! dst p (##fxior #xE0 (##fxarithmetic-shift-right cp 12)))
-                 (##u8vector-set! dst (##fx+ p 1) (##fxior #x80 (##fxand (##fxarithmetic-shift-right cp 6) #x3F)))
-                 (##u8vector-set! dst (##fx+ p 2) (##fxior #x80 (##fxand cp #x3F)))
-                 (lp (##fx+ i 1) (##fx+ p 3)))))
-            (else
-             (if (##fx> (##fx+ p 4) cap) -1
-               (begin
-                 (##u8vector-set! dst p (##fxior #xF0 (##fxarithmetic-shift-right cp 18)))
-                 (##u8vector-set! dst (##fx+ p 1) (##fxior #x80 (##fxand (##fxarithmetic-shift-right cp 12) #x3F)))
-                 (##u8vector-set! dst (##fx+ p 2) (##fxior #x80 (##fxand (##fxarithmetic-shift-right cp 6) #x3F)))
-                 (##u8vector-set! dst (##fx+ p 3) (##fxior #x80 (##fxand cp #x3F)))
-                 (lp (##fx+ i 1) (##fx+ p 4)))))))))))
+  (let ((blen (##u8vector-length dst)))
+    (if (or (##fx< pos 0) (##fx< cap 0) (##fx> cap blen) (##fx> pos cap))
+      -1
+      (let ((n (##string-length s)))
+        (let lp ((i 0) (p pos))
+          (if (##fx>= i n)
+            p
+            (let ((cp (##char->integer (##string-ref s i))))
+              (cond
+                ((and (##fx>= cp 32) (##fx< cp 128) (not (##fx= cp 34)) (not (##fx= cp 92)))
+                 (if (##fx>= p cap) -1
+                   (begin (##u8vector-set! dst p cp) (lp (##fx+ i 1) (##fx+ p 1)))))
+                ((or (##fx= cp 34) (##fx= cp 92) (##fx= cp 8) (##fx= cp 12)
+                     (##fx= cp 10) (##fx= cp 13) (##fx= cp 9))
+                 (if (##fx> 2 (##fx- cap p)) -1
+                   (begin
+                     (##u8vector-set! dst p 92)
+                     (##u8vector-set! dst (##fx+ p 1)
+                       (cond ((##fx= cp 34) 34) ((##fx= cp 92) 92) ((##fx= cp 8) 98)
+                             ((##fx= cp 12) 102) ((##fx= cp 10) 110) ((##fx= cp 13) 114) (else 116)))
+                     (lp (##fx+ i 1) (##fx+ p 2)))))
+                ((##fx< cp 32)
+                 (if (##fx> 6 (##fx- cap p)) -1
+                   (begin
+                     (##u8vector-set! dst p 92)
+                     (##u8vector-set! dst (##fx+ p 1) 117)
+                     (##u8vector-set! dst (##fx+ p 2) 48)
+                     (##u8vector-set! dst (##fx+ p 3) 48)
+                     (##u8vector-set! dst (##fx+ p 4) (##u8vector-ref +hex-digits-u8+ (##fxand (##fxarithmetic-shift-right cp 4) 15)))
+                     (##u8vector-set! dst (##fx+ p 5) (##u8vector-ref +hex-digits-u8+ (##fxand cp 15)))
+                     (lp (##fx+ i 1) (##fx+ p 6)))))
+                ((##fx< cp #x800)
+                 (if (##fx> 2 (##fx- cap p)) -1
+                   (begin
+                     (##u8vector-set! dst p (##fxior #xC0 (##fxarithmetic-shift-right cp 6)))
+                     (##u8vector-set! dst (##fx+ p 1) (##fxior #x80 (##fxand cp #x3F)))
+                     (lp (##fx+ i 1) (##fx+ p 2)))))
+                ((##fx< cp #x10000)
+                 (if (##fx> 3 (##fx- cap p)) -1
+                   (begin
+                     (##u8vector-set! dst p (##fxior #xE0 (##fxarithmetic-shift-right cp 12)))
+                     (##u8vector-set! dst (##fx+ p 1) (##fxior #x80 (##fxand (##fxarithmetic-shift-right cp 6) #x3F)))
+                     (##u8vector-set! dst (##fx+ p 2) (##fxior #x80 (##fxand cp #x3F)))
+                     (lp (##fx+ i 1) (##fx+ p 3)))))
+                (else
+                 (if (##fx> 4 (##fx- cap p)) -1
+                   (begin
+                     (##u8vector-set! dst p (##fxior #xF0 (##fxarithmetic-shift-right cp 18)))
+                     (##u8vector-set! dst (##fx+ p 1) (##fxior #x80 (##fxand (##fxarithmetic-shift-right cp 12) #x3F)))
+                     (##u8vector-set! dst (##fx+ p 2) (##fxior #x80 (##fxand (##fxarithmetic-shift-right cp 6) #x3F)))
+                     (##u8vector-set! dst (##fx+ p 3) (##fxior #x80 (##fxand cp #x3F)))
+                     (lp (##fx+ i 1) (##fx+ p 4)))))))))))))
 
 ;; -------------------------------------------------------------------------
 ;; 2. Load-Time Partial-Evaluation Compiler Over `:std/encoding/json`
@@ -221,12 +250,28 @@
          i)
         (else (lp (fx+ i 1)))))))
 
+(def (%validate-slot-specs! slot-specs)
+  (unless (list? slot-specs)
+    (error "staged-json: slot-specs must be a list" slot-specs))
+  (let lp ((xs slot-specs) (seen '()))
+    (when (pair? xs)
+      (let ((entry (car xs)))
+        (unless (and (pair? entry) (symbol? (car entry)) (symbol? (cdr entry)))
+          (error "staged-json: malformed slot-spec entry" entry))
+        (when (memq (car entry) seen)
+          (error "staged-json: duplicate slot-spec name" (car entry)))
+        (slot-kind-symbol->code (cdr entry))
+        (lp (cdr xs) (cons (car entry) seen))))))
+
 ;; Scan `raw-u8` for ALL occurrences of all slot sentinels in exact left-to-right byte order.
 ;; Supports repeated slots across multi-frame SSE templates!
 (def (%compile-raw-u8-plan (codec-id : :symbol)
                            (format : :symbol)
                            (raw-u8 : :u8vector)
                            (slot-specs : :list))
+  (unless (or (eq? format 'json) (eq? format 'sse))
+    (error "staged-json: unsupported wire format" format))
+  (%validate-slot-specs! slot-specs)
   (let* ((k-slots (length slot-specs))
          (needles
            (let lp ((xs slot-specs) (idx 0) (acc '()))
@@ -326,29 +371,42 @@
          (h-idxs  (staged-json-plan-hole-slot-idxs plan))
          (h-kinds (staged-json-plan-hole-slot-kinds plan))
          (n-holes (##s64vector-length h-idxs))
-         (cap     (##u8vector-length dst))
-         (p0      (staged-write-raw-bytes! dst off cap (##vector-ref slices 0))))
-    (if (##fx< p0 0)
+         (n-slots (length (staged-json-plan-slot-names plan)))
+         (n-vals  (##vector-length vals))
+         (cap     (##u8vector-length dst)))
+    (if (or (##fx< off 0) (##fx> off cap) (##fx< n-vals n-slots))
       -1
-      (let lp ((h 0) (p p0))
-        (if (##fx>= h n-holes)
-          (##fx- p off)
-          (let* ((si   (:- (##s64vector-ref h-idxs h) :fixnum))
-                 (sk   (:- (##s64vector-ref h-kinds h) :fixnum))
-                 (v    (##vector-ref vals si))
-                 (p1   (cond
-                         ((##fx= sk +SLOT-KIND-STR+)  (staged-write-json-escaped-str! dst p cap v))
-                         ((##fx= sk +SLOT-KIND-FX+)   (staged-write-fixnum-decimal! dst p cap v))
-                         (else                        (staged-write-json-bool! dst p cap v)))))
-            (if (##fx< p1 0)
-              -1
-              (let ((p2 (staged-write-raw-bytes! dst p1 cap (##vector-ref slices (##fx+ h 1)))))
-                (if (##fx< p2 0) -1 (lp (##fx+ h 1) p2))))))))))
+      (let ((p0 (staged-write-raw-bytes! dst off cap (##vector-ref slices 0))))
+        (if (##fx< p0 0)
+          -1
+          (let lp ((h 0) (p p0))
+            (if (##fx>= h n-holes)
+              (##fx- p off)
+              (let* ((si (:- (##s64vector-ref h-idxs h) :fixnum))
+                     (sk (:- (##s64vector-ref h-kinds h) :fixnum)))
+                (if (or (##fx< si 0) (##fx>= si n-vals))
+                  -1
+                  (let* ((v  (##vector-ref vals si))
+                         (p1 (cond
+                               ((##fx= sk +SLOT-KIND-STR+)
+                                (if (string? v) (staged-write-json-escaped-str! dst p cap v) -1))
+                               ((##fx= sk +SLOT-KIND-FX+)
+                                (if (fixnum? v) (staged-write-fixnum-decimal! dst p cap v) -1))
+                               (else
+                                (if (boolean? v) (staged-write-json-bool! dst p cap v) -1)))))
+                    (if (##fx< p1 0)
+                      -1
+                      (let ((p2 (staged-write-raw-bytes! dst p1 cap (##vector-ref slices (##fx+ h 1)))))
+                        (if (##fx< p2 0) -1 (lp (##fx+ h 1) p2))))))))))))))
 
 (def (staged-plan-exact-byte-len (plan : staged-json-plan) (vals : :vector)) => :fixnum
   (let* ((h-idxs  (staged-json-plan-hole-slot-idxs plan))
          (h-kinds (staged-json-plan-hole-slot-kinds plan))
-         (n-holes (##s64vector-length h-idxs)))
+         (n-holes (##s64vector-length h-idxs))
+         (n-slots (length (staged-json-plan-slot-names plan)))
+         (n-vals  (##vector-length vals)))
+    (when (##fx< n-vals n-slots)
+      (error "staged-plan-exact-byte-len: insufficient slot values" n-vals n-slots))
     (let lp ((h 0) (acc (staged-json-plan-min-bytes plan)))
       (if (##fx>= h n-holes)
         acc
@@ -358,9 +416,15 @@
           (lp (##fx+ h 1)
               (##fx+ acc
                      (cond
-                       ((##fx= sk +SLOT-KIND-STR+)  (staged-escaped-string-byte-len v))
-                       ((##fx= sk +SLOT-KIND-FX+)   (staged-fixnum-decimal-len v))
-                       (else                        (staged-bool-byte-len v))))))))))
+                       ((##fx= sk +SLOT-KIND-STR+)
+                        (unless (string? v) (error "staged-json: expected string for str slot" si v))
+                        (staged-escaped-string-byte-len v))
+                       ((##fx= sk +SLOT-KIND-FX+)
+                        (unless (fixnum? v) (error "staged-json: expected fixnum for fx slot" si v))
+                        (staged-fixnum-decimal-len v))
+                       (else
+                        (unless (boolean? v) (error "staged-json: expected boolean for bool slot" si v))
+                        (staged-bool-byte-len v))))))))))
 
 (def (staged-plan-encode-u8 (plan : staged-json-plan) (vals : :vector)) => :u8vector
   (let* ((len (staged-plan-exact-byte-len plan vals))
@@ -468,6 +532,9 @@
 
 (def (still-wire-ring-create (slot-count : :fixnum := 16)
                              (slot-bytes : :fixnum := 4096))
+  (when (or (fx<= slot-count 0) (fx> slot-count 4096)
+            (fx<= slot-bytes 0) (fx> slot-bytes 16777216))
+    (error "still-wire-ring-create: invalid ring geometry" slot-count slot-bytes))
   (let* ((cap   (%ring-next-pow-two (fxmax 2 slot-count)))
          (msk   (fx- cap 1))
          (bytes (fxmax 256 slot-bytes))

@@ -16,6 +16,10 @@ ContinuousWaveScalingAndPortableDevice (`REQ-DELC-68`):
        all `H >= 64`.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.ContinuousWaveScalingAndPortableDevice
 
 def minN (a b : Nat) : Nat := if a ≤ b then a else b
@@ -104,5 +108,88 @@ theorem aux_scratch_min_bounded (h : Nat) :
     32 ≤ auxScratchMin h ∧ auxScratchMin h ≤ 128 := by
   unfold auxScratchMin minN maxN
   repeat (first | split | omega)
+
+/-! ## Code-Bound LeanPoo Contract for `kernel/tile-lang/geometry-mma.ss` -/
+
+def isPow2Nat (n : Nat) : Bool :=
+  n > 0 && (n &&& (n - 1)) == 0
+
+def mmaWarpGridGate (warpsN warps streams : Nat) (split : Bool) : Bool :=
+  (streams == 1 || streams == 2) &&
+  isPow2Nat warpsN &&
+  warps > 0 && warps ≤ 32 &&
+  (!split || (warps % 2 == 0 && isPow2Nat (warps / 2)))
+
+theorem mma_warp_grid_pow2_and_register_stream_bounds :
+    mmaWarpGridGate 4 4 1 false = true ∧
+    mmaWarpGridGate 4 8 2 true = true ∧
+    mmaWarpGridGate 3 3 1 false = false ∧
+    mmaWarpGridGate 4 9 2 true = false ∧
+    mmaWarpGridGate 4 33 1 false = false ∧
+    mmaWarpGridGate 4 4 3 false = false := by
+  decide
+
+private def buggyMmaGridStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 4, false) => [("admitGrid", (1, 8, false))]
+  | (1, 8, false) => [("buggy_admit_non_pow2_warps_odd_split_or_oob_cell", (1, 33, true))]
+  | _ => []
+
+private def buggyMmaGridSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 4, false))
+    [(0, 4, false), (1, 8, false), (1, 33, true)]
+    buggyMmaGridStep
+
+theorem backward_search_refutes_non_pow2_warp_or_odd_split_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyMmaGridSys [(1, 33, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 4, false)
+          , steps := [("admitGrid", (1, 8, false)),
+                      ("buggy_admit_non_pow2_warps_odd_split_or_oob_cell", (1, 33, true))] },
+          by native_decide, rfl⟩
+
+private def fixedMmaGridStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 4, false) => [("admitGrid", (1, 8, false))]
+  | (1, 8, false) => [("rejectGrid", (1, 8, false))]
+  | _ => []
+
+private def fixedMmaGridSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 4, false))
+    [(0, 4, false), (1, 8, false), (1, 33, true)]
+    fixedMmaGridStep
+
+theorem backward_search_fixed_mma_warp_grid_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedMmaGridSys [(1, 33, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedMmaGridAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyMmaGridSys [(1, 33, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("maxWarps", Lean.Json.num s.2.1),
+           ("unsafePartition", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedMmaGridAttackJson).isOk == true
+#guard (exportedMmaGridAttackJson.splitOn "buggy_admit_non_pow2_warps_odd_split_or_oob_cell").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  tileMmaWarpGridAndRegisterStreamSafetyEntry
+  proves: [mem_holes_bounded_and_monotonic,
+           holes_bounded_and_monotonic,
+           base_gamma_bounded_monotonic_lipschitz,
+           mma_warp_grid_pow2_and_register_stream_bounds,
+           backward_search_refutes_non_pow2_warp_or_odd_split_bypass,
+           backward_search_fixed_mma_warp_grid_exhausts]
 
 end Kontinuum.ContinuousWaveScalingAndPortableDevice

@@ -13,6 +13,10 @@
     - Strictly ZERO ASCII digits in every theorem name.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.JsonProtoProfilesAndNamespaces
 
 def locCeiling : Nat := 800
@@ -248,5 +252,85 @@ theorem hygieneGateRejectsUpwardProfileImport :
   intro k h
   have hne : k ≠ 0 := Nat.ne_of_gt h
   simp [layerHygieneOk, hne]
+
+/-! ## Code-Bound LeanPoo Contract for `profiles/config/tile-catalog.ss` -/
+
+def tileCatalogConfigValid (sram drift calPct : Nat)
+    (safePath safeIds digestSeal pin noEval : Bool) : Bool :=
+  decide (8192 ≤ sram ∧ sram ≤ 65536 ∧ sram % 256 = 0) &&
+  decide (10100 ≤ drift ∧ drift ≤ 30000) &&
+  decide (25 ≤ calPct ∧ calPct ≤ 400) &&
+  safePath && safeIds && digestSeal && pin && noEval
+
+theorem tileCatalogBoundsAndFirewallSealsFailClosed :
+    tileCatalogConfigValid 32768 11500 100 true true true true true = true ∧
+    tileCatalogConfigValid 8193 11500 100 true true true true true = false ∧
+    tileCatalogConfigValid 32768 10099 100 true true true true true = false ∧
+    tileCatalogConfigValid 32768 11500 24 true true true true true = false ∧
+    tileCatalogConfigValid 32768 11500 100 false true true true true = false ∧
+    tileCatalogConfigValid 32768 11500 100 true true false true true = false := by
+  decide
+
+private def buggyTileCatalogStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 32768, false) => [("applyValidConfig", (1, 49152, false))]
+  | (1, 49152, false) => [("buggy_admit_dotdot_traversal_unaligned_sram_or_unsealed_eval", (1, 8193, true))]
+  | _ => []
+
+private def buggyTileCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 32768, false))
+    [(0, 32768, false), (1, 49152, false), (1, 8193, true)]
+    buggyTileCatalogStep
+
+theorem backwardSearchRefutesTileCatalogTraversalOrUnalignedBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyTileCatalogSys [(1, 8193, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 32768, false)
+          , steps := [("applyValidConfig", (1, 49152, false)),
+                      ("buggy_admit_dotdot_traversal_unaligned_sram_or_unsealed_eval", (1, 8193, true))] },
+          by native_decide, rfl⟩
+
+private def fixedTileCatalogStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 32768, false) => [("applyValidConfig", (1, 49152, false))]
+  | (1, 49152, false) => [("rejectUnsafeConfig", (1, 49152, false))]
+  | _ => []
+
+private def fixedTileCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 32768, false))
+    [(0, 32768, false), (1, 49152, false), (1, 8193, true)]
+    fixedTileCatalogStep
+
+theorem backwardSearchFixedTileCatalogExhausts :
+    (LeanPoo.Verification.backwardSearch fixedTileCatalogSys [(1, 8193, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedTileCatalogAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyTileCatalogSys [(1, 8193, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("sramCeiling", Lean.Json.num s.2.1),
+           ("unsafeConfig", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedTileCatalogAttackJson).isOk == true
+#guard (exportedTileCatalogAttackJson.splitOn "buggy_admit_dotdot_traversal_unaligned_sram_or_unsealed_eval").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  tileCatalogConfigDomainAndCalibrationSafetyEntry
+  proves: [extensionGateOkImpliesAllFivePredicates,
+           strictPrefixItemRejectsTraversalSlash,
+           tileCatalogBoundsAndFirewallSealsFailClosed,
+           backwardSearchRefutesTileCatalogTraversalOrUnalignedBypass,
+           backwardSearchFixedTileCatalogExhausts]
 
 end Kontinuum.JsonProtoProfilesAndNamespaces

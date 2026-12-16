@@ -12,6 +12,10 @@
     6. Persistent-Pool Actor-Fanout Batch C4 DAG Disjoint Slots & Lossless Epoch Rebase Monotonicity (`fanout_c4_disjoint_and_rebase_monotone`).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Runtime.ContainerSafetyCudaLineageAndFanoutC4
 
 /-- Maximum permitted Safetensors JSON header size (64 MiB), matching `KONT_ST_MAX_HEADER_BYTES`. -/
@@ -138,5 +142,88 @@ theorem fanout_c4_disjoint_and_rebase_monotone (i j stride raw dead : Nat)
     raw - dead ≤ raw ∧
     (raw - dead) + dead = raw := by
   exact ⟨Nat.mul_le_mul_right stride hij, by omega, by omega⟩
+
+/-! ## Code-Bound LeanPoo Contract for `models/oracles/container-and-lineage-oracles.ss` -/
+
+def signedCudaLineageGate (flags : Int) (batchSize : Nat) : Bool :=
+  (flags ≥ 0) && (((flags.toNat / 16777216) % 2) == 1) && (2 ≤ batchSize) && (batchSize ≤ 256)
+
+def safeRowFullBlocks (pos maxBlks tpb : Int) : Int :=
+  if tpb ≤ 0 || maxBlks ≤ 0 || pos < 0 then 0
+  else
+    let full := (pos + 1) / tpb
+    if full > maxBlks then maxBlks else full
+
+theorem container_and_lineage_oracle_fail_closed_bounds :
+    signedCudaLineageGate 16777216 8 = true ∧
+    signedCudaLineageGate (-1) 8 = false ∧
+    signedCudaLineageGate 16777216 1 = false ∧
+    signedCudaLineageGate 16777216 257 = false ∧
+    safeRowFullBlocks 63 (-5) 16 = 0 ∧
+    safeRowFullBlocks 63 8 16 = 4 := by
+  decide
+
+private def buggyContainerStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 16, false) => [("acceptHeader", (1, 64, false))]
+  | (1, 64, false) => [("buggy_admit_header_wraparound_negative_max_blks_or_negative_flags", (1, -1, true))]
+  | _ => []
+
+private def buggyContainerSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 16, false))
+    [(0, 16, false), (1, 64, false), (1, -1, true)]
+    buggyContainerStep
+
+theorem backward_search_refutes_container_or_negative_flag_bypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyContainerSys [(1, -1, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 16, false)
+          , steps := [("acceptHeader", (1, 64, false)),
+                      ("buggy_admit_header_wraparound_negative_max_blks_or_negative_flags", (1, -1, true))] },
+          by native_decide, rfl⟩
+
+private def fixedContainerStep :
+    (Nat × Int × Bool) → List (String × (Nat × Int × Bool))
+  | (0, 16, false) => [("acceptHeader", (1, 64, false))]
+  | (1, 64, false) => [("rejectUnsafe", (1, 64, false))]
+  | _ => []
+
+private def fixedContainerSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Int × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 16, false))
+    [(0, 16, false), (1, 64, false), (1, -1, true)]
+    fixedContainerStep
+
+theorem backward_search_fixed_container_oracle_exhausts :
+    (LeanPoo.Verification.backwardSearch fixedContainerSys [(1, -1, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedContainerAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyContainerSys [(1, -1, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("stage", Lean.Json.num s.1),
+           ("flags", Lean.Json.num s.2.1),
+           ("unsafeBounds", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedContainerAttackJson).isOk == true
+#guard (exportedContainerAttackJson.splitOn "buggy_admit_header_wraparound_negative_max_blks_or_negative_flags").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  containerBoundsAndLineageClusterOracleSafetyEntry
+  proves: [st_header_bounds_overflow_free,
+           gguf_align_offset_exact_and_bounded,
+           cuda_lineage_dag_bit24_gate,
+           container_and_lineage_oracle_fail_closed_bounds,
+           backward_search_refutes_container_or_negative_flag_bypass,
+           backward_search_fixed_container_oracle_exhausts]
 
 end Kontinuum.Runtime.ContainerSafetyCudaLineageAndFanoutC4

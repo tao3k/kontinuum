@@ -54,6 +54,39 @@
    (turn-pin-catalog-snapshot       :boolean ProtoBool    #t)
    (zero-hot-path-eval              :boolean ProtoBool    #t)))
 
+(def (%safe-nonempty-symbol? sym) => :boolean
+  (if (and (symbol? sym)
+           (let* ((s (symbol->string sym))
+                  (n (string-length s)))
+             (and (fx> n 0)
+                  (fx<= n 128)
+                  (let lp ((i 0))
+                    (if (fx>= i n)
+                      #t
+                      (let ((c (char->integer (string-ref s i))))
+                        (if (or (fx<= c 32) (fx>= c 127)
+                                (fx= c 47) (fx= c 92))
+                          #f
+                          (lp (fx+ i 1)))))))))
+    #t
+    #f))
+
+(def (%has-dotdot-segment? s) => :boolean
+  (if (let ((n (string-length s)))
+        (let lp ((i 0) (seg-start 0))
+          (if (fx> i n)
+            #f
+            (if (or (fx= i n) (char=? (string-ref s i) #\/))
+              (let ((seg-len (fx- i seg-start)))
+                (if (and (fx= seg-len 2)
+                         (char=? (string-ref s seg-start) #\.)
+                         (char=? (string-ref s (fx+ seg-start 1)) #\.))
+                  #t
+                  (lp (fx+ i 1) (fx+ i 1))))
+              (lp (fx+ i 1) seg-start)))))
+    #t
+    #f))
+
 (def (%safe-catalog-dir-str? s) => :boolean
   (if (and (string? s)
            (fx<= (string-length s) 512)
@@ -62,9 +95,10 @@
                (if (fx>= i n)
                  #t
                  (let ((c (char->integer (string-ref s i))))
-                   (if (or (fx< c 32) (fx= c 127))
+                   (if (or (fx< c 32) (fx= c 127) (fx= c 92))
                      #f
-                     (lp (fx+ i 1))))))))
+                     (lp (fx+ i 1)))))))
+           (not (%has-dotdot-segment? s)))
     #t
     #f))
 
@@ -75,7 +109,8 @@
        (<= (exact->inexact v) 4.0)))
 
 (def (validate-tile-catalog-proto! proto)
-  (let ((plat-id (.@ proto target-platform-id))
+  (let ((prof-id (.@ proto profile-id))
+        (plat-id (.@ proto target-platform-id))
         (sram-b  (.@ proto max-sram-ceiling-bytes))
         (bdir    (.@ proto catalog-bundle-dir))
         (cn-fac  (.@ proto coalesced-narrow-factor))
@@ -86,11 +121,13 @@
         (seal?   (.@ proto require-bundle-digest-seal))
         (pin?    (.@ proto turn-pin-catalog-snapshot))
         (noev?   (.@ proto zero-hot-path-eval)))
-    (unless (and (symbol? plat-id)
-                 (fx> (string-length (symbol->string plat-id)) 0))
-      (error "TileCatalog: target-platform-id must be a non-empty symbol" plat-id))
-    (unless (and (fixnum? sram-b) (fx>= sram-b 8192) (fx<= sram-b 65536))
-      (error "TileCatalog: max-sram-ceiling-bytes violates [8192, 65536] hardware bound" sram-b))
+    (unless (%safe-nonempty-symbol? prof-id)
+      (error "TileCatalog: profile-id must be a safe non-empty symbol" prof-id))
+    (unless (%safe-nonempty-symbol? plat-id)
+      (error "TileCatalog: target-platform-id must be a safe non-empty symbol" plat-id))
+    (unless (and (fixnum? sram-b) (fx>= sram-b 8192) (fx<= sram-b 65536)
+                 (fx= (fxmodulo sram-b 256) 0))
+      (error "TileCatalog: max-sram-ceiling-bytes violates [8192, 65536] 256B-aligned hardware bound" sram-b))
     (unless (%safe-catalog-dir-str? bdir)
       (error "TileCatalog: catalog-bundle-dir must be a safe control-char-free path string" bdir))
     (unless (%valid-cal-factor? cn-fac)

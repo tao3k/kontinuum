@@ -52,6 +52,9 @@
   transparent: #t
   final: #t)
 
+(def (%mma-pow2? (n : :fixnum)) => :boolean
+  (and (fx> n 0) (fx= (fxand n (fx- n 1)) 0)))
+
 ;; Single Source of Truth admissibility predicate for Lean-4 subgroup MMA warp-grid
 ;; partition (`mma_warp_grid_{complete_and_unique_owner,disjoint}`).
 (def (mma-warp-grid-admissible? (bm : :fixnum) (bn : :fixnum) (bk : :fixnum)
@@ -60,8 +63,10 @@
                                 (mma-k : :fixnum := 8)
                                 warps-m-override: (wm-ovr #f)) => :boolean
   (if (and (fx> bm 0) (fx> bn 0) (fx> bk 0) (fx> warps 0)
+           (or (fx= streams 1) (fx= streams 2))
            (fx> mma-m 0) (fx> mma-n 0) (fx> mma-k 0)
-           (fx= (fxmodulo bk mma-k) 0))
+           (fx= (fxmodulo bk mma-k) 0)
+           (or (not wm-ovr) (and (fixnum? wm-ovr) (fx> wm-ovr 0))))
     (let* ((cells-m (fxquotient bm mma-m))
            (cells-n (fxquotient bn mma-n))
            (split?  (and (fx= streams 2) (fx= cells-m 1) (fx>= warps 8)))
@@ -77,6 +82,8 @@
            (tiles-n (if (fx> warps-n 0) (fxquotient cells-n warps-n) 0)))
       (and (fx> cells-m 0) (fx> cells-n 0)
            (fx> warps-m 0) (fx> warps-n 0)
+           (%mma-pow2? warps-n)
+           (or (not split?) (and (fx= (fxmodulo warps 2) 0) (%mma-pow2? eff-w)))
            (fx= (fx* warps-m warps-n) eff-w)
            (fx= (fx* warps-m (fx* tiles-m mma-m)) bm)
            (fx= (fx* warps-n (fx* tiles-n mma-n)) bn)))
@@ -95,6 +102,15 @@
                                        warps-m-override: wm-ovr)
       (error "make-mma-warp-grid: invalid subgroup MMA tile partition"
              bm bn bk warps streams wm-ovr))
+    (when (and acc-pfx
+               (not (and (list? acc-pfx)
+                         (fx= (length acc-pfx) 2)
+                         (string? (car acc-pfx))
+                         (fx> (string-length (car acc-pfx)) 0)
+                         (string? (cadr acc-pfx))
+                         (fx> (string-length (cadr acc-pfx)) 0))))
+      (error "make-mma-warp-grid: acc-prefixes must be a 2-element list of non-empty strings"
+             acc-pfx))
     (let* ((cells-m  (fxquotient bm mma-m))
            (cells-n  (fxquotient bn mma-n))
            (split?   (and (fx= streams 2) (fx= cells-m 1) (fx>= warps 8)))
@@ -127,16 +143,27 @@
 
 ;; Exact Lean 4 bijection helpers (`mma_warp_grid_{complete_and_unique_owner,disjoint}`)
 (def (mma-warp-grid-cell (g : mma-warp-grid) (sg : :fixnum) (lt-m : :fixnum) (lt-n : :fixnum))
-  (let ((wn (mma-warp-grid-warps-n g))
+  (let ((ew (mma-warp-grid-eff-warps g))
+        (wn (mma-warp-grid-warps-n g))
         (tm (mma-warp-grid-tiles-m g))
         (tn (mma-warp-grid-tiles-n g)))
+    (when (or (fx< sg 0) (fx>= sg ew)
+              (fx< lt-m 0) (fx>= lt-m tm)
+              (fx< lt-n 0) (fx>= lt-n tn))
+      (error "mma-warp-grid-cell: coordinate out of range" sg lt-m lt-n ew tm tn))
     (values (fx+ (fx* (fxquotient sg wn) tm) lt-m)
             (fx+ (fx* (fxmodulo sg wn) tn) lt-n))))
 
 (def (mma-warp-grid-owner (g : mma-warp-grid) (gm : :fixnum) (gn : :fixnum))
-  (let ((wn (mma-warp-grid-warps-n g))
-        (tm (mma-warp-grid-tiles-m g))
-        (tn (mma-warp-grid-tiles-n g)))
+  (let* ((wm (mma-warp-grid-warps-m g))
+         (wn (mma-warp-grid-warps-n g))
+         (tm (mma-warp-grid-tiles-m g))
+         (tn (mma-warp-grid-tiles-n g))
+         (cm (fx* wm tm))
+         (cn (fx* wn tn)))
+    (when (or (fx< gm 0) (fx>= gm cm)
+              (fx< gn 0) (fx>= gn cn))
+      (error "mma-warp-grid-owner: cell coordinate out of range" gm gn cm cn))
     (values (fx+ (fx* (fxquotient gm tm) wn) (fxquotient gn tn))
             (fxmodulo gm tm)
             (fxmodulo gn tn))))
@@ -385,11 +412,25 @@
          (split? (mma-warp-grid-split-warps? g))
          (row-b  (or row-base-ovr (if (fx= wm 1) '(u 0) 'sg_m))))
     (if split?
-      (let ((acc (car (mma-warp-grid-gate-accs g))))
+      (let* ((accs (mma-warp-grid-gate-accs g))
+             (g-stores
+               (apply append
+                 (map (lambda (ni)
+                        (let ((acc  (list-ref accs ni))
+                              (ncol (%mma-col-off 'sg_n ni mma-n)))
+                          (tile-ir-stmts L (mma-store ,acc ,cg-sram dst-stride ,ncol ,row-b))))
+                      (%iota-step tn 1))))
+             (u-stores
+               (apply append
+                 (map (lambda (ni)
+                        (let ((acc  (list-ref accs ni))
+                              (ncol (%mma-col-off 'sg_n ni mma-n)))
+                          (tile-ir-stmts L (mma-store ,acc ,cu-sram dst-stride ,ncol ,row-b))))
+                      (%iota-step tn 1)))))
         (tile-ir-stmts L
           (if (== is_u_sg (u 0))
-            ((mma-store ,acc ,cg-sram dst-stride sg_n ,row-b))
-            ((mma-store ,acc ,cu-sram dst-stride sg_n ,row-b)))))
+            ((splice g-stores))
+            ((splice u-stores)))))
       (let* ((gaccs (mma-warp-grid-gate-accs g))
              (uaccs (mma-warp-grid-up-accs g))
              (stores
@@ -432,7 +473,8 @@
                 (rows-per-tg : :fixnum)
                 (warps : :fixnum)
                 (quant-dtype : :symbol := 'q4_0))
-    (when (or (fx<= batch-m 0) (fx<= rows-per-tg 0) (fx<= warps 0))
-      (error "make-register-stream-plan: invalid geometry" batch-m rows-per-tg warps))
+    (when (or (fx<= batch-m 0) (fx<= rows-per-tg 0) (fx<= warps 0) (fx> warps 32)
+              (fx= (string-length (symbol->string quant-dtype)) 0))
+      (error "make-register-stream-plan: invalid geometry" batch-m rows-per-tg warps quant-dtype))
     (struct-instance-init! self
       batch-m rows-per-tg warps (fx* warps 32) 0 quant-dtype #t)))
