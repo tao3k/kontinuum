@@ -20,6 +20,7 @@
                  CapabilitySliceBase.
                  CapabilityRegistry.
                  current-capability-overrides
+                 materialize-capability-slice!
                  register-capability-slice!
                  unregister-capability-slice!
                  active-capability-slice
@@ -80,13 +81,40 @@
 
 (def +model-graph-family-slice-prefix+ "model-graph-family/")
 
+(def (%valid-arch-char? (c : :char)) => :boolean
+  (if (or (and (char>=? c #\a) (char<=? c #\z))
+          (and (char>=? c #\A) (char<=? c #\Z))
+          (and (char>=? c #\0) (char<=? c #\9))
+          (char=? c #\_)
+          (char=? c #\-)
+          (char=? c #\.))
+    #t
+    #f))
+
+(def (%valid-arch-string? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (if (or (fx<= n 0) (fx> n 128) (string=? s "unspecified")
+            (char=? (string-ref s 0) #\.))
+      #f
+      (let lp ((i 0))
+        (cond
+          ((fx>= i n) #t)
+          ((not (%valid-arch-char? (string-ref s i))) #f)
+          ((and (char=? (string-ref s i) #\.)
+                (fx< (fx+ i 1) n)
+                (char=? (string-ref s (fx+ i 1)) #\.))
+           #f)
+          (else (lp (fx+ i 1))))))))
+
 (def (%arch->sym arch)
   => :symbol
-  (:- (cond
-        ((symbol? arch) arch)
-        ((string? arch) (string->symbol arch))
-        (else (error "model-graph-family: expected symbol or string arch" arch)))
-      :symbol))
+  (let ((s (cond
+             ((symbol? arch) (symbol->string arch))
+             ((string? arch) arch)
+             (else (error "model-graph-family: expected symbol or string arch" arch)))))
+    (unless (%valid-arch-string? s)
+      (error "model-graph-family: invalid arch identifier" arch))
+    (string->symbol s)))
 
 (def (%arch->slice-name (arch-sym : :symbol))
   => :symbol
@@ -120,18 +148,27 @@
 
 (def (make-model-graph-family-capability arch %model-proto (%provider-id 'dynamic-model-family))
   (let ((%arch-sym (%arch->sym arch)))
-    (unless (and (object? %model-proto) (element? ModelGraphContract %model-proto))
-      (error "ModelGraphFamilyContract violation: invalid model-proto" %arch-sym %model-proto))
+    (unless (and (symbol? %provider-id)
+                 (fx> (string-length (symbol->string %provider-id)) 0))
+      (error "ModelGraphFamilyContract violation: provider-id must be non-empty symbol" %provider-id))
+    (unless (and (object? %model-proto)
+                 (element? ModelGraphContract %model-proto)
+                 (model-graph-contract-admissible? %model-proto))
+      (error "ModelGraphFamilyContract violation: invalid or inadmissible model-proto" %arch-sym %model-proto))
     (force-object %model-proto)
-    (.mix (.o slice-name:  (%arch->slice-name %arch-sym)
-              provider-id: %provider-id
-              registered?: #t
-              arch-symbol: %arch-sym
-              model-proto: %model-proto)
-          ModelGraphFamilyCap.)))
+    (let ((cap (.mix (.o slice-name:  (%arch->slice-name %arch-sym)
+                         provider-id: %provider-id
+                         registered?: #t
+                         arch-symbol: %arch-sym
+                         model-proto: %model-proto)
+                     ModelGraphFamilyCap.)))
+      (force-object cap)
+      cap)))
 
 (for-each force-object
-          (list QwenBase.
+          (list ModelGraphContract
+                ModelGraphFamilyContract
+                QwenBase.
                 Qwen2Profile.
                 Qwen3Profile.
                 Qwen35Profile.
@@ -139,6 +176,7 @@
                 GemmaBase.
                 Gemma4Profile.
                 ModelGraphFamilyCap.))
+(materialize-capability-slice! ModelGraphFamilyCap.)
 
 ;; Wait-free atomic registration gated by CLOS-MOP `contract-and`
 ;; (`register-capability-slice!` rejects malformed prototypes fail-closed).
@@ -183,6 +221,8 @@
 ;; Dynamic scoped override (`parameterize` + automatic unwind restoration;
 ;; CLOS `contract-and` validates `model-proto` before binding).
 (def (with-model-graph-family arch model-proto thunk (provider-id 'scoped-model-family))
+  (unless (procedure? thunk)
+    (error "with-model-graph-family: thunk must be a procedure" thunk))
   (let* ((arch-sym (%arch->sym arch))
          (slice    (%arch->slice-name arch-sym))
          (cap      (make-model-graph-family-capability arch-sym model-proto provider-id)))

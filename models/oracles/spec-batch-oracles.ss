@@ -45,40 +45,44 @@
                                   (max-seq-len : :fixnum)
                                   (draft-stride : :fixnum))
   (let ((n (vector-length reqs)))
-    (if (or (fx<= n 0) (fx> n 64) (fx<= max-batch 0) (fx<= max-seq-len 0))
+    (if (or (fx<= n 0) (fx> n 64) (fx<= max-batch 0) (fx<= max-seq-len 0) (fx< draft-stride 0))
       #f
-      (let ((row-cap (if (fx< draft-stride 15) (fxmax 0 draft-stride) 15))
+      (let ((row-cap (if (fx< draft-stride 15) draft-stride 15))
             (eff-w (make-vector n 0))
             (row-off (make-vector n 0)))
         (let lp ((r 0) (total 0))
           (if (fx>= r n)
             (vector eff-w row-off total)
-            (let* ((req (vector-ref reqs r))
-                   (cur-pos (vector-ref req 0))
-                   (req-w   (vector-ref req 1))
-                   (unsat?  (vector-ref req 2))
-                   (null-d? (vector-ref req 3)))
-              (cond
-               ((or (fx< cur-pos 0) (fx>= cur-pos max-seq-len))
-                #f)
-               (unsat?
-                (vector-set! eff-w r 0)
-                (vector-set! row-off r 0)
-                (lp (fx+ r 1) total))
-               (else
-                (let* ((rest (fx- (fx- n 1) r))
-                       (min-needed (fx+ total (fx+ 1 rest))))
-                  (if (fx> min-needed max-batch)
-                    #f
-                    (let* ((avail-w (fx- max-batch min-needed))
-                           (max-seq-w (fx- (fx- max-seq-len 1) cur-pos))
-                           (w0 (if null-d? 0 (fxmax 0 req-w)))
-                           (w1 (fxmin w0 row-cap))
-                           (w2 (fxmin w1 max-seq-w))
-                           (w3 (fxmin w2 avail-w)))
-                      (vector-set! eff-w r w3)
-                      (vector-set! row-off r total)
-                      (lp (fx+ r 1) (fx+ total (fx+ 1 w3)))))))))))))))
+            (let ((req (vector-ref reqs r)))
+              (if (not (and (vector? req) (fx>= (vector-length req) 4)
+                            (fixnum? (vector-ref req 0))
+                            (fixnum? (vector-ref req 1))))
+                #f
+                (let* ((cur-pos (vector-ref req 0))
+                       (req-w   (vector-ref req 1))
+                       (unsat?  (vector-ref req 2))
+                       (null-d? (vector-ref req 3)))
+                  (cond
+                   ((or (fx< cur-pos 0) (fx>= cur-pos max-seq-len) (fx< req-w 0))
+                    #f)
+                   (unsat?
+                    (vector-set! eff-w r 0)
+                    (vector-set! row-off r 0)
+                    (lp (fx+ r 1) total))
+                   (else
+                    (let* ((rest (fx- (fx- n 1) r))
+                           (min-needed (fx+ total (fx+ 1 rest))))
+                      (if (fx> min-needed max-batch)
+                        #f
+                        (let* ((avail-w (fx- max-batch min-needed))
+                               (max-seq-w (fx- (fx- max-seq-len 1) cur-pos))
+                               (w0 (if null-d? 0 req-w))
+                               (w1 (fxmin w0 row-cap))
+                               (w2 (fxmin w1 max-seq-w))
+                               (w3 (fxmin w2 avail-w)))
+                          (vector-set! eff-w r w3)
+                          (vector-set! row-off r total)
+                          (lp (fx+ r 1) (fx+ total (fx+ 1 w3)))))))))))))))))
 
 ;; Exact 64-bit safe `keep_blks = ceil((cur_pos + accepted) / tpb)` oracle
 ;; matching `csrc/core/spec_batch.c:317-318`.
@@ -112,6 +116,21 @@
 ;; `merge-rules` is a list of `(a b rank merged)` 4-tuples. Repeatedly merges
 ;; the leftmost adjacent pair with strictly lowest rank until no merge applies.
 (def (oracle-bpe-greedy-merge (ids-list : :list) (merge-rules : :list)) => :list
+  (for-each
+    (lambda (id)
+      (unless (fixnum? id)
+        (error "oracle-bpe-greedy-merge: token id must be fixnum" id)))
+    ids-list)
+  (for-each
+    (lambda (rule)
+      (unless (and (list? rule) (fx= (length rule) 4)
+                   (fixnum? (car rule))
+                   (fixnum? (cadr rule))
+                   (fixnum? (caddr rule))
+                   (fx>= (caddr rule) 0)
+                   (fixnum? (cadddr rule)))
+        (error "oracle-bpe-greedy-merge: invalid merge rule" rule)))
+    merge-rules)
   (let ((lookup-merge
          (lambda (a b)
            (let lp ((rs merge-rules))
@@ -160,9 +179,12 @@
       (let lp ((i 0))
         (if (fx>= i n)
           #t
-          (let ((ch (string-ref fname i)))
+          (let* ((ch (string-ref fname i))
+                 (code (char->integer ch)))
             (cond
-             ((or (char=? ch #\/) (char=? ch #\\)) #f)
+             ((or (fx< code 32) (fx= code 127)
+                  (char=? ch #\/) (char=? ch #\\) (char=? ch #\:))
+              #f)
              ((and (char=? ch #\.)
                    (fx< (fx+ i 1) n)
                    (char=? (string-ref fname (fx+ i 1)) #\.))
@@ -177,7 +199,8 @@
   (if (or (<= alignment 0)
           (> alignment 4096)
           (not (= (bitwise-and alignment (- alignment 1)) 0))
-          (< pos 0))
+          (< pos 0)
+          (< file-size 0))
     -1
     (let* ((rem (- alignment 1))
            (aligned (bitwise-and (+ pos rem) (bitwise-not rem))))
@@ -206,8 +229,10 @@
 (def (oracle-plas-step (progs : :vector)
                        (token-budget : :fixnum)
                        (use-plas? : :boolean))
+  (unless (fx>= token-budget 0)
+    (error "oracle-plas-step: token-budget must be non-negative" token-budget))
   (let* ((n (vector-length progs))
-         (eff-budget (fxmin (fxmax 0 token-budget) n))
+         (eff-budget (fxmin token-budget n))
          (next (make-vector n #f))
          (chosen (make-vector n #f))
          (better?
@@ -223,6 +248,12 @@
     (let cp ((i 0))
       (when (fx< i n)
         (let ((e (vector-ref progs i)))
+          (unless (and (vector? e) (fx= (vector-length e) 5)
+                       (integer? (vector-ref e 1))
+                       (integer? (vector-ref e 2)) (>= (vector-ref e 2) 0)
+                       (integer? (vector-ref e 3)) (>= (vector-ref e 3) 0)
+                       (integer? (vector-ref e 4)) (>= (vector-ref e 4) 0))
+            (error "oracle-plas-step: malformed program descriptor" i e))
           (vector-set! next i
             (vector (vector-ref e 0) (vector-ref e 1) (vector-ref e 2)
                     (vector-ref e 3) (vector-ref e 4))))

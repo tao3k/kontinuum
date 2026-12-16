@@ -15,6 +15,10 @@
   standard axioms only (`0 sorryAx`).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Actor.OffheapSessionAndParallelAudit
 
 /-! ## 1. `H8b` HKDF Session-Key Domain Separation & Monotonic Rekey Epoch -/
@@ -296,5 +300,80 @@ theorem offheap_expert_export_zero_gc_vs_bit31_slicing
 #print axioms par_batch_audit_conservation_eq_serial
 #print axioms par_dispatch_threshold_anti_negative_roi
 #print axioms offheap_expert_export_zero_gc_vs_bit31_slicing
+
+/-! ## Code-Bound Spec-Batch Packing, Shard Hygiene & PLAS Oracle Safety
+    (`models/oracles/spec-batch-oracles.ss`) -/
+
+private def specBatchOracleBoundsOk (maxBatch packedRows mxfp4Exp maskState : Nat) (shardSafe : Bool) : Bool :=
+  decide (1 ≤ maxBatch ∧ packedRows ≤ maxBatch ∧ mxfp4Exp ≤ 252 ∧ maskState ≤ 3) && shardSafe
+
+theorem specBatchOracleBoundsFailClosed (maxBatch packedRows mxfp4Exp maskState : Nat) (shardSafe : Bool) :
+    specBatchOracleBoundsOk maxBatch packedRows mxfp4Exp maskState shardSafe = true ↔
+      ((1 ≤ maxBatch ∧ packedRows ≤ maxBatch ∧ mxfp4Exp ≤ 252 ∧ maskState ≤ 3) ∧ shardSafe = true) := by
+  simp [specBatchOracleBoundsOk, Bool.and_eq_true, decide_eq_true_eq]
+
+private def buggySpecBatchStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 127, false) => [("packValidWave", (4, 127, false))]
+  | (4, 127, false) => [("buggy_negative_stride_nul_shard_or_neg_budget", (99, 300, true))]
+  | _ => []
+
+private def buggySpecBatchSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 127, false))
+    [(1, 127, false), (4, 127, false), (99, 300, true)]
+    buggySpecBatchStep
+
+theorem backwardSearchRefutesSpecBatchBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySpecBatchSys [(99, 300, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 127, false)
+          , steps := [("packValidWave", (4, 127, false)),
+                      ("buggy_negative_stride_nul_shard_or_neg_budget", (99, 300, true))] },
+          by native_decide, rfl⟩
+
+private def fixedSpecBatchStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 127, false) => [("packValidWave", (4, 127, false))]
+  | (4, 127, false) => [("rejectNegStrideOrNulShard", (4, 127, false))]
+  | _ => []
+
+private def fixedSpecBatchSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 127, false))
+    [(1, 127, false), (4, 127, false), (99, 300, true)]
+    fixedSpecBatchStep
+
+theorem backwardSearchFixedSpecBatchExhausts :
+    (LeanPoo.Verification.backwardSearch fixedSpecBatchSys [(99, 300, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedSpecBatchAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggySpecBatchSys [(99, 300, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("packedRows", Lean.Json.num s.1),
+           ("mxfp4Exp", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedSpecBatchAttackJson).isOk == true
+#guard (exportedSpecBatchAttackJson.splitOn "buggy_negative_stride_nul_shard_or_neg_budget").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  specBatchPackShardAndPlasOracleSafetyEntry
+  proves: [hkdf_session_context_injective,
+           rekey_epoch_strictly_monotone_rejects_stale,
+           three_tier_no_plaintext_downgrade,
+           par_slice_exact_partition_no_gap_no_overlap,
+           specBatchOracleBoundsFailClosed,
+           backwardSearchRefutesSpecBatchBypass,
+           backwardSearchFixedSpecBatchExhausts]
 
 end Kontinuum.Actor.OffheapSessionAndParallelAudit

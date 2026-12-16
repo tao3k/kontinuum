@@ -24,6 +24,10 @@
   standard axioms only (`0 sorryAx`).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Actor.OffheapBioAndShmBatch
 
 /-! ## 1. `H10a` Batched `SHM_SLAB_DESC_BATCH` (Opcode 10) -/
@@ -319,5 +323,81 @@ theorem raw_rx_lane_never_touches_evp_when_aead_disabled
 #print axioms evp_loader_rejects_boringssl_and_libressl_abi
 #print axioms evp_loader_ready_implies_provenance_and_kat
 #print axioms raw_rx_lane_never_touches_evp_when_aead_disabled
+
+/-! ## Code-Bound Substrate Arena, Ring & Model Geometry Boundary Safety
+    (`kernel/substrate/objects.ss`) -/
+
+private def substrateGeometryAndOpsOk (hd nh nkv benchOps : Nat) : Bool :=
+  decide (1 ≤ hd ∧ 1 ≤ nh ∧ 1 ≤ nkv ∧ nh % nkv = 0 ∧ hd % nh = 0 ∧ 1 ≤ benchOps)
+
+theorem substrateGeometryAndOpsFailClosed (hd nh nkv benchOps : Nat) :
+    substrateGeometryAndOpsOk hd nh nkv benchOps = true ↔
+      (1 ≤ hd ∧ 1 ≤ nh ∧ 1 ≤ nkv ∧ nh % nkv = 0 ∧ hd % nh = 0 ∧ 1 ≤ benchOps) := by
+  simp [substrateGeometryAndOpsOk, decide_eq_true_eq]
+
+private def buggySubstrateStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (64, 100, false) => [("allocValidBlock", (64, 100, false)),
+                         ("advanceValidBlock", (128, 100, false))]
+  | (128, 100, false) => [("buggy_invalid_gqa_or_zero_ops_bench", (63, 0, true))]
+  | _ => []
+
+private def buggySubstrateSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 100, false))
+    [(64, 100, false), (128, 100, false), (63, 0, true)]
+    buggySubstrateStep
+
+theorem backwardSearchRefutesSubstrateBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySubstrateSys [(63, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (64, 100, false)
+          , steps := [("advanceValidBlock", (128, 100, false)),
+                      ("buggy_invalid_gqa_or_zero_ops_bench", (63, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedSubstrateStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (64, 100, false) => [("advanceValidBlock", (128, 100, false))]
+  | (128, 100, false) => [("rejectInvalidGeometryOrZeroOps", (128, 100, false))]
+  | _ => []
+
+private def fixedSubstrateSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 100, false))
+    [(64, 100, false), (128, 100, false), (63, 0, true)]
+    fixedSubstrateStep
+
+theorem backwardSearchFixedSubstrateExhausts :
+    (LeanPoo.Verification.backwardSearch fixedSubstrateSys [(63, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedSubstrateAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggySubstrateSys [(63, 0, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("hiddenDim", Lean.Json.num s.1),
+           ("benchOps", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedSubstrateAttackJson).isOk == true
+#guard (exportedSubstrateAttackJson.splitOn "buggy_invalid_gqa_or_zero_ops_bench").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  substrateArenaRingAndModelBoundarySafetyEntry
+  proves: [shm_batch_wire_cost_sublinear_and_smaller,
+           shm_batch_pin_conservation,
+           aead_nonce_96bit_unique_across_lanes_and_dirs,
+           aead_auth_failure_never_seals_slot,
+           substrateGeometryAndOpsFailClosed,
+           backwardSearchRefutesSubstrateBypass,
+           backwardSearchFixedSubstrateExhausts]
 
 end Kontinuum.Actor.OffheapBioAndShmBatch

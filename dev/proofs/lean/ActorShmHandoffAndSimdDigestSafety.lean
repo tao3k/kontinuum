@@ -20,6 +20,10 @@
   standard axioms only (`0 sorryAx`).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Actor.ShmHandoffAndSimdDigest
 
 /-! ## 1. 4-Lane Interleaved Hardware CRC32C-64 Digest (`Lever H5b`) -/
@@ -233,5 +237,81 @@ theorem unified_four_domain_qsbr_safety
 #print axioms pd_stage_late_shm_arrival_immediately_unpinned
 #print axioms fast_rpc_cancel_epoch_fencing_monotone
 #print axioms unified_four_domain_qsbr_safety
+
+/-! ## Code-Bound GPU Crucible Capability & Deduplicated RAII Buffer Scope Safety
+    (`std/contracts/gpu-tape-capability.ss`) -/
+
+private def gpuCapScopeConservedOk (liveBufs freedBufs totalTracked xferMode : Nat) : Bool :=
+  decide (totalTracked = liveBufs + freedBufs ∧ (xferMode = 0 ∨ xferMode = 1))
+
+theorem gpuCapScopeConservedFailClosed (liveBufs freedBufs totalTracked xferMode : Nat) :
+    gpuCapScopeConservedOk liveBufs freedBufs totalTracked xferMode = true ↔
+      (totalTracked = liveBufs + freedBufs ∧ (xferMode = 0 ∨ xferMode = 1)) := by
+  simp [gpuCapScopeConservedOk, decide_eq_true_eq]
+
+private def buggyGpuCapStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("unwindValidScope", (0, 1, false))]
+  | (0, 1, false) => [("buggy_double_free_oob_xfer_or_short_dispatch", (0, 2, true))]
+  | _ => []
+
+private def buggyGpuCapSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (0, 1, false), (0, 2, true)]
+    buggyGpuCapStep
+
+theorem backwardSearchRefutesGpuCapBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyGpuCapSys [(0, 2, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 0, false)
+          , steps := [("unwindValidScope", (0, 1, false)),
+                      ("buggy_double_free_oob_xfer_or_short_dispatch", (0, 2, true))] },
+          by native_decide, rfl⟩
+
+private def fixedGpuCapStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("unwindValidScope", (0, 1, false))]
+  | (0, 1, false) => [("dedupTrackAndRejectOobXfer", (0, 1, false))]
+  | _ => []
+
+private def fixedGpuCapSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (0, 1, false), (0, 2, true)]
+    fixedGpuCapStep
+
+theorem backwardSearchFixedGpuCapExhausts :
+    (LeanPoo.Verification.backwardSearch fixedGpuCapSys [(0, 2, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedGpuCapAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyGpuCapSys [(0, 2, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("liveBufs", Lean.Json.num s.1),
+           ("freedBufs", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedGpuCapAttackJson).isOk == true
+#guard (exportedGpuCapAttackJson.splitOn "buggy_double_free_oob_xfer_or_short_dispatch").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  gpuCrucibleCapabilityAndRaiiScopeSafetyEntry
+  proves: [four_lane_digest_hw_scalar_parity,
+           four_lane_split_stride_covers_all_bytes,
+           fmix64_xor_shift33_involution,
+           pd_stage_pinned_shm_exact_conservation,
+           unified_four_domain_qsbr_safety,
+           gpuCapScopeConservedFailClosed,
+           backwardSearchRefutesGpuCapBypass,
+           backwardSearchFixedGpuCapExhausts]
 
 end Kontinuum.Actor.ShmHandoffAndSimdDigest

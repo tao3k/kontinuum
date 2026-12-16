@@ -85,6 +85,16 @@
 
 (def (make-gpu-crucible-capability
        (id : :symbol) %is-healthy %compile-pso! %buf-alloc! %buf-free! %buf-xfer! %dispatch-batch!)
+  (when (or (fx= (string-length (symbol->string id)) 0)
+            (eq? id 'unregistered))
+    (error "make-gpu-crucible-capability: invalid provider id" id))
+  (unless (and (procedure? %is-healthy)
+               (procedure? %compile-pso!)
+               (procedure? %buf-alloc!)
+               (procedure? %buf-free!)
+               (procedure? %buf-xfer!)
+               (procedure? %dispatch-batch!))
+    (error "make-gpu-crucible-capability: all 6 capability handlers must be procedures" id))
   (.mix (.o provider-id:     id
             registered?:     #t
             is-healthy:      %is-healthy
@@ -128,8 +138,9 @@
     (let ((bx (gpu-cap-buf-scope-ids-box scope)))
       (let lp ()
         (let ((old (atomic-box-ref bx (memory-order acquire))))
-          (unless (eq? (atomic-box-compare-and-swap! bx old (cons buf-id old) (memory-order acquire-release)) old)
-            (lp))))))
+          (unless (and (list? old) (memv buf-id old))
+            (unless (eq? (atomic-box-compare-and-swap! bx old (cons buf-id old) (memory-order acquire-release)) old)
+              (lp)))))))
   buf-id)
 
 (def (gpu-cap-scope-live-count (scope : gpu-cap-buf-scope)) => :fixnum
@@ -151,6 +162,8 @@
           (lp (cdr xs) (if (fx= rc 0) (fx+ freed 1) freed)))))))
 
 (def (with-gpu-cap-buf-scope thunk)
+  (unless (procedure? thunk)
+    (error "with-gpu-cap-buf-scope: thunk must be a procedure" thunk))
   (let ((scope (new-gpu-cap-buf-scope)))
     (unwind-protect
       (parameterize ((current-gpu-cap-buf-scope scope))
@@ -167,8 +180,11 @@
   (fx= (gpu-cap-is-healthy) 1))
 
 (def (gpu-cap-compile-pso! (msl-src : :string) (fn-name : :string)) => :fixnum
-  (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'compile-pso! msl-src fn-name)))
-    (if (fixnum? r) r -2)))
+  (if (or (fx= (string-length msl-src) 0)
+          (fx= (string-length fn-name) 0))
+    -2
+    (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'compile-pso! msl-src fn-name)))
+      (if (fixnum? r) r -2))))
 
 (def (gpu-cap-buf-alloc! (byte-len : :integer)) => :fixnum
   (if (> byte-len 0)
@@ -184,13 +200,22 @@
     -1))
 
 (def (gpu-cap-buf-xfer! (buf-id : :fixnum) (byte-off : :integer) vec (byte-len : :integer) (is-write : :fixnum)) => :fixnum
-  (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'buf-xfer!
-                                             buf-id byte-off vec byte-len is-write)))
-    (if (fixnum? r) r -1)))
+  (if (or (fx< buf-id 0)
+          (< byte-off 0)
+          (<= byte-len 0)
+          (not (or (fx= is-write 0) (fx= is-write 1))))
+    -1
+    (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'buf-xfer!
+                                               buf-id byte-off vec byte-len is-write)))
+      (if (fixnum? r) r -1))))
 
 (def (gpu-cap-cb-dispatch-batch! (ops-u32 : :u32vector) (n-ops : :fixnum) (iters : :fixnum)) => :integer
-  (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'dispatch-batch!
-                                             ops-u32 n-ops iters)))
-    (if (integer? r) r 0)))
+  (if (or (fx<= n-ops 0)
+          (fx<= iters 0)
+          (fx< (u32vector-length ops-u32) (fx* n-ops 32)))
+    0
+    (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'dispatch-batch!
+                                               ops-u32 n-ops iters)))
+      (if (integer? r) r 0))))
 
 (for-each materialize-capability-slice! (list GpuCrucibleCap. UnregisteredGpuCrucibleCap.))

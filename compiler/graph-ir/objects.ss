@@ -77,6 +77,8 @@
 ;;; Construct an N-layer Transformer Decode Compute Graph IR (7*N + 4 typed nodes).
 (def (make-transformer-decode-graph (n-layers : :fixnum := 8))
   => compute-graph
+  (unless (fx>= n-layers 0)
+    (error "make-transformer-decode-graph: n-layers must be non-negative" n-layers))
   (let ((nodes '())
         (next-id 1))
     (def (add-node! (dialect : :symbol)
@@ -126,6 +128,10 @@
 (def (make-frontier-unfused-graph (arch-kind : :symbol := 'gqa-dense)
                                   (n-layers : :fixnum := 4))
   => compute-graph
+  (unless (memq arch-kind '(gqa-dense mla-moe hybrid-ssm-moe looped-qwen35-ptq1))
+    (error "make-frontier-unfused-graph: unknown arch-kind" arch-kind))
+  (unless (fx>= n-layers 0)
+    (error "make-frontier-unfused-graph: n-layers must be non-negative" n-layers))
   (let ((nodes '())
         (next-id 1))
     (def (add-node! (dialect : :symbol)
@@ -304,6 +310,10 @@
                               (batch-size : :fixnum := 8)
                               (audit-0ulp? : :boolean := #t))
   => frontier-fusion-report
+  (unless (fx> (backend->device-code backend) 0)
+    (error "graph-fuse-frontier-ops: unsupported backend" backend))
+  (unless (fx> batch-size 0)
+    (error "graph-fuse-frontier-ops: batch-size must be positive" batch-size))
   (using (cg g :- compute-graph)
     (let* ((orig-nodes cg.nodes)
            (orig-count (:- (length orig-nodes) :fixnum))
@@ -463,6 +473,10 @@
   => external-admission-result
   (using (a art :- external-compiler-artifact)
     (cond
+      ((fx= (string-length (symbol->string a.artifact-id)) 0)
+       (make-external-admission-result a.artifact-id #f 'empty-artifact-id))
+      ((fx= (backend->device-code target-backend) 0)
+       (make-external-admission-result a.artifact-id #f 'unsupported-backend))
       ((not (eq? a.target-backend target-backend))
        (make-external-admission-result a.artifact-id #f 'backend-mismatch))
       (a.crosses-continuation-boundary?

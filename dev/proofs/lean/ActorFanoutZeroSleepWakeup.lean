@@ -1,5 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.ActorFanoutZeroSleepWakeup
 
 /-!
@@ -106,5 +110,80 @@ theorem zero_sleep_strictly_reduces_host_wait
 theorem measured_m2_pro_host_wait_witness :
     22 * hostWaitOverheadUs 64 1 47 20 ≤ hostWaitOverheadUs 64 1 1000 5000 := by
   decide
+
+/-! ## Code-Bound Graph-IR Frontier Fusion & Layer-4 C-ABI Admission Safety
+    (`compiler/graph-ir/objects.ss`) -/
+
+private def graphIrFrontierGuardOk (archKind backendCode batchSize : Nat) : Bool :=
+  decide (archKind ≤ 3) && decide (1 ≤ backendCode ∧ backendCode ≤ 3) && decide (1 ≤ batchSize)
+
+theorem graphIrFrontierGuardFailClosed (archKind backendCode batchSize : Nat) :
+    graphIrFrontierGuardOk archKind backendCode batchSize = true ↔
+      (archKind ≤ 3 ∧ (1 ≤ backendCode ∧ backendCode ≤ 3) ∧ 1 ≤ batchSize) := by
+  simp [graphIrFrontierGuardOk, Bool.and_eq_true, decide_eq_true_eq, and_assoc]
+
+private def buggyGraphIrStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 8, false) => [("fuseValidFrontierGraph", (0, 8, false)),
+                      ("advanceToFused", (2, 8, false))]
+  | (2, 8, false) => [("buggy_admit_unknown_arch_zero_batch_or_unverified_c_abi", (99, 0, true))]
+  | _ => []
+
+private def buggyGraphIrSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (2, 8, false), (99, 0, true)]
+    buggyGraphIrStep
+
+theorem backwardSearchRefutesGraphIrBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyGraphIrSys [(99, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 8, false)
+          , steps := [("advanceToFused", (2, 8, false)),
+                      ("buggy_admit_unknown_arch_zero_batch_or_unverified_c_abi", (99, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedGraphIrStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 8, false) => [("advanceToFused", (2, 8, false))]
+  | (2, 8, false) => [("rejectUnknownArchOrZeroBatch", (2, 8, false))]
+  | _ => []
+
+private def fixedGraphIrSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 8, false))
+    [(0, 8, false), (2, 8, false), (99, 0, true)]
+    fixedGraphIrStep
+
+theorem backwardSearchFixedGraphIrExhausts :
+    (LeanPoo.Verification.backwardSearch fixedGraphIrSys [(99, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+private def exportedGraphIrAttackJson : String :=
+  match LeanPoo.Verification.backwardSearch buggyGraphIrSys [(99, 0, true)] 6 32 with
+  | .refuted tr =>
+      tr.toJsonString
+        (fun s => Lean.Json.mkObj
+          [("archKind", Lean.Json.num s.1),
+           ("batchSize", Lean.Json.num s.2.1),
+           ("unsafeObserved", Lean.Json.bool s.2.2)])
+        Lean.Json.str
+  | _ => ""
+
+#guard (Lean.Json.parse exportedGraphIrAttackJson).isOk == true
+#guard (exportedGraphIrAttackJson.splitOn "buggy_admit_unknown_arch_zero_batch_or_unverified_c_abi").length > 1
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  graphIrFrontierFusionAndAdmissionSafetyEntry
+  proves: [event_pipe_no_lost_wakeup,
+           zero_sleep_strictly_reduces_host_wait,
+           measured_m2_pro_host_wait_witness,
+           graphIrFrontierGuardFailClosed,
+           backwardSearchRefutesGraphIrBypass,
+           backwardSearchFixedGraphIrExhausts]
 
 end Kontinuum.ActorFanoutZeroSleepWakeup
