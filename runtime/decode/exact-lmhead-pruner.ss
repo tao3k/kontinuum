@@ -359,17 +359,19 @@
                                         (margin-slack 0.0))
   (let* ((prog (exact-lmhead-pruner-prog pruner))
          (nops (gpu-prog-op-count prog)))
-    ;; Law 31: When a range-submit hook (e.g. per-expert sliced active-only driver)
-    ;; is installed on `tenc`, route body `[0, nops - 1)` through `graph-tape-submit-range!`
-    ;; first and chain the `0-ULP` pruner CB immediately behind it on the serial queue!
+    ;; Laws 31 & 32: When a range-submit hook (per-expert sliced or pre-wired pool)
+    ;; is installed on `tenc`, route body `[0, nops - 1)` through `graph-tape-submit-range!`,
+    ;; enqueue the `0-ULP` pruner CB IMMEDIATELY behind `tk0` on the serial queue (zero
+    ;; GPU idle bubble!), then reap `tk0` cleanly before returning `tk1`!
     (if (graph-tape-has-range-submit-hook? tenc)
       (let ((tk0 (graph-tape-submit-range! tenc 0 (fx- nops 1) B pos0 0 akb)))
         (if (fx< tk0 0)
           -1
-          (let ((wrc (gpu-prog-wait-ticket! prog tk0)))
-            (if (not (fx= wrc 0))
-              -1
-              (exact-lmhead-pruner-submit! pruner B temp g-seed softcap-override margin-slack)))))
+          (let* ((tk1 (exact-lmhead-pruner-submit! pruner B temp g-seed softcap-override margin-slack))
+                 (wrc (gpu-prog-wait-ticket! prog tk0)))
+            (if (and (fx= wrc 0) (fx>= tk1 0))
+              tk1
+              (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) -1)))))
       (begin
         (graph-tape-run-pre-submit! tenc 0 nops B pos0 #t akb)
         (let-values (((body-tape body-nd save-r)

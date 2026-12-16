@@ -35,6 +35,7 @@
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/per-expert-sliced-driver
+        :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
                  oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
@@ -289,17 +290,25 @@
                 (when tok (c-kont-tok-destroy tok)) (when g (gpu-prog-close! g)) (gguf-mmap-store-close! store)
                 (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
               (.call (active-graph-pipeline-profile) .stage-libraries! g)
-              (let ((drv (and req-sliced? (per-expert-sliced-driver-create g store))))
+              (let* ((use-pool? (and req-sliced? (gguf-header-requests-pre-wired-pool? gguf-path)))
+                     (pdrv      (and use-pool? (pre-wired-expert-slab-driver-create g store gguf-path)))
+                     (sdrv      (and req-sliced? (not use-pool?) (per-expert-sliced-driver-create g store))))
                 (let-values (((encode-turns-fn raw-eos-ids clean-bytes-fn)
-                              (if drv
-                                (parameterize ((current-gpu-prog-bind-weight-hook (per-expert-sliced-driver-bind-hook drv)))
-                                  (builder store g max-seq-len))
-                                (builder store g max-seq-len))))
+                              (cond
+                                (pdrv
+                                 (parameterize ((current-gpu-prog-bind-weight-hook (pre-wired-expert-slab-driver-bind-hook pdrv)))
+                                   (builder store g max-seq-len)))
+                                (sdrv
+                                 (parameterize ((current-gpu-prog-bind-weight-hook (per-expert-sliced-driver-bind-hook sdrv)))
+                                   (builder store g max-seq-len)))
+                                (else
+                                 (builder store g max-seq-len)))))
                   (let* ((eos-ids (%sanitize-session-eos-ids tok raw-eos-ids))
                          (_ (gpu-prog-reset! g))
                          (mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
                          (tenc (make-metal-tape-encoder g DispatchPolicy.)))
-                    (when drv (per-expert-sliced-driver-finalize! drv tenc))
+                    (when pdrv (pre-wired-expert-slab-driver-finalize! pdrv tenc))
+                    (when sdrv (per-expert-sliced-driver-finalize! sdrv tenc))
                     (when mtp
                       (concurrent-table-delete! +graph-mtp-hooks+ g)
                       (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
@@ -323,6 +332,7 @@
       (when mtp ((vector-ref mtp 3)) (vector-set! sess 13 #f)))
     (when (vector-ref sess 3) (c-kont-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
     (when (vector-ref sess 2)
+      (let ((p (pre-wired-expert-slab-driver-for-prog (vector-ref sess 2)))) (when p (pre-wired-expert-slab-driver-close! p)))
       (let ((d (per-expert-sliced-driver-for-prog (vector-ref sess 2)))) (when d (per-expert-sliced-driver-close! d)))
       (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
     (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))

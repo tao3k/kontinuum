@@ -23,6 +23,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <dispatch/dispatch.h>
 #import <CommonCrypto/CommonDigest.h>
 #include "kont_gpu_device.h"
 #include <fcntl.h>
@@ -315,6 +316,7 @@ static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
     for (uint32_t i = 0u; i < d->n_bufs; ++i) {
         if (d->buf_states[i] == KONT_SLOT_QUARANTINED &&
             d->buf_retire_epoch[i] <= d->completed_epoch) {
+            if (d->bufs[i]) [d->bufs[i] setPurgeableState:MTLPurgeableStateEmpty];
             d->bufs[i] = nil;
             d->buf_states[i] = KONT_SLOT_FREE;
             d->buf_retire_epoch[i] = 0ULL;
@@ -790,7 +792,10 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
             free(d->mmaps[i].path);
         }
         free(d->mmaps);
-        for (uint32_t i = 0u; i < d->n_bufs; ++i) d->bufs[i] = nil;
+        for (uint32_t i = 0u; i < d->n_bufs; ++i) {
+            if (d->bufs[i]) [d->bufs[i] setPurgeableState:MTLPurgeableStateEmpty];
+            d->bufs[i] = nil;
+        }
         free(d->bufs); free(d->buf_states); free(d->buf_retire_epoch);
         free(d->weights); free(d->weight_states); free(d->weight_retire_epoch);
         for (uint32_t i = 0u; i < KONT_GPU_MAX_LIB_SLOTS; ++i) {
@@ -824,24 +829,28 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
     if (!d) return -1;
     if (n_bytes == 0ULL) {
         uint32_t bid = storage_kind;
-        pthread_rwlock_wrlock(&d->lock);
-        dev_advance_epoch_and_drain_locked(d);
-        if (bid >= d->n_bufs || d->buf_states[bid] != KONT_SLOT_LIVE) {
+        @autoreleasepool {
+            pthread_rwlock_wrlock(&d->lock);
+            dev_advance_epoch_and_drain_locked(d);
+            if (bid >= d->n_bufs || d->buf_states[bid] != KONT_SLOT_LIVE) {
+                pthread_rwlock_unlock(&d->lock);
+                return -1;
+            }
+            if (d->n_active_tickets > 0u) {
+                d->buf_states[bid] = KONT_SLOT_QUARANTINED;
+                d->buf_retire_epoch[bid] = d->submit_epoch;
+            } else {
+                if (d->bufs[bid]) [d->bufs[bid] setPurgeableState:MTLPurgeableStateEmpty];
+                d->bufs[bid] = nil;
+                d->buf_states[bid] = KONT_SLOT_FREE;
+                d->buf_retire_epoch[bid] = 0ULL;
+            }
             pthread_rwlock_unlock(&d->lock);
-            return -1;
+            return 0;
         }
-        if (d->n_active_tickets > 0u) {
-            d->buf_states[bid] = KONT_SLOT_QUARANTINED;
-            d->buf_retire_epoch[bid] = d->submit_epoch;
-        } else {
-            d->bufs[bid] = nil;
-            d->buf_states[bid] = KONT_SLOT_FREE;
-            d->buf_retire_epoch[bid] = 0ULL;
-        }
-        pthread_rwlock_unlock(&d->lock);
-        return 0;
     }
     @autoreleasepool {
+        /* storage_kind: 0 = shared zeroed, 1 = private, 2 = shared unzeroed (overwrite-before-read). */
         MTLResourceOptions opts = (storage_kind == 1u)
             ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared;
         id<MTLBuffer> b = [d->dev newBufferWithLength:(NSUInteger)n_bytes options:opts];
@@ -882,6 +891,7 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
     const uint64_t advise_flag    = (1ULL << 63);
     const uint64_t dedicated_flag = (1ULL << 62);
     const uint64_t unbind_flag    = (1ULL << 61);
+    const uint64_t mmap_only_flag = (1ULL << 60);
     /* Epoch-quiesced unbind of a dedicated zero-copy weight handle (`bit 61`). */
     if ((byte_len & unbind_flag) != 0ULL) {
         uint32_t wid = (uint32_t)byte_off;
@@ -919,6 +929,13 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
         }
     }
     if (!file_path || !file_path[0]) return -1;
+    /* Lazily map read-only file without creating any MTLBuffer (`bit 60`), returning mmap_idx. */
+    if ((byte_len & mmap_only_flag) != 0ULL) {
+        pthread_rwlock_wrlock(&d->lock);
+        int ri = dev_ensure_file_map_locked(d, file_path, 0);
+        pthread_rwlock_unlock(&d->lock);
+        return (ri >= 0) ? (int32_t)ri : -2;
+    }
     if ((byte_len & advise_flag) != 0ULL) {
         uint64_t advise_len = byte_len & ~advise_flag;
         if (advise_len == 0ULL) return -1;
@@ -1103,6 +1120,46 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
                               kont_gpu_device_t *dd, uint32_t db, uint64_t doff,
                               uint64_t nb) {
     if (!sd || !dd) return -1;
+    /* Blind read-only mmap-to-buffer copy sentinel (`bit 31` in `src_buf_id`):
+     * copies `nb` bytes from `sd->mmaps[sb & 0x7FFFFFFFu] + so` directly into
+     * host-visible pre-wired `MTLBuffer` `dd->bufs[db] + doff` with zero Metal
+     * buffer allocation/IOMMU churn (uses parallel GCD stripes for >= 1 MiB). */
+    if ((sb & 0x80000000u) != 0u) {
+        uint32_t mi = sb & 0x7FFFFFFFu;
+        const uint8_t *mbase = NULL;
+        uint64_t mlen = 0ULL;
+        id<MTLBuffer> dbuf = nil;
+        pthread_rwlock_rdlock(&sd->lock);
+        if (mi < sd->n_mmaps && sd->mmaps[mi].mmap_base) {
+            mbase = (const uint8_t *)sd->mmaps[mi].mmap_base;
+            mlen  = sd->mmaps[mi].mmap_len;
+        }
+        pthread_rwlock_unlock(&sd->lock);
+        pthread_rwlock_rdlock(&dd->lock);
+        if (db < dd->n_bufs && dd->buf_states[db] == KONT_SLOT_LIVE) dbuf = dd->bufs[db];
+        pthread_rwlock_unlock(&dd->lock);
+        if (!mbase || !dbuf) return -2;
+        if (so > mlen || nb > mlen - so ||
+            doff > (uint64_t)dbuf.length || nb > (uint64_t)dbuf.length - doff) return -3;
+        uint8_t *dp = (uint8_t *)[dbuf contents];
+        if (!dp) return -4;
+        if (nb >= (1024ULL * 1024ULL)) {
+            const size_t n_stripes = 4u;
+            const size_t chunk = ((size_t)nb + n_stripes - 1u) / n_stripes;
+            const uint8_t *src0 = mbase + so;
+            uint8_t *dst0 = dp + doff;
+            dispatch_apply(n_stripes, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t k) {
+                size_t off = k * chunk;
+                if (off < (size_t)nb) {
+                    size_t len = (off + chunk <= (size_t)nb) ? chunk : ((size_t)nb - off);
+                    memcpy(dst0 + off, src0 + off, len);
+                }
+            });
+        } else if (nb > 0ULL) {
+            memcpy(dp + doff, mbase + so, (size_t)nb);
+        }
+        return 0;
+    }
     id<MTLBuffer> sbuf = nil, dbuf = nil;
     pthread_rwlock_rdlock(&sd->lock);
     if (sb < sd->n_bufs && sd->buf_states[sb] == KONT_SLOT_LIVE) sbuf = sd->bufs[sb];

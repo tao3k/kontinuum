@@ -170,6 +170,7 @@
         "persistent-megakernel-matcher"
         "persistent-megakernel-rewriter"
         "per-expert-sliced-driver"
+        "pre-wired-expert-slab-driver"
         "prewarm-egraph-autolock"
         "certified-mimo-splitk-plan"
         "certified-super32-driver"

@@ -51,7 +51,7 @@
   +default-lean-batch-cap+
   gpu-prog-free-buf!
   gpu-prog-bind-weight! gpu-prog-bind-file-slice! gpu-prog-unbind-weight-slice!
-  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! current-gpu-prog-bind-weight-hook
+  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! current-gpu-prog-bind-weight-hook
   gpu-prog-bind-ple!
   gpu-prog-append-op!
   gpu-prog-set-output!
@@ -402,12 +402,11 @@
       (let-values (((path off gt nb) (gguf-mmap-store-tensor-span (gpu-program-store prog) tensor-name)))
         (if (or (not path) (= nb 0)) -1
           (gpu-prog-record-weight-dtype! prog (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) path off nb) gt))))))
-(def (gpu-prog-bind-file-slice! prog file-path byte-off byte-len)
-  (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x4000000000000000 byte-len)) -1))
-(def (gpu-prog-unbind-weight-slice! prog wid)
-  (if (and prog (>= wid 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" wid (bitwise-ior #x2000000000000000 1)) -1))
-(def (gpu-prog-advise-file-range! prog file-path byte-off byte-len)
-  (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8000000000000000 byte-len)) -1))
+(def (gpu-prog-bind-file-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x4000000000000000 byte-len)) -1))
+(def (gpu-prog-unbind-weight-slice! prog wid) (if (and prog (>= wid 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" wid (bitwise-ior #x2000000000000000 1)) -1))
+(def (gpu-prog-advise-file-range! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8000000000000000 byte-len)) -1))
+(def (gpu-prog-bind-mmap-handle! prog file-path) (if (and prog (string? file-path)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path 0 #x1000000000000000) -1))
+(def (gpu-prog-copy-mmap-to-buf! prog mmap-idx src-off dst-buf dst-off nb) (if (and prog (>= mmap-idx 0) (>= dst-buf 0)) (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior #x80000000 mmap-idx) src-off (gpu-program-dev prog) dst-buf dst-off nb) -1))
 
 (def (gpu-prog-bind-ple! prog tensor-name target-buf n-heads head-dim eos-id params-u64)
   (let ((binding (make-ple-host-binding

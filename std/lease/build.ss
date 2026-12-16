@@ -14,6 +14,7 @@
         "host-os-probe"
         "host-uma-weight-profile"
         "per-expert-sliced-residency"
+        "pre-wired-expert-slab-pool"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

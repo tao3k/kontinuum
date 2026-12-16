@@ -43,12 +43,13 @@ import QuintProjection.IcsCrossTurnPrefixAsyncReloadTieringSpec
 import QuintProjection.IcsCrossProcessUmaWindowServerGuardSpec
 import QuintProjection.IcsMerkleRangeColdHydrationSpec
 import QuintProjection.IcsPerExpertSlicedGpuBindingSpec
+import QuintProjection.IcsPreWiredExpertSlabPoolSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (44/44 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (45/45 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -231,6 +232,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_per_expert_sliced_gpu_binding_spec.qnt"
       "ics_per_expert_sliced_gpu_binding_spec"
-      (fun _ => IcsPerExpertSlicedGpuBinding.artifact) ]
+      (fun _ => IcsPerExpertSlicedGpuBinding.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_pre_wired_expert_slab_pool_spec.qnt"
+      "ics_pre_wired_expert_slab_pool_spec"
+      (fun _ => IcsPreWiredExpertSlabPool.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
