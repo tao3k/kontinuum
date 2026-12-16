@@ -40,7 +40,9 @@
   spine-slab-topology-certify-zero-drift?
   spine-slab-topology-fingerprint-match?
   spine-slab-mt-anchor-spill-admissible?
-  slot-prewarm-pruner-upgrade-needed?)
+  slot-prewarm-pruner-upgrade-needed?
+  stratum-graph-cone-admissible?
+  agent-shield-turns-projection-admissible?)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -610,3 +612,42 @@
   (and (fx= active-turns 0)
        pruner-enabled?
        (not has-body-only-cache?)))
+
+;; Constitutional Law 25/26 (`SAC-35`): Fail-closed live non-prefix `context_graph`
+;; C4 causal-cone & DReD transitive-defeat admissibility guard (`0%` DReD bleed).
+;; Admits live execution ONLY when node count is bounded, the graph is acyclic
+;; with zero missing references, at least one surviving stratum node remains in
+;; the focus cone, and literally zero defeated nodes survive (`defeated-in-cone == 0`).
+(def (stratum-graph-cone-admissible?
+       (node-count : :fixnum)
+       (max-nodes : :fixnum)
+       (cycle-detected? : :boolean)
+       (missing-ref? : :boolean)
+       (surviving-count : :fixnum)
+       (defeated-in-cone : :fixnum)) => :boolean
+  (and (fx> max-nodes 0)
+       (fx> node-count 0)
+       (fx<= node-count max-nodes)
+       (not cycle-detected?)
+       (not missing-ref?)
+       (fx> surviving-count 0)
+       (fx<= surviving-count node-count)
+       (fx= defeated-in-cone 0)))
+
+;; Constitutional Law 25 (`SAC-36`): Fail-closed live C4 Agent Compaction &
+;; Volatile-Header Shield turns-wire projection guard (`0` lost prompts, bounded
+;; immutable spine prefix length `0 <= spine-char-len <= out-char-len`).
+(def (agent-shield-turns-projection-admissible?
+       (shield-enabled? : :boolean)
+       (in-msg-count : :fixnum)
+       (out-char-len : :fixnum)
+       (spine-char-len : :fixnum)
+       (volatile-relocated : :fixnum)
+       (late-sys-relocated : :fixnum)) => :boolean
+  (and shield-enabled?
+       (fx> in-msg-count 0)
+       (fx> out-char-len 0)
+       (fx>= spine-char-len 0)
+       (fx<= spine-char-len out-char-len)
+       (fx>= volatile-relocated 0)
+       (fx>= late-sys-relocated 0)))

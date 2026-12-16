@@ -21,6 +21,7 @@
         "workflow-engine"
         "incremental-reverify"
         "gateway-dynamic-config"
+        "stratum-graph-wire"
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"

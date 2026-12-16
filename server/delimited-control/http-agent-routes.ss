@@ -33,6 +33,7 @@
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
+        (only-in :tao3k/kontinuum/server/delimited-control/stratum-graph-wire idwr-stratum-graph-telemetry)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
 
 (export
@@ -156,6 +157,7 @@
             ("acceleration" (or (and (.has? gw last-accel-telem-atomic)
                                      (atomic-box-ref (.@ gw last-accel-telem-atomic) (memory-order acquire)))
                                 (hash)))
+            ("stratum_graph" (idwr-stratum-graph-telemetry))
             ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
 
 (def (handle-http-fork! gw conn body with-admission!)

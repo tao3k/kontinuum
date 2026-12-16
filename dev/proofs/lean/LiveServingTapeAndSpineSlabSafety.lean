@@ -726,4 +726,65 @@ theorem law28_anchor_backward_search_refutation_and_exhaustion :
          ⟨{ initial := .idle, steps := [(.legacySpillWrappedSwaAnchor, .badWrappedKvAnchorSpill)] }, rfl⟩,
          rfl⟩
 
+-- ============================================================================
+-- 9. Live Non-Prefix Stratum-Graph C4 & DReD Cone Soundness (`SAC-35..36`)
+-- ============================================================================
+
+/-- Mirrors `stratum-graph-cone-admissible?` (`std/algorithms/serving-acceleration-policy.ss`). -/
+def stratumGraphConeAdmissible
+    (nodeCount maxNodes : Nat) (cycleDetected missingRef : Bool)
+    (survivingCount defeatedInCone : Nat) : Bool :=
+  decide (maxNodes > 0) && decide (nodeCount > 0) && decide (nodeCount ≤ maxNodes) &&
+  (!cycleDetected) && (!missingRef) &&
+  decide (survivingCount > 0) && decide (survivingCount ≤ nodeCount) &&
+  decide (defeatedInCone = 0)
+
+/-- Mirrors `agent-shield-turns-projection-admissible?`. -/
+def agentShieldTurnsProjectionAdmissible
+    (shieldEnabled : Bool) (inMsgCount outCharLen spineCharLen : Nat) : Bool :=
+  shieldEnabled && decide (inMsgCount > 0) && decide (outCharLen > 0) &&
+  decide (spineCharLen ≤ outCharLen)
+
+/-- Theorem SAC-35 (Live Stratum-Graph C4 & DReD Zero-Bleed Soundness):
+Any cycle, missing reference, node overflow, empty surviving cone, or leaked defeated node
+(`defeatedInCone > 0`) fails closed; admission guarantees `defeatedInCone = 0` (`0%` DReD bleed). -/
+theorem stratum_graph_cone_dred_fail_closed
+    (nodeCount maxNodes : Nat) (cycleDetected missingRef : Bool)
+    (survivingCount defeatedInCone : Nat) :
+    ((maxNodes = 0 ∨ nodeCount = 0 ∨ nodeCount > maxNodes ∨ cycleDetected = true ∨
+      missingRef = true ∨ survivingCount = 0 ∨ survivingCount > nodeCount ∨ defeatedInCone > 0) →
+      stratumGraphConeAdmissible nodeCount maxNodes cycleDetected missingRef survivingCount defeatedInCone = false) ∧
+    (stratumGraphConeAdmissible nodeCount maxNodes cycleDetected missingRef survivingCount defeatedInCone = true →
+      cycleDetected = false ∧ missingRef = false ∧
+      survivingCount > 0 ∧ survivingCount ≤ maxNodes ∧ defeatedInCone = 0) := by
+  constructor
+  · intro hBad
+    unfold stratumGraphConeAdmissible
+    rcases hBad with rfl | rfl | hOv | rfl | rfl | rfl | hSub | hDef
+    · simp
+    · simp
+    · have hN : ¬ (nodeCount ≤ maxNodes) := by omega
+      simp [hN]
+    · simp
+    · simp
+    · simp
+    · have hN : ¬ (survivingCount ≤ nodeCount) := by omega
+      simp [hN]
+    · have hN : defeatedInCone ≠ 0 := by omega
+      simp [hN]
+  · intro hOk
+    unfold stratumGraphConeAdmissible at hOk
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hOk
+    rcases hOk with ⟨⟨⟨⟨⟨⟨⟨_, _⟩, hLe⟩, hCyc⟩, hMiss⟩, hPos⟩, hSub⟩, hZero⟩
+    exact ⟨hCyc, hMiss, hPos, by omega, hZero⟩
+
+/-- Theorem SAC-36 (Live C4 Agent Shield Turns Projection Soundness):
+Disabled shield, empty input/output, or out-of-bounds immutable spine length fails closed. -/
+theorem agent_shield_turns_projection_bounded
+    (shieldEnabled : Bool) (inMsgCount outCharLen spineCharLen : Nat) :
+    agentShieldTurnsProjectionAdmissible shieldEnabled inMsgCount outCharLen spineCharLen = true ↔
+    (shieldEnabled = true ∧ inMsgCount > 0 ∧ outCharLen > 0 ∧ spineCharLen ≤ outCharLen) := by
+  unfold agentShieldTurnsProjectionAdmissible
+  cases shieldEnabled <;> simp [and_assoc]
+
 end Kontinuum.LiveServingTapeAndSpineSlab

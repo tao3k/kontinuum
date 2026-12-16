@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/testing/macros
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits u8-put-u32-le! u8-ref-u32-le)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits u8-put-u32-le! u8-ref-u32-le str-find-sub)
         :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
         :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
         :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
@@ -44,7 +44,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-natural-fork-bridge
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-spine-slab-ledger)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-spine-slab-ledger
+        :tao3k/kontinuum/server/delimited-control/stratum-graph-wire)
 
 (export serving-acceleration-perf-guard-pbt-test
         resumable-wiring-and-holographic-moe-perf-spec-test)
@@ -639,4 +640,68 @@
              (sl  (and (hash-table? obj) (hash-get obj "spine_slab_ledger"))))
         (check (<= (u8vector-length u8) 4096) => #t)
         (check (hash-get sl "slab_zero_drift_certified") => 0)
-        (check (hash-get sl "slab_drift_rejects") => 0)))))
+        (check (hash-get sl "slab_drift_rejects") => 0)))
+
+    (test-case "17. SAC-35/36 Live non-prefix Stratum-Graph C4 + DReD defeat & C4 volatile shield"
+      ;; SSOT admissibility gates (`SAC-35`, `SAC-36`)
+      (check (stratum-graph-cone-admissible? 4 256 #f #f 2 0) => #t)
+      (check (stratum-graph-cone-admissible? 4 256 #t #f 2 0) => #f)
+      (check (stratum-graph-cone-admissible? 4 256 #f #t 2 0) => #f)
+      (check (stratum-graph-cone-admissible? 4 256 #f #f 0 0) => #f)
+      (check (stratum-graph-cone-admissible? 4 256 #f #f 2 1) => #f)
+      (check (stratum-graph-cone-admissible? 300 256 #f #f 2 0) => #f)
+      (check (agent-shield-turns-projection-admissible? #t 2 200 120 1 0) => #t)
+      (check (agent-shield-turns-projection-admissible? #f 2 200 120 1 0) => #f)
+      (check (agent-shield-turns-projection-admissible? #t 0 200 120 1 0) => #f)
+      (check (agent-shield-turns-projection-admissible? #t 2 100 120 1 0) => #f)
+      ;; Non-prefix `context_graph` DReD transitive defeat (`s1-a` -> `s2-der` BOTH excluded; `s0` + `s1-b` preserved!)
+      (reset-idwr-stratum-graph-stats!)
+      (let* ((n0 (hash ("id" "s0-arch") ("stratum" 0) ("role" "system") ("suffix" #t)
+                       ("payload" "Unified memory architecture spec.")))
+             (n1 (hash ("id" "s1-a") ("stratum" 1) ("parents" '("s0-arch"))
+                       ("payload" "Reactor voltage is 515 Volts.")))
+             (n2 (hash ("id" "s1-b") ("stratum" 1) ("parents" '("s0-arch"))
+                       ("payload" "Optical wavelength is 880 nm.")))
+             (n3 (hash ("id" "s2-der") ("stratum" 2) ("parents" '("s1-a")) ("deps" '("s1-a"))
+                       ("payload" "Derived flow is 31.2 mg/s.")))
+             (nr (hash ("id" "focus") ("stratum" 3) ("parents" '("s2-der" "s1-b"))
+                       ("payload" "Summarize active parameters.")))
+             (req-dred (hash ("context_graph"
+                              (hash ("root_id" "focus")
+                                    ("nodes" (list n0 n1 n2 n3 nr))
+                                    ("compact_drop_ids" '("s1-a"))))
+                             ("prompt" "State the optical wavelength."))))
+        (let-values (((ok? wire _ec _ed) (idwr-compile-request-turns-wire! req-dred "")))
+          (check ok? => #t)
+          (check (and (str-find-sub wire "s0-arch") #t) => #t)
+          (check (and (str-find-sub wire "880 nm") #t) => #t)
+          ;; ZERO DReD bleed: neither `515 Volts` nor transitive dependent `31.2 mg/s` may appear!
+          (check (str-find-sub wire "515 Volts") => #f)
+          (check (str-find-sub wire "31.2 mg/s") => #f)))
+      ;; Cyclic `context_graph` MUST fail closed!
+      (let* ((ca (hash ("id" "a") ("stratum" 1) ("parents" '("b")) ("payload" "A")))
+             (cb (hash ("id" "b") ("stratum" 1) ("parents" '("a")) ("payload" "B")))
+             (req-cyc (hash ("context_graph" (hash ("root_id" "a") ("nodes" (list ca cb)))))))
+        (let-values (((ok? _w ec _ed) (idwr-compile-request-turns-wire! req-cyc "")))
+          (check ok? => #f)
+          (check (string=? ec "invalid-context-graph") => #t)))
+      ;; C4 Volatile-Header Shield: mutating `<env>` at front keeps identical immutable Stratum 0..2 prefix!
+      (let* ((mk-req (lambda (ts)
+                       (hash ("agent_shield" (hash ("enabled" #t)))
+                             ("messages" (list (hash ("role" "system")
+                                                     ("content" (string-append "<env>ts=" ts "</env>\nYou are a principal GPU systems architect specializing in Metal unified memory and exact inference.")))
+                                               (hash ("role" "user") ("content" "Explain Metal UMA.")))))))
+             (r1 (mk-req "2026-12-16T15:00:00Z"))
+             (r2 (mk-req "2026-12-16T15:05:00Z")))
+        (let-values (((ok1 w1 _e1 _d1) (idwr-compile-request-turns-wire! r1 ""))
+                     ((ok2 w2 _e2 _d2) (idwr-compile-request-turns-wire! r2 "")))
+          (check ok1 => #t)
+          (check ok2 => #t)
+          ;; First 90 chars (Stratum 0 static system) MUST be byte-identical despite mutated `<env>`!
+          (check (string=? (substring w1 0 90) (substring w2 0 90)) => #t)
+          (let ((tel (idwr-stratum-graph-telemetry)))
+            (check (hash-get tel "graph_cones_compiled") => 1)
+            (check (>= (hash-get tel "dred_nodes_defeated") 2) => #t)
+            (check (>= (hash-get tel "dred_cone_rejects") 1) => #t)
+            (check (hash-get tel "shielded_requests") => 2)
+            (check (>= (hash-get tel "volatile_blocks_relocated") 2) => #t)))))))

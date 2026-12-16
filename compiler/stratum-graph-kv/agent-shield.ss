@@ -136,12 +136,13 @@
   => :boolean
   (if (not (hash-table? obj))
     #f
-    (let ((explicit-flag (and (hash-key? obj "c4_shield") (hash-ref obj "c4_shield")))
+    (let ((has-explicit? (and (hash-key? obj "c4_shield")
+                              (boolean? (hash-ref obj "c4_shield"))))
           (as-obj (%hget obj "agent_shield"))
           (cart-obj (%hget obj "kv_cartridge"))
           (msgs (%hget obj "messages")))
       (cond
-       ((boolean? explicit-flag) explicit-flag)
+       (has-explicit? (hash-ref obj "c4_shield"))
        ((and (hash-table? as-obj) (hash-key? as-obj "enabled")
              (boolean? (hash-ref as-obj "enabled")))
         (hash-ref as-obj "enabled"))

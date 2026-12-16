@@ -226,7 +226,14 @@
   (%assert-eq! "mt-anchor-wrap-no"    (spine-slab-mt-anchor-spill-admissible? #t #t #f #f #t 4 #t 0 #t #f 146 223 0 15204352 134217728 268435456 96 32) #f)
   (%assert-eq! "prn-up-needed"        (slot-prewarm-pruner-upgrade-needed? 0 #t #f) #t)
   (%assert-eq! "prn-up-active-no"     (slot-prewarm-pruner-upgrade-needed? 1 #t #f) #f)
-  (%assert-eq! "prn-up-cached-no"     (slot-prewarm-pruner-upgrade-needed? 0 #t #t) #f))
+  (%assert-eq! "prn-up-cached-no"     (slot-prewarm-pruner-upgrade-needed? 0 #t #t) #f)
+  ;; SAC-35..36: Live non-prefix Stratum-Graph C4 + DReD defeat & C4 volatile shield projection
+  (%assert-eq! "sg-cone-ok"           (stratum-graph-cone-admissible? 5 256 #f #f 3 0) #t)
+  (%assert-eq! "sg-cone-cycle-no"     (stratum-graph-cone-admissible? 5 256 #t #f 3 0) #f)
+  (%assert-eq! "sg-cone-dred-bleed"   (stratum-graph-cone-admissible? 5 256 #f #f 3 1) #f)
+  (%assert-eq! "sg-cone-empty-no"     (stratum-graph-cone-admissible? 5 256 #f #f 0 0) #f)
+  (%assert-eq! "shield-proj-ok"       (agent-shield-turns-projection-admissible? #t 3 250 180 2 1) #t)
+  (%assert-eq! "shield-proj-ovf"      (agent-shield-turns-projection-admissible? #t 3 100 180 2 1) #f))
 
 (def (%verify-itf-file! path)
   (let* ((doc    (%read-json-file path))

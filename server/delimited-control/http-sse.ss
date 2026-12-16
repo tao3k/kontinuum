@@ -36,6 +36,7 @@
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
+        :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
         :tao3k/kontinuum/server/delimited-control/http-session-routes
         :tao3k/kontinuum/server/delimited-control/http-proof-routes
@@ -418,11 +419,15 @@
           (http-send-json! conn "400 Bad Request"
             (hash ("error" "invalid-chat-parameter"))))
          (else
-          (let-values (((_is-compact? slot model-id)
-                        (delimited-gateway-resolve-model-slot gw m-str body)))
-            (let* ((max-toks      (max 1 (min 65536 raw-max)))
-                   (turns-wire    (%extract-chat-turns-wire req body))
-                   (stream-false? (not stream?)))
+          (let-values (((sg-ok? turns-wire sg-err sg-detail)
+                        (idwr-compile-request-turns-wire! req body)))
+            (if (not sg-ok?)
+              (http-send-json! conn "400 Bad Request"
+                (hash ("error" sg-err) ("detail" sg-detail)))
+              (let-values (((_is-compact? slot model-id)
+                            (delimited-gateway-resolve-model-slot gw m-str body)))
+                (let* ((max-toks      (max 1 (min 65536 raw-max)))
+                       (stream-false? (not stream?)))
               (%with-serialized-big-admission! gw
               (lambda ()
                 (%ensure-worker-alive! gw)
@@ -531,7 +536,7 @@
                                                    ("total_tokens" (+ pt ct)))))))
                           (let ((done (string->utf8 "data: [DONE]\n\n")))
                             (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
-                            (force-output conn))))))))))))))))))
+                            (force-output conn))))))))))))))))))))
 
 (def (%dispatch-http-conn! gw conn)
   (try
