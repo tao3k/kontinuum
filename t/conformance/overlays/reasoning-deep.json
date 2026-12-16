@@ -39,7 +39,8 @@
       "epistemic-radix-batch-tenant",
       "think-deduction",
       "workload-feedback-mutator",
-      "epistemic-async-spill-radix-policy"
+      "epistemic-async-spill-radix-policy",
+      "epistemic-topology-kv-tiered-eviction"
     ]
   }
 }

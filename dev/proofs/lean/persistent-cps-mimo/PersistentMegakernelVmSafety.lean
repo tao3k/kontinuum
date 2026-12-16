@@ -15,6 +15,9 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Proof.Invalidation
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.PersistentCpsMimo.PersistentMegakernelVm
 
@@ -409,5 +412,55 @@ theorem persistent_vm_work_stealing_ring_and_self_reset_safety
       · simp only [beq_iff_eq] at hLast; exact ⟨hCan.1, hLast⟩
       · simp [hLast] at hInc
     · simp [hCan] at hInc
+
+structure PersistentMatcherWitness where
+  hiddenDim       : Nat
+  residualAliasOk : Bool
+  deriving DecidableEq
+
+def persistentMatcherPrecond (w : PersistentMatcherWitness) : Bool :=
+  decide (w.hiddenDim > 0) && (w.hiddenDim % 32 == 0)
+
+/-- Violation penalty: a naive unguarded matcher claiming 1-dispatch collapse
+    when `residualAliasOk = false` or `hiddenDim % 64 != 0` incurs silent
+    data-corruption penalty `100`, while guarded matching incurs `0`. -/
+def persistentMatcherNaivePenalty (w : PersistentMatcherWitness) : Nat :=
+  if w.residualAliasOk && (w.hiddenDim % 64 == 0) then 0 else 100
+
+def persistentMatcherGuardedPenalty (_w : PersistentMatcherWitness) : Nat :=
+  0
+
+/-- Constructive cost-domination disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive unguarded megakernel matcher incurs hazard penalty `100 > 0` on
+    `(hiddenDim=32, residualAliasOk=false)` where guarded matching in
+    `runtime/decode/persistent-megakernel-matcher.ss` falls back safely (`0` penalty). -/
+theorem persistent_megakernel_naive_unguarded_dispatch_cost_refuted :
+    ¬ (∀ w, persistentMatcherPrecond w = true →
+        persistentMatcherNaivePenalty w ≤ persistentMatcherGuardedPenalty w) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [⟨32, false⟩]
+    persistentMatcherPrecond
+    persistentMatcherNaivePenalty
+    persistentMatcherGuardedPenalty
+    ⟨32, false⟩
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract persistentMegakernelMatcherContract
+  entry:          persistentMegakernelMatcherEntry
+  require_probes: [conformanceProbe "persistent-megakernel-matcher:quint-loader-check",
+                   goalAttackProbe "persistent-megakernel-matcher:goal:persistent-megakernel-matcher-collapse-corner",
+                   goalAttackProbe "persistent-megakernel-matcher:goal:persistent-megakernel-matcher-master-safety",
+                   theoreticalBoundRefuteProbe "persistent-megakernel-matcher:attack:persistent-megakernel-matcher-naive-unaligned-and-live-ydown"]
+  proves:         [persistent_megakernel_naive_unguarded_dispatch_cost_refuted,
+                   persistent_megakernel_subgraph_lowering_soundness,
+                   persistent_vm_work_stealing_ring_and_self_reset_safety]
+
+end RealCodeBinding
 
 end Kontinuum.PersistentCpsMimo.PersistentMegakernelVm

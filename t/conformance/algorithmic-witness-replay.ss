@@ -131,7 +131,11 @@
              '("naive-ungated-async-spill-admits-gpu-handle-and-defeated-commit"
                "naive-multishot-fork-skips-linear-clone-and-opaque-barrier"
                "naive-length-only-arbiter-dominates-context-depth-federation"
-               "naive-single-hop-rebase-preserves-c4-spine-under-chained-supersession"))
+               "naive-single-hop-rebase-preserves-c4-spine-under-chained-supersession"
+               "naive-dense-collapse-and-uncommitted-lru-eviction-match-law-twenty-eight"
+               "naive-superstage-fusion-ignores-live-scratch-and-buffer-aliasing"
+               "naive-megakernel-matcher-dominates-guarded-liveness-and-alignment-bounds"
+               "naive-single-hop-datalog-matches-transitive-ascent-fixpoint-convergence"))
      +EXT5-SHARD+)
     (else #f)))
 

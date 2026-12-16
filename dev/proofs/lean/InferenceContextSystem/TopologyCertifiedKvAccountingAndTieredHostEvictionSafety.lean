@@ -1,7 +1,11 @@
-/-!
-SPDX-FileCopyrightText: 2026 tao3k team and Contributors
-SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
+/-!
 Constitutional Law 28 — Hardware-Topology-Certified Exact `EMUU-KV` Accounting,
 Shannon Causal-Sparsity Conservation Boundary, & Autonomous Multi-Turn Bounded
 Host-RAM ⇄ NVMe `KONTSLB1` Spill-Before-Evict LRU Governance
@@ -447,5 +451,45 @@ theorem red_neg_tc7_cold_reload_stale_epoch_or_foreign_rejected
     rw [hBeq]; simp only [Bool.false_and]
   · have hBeq : (d.graphEpoch == curEpoch) = false := beq_false_of_ne hE
     rw [hBeq]; simp only [Bool.and_false, Bool.false_and]
+
+def tieredEvictVerified (e : HostRadixCacheEntry) : Bool :=
+  canEvictHostEntry e "tenant-a" []
+
+def tieredEvictNaiveUncommitted (_e : HostRadixCacheEntry) : Bool :=
+  true
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive Host-RAM LRU evictor ignoring durable NVMe `diskCommitted` status
+    approves eviction (`true`) on an uncommitted entry where `canEvictHostEntry`
+    and live `reasoning/temporal-causality/epistemic-topology-kv-tiered-eviction-policy.ss`
+    refuse fail-closed (`false`). -/
+theorem epistemic_topology_kv_naive_uncommitted_evict_refuted :
+    ¬ (∀ e, (tieredEvictVerified e == tieredEvictNaiveUncommitted e) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [⟨"tenant-a", "cone-unc", 1, ["c-a"], 700, 1, false⟩]
+    tieredEvictVerified
+    tieredEvictNaiveUncommitted
+    (fun _ s o => s == o)
+    ⟨"tenant-a", "cone-unc", 1, ["c-a"], 700, 1, false⟩
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicTopologyKvTieredEvictionContract
+  entry:          epistemicTopologyKvTieredEvictionEntry
+  require_probes: [conformanceProbe "epistemic-topology-kv-tiered-eviction:quint-loader-check",
+                   goalAttackProbe "epistemic-topology-kv-tiered-eviction:goal:epistemic-topology-kv-tiered-eviction-corner",
+                   goalAttackProbe "epistemic-topology-kv-tiered-eviction:goal:epistemic-topology-kv-tiered-eviction-master-safety",
+                   optimizationRefuteProbe "epistemic-topology-kv-tiered-eviction:attack:epistemic-topology-kv-tiered-eviction-naive-dense-collapse-and-uncommitted-evict"]
+  proves:         [epistemic_topology_kv_naive_uncommitted_evict_refuted,
+                   tc1a_exact_topology_kv_decomposition,
+                   tc1b_shannon_dense_lower_bound,
+                   tc1c_evict_preserves_disk_durability]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.TopologyCertifiedKvAndTieredEviction

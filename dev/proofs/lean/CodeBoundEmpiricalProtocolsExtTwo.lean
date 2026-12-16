@@ -46,6 +46,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
                      goalAttackProbe "stratum-graph-kv-core:goal:stratum-graph-kv-core-rebase-corner",
                      goalAttackProbe "stratum-graph-kv-core:goal:stratum-graph-kv-core-master-safety",
                      algebraicLawRefuteProbe "stratum-graph-kv-core:attack:stratum-graph-kv-core-naive-single-hop-rebase-and-spine-evict"]
+  bind: epistemicTopologyKvTieredEvictionProtocol entry: epistemicTopologyKvTieredEvictionEntry
+    require_probes: [conformanceProbe "epistemic-topology-kv-tiered-eviction:quint-loader-check",
+                     goalAttackProbe "epistemic-topology-kv-tiered-eviction:goal:epistemic-topology-kv-tiered-eviction-corner",
+                     goalAttackProbe "epistemic-topology-kv-tiered-eviction:goal:epistemic-topology-kv-tiered-eviction-master-safety",
+                     optimizationRefuteProbe "epistemic-topology-kv-tiered-eviction:attack:epistemic-topology-kv-tiered-eviction-naive-dense-collapse-and-uncommitted-evict"]
+  bind: superstageFusionRewriterProtocol entry: superstageFusionRewriterEntry
+    require_probes: [conformanceProbe "superstage-fusion-rewriter:quint-loader-check",
+                     goalAttackProbe "superstage-fusion-rewriter:goal:superstage-fusion-rewriter-zero-ulp-corner",
+                     goalAttackProbe "superstage-fusion-rewriter:goal:superstage-fusion-rewriter-master-safety",
+                     optimizationRefuteProbe "superstage-fusion-rewriter:attack:superstage-fusion-rewriter-naive-aliased-and-live-scratch-fusion"]
+  bind: persistentMegakernelMatcherProtocol entry: persistentMegakernelMatcherEntry
+    require_probes: [conformanceProbe "persistent-megakernel-matcher:quint-loader-check",
+                     goalAttackProbe "persistent-megakernel-matcher:goal:persistent-megakernel-matcher-collapse-corner",
+                     goalAttackProbe "persistent-megakernel-matcher:goal:persistent-megakernel-matcher-master-safety",
+                     theoreticalBoundRefuteProbe "persistent-megakernel-matcher:attack:persistent-megakernel-matcher-naive-unaligned-and-live-ydown"]
+  bind: stratumAscentEngineProtocol entry: stratumAscentEngineEntry
+    require_probes: [conformanceProbe "stratum-ascent-engine:quint-loader-check",
+                     goalAttackProbe "stratum-ascent-engine:goal:stratum-ascent-engine-fixpoint-corner",
+                     goalAttackProbe "stratum-ascent-engine:goal:stratum-ascent-engine-master-safety",
+                     optimizationRefuteProbe "stratum-ascent-engine:attack:stratum-ascent-engine-naive-single-hop-invalidation-and-stale-memo"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExtTwo

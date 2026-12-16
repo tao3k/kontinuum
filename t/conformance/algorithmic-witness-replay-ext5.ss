@@ -7,9 +7,14 @@
 
 (import "./witness-replay-common"
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-async-spill-radix-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-topology-kv-tiered-eviction-policy
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter
-        :tao3k/kontinuum/compiler/stratum-graph-kv/core)
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher
+        :tao3k/kontinuum/runtime/decode/superstage-fusion-rewriter
+        :tao3k/kontinuum/compiler/stratum-graph-kv/core
+        :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine)
 
 ;; Witness #89 (`epistemic-async-spill-radix-policy`):
 ;; Naive ungated async spill enqueues jobs holding live GPU handles and commits
@@ -151,6 +156,193 @@
             (displayln "[WITNESS-UNREJECTED] did=" did? " mro=" pl " spine-err=" spine-err?)
             (exit 0)))))))
 
+;; Witness #93 (`epistemic-topology-kv-tiered-eviction`):
+;; Naive dense-collapse claims fakeConeBytes < exactFlatBytes on a dense query,
+;; and naive LRU evicts uncommitted or foreign-tenant Host-RAM entries.
+(def (replay-epistemic-topology-kv-naive-dense-and-evict wit)
+  (let* ((tot   (jint (jref wit "totalTokens")))
+         (cone  (jint (jref wit "coneTokens")))
+         (gh    (jint (jref wit "globalHeads")))
+         (hd    (jint (jref wit "headDim")))
+         (db    (jint (jref wit "dtypeBytes")))
+         (sw    (jint (jref wit "swaWindow")))
+         (rec   (jint (jref wit "recurFixedBytes")))
+         (mcap  (jint (jref wit "maxHostBytes")))
+         (uncb  (jint (jref wit "uncommittedBytes")))
+         (forb  (jint (jref wit "foreignTenantBytes")))
+         (newb  (jint (jref wit "newEntryBytes")))
+         (prof  (topology-kv-build-profile
+                  TopologyKvTieredEvictionPolicy.
+                  (list (make-topology-attn-layer-descriptor gh hd db 0)
+                        (make-topology-attn-layer-descriptor gh hd db sw))
+                  rec))
+         (exact (topology-kv-exact-bytes TopologyKvTieredEvictionPolicy. prof tot))
+         (fake  (quotient exact 2))
+         (cert  (topology-kv-certify-accounting
+                  TopologyKvTieredEvictionPolicy. prof tot cone exact
+                  (topology-kv-profile-global-bpt prof) exact fake))
+         (plan  (tiered-host-plan-lru-eviction
+                  TopologyKvTieredEvictionPolicy.
+                  "tenant-a" "cone-new" newb mcap
+                  (list (make-host-radix-eviction-candidate "tenant-a" "cone-unc" uncb 1 #f)
+                        (make-host-radix-eviction-candidate "tenant-b" "cone-for" forb 0 #t)))))
+    (if (and (not (topology-kv-accounting-certificate-valid? cert))
+             (eq? (topology-kv-accounting-certificate-reason cert)
+                  'reject-shannon-dense-lower-bound-violation)
+             (not (host-radix-eviction-plan-admitted? plan))
+             (host-radix-eviction-plan-needs-spill-flush? plan)
+             (null? (host-radix-eviction-plan-victim-cone-ids plan))
+             (eq? (host-radix-eviction-plan-reason plan)
+                  'requires-spill-flush-before-lru-evict))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-topology-kv-tiered-eviction cert="
+                   (topology-kv-accounting-certificate-reason cert)
+                   " plan=" (host-radix-eviction-plan-reason plan))
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] cert=" cert " plan=" plan)
+        (exit 0)))))
+
+;; Witness #94 (`superstage-fusion-rewriter`):
+;; Naive peephole fusion fuses RMSNORM+MERGE_NORM_SCALE with live b_tmp and
+;; fuses ROUTER_TOPK+RMSNORM with dst_m aliased to ids_b.
+(def (replay-superstage-fusion-naive-live-and-aliased wit)
+  (let* ((H    (jint (jref wit "hiddenDim")))
+         (src  (jint (jref wit "srcBuf")))
+         (ltmp (jint (jref wit "liveTmpBuf")))
+         (yd   (jint (jref wit "ydBuf")))
+         (xdst (jint (jref wit "xDstBuf")))
+         (cout (jint (jref wit "consumerOutBuf")))
+         (idsb (jint (jref wit "routerIdsBuf")))
+         (twb  (jint (jref wit "routerTwBuf")))
+         (E    (jint (jref wit "numExperts")))
+         (K    (jint (jref wit "topK")))
+         (mk-op (lambda (pairs)
+                  (let ((v (make-u32vector +gpu-op-meta-u32s+ 0)))
+                    (for-each (lambda (p) (u32vector-set! v (car p) (cdr p))) pairs)
+                    v)))
+         (ops (vector
+                ;; Op 0: RMSNORM(src -> ltmp)
+                (mk-op `((0 . 1) (1 . ,src) (2 . ,ltmp) (9 . 10) (25 . ,H) (33 . #x38D1B717)))
+                ;; Op 1: MERGE_NORM_SCALE(yd, ltmp -> xdst)
+                (mk-op `((0 . 3) (1 . ,yd) (2 . ,ltmp) (3 . ,xdst) (9 . 11) (10 . 12) (25 . ,H) (33 . #x38D1B717)))
+                ;; Op 2: LINEAR reading ltmp (makes ltmp LIVE!)
+                (mk-op `((0 . 4) (1 . ,ltmp) (2 . ,cout) (9 . 13) (17 . 2) (25 . ,H) (26 . ,H)))
+                ;; Op 3: ROUTER_TOPK(src, ids=idsb, tw=twb)
+                (mk-op `((0 . 8) (1 . ,src) (2 . ,idsb) (3 . ,twb) (4 . 9) (9 . 14) (10 . 15) (11 . 16) (12 . 17)
+                         (25 . ,H) (26 . ,E) (27 . ,K) (28 . 1) (33 . #x38D1B717)))
+                ;; Op 4: RMSNORM(src -> idsb) -- ALIASED to router ids_b!
+                (mk-op `((0 . 1) (1 . ,src) (2 . ,idsb) (9 . 18) (25 . ,H) (33 . #x38D1B717)))))
+         (tenc (new-graph-tape-encoder
+                 (vector-length ops)
+                 (lambda (i dst)
+                   (let ((s (vector-ref ops i)))
+                     (do ((j 0 (fx+ j 1))) ((fx>= j +gpu-op-meta-u32s+))
+                       (u32vector-set! dst j (u32vector-ref s j)))))
+                 (lambda (_slot _name _a _b _c _d _e) 7)
+                 (lambda (_u8 _len) 0)
+                 (lambda () #f)))
+         (bank (superstage-fusion-bank-discover! tenc)))
+    (if (and (fx= (superstage-fusion-bank-plan-rmsnorm-merge bank) 0)
+             (fx= (superstage-fusion-bank-plan-router-dual bank) 0))
+      (begin
+        (displayln "[WITNESS-REJECTED] superstage-fusion-rewriter plan-mrg=0 plan-rdual=0")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] bank=" (superstage-fusion-bank-stats bank))
+        (exit 0)))))
+
+;; Witness #95 (`persistent-megakernel-matcher`):
+;; Naive unguarded matcher collapses FFN4 despite live y_down consumer and
+;; collapses cat2/wide-qkv at H=32 (not 64-aligned).
+(def (replay-persistent-megakernel-naive-unaligned-and-live wit)
+  (let* ((H32  (jint (jref wit "hiddenUnaligned")))
+         (H64  (jint (jref wit "hiddenAligned")))
+         (F    (jint (jref wit "ffnDim")))
+         (xin  (jint (jref wit "xIn")))
+         (xnm  (jint (jref wit "xNorm")))
+         (hmid (jint (jref wit "hMid")))
+         (ydwn (jint (jref wit "yDown")))
+         (cout (jint (jref wit "liveConsumerOut")))
+         (mk-op (lambda (pairs)
+                  (let ((v (make-u32vector +gpu-op-meta-u32s+ 0)))
+                    (for-each (lambda (p) (u32vector-set! v (car p) (cdr p))) pairs)
+                    v)))
+         ;; 5-op FFN4 where op 4 reads ydwn -> ydwn is LIVE
+         (ffn-ops (vector
+                    (mk-op `((0 . 1) (1 . ,xin) (2 . ,xnm) (9 . 10) (25 . ,H64) (33 . #x38D1B717)))
+                    (mk-op `((0 . 5) (1 . ,xnm) (2 . ,hmid) (9 . 11) (10 . 12) (17 . 2) (18 . 2) (25 . ,F) (26 . ,H64) (27 . 0)))
+                    (mk-op `((0 . 4) (1 . ,hmid) (2 . ,ydwn) (9 . 13) (17 . 2) (25 . ,H64) (26 . ,F) (27 . 0) (28 . 1)))
+                    (mk-op `((0 . 21) (1 . ,xin) (2 . ,ydwn) (25 . ,H64) (33 . #x3F800000)))
+                    (mk-op `((0 . 4) (1 . ,ydwn) (2 . ,cout) (9 . 14) (17 . 2) (25 . ,H64) (26 . ,H64) (27 . 0) (28 . 1)))))
+         ;; 4-op QKV at H=32 (not 64-aligned) -> wide-rmsnorm-qkv MUST reject
+         (qkv32-ops (vector
+                      (mk-op `((0 . 1) (1 . ,xin) (2 . ,xnm) (9 . 10) (25 . ,H32) (33 . #x38D1B717)))
+                      (mk-op `((0 . 4) (1 . ,xnm) (2 . 6) (9 . 11) (17 . 2) (25 . ,H32) (26 . ,H32) (27 . 0) (28 . 1)))
+                      (mk-op `((0 . 4) (1 . ,xnm) (2 . 7) (9 . 12) (17 . 2) (25 . ,H32) (26 . ,H32) (27 . 0) (28 . 1)))
+                      (mk-op `((0 . 4) (1 . ,xnm) (2 . 8) (9 . 13) (17 . 2) (25 . ,H32) (26 . ,H32) (27 . 0) (28 . 1)))))
+         (m-ffn (pvm-match-ffn-at (lambda (i) (vector-ref ffn-ops i)) 0 (vector-length ffn-ops)))
+         (m-wq  (pvm-match-wide-rmsnorm-qkv-at (lambda (i) (vector-ref qkv32-ops i)) 0 (vector-length qkv32-ops))))
+    (if (and (not m-ffn) (not m-wq))
+      (begin
+        (displayln "[WITNESS-REJECTED] persistent-megakernel-matcher ffn-live-ydown=#f wide-qkv-h32=#f")
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] m-ffn=" m-ffn " m-wq=" m-wq)
+        (exit 0)))))
+
+;; Witness #96 (`stratum-ascent-engine`):
+;; Naive 1-hop Datalog misses transitive invalidation of leafDep and misses
+;; 2-hop dead_override of verOld when verMid is absent from view_member.
+(def (replay-stratum-ascent-naive-single-hop wit)
+  (let* ((root  (jref wit "mutRoot"))
+         (mid   (jref wit "midDep"))
+         (leaf  (jref wit "leafDep"))
+         (v1    (jref wit "verOld"))
+         (v2    (jref wit "verMid"))
+         (v3    (jref wit "verNew"))
+         (clean (jref wit "cleanPic"))
+         (sh    (jint (jref wit "spineHash")))
+         (pm    (jref wit "peerMatch"))
+         (po    (jref wit "peerOther"))
+         ;; Node tuple: #(stratum suffix? parents deps supersedes)
+         (tbl   (make-hash-table)))
+    (hash-put! tbl root  (vector 2 #f '() '() #f))
+    (hash-put! tbl mid   (vector 2 #f '() '() root))
+    (hash-put! tbl leaf  (vector 3 #f '() (list mid) #f))
+    (hash-put! tbl v1    (vector 2 #f '() '() #f))
+    (hash-put! tbl v2    (vector 2 #f '() '() v1))
+    (hash-put! tbl v3    (vector 2 #f '() '() v2))
+    (hash-put! tbl clean (vector 3 #f '() '() #f))
+    (c4-ascent-memo-reset!)
+    (let ((ans (c4-ascent-analyze-table
+                 tbl
+                 (list root leaf v1 v3 clean)
+                 (list root)
+                 sh
+                 (list (cons pm sh) (cons po (fx+ sh 111)))
+                 (lambda (n) (vector-ref n 0))
+                 (lambda (n) (vector-ref n 1))
+                 (lambda (n) (vector-ref n 2))
+                 (lambda (n) (vector-ref n 3))
+                 (lambda (n) (vector-ref n 4)))))
+      (if (and (equal? (c4-ascent-analysis-invalidated-nodes ans)
+                       (c4-stable-sort (list root mid leaf) string<?))
+               (equal? (c4-ascent-analysis-dead-overrides ans) (list v1))
+               (equal? (c4-ascent-analysis-pic-eligible-nodes ans) (list clean))
+               (equal? (c4-ascent-analysis-shared-spine-peers ans) (list pm)))
+        (begin
+          (displayln "[WITNESS-REJECTED] stratum-ascent-engine inv="
+                     (c4-ascent-analysis-invalidated-nodes ans)
+                     " dead=" (c4-ascent-analysis-dead-overrides ans))
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] inv=" (c4-ascent-analysis-invalidated-nodes ans)
+                     " dead=" (c4-ascent-analysis-dead-overrides ans)
+                     " pic=" (c4-ascent-analysis-pic-eligible-nodes ans)
+                     " peers=" (c4-ascent-analysis-shared-spine-peers ans))
+          (exit 0))))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -162,6 +354,14 @@
        (replay-draft-federation-arbiter-naive-length-only wit))
       ((string=? prop "naive-single-hop-rebase-preserves-c4-spine-under-chained-supersession")
        (replay-stratum-graph-kv-naive-single-hop-rebase wit))
+      ((string=? prop "naive-dense-collapse-and-uncommitted-lru-eviction-match-law-twenty-eight")
+       (replay-epistemic-topology-kv-naive-dense-and-evict wit))
+      ((string=? prop "naive-superstage-fusion-ignores-live-scratch-and-buffer-aliasing")
+       (replay-superstage-fusion-naive-live-and-aliased wit))
+      ((string=? prop "naive-megakernel-matcher-dominates-guarded-liveness-and-alignment-bounds")
+       (replay-persistent-megakernel-naive-unaligned-and-live wit))
+      ((string=? prop "naive-single-hop-datalog-matches-transitive-ascent-fixpoint-convergence")
+       (replay-stratum-ascent-naive-single-hop wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT5] " prop)
        (exit 0)))))

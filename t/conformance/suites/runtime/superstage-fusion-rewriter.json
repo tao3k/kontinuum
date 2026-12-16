@@ -1,0 +1,36 @@
+{
+  "name": "superstage-fusion-rewriter",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/declarative-fusion-cuda-parity/declarative_fusion_cuda_parity.qnt",
+  "main": "declarative_fusion_cuda_parity",
+  "sources": [
+    "runtime/decode/superstage-fusion-rewriter.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/superstage-fusion-rewriter-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "superstage-fusion-rewriter-zero-ulp-corner",
+      "predicate": "fusedDispatches < origDispatches and maxUlpDrift == 0 and incrementalEquivCold",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "superstage-fusion-rewriter-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "superstage-fusion-rewriter-naive-aliased-and-live-scratch-fusion"
+    }
+  ]
+}

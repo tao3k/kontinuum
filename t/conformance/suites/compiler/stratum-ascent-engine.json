@@ -1,0 +1,36 @@
+{
+  "name": "stratum-ascent-engine",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-conv",
+    "counterexample-replay"
+  ],
+  "main": "ascent_monotonic_long_horizon_fixpoint_spec",
+  "sources": [
+    "compiler/stratum-graph-kv/ascent-engine.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Compiler/stratum-ascent-engine-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "stratum-ascent-engine-fixpoint-corner",
+      "predicate": "productiveSteps >= 1 and rejectedStaleFacts >= 1 and phantomDerivations == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "stratum-ascent-engine-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stratum-ascent-engine-naive-single-hop-invalidation-and-stale-memo"
+    }
+  ]
+}

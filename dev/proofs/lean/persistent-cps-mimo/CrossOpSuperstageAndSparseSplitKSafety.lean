@@ -32,6 +32,9 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Proof.Invalidation
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
 
 namespace Kontinuum.PersistentCpsMimo.CrossOpSuperstageAndSparseSplitKSafety
 
@@ -497,5 +500,42 @@ theorem cs_proof_patch_isolation
       rw [hEmptySp] at hIn
       exact List.not_mem_nil hIn
     · simp [p, Patch.set] at hInPatch
+
+def mergeNormNaiveNoLiveness (c : MergeNormCandidate) : Bool :=
+  c.n > 0 && c.n % 4 == 0 && c.hasWm && c.hasWp
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive peephole superstage fuser omitting dead-scratch liveness and
+    anti-aliasing approves fusion (`true`) when `bTmp` is still live downstream,
+    whereas `mergeNormFusedAdmissible` and live
+    `runtime/decode/superstage-fusion-rewriter.ss` reject fail-closed (`false`). -/
+theorem superstage_fusion_naive_live_scratch_elision_refuted :
+    ¬ (∀ c, (mergeNormFusedAdmissible c == mergeNormNaiveNoLiveness c) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [⟨22, 23, 17, 8, 2816, true, true, false⟩]
+    mergeNormFusedAdmissible
+    mergeNormNaiveNoLiveness
+    (fun _ s o => s == o)
+    ⟨22, 23, 17, 8, 2816, true, true, false⟩
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract superstageFusionRewriterContract
+  entry:          superstageFusionRewriterEntry
+  require_probes: [conformanceProbe "superstage-fusion-rewriter:quint-loader-check",
+                   goalAttackProbe "superstage-fusion-rewriter:goal:superstage-fusion-rewriter-zero-ulp-corner",
+                   goalAttackProbe "superstage-fusion-rewriter:goal:superstage-fusion-rewriter-master-safety",
+                   optimizationRefuteProbe "superstage-fusion-rewriter:attack:superstage-fusion-rewriter-naive-aliased-and-live-scratch-fusion"]
+  proves:         [superstage_fusion_naive_live_scratch_elision_refuted,
+                   red_neg_cs_3_rejects_live_or_aliased_tmp,
+                   red_neg_cs_4_rejects_inplace_dst_aliasing,
+                   cs_merge_norm_reg_slots_cover_all]
+
+end RealCodeBinding
 
 end Kontinuum.PersistentCpsMimo.CrossOpSuperstageAndSparseSplitKSafety

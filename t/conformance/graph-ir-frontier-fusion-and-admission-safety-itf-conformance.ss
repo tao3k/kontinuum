@@ -83,6 +83,15 @@
         (itf-assert-true "m8-audit" (frontier-fusion-report-audit-0ulp-preserved? rf-m8))
         (itf-assert-true "m8-saved" (fx> (frontier-fusion-report-saved-dispatches rf-m8) 0))
         (itf-assert-true "m16-saved" (fx> (frontier-fusion-report-saved-dispatches rf-m16) 0))
+        (when (eq? ak 'gqa-dense)
+          (let ((ops-m8  (map ir-node-op-name (compute-graph-nodes (frontier-fusion-report-fused-graph rf-m8))))
+                (ops-m16 (map ir-node-op-name (compute-graph-nodes (frontier-fusion-report-fused-graph rf-m16)))))
+            (itf-assert-true "m8-swiglu-8x32"
+              (and (memq 'metal-fused-gate-up-swiglu-8x32-bk64 ops-m8)
+                   (not (memq 'metal-fused-gate-up-swiglu-16x64 ops-m8))))
+            (itf-assert-true "m16-swiglu-16x64"
+              (and (memq 'metal-fused-gate-up-swiglu-16x64 ops-m16)
+                   (not (memq 'metal-fused-gate-up-swiglu-8x32-bk64 ops-m16))))))
         (itf-assert-true "m32-mp" (fx= (frontier-fusion-report-multi-proj-fusions rf-m32) 2))
         (itf-assert-true "m64-mp0" (fx= (frontier-fusion-report-multi-proj-fusions rf-m64) 0))
         (itf-assert-true "cu-saved" (fx> (frontier-fusion-report-saved-dispatches rf-cu) 0))

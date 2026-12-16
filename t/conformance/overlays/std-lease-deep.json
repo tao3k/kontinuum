@@ -85,7 +85,8 @@
       "capability-mop-registry-and-override-safety",
       "staged-json-wire-codec-and-still-ring-safety",
       "simd-kernels",
-      "clos-contract-protocol-and-bundle-safety"
+      "clos-contract-protocol-and-bundle-safety",
+      "staged-codec-plan-and-slot-contract-safety"
     ]
   }
 }

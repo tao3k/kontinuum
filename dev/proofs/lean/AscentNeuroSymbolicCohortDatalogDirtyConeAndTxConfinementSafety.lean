@@ -5,6 +5,10 @@
 -- First-Class Ascent Neuro-Symbolic Build Cohort, Semi-Naive Datalog Policy
 -- Dirty-Cone Cross-Oracle, Actor-Fanout CDCL Store & Transactional Workspace Confinement.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
 namespace Kontinuum.AscentNeuroSymbolicCohortDatalogDirtyConeAndTxConfinementSafety
 
 /-- Build cohort summary for first-class Ascent AOT wiring. -/
@@ -304,5 +308,47 @@ theorem txPathAdmittedImpliesFullConfinement (f : RelPathFlags) (h : txPathAdmit
     cases ne <;> cases ss <;> cases es <;> cases nb <;>
     cases dd <;> cases em <;> cases sy <;> cases cr <;>
     simp [txPathAdmitted] at h ⊢
+
+/-- Two-hop causal invalidation reachability on a 3-node chain `leaf -> mid -> root`:
+    exact semi-naive fixpoint flags `leaf` when `root` is mutated (`depth >= 2`),
+    while a naive single-hop pass stops at depth `1` and misses `leaf`. -/
+def ascentTransitiveInvalidated (hops : Nat) : Bool :=
+  decide (hops ≤ 3)
+
+def ascentNaiveSingleHopInvalidated (hops : Nat) : Bool :=
+  decide (hops ≤ 1)
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive 1-hop Datalog invalidation pass misses 2-hop transitive causal
+    invalidation (`hops = 2`), whereas semi-naive fixpoint convergence in
+    `compiler/stratum-graph-kv/ascent-engine.ss` captures full transitive cuts. -/
+theorem stratum_ascent_engine_naive_single_hop_closure_refuted :
+    ¬ (∀ hops, (ascentTransitiveInvalidated hops == ascentNaiveSingleHopInvalidated hops) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [2]
+    ascentTransitiveInvalidated
+    ascentNaiveSingleHopInvalidated
+    (fun _ s o => s == o)
+    2
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract stratumAscentEngineContract
+  entry:          stratumAscentEngineEntry
+  require_probes: [conformanceProbe "stratum-ascent-engine:quint-loader-check",
+                   goalAttackProbe "stratum-ascent-engine:goal:stratum-ascent-engine-fixpoint-corner",
+                   goalAttackProbe "stratum-ascent-engine:goal:stratum-ascent-engine-master-safety",
+                   optimizationRefuteProbe "stratum-ascent-engine:attack:stratum-ascent-engine-naive-single-hop-invalidation-and-stale-memo"]
+  proves:         [stratum_ascent_engine_naive_single_hop_closure_refuted,
+                   cdclLearnContainsInsertedTag,
+                   cdclLearnPreservesPriorClauses,
+                   patchDagRequiresAcyclicAndConflictFree]
+
+end RealCodeBinding
 
 end Kontinuum.AscentNeuroSymbolicCohortDatalogDirtyConeAndTxConfinementSafety

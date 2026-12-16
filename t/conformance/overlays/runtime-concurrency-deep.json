@@ -67,7 +67,14 @@
       "grammar-catalog-config-domain-safety",
       "continuation-core",
       "draft-federation-arbiter",
-      "stratum-graph-kv-core"
+      "stratum-graph-kv-core",
+      "compute-dag-fusion-and-audit-custody-safety",
+      "looped-depth-ptq1-fwht-and-rope-oracle-safety",
+      "model-graph-contract-and-mop-admissibility-safety",
+      "silicon-crucible-helpers-and-cap-op-safety",
+      "superstage-fusion-rewriter",
+      "persistent-megakernel-matcher",
+      "stratum-ascent-engine"
     ]
   }
 }
