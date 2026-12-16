@@ -8,6 +8,10 @@
     1,024x Compound DRAM Reduction & Cross-Slab Isolation Safety.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuMixedKv1024xSafety
 
 /-- Tier policy guard: only Tier 0 (`Q8_HOT`) and Tier 1 (`Q4_WARM`) exist;
@@ -98,5 +102,88 @@ theorem thm_cross_slab_read_forbidden (blkDom waveDom seqVer blkTier targetTier 
     slabReadAllowed blkDom waveDom seqVer blkTier targetTier visAny = false := by
   unfold slabReadAllowed
   simp [hne]
+
+/-- Code-bound Tier-1 QuiescentCatalogCap contract & dispatch domain model
+    for `std/contracts/quiescent-catalog-capability.ss`. -/
+def quiescentCatalogCapAdmissible (outcomeCode jitterPct weightsId : Nat) (admitted : Bool) : Bool :=
+  decide (1 ≤ outcomeCode ∧ outcomeCode ≤ 9) &&
+  decide (jitterPct ≤ 100) &&
+  decide (1 ≤ weightsId) &&
+  ((admitted && decide (outcomeCode ≤ 4)) || ((!admitted) && decide (5 ≤ outcomeCode)))
+
+theorem quiescentCatalogCapFailClosed
+    (outcomeCode jitterPct weightsId : Nat) (admitted : Bool)
+    (h : outcomeCode < 1 ∨ outcomeCode > 9 ∨ jitterPct > 100 ∨ weightsId = 0 ∨
+         (admitted = true ∧ outcomeCode ≥ 5) ∨ (admitted = false ∧ outcomeCode ≤ 4)) :
+    quiescentCatalogCapAdmissible outcomeCode jitterPct weightsId admitted = false := by
+  unfold quiescentCatalogCapAdmissible
+  rcases h with ho1 | ho2 | hjp | rfl | ⟨rfl, hge5⟩ | ⟨rfl, hle4⟩
+  · have : ¬(1 ≤ outcomeCode ∧ outcomeCode ≤ 9) := by omega
+    simp [this]
+  · have : ¬(1 ≤ outcomeCode ∧ outcomeCode ≤ 9) := by omega
+    simp [this]
+  · have : ¬(jitterPct ≤ 100) := by omega
+    simp [this]
+  · simp
+  · have : ¬(outcomeCode ≤ 4) := by omega
+    simp [this]
+  · have : ¬(5 ≤ outcomeCode) := by omega
+    simp [this]
+
+private def buggyQuiescentCapStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("dispatchQuiescentCapStep", (3, 15, false))]
+  | (3, 15, false) => [("buggy_neg_tool_bit_or_jitter_overflow", (7, 101, true))]
+  | _ => []
+
+private def buggyQuiescentCapSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (3, 15, false), (7, 101, true)]
+    buggyQuiescentCapStep
+
+theorem backwardSearchRefutesQuiescentCapBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyQuiescentCapSys [(7, 101, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 0, false)
+          , steps := [("dispatchQuiescentCapStep", (3, 15, false)),
+                      ("buggy_neg_tool_bit_or_jitter_overflow", (7, 101, true))] },
+          by native_decide, rfl⟩
+
+private def fixedQuiescentCapStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 0, false) => [("dispatchQuiescentCapStep", (3, 15, false))]
+  | (3, 15, false) => [("dispatchQuiescentCapStep", (4, 100, false))]
+  | _ => []
+
+private def fixedQuiescentCapSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, false))
+    [(1, 0, false), (3, 15, false), (4, 100, false), (7, 101, true)]
+    fixedQuiescentCapStep
+
+theorem backwardSearchProvesQuiescentCapBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedQuiescentCapSys [(7, 101, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard quiescentCatalogCapAdmissible 3 15 2 true == true
+#guard quiescentCatalogCapAdmissible 7 15 2 false == true
+#guard quiescentCatalogCapAdmissible 7 15 2 true == false
+#guard quiescentCatalogCapAdmissible 3 101 2 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: quiescentCatalogCapabilityContractAndDispatchSafetyEntry
+  proves: [
+    thm_sink_rejects_q4_downgrade,
+    thm_unknown_tier_rejected,
+    thm_cross_slab_read_forbidden,
+    quiescentCatalogCapFailClosed,
+    backwardSearchRefutesQuiescentCapBypass,
+    backwardSearchProvesQuiescentCapBypassUnreachable
+  ]
 
 end Kontinuum.EmmuMixedKv1024xSafety

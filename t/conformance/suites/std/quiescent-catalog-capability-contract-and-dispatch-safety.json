@@ -1,0 +1,36 @@
+{
+  "name": "quiescent-catalog-capability-contract-and-dispatch-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/quiescent_catalog_capability_contract_and_dispatch_safety_spec.qnt",
+  "main": "quiescent_catalog_capability_contract_and_dispatch_safety_spec",
+  "sources": [
+    "std/contracts/quiescent-catalog-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (oc < 1 or oc > 9 or tb < 0 or jp < 0 or jp > 100 or wid <= 0 or kvt < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "quiescent-catalog-cap-scoped-commit-and-receipt-corner",
+      "predicate": "outcomeCode == 4 and admitted and toolBit == 31 and jitterPct == 100 and weightsId == 8 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-forged-cap-neg-tool-or-jitter-overflow-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unregistered-id-neg-tool-bit-or-jitter-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/quiescent-catalog-capability-contract-and-dispatch-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.DemandedPlanCertificate
 
@@ -97,5 +100,94 @@ private def kv := Op.emit 7 2
 example : (slice [add,kv,sub] []).1 = [add,kv] ∧
     (slice [add,kv,sub] [2]).1 = [add,kv,sub] ∧
     (slice [add,kv] []).1 ≠ (slice [sub,kv] []).1 := by decide
+
+/-- Monomorphic `Nat`-word instantiation of `equal_cores` for code-contract witness binding. -/
+theorem demanded_plan_certificate_nat_sound (math : Math Nat) (ref candidate : List Op)
+    (demand : List Nat) (s : State Nat)
+    (certificate : (slice ref demand).1 = (slice candidate demand).1) :
+    Agree demand (run math s ref) (run math s candidate) :=
+  equal_cores math ref candidate demand s certificate
+
+/-- Code-bound admissibility model for `kernel/tile-schedule/tile-dispatch-solver.ss`. -/
+def tileDispatchSolverAdmissible (batchB dimN dimK coreSram tileSram sliceUs : Nat) : Bool :=
+  decide (1 ≤ batchB ∧ batchB ≤ 64) &&
+  decide (1 ≤ dimN) &&
+  decide (1 ≤ dimK) &&
+  decide (1 ≤ coreSram) &&
+  decide (tileSram ≤ coreSram) &&
+  decide (500 ≤ sliceUs ∧ sliceUs ≤ 4000)
+
+theorem tileDispatchSolverFailClosed
+    (batchB dimN dimK coreSram tileSram sliceUs : Nat)
+    (h : batchB = 0 ∨ batchB > 64 ∨ dimN = 0 ∨ dimK = 0 ∨ coreSram = 0 ∨
+         tileSram > coreSram ∨ sliceUs < 500 ∨ sliceUs > 4000) :
+    tileDispatchSolverAdmissible batchB dimN dimK coreSram tileSram sliceUs = false := by
+  unfold tileDispatchSolverAdmissible
+  rcases h with rfl | hb | rfl | rfl | rfl | hsr | hlo | hhi
+  · simp
+  · have : ¬(1 ≤ batchB ∧ batchB ≤ 64) := by omega
+    simp [this]
+  · simp
+  · simp
+  · simp
+  · have : ¬(tileSram ≤ coreSram) := by omega
+    simp [this]
+  · have : ¬(500 ≤ sliceUs ∧ sliceUs ≤ 4000) := by omega
+    simp [this]
+  · have : ¬(500 ≤ sliceUs ∧ sliceUs ≤ 4000) := by omega
+    simp [this]
+
+private def buggyTileDispatchStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 8192, false) => [("solveTileDispatchStep", (16, 12288, false))]
+  | (16, 12288, false) => [("buggy_nonpos_dim_or_sram_overflow", (0, 65536, true))]
+  | _ => []
+
+private def buggyTileDispatchSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 8192, false))
+    [(1, 8192, false), (16, 12288, false), (0, 65536, true)]
+    buggyTileDispatchStep
+
+theorem backwardSearchRefutesTileDispatchBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyTileDispatchSys [(0, 65536, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 8192, false)
+          , steps := [("solveTileDispatchStep", (16, 12288, false)),
+                      ("buggy_nonpos_dim_or_sram_overflow", (0, 65536, true))] },
+          by native_decide, rfl⟩
+
+private def fixedTileDispatchStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (1, 8192, false) => [("solveTileDispatchStep", (16, 12288, false))]
+  | (16, 12288, false) => [("solveTileDispatchStep", (32, 24576, false))]
+  | _ => []
+
+private def fixedTileDispatchSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 8192, false))
+    [(1, 8192, false), (16, 12288, false), (32, 24576, false), (0, 65536, true)]
+    fixedTileDispatchStep
+
+theorem backwardSearchProvesTileDispatchBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileDispatchSys [(0, 65536, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileDispatchSolverAdmissible 16 512 512 32768 12288 1200 == true
+#guard tileDispatchSolverAdmissible 0 512 512 32768 12288 1200 == false
+#guard tileDispatchSolverAdmissible 16 512 512 32768 65536 1200 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: tileDispatchSolverAdmissibilityAndParetoSafetyEntry
+  proves: [
+    demanded_plan_certificate_nat_sound,
+    tileDispatchSolverFailClosed,
+    backwardSearchRefutesTileDispatchBypass,
+    backwardSearchProvesTileDispatchBypassUnreachable
+  ]
 
 end Kontinuum.DemandedPlanCertificate

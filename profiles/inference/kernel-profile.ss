@@ -15,9 +15,21 @@
 
 (export (struct-out staged-kernel-spec)
         (struct-out kernel-profile-desc)
+        +kernel-profile-backends+
+        +staged-kernel-dim-roles+
+        staged-kernel-spec-valid?
+        kernel-profile-desc-valid?
+        kernel-profile-audit-0ulp-admissible?
+        validate-kernel-profile!
         overlay-kernel-profile
         kernel-profile-digest-fnv64
         +kernel-profile-portable-cpu+)
+
+(def +kernel-profile-backends+ '(apple-metal cuda portable-cpu))
+(def +staged-kernel-dim-roles+ '(hidden head n-heads))
+
+(def (%kp-non-empty-symbol? x) => :boolean
+  (if (and (symbol? x) (fx> (string-length (symbol->string x)) 0)) #t #f))
 
 (defstruct staged-kernel-spec
   ((op-key      : :symbol)   ;; synthesizer key in `server/kernel-staging.ss`
@@ -45,6 +57,62 @@
   final: #t
   id: tao3k/kontinuum#kernel-profile-desc)
 
+(def (staged-kernel-spec-valid? s) => :boolean
+  (if (and (staged-kernel-spec? s)
+           (let ((ok (staged-kernel-spec-op-key s))
+                 (dr (staged-kernel-spec-dim-role s))
+                 (da (staged-kernel-spec-dim-align s))
+                 (md (staged-kernel-spec-min-dim s))
+                 (bm (staged-kernel-spec-bm s))
+                 (pr (staged-kernel-spec-promotable? s))
+                 (au (staged-kernel-spec-audit-0ulp? s)))
+             (and (%kp-non-empty-symbol? ok)
+                  (memq dr +staged-kernel-dim-roles+)
+                  (fixnum? da) (fx>= da 1)
+                  (fixnum? md) (fx>= md 1)
+                  (fixnum? bm) (fx>= bm 1) (fx<= bm 1024)
+                  (boolean? pr)
+                  (boolean? au))))
+    #t
+    #f))
+
+(def (kernel-profile-desc-valid? kp) => :boolean
+  (if (and (kernel-profile-desc? kp)
+           (let ((id (kernel-profile-desc-id kp))
+                 (bk (kernel-profile-desc-backend kp))
+                 (tg (kernel-profile-desc-silicon-target kp))
+                 (sk (kernel-profile-desc-state-kind kp))
+                 (wd (kernel-profile-desc-weight-dtype kp))
+                 (rs (kernel-profile-desc-dispatch-rules kp))
+                 (ss (kernel-profile-desc-staged-specs kp))
+                 (a0 (kernel-profile-desc-require-audit-0ulp? kp))
+                 (sr (kernel-profile-desc-max-sram-bytes kp)))
+             (and (%kp-non-empty-symbol? id)
+                  (memq bk +kernel-profile-backends+)
+                  (%kp-non-empty-symbol? tg)
+                  (fixnum? sk) (fx>= sk -1) (fx<= sk 2)
+                  (%kp-non-empty-symbol? wd)
+                  (list? rs) (andmap kernel-dispatch-rule-valid? rs)
+                  (list? ss) (andmap staged-kernel-spec-valid? ss)
+                  (boolean? a0)
+                  (fixnum? sr) (fx> sr 0))))
+    #t
+    #f))
+
+(def (kernel-profile-audit-0ulp-admissible? kp) => :boolean
+  (if (not (kernel-profile-desc-valid? kp))
+    #f
+    (if (not (kernel-profile-desc-require-audit-0ulp? kp))
+      #t
+      (if (andmap staged-kernel-spec-audit-0ulp? (kernel-profile-desc-staged-specs kp))
+        #t
+        #f))))
+
+(def (validate-kernel-profile! kp) => :boolean
+  (unless (kernel-profile-desc-valid? kp)
+    (error "KernelProfile contract violation: invalid kernel-profile-desc" kp))
+  #t)
+
 ;;; Pure functional delta overlay (compiled AOT lowering helper for POO `@` / `.mix` extension).
 (def (overlay-kernel-profile (base : kernel-profile-desc)
                              (new-id : :symbol)
@@ -59,17 +127,38 @@
                              require-audit-0ulp?: (req-0ulp? : :boolean := #f)
                              max-sram-bytes: (sram : :fixnum := 0))
   => kernel-profile-desc
+  (validate-kernel-profile! base)
+  (unless (%kp-non-empty-symbol? new-id)
+    (error "overlay-kernel-profile: new-id must be non-empty symbol" new-id))
+  (unless (or (eq? bk 'inherit) (memq bk +kernel-profile-backends+))
+    (error "overlay-kernel-profile: unsupported backend" bk))
+  (unless (or (eq? tgt 'inherit) (%kp-non-empty-symbol? tgt))
+    (error "overlay-kernel-profile: silicon-target must be non-empty symbol" tgt))
+  (unless (or (fx= sk -2) (and (fx>= sk -1) (fx<= sk 2)))
+    (error "overlay-kernel-profile: state-kind out of [-1, 2]" sk))
+  (unless (or (eq? wd 'inherit) (%kp-non-empty-symbol? wd))
+    (error "overlay-kernel-profile: weight-dtype must be non-empty symbol" wd))
+  (unless (fx>= sram 0)
+    (error "overlay-kernel-profile: max-sram-bytes must be non-negative" sram))
+  (unless (and (list? extra-rules) (andmap kernel-dispatch-rule-valid? extra-rules)
+               (list? rep-rules) (andmap kernel-dispatch-rule-valid? rep-rules))
+    (error "overlay-kernel-profile: invalid dispatch rules"))
+  (unless (and (list? extra-specs) (andmap staged-kernel-spec-valid? extra-specs)
+               (list? rep-specs) (andmap staged-kernel-spec-valid? rep-specs))
+    (error "overlay-kernel-profile: invalid staged kernel specs"))
   (using (b base :- kernel-profile-desc)
-    (make-kernel-profile-desc
-      new-id
-      (if (eq? bk 'inherit) b.backend bk)
-      (if (eq? tgt 'inherit) b.silicon-target tgt)
-      (if (fx= sk -2) b.state-kind sk)
-      (if (eq? wd 'inherit) b.weight-dtype wd)
-      (if (pair? rep-rules) rep-rules (append extra-rules b.dispatch-rules))
-      (if (pair? rep-specs) rep-specs (append b.staged-specs extra-specs))
-      (or b.require-audit-0ulp? req-0ulp?)
-      (if (fx> sram 0) sram b.max-sram-bytes))))
+    (let ((out (make-kernel-profile-desc
+                 new-id
+                 (if (eq? bk 'inherit) b.backend bk)
+                 (if (eq? tgt 'inherit) b.silicon-target tgt)
+                 (if (fx= sk -2) b.state-kind sk)
+                 (if (eq? wd 'inherit) b.weight-dtype wd)
+                 (if (pair? rep-rules) rep-rules (append extra-rules b.dispatch-rules))
+                 (if (pair? rep-specs) rep-specs (append b.staged-specs extra-specs))
+                 (or b.require-audit-0ulp? req-0ulp?)
+                 (if (fx> sram 0) sram b.max-sram-bytes))))
+      (validate-kernel-profile! out)
+      out)))
 
 (def (%kp-fnv64-mix-u32 (h : :integer) (v : :fixnum)) => :integer
   (:- (fnv64-mix-u32-le h v) :integer))
@@ -79,6 +168,7 @@
     (:- (fnv64-mix-u32-le (fnv64-mix-string h s) (string-length s)) :integer)))
 
 (def (kernel-profile-digest-fnv64 (kp : kernel-profile-desc)) => :integer
+  (validate-kernel-profile! kp)
   (using (k kp :- kernel-profile-desc)
     (let* ((h0 (kernel-dispatch-table-digest-fnv64
                  k.dispatch-rules k.max-sram-bytes k.require-audit-0ulp?))

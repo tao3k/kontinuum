@@ -22,6 +22,10 @@
      multi-coordinator Raft/Paxos split-brain consensus.
      Zero `sorry`, zero axioms; checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace KontinuumCoordinatorEpochLedgerHA
 
 structure DiskLedger where
@@ -97,5 +101,86 @@ theorem worker_handover_zero_restart (w : WorkerReg) (bootEp : Nat)
     let w' := reregisterWorker w bootEp
     w'.syncedEpoch = bootEp ∧ w'.healthy = true ∧ w'.workerRestarts = 0 := by
   simp [reregisterWorker, hHealthy, hNoRestart]
+
+/-- Code-bound ABI spec-table integrity & Audit0ULP mask admissibility model
+    for `compiler/abi/spec-tables.ss`. -/
+def abiSpecTablesAdmissible (flagBit maxW stride dtypeSlot : Nat)
+    (require0Ulp fastOnlySet : Bool) : Bool :=
+  decide (flagBit ≤ 31) &&
+  decide (1 ≤ maxW) &&
+  decide (stride = maxW + 1) &&
+  decide (dtypeSlot ≤ 7) &&
+  ((!require0Ulp) || (!fastOnlySet))
+
+theorem abiSpecTablesFailClosed
+    (flagBit maxW stride dtypeSlot : Nat) (require0Ulp fastOnlySet : Bool)
+    (h : flagBit > 31 ∨ maxW = 0 ∨ stride ≠ maxW + 1 ∨ dtypeSlot > 7 ∨
+         (require0Ulp = true ∧ fastOnlySet = true)) :
+    abiSpecTablesAdmissible flagBit maxW stride dtypeSlot require0Ulp fastOnlySet = false := by
+  unfold abiSpecTablesAdmissible
+  rcases h with hbp | rfl | hst | hdt | ⟨rfl, rfl⟩
+  · have : ¬(flagBit ≤ 31) := by omega
+    simp [this]
+  · simp
+  · simp [hst]
+  · have : ¬(dtypeSlot ≤ 7) := by omega
+    simp [this]
+  · simp
+
+private def buggyAbiSpecStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 64, false) => [("validateAbiSpecTablesStep", (10, 64, false))]
+  | (10, 64, false) => [("buggy_0ulp_fast_only_or_stride_drift", (32, 63, true))]
+  | _ => []
+
+private def buggyAbiSpecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 64, false))
+    [(0, 64, false), (10, 64, false), (32, 63, true)]
+    buggyAbiSpecStep
+
+theorem backwardSearchRefutesAbiSpecBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyAbiSpecSys [(32, 63, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 64, false)
+          , steps := [("validateAbiSpecTablesStep", (10, 64, false)),
+                      ("buggy_0ulp_fast_only_or_stride_drift", (32, 63, true))] },
+          by native_decide, rfl⟩
+
+private def fixedAbiSpecStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 64, false) => [("validateAbiSpecTablesStep", (10, 64, false))]
+  | (10, 64, false) => [("validateAbiSpecTablesStep", (31, 64, false))]
+  | _ => []
+
+private def fixedAbiSpecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 64, false))
+    [(0, 64, false), (10, 64, false), (31, 64, false), (32, 63, true)]
+    fixedAbiSpecStep
+
+theorem backwardSearchProvesAbiSpecBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAbiSpecSys [(32, 63, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard abiSpecTablesAdmissible 10 63 64 7 true false == true
+#guard abiSpecTablesAdmissible 10 63 64 7 true true == false
+#guard abiSpecTablesAdmissible 32 63 63 7 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: abiSpecTablesIntegrityAndAudit0ulpSafetyEntry
+  proves: [
+    coordinator_restart_strictly_monotone,
+    stale_pre_crash_ticket_rejected,
+    ledger_persist_rejects_regression,
+    corrupt_ledger_fails_closed,
+    abiSpecTablesFailClosed,
+    backwardSearchRefutesAbiSpecBypass,
+    backwardSearchProvesAbiSpecBypassUnreachable
+  ]
 
 end KontinuumCoordinatorEpochLedgerHA

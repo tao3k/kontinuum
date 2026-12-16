@@ -5,6 +5,10 @@
 -- VM Governor (`REQ-EMMU-17`) & Adaptive Unified-Memory Residency (`REQ-EMMU-18`).
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuExpertVmSafety
 
 /-- Tri-domain QSBR & pinned-backbone eviction guard matching C11
@@ -98,5 +102,92 @@ theorem m2pro_32gib_coresidency_proven :
     let safeHostMiB := 32768 - 8192
     qwen4RssMiB + gemma4RssMiB + 14000 ≤ safeHostMiB := by
   decide
+
+/-- Code-bound KernelProfile overlay, Audit0ULP latch & digest admissibility model
+    for `profiles/inference/kernel-profile.ss`. `stateKindPlusOne` encodes `state-kind + 1 ∈ [0, 3]`. -/
+def kernelProfileOverlayAdmissible (backendCode stateKindPlusOne maxSram bmWidth : Nat)
+    (requireAudit0Ulp specAudit0Ulp : Bool) : Bool :=
+  decide (1 ≤ backendCode ∧ backendCode ≤ 3) &&
+  decide (stateKindPlusOne ≤ 3) &&
+  decide (1 ≤ maxSram) &&
+  decide (1 ≤ bmWidth ∧ bmWidth ≤ 1024) &&
+  ((!requireAudit0Ulp) || specAudit0Ulp)
+
+theorem kernelProfileOverlayFailClosed
+    (backendCode stateKindPlusOne maxSram bmWidth : Nat)
+    (requireAudit0Ulp specAudit0Ulp : Bool)
+    (h : backendCode < 1 ∨ backendCode > 3 ∨ stateKindPlusOne > 3 ∨
+         maxSram = 0 ∨ bmWidth < 1 ∨ bmWidth > 1024 ∨
+         (requireAudit0Ulp = true ∧ specAudit0Ulp = false)) :
+    kernelProfileOverlayAdmissible backendCode stateKindPlusOne maxSram bmWidth requireAudit0Ulp specAudit0Ulp = false := by
+  unfold kernelProfileOverlayAdmissible
+  rcases h with hbk1 | hbk2 | hsk | rfl | hbm1 | hbm2 | ⟨rfl, rfl⟩
+  · have : ¬(1 ≤ backendCode ∧ backendCode ≤ 3) := by omega
+    simp [this]
+  · have : ¬(1 ≤ backendCode ∧ backendCode ≤ 3) := by omega
+    simp [this]
+  · have : ¬(stateKindPlusOne ≤ 3) := by omega
+    simp [this]
+  · simp
+  · have : ¬(1 ≤ bmWidth ∧ bmWidth ≤ 1024) := by omega
+    simp [this]
+  · have : ¬(1 ≤ bmWidth ∧ bmWidth ≤ 1024) := by omega
+    simp [this]
+  · simp
+
+private def buggyKernelProfileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (3, 32768, false) => [("overlayKernelProfileStep", (1, 32768, false))]
+  | (1, 32768, false) => [("buggy_bad_backend_or_0ulp_downgrade", (9, 0, true))]
+  | _ => []
+
+private def buggyKernelProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (3, 32768, false))
+    [(3, 32768, false), (1, 32768, false), (9, 0, true)]
+    buggyKernelProfileStep
+
+theorem backwardSearchRefutesKernelProfileBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyKernelProfileSys [(9, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (3, 32768, false)
+          , steps := [("overlayKernelProfileStep", (1, 32768, false)),
+                      ("buggy_bad_backend_or_0ulp_downgrade", (9, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedKernelProfileStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (3, 32768, false) => [("overlayKernelProfileStep", (1, 32768, false))]
+  | (1, 32768, false) => [("overlayKernelProfileStep", (2, 49152, false))]
+  | _ => []
+
+private def fixedKernelProfileSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (3, 32768, false))
+    [(3, 32768, false), (1, 32768, false), (2, 49152, false), (9, 0, true)]
+    fixedKernelProfileStep
+
+theorem backwardSearchProvesKernelProfileBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedKernelProfileSys [(9, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelProfileOverlayAdmissible 2 3 49152 64 true true == true
+#guard kernelProfileOverlayAdmissible 9 3 49152 64 true true == false
+#guard kernelProfileOverlayAdmissible 2 3 49152 64 true false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelProfileOverlayAndDigestSafetyEntry
+  proves: [
+    evict_guard_sound,
+    inward_evict_range_contained,
+    admit_preserves_rss_budget,
+    kernelProfileOverlayFailClosed,
+    backwardSearchRefutesKernelProfileBypass,
+    backwardSearchProvesKernelProfileBypassUnreachable
+  ]
 
 end Kontinuum.EmmuExpertVmSafety

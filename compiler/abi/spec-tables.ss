@@ -16,7 +16,20 @@
 (export +dag-flag-specs+
         +model-prop-ffi-specs+
         +spec-limit-specs+
-        +dtype-capability-specs+)
+        +dtype-capability-specs+
+        +dag-flag-categories+
+        +dtype-fast-codegen-kinds+
+        dag-flag-spec-valid?
+        dag-flag-specs-valid?
+        model-prop-ffi-specs-valid?
+        spec-limit-specs-valid?
+        dtype-capability-specs-valid?
+        lookup-dag-flag-spec
+        lookup-spec-limit
+        lookup-dtype-capability-spec
+        dag-flag-bit-mask
+        dag-flags-audit-0ulp-admissible?
+        assert-abi-spec-tables-valid!)
 
 ;; Format: `(c-macro scheme-const bit-pos category comment)`
 ;; category ∈ '(default fast-only custody ownership)
@@ -124,3 +137,192 @@
        (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))
     (7 q4_0     "KONT_DTYPE_Q4_0"     "q4_0"     "KontQ40Loader"     "KontFastQ40"     coalesced-1sg2r 32 16384
        (tiled-amx fused-swiglu fused-multi fast-b1-gemv fast-b1-swiglu fast-b1-multi audit-0ulp))))
+
+(def +dag-flag-categories+ '(default fast-only custody ownership))
+(def +ffi-ret-types+ '(unsigned-int32 int32 unsigned-int64 int64))
+(def +dtype-fast-codegen-kinds+ '(specialized template coalesced-1sg2r))
+
+(def (%non-empty-string? x) => :boolean
+  (if (and (string? x) (fx> (string-length x) 0)) #t #f))
+
+(def (%non-empty-symbol? x) => :boolean
+  (if (and (symbol? x) (fx> (string-length (symbol->string x)) 0)) #t #f))
+
+(def (%power-of-two-fixnum? n) => :boolean
+  (if (and (fixnum? n) (fx> n 0) (fx= (bitwise-and n (fx- n 1)) 0)) #t #f))
+
+(def (dag-flag-spec-valid? entry) => :boolean
+  (if (and (list? entry)
+           (fx= (length entry) 5)
+           (%non-empty-string? (car entry))
+           (%non-empty-string? (cadr entry))
+           (fixnum? (caddr entry))
+           (fx>= (caddr entry) 0)
+           (fx<= (caddr entry) 31)
+           (memq (cadddr entry) +dag-flag-categories+)
+           (%non-empty-string? (car (cddddr entry))))
+    #t
+    #f))
+
+(def (dag-flag-specs-valid? specs) => :boolean
+  (if (and (list? specs)
+           (pair? specs)
+           (let lp ((xs specs) (seen-c '()) (seen-s '()) (seen-bits '())
+                    (saw-custody? #f) (saw-ownership? #f))
+             (if (null? xs)
+               (and saw-custody? saw-ownership?)
+               (let ((e (car xs)))
+                 (if (not (dag-flag-spec-valid? e))
+                   #f
+                   (let ((cm (car e)) (sc (cadr e)) (bp (caddr e)) (cat (cadddr e)))
+                     (if (or (member cm seen-c) (member sc seen-s) (memv bp seen-bits))
+                       #f
+                       (lp (cdr xs)
+                           (cons cm seen-c)
+                           (cons sc seen-s)
+                           (cons bp seen-bits)
+                           (or saw-custody? (and (string=? cm "KONT_DAG_REQUIRE_0ULP") (eq? cat 'custody)))
+                           (or saw-ownership? (and (string=? cm "KONT_DAG_SCHEME_OWNED") (eq? cat 'ownership) (fx= bp 31)))))))))))
+    #t
+    #f))
+
+(def (model-prop-ffi-specs-valid? specs) => :boolean
+  (if (and (list? specs)
+           (pair? specs)
+           (let lp ((xs specs) (seen-s '()) (seen-c '()))
+             (if (null? xs)
+               #t
+               (let ((e (car xs)))
+                 (if (not (and (list? e)
+                               (fx= (length e) 3)
+                               (%non-empty-symbol? (car e))
+                               (%non-empty-string? (cadr e))
+                               (memq (caddr e) +ffi-ret-types+)))
+                   #f
+                   (let ((ss (car e)) (cf (cadr e)))
+                     (if (or (memq ss seen-s) (member cf seen-c))
+                       #f
+                       (lp (cdr xs) (cons ss seen-s) (cons cf seen-c)))))))))
+    #t
+    #f))
+
+(def (spec-limit-specs-valid? specs) => :boolean
+  (if (and (list? specs)
+           (pair? specs)
+           (let lp ((xs specs) (seen-c '()) (seen-s '()) (max-w #f) (stride #f))
+             (if (null? xs)
+               (and max-w stride (fx= stride (fx+ max-w 1)))
+               (let ((e (car xs)))
+                 (if (not (and (list? e)
+                               (fx= (length e) 4)
+                               (%non-empty-string? (car e))
+                               (%non-empty-string? (cadr e))
+                               (fixnum? (caddr e))
+                               (fx> (caddr e) 0)
+                               (<= (caddr e) #xFFFFFFFF)
+                               (%non-empty-string? (cadddr e))))
+                   #f
+                   (let ((cm (car e)) (sc (cadr e)) (v (caddr e)))
+                     (if (or (member cm seen-c) (member sc seen-s))
+                       #f
+                       (lp (cdr xs)
+                           (cons cm seen-c)
+                           (cons sc seen-s)
+                           (if (string=? cm "KONT_SPEC_ALLOC_MAX_W") v max-w)
+                           (if (string=? cm "KONT_SPEC_ALLOC_STRIDE") v stride)))))))))
+    #t
+    #f))
+
+(def (dtype-capability-specs-valid? specs) => :boolean
+  (if (and (list? specs)
+           (pair? specs)
+           (let lp ((xs specs) (idx 0) (seen-dt '()) (seen-c '()) (seen-msl '()))
+             (if (null? xs)
+               #t
+               (let ((e (car xs)))
+                 (if (not (and (list? e)
+                               (fx= (length e) 10)
+                               (fixnum? (car e))
+                               (fx= (car e) idx)
+                               (%non-empty-symbol? (cadr e))
+                               (%non-empty-string? (caddr e))
+                               (%non-empty-string? (cadddr e))
+                               (%non-empty-string? (list-ref e 4))
+                               (%non-empty-string? (list-ref e 5))
+                               (memq (list-ref e 6) +dtype-fast-codegen-kinds+)
+                               (%power-of-two-fixnum? (list-ref e 7))
+                               (fixnum? (list-ref e 8))
+                               (fx> (list-ref e 8) 0)
+                               (fx<= (list-ref e 8) 32768)
+                               (list? (list-ref e 9))
+                               (memq 'tiled-amx (list-ref e 9))
+                               (memq 'audit-0ulp (list-ref e 9))))
+                   #f
+                   (let ((dt (cadr e)) (ce (caddr e)) (msl (cadddr e)))
+                     (if (or (memq dt seen-dt) (member ce seen-c) (member msl seen-msl))
+                       #f
+                       (lp (cdr xs) (fx+ idx 1) (cons dt seen-dt) (cons ce seen-c) (cons msl seen-msl)))))))))
+    #t
+    #f))
+
+(def (lookup-dag-flag-spec key)
+  (let lp ((xs +dag-flag-specs+))
+    (cond
+      ((null? xs) #f)
+      ((and (string? key) (or (string=? (caar xs) key) (string=? (cadar xs) key))) (car xs))
+      ((and (fixnum? key) (fx= (caddar xs) key)) (car xs))
+      (else (lp (cdr xs))))))
+
+(def (lookup-spec-limit key)
+  (if (not (string? key))
+    #f
+    (let lp ((xs +spec-limit-specs+))
+      (cond
+        ((null? xs) #f)
+        ((or (string=? (caar xs) key) (string=? (cadar xs) key)) (caddar xs))
+        (else (lp (cdr xs)))))))
+
+(def (lookup-dtype-capability-spec key)
+  (let lp ((xs +dtype-capability-specs+))
+    (cond
+      ((null? xs) #f)
+      ((and (symbol? key) (eq? (cadar xs) key)) (car xs))
+      ((and (fixnum? key) (fx= (caar xs) key)) (car xs))
+      ((and (string? key) (or (string=? (caddar xs) key) (string=? (car (cdddar xs)) key))) (car xs))
+      (else (lp (cdr xs))))))
+
+(def (dag-flag-bit-mask (category : :symbol)) => :integer
+  (unless (or (eq? category 'all) (memq category +dag-flag-categories+))
+    (error "dag-flag-bit-mask: unknown category" category))
+  (let lp ((xs +dag-flag-specs+) (mask 0))
+    (if (null? xs)
+      mask
+      (let* ((e (car xs))
+             (bp (caddr e))
+             (cat (cadddr e)))
+        (lp (cdr xs)
+            (if (or (eq? category 'all) (eq? cat category))
+              (bitwise-ior mask (arithmetic-shift 1 bp))
+              mask))))))
+
+(def (dag-flags-audit-0ulp-admissible? mask) => :boolean
+  (if (not (and (exact-integer? mask) (>= mask 0) (<= mask #xFFFFFFFF)))
+    #f
+    (let ((custody-mask (dag-flag-bit-mask 'custody))
+          (fast-mask    (dag-flag-bit-mask 'fast-only)))
+      (if (zero? (bitwise-and mask custody-mask))
+        #t
+        (if (zero? (bitwise-and mask fast-mask)) #t #f)))))
+
+(def (assert-abi-spec-tables-valid!) => :boolean
+  (unless (dag-flag-specs-valid? +dag-flag-specs+)
+    (error "spec-tables: +dag-flag-specs+ failed ABI integrity check"))
+  (unless (model-prop-ffi-specs-valid? +model-prop-ffi-specs+)
+    (error "spec-tables: +model-prop-ffi-specs+ failed ABI integrity check"))
+  (unless (spec-limit-specs-valid? +spec-limit-specs+)
+    (error "spec-tables: +spec-limit-specs+ failed ABI integrity check"))
+  (unless (dtype-capability-specs-valid? +dtype-capability-specs+)
+    (error "spec-tables: +dtype-capability-specs+ failed ABI integrity check"))
+  #t)
+
+(assert-abi-spec-tables-valid!)

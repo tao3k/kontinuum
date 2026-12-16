@@ -247,7 +247,8 @@
                #t
                (and (= (f32vector-ref exact-out d) (f32vector-ref fast-out d))
                     (eq-lp (+ d 1)))))))
-      (.o skipped-v-dram?: (.@ gate skip-v-block?)
+      (.o bind-these: #f
+          skipped-v-dram?: (.@ gate skip-v-block?)
           gate-reason:     (.@ gate reason)
           bit-exact-f32?:  bit-identical?
           exact-out:       exact-out
@@ -623,7 +624,8 @@
                                         (> next-sram max-sram)))
                              (part-lp xs '() 0 #f (cons (reverse cur) groups))
                              (part-lp (cdr xs) (cons st cur) next-sram kind groups))))))))
-              (.o admitted?:             #t
+              (.o bind-these: #f
+                  admitted?:             #t
                   reason:                'admitted-cps-persistent-megakernel
                   extracted-cost:        (.@ best cost)
                   extracted-ast:         (.@ best ast)
@@ -687,7 +689,8 @@
         (.o admitted?: #f
             reason:    'mimo-off-spine-moe-expert-rejected))
        (else
-        (.o admitted?:                 #t
+        (.o bind-these: #f
+            admitted?:                 #t
             reason:                    'admitted-zero-extra-dram-mimo-wave
             phase:                     phase
             active-mma-rows:           total-rows
@@ -715,7 +718,8 @@
      ((not (eq? local-target-zero-ulp-verified? #t))
       (.o admitted?: #f reason: 'trace-cartridge-unverified-splice-rejected))
      (else
-      (.o admitted?:     #t
+      (.o bind-these: #f
+          admitted?:     #t
           reason:        'admitted-verified-epistemic-trace-cartridge
           payload-bytes: payload-bytes
           k-anonymity:   k-anonymity-support)))))

@@ -18,7 +18,7 @@
 ;;;     `AcceleratorProfileContract` JSON profile.
 ;;;   - Wait-free CAS-COW catalog & striped concurrent memoization (`O(1)` hot lookup).
 
-(import (only-in :clan/poo/object .def .o .@ .call .ref)
+(import (only-in :clan/poo/object .def .o .@ .call .ref force-object)
         :std/sync/atomic
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
@@ -48,6 +48,7 @@
   tile-resource-static-penalty
   make-algebraic-tile-descriptor
   (struct-out tile-solver-calibration)
+  tile-solver-calibration-valid?
   +default-tile-solver-calibration+
   (struct-out profile-physics-snapshot)
   snapshot-profile-physics
@@ -68,12 +69,11 @@
   solve-cps-megakernel-wave-plan)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
+  (unless (and (fx> a 0) (fx> b 0))
+    (error "%cdiv: expected positive fixnums" a b))
   (fxquotient (fx+ a (fx- b 1)) b))
 
-;; -------------------------------------------------------------------------
 ;; 1. Solver Calibration & First-Principles Admissibility + Overlap Model
-;; -------------------------------------------------------------------------
-
 (defstruct tile-solver-calibration
   ((coalesced-narrow-factor : :flonum)
    (zero-shift-factor       : :flonum)
@@ -81,6 +81,17 @@
   transparent: #t
   final: #t
   id: tao3k/kontinuum#tile-solver-calibration)
+
+(def (tile-solver-calibration-valid? cal) => :boolean
+  (if (and (tile-solver-calibration? cal)
+           (let ((cn (tile-solver-calibration-coalesced-narrow-factor cal))
+                 (zs (tile-solver-calibration-zero-shift-factor cal))
+                 (fe (tile-solver-calibration-fp32-epilogue-factor cal)))
+             (and (flonum? cn) (finite? cn) (fl> cn 0.0)
+                  (flonum? zs) (finite? zs) (fl> zs 0.0)
+                  (flonum? fe) (finite? fe) (fl> fe 0.0))))
+    #t
+    #f))
 
 (def +default-tile-solver-calibration+
   (make-tile-solver-calibration 0.88 0.78 1.03))
@@ -128,18 +139,23 @@
         (max-live   (if (profile-physics-snapshot? profile)
                       (profile-physics-snapshot-max-live-tiles profile)
                       (.@ profile max-live-mma-tiles))))
-    (and (eq? (tile-kernel-descriptor-op-kind desc) op-kind)
-         (eq? (tile-kernel-descriptor-weight-dtype desc) dtype)
-         (fx>= B (tile-kernel-descriptor-min-batch desc))
-         (fx<= B (tile-kernel-descriptor-max-batch desc))
-         (or sxhalf? (not (tile-kernel-descriptor-requires-half-staging? desc)))
-         (fx<= (tile-kernel-descriptor-sram-bytes desc) core-sram)
-         (fx<= (tile-kernel-descriptor-live-mma-accumulators desc) max-live)
-         (and (or (not (and (eq? op-kind 'lm-head) (eq? dtype 'q4_0) (fx<= B 16)))
-                  (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp))
-              (or (not require-0ulp-body?)
-                  (eq? op-kind 'lm-head)
-                  (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp))))))
+    (if (and (fx> B 0)
+             (fx> core-sram 0)
+             (fx> max-live 0)
+             (eq? (tile-kernel-descriptor-op-kind desc) op-kind)
+             (eq? (tile-kernel-descriptor-weight-dtype desc) dtype)
+             (fx>= B (tile-kernel-descriptor-min-batch desc))
+             (fx<= B (tile-kernel-descriptor-max-batch desc))
+             (or sxhalf? (not (tile-kernel-descriptor-requires-half-staging? desc)))
+             (fx<= (tile-kernel-descriptor-sram-bytes desc) core-sram)
+             (fx<= (tile-kernel-descriptor-live-mma-accumulators desc) max-live)
+             (or (not (and (eq? op-kind 'lm-head) (eq? dtype 'q4_0) (fx<= B 16)))
+                 (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp))
+             (or (not require-0ulp-body?)
+                 (eq? op-kind 'lm-head)
+                 (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp)))
+      #t
+      #f)))
 
 ;; Extract an immutable physics snapshot ONCE per solve cache miss (zero POO lookups in inner loop).
 (def (snapshot-profile-physics profile) => profile-physics-snapshot
@@ -168,6 +184,10 @@
                                  (B : :fixnum) (N : :fixnum) (K : :fixnum)
                                  (cal : tile-solver-calibration := +default-tile-solver-calibration+))
   => :flonum
+  (unless (and (fx> B 0) (fx> N 0) (fx> K 0))
+    (error "tile-descriptor-predict-us: B, N, K must be positive fixnums" B N K))
+  (unless (tile-solver-calibration-valid? cal)
+    (error "tile-descriptor-predict-us: invalid solver calibration" cal))
   (using ((d desc :- tile-kernel-descriptor)
           (s (snapshot-profile-physics profile) :- profile-physics-snapshot)
           (c cal :- tile-solver-calibration))
@@ -299,15 +319,9 @@
              (else 1.0))))
     (* t-smooth occ-pen dual-w-pen starv-pen))))
 
-;; -------------------------------------------------------------------------
 ;; 3. Unified Thread-Safe Memoized POO Tile Engine (`UnifiedTileEngine.`)
-;;    Inherits `ParetoOverlapOptimizer.` & `SpinlockMemoizedMixin.` from `Std`.
-;; -------------------------------------------------------------------------
-
 (defstruct %tile-engine-catalog-state
-  ((extra-descs : :list)
-   index-table
-   catalog-indexes)
+  ((extra-descs : :list) index-table catalog-indexes)
   final: #t)
 
 (def +tile-engine-cache+ (.call ParetoOverlapOptimizer. make-memo-cache))
@@ -395,6 +409,25 @@
   (let ((clamped (fxmax 64 d)))
     (fxarithmetic-shift-left 1 (fx- (integer-length clamped) 1))))
 
+(def (%regrid-plan cached (B : :fixnum))
+  (if (eq? cached 'none)
+    #f
+    (let* ((tm (tile-dispatch-plan-tile-m cached))
+           (gy (%cdiv B tm)))
+      (if (fx= gy (tile-dispatch-plan-grid-y cached))
+        cached
+        (make-tile-dispatch-plan
+          (tile-dispatch-plan-feature-name cached)
+          (tile-dispatch-plan-implementation-name cached)
+          (tile-dispatch-plan-pso-name cached)
+          (tile-dispatch-plan-rows-per-tg cached)
+          gy
+          (tile-dispatch-plan-tg-threads cached)
+          (tile-dispatch-plan-estimated-us cached)
+          tm
+          (tile-dispatch-plan-sram-bytes cached)
+          (tile-dispatch-plan-live-mma-accumulators cached))))))
+
 (.def (UnifiedTileEngine. self [ParetoOverlapOptimizer.])
   feature-name:        'pareto-tile-engine
   implementation-name: 'pareto-sram-occupancy-dispatch-solver
@@ -443,6 +476,8 @@
 
   .solve-plan:
    (lambda (profile op-kind dtype-or-id B N K (sxhalf? #t) (require-0ulp-body? #t))
+     (unless (and (fixnum? B) (fx> B 0) (fixnum? N) (fx> N 0) (fixnum? K) (fx> K 0))
+       (error "UnifiedTileEngine.solve-plan: B, N, K must be positive fixnums" B N K))
      (let* ((dtype (ggml-wire-dtype->symbol dtype-or-id))
             (b-cls (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
             (k64?  (fx= (bitwise-and K 63) 0))
@@ -472,23 +507,7 @@
                           (tile-kernel-descriptor-tile-m best)
                           (tile-kernel-descriptor-sram-bytes best)
                           (tile-kernel-descriptor-live-mma-accumulators best)))))))))
-       (if (eq? cached 'none)
-         #f
-         (let* ((tm (tile-dispatch-plan-tile-m cached))
-                (gy (%cdiv B tm)))
-           (if (fx= gy (tile-dispatch-plan-grid-y cached))
-             cached
-             (make-tile-dispatch-plan
-               (tile-dispatch-plan-feature-name cached)
-               (tile-dispatch-plan-implementation-name cached)
-               (tile-dispatch-plan-pso-name cached)
-               (tile-dispatch-plan-rows-per-tg cached)
-               gy
-               (tile-dispatch-plan-tg-threads cached)
-               (tile-dispatch-plan-estimated-us cached)
-               tm
-               (tile-dispatch-plan-sram-bytes cached)
-               (tile-dispatch-plan-live-mma-accumulators cached)))))))
+       (%regrid-plan cached B)))
 
   .solve-vsync-microquantum-plan:
    (lambda (profile op-kind dtype-or-id B N K
@@ -498,6 +517,13 @@
             (proposed-tree-width 16)
             (sxhalf? #t)
             (require-0ulp-body? #t))
+     (unless (and (fixnum? B) (fx> B 0) (fixnum? N) (fx> N 0) (fixnum? K) (fx> K 0)
+                  (fixnum? requested-slice-us) (fx> requested-slice-us 0)
+                  (fixnum? fixed-overhead-us) (fx>= fixed-overhead-us 0)
+                  (fixnum? in-flight-cmdbufs) (fx> in-flight-cmdbufs 0)
+                  (fixnum? proposed-tree-width) (fx> proposed-tree-width 0))
+       (error "UnifiedTileEngine.solve-vsync-microquantum-plan: invalid domain parameters"
+              B N K requested-slice-us fixed-overhead-us in-flight-cmdbufs proposed-tree-width))
      (let* ((slice-us  (clamp-vsync-slice-us requested-slice-us))
             (clamped-w (vsync-tree-width-clamp proposed-tree-width
                          (fxmax 1 (fxquotient slice-us (fxmax 1 (fxmin 16 proposed-tree-width))))))
@@ -512,18 +538,18 @@
              (cons 'tree-width clamped-w)
              (cons 'l3-no-allocate? no-alloc?)))))
 
-;; -------------------------------------------------------------------------
 ;; 4. Clean Functional Entrypoints Delegating to `UnifiedTileEngine.`
-;; -------------------------------------------------------------------------
-
-;; Platform-window-parameterized solver entrypoint: solves strictly over a
-;; caller-provided operator catalog & calibration (`MachinePlatform.ops`) with
-;; isolated memo keys (zero cross-platform cache pollution).
 (def (solve-tile-dispatch-plan-for-catalog profile catalog-id descriptors
                                            (cal : tile-solver-calibration)
                                            (op-kind : :symbol) dtype-or-id
                                            (B : :fixnum) (N : :fixnum) (K : :fixnum)
                                            (sxhalf? #t) (require-0ulp-body? #t))
+  (unless (and (symbol? catalog-id) (fx> (string-length (symbol->string catalog-id)) 0))
+    (error "solve-tile-dispatch-plan-for-catalog: catalog-id must be non-empty symbol" catalog-id))
+  (unless (and (list? descriptors) (andmap tile-kernel-descriptor? descriptors))
+    (error "solve-tile-dispatch-plan-for-catalog: descriptors must be list of tile-kernel-descriptor"))
+  (unless (and (fx> B 0) (fx> N 0) (fx> K 0) (tile-solver-calibration-valid? cal))
+    (error "solve-tile-dispatch-plan-for-catalog: invalid dimensions or calibration" B N K cal))
   (let* ((dtype  (ggml-wire-dtype->symbol dtype-or-id))
          (b-cls  (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
          (k64?   (fx= (bitwise-and K 63) 0))
@@ -561,26 +587,9 @@
                        (tile-kernel-descriptor-tile-m best)
                        (tile-kernel-descriptor-sram-bytes best)
                        (tile-kernel-descriptor-live-mma-accumulators best)))))))))
-    (if (eq? cached 'none)
-      #f
-      (let* ((tm (tile-dispatch-plan-tile-m cached))
-             (gy (%cdiv B tm)))
-        (if (fx= gy (tile-dispatch-plan-grid-y cached))
-          cached
-          (make-tile-dispatch-plan
-            (tile-dispatch-plan-feature-name cached)
-            (tile-dispatch-plan-implementation-name cached)
-            (tile-dispatch-plan-pso-name cached)
-            (tile-dispatch-plan-rows-per-tg cached)
-            gy
-            (tile-dispatch-plan-tg-threads cached)
-            (tile-dispatch-plan-estimated-us cached)
-            tm
-            (tile-dispatch-plan-sram-bytes cached)
-            (tile-dispatch-plan-live-mma-accumulators cached)))))))
+    (%regrid-plan cached B)))
 
-;; Pre-materialize hot POO method slots at module load so concurrent cold-start
-;; threads never race inside `clan/poo/object#__.ref`.
+(force-object UnifiedTileEngine.)
 (for-each (lambda (s) (.ref UnifiedTileEngine. s))
           '(.descriptors .register-descriptor! .admissible? .predict-latency-us
             .select-recurrent-commit-policy .solve-plan .solve-vsync-microquantum-plan
@@ -621,10 +630,7 @@
          requested-slice-us fixed-overhead-us in-flight-cmdbufs
          proposed-tree-width sxhalf? require-0ulp-body?))
 
-;; -------------------------------------------------------------------------
 ;; 5. CAKE Pre-Compile Resource Gate + Pre-Swizzled `Q4_0_GPU` Solver
-;; -------------------------------------------------------------------------
-
 (def +cake-resource-report-cache-box+ (make-atomic-box (make-hash-table)))
 
 (def (%cached-op-resource-report op lowering (core-sram : :fixnum))
@@ -651,13 +657,15 @@
     (let* ((gprs     (c-tree-resource-report-estimated-gprs rep))
            (cliff?   (c-tree-resource-report-occupancy-cliff? rep))
            (unalign? (c-tree-resource-report-unaligned-block-stride? rep))
-           (rho      (c-tree-resource-report-alu-ops-per-dram-byte rep))
-           (gpr-pen  (if cliff?
-                       (+ 1.25 (* 0.025 (exact->inexact (fxmax 0 (fx- gprs 64)))))
-                       1.0))
-           (alu-pen  (* (if unalign? 1.28 1.0)
-                        (+ 1.0 (* 2.5 (max 0.0 (- rho 0.012)))))))
-      (* gpr-pen alu-pen))))
+           (rho      (c-tree-resource-report-alu-ops-per-dram-byte rep)))
+      (if (not (and (flonum? rho) (finite? rho) (fl>= rho 0.0)))
+        +inf.0
+        (let ((gpr-pen (if cliff?
+                         (+ 1.25 (* 0.025 (exact->inexact (fxmax 0 (fx- gprs 64)))))
+                         1.0))
+              (alu-pen (* (if unalign? 1.28 1.0)
+                          (+ 1.0 (* 2.5 (max 0.0 (- rho 0.012)))))))
+          (* gpr-pen alu-pen))))))
 
 (def (solve-q4-gpu-dispatch-plan profile (op-kind : :symbol)
                                         (B : :fixnum) (N : :fixnum) (K : :fixnum)
@@ -713,13 +721,7 @@
                     (lp (cdr rem) desc op rep eff-us)
                     (lp (cdr rem) best-d best-op best-rep best-us)))))))))))
 
-;; -------------------------------------------------------------------------
 ;; 6. Profile-Driven Phase-Split MIMO Dark-Slot & CPS Megakernel Wave Solvers
-;;    Couples ordered-spine `0-ULP` E-Graph saturation, occupancy-locked CPS
-;;    megakernel lowering, and phase-split masked MIMO `8x8` dark-slot packing
-;;    directly with the active `AcceleratorProfileContract` physics snapshot.
-;; -------------------------------------------------------------------------
-
 (def (solve-mimo-dark-slot-wave-plan
       profile (op-kind : :symbol) dtype-or-id
       (N : :fixnum) (K : :fixnum)
@@ -764,6 +766,9 @@
       (deps-per-stage : :fixnum := 64)
       (estimated-slice-us : :fixnum := 1200)
       (launched-tgs-override : :fixnum := -1))
+  (unless (and (fx> k-resident 0) (fx>= step-epoch 0) (fx> deps-per-stage 0) (fx>= estimated-slice-us 0))
+    (error "solve-cps-megakernel-wave-plan: invalid wave parameters"
+           k-resident step-epoch deps-per-stage estimated-slice-us))
   (let* ((snap     (snapshot-profile-physics profile))
          (gpu-cus  (fxmax 1 (profile-physics-snapshot-cus snap)))
          (sram-max (fxmax 16384 (profile-physics-snapshot-core-sram-bytes snap)))

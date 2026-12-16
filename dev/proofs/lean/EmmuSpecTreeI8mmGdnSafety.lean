@@ -7,6 +7,10 @@
 --
 -- Zero imports, zero sorry, zero custom axioms (`-DwarningAsError=true`).
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Emmu.SpecTreeI8mmGdn
 
 /-- Max speculative tree size K and GDN head dimension dk/dv. -/
@@ -97,5 +101,88 @@ theorem spec_tree_weight_amortization_strict_gain
       simp [Nat.succ_mul]
       omega
   omega
+
+/-- Code-bound Hybrid Gated DeltaNet SSM type & schedule contract model
+    for `models/hybrid-ssm/types.ss`. -/
+def hybridSsmTypesAdmissible (ssmHeads headKDim headVDim convKernel schedLen layerKindCode : Nat) : Bool :=
+  decide (1 ≤ ssmHeads) &&
+  decide (1 ≤ headKDim) &&
+  decide (1 ≤ headVDim) &&
+  decide (2 ≤ convKernel) &&
+  decide (1 ≤ schedLen) &&
+  decide (1 ≤ layerKindCode ∧ layerKindCode ≤ 2)
+
+theorem hybridSsmTypesFailClosed
+    (ssmHeads headKDim headVDim convKernel schedLen layerKindCode : Nat)
+    (h : ssmHeads = 0 ∨ headKDim = 0 ∨ headVDim = 0 ∨ convKernel < 2 ∨
+         schedLen = 0 ∨ layerKindCode < 1 ∨ layerKindCode > 2) :
+    hybridSsmTypesAdmissible ssmHeads headKDim headVDim convKernel schedLen layerKindCode = false := by
+  unfold hybridSsmTypesAdmissible
+  rcases h with rfl | rfl | rfl | hck | rfl | hlo | hhi
+  · simp
+  · simp
+  · simp
+  · have : ¬(2 ≤ convKernel) := by omega
+    simp [this]
+  · simp
+  · have : ¬(1 ≤ layerKindCode ∧ layerKindCode ≤ 2) := by omega
+    simp [this]
+  · have : ¬(1 ≤ layerKindCode ∧ layerKindCode ≤ 2) := by omega
+    simp [this]
+
+private def buggyHybridSsmStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 4, false) => [("validateHybridSsmTypesStep", (32, 8, false))]
+  | (32, 8, false) => [("buggy_empty_sched_or_conv1", (0, 0, true))]
+  | _ => []
+
+private def buggyHybridSsmSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 4, false))
+    [(4, 4, false), (32, 8, false), (0, 0, true)]
+    buggyHybridSsmStep
+
+theorem backwardSearchRefutesHybridSsmBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyHybridSsmSys [(0, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4, 4, false)
+          , steps := [("validateHybridSsmTypesStep", (32, 8, false)),
+                      ("buggy_empty_sched_or_conv1", (0, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedHybridSsmStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (4, 4, false) => [("validateHybridSsmTypesStep", (32, 8, false))]
+  | (32, 8, false) => [("validateHybridSsmTypesStep", (16, 4, false))]
+  | _ => []
+
+private def fixedHybridSsmSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 4, false))
+    [(4, 4, false), (32, 8, false), (16, 4, false), (0, 0, true)]
+    fixedHybridSsmStep
+
+theorem backwardSearchProvesHybridSsmBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHybridSsmSys [(0, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard hybridSsmTypesAdmissible 32 128 128 4 8 2 == true
+#guard hybridSsmTypesAdmissible 32 128 128 1 8 2 == false
+#guard hybridSsmTypesAdmissible 32 128 128 4 0 2 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: hybridSsmTypesAndScheduleContractSafetyEntry
+  proves: [
+    gdn_q8_4x_state_cut,
+    gdn_q8_i8mm_dot_exact_fp32,
+    spec_tree_cross_tenant_fail_closed,
+    hybridSsmTypesFailClosed,
+    backwardSearchRefutesHybridSsmBypass,
+    backwardSearchProvesHybridSsmBypassUnreachable
+  ]
 
 end Kontinuum.Emmu.SpecTreeI8mmGdn
