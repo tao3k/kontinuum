@@ -35,7 +35,13 @@
 (export
   +emkv-codec-magic+
   +emkv-codec-version+
+  +emkv-stream-chunk-bytes+
   (struct-out physical-emmu-kv-bundle)
+  (struct-out emkv-cpu-topology-spec)
+  ics-capture-emkv-cpu-topology-spec
+  ics-verify-emkv2-payload-cpu
+  ics-layer-checkpoint-span
+  ics-emmu-kv-checkpoint-admissible?
   ics-topology-arch-fingerprint
   ics-anchor-tokens-sha256-hex
   ics-physical-emmu-kv-bundle-byte-size
@@ -46,15 +52,25 @@
   ics-decode-and-upload-physical-emmu-kv-bundle!
   EmmuKvPhysicalSlabCodec.)
 
-(def +emkv-codec-magic+   (string->bytes "EMKV2\0\0\0"))
-(def +emkv-codec-version+ 2)
-(def +emkv-hdr-bytes+     40)
+(def +emkv-codec-magic+        (string->bytes "EMKV2\0\0\0"))
+(def +emkv-codec-version+      2)
+(def +emkv-hdr-bytes+          40)
+(def +emkv-stream-chunk-bytes+ 4194304) ;; 4 MiB bounded sliding staging buffer (`ZP-1a`)
 
 (defstruct physical-emmu-kv-bundle
   ((slab         : ics-emmu-kv-slab)
    (recur-snaps  : :list)     ;; list of `#(live-bid snap-bid nbytes)`
    (total-bytes  : :integer)  ;; exact GPU bytes (attention K/V + recurrent snaps)
    (freed?       : :boolean))
+  transparent: #t
+  final: #t)
+
+;; Pure immutable CPU snapshot of live GPU topology for GPU-zero background worker verification (`CP-2b`).
+(defstruct emkv-cpu-topology-spec
+  ((arch-fp      : :fixnum)
+   (has-gdn?     : :boolean)
+   (topo         : ics-gpu-topology)
+   (recur-sizes  : :list))    ;; list of `#(idx live-bid byte-size)`
   transparent: #t
   final: #t)
 
@@ -118,6 +134,120 @@
                (sz  (:- (gpu-prog-buf-byte-size prog bid) :fixnum)))
           (lp (cdr xs) (fx+ idx 1) (cons (vector idx bid sz) acc)))))))
 
+;; Theorem `ZP-1c` — Exact Origin-Aligned (`src-pos = 0, dst-pos = 0`) Live Checkpoint Span:
+;;   - Global layers (`swa-win = 0`): linear `[0 .. tok-len)` (requires `tok-len <= kv-cap`).
+;;   - Short SWA (`tok-len <= swa-win + 1`): `[0 .. tok-len)`.
+;;   - Beyond-SWA unwrapped (`swa-win + 1 < tok-len <= kv-cap`): constant live SWA tail
+;;     `[tok-len - (swa-win + 1) .. tok-len)` (`O(swa_win)` bytes — 34–75% smaller!).
+;;   - Beyond-ring wrapped (`tok-len > kv-cap`): full physical ring `[0 .. kv-cap)`.
+(def (ics-layer-checkpoint-span (ly : ics-gpu-attn-layer-info) (tok-len : :fixnum))
+  (using (l ly :- ics-gpu-attn-layer-info)
+    (cond
+      ((fx<= l.swa-win 0) (values 0 tok-len))
+      ((fx<= tok-len (fx+ l.swa-win 1)) (values 0 tok-len))
+      ((fx<= tok-len l.kv-cap)
+       (let ((keep (fx+ l.swa-win 1)))
+         (values (fx- tok-len keep) keep)))
+      (else (values 0 l.kv-cap)))))
+
+(def (%layer-checkpoint-byte-size (ly : ics-gpu-attn-layer-info) (tok-len : :fixnum)) => :fixnum
+  (let-values (((_st slen) (ics-layer-checkpoint-span ly tok-len)))
+    (ics-layer-emmu-kv-slab-byte-size ly slen)))
+
+;; Origin-aligned checkpoint admissibility (`ZP-1c`): every Global layer must hold `tok-len <= kv-cap`,
+;; while SWA layers are always exact via `ics-layer-checkpoint-span` (keeping `[RED-NEG 96]` intact
+;; for non-zero relocations!).
+(def (ics-emmu-kv-checkpoint-admissible? (topo : ics-gpu-topology) (tok-len : :fixnum)) => :boolean
+  (if (fx<= tok-len 0)
+    #f
+    (let* ((layers (ics-gpu-topology-attn-layers topo))
+           (nl     (vector-length layers)))
+      (let lp ((i 0))
+        (if (fx>= i nl)
+          #t
+          (using (ly (vector-ref layers i) :- ics-gpu-attn-layer-info)
+            (if (or (fx> ly.swa-win 0) (fx<= tok-len ly.kv-cap))
+              (lp (fx+ i 1))
+              #f)))))))
+
+(def (ics-capture-emkv-cpu-topology-spec prog (topo : ics-gpu-topology))
+  => emkv-cpu-topology-spec
+  (make-emkv-cpu-topology-spec
+    (ics-topology-arch-fingerprint prog topo)
+    (ics-gpu-topology-has-gdn-layers? topo)
+    topo
+    (%recur-live-specs prog)))
+
+;; Pure CPU verification of `"EMKV2"` header, architecture fingerprint, exact anchor tokens,
+;; attention layer sizes, and recurrent buffer sizes — ZERO Metal 3 GPU calls (`CP-2b`!).
+;; Returns `(values ok? n-rec tbytes)` so background prefetch workers can validate 100% off-GPU!
+(def (ics-verify-emkv2-payload-cpu
+       (spec : emkv-cpu-topology-spec) (raw : :u8vector) (expected-tokens : :list))
+  (using (sp spec :- emkv-cpu-topology-spec)
+    (let ((rlen (if (u8vector? raw) (u8vector-length raw) 0)))
+      (if (fx< rlen +emkv-hdr-bytes+)
+        (values #f 0 0)
+        (let* ((ver     (%get-u32-le raw 8))
+               (tok-len (%get-u32-le raw 12))
+               (n-attn  (%get-u32-le raw 16))
+               (n-rec   (%get-u32-le raw 20))
+               (n-toks  (%get-u32-le raw 24))
+               (arch-fp (%get-u32-le raw 28))
+               (tbytes  (%get-u64-le raw 32))
+               (exp-len (length expected-tokens))
+               (layers  (ics-gpu-topology-attn-layers sp.topo))
+               (rspecs  sp.recur-sizes)
+               (meta-len (fx+ +emkv-hdr-bytes+ (fx* n-toks 4) (fx* n-attn 12) (fx* n-rec 8))))
+          (if (not (and (u8-slice=? raw 0 +emkv-codec-magic+ 0 8)
+                        (= ver +emkv-codec-version+)
+                        (= arch-fp sp.arch-fp)
+                        (= tok-len exp-len)
+                        (= n-toks exp-len)
+                        (= n-rec (length rspecs))
+                        (or (not sp.has-gdn?) (> n-rec 0))
+                        (= rlen (+ meta-len tbytes))
+                        (ics-emmu-kv-checkpoint-admissible? sp.topo tok-len)))
+            (values #f 0 0)
+            (let ((toks-ok?
+                    (let lp ((xs expected-tokens) (off +emkv-hdr-bytes+))
+                      (cond
+                        ((null? xs) #t)
+                        ((not (= (%get-u32-le raw off) (:- (car xs) :fixnum))) #f)
+                        (else (lp (cdr xs) (fx+ off 4)))))))
+              (if (not toks-ok?)
+                (values #f 0 0)
+                (let* ((a-off (fx+ +emkv-hdr-bytes+ (fx* n-toks 4)))
+                       (r-off (fx+ a-off (fx* n-attn 12)))
+                       (sum-b 0)
+                       (ok?   #t))
+                  (do ((i 0 (fx+ i 1))) ((or (not ok?) (fx>= i n-attn)))
+                    (let* ((o  (fx+ a-off (fx* i 12)))
+                           (li (:- (%get-u32-le raw o) :fixnum))
+                           (kb (:- (%get-u32-le raw (fx+ o 4)) :fixnum))
+                           (dc (:- (%get-u32-le raw (fx+ o 8)) :fixnum)))
+                      (if (or (fx< li 0) (fx>= li (vector-length layers)))
+                        (set! ok? #f)
+                        (let* ((ly (vector-ref layers li))
+                               (eb (%layer-checkpoint-byte-size ly tok-len))
+                               (ed (%dtype->code (ics-gpu-attn-layer-info-dtype ly))))
+                          (if (not (and (fx= kb eb) (fx= dc ed)))
+                            (set! ok? #f)
+                            (set! sum-b (+ sum-b (* 2 kb))))))))
+                  (let lp ((rs rspecs) (i 0))
+                    (when (and ok? (pair? rs))
+                      (let* ((o   (fx+ r-off (fx* i 8)))
+                             (ri  (:- (%get-u32-le raw o) :fixnum))
+                             (sz  (:- (%get-u32-le raw (fx+ o 4)) :fixnum))
+                             (esz (:- (vector-ref (car rs) 2) :fixnum)))
+                        (if (not (and (fx= ri i) (fx= sz esz)))
+                          (set! ok? #f)
+                          (begin
+                            (set! sum-b (+ sum-b sz))
+                            (lp (cdr rs) (fx+ i 1)))))))
+                  (if (and ok? (= sum-b tbytes))
+                    (values #t (:- n-rec :fixnum) tbytes)
+                    (values #f 0 0)))))))))))
+
 ;; Deterministic model-blind architecture + KV/GDN topology fingerprint (`u31` fixnum).
 (def (ics-topology-arch-fingerprint prog (topo : ics-gpu-topology)) => :fixnum
   (let* ((layers (ics-gpu-topology-attn-layers topo))
@@ -159,7 +289,7 @@
         (lp (cdr xs) (fx+ i 1))))
     (hex-encode (host-crypto-sha256 buf))))
 
-;; Exact GPU byte footprint (attention K/V + all GDN/Conv recurrent buffers).
+;; Exact GPU byte footprint (attention K/V via `ZP-1c` SWA-tail bound + all GDN/Conv recurrent buffers).
 (def (ics-physical-emmu-kv-bundle-byte-size prog (topo : ics-gpu-topology) (tok-len : :fixnum)) => :integer
   (let* ((layers (ics-gpu-topology-attn-layers topo))
          (nl     (vector-length layers))
@@ -169,17 +299,88 @@
       (using (ly (vector-ref layers i) :- ics-gpu-attn-layer-info)
         (unless (hash-key? seen ly.k-bid)
           (hash-put! seen ly.k-bid #t)
-          (set! sum (+ sum (* 2 (ics-layer-emmu-kv-slab-byte-size ly tok-len)))))))
+          (set! sum (+ sum (* 2 (%layer-checkpoint-byte-size ly tok-len)))))))
     (for-each
       (lambda (rs) (set! sum (+ sum (:- (vector-ref rs 2) :fixnum))))
       (%recur-live-specs prog))
     sum))
 
+;; Capture origin-aligned attention `EMUU-KV` slab using `ZP-1c` SWA-tail bound (`1 CB`)!
+(def (%capture-origin-checkpoint-slab! prog (topo : ics-gpu-topology) (tok-len : :fixnum))
+  => ics-emmu-kv-slab
+  (unless (ics-emmu-kv-checkpoint-admissible? topo tok-len)
+    (error "ics-capture-physical-emmu-kv-bundle!: origin checkpoint exceeds Global kv-cap" tok-len))
+  (let* ((layers (ics-gpu-topology-attn-layers topo))
+         (nl     (vector-length layers))
+         (seen   (make-hash-table))
+         (bufs   '())
+         (blits  '())
+         (tot-b  0))
+    (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+      (using (ly (vector-ref layers i) :- ics-gpu-attn-layer-info)
+        (unless (hash-key? seen ly.k-bid)
+          (hash-put! seen ly.k-bid #t)
+          (let-values (((sp-st sp-len) (ics-layer-checkpoint-span ly tok-len)))
+            (let* ((kb   (ics-layer-emmu-kv-slab-byte-size ly sp-len))
+                   (ksnp (gpu-prog-alloc-raw-buf! prog kb 1))
+                   (vsnp (gpu-prog-alloc-raw-buf! prog kb 1)))
+              (set! tot-b (+ tot-b (* 2 kb)))
+              (set! bufs (cons (vector i ksnp vsnp kb) bufs))
+              (if (eq? ly.dtype 'f16)
+                (let ((src-off (fx* sp-st ly.h-kv ly.head-dim 2)))
+                  (set! blits (cons (vector ly.k-bid src-off ksnp 0 kb) blits))
+                  (set! blits (cons (vector ly.v-bid src-off vsnp 0 kb) blits)))
+                (let ((head-slice-b (fx* sp-len ly.head-dim 4)))
+                  (do ((h 0 (fx+ h 1))) ((fx>= h ly.h-kv))
+                    (let ((src-off (fx* (fx+ (fx* h ly.kv-cap) sp-st) ly.head-dim 4))
+                          (dst-off (fx* h head-slice-b)))
+                      (set! blits (cons (vector ly.k-bid src-off ksnp dst-off head-slice-b) blits))
+                      (set! blits (cons (vector ly.v-bid src-off vsnp dst-off head-slice-b) blits)))))))))))
+    (unless (%submit-blit-list-1cb! prog (reverse blits))
+      (for-each (lambda (e) (gpu-prog-free-buf! prog (vector-ref e 1)) (gpu-prog-free-buf! prog (vector-ref e 2))) bufs)
+      (error "ics-capture-physical-emmu-kv-bundle!: 1-CB origin capture blit failed"))
+    (make-ics-emmu-kv-slab tok-len 0 tot-b (reverse bufs) #f)))
+
+;; Mount origin-aligned attention `EMUU-KV` slab back to exact `ZP-1c` offsets (`1 CB`) + `PF-1c`!
+(def (%mount-origin-checkpoint-slab!
+       prog (topo : ics-gpu-topology) (slab : ics-emmu-kv-slab) (total-mounted : :fixnum)) => :boolean
+  (using (sb slab :- ics-emmu-kv-slab)
+    (if (or sb.freed?
+            (not (ics-emmu-kv-checkpoint-admissible? topo sb.token-len))
+            (not (ics-emmu-kv-checkpoint-admissible? topo total-mounted)))
+      #f
+      (let* ((layers (ics-gpu-topology-attn-layers topo))
+             (blits  '()))
+        (for-each
+          (lambda (ent)
+            (let* ((li   (:- (vector-ref ent 0) :fixnum))
+                   (ksnp (:- (vector-ref ent 1) :fixnum))
+                   (vsnp (:- (vector-ref ent 2) :fixnum))
+                   (kb   (:- (vector-ref ent 3) :fixnum))
+                   (ly   (vector-ref layers li)))
+              (let-values (((sp-st sp-len) (ics-layer-checkpoint-span ly sb.token-len)))
+                (using (l ly :- ics-gpu-attn-layer-info)
+                  (if (eq? l.dtype 'f16)
+                    (let ((dst-off (fx* sp-st l.h-kv l.head-dim 2)))
+                      (set! blits (cons (vector ksnp 0 l.k-bid dst-off kb) blits))
+                      (set! blits (cons (vector vsnp 0 l.v-bid dst-off kb) blits)))
+                    (let ((head-slice-b (fx* sp-len l.head-dim 4)))
+                      (do ((h 0 (fx+ h 1))) ((fx>= h l.h-kv))
+                        (let ((src-off (fx* h head-slice-b))
+                              (dst-off (fx* (fx+ (fx* h l.kv-cap) sp-st) l.head-dim 4)))
+                          (set! blits (cons (vector ksnp src-off l.k-bid dst-off head-slice-b) blits))
+                          (set! blits (cons (vector vsnp src-off l.v-bid dst-off head-slice-b) blits))))))))))
+          sb.layer-bufs)
+        (and (%submit-blit-list-1cb! prog (reverse blits))
+             (begin (gpu-prog-invalidate-emuu-kv-from! prog 0) #t))))))
+
 ;; Capture attention `EMUU-KV` + optional GDN/Conv recurrent GPU state into a single bundle.
 (def (ics-capture-physical-emmu-kv-bundle!
        prog (topo : ics-gpu-topology) (src-pos : :fixnum) (tok-len : :fixnum))
   => physical-emmu-kv-bundle
-  (let* ((slab   (ics-capture-emmu-kv-slab! prog topo src-pos tok-len))
+  (let* ((slab   (if (fx= src-pos 0)
+                   (%capture-origin-checkpoint-slab! prog topo tok-len)
+                   (ics-capture-emmu-kv-slab! prog topo src-pos tok-len)))
          (rspecs (%recur-live-specs prog))
          (rsnaps '())
          (rblits '())
@@ -209,7 +410,9 @@
   (using (b bnd :- physical-emmu-kv-bundle)
     (if b.freed?
       #f
-      (and (ics-mount-emmu-kv-slab! prog topo b.slab dst-pos total-mounted)
+      (and (if (fx= dst-pos 0)
+             (%mount-origin-checkpoint-slab! prog topo b.slab total-mounted)
+             (ics-mount-emmu-kv-slab! prog topo b.slab dst-pos total-mounted))
            (if (null? b.recur-snaps)
              #t
              (let ((blits (map (lambda (rs)
@@ -299,10 +502,12 @@
                   (set! blits (cons (vector sbid 0 -1 soff sz) blits))
                   (set! soff (fx+ soff sz))))
               rsnaps))
-          ;; 5. Stage all Private GPU buffers into 1 Shared buffer, copy into `out`, free cleanly!
+          ;; 5. Stage all Private GPU buffers into 1 Shared buffer and stream into `out` via
+          ;;    ONE bounded `<= 4 MiB` transfer buffer (`ZP-1a`, ZERO full-slab `tmp` copy!).
           (when (fx> tbytes 0)
-            (let ((stage (gpu-prog-alloc-raw-buf! prog tbytes 0))
-                  (tmp   (make-u8vector tbytes 0)))
+            (let* ((stage  (gpu-prog-alloc-raw-buf! prog tbytes 0))
+                   (xlen   (fxmin tbytes +emkv-stream-chunk-bytes+))
+                   (xfer   (make-u8vector xlen 0)))
               (when (fx< stage 0)
                 (error "ics-encode-physical-emmu-kv-bundle: Shared staging alloc failed" tbytes))
               (dynamic-wind
@@ -315,10 +520,14 @@
                                (reverse blits))))
                     (unless (%submit-blit-list-1cb! prog bound-blits)
                       (error "ics-encode-physical-emmu-kv-bundle: 1-CB GPU->stage blit failed"))
-                    (let ((rc (gpu-prog-read-u8! prog stage 0 tmp tbytes)))
-                      (when (fx< rc 0)
-                        (error "ics-encode-physical-emmu-kv-bundle: gpu-prog-read-u8! failed" rc)))
-                    (subu8vector-move! tmp 0 tbytes out meta-len)))
+                    (let lp ((pos 0))
+                      (when (fx< pos tbytes)
+                        (let* ((nb (fxmin xlen (fx- tbytes pos)))
+                               (rc (gpu-prog-read-u8! prog stage pos xfer nb)))
+                          (when (fx< rc 0)
+                            (error "ics-encode-physical-emmu-kv-bundle: gpu-prog-read-u8! failed" rc))
+                          (subu8vector-move! xfer 0 nb out (fx+ meta-len pos))
+                          (lp (fx+ pos nb)))))))
                 (lambda ()
                   (gpu-prog-free-buf! prog stage)))))))
       out)))
@@ -353,7 +562,7 @@
                       (= n-rec (length rspecs))
                       (or (not has-gdn) (> n-rec 0))
                       (= rlen (+ meta-len tbytes))
-                      (ics-emmu-kv-slab-mount-admissible? topo 0 tok-len tok-len)))
+                      (ics-emmu-kv-checkpoint-admissible? topo tok-len)))
           #f
           ;; Verify exact token-for-token identity BEFORE touching GPU!
           (let ((toks-ok?
@@ -379,7 +588,7 @@
                     (if (or (fx< li 0) (fx>= li (vector-length layers)))
                       (set! ok? #f)
                       (let* ((ly (vector-ref layers li))
-                             (eb (ics-layer-emmu-kv-slab-byte-size ly tok-len))
+                             (eb (%layer-checkpoint-byte-size ly tok-len))
                              (ed (%dtype->code (ics-gpu-attn-layer-info-dtype ly))))
                         (if (not (and (fx= kb eb) (fx= dc ed)))
                           (set! ok? #f)
@@ -415,9 +624,19 @@
                       (dynamic-wind
                         void
                         (lambda ()
-                          (let ((pay (subu8vector raw meta-len rlen)))
-                            (when (fx< (gpu-prog-write-u8! prog stage 0 pay tbytes-fx) 0)
-                              (error "ics-decode-and-upload: gpu-prog-write-u8! failed")))
+                          ;; Stream payload directly from `raw[meta-len..]` into Metal 3 Shared staging
+                          ;; via ONE bounded `<= 4 MiB` sliding buffer (`ZP-1a`, ZERO full-slab `subu8vector`!).
+                          (when (fx> tbytes-fx 0)
+                            (let* ((xlen (fxmin tbytes-fx +emkv-stream-chunk-bytes+))
+                                   (xfer (make-u8vector xlen 0)))
+                              (let lp ((pos 0))
+                                (when (fx< pos tbytes-fx)
+                                  (let* ((nb  (fxmin xlen (fx- tbytes-fx pos)))
+                                         (src (fx+ meta-len pos)))
+                                    (subu8vector-move! raw src (fx+ src nb) xfer 0)
+                                    (when (fx< (gpu-prog-write-u8! prog stage pos xfer nb) 0)
+                                      (error "ics-decode-and-upload: gpu-prog-write-u8! failed"))
+                                    (lp (fx+ pos nb)))))))
                           (for-each
                             (lambda (am)
                               (let* ((li   (:- (vector-ref am 0) :fixnum))
@@ -465,9 +684,13 @@
   feature-name:                  'constitutional-law-model-blind-emmu-kv-slab-codec
   magic:                         "EMKV2"
   version:                       +emkv-codec-version+
+  stream-chunk-bytes:            +emkv-stream-chunk-bytes+
   single-cb-staging-transfer?:   #t
+  bounded-sliding-transfer?:     #t
   captures-gdn-recurrent-state?: #t
   .arch-fingerprint:             ics-topology-arch-fingerprint
+  .capture-cpu-topology-spec:    ics-capture-emkv-cpu-topology-spec
+  .verify-payload-cpu:           ics-verify-emkv2-payload-cpu
   .tokens-sha256:                ics-anchor-tokens-sha256-hex
   .capture-bundle!:              ics-capture-physical-emmu-kv-bundle!
   .mount-bundle!:                ics-mount-physical-emmu-kv-bundle!

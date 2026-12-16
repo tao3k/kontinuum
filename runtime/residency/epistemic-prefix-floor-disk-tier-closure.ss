@@ -76,6 +76,9 @@
   unified-pipeline-release-three-tier-workspace!
   unified-pipeline-three-tier-focal-switch-query!
   unified-pipeline-three-tier-workspace-stats
+  three-tier-workspace-make-slab-key
+  three-tier-workspace-spill-and-evict-victims!
+  three-tier-workspace-spill-entry-to-disk!
   EpistemicPrefixFloorDiskTierPipeline.)
 
 (def (%now-ms) => :flonum (fl* (host-clock-now-s) 1000.0))
@@ -257,6 +260,21 @@
                   (fx+ (three-tier-disk-uma-workspace-uma-evictions ws) 1)))))))
       victim-ids)
     spilled))
+
+(def (three-tier-workspace-make-slab-key
+       (ws : three-tier-disk-uma-workspace) (entity-id : :string) (tokens-sha256 : :string))
+  => physical-emmu-kv-slab-key
+  (%make-tier2-slab-key ws entity-id tokens-sha256))
+
+(def (three-tier-workspace-spill-entry-to-disk!
+       prog (topo : ics-gpu-topology) (ws : three-tier-disk-uma-workspace) (ent : three-tier-uma-entry))
+  => :boolean
+  (%ws-spill-entry-to-disk! prog topo ws ent))
+
+(def (three-tier-workspace-spill-and-evict-victims!
+       prog (topo : ics-gpu-topology) (ws : three-tier-disk-uma-workspace) (victim-ids : :list))
+  => :fixnum
+  (%ws-spill-and-evict-victims! prog topo ws victim-ids))
 
 ;; Mount an initially empty (`0 B` GPU allocated) 3-tier persistent disk <-> UMA LRU workspace
 ;; over a pre-parsed `(spine-text, entity-alist)` corpus, ready for `cut_reprefill = 0`
