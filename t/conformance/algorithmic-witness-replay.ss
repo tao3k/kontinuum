@@ -107,7 +107,11 @@
              '("naive-argmax-world-and-unsafe-abduction-match-minimax-gate"
                "naive-undirected-reach-and-retracted-edge-match-mvcc-query-law"
                "naive-uncapped-backoff-and-dup-disconnect-match-event-wire-guard"
-               "naive-unendorsed-update-and-single-pass-judge-match-fail-closed-router"))
+               "naive-unendorsed-update-and-single-pass-judge-match-fail-closed-router"
+               "naive-unbacked-direct-live-and-dirty-reuse-match-law24-policy"
+               "naive-commutative-transform-chain-and-inverted-clamp-match-algebra"
+               "naive-low-authority-override-and-whatif-retract-match-causal-bridge"
+               "naive-unfused-cost-and-nan-argmax-match-tensor-ops-contract"))
      +EXT4-SHARD+)
     (else #f)))
 

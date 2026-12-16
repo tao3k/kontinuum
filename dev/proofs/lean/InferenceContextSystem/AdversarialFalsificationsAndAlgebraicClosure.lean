@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 -- InferenceContextSystem/AdversarialFalsificationsAndAlgebraicClosure.lean
@@ -251,5 +255,44 @@ theorem theorem_ics_8b_canonical_c4_reduction_arrival_invariant
     sortByC4Idx [t2, t0, t1] = [t0, t1, t2] ∧
     sortByC4Idx [t1, t2, t0] = [t0, t1, t2] := by
   simp [sortByC4Idx, insertByC4Idx]
+
+/-! ### Constructive Algebraic-Law Refutation & Real Code Contract -/
+
+def evalAffineTransformPair (step : Nat × Nat) (x : Nat) : Nat :=
+  step.1 * x + step.2
+
+def transformChainCommutesBool (a b : Nat × Nat) : Bool :=
+  evalAffineTransformPair b (evalAffineTransformPair a 1) ==
+    evalAffineTransformPair a (evalAffineTransformPair b 1)
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    affine transform composition in `std/ops/transform-algebra.ss` is strictly
+    non-commutative (`(scale 2) |> (bias 5)` yields `7` at `x = 1`, whereas
+    `(bias 5) |> (scale 2)` yields `12`). -/
+theorem transform_algebra_naive_commutative_scale_bias_refuted :
+    ¬ (∀ a b, transformChainCommutesBool a b = true) :=
+  LeanPoo.Verification.refuteBinaryLaw_disproves
+    [((2, 0), (1, 5))]
+    transformChainCommutesBool
+    ((2, 0), (1, 5))
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract transformAlgebraContract
+  entry:          transformAlgebraEntry
+  require_probes: [conformanceProbe "transform-algebra:quint-loader-check",
+                   goalAttackProbe "transform-algebra:goal:tile-geometry-algebra-check-corner",
+                   goalAttackProbe "transform-algebra:goal:tile-geometry-algebra-master-safety",
+                   algebraicLawRefuteProbe "transform-algebra:attack:transform-algebra-naive-commutative-scale-bias"]
+  proves:         [theorem_ics_5_star_causal_no_rope_ood_and_prefill_reduction,
+                   red_neg_ics_7_axis_box_blows_up_vs_2d_radial_norm,
+                   transform_algebra_naive_commutative_scale_bias_refuted]
+
+end RealCodeBinding
 
 end InferenceContextSystemAdversarial

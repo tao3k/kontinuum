@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -308,5 +312,44 @@ theorem triplane_long_horizon_solvability_dominance
     out.goodhartAccepted = 0 := by
   have hEvo := evolution_arbitrary_generations_monotonic_and_zero_goodhart s cands hZero
   exact ⟨hDrift, hPhan, Nat.lt_of_lt_of_le hMileDom hEvo.1, hEvo.2.1, hEvo.2.2⟩
+
+/-! ### Constructive Optimization Refutation & Real Code Contract -/
+
+def authorityDominanceAdmits (ranks : Nat × Nat) : Bool :=
+  decide (ranks.1 ≤ ranks.2)
+
+def naiveAlwaysOverrideAdmits (_ranks : Nat × Nat) : Bool :=
+  true
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive override policy that allows rank-zero NL/what-if hypotheses to
+    overwrite committed rank-three system telemetry violates Authority Dominance
+    in `reasoning/temporal-causality/epistemic-causal-world-bridge.ss`. -/
+theorem epistemic_causal_bridge_naive_low_authority_override_refuted :
+    ¬ (∀ r, (authorityDominanceAdmits r == naiveAlwaysOverrideAdmits r) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(3, 0)]
+    authorityDominanceAdmits
+    naiveAlwaysOverrideAdmits
+    (fun _ s o => s == o)
+    (3, 0)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicCausalWorldBridgeContract
+  entry:          epistemicCausalWorldBridgeEntry
+  require_probes: [conformanceProbe "epistemic-causal-world-bridge:quint-loader-check",
+                   goalAttackProbe "epistemic-causal-world-bridge:goal:lineage-long-horizon-evolution-corner",
+                   goalAttackProbe "epistemic-causal-world-bridge:goal:lineage-long-horizon-evolution-master-safety",
+                   optimizationRefuteProbe "epistemic-causal-world-bridge:attack:epistemic-causal-bridge-naive-low-authority-override"]
+  proves:         [defect_m7_blind_proxy_evolution_regresses_milestones,
+                   epistemic_causal_bridge_naive_low_authority_override_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.LineageAttributedLongHorizonEvolutionSafety

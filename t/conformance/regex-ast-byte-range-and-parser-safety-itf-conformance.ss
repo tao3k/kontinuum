@@ -53,9 +53,10 @@
 
 (def (run-boundary-probes!)
   ;; 1. Sorting & dedup-sorted-fixnums (including leading -1 sentinel bug!)
+  ;; Test multi-element sort first so inverted base-case mutants fail fast via assertion instead of recursing on empty lists.
+  (assert-eq! 'sort-multi (sort-list '(5 1 4 1 3 2) fx<) '(1 1 2 3 4 5))
   (assert-eq! 'sort-empty (sort-list '() fx<) '())
   (assert-eq! 'sort-one   (sort-list '(7) fx<) '(7))
-  (assert-eq! 'sort-multi (sort-list '(5 1 4 1 3 2) fx<) '(1 1 2 3 4 5))
   (assert-eq! 'dedup-neg1 (dedup-sorted-fixnums '(-1 -1 0 1 1 2)) '(-1 0 1 2))
   (assert-eq! 'dedup-empty (dedup-sorted-fixnums '()) '())
   (assert-eq! 'utf8-bytes (string->utf8-bytes "AB") '(65 66))
@@ -182,13 +183,13 @@
    ((and (pair? args) (equal? (car args) "--attack-trace") (pair? (cdr args)))
     (run-attack-trace! (cadr args)))
    ((and (pair? args) (equal? (car args) "--batch-traces") (pair? (cdr args)))
-    (for-each replay-one-itf-trace! (cdr args))
     (run-boundary-probes!)
+    (for-each replay-one-itf-trace! (cdr args))
     (run-concurrency-probes!)
     (displayln "CONFORMANCE-OK"))
    ((pair? args)
-    (for-each replay-one-itf-trace! args)
     (run-boundary-probes!)
+    (for-each replay-one-itf-trace! args)
     (run-concurrency-probes!)
     (displayln "CONFORMANCE-OK"))
    (else

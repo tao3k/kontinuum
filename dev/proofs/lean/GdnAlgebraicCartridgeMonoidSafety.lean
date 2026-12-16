@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -340,5 +344,46 @@ theorem cartridge_q8_saves_bytes (nh dk dv : Nat)
           rw [Nat.mul_assoc nh (2 * dk) 4, ← Nat.mul_add]
     _ < nh * ((dk * dk + dk * dv) * 4) := Nat.mul_lt_mul_of_pos_left hInner (by omega)
     _ = nh * (dk * dk + dk * dv) * 4 := by rw [Nat.mul_assoc]
+
+/-! ### Constructive Cost-Domination Refutation & Real Code Contract -/
+
+def tensorFusedPrecond (dims : Nat × Nat × Nat) : Bool :=
+  decide (0 < dims.1 ∧ 0 < dims.2.1 ∧ 0 < dims.2.2)
+
+def tensorNaiveUnfusedCost (dims : Nat × Nat × Nat) : Nat :=
+  2 * dims.1 * dims.2.1 + dims.1 * dims.2.2 + 2 * dims.1
+
+def tensorFusedOpCost (dims : Nat × Nat × Nat) : Nat :=
+  2 * dims.1 * dims.2.1 + dims.1 * dims.2.2
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    unfused matvec followed by a separate transform pass strictly incurs extra
+    materialization traffic over fused `MatVecOp.` epilogue execution in
+    `std/ops/tensor-ops.ss`. -/
+theorem tensor_ops_naive_unfused_matvec_memory_cost_refuted :
+    ¬ (∀ d, tensorFusedPrecond d = true → tensorNaiveUnfusedCost d ≤ tensorFusedOpCost d) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [(4, 8, 6)]
+    tensorFusedPrecond
+    tensorNaiveUnfusedCost
+    tensorFusedOpCost
+    (4, 8, 6)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract tensorOpsContract
+  entry:          tensorOpsEntry
+  require_probes: [conformanceProbe "tensor-ops:quint-loader-check",
+                   goalAttackProbe "tensor-ops:goal:gdn-algebraic-cartridge-regime-and-order-corner",
+                   goalAttackProbe "tensor-ops:goal:gdn-algebraic-cartridge-master-safety",
+                   theoreticalBoundRefuteProbe "tensor-ops:attack:tensor-ops-naive-unfused-and-nan-argmax"]
+  proves:         [tensor_ops_naive_unfused_matvec_memory_cost_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.GdnAlgebraicCartridgeMonoidSafety

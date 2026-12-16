@@ -1,3 +1,7 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -488,5 +492,44 @@ theorem red_neg_dl7_leaked_staging_buffer_violates_conservation
   rcases hSafe with ⟨_, _, hCons, _, _, _, _, _, _⟩
   dsimp only
   omega
+
+/-! ### Constructive Optimization Refutation & Real Code Contract -/
+
+def directLiveVerifiedAdmit (cfg : Bool × Bool) : Bool :=
+  cfg.1 && !cfg.2
+
+def directLiveNaiveAdmit (_cfg : Bool × Bool) : Bool :=
+  true
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive mount/reuse policy that permits direct-live mount without disk backing
+    (`diskBacked = false`) or silent reuse while live state is dirty (`liveDirty = true`)
+    violates the verified Constitutional Law policy in
+    `epistemic-direct-mount-fanout-policy.ss`. -/
+theorem direct_live_mount_naive_unbacked_and_dirty_reuse_refuted :
+    ¬ (∀ cfg, (directLiveVerifiedAdmit cfg == directLiveNaiveAdmit cfg) = true) :=
+  LeanPoo.Verification.refuteOptimization_disproves
+    [(false, true)]
+    directLiveVerifiedAdmit
+    directLiveNaiveAdmit
+    (fun _ s o => s == o)
+    (false, true)
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract epistemicDirectMountFanoutContract
+  entry:          epistemicDirectMountFanoutEntry
+  require_probes: [conformanceProbe "epistemic-direct-mount-fanout:quint-loader-check",
+                   goalAttackProbe "epistemic-direct-mount-fanout:goal:direct-live-fused-mount-and-fanout-corner",
+                   goalAttackProbe "epistemic-direct-mount-fanout:goal:direct-live-fused-mount-master-safety",
+                   optimizationRefuteProbe "epistemic-direct-mount-fanout:attack:epistemic-direct-mount-naive-unbacked-and-dirty-reuse"]
+  proves:         [direct_live_mount_naive_unbacked_and_dirty_reuse_refuted]
+
+end RealCodeBinding
 
 end Kontinuum.InferenceContextSystem.DirectLiveCausalFanout

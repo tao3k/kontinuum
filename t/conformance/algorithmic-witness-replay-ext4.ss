@@ -14,7 +14,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
         :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
-        :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router)
+        :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-direct-mount-fanout-policy
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge
+        (only-in :clan/poo/object .cc)
+        :tao3k/kontinuum/std/ops/transform-algebra
+        :tao3k/kontinuum/std/ops/tensor-ops)
 
 ;; Witness #69 (`causal-abduction-loop`):
 ;; Naive argmax belief-world selection executes divergent action safe only in the
@@ -154,6 +159,111 @@
                        " judge-passed=" (semantic-judge-verdict-passed? jv))
             (exit 0)))))))
 
+;; Witness #73 (`epistemic-direct-mount-fanout`):
+;; Naive direct-live mount without disk backing and silent dirty live reuse
+;; violate Constitutional Law 24 (`DL-1b..1e`). Real `direct-live-choose-mount-plan`
+;; returns `'reject-fail-closed` with `0` CBs and `direct-live-can-reuse-without-remount?`
+;; forbids silent reuse when live state is dirty.
+(def (replay-epistemic-direct-mount-naive-unbacked-and-dirty wit)
+  (let* ((active (jint (jref wit "activeUmaBytes")))
+         (slab   (jint (jref wit "slabBytes")))
+         (maxuma (jint (jref wit "maxUmaBytes")))
+         (dec    (direct-live-choose-mount-plan
+                   DirectFusedMountPolicy. #t #f #f active slab maxuma))
+         (reuse? (direct-live-can-reuse-without-remount?
+                   DirectFusedMountPolicy. "ent-a" "ent-a" #t)))
+    (if (and (eq? (direct-live-mount-decision-strategy dec) 'reject-fail-closed)
+             (fx= (direct-live-mount-decision-command-buffers-used dec) 0)
+             (not reuse?))
+      (begin
+        (displayln "[WITNESS-REJECTED] epistemic-direct-mount-fanout strategy="
+                   (direct-live-mount-decision-strategy dec) " dirty-reuse=" reuse?)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] strategy=" (direct-live-mount-decision-strategy dec)
+                   " reuse=" reuse?)
+        (exit 0)))))
+
+;; Witness #74 (`transform-algebra`):
+;; Naive commutative scale/bias transform chain produces 7.0 vs 12.0 on x=1.0,
+;; and inverted clamp bounds `(clamp 5 2)` are rejected by `parse-algebraic-transform`.
+(def (replay-transform-algebra-naive-commutative-and-clamp wit)
+  (let* ((x   (exact->inexact (jint (jref wit "x"))))
+         (sc  (exact->inexact (jint (jref wit "scaleFactor"))))
+         (bi  (exact->inexact (jint (jref wit "biasOffset"))))
+         (lo  (jint (jref wit "clampLo")))
+         (hi  (jint (jref wit "clampHi")))
+         (v1  (eval-algebraic-transform-chain-f64 x (list (list 'scale sc) (list 'bias bi))))
+         (v2  (eval-algebraic-transform-chain-f64 x (list (list 'bias bi) (list 'scale sc)))))
+    (let-values (((ok? rsn) (parse-algebraic-transform (list 'clamp lo hi))))
+      (if (and (> (abs (- v1 v2)) 1.0) (not ok?) (eq? rsn 'invalid-transform-clamp))
+        (begin
+          (displayln "[WITNESS-REJECTED] transform-algebra non-commutative v1=" v1
+                     " v2=" v2 " inverted-clamp=" rsn)
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] v1=" v1 " v2=" v2 " ok=" ok?)
+          (exit 0))))))
+
+;; Witness #75 (`epistemic-causal-world-bridge`):
+;; Naive rank-0 hypothesis override of committed rank-3 telemetry fact and
+;; retraction of ephemeral what-if node violate Theorem LM-4. Real
+;; `epistemic-project-bridge-into-causal-world!` rejects rank-0 override and
+;; preserves committed rank-3 fact.
+(def (replay-epistemic-causal-bridge-naive-low-authority wit)
+  (let* ((vt0 (jint (jref wit "validStart")))
+         (vt1 (jint (jref wit "validEnd")))
+         (w   (create-causal-world '(rpo-zero)))
+         (_   (causal-world-assert-fact! w 'db 'mode 'primary vt0 vt1 'system-telemetry 'seed))
+         (n-low (make-epistemic-org-node
+                  "n-low" #f "sub" 1 1 "n-low" '() '() '() '() '() #t
+                  +EPISTEMIC-MODE-COMMITTED+ 0 vt0 vt1 1 0 "tenant-b" 100 50 25
+                  '((db mode hacked))))
+         (n-wif (make-epistemic-org-node
+                  "n-wif" #f "sub" 1 1 "n-wif" '() '() '() '() '() #t
+                  +EPISTEMIC-MODE-EPHEMERAL-WHATIF+ 7 vt0 vt1 1 0 "tenant-b" 100 50 25
+                  '((db mode shadow))))
+         (ht    (hash ("n-low" n-low) ("n-wif" n-wif)))
+         (g     (make-epistemic-org-graph (list n-low n-wif) '() ht))
+         (ctx   (make-epistemic-mvcc-query-ctx 10 10 0 "tenant-b" 3))
+         (plan  (make-epistemic-surgical-bridge-plan
+                  #t 'ok '() '("n-low") '() '() '() '("n-wif") '("n-low") '() #t #t 100 50 0))
+         (rcpt  (epistemic-project-bridge-into-causal-world! w g plan ctx retract-excised?: #t)))
+    (let-values (((cur-val cur-auth) (causal-world-query-fact-with-authority w 'db 'mode 10)))
+      (if (and (eq? cur-val 'primary)
+               (fx= cur-auth +AUTHORITY-SYSTEM-TELEMETRY+)
+               (fx= (epistemic-causal-projection-receipt-facts-rejected-authority rcpt) 1)
+               (fx= (epistemic-causal-projection-receipt-retracted-excised rcpt) 0))
+        (begin
+          (displayln "[WITNESS-REJECTED] epistemic-causal-world-bridge preserved rank-3=" cur-val
+                     " rejected=" (epistemic-causal-projection-receipt-facts-rejected-authority rcpt))
+          (exit 1))
+        (begin
+          (displayln "[WITNESS-UNREJECTED] val=" cur-val " auth=" cur-auth)
+          (exit 0))))))
+
+;; Witness #76 (`tensor-ops`):
+;; Naive unfused matvec cost and NaN-unsafe argmax violate tensor-ops contract.
+;; Real `argmax-f32` skips NaN and picks smallest finite tie index, while
+;; `MatVecOp.` with epilogue hits exact fused FLOP bound `2*rows*cols + rows*xf`.
+(def (replay-tensor-ops-naive-unfused-and-nan-argmax wit)
+  (let* ((rows  (jint (jref wit "rows")))
+         (cols  (jint (jref wit "cols")))
+         (xf    (jint (jref wit "xfFlops")))
+         (exp-i (jint (jref wit "expectedArgmaxIndex")))
+         (idx   (argmax-f32 (f32vector +nan.0 -2.0 3.5 +nan.0 3.5) 0 5))
+         (mv-op (.cc MatVecOp. transforms: '((softcap 5.0))))
+         (flops (tensor-op-flops mv-op (cons rows cols)))
+         (want  (fx+ (fx* 2 (fx* rows cols)) (fx* rows xf))))
+    (if (and (fx= idx exp-i) (fx= flops want))
+      (begin
+        (displayln "[WITNESS-REJECTED] tensor-ops nan-safe argmax=" idx
+                   " exact fused flops=" flops)
+        (exit 1))
+      (begin
+        (displayln "[WITNESS-UNREJECTED] idx=" idx " flops=" flops " want=" want)
+        (exit 0)))))
+
 (register-witness-shard-dispatch!
   (lambda (prop wit exp act)
     (cond
@@ -165,6 +275,14 @@
        (replay-event-driven-wire-guard-naive-backoff-and-storm wit))
       ((string=? prop "naive-unendorsed-update-and-single-pass-judge-match-fail-closed-router")
        (replay-semantic-speech-act-naive-unendorsed-and-judge wit))
+      ((string=? prop "naive-unbacked-direct-live-and-dirty-reuse-match-law24-policy")
+       (replay-epistemic-direct-mount-naive-unbacked-and-dirty wit))
+      ((string=? prop "naive-commutative-transform-chain-and-inverted-clamp-match-algebra")
+       (replay-transform-algebra-naive-commutative-and-clamp wit))
+      ((string=? prop "naive-low-authority-override-and-whatif-retract-match-causal-bridge")
+       (replay-epistemic-causal-bridge-naive-low-authority wit))
+      ((string=? prop "naive-unfused-cost-and-nan-argmax-match-tensor-ops-contract")
+       (replay-tensor-ops-naive-unfused-and-nan-argmax wit))
       (else
        (displayln "[WITNESS-UNKNOWN-PROPERTY-EXT4] " prop)
        (exit 0)))))

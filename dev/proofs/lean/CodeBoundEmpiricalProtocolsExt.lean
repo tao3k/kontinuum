@@ -455,6 +455,26 @@ def_code_protocol_suite (Nat × Nat, Bool)
     require_probes: [boundaryKillProbe "tile-catalog-config-domain-and-calibration-safety:sram-alignment-traversal-calibration-and-seals", concurrencyKillProbe "tile-catalog-config-domain-and-calibration-safety:concurrent-8thread-proto-validation-and-desc-storm", goalAttackProbe "tile-catalog-config-domain-and-calibration-safety:goal:calibrated-sram-and-sealed-bundle-corner", goalAttackProbe "tile-catalog-config-domain-and-calibration-safety:goal:zero-traversal-or-unsealed-catalog-bypass", backwardRefuteProbe "tile-catalog-config-domain-and-calibration-safety:attack:path-traversal-unaligned-sram-or-unsealed-catalog-bypass"]
   bind: stagedJsonWireCodecAndStillRingSafetyProtocol entry: stagedJsonWireCodecAndStillRingSafetyEntry
     require_probes: [boundaryKillProbe "staged-json-wire-codec-and-still-ring-safety:rfc8259-min-fixnum-bounds-and-still-ring-cas", concurrencyKillProbe "staged-json-wire-codec-and-still-ring-safety:concurrent-8thread-encode-and-ring-borrow-storm", goalAttackProbe "staged-json-wire-codec-and-still-ring-safety:goal:rfc8259-staged-encode-and-ring-saturation-corner", goalAttackProbe "staged-json-wire-codec-and-still-ring-safety:goal:zero-buffer-overflow-or-borrow-leak-bypass", backwardRefuteProbe "staged-json-wire-codec-and-still-ring-safety:attack:negative-offset-min-fixnum-or-ring-overflow-bypass"]
+  bind: epistemicDirectMountFanoutProtocol entry: epistemicDirectMountFanoutEntry
+    require_probes: [conformanceProbe "epistemic-direct-mount-fanout:quint-loader-check",
+                     goalAttackProbe "epistemic-direct-mount-fanout:goal:direct-live-fused-mount-and-fanout-corner",
+                     goalAttackProbe "epistemic-direct-mount-fanout:goal:direct-live-fused-mount-master-safety",
+                     optimizationRefuteProbe "epistemic-direct-mount-fanout:attack:epistemic-direct-mount-naive-unbacked-and-dirty-reuse"]
+  bind: transformAlgebraProtocol entry: transformAlgebraEntry
+    require_probes: [conformanceProbe "transform-algebra:quint-loader-check",
+                     goalAttackProbe "transform-algebra:goal:tile-geometry-algebra-check-corner",
+                     goalAttackProbe "transform-algebra:goal:tile-geometry-algebra-master-safety",
+                     algebraicLawRefuteProbe "transform-algebra:attack:transform-algebra-naive-commutative-scale-bias"]
+  bind: epistemicCausalWorldBridgeProtocol entry: epistemicCausalWorldBridgeEntry
+    require_probes: [conformanceProbe "epistemic-causal-world-bridge:quint-loader-check",
+                     goalAttackProbe "epistemic-causal-world-bridge:goal:lineage-long-horizon-evolution-corner",
+                     goalAttackProbe "epistemic-causal-world-bridge:goal:lineage-long-horizon-evolution-master-safety",
+                     optimizationRefuteProbe "epistemic-causal-world-bridge:attack:epistemic-causal-bridge-naive-low-authority-override"]
+  bind: tensorOpsProtocol entry: tensorOpsEntry
+    require_probes: [conformanceProbe "tensor-ops:quint-loader-check",
+                     goalAttackProbe "tensor-ops:goal:gdn-algebraic-cartridge-regime-and-order-corner",
+                     goalAttackProbe "tensor-ops:goal:gdn-algebraic-cartridge-master-safety",
+                     theoreticalBoundRefuteProbe "tensor-ops:attack:tensor-ops-naive-unfused-and-nan-argmax"]
 }
 
 end Kontinuum.CodeBoundEmpiricalProtocolsExt

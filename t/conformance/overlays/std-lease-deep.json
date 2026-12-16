@@ -78,7 +78,9 @@
       "control-ops-prompt-and-barrier-safety",
       "hash-ops-prefix-and-checksum-safety",
       "shm-slab-ring-and-batch-safety",
-      "sherman-morrison-rls"
+      "sherman-morrison-rls",
+      "transform-algebra",
+      "tensor-ops"
     ]
   }
 }

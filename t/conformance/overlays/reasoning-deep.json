@@ -32,7 +32,9 @@
       "causal-abduction-loop",
       "epistemic-graph-query-engine",
       "event-driven-wire-guard",
-      "semantic-speech-act-router"
+      "semantic-speech-act-router",
+      "epistemic-direct-mount-fanout",
+      "epistemic-causal-world-bridge"
     ]
   }
 }
