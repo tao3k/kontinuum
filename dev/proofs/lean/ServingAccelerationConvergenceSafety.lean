@@ -84,6 +84,26 @@ def naturalForkHoleTokenBudget (remToks effLanes kvHeadroom : Nat) : Nat :=
     let capped := min 64 (min perRem perKv)
     if decide (capped >= 16) then capped else 0
 
+def lightweightAccelFloorRamMb (heavyFloorRamMb : Nat) : Nat :=
+  min heavyFloorRamMb 2048
+
+def naturalForkCorouterAdmissible
+    (hasMoe corouterLive stoch slcCleared : Bool) (effLanes : Nat) : Bool :=
+  hasMoe &&
+  corouterLive &&
+  (!stoch) &&
+  slcCleared &&
+  decide (effLanes >= 3) &&
+  decide (effLanes <= 16)
+
+def naturalForkStreamCursorStep (curIdx nLanes : Nat) (curDone : Bool) : Nat × Bool × Bool :=
+  if decide (curIdx >= nLanes) then
+    (nLanes, false, false)
+  else if curDone then
+    (curIdx + 1, false, true)
+  else
+    (curIdx, true, false)
+
 /-! ## 2. Unbounded Universal Safety Theorems -/
 
 /-- Theorem SAC-1: MoE models NEVER trigger deferred dense arena packing. -/
@@ -221,6 +241,59 @@ theorem natural_fork_hole_budget_bounded (remToks effLanes kvHeadroom : Nat) :
       exact ⟨hCap64, fun hLt => by omega, fun _ => ⟨hGe16', hMulRem, hMulKv⟩⟩
     · refine ⟨Nat.zero_le _, fun _ => rfl, fun h => by omega⟩
 
+/-- Theorem SAC-14: Lightweight GPU accelerator RAM floor is always bounded in
+`[0, min(heavy, 2048)]` and decouples `<= 64 MiB` accelerators from the heavy
+`8192 MiB` dense arena floor. -/
+theorem lightweight_accel_floor_bounded_and_decoupled (heavy : Nat) :
+    lightweightAccelFloorRamMb heavy ≤ 2048 ∧
+    lightweightAccelFloorRamMb heavy ≤ heavy ∧
+    (heavy ≥ 2048 → lightweightAccelFloorRamMb heavy = 2048) := by
+  unfold lightweightAccelFloorRamMb
+  refine ⟨Nat.min_le_right _ _, Nat.min_le_left _ _, ?_⟩
+  intro hGe
+  exact Nat.min_eq_right hGe
+
+/-- Theorem SAC-15: Temporary `ArgmaxInvariantCert.` co-router promotion during
+`M-Cone` ALWAYS fails closed on dense models, missing co-router, stochastic turns,
+uncleared 2-wave SLC ring, or out-of-range lane widths (`< 3` or `> 16`). -/
+theorem natural_fork_corouter_fail_closed
+    (hasMoe corouterLive stoch slcCleared : Bool) (effLanes : Nat)
+    (hBlock : hasMoe = false ∨ corouterLive = false ∨ stoch = true ∨
+              slcCleared = false ∨ effLanes < 3 ∨ effLanes > 16) :
+    naturalForkCorouterAdmissible hasMoe corouterLive stoch slcCleared effLanes = false := by
+  unfold naturalForkCorouterAdmissible
+  rcases hBlock with rfl | rfl | rfl | rfl | hLt | hGt
+  · simp
+  · simp
+  · simp
+  · simp
+  · have hNot : ¬ (effLanes >= 3) := by omega
+    simp [hNot]
+  · have hNot : ¬ (effLanes <= 16) := by omega
+    simp [hNot]
+
+/-- Theorem SAC-16: Progressive in-order lane streaming cursor is strictly
+monotonic, bounded by `nLanes`, mutually exclusive between live-emit and
+advance, advances by at most 1 per completion (zero skipped/reordered lanes),
+and saturates cleanly at `nLanes`. -/
+theorem natural_fork_stream_cursor_monotonic_and_in_order
+    (curIdx nLanes : Nat) (curDone : Bool) :
+    let (nextIdx, emitLive, advance) := naturalForkStreamCursorStep curIdx nLanes curDone
+    nextIdx ≤ nLanes ∧
+    ¬ (emitLive = true ∧ advance = true) ∧
+    (curIdx < nLanes → curIdx ≤ nextIdx ∧ nextIdx ≤ curIdx + 1) ∧
+    (advance = true → curIdx < nLanes ∧ nextIdx = curIdx + 1 ∧ curDone = true) ∧
+    (curIdx ≥ nLanes → nextIdx = nLanes ∧ emitLive = false ∧ advance = false) := by
+  unfold naturalForkStreamCursorStep
+  by_cases hGe : curIdx >= nLanes
+  · simp [hGe]
+    omega
+  · cases curDone
+    · simp [hGe]
+      omega
+    · simp [hGe]
+      omega
+
 /-! ## 3. Kernel-Verified `BackwardSearch` Reverse-Thinking Refutation -/
 
 inductive AccelState where
@@ -230,6 +303,8 @@ inductive AccelState where
   | badCrossModelJitLeak
   | badStochasticJitMutation
   | badMoEPackFault
+  | badUnclearedSlcCoroute
+  | badOutOfOrderLaneEmit
   deriving DecidableEq, Repr
 
 inductive AccelAction where
@@ -237,16 +312,22 @@ inductive AccelAction where
   | legacyReuseStaleJit
   | legacyObserveStochastic
   | legacyPackMoE
+  | legacyCorouteWithoutSlcClear
+  | legacySkipUnfinishedLane
   | safeQuiescentUpgrade
   | safeSlotSwapResetJit
   | safeDeterministicJitWave
+  | safeClearedSlcCoroute
+  | safeInOrderCursorAdvance
   deriving DecidableEq, Repr
 
 def legacyStepRel : AccelState → AccelAction → AccelState → Prop
-  | .idle, .legacyPackDuringTurn,    .badActiveTurnPackStall   => True
-  | .idle, .legacyReuseStaleJit,     .badCrossModelJitLeak     => True
-  | .idle, .legacyObserveStochastic, .badStochasticJitMutation => True
-  | .idle, .legacyPackMoE,           .badMoEPackFault          => True
+  | .idle, .legacyPackDuringTurn,         .badActiveTurnPackStall   => True
+  | .idle, .legacyReuseStaleJit,          .badCrossModelJitLeak     => True
+  | .idle, .legacyObserveStochastic,      .badStochasticJitMutation => True
+  | .idle, .legacyPackMoE,                .badMoEPackFault          => True
+  | .idle, .legacyCorouteWithoutSlcClear, .badUnclearedSlcCoroute   => True
+  | .idle, .legacySkipUnfinishedLane,     .badOutOfOrderLaneEmit    => True
   | _, _, _ => False
 
 def legacyPredecessors : AccelState → List (AccelAction × AccelState)
@@ -254,6 +335,8 @@ def legacyPredecessors : AccelState → List (AccelAction × AccelState)
   | .badCrossModelJitLeak     => [(.legacyReuseStaleJit, .idle)]
   | .badStochasticJitMutation => [(.legacyObserveStochastic, .idle)]
   | .badMoEPackFault          => [(.legacyPackMoE, .idle)]
+  | .badUnclearedSlcCoroute   => [(.legacyCorouteWithoutSlcClear, .idle)]
+  | .badOutOfOrderLaneEmit    => [(.legacySkipUnfinishedLane, .idle)]
   | _ => []
 
 def legacyBackwardSys : BackwardSystem AccelState AccelAction where
@@ -267,15 +350,22 @@ def legacyBackwardSys : BackwardSystem AccelState AccelAction where
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
     · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
+    · rcases hMem with ⟨rfl, rfl⟩; trivial
 
 def safeStepRel : AccelState → AccelAction → AccelState → Prop
   | .idle, .safeQuiescentUpgrade,     .convergedServing => True
   | .idle, .safeSlotSwapResetJit,     .convergedServing => True
   | .idle, .safeDeterministicJitWave, .convergedServing => True
+  | .idle, .safeClearedSlcCoroute,    .convergedServing => True
+  | .idle, .safeInOrderCursorAdvance, .convergedServing => True
   | _, _, _ => False
 
 def safePredecessors : AccelState → List (AccelAction × AccelState)
-  | .convergedServing => [(.safeQuiescentUpgrade, .idle), (.safeSlotSwapResetJit, .idle), (.safeDeterministicJitWave, .idle)]
+  | .convergedServing =>
+      [(.safeQuiescentUpgrade, .idle), (.safeSlotSwapResetJit, .idle),
+       (.safeDeterministicJitWave, .idle), (.safeClearedSlcCoroute, .idle),
+       (.safeInOrderCursorAdvance, .idle)]
   | _ => []
 
 def safeBackwardSys : BackwardSystem AccelState AccelAction where
@@ -285,24 +375,29 @@ def safeBackwardSys : BackwardSystem AccelState AccelAction where
   pred_sound := by
     intro s a prev hMem
     cases s <;> simp [safePredecessors] at hMem
-    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
+    rcases hMem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> trivial
 
 /-- Theorem SAC-9 (Reverse-Thinking Refutation): Kernel `backwardSearch`
-constructively synthesizes counterexample `AttackTrace`s reaching both
-`badCrossModelJitLeak` and `badActiveTurnPackStall` in the legacy system. -/
+constructively synthesizes counterexample `AttackTrace`s reaching legacy
+cross-model leak, active-turn stall, uncleared SLC co-routing, and out-of-order emit. -/
 theorem legacy_serving_refuted_by_backward_search :
     (∃ tr, backwardSearch legacyBackwardSys [.badCrossModelJitLeak] 4 16 = .refuted tr) ∧
-    (∃ tr, backwardSearch legacyBackwardSys [.badActiveTurnPackStall] 4 16 = .refuted tr) := by
+    (∃ tr, backwardSearch legacyBackwardSys [.badActiveTurnPackStall] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyBackwardSys [.badUnclearedSlcCoroute] 4 16 = .refuted tr) ∧
+    (∃ tr, backwardSearch legacyBackwardSys [.badOutOfOrderLaneEmit] 4 16 = .refuted tr) := by
   exact ⟨⟨{ initial := .idle, steps := [(.legacyReuseStaleJit, .badCrossModelJitLeak)] }, rfl⟩,
-         ⟨{ initial := .idle, steps := [(.legacyPackDuringTurn, .badActiveTurnPackStall)] }, rfl⟩⟩
+         ⟨{ initial := .idle, steps := [(.legacyPackDuringTurn, .badActiveTurnPackStall)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacyCorouteWithoutSlcClear, .badUnclearedSlcCoroute)] }, rfl⟩,
+         ⟨{ initial := .idle, steps := [(.legacySkipUnfinishedLane, .badOutOfOrderLaneEmit)] }, rfl⟩⟩
 
-/-- Theorem SAC-10 (Safe Exhaustion): Kernel `backwardSearch` exhausts ALL 4 bad
+/-- Theorem SAC-10 (Safe Exhaustion): Kernel `backwardSearch` exhausts ALL 6 bad
 states under the enforced SSOT safe system with ZERO reachable attacks. -/
 theorem safe_serving_exhausts_all_bad_states :
     backwardSearch safeBackwardSys
       [.badActiveTurnPackStall, .badCrossModelJitLeak,
-       .badStochasticJitMutation, .badMoEPackFault] 4 16 =
-    .exhausted 4 := rfl
+       .badStochasticJitMutation, .badMoEPackFault,
+       .badUnclearedSlcCoroute, .badOutOfOrderLaneEmit] 4 16 =
+    .exhausted 6 := rfl
 
 /-! ## 4. Machine-Audited Refutation Receipt Binding -/
 
@@ -322,6 +417,9 @@ bind_code_contract servingAccelerationConvergenceContract
            safe_serving_exhausts_all_bad_states,
            natural_fork_non_det_or_think_fail_closed,
            natural_fork_kv_or_budget_fail_closed,
-           natural_fork_hole_budget_bounded]
+           natural_fork_hole_budget_bounded,
+           lightweight_accel_floor_bounded_and_decoupled,
+           natural_fork_corouter_fail_closed,
+           natural_fork_stream_cursor_monotonic_and_in_order]
 
 end Kontinuum.ServingAccelerationConvergence

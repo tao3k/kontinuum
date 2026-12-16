@@ -490,6 +490,7 @@
        strict-live-reuse?:    (strict-live-reuse? : :boolean := #f)
        on-prefix-plan:        (on-prefix-plan #f)
        on-wave-complete:      (on-wave-complete #f)
+       on-lane-event:         (on-lane-event #f)
        gdn-pool-opt:          (gdn-pool-opt #f))
   => mimo-queue-report
   (let* ((has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
@@ -654,10 +655,11 @@
                              (mean-a (if (fx> w 0) (fl/ (exact->inexact act-sum) (exact->inexact w)) 0.0))
                              (sat    (fl/ mean-a (exact->inexact K)))
                              (gs     (entropy-governor-stats gov)))
-                        ;; Flush any remaining active partial transcripts (e.g., on NaN abort)
                         (do ((b 0 (fx+ b 1))) ((fx>= b K))
                           (unless (vector-ref done? b)
-                            (vector-set! outv (u32vector-ref job-id b) (reverse (vector-ref hist b)))))
+                            (let ((jid (u32vector-ref job-id b)))
+                              (vector-set! outv jid (reverse (vector-ref hist b)))
+                              (when (procedure? on-lane-event) (on-lane-event jid -1 #t)))))
                         (make-mimo-queue-report
                           N K P S min-cap w dec-w tot-gen n-rec compacts mean-a sat n-blit
                           tot-ms eff-ms atps ptps
@@ -722,15 +724,18 @@
                                         (if (and (pair? eos-ids) (memv nt eos-ids))
                                           (begin
                                             (vector-set! outv jid (reverse (vector-ref hist b)))
-                                            (vector-set! done? b #t))
+                                            (vector-set! done? b #t)
+                                            (when (procedure? on-lane-event) (on-lane-event jid -1 #t)))
                                           (let ((ng (fx+ (u32vector-ref gcnt b) 1)))
                                             (vector-set! hist b (cons nt (vector-ref hist b)))
                                             (u32vector-set! gcnt b ng)
                                             (set! w-gen (fx+ w-gen 1))
+                                            (when (procedure? on-lane-event) (on-lane-event jid nt #f))
                                             (if (or (fx>= ng mg-b) (fx>= (fx+ dp 1) S))
                                               (begin
                                                 (vector-set! outv jid (reverse (vector-ref hist b)))
-                                                (vector-set! done? b #t))
+                                                (vector-set! done? b #t)
+                                                (when (procedure? on-lane-event) (on-lane-event jid -1 #t)))
                                               (begin
                                                 (u32vector-set! depths b ndp)
                                                 (s32vector-set! toks b nt))))))))))

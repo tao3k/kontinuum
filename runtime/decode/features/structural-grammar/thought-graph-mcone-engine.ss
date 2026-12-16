@@ -226,6 +226,7 @@
        pending-dirty?:        (pending-dirty? : :boolean := #f)
        on-prefix-plan:        (on-prefix-plan #f)
        on-wave-complete:      (on-wave-complete #f)
+       on-lane-event:         (on-lane-event #f)
        gdn-pool-opt:          (gdn-pool-opt #f)
        engine:                (engine MconeSubgoalEngine.))
   => thought-mcone-report
@@ -358,6 +359,11 @@
                                    pending-dirty?: pending-dirty?
                                    on-prefix-plan: on-prefix-plan
                                    on-wave-complete: on-wave-complete
+                                   on-lane-event: (and (procedure? on-lane-event)
+                                                       (let ((hv (list->vector w0-ids)))
+                                                         (lambda (jid tok done?)
+                                                           (when (and (fx>= jid 0) (fx< jid (vector-length hv)))
+                                                             (on-lane-event (vector-ref hv jid) tok done?)))))
                                    gdn-pool-opt: gdn-pool-opt)
                                  #f))
                      (req-vec  (if qrep (mimo-queue-report-request-tokens qrep) '#()))

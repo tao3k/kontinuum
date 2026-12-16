@@ -29,7 +29,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
                  turn-allow-sync-arena-pack?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-                 deferred-arena-upgrade-admissible?)
+                 deferred-arena-upgrade-admissible?
+                 lightweight-accel-floor-ram-mb)
         (only-in :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
                  certified-attention-upgrade-admissible?
                  entropy-sensor-attach-admissible?)
@@ -355,12 +356,13 @@
                                                  (c4-rewriter-stack-set-pvm! stack tenc b))
                                                b))))))
                          (and (q4gpu-weight-arena? q4ar) #t))))
+           (lw-floor (lightweight-accel-floor-ram-mb floor-ram-mb))
            (g-cnt    (if prog (length (super-topm-discover-global-layers prog)) 0))
            (est-env  (if (fx> g-cnt 0) (fx* g-cnt 4) 0))
            (admit-cs (and prog
                           (certified-attention-upgrade-admissible?
                             g-cnt (and (certified-super32-bank? st.certified-super32) #t)
-                            active-turns #t avail-ram-mb est-env floor-ram-mb)))
+                            active-turns #t avail-ram-mb est-env lw-floor)))
            (cs-ok?   (if (not admit-cs)
                        #f
                        (with-catch
@@ -378,7 +380,7 @@
                            (holographic-moe-corouter? st.holographic-moe-cr)))
            (admit-hm  (and prog
                            (holographic-moe-attach-admissible?
-                             has-moe? has-holo? active-turns avail-ram-mb floor-ram-mb 8192)))
+                             has-moe? has-holo? active-turns avail-ram-mb lw-floor 8192)))
            (hm-ok?    (if (not admit-hm)
                         #f
                         (with-catch
@@ -396,7 +398,7 @@
                               (if (and (holographic-router-tap? tap) (holographic-router-tap-supported? tap)
                                        (holographic-moe-corouter? cr) (holographic-moe-corouter-supported? cr)
                                        (holographic-moe-attach-admissible?
-                                         has-moe? has-holo? active-turns avail-ram-mb floor-ram-mb tot))
+                                         has-moe? has-holo? active-turns avail-ram-mb lw-floor tot))
                                 (begin
                                   (set! st.holographic-tap tap)
                                   (set! st.holographic-moe-cr cr)

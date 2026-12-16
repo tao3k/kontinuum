@@ -28,7 +28,18 @@
         (only-in :clan/poo/object .@ .call .has?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  natural-fork-turn-admissible?
-                 natural-fork-hole-token-budget)
+                 natural-fork-hole-token-budget
+                 lightweight-accel-floor-ram-mb
+                 natural-fork-corouter-admissible?
+                 natural-fork-stream-cursor-step)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ArgmaxInvariantCert.)
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-active-holographic-moe-corouter)
+        (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+                 holographic-moe-corouter? holographic-moe-corouter-certificate
+                 holographic-moe-corouter-set-certificate!
+                 holographic-moe-corouter-clear-slc-ring!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
@@ -39,7 +50,8 @@
                  model-session-encode-text model-session-decode-tokens->string)
         (only-in :tao3k/kontinuum/runtime/decode/device-program
                  gpu-prog-op-count gpu-prog-pos gpu-prog-max-seq
-                 gpu-prog-has-recurrent? gpu-prog-wait-ticket! gpu-prog-release-tickets!)
+                 gpu-prog-has-recurrent? gpu-program-has-moe?
+                 gpu-prog-wait-ticket! gpu-prog-release-tickets!)
         (only-in :tao3k/kontinuum/runtime/decode/device-program-waves
                  gpu-prog-begin-wave! gpu-prog-end-wave!)
         (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
@@ -117,15 +129,16 @@
 
 ;; Quiescently enable `ExactBitplaneLmHeadPruner.` (`0-ULP` Q6_K bitplane pruner with
 ;; built-in Maxwell's Demon 8-step ROI self-calibration) when `active-turns == 0`
-;; and free RAM has `>= 512 MiB` headroom above `floor-ram-mb`.
+;; and free RAM has `>= 512 MiB` headroom above the decoupled lightweight floor.
 (def (slot-natural-fork-enable-pruner-quiescent!
        act (active-turns : :fixnum) (avail-ram-mb : :fixnum) (floor-ram-mb : :fixnum := 8192)) => :boolean
-  (if (or (not act) (not (fx= active-turns 0)) (fx< avail-ram-mb (fx+ 512 floor-ram-mb))
-          (not (.has? act .enable-exact-lmhead-pruner!)))
-    #f
-    (with-catch
-      (lambda (e) (%record-fault! "enable-pruner" e) #f)
-      (lambda () (and (.call act .enable-exact-lmhead-pruner!) #t)))))
+  (let ((lw-floor (lightweight-accel-floor-ram-mb floor-ram-mb)))
+    (if (or (not act) (not (fx= active-turns 0)) (fx< avail-ram-mb (fx+ 512 lw-floor))
+            (not (.has? act .enable-exact-lmhead-pruner!)))
+      #f
+      (with-catch
+        (lambda (e) (%record-fault! "enable-pruner" e) #f)
+        (lambda () (and (.call act .enable-exact-lmhead-pruner!) #t))))))
 
 ;; Commit ONE frontier token into live GPU KV/GDN (`run-lmhead = 0, advance-pos = 1`,
 ;; `0` re-prefill tokens, Lean Theorems 47 & 49). Returns `(values new-pos nan-flag)`.
@@ -144,15 +157,98 @@
         (values (:- (gpu-prog-pos prog) :fixnum) 0)
         (values -1 (fxmax 1 nf))))))
 
+;; Trim trailing Unicode replacement characters (`#\xFFFD`) during incremental BPE
+;; UTF-8 decoding so split multi-byte characters flush cleanly on the next token.
+(def (%utf8-safe-prefix-len (s : :string) (final? : :boolean)) => :fixnum
+  (let ((len (string-length s)))
+    (if (or final? (fx= len 0))
+      len
+      (let lp ((k len :- :fixnum))
+        => :fixnum
+        (if (and (fx> k 0) (char=? (string-ref s (fx- k 1)) #\xFFFD))
+          (lp (fx- k 1))
+          k)))))
+
+;; Progressive in-order `M-Cone` lane streamer driven by SSOT `natural-fork-stream-cursor-step`:
+;; streams Lane 0 live on EVERY GPU wave (slashing Trigger A TTFT from `~5s` -> `~300 ms`),
+;; buffers parallel Lanes `1..W-1`, and flushes completed lanes strictly in document order `0..W-1`.
+(def (%make-progressive-mcone-streamer (fields : :list) dec-fn emit-text-fn (prefix-str : :string))
+  (let* ((n       (length fields))
+         (titles  (make-vector n ""))
+         (hid-idx (make-hash-table-eq))
+         (toks-v  (make-vector n '()))
+         (done-v  (make-vector n #f))
+         (hdr-v   (make-vector n #f))
+         (em-v    (make-u32vector n 0))
+         (cur     0)
+         (any-em? #f))
+    (let lp ((fs fields) (i 0))
+      (when (pair? fs)
+        (let ((f (car fs)))
+          (vector-set! titles i (:- (.@ f key) :string))
+          (hash-put! hid-idx (:- (.@ f hole-id) :symbol) i)
+          (lp (cdr fs) (fx+ i 1)))))
+    (letrec
+      ((emit-lane!
+         (lambda (idx final?)
+           (unless (vector-ref hdr-v idx)
+             (emit-text-fn
+               (string-append (if (fx= idx 0) prefix-str "\n\n") "## " (vector-ref titles idx) "\n"))
+             (vector-set! hdr-v idx #t)
+             (set! any-em? #t))
+           (let ((rev (vector-ref toks-v idx)))
+             (when (pair? rev)
+               (let* ((s    (:- (dec-fn (reverse rev)) :string))
+                      (safe (%utf8-safe-prefix-len s final?))
+                      (prev (u32vector-ref em-v idx)))
+                 (when (fx> safe prev)
+                   (emit-text-fn (substring s prev safe))
+                   (u32vector-set! em-v idx safe)
+                   (set! any-em? #t)))))))
+       (pump!
+         (lambda ()
+           (let lp ()
+             (when (fx< cur n)
+               (let-values (((nxt live? adv?)
+                             (natural-fork-stream-cursor-step cur n (vector-ref done-v cur))))
+                 (cond
+                   (adv?
+                    (emit-lane! cur #t)
+                    (set! cur nxt)
+                    (lp))
+                   (live?
+                    (when (pair? (vector-ref toks-v cur))
+                      (emit-lane! cur #f)))
+                   (else (void))))))))
+       (on-event!
+         (lambda (hid tok done?)
+           (let ((idx (hash-get hid-idx hid)))
+             (when (fixnum? idx)
+               (let ((i (:- idx :fixnum)))
+                 (when (fx>= tok 0)
+                   (vector-set! toks-v i (cons tok (vector-ref toks-v i))))
+                 (when done?
+                   (vector-set! done-v i #t))
+                 (pump!))))))
+       (finish!
+         (lambda ()
+           (do ((i 0 (fx+ i 1))) ((fx>= i n))
+             (vector-set! done-v i #t))
+           (pump!)
+           any-em?)))
+      (values on-event! finish!))))
+
 ;; Shared zero-re-prefill live-root `M-Cone` cone execution over `headings`.
-;; Returns `#f` on fail-closed decline, or a vector:
-;; `#(text gen-toks waves eff-lanes bpat-gb bpat-x reused? repref-toks root-pos elapsed-ms trigger-sym)`
+;; Returns `#f` on fail-closed decline, or a 12-slot vector:
+;; `#(text gen-toks waves eff-lanes bpat-gb bpat-x reused? repref-toks root-pos elapsed-ms trigger-sym streamed?)`
 (def (%run-live-root-mcone!
        rt prog tenc (headings : :list) (frontier-tok : :fixnum)
        (rem-toks : :fixnum) gdn-pool-opt (trigger-sym : :symbol)
-       (compiler StreamingNaturalForkCompiler.))
+       (compiler StreamingNaturalForkCompiler.)
+       (c4-opt #f) (emit-text-fn #f) (prefix-str : :string := ""))
   (let* ((t0       (%now-ms))
          (has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+         (has-moe? (and (gpu-program-has-moe? prog) #t))
          (dag      (cone-compile-spec compiler headings)))
     (if (not (.@ dag valid?))
       #f
@@ -183,46 +279,68 @@
                   #f
                   (let* ((reused-b (make-atomic-box #f))
                          (repref-b (make-atomic-box 0))
-                         (rep (execute-mcone-single-request!
-                                prog tenc '() stems dec-fn
-                                encode-text-fn: enc-fn
-                                initial-source: (.@ dag thought-ast-src)
-                                meta-holes: (.@ dag meta-holes)
-                                max-gen-per-hole: per-hole
-                                max-lanes: eff-w
-                                eos-ids: (model-session-eos-ids rt)
-                                b1-bytes: 2380000000.0
-                                reuse-live-prefix-pos: live-pos
-                                pending-dirty?: #f
-                                on-prefix-plan: (lambda (u? rp _ep)
-                                                  (atomic-box-set! reused-b u?)
-                                                  (atomic-box-set! repref-b rp))
-                                gdn-pool-opt: gdn-pool-opt
-                                engine: compiler)))
-                    (if (not (fx= (thought-mcone-report-nan-count rep) 0))
-                      #f
-                      (let-values (((md _vals ok? _st)
-                                    (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
-                        (if (not ok?)
+                         (hcr      (and (c4-rewriter-stack? c4-opt)
+                                        (c4-rewriter-stack-active-holographic-moe-corouter c4-opt)))
+                         (use-holo? (and (holographic-moe-corouter? hcr)
+                                         (begin (holographic-moe-corouter-clear-slc-ring! hcr) #t)
+                                         (natural-fork-corouter-admissible? has-moe? #t #f #t eff-w)))
+                         (prev-cert (and use-holo? (holographic-moe-corouter-certificate hcr))))
+                    (let-values (((on-ev finish-ev)
+                                  (if (procedure? emit-text-fn)
+                                    (%make-progressive-mcone-streamer fields dec-fn emit-text-fn prefix-str)
+                                    (values #f #f))))
+                      (let ((rep
+                              (dynamic-wind
+                                (lambda ()
+                                  (when use-holo?
+                                    (holographic-moe-corouter-set-certificate! hcr ArgmaxInvariantCert.)))
+                                (lambda ()
+                                  (execute-mcone-single-request!
+                                    prog tenc '() stems dec-fn
+                                    encode-text-fn: enc-fn
+                                    initial-source: (.@ dag thought-ast-src)
+                                    meta-holes: (.@ dag meta-holes)
+                                    max-gen-per-hole: per-hole
+                                    max-lanes: eff-w
+                                    eos-ids: (model-session-eos-ids rt)
+                                    b1-bytes: 2380000000.0
+                                    reuse-live-prefix-pos: live-pos
+                                    pending-dirty?: #f
+                                    on-prefix-plan: (lambda (u? rp _ep)
+                                                      (atomic-box-set! reused-b u?)
+                                                      (atomic-box-set! repref-b rp))
+                                    on-lane-event: on-ev
+                                    gdn-pool-opt: gdn-pool-opt
+                                    engine: compiler))
+                                (lambda ()
+                                  (when use-holo?
+                                    (holographic-moe-corouter-set-certificate! hcr prev-cert))))))
+                        (if (not (fx= (thought-mcone-report-nan-count rep) 0))
                           #f
-                          (vector md
-                                  (thought-mcone-report-total-tokens rep)
-                                  (thought-mcone-report-waves-executed rep)
-                                  eff-w
-                                  (thought-mcone-report-bpat-gb rep)
-                                  (thought-mcone-report-bpat-reduction-x rep)
-                                  (atomic-box-ref reused-b)
-                                  (atomic-box-ref repref-b)
-                                  live-pos
-                                  (flmax 0.01 (fl- (%now-ms) t0))
-                                  trigger-sym))))))))))))))
+                          (let ((streamed? (if (procedure? finish-ev) (and (finish-ev) #t) #f)))
+                            (let-values (((md _vals ok? _st)
+                                          (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
+                              (if (not ok?)
+                                #f
+                                (vector md
+                                        (thought-mcone-report-total-tokens rep)
+                                        (thought-mcone-report-waves-executed rep)
+                                        eff-w
+                                        (thought-mcone-report-bpat-gb rep)
+                                        (thought-mcone-report-bpat-reduction-x rep)
+                                        (atomic-box-ref reused-b)
+                                        (atomic-box-ref repref-b)
+                                        live-pos
+                                        (flmax 0.01 (fl- (%now-ms) t0))
+                                        trigger-sym
+                                        streamed?)))))))))))))))))
 
 ;; Trigger A: if latest unmodified user prompt enumerates `W >= 2` items, execute
 ;; immediately in `M-Cone` reusing live prefilled GPU root KV/GDN (`0` re-prefill!).
 (def (slot-natural-fork-try-trigger-a!
        rt prog tenc (turns-str : :string) (frontier-tok : :fixnum)
        (max-toks : :fixnum) (temp : :flonum) (think? : :boolean)
-       (strat-nm : :string) gdn-pool-opt)
+       (strat-nm : :string) gdn-pool-opt (c4-opt #f) (emit-text-fn #f))
   (let* ((u-txt (slot-natural-fork-extract-user-prompt turns-str))
          (stoch? (fl> temp 1e-4))
          (b1?    (string=? strat-nm "b1-baseline")))
@@ -238,7 +356,8 @@
             (if (fx< (length items) (.@ obs min-headings))
               #f
               (%run-live-root-mcone!
-                rt prog tenc items frontier-tok max-toks gdn-pool-opt 'prompt-enumerated))))))))
+                rt prog tenc items frontier-tok max-toks gdn-pool-opt 'prompt-enumerated
+                StreamingNaturalForkCompiler. c4-opt emit-text-fn ""))))))))
 
 ;; Trigger B stateful observer for live `B = 1` newline-boundary monitoring (`< 0.01 ms`).
 ;; Vector layout: `#(enabled? max-probe count-box chunks-rev-box fork-headings-box last-tok-box)`
@@ -278,7 +397,7 @@
   (void))
 
 (def (slot-natural-fork-exec-trigger-b!
-       rt prog tenc tb-st (rem-toks : :fixnum) gdn-pool-opt)
+       rt prog tenc tb-st (rem-toks : :fixnum) gdn-pool-opt (c4-opt #f) (emit-text-fn #f))
   (let ((hdgs (and (vector? tb-st) (atomic-box-ref (vector-ref tb-st 4) (memory-order acquire))))
         (ltok (if (vector? tb-st) (atomic-fxbox-ref (vector-ref tb-st 5) (memory-order acquire)) -1)))
     (if (or (not (list? hdgs)) (fx< (length hdgs) 2) (fx< ltok 0) (fx< rem-toks 48))
@@ -287,7 +406,8 @@
         (lambda (e) (%record-fault! "trigger-b" e) #f)
         (lambda ()
           (%run-live-root-mcone!
-            rt prog tenc hdgs ltok rem-toks gdn-pool-opt 'mid-stream-natural-fork))))))
+            rt prog tenc hdgs ltok rem-toks gdn-pool-opt 'mid-stream-natural-fork
+            StreamingNaturalForkCompiler. c4-opt emit-text-fn "\n\n"))))))
 
 ;; Stream assembled UTF-8 text in `<= 192 B` wire chunks via caller-supplied chunk sink.
 (def (slot-natural-fork-emit-text! (txt : :string) broken? chunk-fn flush-fn) => :void

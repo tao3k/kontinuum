@@ -21,7 +21,10 @@
   serving-acceleration-tier-mask
   weight-prefetch-stride-offsets
   natural-fork-turn-admissible?
-  natural-fork-hole-token-budget)
+  natural-fork-hole-token-budget
+  lightweight-accel-floor-ram-mb
+  natural-fork-corouter-admissible?
+  natural-fork-stream-cursor-step)
 
 ;; Admit deferred synchronous dense weight-arena + megakernel upgrade ONLY for
 ;; dense models (`not has-moe?`) whose arena is not yet attached, when explicitly
@@ -170,3 +173,45 @@
            (per-kv  (fxmax 0 (fx- (fxquotient kv-headroom eff-lanes) 24)))
            (capped  (fxmin 64 (fxmin per-rem per-kv))))
       (if (fx>= capped 16) capped 0))))
+
+;; Lightweight GPU accelerator (`<= 64 MiB`: `CertifiedSuper32`,
+;; `HolographicMoeCoRouter`, `ExactBitplaneLmHeadPruner`) RAM headroom floor,
+;; decoupled from the heavy `2.2 GiB` dense `Q4GpuWeightArena` floor (`8192 MiB`).
+;; Always bounded in `[0, min(heavy-floor-ram-mb, 2048)]`.
+(def (lightweight-accel-floor-ram-mb (heavy-floor-ram-mb : :fixnum)) => :fixnum
+  (if (fx<= heavy-floor-ram-mb 0)
+    0
+    (fxmin heavy-floor-ram-mb 2048)))
+
+;; Admit temporary `ArgmaxInvariantCert.` promotion on an already-attached
+;; `HolographicMoeCoRouter` during `M-Cone` waves (`3 <= eff-lanes <= 16`)
+;; strictly on MoE models, deterministic turns, with cleared 2-wave SLC ring.
+(def (natural-fork-corouter-admissible?
+       (has-moe? : :boolean)
+       (corouter-live? : :boolean)
+       (stoch? : :boolean)
+       (slc-cleared? : :boolean)
+       (eff-lanes : :fixnum))
+  => :boolean
+  (and has-moe?
+       corouter-live?
+       (not stoch?)
+       slc-cleared?
+       (fx>= eff-lanes 3)
+       (fx<= eff-lanes 16)))
+
+;; Monotonic progressive in-order streaming cursor transition over `n-lanes`:
+;; returns `(values next-idx emit-live? advance?)`.
+;;   - Active incomplete lane: stays at `cur-idx` and streams tokens live.
+;;   - Completed lane: advances `cur-idx + 1` to flush buffered lanes in order.
+;;   - Saturated (`cur-idx >= n-lanes`): idempotent `(values n-lanes #f #f)`.
+(def (natural-fork-stream-cursor-step
+       (cur-idx : :fixnum)
+       (n-lanes : :fixnum)
+       (cur-done? : :boolean))
+  (let ((tot (fxmax 0 n-lanes))
+        (cur (fxmax 0 cur-idx)))
+    (cond
+      ((fx>= cur tot) (values tot #f #f))
+      (cur-done?      (values (fx+ cur 1) #f #t))
+      (else           (values cur #t #f)))))

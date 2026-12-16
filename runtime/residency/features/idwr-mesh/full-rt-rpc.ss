@@ -33,6 +33,7 @@
                  gpu-program-weight-dtypes gpu-program-n-weights)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
+                 rewriter-stack-upgrade-deferred-arena!
                  c4-rewriter-stack-active-logit-entropy-sensor c4-rewriter-stack-active-certified-super32
                  c4-rewriter-stack-active-holographic-moe-corouter c4-rewriter-stack-on-turn-reset!
                  c4-rewriter-stack-sync-hologram-after-prefill! c4-rewriter-stack-free-owned!)
@@ -209,24 +210,20 @@
           (.call pp .stage-libraries! prog))
         (let* ((tenc (make-metal-tape-encoder prog))
                (c4   (create-c4-rewriter-stack))
+               (avail (%live-avail-ram-mb))
+               ;; Unpublished new backend has 0 active turns on it; heavy dense arena still
+               ;; defers when `allow-sync-pack? = #f` while lightweight `Super32`/`HoloMoE` attach once.
                (_4d  (let-values (((swp prs) (%live-swap-pressure)))
                        (c4-rewriter-stack-attach-live-four-dim!
-                         c4 prog tenc (%live-avail-ram-mb) 8192
-                         allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
+                         c4 prog tenc avail 8192 allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)
+                       (rewriter-stack-upgrade-deferred-arena!
+                         c4 prog tenc 0 avail 8192 allow-sync-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
                (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
-               (_pw  (unless allow-sync-pack?
-                       (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: #f gdn-pool-opt: pool)))
+               (_pw  (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: #t gdn-pool-opt: pool))
                (act  (make-metal-wave-actuator prog))
-               (b    (make-actuator-decode-backend
-                       act
-                       (model-session-eos-ids rt)
-                       (model-session-mtp-draft-fn rt)
-                       #f
-                       (lambda (na lslot . rest)
-                         (apply model-session-mtp-advance! rt na lslot rest))
-                       #f
-                       #f
-                       use-span?)))
+               (_prn (slot-natural-fork-enable-pruner-quiescent! act 0 avail 8192))
+               (b    (make-actuator-decode-backend act (model-session-eos-ids rt) (model-session-mtp-draft-fn rt) #f
+                       (lambda (na lslot . rest) (apply model-session-mtp-advance! rt na lslot rest)) #f #f use-span?)))
           (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
           (set! (full-rt-worker-ctx-actuator st) act)
           (set! (full-rt-worker-ctx-c4-stack st) c4)
@@ -538,17 +535,17 @@
                                      (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
                                 (else
                                  (let* ((tenc (make-metal-tape-encoder prog))
+                                        (c4   (full-rt-worker-ctx-c4-stack st))
                                         (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                                         (nf-a (slot-natural-fork-try-trigger-a!
-                                                rt prog tenc turns-str first-in-tok max-toks temp think-val strat-nm pool)))
+                                                rt prog tenc turns-str first-in-tok max-toks temp think-val strat-nm pool c4 emit-text-str!)))
                                    (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
                                    (if (vector? nf-a)
                                      (begin
                                        (atomic-box-set! nf-box nf-a)
-                                       (emit-text-str! (vector-ref nf-a 0))
+                                       (unless (vector-ref nf-a 11) (emit-text-str! (vector-ref nf-a 0)))
                                        (slot-natural-fork-summary-vec nf-a 0 0 0.0 0 0 #f #f))
                                      (let* ((eng (make-decode-engine strat bk))
-                                            (c4  (full-rt-worker-ctx-c4-stack st))
                                             (cb  (and (c4-rewriter-stack? c4)
                                                       (create-entropy-certificate-bridge
                                                         caller-floor: ArgmaxInvariantCert.
@@ -563,11 +560,11 @@
                                                                      (lambda () (slot-natural-fork-trigger-b-ready? tb-st))))
                                             (em0 (decode-telemetry-tokens-emitted tel))
                                             (nf-b (and (slot-natural-fork-trigger-b-ready? tb-st)
-                                                       (slot-natural-fork-exec-trigger-b! rt prog tenc tb-st (max 0 (- max-toks em0)) pool))))
+                                                       (slot-natural-fork-exec-trigger-b! rt prog tenc tb-st (max 0 (- max-toks em0)) pool c4 emit-text-str!))))
                                        (if (vector? nf-b)
                                          (begin
                                            (atomic-box-set! nf-box nf-b)
-                                           (emit-text-str! (string-append "\n\n" (vector-ref nf-b 0)))
+                                           (unless (vector-ref nf-b 11) (emit-text-str! (string-append "\n\n" (vector-ref nf-b 0))))
                                            (slot-natural-fork-summary-vec
                                              nf-b em0 (decode-telemetry-waves tel) (decode-telemetry-elapsed-ms tel)
                                              (decode-telemetry-draft-proposed tel) (decode-telemetry-draft-accepted tel)

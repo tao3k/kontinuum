@@ -46,7 +46,10 @@
                  certified-mimo-bundle-prepare-wave!)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
+                 certified-super32-bank-certificate certified-super32-bank-set-certificate!
                  certified-super32-layer-slot certified-super32-bank-sync-rw-tag!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
@@ -231,6 +234,45 @@
                           (set! ncmp (fx+ ncmp 1)))
                         '(1 2 4 8 16 32 64))))
                   (gpu-prog-set-stage-slot! prog 0)
+                  ;; Short-context `Super32`-bypass (`pos < 128`) decode templates (`run-lm? = #t`)
+                  (when (procedure? mode-fn)
+                    (for-each
+                      (lambda (bw)
+                        (run-m #f #f bw 0
+                          (lambda ()
+                            (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
+                            (set! ncmp (fx+ ncmp 1)))))
+                      widths)
+                    (run-m #f #t 1 0
+                      (lambda ()
+                        (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
+                        (set! ncmp (fx+ ncmp 1))))
+                    ;; Also prewarm `ArgmaxInvariantCert.` templates (`0` misses after `EntropyCertificateBridge` morph!)
+                    (when (certified-super32-bank? cs32)
+                      (let ((old-cert (certified-super32-bank-certificate (:- cs32 certified-super32-bank))))
+                        (dynamic-wind
+                          (lambda () (certified-super32-bank-set-certificate! (:- cs32 certified-super32-bank) ArgmaxInvariantCert.))
+                          (lambda ()
+                            (for-each
+                              (lambda (bw)
+                                (run-m #t #f bw 256
+                                  (lambda ()
+                                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
+                                    (set! ncmp (fx+ ncmp 1))))
+                                (run-m #f #f bw 0
+                                  (lambda ()
+                                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
+                                    (set! ncmp (fx+ ncmp 1)))))
+                              widths)
+                            (run-m #t #t 1 256
+                              (lambda ()
+                                (graph-tape-compile-or-patch-range! tenc 0 nops 1 256 #t 0)
+                                (set! ncmp (fx+ ncmp 1))))
+                            (run-m #f #t 1 0
+                              (lambda ()
+                                (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
+                                (set! ncmp (fx+ ncmp 1)))))
+                          (lambda () (certified-super32-bank-set-certificate! (:- cs32 certified-super32-bank) old-cert))))))
                   ;; Prewarm body-only `0..(nops-1)` for fused `ExactBitplaneLmHeadPruner.` (`run-lm?=#f`)
                   (when (fx> nops 1)
                     (for-each
@@ -243,6 +285,10 @@
                           (run-m #t #t 1 256
                             (lambda ()
                               (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 256 #f 0)
+                              (set! ncmp (fx+ ncmp 1))))
+                          (run-m #f #f 1 0
+                            (lambda ()
+                              (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)
                               (set! ncmp (fx+ ncmp 1))))))
                       widths)))
                 (lambda ()
