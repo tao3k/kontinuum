@@ -8,7 +8,9 @@
 
 (import :std/test
         :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
+        :tao3k/kontinuum/std/algorithms/depth-exit-waterfill-continuum-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-nodecode-bridge
+        :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
         :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway)
 
 (export epistemic-collapse-continuum-pbt-test)
@@ -69,4 +71,87 @@
           (check ep2 => 2)
           (check (hash-get (idwr-ecc-telemetry-hash) "l0_revocations") => 1)
           (check (hash-get (idwr-ecc-telemetry-hash) "conservation_ok") => #t)
-          (check (hash-get (idwr-ecc-telemetry-hash) "fault_count") => 0))))))
+          (check (hash-get (idwr-ecc-telemetry-hash) "fault_count") => 0))))
+
+    (test-case "ECC-9/10: Certified mid-layer depth early-exit, OpenJEV L26 refutation & 0L resume"
+      ;; Real-silicon OpenJEV L26 counterexample (`gap=1817 <= 26400`, `R=151 > 105`) MUST fail closed
+      (check (dewc-tail-flip-bound-milli 26 32 2200) => 26400)
+      (check (dewc-depth-exit-certified? 26 32 2200 1817 8600 1400 151 0 105 500 #t) => #f)
+      ;; Certified interior exit (`margin=8801 > 8800`, `R=20 <= 105`, non-destructive `bx != bnorm`)
+      (check (dewc-depth-exit-admissible? 30 32 8 9 0 #t #f #f) => #t)
+      (check (dewc-depth-exit-admissible? 30 32 8 8 0 #t #f #f) => #f)
+      (check (dewc-depth-exit-admissible? 30 32 8 9 0 #t #t #f) => #f)
+      (check (dewc-depth-exit-certified? 30 32 2200 8801 9800 200 20 0 105 500 #t) => #t)
+      (check (dewc-depth-exit-zero-recompute-resume-valid? 0 0 30 32 #t) => #t)
+      (check (dewc-depth-exit-zero-recompute-resume-valid? 0 6 26 32 #f) => #t)
+      (check (dewc-depth-exit-zero-recompute-resume-valid? 1 6 26 32 #f) => #f)
+      ;; Extended depth-exit strategy wire encoding
+      (let ((s (slot-collapse-encode-nodecode-depth-strategy 105 500 #t 30 2200 '("YES" "NO"))))
+        (check (slot-collapse-strategy? s) => #t)))
+
+    (test-case "ECC-11/12: Surgical DReD per-cone revocation (0% stale bleed, 0% collateral)"
+      (idwr-ecc-reset!)
+      (let* ((req-a (hash ("temperature" 0.0) ("fact_ids" (list "fact-reactor-v1"))))
+             (req-b (hash ("temperature" 0.0) ("fact_ids" (list "fact-optical-v1"))))
+             (sent-cnt 0)
+             (fake-send (lambda (_c _st _h) (set! sent-cnt (+ sent-cnt 1)))))
+        ;; Crystallize both A (reactor) and B (optical)
+        (idwr-ecc-observe-completion! req-a "wire-reactor" 1 0.0 #f "base" "515 Volts" "stop" #f)
+        (idwr-ecc-observe-completion! req-a "wire-reactor" 1 0.0 #f "base" "515 Volts" "stop" #f)
+        (idwr-ecc-observe-completion! req-b "wire-optical" 1 0.0 #f "base" "880 nm" "stop" #f)
+        (idwr-ecc-observe-completion! req-b "wire-optical" 1 0.0 #f "base" "880 nm" "stop" #f)
+        (check (hash-get (idwr-ecc-telemetry-hash) "l0_crystallized") => 2)
+        ;; Compile a context_graph defeating ONLY `fact-reactor-v1`
+        (let* ((cg-req
+                (hash ("context_graph"
+                       (hash ("root_id" "n-root")
+                             ("defeated_ids" (list "fact-reactor-v1"))
+                             ("nodes" (list (hash ("id" "fact-reactor-v1") ("stratum" 0) ("epoch" 1) ("content" "old"))
+                                            (hash ("id" "n-root") ("stratum" 1) ("epoch" 1) ("parents" (list "fact-reactor-v1")) ("content" "new")))))))))
+          (let-values (((ok? _wire dred-ids _ec _ed)
+                        (idwr-compile-request-turns-wire-with-defeats! cg-req "")))
+            (check ok? => #t)
+            (check (and (member "fact-reactor-v1" dred-ids) #t) => #t)
+            (idwr-ecc-revoke-fact-ids! dred-ids)
+            ;; Reactor entry MUST miss (0% stale bleed); Optical entry MUST still hit L0 (0% collateral)!
+            (check (idwr-ecc-try-l0-short-circuit! #f req-a "wire-reactor" 1 "m" 0.0 #f #f "base" fake-send fake-send) => #f)
+            (check (idwr-ecc-try-l0-short-circuit! #f req-b "wire-optical" 1 "m" 0.0 #f #f "base" fake-send fake-send) => #t)
+            (check sent-cnt => 1)
+            (check (>= (hash-get (idwr-ecc-telemetry-hash) "dred_cone_revocations") 1) => #t))))
+
+    (test-case "ECC-13/14: Live Tier 2 Shannon Waterfill handler conservation & zero-GPU short-circuit"
+      (idwr-ecc-reset!)
+      (let* ((resp #f)
+             (gpu-calls 0)
+             (wf-req
+              (hash ("active_decode_batch" 2)
+                    ("active_layer" 4)
+                    ("decode_est_us" 400.0)
+                    ("active_power_mw" 15000)
+                    ("power_cap_mw" 30000)
+                    ("waterfill_probes"
+                     (list (hash ("probe_id" "p-dpi")   ("posterior_risk_lcb_mnats" 40)  ("expected_info_gain_mnats" 400) ("marginal_energy_uj" 1000))
+                           (hash ("probe_id" "p-low")   ("posterior_risk_lcb_mnats" 240) ("expected_info_gain_mnats" 80)  ("marginal_energy_uj" 1000))
+                           (hash ("probe_id" "p-drift") ("posterior_risk_lcb_mnats" 240) ("expected_info_gain_mnats" 500) ("marginal_energy_uj" 1000) ("spine_log_z_drift_mnats" 25))
+                           (hash ("probe_id" "p-hi")    ("posterior_risk_lcb_mnats" 240) ("expected_info_gain_mnats" 600) ("marginal_energy_uj" 1000)
+                                 ("prompt" "Is 2+2=4?") ("decision_options" (list "YES" "NO"))))))))
+        (check (idwr-ecc-waterfill-request? wf-req) => #t)
+        (idwr-ecc-handle-waterfill-request!
+          #f wf-req "openjev-4b"
+          (lambda (_w _s) (set! gpu-calls (+ gpu-calls 1)) (values "YES" 9800 9600 0))
+          (lambda (_c _st h) (set! resp h)))
+        (check gpu-calls => 1)
+        (let ((ec (hash-get resp "epistemic_collapse")))
+          (check (hash-get ec "partition_conserved") => #t)
+          (check (hash-get ec "admitted_count") => 1)
+          (check (hash-get ec "dpi_collapsed_count") => 1)
+          (check (hash-get ec "parked_rd_count") => 1)
+          (check (hash-get ec "silent_zero_gated_count") => 1)
+          (check (hash-get ec "silent_dark_slots") => 5))
+        (let ((th (idwr-ecc-telemetry-hash)))
+          (check (hash-get th "tier2_mimo_waterfill_hits") => 1)
+          (check (hash-get th "zero_gain_silent_gates") => 1)
+          (check (hash-get th "parked_rd_envelope") => 1)
+          (check (hash-get th "dpi_short_circuits") => 1)
+          (check (hash-get th "conservation_ok") => #t)
+          (check (hash-get th "fault_count") => 0)))))))

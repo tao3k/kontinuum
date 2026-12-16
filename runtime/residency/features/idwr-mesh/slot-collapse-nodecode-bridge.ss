@@ -27,8 +27,14 @@
                  ecc-hole-dag-partition-valid?
                  ecc-hole-dag-wave-savings-valid?
                  ecc-shortlist-stride-padded-len)
+        (only-in :tao3k/kontinuum/std/algorithms/depth-exit-waterfill-continuum-policy
+                 +dewc-default-tail-lip-milli+
+                 dewc-depth-exit-admissible?
+                 dewc-depth-exit-certified?
+                 dewc-depth-exit-zero-recompute-resume-valid?)
         (only-in :tao3k/kontinuum/runtime/decode/device-program
-                 gpu-prog-op-count gpu-prog-pos gpu-prog-max-seq
+                 gpu-prog-op-count gpu-prog-op-kind gpu-prog-has-recurrent?
+                 gpu-prog-pos gpu-prog-max-seq
                  gpu-prog-read-op gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-write-u32! gpu-prog-read-f32!
                  gpu-prog-wait-ticket!)
@@ -55,22 +61,35 @@
 (export
   slot-collapse-strategy?
   slot-collapse-encode-nodecode-strategy
+  slot-collapse-encode-nodecode-depth-strategy
   slot-collapse-encode-holedag-strategy
   slot-collapse-parse-hole-template
   slot-collapse-score-options-locked!
   slot-collapse-run-stream!
+  slot-collapse-depth-exit-stats
   slot-collapse-fault-count
   reset-slot-collapse-fault-count!)
 
+(def +mg-op-rmsnorm+        1)
 (def +mg-op-lm-head-argmax+ 20)
 (def +unit-sep-char+   (integer->char 31))
 (def +record-sep-char+ (integer->char 30))
 
-(def *slot-collapse-faults* (make-atomic-fxbox 0))
+(def *slot-collapse-faults*        (make-atomic-fxbox 0))
+(def *slot-collapse-depth-exits*   (make-atomic-fxbox 0))
+(def *slot-collapse-depth-resumes* (make-atomic-fxbox 0))
+(def *slot-collapse-layers-saved*  (make-atomic-fxbox 0))
 (def (slot-collapse-fault-count) => :fixnum
   (atomic-fxbox-ref *slot-collapse-faults* (memory-order acquire)))
+(def (slot-collapse-depth-exit-stats)
+  (list (cons 'depth-exits   (atomic-fxbox-ref *slot-collapse-depth-exits* (memory-order acquire)))
+        (cons 'depth-resumes (atomic-fxbox-ref *slot-collapse-depth-resumes* (memory-order acquire)))
+        (cons 'layers-saved  (atomic-fxbox-ref *slot-collapse-layers-saved* (memory-order acquire)))))
 (def (reset-slot-collapse-fault-count!) => :void
   (atomic-fxbox-set! *slot-collapse-faults* 0 (memory-order release))
+  (atomic-fxbox-set! *slot-collapse-depth-exits* 0 (memory-order release))
+  (atomic-fxbox-set! *slot-collapse-depth-resumes* 0 (memory-order release))
+  (atomic-fxbox-set! *slot-collapse-layers-saved* 0 (memory-order release))
   (void))
 (def (%record-collapse-fault! _e)
   (atomic-fxbox-fetch-add! *slot-collapse-faults* 1 (memory-order relaxed))
@@ -116,6 +135,7 @@
 (def (slot-collapse-strategy? strat-nm) => :boolean
   (and (string? strat-nm)
        (or (%str-prefix? "ecc-nodecode:" strat-nm)
+           (%str-prefix? "ecc-nodecode-de:" strat-nm)
            (%str-prefix? "ecc-holedag:" strat-nm))))
 
 ;; Encode Tier 1/2 closed-set No-Decode parameters onto strategy wire string:
@@ -129,6 +149,24 @@
                  (number->string (fxmax 0 (fxmin 10000 min-margin-bp))) ":"
                  (if auto-esc? "1" "0") ":"
                  (%join-char options +unit-sep-char+)))
+
+;; Extended Tier 1 wire encoding enabling Certified Mid-Layer Depth Early-Exit + 0L Resume:
+;; `depth-layer`: `0` = full depth, `-1` = auto `L_max - 2`, `> 0` = explicit `l*`.
+(def (slot-collapse-encode-nodecode-depth-strategy (max-risk-mnats : :fixnum)
+                                                   (min-margin-bp : :fixnum)
+                                                   (auto-esc? : :boolean)
+                                                   (depth-layer : :fixnum)
+                                                   (tail-lip-milli : :fixnum)
+                                                   (options : :list)) => :string
+  (let ((dl-s (if (fx< depth-layer 0) "auto" (number->string (fxmin 255 depth-layer))))
+        (lm   (if (fx> tail-lip-milli 0) tail-lip-milli +dewc-default-tail-lip-milli+)))
+    (string-append "ecc-nodecode-de:"
+                   (number->string (fxmax 0 (fxmin 105 max-risk-mnats))) ":"
+                   (number->string (fxmax 0 (fxmin 10000 min-margin-bp))) ":"
+                   (if auto-esc? "1" "0") ":"
+                   dl-s ":"
+                   (number->string lm) ":"
+                   (%join-char options +unit-sep-char+))))
 
 ;; Parse a `hole_template` string containing `{{enum:a|b|c}}` and `{{span}}` / `{{span:16}}`
 ;; into ordered segment descriptors:
@@ -194,17 +232,36 @@
                    (%join-char parts +record-sep-char+))))
 
 (def (%parse-nodecode-strategy (strat-nm : :string))
-  (let* ((rest (substring strat-nm 13 (string-length strat-nm)))
-         (c1   (%str-index-from rest ":" 0))
-         (c2   (and c1 (%str-index-from rest ":" (fx+ c1 1))))
-         (c3   (and c2 (%str-index-from rest ":" (fx+ c2 1)))))
-    (if (not (and c1 c2 c3))
-      (values #f 105 500 #f '())
-      (let* ((mc   (%parse-nonneg-int (substring rest 0 c1) 105))
-             (mm   (%parse-nonneg-int (substring rest (fx+ c1 1) c2) 500))
-             (esc? (string=? (substring rest (fx+ c2 1) c3) "1"))
-             (opts (%split-char (substring rest (fx+ c3 1) (string-length rest)) +unit-sep-char+)))
-        (values (fx>= (length opts) 2) mc mm esc? opts)))))
+  (cond
+    ((%str-prefix? "ecc-nodecode-de:" strat-nm)
+     (let* ((rest (substring strat-nm 16 (string-length strat-nm)))
+            (c1   (%str-index-from rest ":" 0))
+            (c2   (and c1 (%str-index-from rest ":" (fx+ c1 1))))
+            (c3   (and c2 (%str-index-from rest ":" (fx+ c2 1))))
+            (c4   (and c3 (%str-index-from rest ":" (fx+ c3 1))))
+            (c5   (and c4 (%str-index-from rest ":" (fx+ c4 1)))))
+       (if (not (and c1 c2 c3 c4 c5))
+         (values #f 105 500 #f 0 +dewc-default-tail-lip-milli+ '())
+         (let* ((mc   (%parse-nonneg-int (substring rest 0 c1) 105))
+                (mm   (%parse-nonneg-int (substring rest (fx+ c1 1) c2) 500))
+                (esc? (string=? (substring rest (fx+ c2 1) c3) "1"))
+                (dl-s (substring rest (fx+ c3 1) c4))
+                (dl   (if (string=? dl-s "auto") -1 (%parse-nonneg-int dl-s 0)))
+                (lip  (%parse-nonneg-int (substring rest (fx+ c4 1) c5) +dewc-default-tail-lip-milli+))
+                (opts (%split-char (substring rest (fx+ c5 1) (string-length rest)) +unit-sep-char+)))
+           (values (fx>= (length opts) 2) mc mm esc? dl (fxmax 1 lip) opts)))))
+    (else
+     (let* ((rest (substring strat-nm 13 (string-length strat-nm)))
+            (c1   (%str-index-from rest ":" 0))
+            (c2   (and c1 (%str-index-from rest ":" (fx+ c1 1))))
+            (c3   (and c2 (%str-index-from rest ":" (fx+ c2 1)))))
+       (if (not (and c1 c2 c3))
+         (values #f 105 500 #f 0 +dewc-default-tail-lip-milli+ '())
+         (let* ((mc   (%parse-nonneg-int (substring rest 0 c1) 105))
+                (mm   (%parse-nonneg-int (substring rest (fx+ c1 1) c2) 500))
+                (esc? (string=? (substring rest (fx+ c2 1) c3) "1"))
+                (opts (%split-char (substring rest (fx+ c3 1) (string-length rest)) +unit-sep-char+)))
+           (values (fx>= (length opts) 2) mc mm esc? 0 +dewc-default-tail-lip-milli+ opts)))))))
 
 (def (%parse-holedag-strategy (strat-nm : :string))
   (let* ((rest (substring strat-nm 12 (string-length strat-nm)))
@@ -276,13 +333,61 @@
         (if (or (fx>= i k) (null? cur)) cur (lp (cdr cur) (fx+ i 1))))
       :list))
 
-;; Compute softmax basis points (`0..10000`) from exact GPU f32 logits.
-;; Returns `(values winner-idx winner-bp runner-up-bp)`.
-(def (%logits->softmax-bp (logits : :f32vector) (n : :fixnum))
-  (let* ((max-l (let lp ((i 1) (m (f32vector-ref logits 0)))
-                  (if (fx>= i n) m
-                    (let ((v (f32vector-ref logits i)))
-                      (lp (fx+ i 1) (if (> v m) v m))))))
+;; Model-blind scan of compiled graph ops for mid-layer cut & residual buffer check.
+;; Returns `(values exit-op eff-layer total-layers norm-op bx-buf bnorm-buf softcap-u32)`.
+(def (%find-mid-layer-cut prog (req-layer : :fixnum))
+  (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
+         (anchor-k
+          (let scan ((i 0) (has-mns? #f) (has-hc? #f))
+            (if (fx>= i nops)
+              (cond (has-mns? 3) (has-hc? 15) (else 21))
+              (let ((k (:- (gpu-prog-op-kind prog i) :fixnum)))
+                (scan (fx+ i 1) (or has-mns? (fx= k 3)) (or has-hc? (fx= k 15)))))))
+         (per-layer (if (fx= anchor-k 3) 1 2)))
+    (let count-lp ((i 0) (hits 0) (last-a -1))
+      (if (fx>= i nops)
+        (let* ((tot   (fxquotient hits per-layer))
+               (eff-l (cond ((fx< req-layer 0) (fxmax 1 (fx- tot 2)))
+                            (else req-layer)))
+               (norm  (if (fx>= last-a 0) (fxmin nops (fx+ last-a 1)) (fxmax 0 (fx- nops 2)))))
+          (if (or (fx<= eff-l 0) (fx>= eff-l tot) (not (fx= (fx- nops norm) 2))
+                  (not (fx= (:- (gpu-prog-op-kind prog norm) :fixnum) +mg-op-rmsnorm+))
+                  (not (fx= (:- (gpu-prog-op-kind prog (fx- nops 1)) :fixnum) +mg-op-lm-head-argmax+)))
+            (values -1 eff-l tot norm -1 -1 1)
+            (let ((op-n (make-u32vector 40 0))
+                  (op-l (make-u32vector 40 0)))
+              (gpu-prog-read-op prog norm op-n)
+              (gpu-prog-read-op prog (fx- nops 1) op-l)
+              (let find-e ((j 0) (h2 0))
+                (if (fx>= j norm)
+                  (values -1 eff-l tot norm -1 -1 1)
+                  (let* ((k  (:- (gpu-prog-op-kind prog j) :fixnum))
+                         (h3 (if (fx= k anchor-k) (fx+ h2 1) h2)))
+                    (if (and (fx= k anchor-k) (fx= (fxmodulo h3 per-layer) 0)
+                             (fx= (fxquotient h3 per-layer) eff-l))
+                      (values (fx+ j 1) eff-l tot norm
+                              (:- (u32vector-ref op-n 1) :fixnum)
+                              (:- (u32vector-ref op-n 2) :fixnum)
+                              (:- (u32vector-ref op-l 33) :fixnum))
+                      (find-e (fx+ j 1) h3))))))))
+        (let ((k (:- (gpu-prog-op-kind prog i) :fixnum)))
+          (count-lp (fx+ i 1) (if (fx= k anchor-k) (fx+ hits 1) hits)
+                    (if (fx= k anchor-k) i last-a)))))))
+
+;; Compute softmax basis points (`0..10000`) AND exact top1-top2 raw logit gap in milli-logits.
+;; Returns `(values winner-idx winner-bp runner-up-bp raw-gap-milli)`.
+(def (%logits->softmax-bp-and-gap (logits : :f32vector) (n : :fixnum))
+  (let* ((top1-top2
+          (let lp ((i 0) (m1 -1.0e30) (m2 -1.0e30))
+            (if (fx>= i n)
+              (cons m1 m2)
+              (let ((v (f32vector-ref logits i)))
+                (cond
+                  ((> v m1) (lp (fx+ i 1) v m1))
+                  ((> v m2) (lp (fx+ i 1) m1 v))
+                  (else     (lp (fx+ i 1) m1 m2)))))))
+         (max-l (car top1-top2))
+         (gap-m (fxmax 0 (inexact->exact (round (* (max 0.0 (- max-l (cdr top1-top2))) 1000.0)))))
          (exps  (make-f64vector n 0.0))
          (sum-e (let lp ((i 0) (s 0.0))
                   (if (fx>= i n) s
@@ -292,7 +397,7 @@
          (inv   (if (> sum-e 0.0) (/ 10000.0 sum-e) 0.0)))
     (let lp ((i 0) (wi 0) (wb -1) (rb -1))
       (if (fx>= i n)
-        (values wi (fxmax 0 (fxmin 10000 wb)) (fxmax 0 (fxmin 10000 rb)))
+        (values wi (fxmax 0 (fxmin 10000 wb)) (fxmax 0 (fxmin 10000 rb)) gap-m)
         (let ((bp (inexact->exact (round (* (f64vector-ref exps i) inv)))))
           (cond
             ((fx> bp wb) (lp (fx+ i 1) i bp wb))
@@ -300,14 +405,17 @@
             (else        (lp (fx+ i 1) wi wb rb))))))))
 
 ;; Execute ONE frozen-weight `mg_lmhead_shortlist` GPU forward pass (`K = 0` decode waves!)
-;; scoring all `M` closed-set options over their exact distinguishing tokens.
-;; Returns `(values ok? certified? winner-idx winner-bp margin-bp win-rem-toks)`.
+;; with optional Certified Mid-Layer Depth Early-Exit + `0L` SRFI-226 Tail-Resume.
+;; Returns `(values ok? certified? winner-idx winner-bp margin-bp win-rem-toks layers-saved resumed?)`.
 (def (slot-collapse-score-options-locked! rt prog (tenc : graph-tape-encoder)
                                           (cur-tok : :fixnum)
                                           (options : :list)
                                           (temp-milli : :fixnum)
-                                          (min-conf-bp : :fixnum)
-                                          (min-margin-bp : :fixnum))
+                                          (max-risk-mnats : :fixnum)
+                                          (min-margin-bp : :fixnum)
+                                          depth-layer: (depth-layer : :fixnum := 0)
+                                          tail-lip-milli: (tail-lip-milli : :fixnum := +dewc-default-tail-lip-milli+)
+                                          has-later-hole?: (has-later-hole? : :boolean := #f))
   (let* ((n-opts (length options))
          (vocab  (:- (model-session-vocab-size rt) :fixnum))
          (b2     (%find-lmhead-blk-val-buf prog))
@@ -332,7 +440,7 @@
          (v-sh   (ecc-shortlist-stride-padded-len n-opts vocab)))
     (if (not (and (fx>= b2 0) (fx> nops 0) (fx> v-sh 0)
                   (ecc-closed-set-nodecode-admissible? n-opts temp-milli all-ne all-dt vocab)))
-      (values #f #f 0 0 0 '())
+      (values #f #f 0 0 0 '() 0 #f)
       (let* ((dist-toks (map car tails))
              ;; Advance shared prefix into KV/GDN if options share prefix tokens.
              (feed-tok  (if (fx> plen 0)
@@ -347,7 +455,7 @@
              (logits    (make-f32vector n-opts 0.0))
              (sl-buf    (gpu-prog-alloc-raw-buf! prog (fx* v-sh 4) 0)))
         (if (fx< sl-buf 0)
-          (values #f #f 0 0 0 '())
+          (values #f #f 0 0 0 '() 0 #f)
           (begin
             (let fill-opt ((j 0) (ds dist-toks))
               (when (pair? ds)
@@ -363,20 +471,70 @@
                   (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
                   (lambda ()
                     (let* ((pos0 (:- (gpu-prog-pos prog) :fixnum))
-                           (r0   (gpu-prog-begin-wave! prog tok1 1 0 #f))
-                           (tk   (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops 1 pos0 1 0) -1))
-                           (r1   (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
-                           (r2   (if (fx= r1 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
-                      (if (not (fx= r2 0))
-                        (values #f #f 0 0 0 '())
-                        (begin
-                          (gpu-prog-read-f32! prog b2 0 logits n-opts)
-                          (let-values (((wi wb rb) (%logits->softmax-bp logits n-opts)))
-                            (let* ((risk-mn (ecc-prob-bp->risk-lcb-mnats wb))
-                                   (cert?   (ecc-closed-set-dpi-certified?
-                                              wi n-opts wb rb risk-mn 0 min-conf-bp min-margin-bp)))
-                              (values #t cert? wi wb (fxmax 0 (fx- wb rb))
-                                      (list-ref tails wi))))))))
+                           (try-de? (not (fx= depth-layer 0))))
+                      (let-values (((eop eff-l tot-l norm-op bx bn sc)
+                                    (if try-de?
+                                      (%find-mid-layer-cut prog depth-layer)
+                                      (values -1 0 0 -1 -1 -1 1))))
+                        (let ((de-ok? (and try-de? (fx> eop 0) (fx< eop norm-op)
+                                           (dewc-depth-exit-admissible?
+                                             eff-l tot-l bx bn sc
+                                             (gpu-prog-has-recurrent? prog) #f has-later-hole?))))
+                          (if (not de-ok?)
+                            (let* ((r0 (gpu-prog-begin-wave! prog tok1 1 0 #f))
+                                   (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops 1 pos0 1 0) -1))
+                                   (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
+                                   (r2 (if (fx= r1 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
+                              (if (not (fx= r2 0))
+                                (values #f #f 0 0 0 '() 0 #f)
+                                (begin
+                                  (gpu-prog-read-f32! prog b2 0 logits n-opts)
+                                  (let-values (((wi wb rb _gm) (%logits->softmax-bp-and-gap logits n-opts)))
+                                    (let* ((risk-mn (ecc-prob-bp->risk-lcb-mnats wb))
+                                           (cert?   (ecc-closed-set-dpi-certified?
+                                                      wi n-opts wb rb risk-mn 0 max-risk-mnats min-margin-bp)))
+                                      (values #t cert? wi wb (fxmax 0 (fx- wb rb))
+                                              (list-ref tails wi) 0 #f))))))
+                            ;; Stage 1: Mid-layer prefix `[0..eop)` + non-destructive head probe `[norm-op..nops)`
+                            (let* ((r0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
+                                   (tk1 (if (fx= r0 0) (graph-tape-submit-range! tenc 0 eop 1 pos0 1 0) -1))
+                                   (w1  (if (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1) -1))
+                                   (tk2 (if (fx= w1 0) (graph-tape-submit-range! tenc norm-op nops 1 pos0 1 0) -1))
+                                   (w2  (if (fx>= tk2 0) (gpu-prog-wait-ticket! prog tk2) -1)))
+                              (if (not (fx= w2 0))
+                                (begin (gpu-prog-end-wave! prog 1 1 0 out1 st4)
+                                       (values #f #f 0 0 0 '() 0 #f))
+                                (begin
+                                  (gpu-prog-read-f32! prog b2 0 logits n-opts)
+                                  (let-values (((m-wi m-wb m-rb m-gap) (%logits->softmax-bp-and-gap logits n-opts)))
+                                    (let* ((m-risk (ecc-prob-bp->risk-lcb-mnats m-wb))
+                                           (m-cert? (dewc-depth-exit-certified?
+                                                      eff-l tot-l tail-lip-milli m-gap m-wb m-rb
+                                                      m-risk 0 max-risk-mnats min-margin-bp #t)))
+                                      (if (and m-cert?
+                                               (dewc-depth-exit-zero-recompute-resume-valid? 0 0 eff-l tot-l #t))
+                                        ;; Stage 2A: Lipschitz + DPI Certified Mid-Layer Exit (`0` tail layers!)
+                                        (let ((saved (fx- tot-l eff-l)))
+                                          (gpu-prog-end-wave! prog 1 1 0 out1 st4)
+                                          (atomic-fxbox-fetch-add! *slot-collapse-depth-exits* 1 (memory-order relaxed))
+                                          (atomic-fxbox-fetch-add! *slot-collapse-layers-saved* saved (memory-order relaxed))
+                                          (values #t #t m-wi m-wb (fxmax 0 (fx- m-wb m-rb))
+                                                  (list-ref tails m-wi) saved #f))
+                                        ;; Stage 2B: Fail-closed `0L` SRFI-226 Tail-Resume over `[eop..nops)`!
+                                        (let* ((tk3 (graph-tape-submit-range! tenc eop nops 1 pos0 1 0))
+                                               (w3  (if (fx>= tk3 0) (gpu-prog-wait-ticket! prog tk3) -1))
+                                               (r2  (if (fx= w3 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
+                                          (atomic-fxbox-fetch-add! *slot-collapse-depth-resumes* 1 (memory-order relaxed))
+                                          (if (not (fx= r2 0))
+                                            (values #f #f 0 0 0 '() 0 #t)
+                                            (begin
+                                              (gpu-prog-read-f32! prog b2 0 logits n-opts)
+                                              (let-values (((wi wb rb _gm) (%logits->softmax-bp-and-gap logits n-opts)))
+                                                (let* ((risk-mn (ecc-prob-bp->risk-lcb-mnats wb))
+                                                       (cert?   (ecc-closed-set-dpi-certified?
+                                                                  wi n-opts wb rb risk-mn 0 max-risk-mnats min-margin-bp)))
+                                                  (values #t cert? wi wb (fxmax 0 (fx- wb rb))
+                                                          (list-ref tails wi) 0 #t)))))))))))))))))
                   (lambda () (graph-tape-set-shortlist! tenc old-sl-b old-sl-l)))
                 (gpu-prog-free-buf! prog sl-buf)))))))))
 
@@ -434,37 +592,40 @@
         (vector 0 0 0 0 0 (inexact->exact (round (- (%now-ms) t0))) #f #f))
       (lambda ()
         (cond
-          ((%str-prefix? "ecc-nodecode:" strat-nm)
-           (let-values (((ok-p? mc mm esc? opts) (%parse-nodecode-strategy strat-nm)))
+          ((or (%str-prefix? "ecc-nodecode:" strat-nm)
+               (%str-prefix? "ecc-nodecode-de:" strat-nm))
+           (let-values (((ok-p? mc mm esc? dl lip opts) (%parse-nodecode-strategy strat-nm)))
              (if (not ok-p?)
                (vector 0 0 0 0 0 (inexact->exact (round (- (%now-ms) t0))) #f #f)
-               (let-values (((ok-s? cert? wi wb mb _wt)
+               (let-values (((ok-s? cert? wi wb mb _wt l-saved res?)
                              (slot-collapse-score-options-locked!
-                               rt prog tenc first-in-tok opts temp-milli mc mm)))
-                 (cond
-                   ((and ok-s? (or cert? (not esc?)))
-                    (let* ((win-str (list-ref opts wi))
-                           (wtoks   (model-session-encode-text rt win-str)))
-                      (emit-text-str! win-str)
-                      (vector (fxmax 1 (length wtoks)) 0 wb mb (if cert? 100 0)
-                              (inexact->exact (round (- (%now-ms) t0))) #f #f)))
-                   (else
-                    ;; Fail-closed zero-re-prefill Fano escape to Tier 4 autoregressive decode:
-                    ;; `first-in-tok` was already consumed by the shortlist forward pass; emit
-                    ;; the argmax candidate token `cur-t` before decoding its continuation so
-                    ;; zero output bytes are dropped when the model emits EOS on step 1.
-                    (let* ((fstrat (resolve-decode-strategy "tree-spec"))
-                           (eng    (make-decode-engine fstrat bk))
-                           (cur-t  (if (and ok-s? (pair? _wt)) (car _wt) first-in-tok))
-                           (_em0   (when (and ok-s? (pair? _wt)) (emit-token! cur-t) (flush-wave!)))
-                           (tel    (decode-engine-run!
-                                     eng cur-t (model-session-last-prompt-ids rt)
-                                     (fxmax 1 (fx- max-toks (if (and ok-s? (pair? _wt)) 1 0)))
-                                     temp seed emit-token! flush-wave! #f #f)))
-                      (vector (fx+ (decode-telemetry-tokens-emitted tel) (if (and ok-s? (pair? _wt)) 1 0))
-                              (fxmax 1 (decode-telemetry-waves tel))
-                              wb mb 0
-                              (inexact->exact (round (- (%now-ms) t0))) #f #f))))))))
+                               rt prog tenc first-in-tok opts temp-milli mc mm
+                               depth-layer: dl tail-lip-milli: lip has-later-hole?: #f)))
+                 (let ((cert-code (fx+ (fx* l-saved 1000) (fx+ (if cert? 100 0) (if res? 10 0)))))
+                   (cond
+                     ((and ok-s? (or cert? (not esc?)))
+                      (let* ((win-str (list-ref opts wi))
+                             (wtoks   (model-session-encode-text rt win-str)))
+                        (emit-text-str! win-str)
+                        (vector (fxmax 1 (length wtoks)) 0 wb mb cert-code
+                                (inexact->exact (round (- (%now-ms) t0))) #f #f)))
+                     (else
+                      ;; Fail-closed zero-re-prefill Fano escape to Tier 4 autoregressive decode:
+                      ;; `first-in-tok` was already consumed by the shortlist forward pass; emit
+                      ;; the argmax candidate token `cur-t` before decoding its continuation so
+                      ;; zero output bytes are dropped when the model emits EOS on step 1.
+                      (let* ((fstrat (resolve-decode-strategy "tree-spec"))
+                             (eng    (make-decode-engine fstrat bk))
+                             (cur-t  (if (and ok-s? (pair? _wt)) (car _wt) first-in-tok))
+                             (_em0   (when (and ok-s? (pair? _wt)) (emit-token! cur-t) (flush-wave!)))
+                             (tel    (decode-engine-run!
+                                       eng cur-t (model-session-last-prompt-ids rt)
+                                       (fxmax 1 (fx- max-toks (if (and ok-s? (pair? _wt)) 1 0)))
+                                       temp seed emit-token! flush-wave! #f #f)))
+                        (vector (fx+ (decode-telemetry-tokens-emitted tel) (if (and ok-s? (pair? _wt)) 1 0))
+                                (fxmax 1 (decode-telemetry-waves tel))
+                                wb mb (if res? 10 0)
+                                (inexact->exact (round (- (%now-ms) t0))) #f #f)))))))))
           ((%str-prefix? "ecc-holedag:" strat-nm)
            (let-values (((ok-h? mc mm segs) (%parse-holedag-strategy strat-nm)))
              (if (not ok-h?)
@@ -500,9 +661,10 @@
                                          (list-ref pending (fx- plen 1)))
                                         ((fx= plen 1) (car pending))
                                         (else first-in-tok))))
-                          (let-values (((ok-s? cert? wi wb mb wtail)
+                          (let-values (((ok-s? cert? wi wb mb wtail _ls _rs)
                                         (slot-collapse-score-options-locked!
-                                          rt prog tenc cur-t opts temp-milli mc mm)))
+                                          rt prog tenc cur-t opts temp-milli mc mm
+                                          depth-layer: 0 has-later-hole?: has-later-hole?)))
                             (let* ((win-str (list-ref opts (if ok-s? wi 0)))
                                    (next-p  (if (and has-later-hole? ok-s?) wtail
                                               (if has-later-hole? (model-session-encode-text rt win-str) '()))))

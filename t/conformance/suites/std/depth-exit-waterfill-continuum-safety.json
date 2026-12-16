@@ -1,0 +1,36 @@
+{
+  "name": "depth-exit-waterfill-continuum-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/depth_exit_waterfill_continuum_safety_spec.qnt",
+  "main": "depth_exit_waterfill_continuum_safety_spec",
+  "sources": [
+    "std/algorithms/depth-exit-waterfill-continuum-policy.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (mg <= tb or r > 105) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "certified-depth-exit-and-zero-recompute-resume-corner",
+      "predicate": "exitLayer == 26 and rawMarginMilli == 1817 and not(earlyExited) and prefixRecomp == 0 and staleDredBleed == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-lipschitz-bypass-or-dred-stale-bleed",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "uncertified-lipschitz-depth-exit-and-dred-stale-bleed",
+      "traceFile": "dev/proofs/attacks/depth-exit-waterfill-continuum-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

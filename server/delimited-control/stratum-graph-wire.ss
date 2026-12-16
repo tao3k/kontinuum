@@ -34,6 +34,7 @@
 
 (export
   idwr-compile-request-turns-wire!
+  idwr-compile-request-turns-wire-with-defeats!
   idwr-stratum-graph-telemetry
   idwr-stratum-graph-fault-count
   reset-idwr-stratum-graph-stats!)
@@ -179,7 +180,7 @@
     (if (or parse-bad? (fx= (string-length root-id) 0) (not (hash-get all-tbl root-id)))
       (begin
         (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
-        (values #f "" "invalid-context-graph" "root_id missing or malformed node in context_graph"))
+        (values #f "" '() "invalid-context-graph" "root_id missing or malformed node in context_graph"))
       ;; 1. DReD transitive defeat closure across epistemic `deps` and `supersedes`.
       ;;    Nodes listing a defeated node in `deps` (or `supersedes`) are transitively
       ;;    defeated (`0%` DReD bleed); structural `parents` of surviving focus roots
@@ -197,7 +198,7 @@
         (if (hash-get dred-ht root-id)
           (begin
             (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
-            (values #f "" "dred-cone-empty" "context_graph root_id was defeated by DReD"))
+            (values #f "" dred-ids "dred-cone-empty" "context_graph root_id was defeated by DReD"))
           ;; 2. Build surviving node table (filtering defeated parents from non-defeated nodes
           ;;    only when explicitly dropped as optional peers; parents in `deps` already propagated
           ;;    transitively into `dred-ht` above!).
@@ -243,7 +244,7 @@
                 (if (not ok?)
                   (begin
                     (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
-                    (values #f "" "invalid-context-graph"
+                    (values #f "" dred-ids "invalid-context-graph"
                             (if cyc? "cycle detected in context_graph"
                               "context_graph failed C4/DReD admissibility")))
                   (let* ((wire-parts
@@ -257,7 +258,7 @@
                                 cone-ids))
                          (full-wire (%append-query-turns (apply string-append wire-parts) req)))
                     (atomic-fxbox-fetch-add! %sg-graph-cones 1 (memory-order acquire-release))
-                    (values #t full-wire "" "")))))))))))
+                    (values #t full-wire dred-ids "" "")))))))))))
 
 (def (%compile-shielded-messages! req (msgs : :list) (fallback-body : :string))
   (let* ((reloc?  (agent-shield-option-bool req "relocate_volatile" #t))
@@ -282,21 +283,24 @@
           (values #t wire "" ""))
         (values #t (%plain-messages->turns-wire msgs fallback-body) "" "")))))
 
-;; Unified live IDWR request-to-`turns-wire` compiler:
-;;   1. Non-prefix `context_graph` -> C4 MRO causal-cone + DReD transitive defeat (`0%` bleed)
-;;   2. Shielded OpenAI `messages[]` -> 4-stratum C4 volatile relocation (`0` prefix bust)
-;;   3. Plain OpenAI `messages[]` / `prompt` -> zero-overhead untouched pass-through.
-;; Returns `(values ok? turns-wire err-code err-detail)`.
-(def (idwr-compile-request-turns-wire! req (fallback-body : :string))
+;; Unified live IDWR request-to-`turns-wire` compiler returning transitive DReD defeated IDs
+;; for surgical per-cone L0 Epistemic TLB revocation (`0%` stale bleed, `0%` collateral).
+;; Returns `(values ok? turns-wire dred-ids err-code err-detail)`.
+(def (idwr-compile-request-turns-wire-with-defeats! req (fallback-body : :string))
   (cond
    ((and (hash-table? req) (hash-table? (hash-get req "context_graph")))
     (%compile-context-graph! req (hash-get req "context_graph")))
    ((and (hash-table? req) (list? (hash-get req "messages")) (pair? (hash-get req "messages")))
     (let ((msgs (hash-get req "messages")))
       (if (agent-shield-active-for-obj? req #f)
-        (%compile-shielded-messages! req msgs fallback-body)
-        (values #t (%plain-messages->turns-wire msgs fallback-body) "" ""))))
+        (let-values (((ok? wire ec ed) (%compile-shielded-messages! req msgs fallback-body)))
+          (values ok? wire '() ec ed))
+        (values #t (%plain-messages->turns-wire msgs fallback-body) '() "" ""))))
    ((and (hash-table? req) (string? (hash-get req "prompt")))
-    (values #t (hash-get req "prompt") "" ""))
+    (values #t (hash-get req "prompt") '() "" ""))
    (else
-    (values #t fallback-body "" ""))))
+    (values #t fallback-body '() "" ""))))
+
+(def (idwr-compile-request-turns-wire! req (fallback-body : :string))
+  (let-values (((ok? wire _dreds ec ed) (idwr-compile-request-turns-wire-with-defeats! req fallback-body)))
+    (values ok? wire ec ed)))

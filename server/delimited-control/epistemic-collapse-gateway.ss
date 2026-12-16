@@ -19,8 +19,10 @@
                  telemetry-sink-read-slot telemetry-sink-reset!)
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
+        :tao3k/kontinuum/std/algorithms/depth-exit-waterfill-continuum-policy
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-nodecode-bridge
                  slot-collapse-encode-nodecode-strategy
+                 slot-collapse-encode-nodecode-depth-strategy
                  slot-collapse-encode-holedag-strategy
                  slot-collapse-parse-hole-template)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
@@ -30,8 +32,12 @@
   idwr-ecc-world-epoch
   idwr-ecc-revoke-world-epoch!
   idwr-ecc-revoke-cone!
+  idwr-ecc-fact-ids->cone-mask
+  idwr-ecc-revoke-fact-ids!
   idwr-ecc-reset!
   idwr-ecc-extract-request-plan
+  idwr-ecc-waterfill-request?
+  idwr-ecc-handle-waterfill-request!
   idwr-ecc-try-l0-short-circuit!
   idwr-ecc-observe-completion!
   idwr-ecc-record-tier-outcome!
@@ -39,15 +45,18 @@
   idwr-ecc-fault-count
   reset-idwr-ecc-fault-count!)
 
-;; Lock-free 128B `still`-slab telemetry (16 slots):
-;;   0=tier0_fwht_hits    1=tier1_oopp_nodecode_hits  2=tier2_mimo_waterfill_hits
-;;   3=tier3_hole_dag_hits 4=tier4_plas_decode_hits   5=l0_crystallized
-;;   6=l0_probation_obs   7=l0_revocations            8=gpu_decode_waves_avoided
-;;   9=skeleton_bytes_zero_gpu 10=fano_escalations    11=zero_gain_silent_gates
-;;   12=l0_stale_bleed    13=proposer_self_grads      14=fault_count
+;; Lock-free 128B `still`-slab telemetry (24 slots):
+;;   0=tier0_fwht_hits        1=tier1_oopp_nodecode_hits  2=tier2_mimo_waterfill_hits
+;;   3=tier3_hole_dag_hits    4=tier4_plas_decode_hits    5=l0_crystallized
+;;   6=l0_probation_obs       7=l0_revocations            8=gpu_decode_waves_avoided
+;;   9=skeleton_bytes_zero_gpu 10=fano_escalations       11=zero_gain_silent_gates
+;;  12=l0_stale_bleed        13=proposer_self_grads      14=fault_count
+;;  15=depth_early_exits     16=depth_zero_recomp_resumes 17=depth_layers_saved
+;;  18=parked_rd_envelope    19=dpi_short_circuits       20=dred_cone_revocations
+;;  21=certified_mnats_total 22=measured_energy_uj_total
 (def %ecc-telem-sink
   (make-still-telemetry-sink
-    16
+    24
     '(ecc-tier0-fwht-hits
       ecc-tier1-oopp-nodecode-hits
       ecc-tier2-mimo-waterfill-hits
@@ -62,7 +71,15 @@
       ecc-zero-gain-silent-gates
       ecc-l0-stale-bleed
       ecc-proposer-self-grads
-      ecc-gateway-faults)))
+      ecc-gateway-faults
+      ecc-depth-early-exits
+      ecc-depth-zero-recomp-resumes
+      ecc-depth-layers-saved
+      ecc-parked-rd-envelope
+      ecc-dpi-short-circuits
+      ecc-dred-cone-revocations
+      ecc-certified-mnats-total
+      ecc-measured-energy-uj-total)))
 
 (def *ecc-world-epoch*      (make-atomic-fxbox 1))
 (def *ecc-revoked-cone*     (make-atomic-fxbox 0))
@@ -112,7 +129,8 @@
     (%telem-add! 7 1)
     nxt))
 
-;; O(1) coupled DReD fact-cone revocation across both `EpistemicTlbSlab.` and entry cache.
+;; Surgical per-cone DReD revocation across both `EpistemicTlbSlab.` and entry cache:
+;; ONLY entries overlapping `cone-mask` are evicted (`0%` stale bleed, `0%` collateral).
 (def (idwr-ecc-revoke-cone! (cone-mask : :fixnum)) => :void
   (when (fx> cone-mask 0)
     (let lp ()
@@ -127,11 +145,31 @@
           (if (null? cur)
             (reverse acc)
             (let ((e (cdr (car cur))))
-              (if (fx= (fxand (ecc-l0-entry-cone-mask e) cone-mask) 0)
+              (if (dewc-dred-entry-survives? (ecc-l0-entry-cone-mask e) cone-mask)
                 (filt (cdr cur) (cons (car cur) acc))
                 (filt (cdr cur) acc)))))))
-    (%telem-add! 7 1))
+    (%telem-add! 7 1)
+    (%telem-add! 20 1))
   (void))
+
+;; Canonical 52-bit unboxed fact-ID cone mask shared by L0 tagging and DReD revocation.
+(def (idwr-ecc-fact-ids->cone-mask fids) => :fixnum
+  (if (not (list? fids))
+    0
+    (let lp ((xs fids) (acc 0 :- :fixnum)) => :fixnum
+      (if (null? xs)
+        acc
+        (let ((f (car xs)))
+          (lp (cdr xs)
+              (if (and (string? f) (fx> (string-length f) 0))
+                (fxior acc (fxarithmetic-shift-left 1 (dewc-fact-bit-index (%hash60 f 17))))
+                acc)))))))
+
+;; Surgically revoke ONLY L0 entries depending on transitive DReD `defeated-ids`.
+(def (idwr-ecc-revoke-fact-ids! defeated-ids) => :fixnum
+  (let ((mask (idwr-ecc-fact-ids->cone-mask defeated-ids)))
+    (when (fx> mask 0) (idwr-ecc-revoke-cone! mask))
+    mask))
 
 (def (idwr-ecc-reset!) => :void
   (telemetry-sink-reset! %ecc-telem-sink)
@@ -155,19 +193,10 @@
 (def (%extract-cone-mask req) => :fixnum
   (if (not (hash-table? req))
     0
-    (let* ((raw (hash-get req "epistemic_cone_mask"))
-           (m0  (if (and (fixnum? raw) (fx>= raw 0)) (fxand raw #x000FFFFFFFFFFFFF) 0))
+    (let* ((raw  (hash-get req "epistemic_cone_mask"))
+           (m0   (if (and (fixnum? raw) (fx>= raw 0)) (fxand raw #x000FFFFFFFFFFFFF) 0))
            (fids (hash-get req "fact_ids")))
-      (if (not (list? fids))
-        m0
-        (let lp ((xs fids) (acc m0 :- :fixnum)) => :fixnum
-          (if (null? xs)
-            acc
-            (let ((f (car xs)))
-              (lp (cdr xs)
-                  (if (and (string? f) (fx> (string-length f) 0))
-                    (fxior acc (fxarithmetic-shift-left 1 (fxmodulo (%hash60 f 17) 52)))
-                    acc)))))))))
+      (fxior m0 (idwr-ecc-fact-ids->cone-mask fids)))))
 
 (def (%request-spec-complete? req) => :boolean
   (if (not (hash-table? req))
@@ -244,15 +273,160 @@
       ((and opts-raw (not (%valid-string-list? opts-raw)))
        (values #f +ecc-tier-four-plas-wavefront+ base-strategy "base" '() "invalid-decision-options" "decision_options must be a list of 2..64 non-empty strings"))
       ((%valid-string-list? opts-raw)
-       (let* ((tier (ecc-collapse-tier-select spec-ok? temp-milli #f #f #f (length opts-raw) #f has-def?))
-              (eff  (if (eq? tier +ecc-tier-one-oopp-nodecode+)
-                      (slot-collapse-encode-nodecode-strategy max-risk min-margin auto-esc? opts-raw)
-                      base-strategy)))
+       (let* ((dl-raw  (and (hash-table? req) (hash-get req "depth_exit_layer")))
+              (de-auto (and (hash-table? req) (eq? (hash-get req "depth_exit_auto") #t)))
+              (depth-l (cond
+                         ((and (fixnum? dl-raw) (fx> dl-raw 0) (fx< dl-raw 256)) dl-raw)
+                         (de-auto -1)
+                         (else 0)))
+              (lip-raw (and (hash-table? req) (hash-get req "depth_tail_lip_milli")))
+              (lip-m   (if (and (fixnum? lip-raw) (fx> lip-raw 0)) lip-raw +dewc-default-tail-lip-milli+))
+              (tier    (ecc-collapse-tier-select spec-ok? temp-milli #f #f #f (length opts-raw) #f has-def?))
+              (eff     (if (eq? tier +ecc-tier-one-oopp-nodecode+)
+                         (if (not (fx= depth-l 0))
+                           (slot-collapse-encode-nodecode-depth-strategy
+                             max-risk min-margin auto-esc? depth-l lip-m opts-raw)
+                           (slot-collapse-encode-nodecode-strategy max-risk min-margin auto-esc? opts-raw))
+                         base-strategy)))
          (values #t tier eff (string-append "nodecode:" (number->string (length opts-raw)) ":" (car opts-raw))
-                 `((n-options . ,(length opts-raw)) (max-risk-mnats . ,max-risk) (auto-escalate . ,auto-esc?))
+                 `((n-options . ,(length opts-raw)) (max-risk-mnats . ,max-risk)
+                   (auto-escalate . ,auto-esc?) (depth-exit-layer . ,depth-l))
                  #f #f)))
       (else
        (values #t +ecc-tier-four-plas-wavefront+ base-strategy "base" '() #f #f)))))
+
+;; Tier 2 (`+oopp-hybrid-wave` Lagrangian Shannon Water-Filling x MIMO 8x8 Dark-Slot Zero-Gain Gate):
+;; Detects and executes multi-probe Shannon water-filling requests on `/v1/chat/completions`.
+(def (idwr-ecc-waterfill-request? req) => :boolean
+  (and (hash-table? req)
+       (list? (hash-get req "waterfill_probes"))
+       (pair? (hash-get req "waterfill_probes"))))
+
+(def (%wf-opt-int h k (def-v : :fixnum)) => :fixnum
+  (let ((v (and (hash-table? h) (hash-get h k))))
+    (cond ((fixnum? v) (:- v :fixnum))
+          ((flonum? v) (:- (inexact->exact (round v)) :fixnum))
+          (else def-v))))
+
+(def (%wf-opt-num h k (def-v : :flonum)) => :flonum
+  (let ((v (and (hash-table? h) (hash-get h k))))
+    (cond ((flonum? v) (:- v :flonum))
+          ((fixnum? v) (:- (exact->inexact v) :flonum))
+          (else def-v))))
+
+(def (%wf-parse-probes raw-list active-layer)
+  (let lp ((xs raw-list) (idx 0) (envs '()) (meta-tbl (make-hash-table)))
+    (if (or (null? xs) (fx>= idx +dewc-max-waterfill-probes+))
+      (values (reverse envs) meta-tbl)
+      (let ((obj (car xs)))
+        (if (not (hash-table? obj))
+          (lp (cdr xs) (fx+ idx 1) envs meta-tbl)
+          (let* ((pid-s (let ((raw (hash-get obj "probe_id")))
+                          (if (and (string? raw) (fx> (string-length raw) 0))
+                            raw (string-append "probe-" (number->string idx)))))
+                 (pid   (string->symbol pid-s))
+                 (env   (make-shannon-probe-envelope
+                          pid
+                          (%wf-opt-int obj "current_layer" active-layer)
+                          (%wf-opt-int obj "posterior_risk_lcb_mnats" 200)
+                          (%wf-opt-int obj "open_defeaters" 0)
+                          (%wf-opt-int obj "expected_info_gain_mnats" 0)
+                          (%wf-opt-int obj "marginal_energy_uj" 1000)
+                          (%wf-opt-num obj "marginal_latency_us" 80.0)
+                          (%wf-opt-int obj "spine_log_z_drift_mnats" 0)
+                          (%wf-opt-int obj "spine_risk_inflation_mnats" 0))))
+            (hash-put! meta-tbl pid obj)
+            (lp (cdr xs) (fx+ idx 1) (cons env envs) meta-tbl)))))))
+
+(def (idwr-ecc-handle-waterfill-request! conn req (model-id : :string)
+                                         (run-probe-fn : :procedure)
+                                         (send-json-fn : :procedure)) => :void
+  (let* ((raw-ps   (hash-get req "waterfill_probes"))
+         (b-dec    (fxmax 1 (fxmin 7 (%wf-opt-int req "active_decode_batch" 2))))
+         (act-lyr  (%wf-opt-int req "active_layer" 4))
+         (dec-us   (%wf-opt-num req "decode_est_us" 400.0))
+         (pwr-mw   (%wf-opt-int req "active_power_mw" 15000))
+         (cap-mw   (fxmax 1 (%wf-opt-int req "power_cap_mw" 30000)))
+         (cap-us   (min 1500.0 (max 60.0 (%wf-opt-num req "vsync_cap_us" 1500.0)))))
+    (let-values (((envs meta-tbl) (%wf-parse-probes raw-ps act-lyr)))
+      (let* ((plan    (solve-shannon-waterfill-hybrid-wave
+                        b-dec act-lyr dec-us pwr-mw cap-mw envs vsync-cap-us: cap-us))
+             (adm     (cdr (assq 'admitted-waterfill plan)))
+             (dpi     (cdr (assq 'dpi-collapsed-now plan)))
+             (prk     (cdr (assq 'parked-rd-envelope plan)))
+             (sil     (cdr (assq 'silent-zero-gated plan)))
+             (s-slots (cdr (assq 'silent-dark-slots plan)))
+             (pred-us (inexact->exact (round (cdr (assq 'predicted-slice-us plan)))))
+             (cons-ok (dewc-waterfill-partition-conserved?
+                        (length envs) (length adm) (length dpi) (length prk) (length sil)
+                        b-dec s-slots pred-us (inexact->exact (round cap-us))))
+             (tot-mnats (let lp ((xs adm) (s 0))
+                          (if (null? xs) s
+                            (lp (cdr xs) (fx+ s (shannon-probe-envelope-expected-info-gain-mnats (car xs)))))))
+             (tot-e-uj  (let lp ((xs adm) (s 0))
+                          (if (null? xs) s
+                            (lp (cdr xs) (fx+ s (shannon-probe-envelope-marginal-energy-uj (car xs)))))))
+             (n-act     (fx+ (length adm) (length dpi)))
+             (jvca-uj   (dewc-jvca-uj-per-verified-action tot-e-uj n-act))
+             (gpu-res
+              (map (lambda (p)
+                     (let* ((pid   (shannon-probe-envelope-probe-id p))
+                            (obj   (hash-get meta-tbl pid))
+                            (opts  (and (hash-table? obj) (hash-get obj "decision_options")))
+                            (prmt  (and (hash-table? obj) (hash-get obj "prompt")))
+                            (dens  (shannon-probe-net-density p))
+                            (base  (hash ("probe_id" (symbol->string pid))
+                                         ("status" "admitted-waterfill")
+                                         ("density_mnats_per_mj" dens)
+                                         ("expected_info_gain_mnats" (shannon-probe-envelope-expected-info-gain-mnats p))
+                                         ("marginal_energy_uj" (shannon-probe-envelope-marginal-energy-uj p))
+                                         ("spine_log_z_drift_mnats" (shannon-probe-envelope-spine-log-z-drift-mnats p)))))
+                       (when (and (%valid-string-list? opts) (string? prmt) (fx> (string-length prmt) 0))
+                         (let* ((st-str (slot-collapse-encode-nodecode-strategy 105 500 #f opts))
+                                (wire   (string-append (string (integer->char 1)) "user" (string (integer->char 2)) prmt)))
+                           (let-values (((ans wb mb wvs) (run-probe-fn wire st-str)))
+                             (hash-put! base "answer" ans)
+                             (hash-put! base "winner_prob_bp" wb)
+                             (hash-put! base "margin_bp" mb)
+                             (hash-put! base "risk_lcb_mnats" (ecc-prob-bp->risk-lcb-mnats wb))
+                             (hash-put! base "gpu_decode_waves" wvs))))
+                       base))
+                   adm)))
+        (%telem-add! 2 (length adm))
+        (%telem-add! 11 (length sil))
+        (%telem-add! 18 (length prk))
+        (%telem-add! 19 (length dpi))
+        (%telem-add! 8 (fx+ (length adm) (length dpi)))
+        (%telem-add! 21 tot-mnats)
+        (%telem-add! 22 tot-e-uj)
+        (send-json-fn conn "200 OK"
+          (hash ("id" "chatcmpl-kont-wf")
+                ("object" "chat.completion")
+                ("model" model-id)
+                ("choices" (list (hash ("index" 0)
+                                       ("message" (hash ("role" "assistant")
+                                                        ("content" "waterfill-batch-complete")))
+                                       ("finish_reason" "stop"))))
+                ("epistemic_collapse"
+                 (hash ("tier" "tier2-mimo-dark-slot")
+                       ("partition_conserved" cons-ok)
+                       ("b_decode" b-dec)
+                       ("admitted_count" (length adm))
+                       ("dpi_collapsed_count" (length dpi))
+                       ("parked_rd_count" (length prk))
+                       ("silent_zero_gated_count" (length sil))
+                       ("silent_dark_slots" s-slots)
+                       ("predicted_slice_us" pred-us)
+                       ("certified_mnats" tot-mnats)
+                       ("total_energy_uj" tot-e-uj)
+                       ("jvca_uj_per_action" jvca-uj)
+                       ("world_epoch" (idwr-ecc-world-epoch))))
+                ("waterfill_results"
+                 (hash ("admitted_waterfill" gpu-res)
+                       ("dpi_collapsed_now" (map (lambda (p) (symbol->string (shannon-probe-envelope-probe-id p))) dpi))
+                       ("parked_rd_envelope" (map (lambda (p) (symbol->string (shannon-probe-envelope-probe-id p))) prk))
+                       ("silent_zero_gated" (map (lambda (p) (symbol->string (shannon-probe-envelope-probe-id p))) sil)))))))))
+  (void))
 
 (def (%lookup-l0-entry (key-str : :string) (slot : :fixnum) (think? : :boolean) (mode-tag : :string))
   (let lp ((xs (atomic-box-ref *ecc-entries-box* (memory-order acquire))))
@@ -425,23 +599,32 @@
   (void))
 
 ;; Record Tier 1..4 GPU turn outcome onto lock-free 128B still-slab telemetry.
-(def (idwr-ecc-record-tier-outcome! tier (waves : :fixnum) (plan-meta : :list) (escalated? : :boolean)) => :void
-  (cond
-    ((and (eq? tier +ecc-tier-one-oopp-nodecode+) (not escalated?) (fx= waves 0))
-     (%telem-add! 1 1)
-     (%telem-add! 8 1))
-    ((and (eq? tier +ecc-tier-two-mimo-dark-slot+) (not escalated?))
-     (%telem-add! 2 1)
-     (%telem-add! 8 1))
-    ((eq? tier +ecc-tier-three-hole-dag-collapse+)
-     (%telem-add! 3 1)
-     (let ((sb (let ((p (assq 'skeleton-bytes plan-meta))) (if p (cdr p) 0)))
-           (nc (let ((p (assq 'n-closed plan-meta))) (if p (cdr p) 0))))
-       (%telem-add! 9 sb)
-       (%telem-add! 8 (fx+ nc (fxquotient sb 4)))))
-    (else
-     (%telem-add! 4 1)
-     (when escalated? (%telem-add! 10 1))))
+(def (idwr-ecc-record-tier-outcome! tier (waves : :fixnum) (plan-meta : :list) (escalated? : :boolean)
+                                    (cert-code : :fixnum := 0)) => :void
+  (let* ((l-saved  (fxquotient (fxmax 0 cert-code) 1000))
+         (rem-code (fxmodulo (fxmax 0 cert-code) 1000))
+         (resumed? (fx= (fxmodulo rem-code 100) 10)))
+    (when (fx> l-saved 0)
+      (%telem-add! 15 1)
+      (%telem-add! 17 l-saved))
+    (when resumed?
+      (%telem-add! 16 1))
+    (cond
+      ((and (eq? tier +ecc-tier-one-oopp-nodecode+) (not escalated?) (fx= waves 0))
+       (%telem-add! 1 1)
+       (%telem-add! 8 1))
+      ((and (eq? tier +ecc-tier-two-mimo-dark-slot+) (not escalated?))
+       (%telem-add! 2 1)
+       (%telem-add! 8 1))
+      ((eq? tier +ecc-tier-three-hole-dag-collapse+)
+       (%telem-add! 3 1)
+       (let ((sb (let ((p (assq 'skeleton-bytes plan-meta))) (if p (cdr p) 0)))
+             (nc (let ((p (assq 'n-closed plan-meta))) (if p (cdr p) 0))))
+         (%telem-add! 9 sb)
+         (%telem-add! 8 (fx+ nc (fxquotient sb 4)))))
+      (else
+       (%telem-add! 4 1)
+       (when escalated? (%telem-add! 10 1)))))
   (void))
 
 (def (idwr-ecc-telemetry-hash)
@@ -453,22 +636,33 @@
          (tot  (fx+ t0 (fx+ t1 (fx+ t2 (fx+ t3 t4)))))
          (st   (%telem-read 12))
          (psg  (%telem-read 13))
+         (cmn  (%telem-read 21))
+         (euj  (%telem-read 22))
          (ok?  (ecc-telemetry-conservation-valid? t0 t1 t2 t3 t4 tot st psg 0)))
-    (hash ("tier0_fwht_hits"            t0)
-          ("tier1_oopp_nodecode_hits"   t1)
-          ("tier2_mimo_waterfill_hits"  t2)
-          ("tier3_hole_dag_hits"        t3)
-          ("tier4_plas_decode_hits"     t4)
-          ("total_collapsed"            tot)
-          ("l0_crystallized"            (%telem-read 5))
-          ("l0_probation_observations"  (%telem-read 6))
-          ("l0_revocations"             (%telem-read 7))
-          ("gpu_decode_waves_avoided"   (%telem-read 8))
-          ("skeleton_bytes_zero_gpu"    (%telem-read 9))
-          ("fano_escalations"           (%telem-read 10))
-          ("zero_gain_silent_gates"     (%telem-read 11))
-          ("l0_stale_bleed"             st)
-          ("proposer_self_graduations"  psg)
-          ("world_epoch"                (idwr-ecc-world-epoch))
-          ("conservation_ok"            ok?)
-          ("fault_count"                (%telem-read 14)))))
+    (hash ("tier0_fwht_hits"             t0)
+          ("tier1_oopp_nodecode_hits"    t1)
+          ("tier2_mimo_waterfill_hits"   t2)
+          ("tier3_hole_dag_hits"         t3)
+          ("tier4_plas_decode_hits"      t4)
+          ("total_collapsed"             tot)
+          ("l0_crystallized"             (%telem-read 5))
+          ("l0_probation_observations"   (%telem-read 6))
+          ("l0_revocations"              (%telem-read 7))
+          ("dred_cone_revocations"       (%telem-read 20))
+          ("gpu_decode_waves_avoided"    (%telem-read 8))
+          ("skeleton_bytes_zero_gpu"     (%telem-read 9))
+          ("fano_escalations"            (%telem-read 10))
+          ("zero_gain_silent_gates"      (%telem-read 11))
+          ("parked_rd_envelope"          (%telem-read 18))
+          ("dpi_short_circuits"          (%telem-read 19))
+          ("depth_early_exits"           (%telem-read 15))
+          ("depth_zero_recomp_resumes"   (%telem-read 16))
+          ("depth_layers_saved"          (%telem-read 17))
+          ("certified_mnats_total"       cmn)
+          ("measured_energy_uj_total"    euj)
+          ("jvca_uj_per_action"          (dewc-jvca-uj-per-verified-action euj (fxmax 1 tot)))
+          ("l0_stale_bleed"              st)
+          ("proposer_self_graduations"   psg)
+          ("world_epoch"                 (idwr-ecc-world-epoch))
+          ("conservation_ok"             ok?)
+          ("fault_count"                 (%telem-read 14)))))

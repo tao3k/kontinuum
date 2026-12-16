@@ -361,11 +361,14 @@
          (fr     (if (or (eq? (gv 'finish-reason 'stop) 'length) (>= ctoks max-toks))
                    "length"
                    "stop"))
+         (ccode  (inexact->exact (round (* atau 100.0))))
+         (lsav   (fxquotient (fxmax 0 ccode) 1000))
+         (dres?  (fx= (fxmodulo (fxmodulo (fxmax 0 ccode) 1000) 100) 10))
          (accel  (gv 'acceleration #f))
          (max-ab (atomic-box-ref (.@ plane max-active-big-box))))
     (when (hash-table? accel)
       (atomic-box-set! (.@ gw last-accel-telem-atomic) accel (memory-order release)))
-    (idwr-ecc-record-tier-outcome! ecc-tier wvs ecc-meta esc?)
+    (idwr-ecc-record-tier-outcome! ecc-tier wvs ecc-meta esc? ccode)
     (idwr-ecc-observe-completion! req turns-wire slot temp think? ecc-mode text fr esc?)
     (http-send-json! conn "200 OK"
       (hash ("id" "chatcmpl-kont")
@@ -392,6 +395,8 @@
                    ("fano_escalated" esc?)
                    ("winner_prob_bp" dprop)
                    ("margin_bp" dacc)
+                   ("depth_layers_saved" lsav)
+                   ("zero_recompute_resumed" dres?)
                    ("world_epoch" (idwr-ecc-world-epoch))))
             ("active_big_max" max-ab)))))
 
@@ -435,8 +440,9 @@
           (http-send-json! conn "400 Bad Request"
             (hash ("error" "invalid-chat-parameter"))))
          (else
-          (let-values (((sg-ok? turns-wire sg-err sg-detail)
-                        (idwr-compile-request-turns-wire! req body)))
+          (let-values (((sg-ok? turns-wire dred-ids sg-err sg-detail)
+                        (idwr-compile-request-turns-wire-with-defeats! req body)))
+            (when (pair? dred-ids) (idwr-ecc-revoke-fact-ids! dred-ids))
             (if (not sg-ok?)
               (http-send-json! conn "400 Bad Request"
                 (hash ("error" sg-err) ("detail" sg-detail)))
@@ -444,12 +450,29 @@
                             (delimited-gateway-resolve-model-slot gw m-str body))
                            ((ecc-ok? ecc-tier eff-strategy ecc-mode ecc-meta ecc-err ecc-det)
                             (idwr-ecc-extract-request-plan req strategy temp)))
-                (if (not ecc-ok?)
-                  (http-send-json! conn "400 Bad Request"
-                    (hash ("error" ecc-err) ("detail" ecc-det)))
-                  (unless (idwr-ecc-try-l0-short-circuit!
-                            conn req turns-wire slot model-id temp think? stream? ecc-mode
-                            http-send-json! http-send-sse-json!)
+                (cond
+                 ((not ecc-ok?)
+                  (http-send-json! conn "400 Bad Request" (hash ("error" ecc-err) ("detail" ecc-det))))
+                 ((idwr-ecc-waterfill-request? req)
+                  (idwr-ecc-handle-waterfill-request!
+                    conn req model-id
+                    (lambda (p-wire p-strat)
+                      (%with-serialized-big-admission! gw
+                        (lambda ()
+                          (%ensure-worker-alive! gw)
+                          (let* ((ps (make-atomic-box '()))
+                                 (rs (with-token-stream-handler (.@ gw streamer)
+                                       (lambda (_s _t pc) (atomic-box-update! ps (lambda (c) (cons pc c))))
+                                       (lambda (_s _t _p) #f)
+                                       (lambda () (idwr-eff-full-chat-stream! (.@ gw plane) (.@ gw streamer) slot p-wire 16 0.0 42 p-strat #f))))
+                                 (vl (let ((p (assq 'value rs))) (and p (cdr p))))
+                                 (g  (lambda (k d) (let ((p (and (list? vl) (assq k vl)))) (if p (cdr p) d)))))
+                            (values (apply string-append (reverse (atomic-box-ref ps))) (g 'draft-proposed 0) (g 'draft-accepted 0) (g 'waves 0))))))
+                    http-send-json!))
+                 ((idwr-ecc-try-l0-short-circuit!
+                    conn req turns-wire slot model-id temp think? stream? ecc-mode
+                    http-send-json! http-send-sse-json!) (void))
+                 (else
                 (let* ((max-toks      (max 1 (min 65536 raw-max)))
                        (stream-false? (not stream?)))
               (%with-serialized-big-admission! gw
