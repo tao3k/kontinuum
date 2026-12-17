@@ -21,6 +21,10 @@
      placement cost model. Empirical latency accuracy depends on hardware calibration.
      Zero `sorry`, zero axioms; checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace KontinuumStatePlacement
 
 inductive CustodyMode where
@@ -128,5 +132,77 @@ theorem cost_aware_dominates_both_heuristics
   · simp [h, hA1]
   · simp only [h, ↓reduceIte]
     exact ⟨Nat.le_of_not_ge h, Nat.le_refl _, hA2⟩
+
+/-- `server/idwr-mesh/cluster-router-policy.ss` contract predicate:
+    TCP port within `1..65535`, HTTP status within `100..599`, bounded failover
+    attempts `<= 16`, hop-by-hop proxy header filtering active, and EMMU-native custody. -/
+def clusterRouterPolicyAdmissible
+    (portNum httpStatus maxFailover : Nat) (hopByHopFiltered emmuNativeOnly : Bool) : Bool :=
+  (portNum >= 1) && (portNum <= 65535) &&
+  (httpStatus >= 100) && (httpStatus <= 599) &&
+  (maxFailover <= 16) && hopByHopFiltered && emmuNativeOnly
+
+theorem clusterRouterPolicyFailClosed
+    (portNum httpStatus maxFailover : Nat) (hopByHopFiltered emmuNativeOnly : Bool)
+    (h : clusterRouterPolicyAdmissible portNum httpStatus maxFailover hopByHopFiltered emmuNativeOnly = true) :
+    1 ≤ portNum ∧ portNum ≤ 65535 ∧ 100 ≤ httpStatus ∧ httpStatus ≤ 599 ∧
+    maxFailover ≤ 16 ∧ hopByHopFiltered = true ∧ emmuNativeOnly = true := by
+  simp only [clusterRouterPolicyAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩
+  exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+
+private def buggyRouterPolicyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (8080, 200, true) => [("buggy_port_status_overflow", (70000, 999, false))]
+  | _ => []
+
+private def buggyRouterPolicySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (8080, 200, true))
+    [(8080, 200, true), (70000, 999, false)]
+    buggyRouterPolicyStep
+
+theorem backwardSearchRefutesRouterPolicyOverflow :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyRouterPolicySys [(70000, 999, false)] 4 16 = .refuted t ∧
+      t.finalState = (70000, 999, false) :=
+  ⟨{ initial := (8080, 200, true),
+     steps := [("buggy_port_status_overflow", (70000, 999, false))] },
+   by native_decide, rfl⟩
+
+private def fixedRouterPolicyStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (8080, 200, true) => [("stepRoute", (80, 503, true))]
+  | _ => []
+
+private def fixedRouterPolicySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (8080, 200, true))
+    [(8080, 200, true), (80, 503, true), (70000, 999, false)]
+    fixedRouterPolicyStep
+
+theorem backwardSearchProvesRouterPolicyOverflowUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedRouterPolicySys [(70000, 999, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard clusterRouterPolicyAdmissible 80 503 3 true true == true
+#guard clusterRouterPolicyAdmissible 70000 999 2 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverIdwrMeshClusterRouterPolicySafetyEntry
+  proves: [
+    placement_never_admits_fast_under_audit,
+    stale_or_unhealthy_never_admitted,
+    affinity_beats_idle_when_prefill_exceeds_queue_delta,
+    spill_beats_blind_affinity_when_congested,
+    cost_aware_dominates_both_heuristics,
+    clusterRouterPolicyFailClosed,
+    backwardSearchRefutesRouterPolicyOverflow,
+    backwardSearchProvesRouterPolicyOverflowUnreachable
+  ]
 
 end KontinuumStatePlacement

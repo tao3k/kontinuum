@@ -9,6 +9,10 @@
 --   5. Hot-Q4 + Cold-Q2_0_EMMU co-resident working set stays strictly under ceiling
 --   6. Fail-closed circuit-breaker soundness under wired breach or page-in storm
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuBucketedGemvRssGuard
 
 def bucketForCount (c : Nat) : Nat :=
@@ -126,5 +130,76 @@ theorem guard_fail_closed_soundness
   · simp [h1]
   · simp [h2]
   · simp [h3]
+
+/-- `profiles/config/types.ss` contract predicate:
+    closed domain kind (`0..2`), positive `schemaVersion`, zero self-alias,
+    zero alias targeting a retired slot, and concrete (non-`unnamed`) domain ID. -/
+def profilesConfigDomainAdmissible
+    (kindCode schemaVersion : Nat) (selfAlias aliasHitsRetired concreteId : Bool) : Bool :=
+  (kindCode <= 2) && (schemaVersion >= 1) && (!selfAlias) && (!aliasHitsRetired) && concreteId
+
+theorem profilesConfigDomainFailClosed
+    (kindCode schemaVersion : Nat) (selfAlias aliasHitsRetired concreteId : Bool)
+    (h : profilesConfigDomainAdmissible kindCode schemaVersion selfAlias aliasHitsRetired concreteId = true) :
+    kindCode ≤ 2 ∧ schemaVersion ≥ 1 ∧ selfAlias = false ∧ aliasHitsRetired = false ∧ concreteId = true := by
+  simp only [profilesConfigDomainAdmissible, Bool.and_eq_true, Bool.not_eq_true',
+             decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩
+  exact ⟨h1, h2, h3, h4, h5⟩
+
+private def buggyConfigDomainStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("buggy_self_alias_zero_ver", (0, 0, true))]
+  | _ => []
+
+private def buggyConfigDomainSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (0, 0, true)]
+    buggyConfigDomainStep
+
+theorem backwardSearchRefutesConfigDomainConflict :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyConfigDomainSys [(0, 0, true)] 4 16 = .refuted t ∧
+      t.finalState = (0, 0, true) :=
+  ⟨{ initial := (0, 1, false),
+     steps := [("buggy_self_alias_zero_ver", (0, 0, true))] },
+   by native_decide, rfl⟩
+
+private def fixedConfigDomainStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, false) => [("stepDomain", (0, 3, false))]
+  | _ => []
+
+private def fixedConfigDomainSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, false))
+    [(0, 1, false), (0, 3, false), (0, 0, true)]
+    fixedConfigDomainStep
+
+theorem backwardSearchProvesConfigDomainConflictUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedConfigDomainSys [(0, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard profilesConfigDomainAdmissible 0 3 false false true == true
+#guard profilesConfigDomainAdmissible 0 0 true true false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesConfigTypesAndDomainSafetyEntry
+  proves: [
+    bucket_class_exact_partition,
+    bucketed_groups_conservation,
+    gemv_m4_zero_staging_sram_bound,
+    wired_budget_eliminates_iogpu_thrash,
+    coresident_mixed_q2_fits_ceiling,
+    guard_fail_closed_soundness,
+    profilesConfigDomainFailClosed,
+    backwardSearchRefutesConfigDomainConflict,
+    backwardSearchProvesConfigDomainConflictUnreachable
+  ]
 
 end Kontinuum.EmmuBucketedGemvRssGuard

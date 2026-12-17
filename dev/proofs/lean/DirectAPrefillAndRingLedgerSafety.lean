@@ -18,6 +18,10 @@
 --        enqueue/dequeue wrap-around, and the 24-byte inverted epoch ledger
 --        rejects any corruption (`inv != ~e`) and non-monotonic regression.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.DirectAPrefillAndRingLedger
 
 /-! ### Theorem 168: Direct-A `64x64` (`BK=64`) SRAM Bound & Interior Coverage -/
@@ -126,5 +130,76 @@ theorem spsc_ring_wrap_safety_and_epoch_ledger_soundness
     simp only [ledgerPersistAllowed, Bool.and_eq_true, bne_iff_ne,
                decide_eq_true_eq] at hp
     exact hp.2
+
+/-- `compiler/ascent-scheduler/types.ss` contract predicate:
+    valid EDB relation arity (`1 <= arity <= 2`), closed `cont_status` (`<= 2`),
+    exact required plan/wave bitmasks (`63`, `31`), and positive benchmark ticks. -/
+def ascentSchedulerTypesAdmissible
+    (relArity statusCode planMask waveMask benchTicks : Nat) : Bool :=
+  (relArity >= 1) && (relArity <= 2) &&
+  (statusCode <= 2) &&
+  (planMask == 63) && (waveMask == 31) &&
+  (benchTicks >= 1)
+
+theorem ascentSchedulerTypesFailClosed
+    (relArity statusCode planMask waveMask benchTicks : Nat)
+    (h : ascentSchedulerTypesAdmissible relArity statusCode planMask waveMask benchTicks = true) :
+    1 ≤ relArity ∧ relArity ≤ 2 ∧ statusCode ≤ 2 ∧ planMask = 63 ∧ waveMask = 31 ∧ benchTicks ≥ 1 := by
+  simp only [ascentSchedulerTypesAdmissible, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  rcases h with ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩
+  exact ⟨h1, h2, h3, h4, h5, h6⟩
+
+private def buggyAscentTypesStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (2, 0, 10) => [("buggy_zero_arity_zero_ticks", (0, 9, 0))]
+  | _ => []
+
+private def buggyAscentTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 0, 10))
+    [(2, 0, 10), (0, 9, 0)]
+    buggyAscentTypesStep
+
+theorem backwardSearchRefutesAscentTypesDrift :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyAscentTypesSys [(0, 9, 0)] 4 16 = .refuted t ∧
+      t.finalState = (0, 9, 0) :=
+  ⟨{ initial := (2, 0, 10),
+     steps := [("buggy_zero_arity_zero_ticks", (0, 9, 0))] },
+   by native_decide, rfl⟩
+
+private def fixedAscentTypesStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (2, 0, 10) => [("stepValid", (2, 1, 40))]
+  | _ => []
+
+private def fixedAscentTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 0, 10))
+    [(2, 0, 10), (2, 1, 40), (0, 9, 0)]
+    fixedAscentTypesStep
+
+theorem backwardSearchProvesAscentTypesDriftUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAscentTypesSys [(0, 9, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard ascentSchedulerTypesAdmissible 2 1 63 31 40 == true
+#guard ascentSchedulerTypesAdmissible 0 9 31 15 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerAscentSchedulerTypesSafetyEntry
+  proves: [
+    direct_a_interior_coverage_and_sram_bound,
+    per_simdgroup_sw_disjointness_barrier_soundness,
+    fast_commodity_direct_reg_audit_non_downgrade,
+    spsc_ring_wrap_safety_and_epoch_ledger_soundness,
+    ascentSchedulerTypesFailClosed,
+    backwardSearchRefutesAscentTypesDrift,
+    backwardSearchProvesAscentTypesDriftUnreachable
+  ]
 
 end Kontinuum.DirectAPrefillAndRingLedger

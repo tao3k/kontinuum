@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-mesh-cluster-router-policy-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_mesh_cluster_router_policy_safety_spec.qnt",
+  "main": "server_idwr_mesh_cluster_router_policy_safety_spec",
+  "sources": [
+    "server/idwr-mesh/cluster-router-policy.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (pn < 1 or pn > 65535 or st < 100 or st > 599 or mf < 0 or mf > 16 or not(hbf) or not(eno)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "http-status-and-filter-corner",
+      "predicate": "portNum == 80 and httpStatus == 503 and maxFailover == 3 and hopByHopFiltered and emmuNativeOnly and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-port-or-status-oob",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-port-or-status-oob",
+      "traceFile": "dev/proofs/attacks/server-idwr-mesh-cluster-router-policy-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

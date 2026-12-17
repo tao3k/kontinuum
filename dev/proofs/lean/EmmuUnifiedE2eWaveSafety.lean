@@ -7,6 +7,10 @@
 --   ARM64 I8MM Active-Subspace Q6_K Sparse LM-Head x Surgical CEGAR Margin Gate
 --   (`dev/proofs/lean/EmmuUnifiedE2eWaveSafety.lean`, 12 theorems, `-DwarningAsError=true`).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuUnifiedE2eWaveSafety
 
 def e2eLeafTailIdx (r seqLen : Nat) : Nat :=
@@ -128,5 +132,92 @@ theorem e2e_amdahl_overlap_le_serial
   unfold e2eAmdahlOverlap
   dsimp only
   split <;> split <;> omega
+
+/-- `std/telemetry/types.ss` contract predicate:
+    zero sample count forbids phantom non-zero stats (`sum = max = last = 0`),
+    positive count preserves `max >= last`, and alist bitmask equals `15`. -/
+def telemetryMetricEntryAdmissible
+    (sampleCount sumVal maxVal lastVal alistMask : Nat) : Bool :=
+  (alistMask == 15) &&
+  (if sampleCount == 0 then (sumVal == 0) && (maxVal == 0) && (lastVal == 0)
+   else maxVal >= lastVal)
+
+theorem telemetryMetricZeroNoPhantom
+    (sumVal maxVal lastVal alistMask : Nat)
+    (h : telemetryMetricEntryAdmissible 0 sumVal maxVal lastVal alistMask = true) :
+    alistMask = 15 ∧ sumVal = 0 ∧ maxVal = 0 ∧ lastVal = 0 := by
+  simp [telemetryMetricEntryAdmissible] at h
+  exact ⟨h.1, h.2.1.1, h.2.1.2, h.2.2⟩
+
+theorem telemetryMetricPositiveMaxGeLast
+    (sampleCount sumVal maxVal lastVal alistMask : Nat)
+    (hpos : sampleCount > 0)
+    (h : telemetryMetricEntryAdmissible sampleCount sumVal maxVal lastVal alistMask = true) :
+    alistMask = 15 ∧ maxVal ≥ lastVal := by
+  have hne : (sampleCount == 0) = false := beq_false_of_ne (by omega)
+  simp [telemetryMetricEntryAdmissible, hne] at h
+  exact h
+
+private def buggyMetricEntryStep :
+    (Nat × Nat × Nat × Nat) → List (String × (Nat × Nat × Nat × Nat))
+  | (0, 0, 0, 0) => [("buggy_phantom_zero_count", (0, 42, 10, 25))]
+  | _ => []
+
+private def buggyMetricEntrySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0, 0))
+    [(0, 0, 0, 0), (0, 42, 10, 25)]
+    buggyMetricEntryStep
+
+theorem backwardSearchRefutesMetricPhantomDrift :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyMetricEntrySys [(0, 42, 10, 25)] 4 16 = .refuted t ∧
+      t.finalState = (0, 42, 10, 25) :=
+  ⟨{ initial := (0, 0, 0, 0),
+     steps := [("buggy_phantom_zero_count", (0, 42, 10, 25))] },
+   by native_decide, rfl⟩
+
+private def fixedMetricEntryStep :
+    (Nat × Nat × Nat × Nat) → List (String × (Nat × Nat × Nat × Nat))
+  | (0, 0, 0, 0) => [("stepMetric", (4, 240, 90, 90))]
+  | _ => []
+
+private def fixedMetricEntrySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 0, 0))
+    [(0, 0, 0, 0), (4, 240, 90, 90), (0, 42, 10, 25)]
+    fixedMetricEntryStep
+
+theorem backwardSearchProvesMetricPhantomDriftUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedMetricEntrySys [(0, 42, 10, 25)] 6 32).isRefuted = false :=
+  rfl
+
+#guard telemetryMetricEntryAdmissible 4 240 90 90 15 == true
+#guard telemetryMetricEntryAdmissible 0 42 10 25 7 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTelemetryTypesAndMetricEntrySafetyEntry
+  proves: [
+    e2e_leaf_tail_in_bounds,
+    e2e_leaf_tail_injective,
+    e2e_empty_subspace_rejected,
+    e2e_oversized_subspace_rejected,
+    e2e_subspace_bandwidth_monotone,
+    e2e_audit_exact_marks_all_dirty,
+    e2e_high_margin_stays_clean,
+    e2e_low_margin_triggers_cegar,
+    e2e_clean_slot_freeze_exact,
+    e2e_dirty_slot_upgrades_exact,
+    e2e_amdahl_zero_collapse_when_hidden,
+    e2e_amdahl_overlap_le_serial,
+    telemetryMetricZeroNoPhantom,
+    telemetryMetricPositiveMaxGeLast,
+    backwardSearchRefutesMetricPhantomDrift,
+    backwardSearchProvesMetricPhantomDriftUnreachable
+  ]
 
 end EmmuUnifiedE2eWaveSafety

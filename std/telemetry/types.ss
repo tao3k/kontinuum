@@ -9,7 +9,7 @@
 ;;; Formal Implementation Name: 'interface-vtable-and-cacheline-isolated-still-metric-slab
 
 (import :std/interface
-        (only-in :clan/poo/object .cc .mix)
+        (only-in :clan/poo/object .cc .mix force-object)
         (only-in :clan/poo/type define-type Type. Record Function. Object Symbol String Unit List Pair OrFalse)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/std/contracts/types)
@@ -19,6 +19,11 @@
   (interface-out MetricCollectorIface)
 
   (struct-out metric-entry)
+  +metric-alist-key-bit-table+
+  metric-entry-coherent?
+  make-checked-metric-entry
+  metric-entry-mean-quotient
+  metric-alist-entry-valid?
   MetricEntryType
   TelemetrySinkType
   MetricAlistEntryType
@@ -47,16 +52,88 @@
   final: #t
   transparent: #t)
 
+;; Load-time immutable O(1) eq? bitmask table for required metric alist keys.
+;; Bits: 1=count, 2=sum, 4=max, 8=last. Zero runtime mutation.
+(def +metric-alist-key-bit-table+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'count 1)
+    (hash-put! ht 'sum 2)
+    (hash-put! ht 'max 4)
+    (hash-put! ht 'last 8)
+    ht))
+
+;; Pure-fixnum O(1) algebraic coherence predicate for `metric-entry`.
+(def (%metric-values-coherent? c s mx lv) => :boolean
+  (and (fixnum? c) (fixnum? s) (fixnum? mx) (fixnum? lv)
+       (fx>= c 0)
+       (if (fx= c 0)
+         (and (fx= s 0) (fx= mx 0) (fx= lv 0))
+         (fx>= mx lv))))
+
+(def (metric-entry-coherent? x) => :boolean
+  (and (metric-entry? x)
+       (let ((nm (metric-entry-name x)))
+         (and (symbol? nm) (fx> (string-length (symbol->string nm)) 0)))
+       (%metric-values-coherent?
+         (metric-entry-count x)
+         (metric-entry-sum-val x)
+         (metric-entry-max-val x)
+         (metric-entry-last-val x))))
+
+;; Fail-closed checked constructor rejecting incoherent or phantom telemetry entries.
+(def (make-checked-metric-entry name count sum-val max-val last-val)
+  (let ((e (make-metric-entry name count sum-val max-val last-val)))
+    (unless (metric-entry-coherent? e)
+      (error "make-checked-metric-entry: incoherent metric-entry values"
+             name count sum-val max-val last-val))
+    e))
+
+;; Pure-fixnum div-by-zero-safe mean quotient (`0` when `count = 0`).
+(def (metric-entry-mean-quotient (e : metric-entry)) => :fixnum
+  (let ((c (metric-entry-count e)))
+    (if (fx<= c 0) 0 (fxquotient (metric-entry-sum-val e) c))))
+
+;; Single-pass zero-alloc O(1)-key-lookup bitmask validator for `MetricAlistEntryType`.
+;; Accepts `(cons non-empty-sym ((count . c) (sum . s) (max . mx) (last . lv)))`
+;; in any key order, rejecting missing/duplicate/unknown keys or incoherent stats.
+(def (metric-alist-entry-valid? x) => :boolean
+  (if (not (and (pair? x)
+                (let ((nm (car x)))
+                  (and (symbol? nm) (fx> (string-length (symbol->string nm)) 0)))))
+    #f
+    (if (let lp ((xs (cdr x)) (mask 0) (c 0) (s 0) (mx 0) (lv 0))
+          (cond
+           ((null? xs)
+            (and (fx= mask #x0f) (%metric-values-coherent? c s mx lv)))
+           ((pair? xs)
+            (let ((p (car xs)))
+              (if (not (and (pair? p) (symbol? (car p)) (fixnum? (cdr p))))
+                #f
+                (let ((bit (hash-get +metric-alist-key-bit-table+ (car p))))
+                  (if (or (not bit) (not (fx= (fxand mask (:- bit :fixnum)) 0)))
+                    #f
+                    (let ((b (:- bit :fixnum))
+                          (v (:- (cdr p) :fixnum)))
+                      (lp (cdr xs)
+                          (fxior mask b)
+                          (if (fx= b 1) v c)
+                          (if (fx= b 2) v s)
+                          (if (fx= b 4) v mx)
+                          (if (fx= b 8) v lv))))))))
+           (else #f)))
+      #t #f)))
+
 (define-type (MetricEntryType @ Type.)
   identity: 'std/metric-entry
-  .element?: metric-entry?)
+  .element?: metric-entry-coherent?)
 
 (define-type (TelemetrySinkType @ Type.)
   identity: 'std/telemetry-sink
   .element?: (lambda (x) (or (TelemetrySinkIface? x) (is-TelemetrySinkIface? x))))
 
-(define-type MetricAlistEntryType
-  (Pair Symbol (List (Pair Symbol Integer))))
+(define-type (MetricAlistEntryType @ Type.)
+  identity: 'std/metric-alist-entry
+  .element?: metric-alist-entry-valid?)
 
 ;; Composable `Record` contract satisfied by every POO telemetry collector prototype.
 (define-type TelemetryCollectorRecord
@@ -99,3 +176,10 @@
                      sealed: #t)])
        identity: 'std/telemetry-scope
        sealed: #t))
+
+(for-each force-object
+  (list MetricEntryType
+        TelemetrySinkType
+        MetricAlistEntryType
+        TelemetryCollectorRecord
+        StdTelemetryScopeType))

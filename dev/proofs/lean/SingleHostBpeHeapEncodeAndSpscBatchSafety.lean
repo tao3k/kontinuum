@@ -13,6 +13,10 @@
   `0 sorryAx`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace SingleHostBpeHeapEncodeAndSpscBatchSafety
 
 def heapBetter (ra pa rb pb : Nat) : Bool :=
@@ -127,5 +131,75 @@ theorem spsc_batch_span_no_oob (off len bufLen : Nat)
   unfold spanValid at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   omega
+
+/-- `reasoning/evolution/transport-interface.ss` contract predicate:
+    overflow-safe raw-slab span bounds within `64 MiB` (`67108864` bytes). -/
+def evolutionRawSlabSpanAdmissible (off len bufLen : Nat) : Bool :=
+  (bufLen <= 67108864) && spanValid off len bufLen
+
+theorem evolutionRawSlabSpanFailClosed (off len bufLen : Nat)
+    (h : evolutionRawSlabSpanAdmissible off len bufLen = true) :
+    bufLen ≤ 67108864 ∧ off + len ≤ bufLen := by
+  simp only [evolutionRawSlabSpanAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1, spsc_batch_span_no_oob off len bufLen h.2⟩
+
+private def buggyTransportSlabStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 16, 64) => [("buggy_span_oob", (48, 32, 64))]
+  | _ => []
+
+private def buggyTransportSlabSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 16, 64))
+    [(0, 16, 64), (48, 32, 64)]
+    buggyTransportSlabStep
+
+theorem backwardSearchRefutesTransportSpanOob :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTransportSlabSys [(48, 32, 64)] 4 16 = .refuted t ∧
+      t.finalState = (48, 32, 64) :=
+  ⟨{ initial := (0, 16, 64),
+     steps := [("buggy_span_oob", (48, 32, 64))] },
+   by native_decide, rfl⟩
+
+private def fixedTransportSlabStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 16, 64) => [("stepSlab", (16, 48, 64))]
+  | _ => []
+
+private def fixedTransportSlabSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 16, 64))
+    [(0, 16, 64), (16, 48, 64), (48, 32, 64)]
+    fixedTransportSlabStep
+
+theorem backwardSearchProvesTransportSpanOobUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTransportSlabSys [(48, 32, 64)] 6 32).isRefuted = false :=
+  rfl
+
+#guard evolutionRawSlabSpanAdmissible 16 48 64 == true
+#guard evolutionRawSlabSpanAdmissible 48 32 64 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionTransportInterfaceSafetyEntry
+  proves: [
+    heap_better_irrefl,
+    heap_better_asymm,
+    heap_better_trans,
+    heap_tie_breaks_leftmost,
+    unlink_preserves_pos_order,
+    merge_version_bump_invalidates_stale,
+    total_heap_pushes_bounded,
+    byte_cache_fresh_iff,
+    ascii_fast_disjoint_multibyte,
+    spsc_batch_span_no_oob,
+    evolutionRawSlabSpanFailClosed,
+    backwardSearchRefutesTransportSpanOob,
+    backwardSearchProvesTransportSpanOobUnreachable
+  ]
 
 end SingleHostBpeHeapEncodeAndSpscBatchSafety

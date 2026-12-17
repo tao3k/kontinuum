@@ -14,21 +14,101 @@
 ;;;
 ;;; Zero runtime I/O, zero FFI, zero imperative migration scripts.
 
-(import (only-in :clan/poo/object .cc .def .o .@ .slot? object?)
-        (only-in :clan/poo/type define-type Record Function. Object Symbol List)
+(import (only-in :clan/poo/object .cc .def .o .@ .slot? object? force-object)
+        (only-in :clan/poo/type define-type Type. Record Function. Object Symbol List)
         (only-in :tao3k/kontinuum/std/contracts/types ProcedureType))
 
 (export
+  +config-domain-kind-set+
+  config-domain-kind
   ConfigDomainBase.
   ConfigDomainAlias.
   ConfigDomainRetired.
   make-config-domain-alias
   make-config-domain-retired
   config-domain-active?
-  ProfilesConfigScopeType
   config-domain-alias?
   config-domain-retired?
+  config-domain-active-coherent?
+  config-domain-alias-valid?
+  config-domain-retired-valid?
+  ConfigDomainActiveType
+  ConfigDomainAliasType
+  ConfigDomainRetiredType
+  ProfilesConfigScopeType
   DynamicConfigInterfaceBase.)
+
+;; Load-time immutable O(1) eq? domain-kind membership table. Zero runtime mutation.
+(def +config-domain-kind-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'domain-active #t)
+    (hash-put! ht 'domain-alias #t)
+    (hash-put! ht 'domain-retired #t)
+    ht))
+
+(def (%non-empty-symbol? x) => :boolean
+  (and (symbol? x) (fx> (string-length (symbol->string x)) 0)))
+
+(def (%non-empty-string? x) => :boolean
+  (and (string? x) (fx> (string-length x) 0)))
+
+(def (%symbol-list? xs) => :boolean
+  (if (let lp ((cur xs))
+        (cond
+         ((null? cur) #t)
+         ((pair? cur) (and (%non-empty-symbol? (car cur)) (lp (cdr cur))))
+         (else #f)))
+    #t #f))
+
+;; Single-pass O(N) validator for `slot-aliases`:
+;; each entry is `(old-sym . (new-sym . transform-fn-or-#f))` with `old-sym != new-sym`
+;; and `new-sym` never pointing to a retired slot.
+(def (%slot-aliases-valid? aliases retired) => :boolean
+  (if (let lp ((xs aliases))
+        (cond
+         ((null? xs) #t)
+         ((pair? xs)
+          (let ((e (car xs)))
+            (and (pair? e)
+                 (let ((old-k (car e)) (spec (cdr e)))
+                   (and (%non-empty-symbol? old-k)
+                        (pair? spec)
+                        (let ((new-k (car spec)) (xf (cdr spec)))
+                          (and (%non-empty-symbol? new-k)
+                               (not (eq? old-k new-k))
+                               (or (not xf) (procedure? xf))
+                               (not (assq new-k retired))))))
+                 (lp (cdr xs)))))
+         (else #f)))
+    #t #f))
+
+;; Single-pass O(N) validator for `retired-slots`:
+;; each entry is `(old-sym . (non-empty-reason . replacement-sym-or-#f))`.
+(def (%retired-slots-valid? retired) => :boolean
+  (if (let lp ((xs retired))
+        (cond
+         ((null? xs) #t)
+         ((pair? xs)
+          (let ((e (car xs)))
+            (and (pair? e)
+                 (let ((old-k (car e)) (spec (cdr e)))
+                   (and (%non-empty-symbol? old-k)
+                        (pair? spec)
+                        (%non-empty-string? (car spec))
+                        (let ((repl (cdr spec)))
+                          (or (not repl)
+                              (and (%non-empty-symbol? repl)
+                                   (not (eq? old-k repl)))))))
+                 (lp (cdr xs)))))
+         (else #f)))
+    #t #f))
+
+;; O(1) kind classifier via immutable eq? hash table (returns symbol or `#f`).
+(def (config-domain-kind x)
+  (and (object? x)
+       (.slot? x 'kind)
+       (let ((k (.@ x kind)))
+         (and (symbol? k) (hash-get +config-domain-kind-set+ k) k))))
 
 ;; Root prototype for an active declarative configuration domain.
 (.def ConfigDomainBase.
@@ -61,23 +141,84 @@
   replacement: #f)
 
 (def (make-config-domain-alias tgt (why "domain redirected declaratively in Profiles.Config"))
-  (.o (:: @ ConfigDomainAlias.)
-      target: tgt
-      reason: why))
+  (unless (and (%non-empty-symbol? tgt) (not (eq? tgt 'unnamed)))
+    (error "make-config-domain-alias: target must be a concrete non-empty symbol" tgt))
+  (unless (%non-empty-string? why)
+    (error "make-config-domain-alias: reason must be a non-empty string" why))
+  (let ((obj (.o (:: @ ConfigDomainAlias.)
+                 target: tgt
+                 reason: why)))
+    (force-object obj)
+    obj))
 
 (def (make-config-domain-retired why (repl #f))
-  (.o (:: @ ConfigDomainRetired.)
-      reason: why
-      replacement: repl))
+  (unless (%non-empty-string? why)
+    (error "make-config-domain-retired: reason must be a non-empty string" why))
+  (unless (or (not repl) (and (%non-empty-symbol? repl) (not (eq? repl 'unnamed))))
+    (error "make-config-domain-retired: replacement must be #f or a concrete non-empty symbol" repl))
+  (let ((obj (.o (:: @ ConfigDomainRetired.)
+                 reason: why
+                 replacement: repl)))
+    (force-object obj)
+    obj))
 
-(def (config-domain-active? x)
-  (and (object? x) (.slot? x 'kind) (eq? (.@ x kind) 'domain-active)))
+(def (config-domain-active? x) => :boolean
+  (and (eq? (config-domain-kind x) 'domain-active)
+       (.slot? x 'domain-id)
+       (.slot? x 'schema-version)
+       (.slot? x 'cold-slots)
+       (.slot? x 'slot-aliases)
+       (.slot? x 'retired-slots)
+       (%non-empty-symbol? (.@ x domain-id))
+       (let ((ver (.@ x schema-version)))
+         (and (fixnum? ver) (fx> ver 0)))
+       (%symbol-list? (.@ x cold-slots))
+       (let ((ret (.@ x retired-slots)))
+         (and (%retired-slots-valid? ret)
+              (%slot-aliases-valid? (.@ x slot-aliases) ret)))))
 
-(def (config-domain-alias? x)
-  (and (object? x) (.slot? x 'kind) (eq? (.@ x kind) 'domain-alias)))
+;; Stricter check for concrete (non-abstract) active domains: forbids `'unnamed`.
+(def (config-domain-active-coherent? x) => :boolean
+  (and (config-domain-active? x)
+       (not (eq? (.@ x domain-id) 'unnamed))))
 
-(def (config-domain-retired? x)
-  (and (object? x) (.slot? x 'kind) (eq? (.@ x kind) 'domain-retired)))
+(def (config-domain-alias? x) => :boolean
+  (if (and (eq? (config-domain-kind x) 'domain-alias)
+           (.slot? x 'target)
+           (.slot? x 'reason))
+    #t #f))
+
+(def (config-domain-alias-valid? x) => :boolean
+  (if (and (config-domain-alias? x)
+           (let ((tgt (.@ x target)))
+             (and (%non-empty-symbol? tgt) (not (eq? tgt 'unnamed))))
+           (%non-empty-string? (.@ x reason)))
+    #t #f))
+
+(def (config-domain-retired? x) => :boolean
+  (if (and (eq? (config-domain-kind x) 'domain-retired)
+           (.slot? x 'reason)
+           (.slot? x 'replacement))
+    #t #f))
+
+(def (config-domain-retired-valid? x) => :boolean
+  (if (and (config-domain-retired? x)
+           (%non-empty-string? (.@ x reason))
+           (let ((repl (.@ x replacement)))
+             (or (not repl) (and (%non-empty-symbol? repl) (not (eq? repl 'unnamed))))))
+    #t #f))
+
+(define-type (ConfigDomainActiveType @ Type.)
+  identity: 'profiles/config-domain-active
+  .element?: config-domain-active?)
+
+(define-type (ConfigDomainAliasType @ Type.)
+  identity: 'profiles/config-domain-alias
+  .element?: config-domain-alias?)
+
+(define-type (ConfigDomainRetiredType @ Type.)
+  identity: 'profiles/config-domain-retired
+  .element?: config-domain-retired?)
 
 ;; Abstract Dynamic Configuration Interface protocol implemented by `Runtime.config`.
 (.def DynamicConfigInterfaceBase.
@@ -91,27 +232,27 @@
   export-domain-json:  (lambda (_self _domain-id) (error "DynamicConfigInterface: export-domain-json unimplemented")))
 
 (define-type ProfilesConfigScopeType
-  (.cc (Record ConfigDomainBase.: [Object]
-               ConfigDomainAlias.: [Object]
-               ConfigDomainRetired.: [Object]
+  (.cc (Record ConfigDomainBase.: [ConfigDomainActiveType]
+               ConfigDomainAlias.: [ConfigDomainAliasType]
+               ConfigDomainRetired.: [ConfigDomainRetiredType]
                DynamicConfigInterfaceBase.: [Object]
                HostSymbioticServingContract: [Object]
                HostSymbioticServingProfile.: [Object]
-               ServingConfigDomain.: [Object]
-               HeadroomConfigDomain.: [Object]
-               ConcurrencyConfigDomain.: [Object]
+               ServingConfigDomain.: [ConfigDomainActiveType]
+               HeadroomConfigDomain.: [ConfigDomainActiveType]
+               ConcurrencyConfigDomain.: [ConfigDomainActiveType]
                ModelCatalogContract: [Object]
                ModelCatalogProfile.: [Object]
-               ModelCatalogConfigDomain.: [Object]
+               ModelCatalogConfigDomain.: [ConfigDomainActiveType]
                GrammarCatalogContract: [Object]
                GrammarCatalogProfile.: [Object]
-               GrammarCatalogConfigDomain.: [Object]
+               GrammarCatalogConfigDomain.: [ConfigDomainActiveType]
                TileCatalogContract: [Object]
                TileCatalogProfile.: [Object]
-               TileCatalogConfigDomain.: [Object]
+               TileCatalogConfigDomain.: [ConfigDomainActiveType]
                EpistemicAnnihilationContract: [Object]
                EpistemicAnnihilationProfile.: [Object]
-               EpistemicAnnihilationConfigDomain.: [Object]
+               EpistemicAnnihilationConfigDomain.: [ConfigDomainActiveType]
                DefaultConfigInterface.: [Object]
                config-interface-domain-ids: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
                resolve-config-domain-entry: [(.cc Function. inputs: [Object Symbol] outputs: [Object])]
@@ -122,3 +263,13 @@
                workload-preset->bundle-json: [ProcedureType])
        identity: 'profiles/config-scope
        sealed: #t))
+
+(for-each force-object
+  (list ConfigDomainBase.
+        ConfigDomainAlias.
+        ConfigDomainRetired.
+        DynamicConfigInterfaceBase.
+        ConfigDomainActiveType
+        ConfigDomainAliasType
+        ConfigDomainRetiredType
+        ProfilesConfigScopeType))
