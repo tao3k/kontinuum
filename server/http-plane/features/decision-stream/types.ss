@@ -26,7 +26,7 @@
   (struct-out decoupled-sse-chunk)
   (struct-out decoupled-sse-channel)
   model-architecture-profile-known?
-  resolve-model-architecture-profile
+  lookup-model-architecture-profile
   decoupled-sse-chunk-kind-valid?
   decoupled-sse-chunk-valid?
   make-checked-decoupled-sse-chunk
@@ -147,7 +147,7 @@
 (def (model-architecture-profile-known? family) => :boolean
   (if (and (symbol? family) (hash-key? +model-architecture-profile-lut+ family)) #t #f))
 
-(def (resolve-model-architecture-profile family)
+(def (lookup-model-architecture-profile family)
   (let ((p (and (symbol? family) (hash-get +model-architecture-profile-lut+ family))))
     (if p
       p

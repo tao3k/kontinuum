@@ -26,33 +26,28 @@
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/contracts/objects
         "sherman-morrison-rls.ss"
         "spherical-cone-gumbel.ss"
         "suffix-automaton.ss"
         "ngram-engram.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (export
-  +latent-default-dim+
-  +latent-default-active-cap+
-  +latent-bigram-slots+
-  (struct-out latent-propagator-state)
-  (struct-out latent-overlap-handle)
-  make-latent-propagator-core
-  latent-propagator-memory-bytes
-  latent-propagator-reset!
-  latent-sketch-hidden-slice-into!
-  latent-sketch-hidden-into!
-  latent-propagator-observe-verified!
-  latent-propagator-propose-into!
-  latent-propagator-rank-closed-set
-  latent-propagator-select-prefix-spine
-  latent-propagator-launch-overlap!
-  latent-propagator-join-overlap!
-  latent-propagator-close-overlap!
-  LatentMicroPropagatorBase. latent-micro-propagator-fault-count reset-latent-micro-propagator-fault-count!)
+  +latent-default-dim+ +latent-default-active-cap+ +latent-bigram-slots+
+  (struct-out latent-propagator-state) (struct-out latent-overlap-handle)
+  make-latent-propagator-core latent-propagator-memory-bytes latent-propagator-reset!
+  latent-sketch-hidden-slice-into! latent-sketch-hidden-into!
+  latent-propagator-observe-verified! latent-propagator-propose-into!
+  latent-propagator-rank-closed-set latent-propagator-select-prefix-spine
+  latent-propagator-launch-overlap! latent-propagator-join-overlap!
+  latent-propagator-close-overlap! LatentMicroPropagatorBase.
+  latent-micro-propagator-fault-count reset-latent-micro-propagator-fault-count!
+  latent-sketch-bounds-valid? latent-propagator-dims-valid? latent-micro-propagator-sealed?)
 
 (def *latent-micro-propagator-fault-count* (make-atomic-fxbox 0))
 (def (latent-micro-propagator-fault-count) => :fixnum (atomic-fxbox-ref *latent-micro-propagator-fault-count* (memory-order acquire)))
@@ -110,11 +105,47 @@
    total-drafts
    bigram-hits
    total-overlap-ms)
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
 (defstruct latent-overlap-handle
   (seq t0-ms comp)
-  transparent: #t)
+  transparent: #t
+  final: #t)
+
+(def (latent-propagator-dims-valid? latent-dim active-cap) => :boolean
+  (if (and (fixnum? latent-dim) (fixnum? active-cap)
+           (fx>= latent-dim 16) (fx<= latent-dim 128)
+           (fx>= active-cap 64) (fx<= active-cap 8192))
+    #t #f))
+
+(def (latent-sketch-bounds-valid? h-len off H out-len d) => :boolean
+  (if (and (fixnum? h-len) (fixnum? off) (fixnum? H) (fixnum? out-len) (fixnum? d)
+           (fx>= off 0) (fx> H 0) (fx<= H (fx- h-len off))
+           (fx> d 0) (fx<= d out-len))
+    #t #f))
+
+(def (%push-ctx-ring! (st : latent-propagator-state) (tk : :fixnum)) => :void
+  (let ((ring (latent-propagator-state-ctx-ring st))
+        (clen (latent-propagator-state-ctx-len st)))
+    (if (fx< clen 16)
+      (begin
+        (s32vector-set! ring clen tk)
+        (set! (latent-propagator-state-ctx-len st) (fx+ clen 1)))
+      (begin
+        (subs32vector-move! ring 1 16 ring 0)
+        (s32vector-set! ring 15 tk)))))
+
+(def (%normalize-f64-inplace! (vec : :f64vector) (base : :fixnum) (d : :fixnum)) => :void
+  (let ((ss (let slp ((j 0) (a 0.0))
+              (if (fx>= j d) a
+                (let ((v (f64vector-ref vec (fx+ base j))))
+                  (slp (fx+ j 1) (fl+ a (fl* v v))))))))
+    (when (fl> ss 1.0e-12)
+      (let ((inv (fl/ 1.0 (flsqrt ss))))
+        (do ((j 0 (fx+ j 1))) ((fx>= j d))
+          (let ((idx (fx+ base j)))
+            (f64vector-set! vec idx (fl* (f64vector-ref vec idx) inv))))))))
 
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
 
@@ -272,38 +303,24 @@
             (when (and eng (fx>= clen 2))
               (let ((ord (fxmin 4 clen)))
                 (engram-insert! eng ring (fx- clen ord) ord tk 850)))
-            (if (fx< clen 16)
-              (begin
-                (s32vector-set! ring clen tk)
-                (set! (latent-propagator-state-ctx-len st) (fx+ clen 1)))
-              (begin
-                (do ((i 0 (fx+ i 1))) ((fx= i 15))
-                  (s32vector-set! ring i (s32vector-ref ring (fx+ i 1))))
-                (s32vector-set! ring 15 tk))))
+            (%push-ctx-ring! st tk))
           (lp (cdr xs) (fx+ n 1))))))
   st)
 
-;; Zero-copy, zero-division loop-interchanged signed strided-block orthogonal sketch
-;; (`h-f32[off..off+H) -> unit-norm R^d`). Uses unboxed flonum accumulators and exact
-;; per-bucket summation order `i = j, j+d, j+2d, . with zero modulo/quotient ops.
-(def (latent-sketch-hidden-slice-into! (h-f32 : :f32vector) (off : :fixnum) (H : :fixnum)
-                                       (out-f64 : :f64vector) (d : :fixnum))
+;; Safe fail-closed bounds guard + zero-copy loop-interchanged signed strided-block
+;; orthogonal sketch (`h-f32[off..off+H) -> unit-norm R^d`).
+(def (%latent-sketch-hidden-slice-unsafe! (h-f32 : :f32vector) (off : :fixnum) (H : :fixnum)
+                                          (out-f64 : :f64vector) (d : :fixnum))
   (declare (not safe))
   (let* ((stride32? (##fx= (##fxand d 31) 0))
-         (d2 (##fx+ d d))
-         (d3 (##fx+ d2 d))
-         (d4 (##fx+ d2 d2))
-         (d5 (##fx+ d4 d))
-         (d6 (##fx+ d4 d2))
-         (d7 (##fx+ d4 d3))
-         (d8 (##fx+ d4 d4))
+         (d2 (##fx+ d d)) (d3 (##fx+ d2 d)) (d4 (##fx+ d2 d2))
+         (d5 (##fx+ d4 d)) (d6 (##fx+ d4 d2)) (d7 (##fx+ d4 d3)) (d8 (##fx+ d4 d4))
          (H-unroll (##fx- H d7)))
     (let lp-j ((j 0) (ss 0.0))
       (if (##fx>= j d)
         (let ((inv (if (##fl> ss 1.0e-12) (##fl/ 1.0 (##flsqrt ss)) 0.0)))
           (let lp-n ((k 0))
-            (if (##fx>= k d)
-              out-f64
+            (if (##fx>= k d) out-f64
               (begin
                 (##f64vector-set! out-f64 k (##fl* (##f64vector-ref out-f64 k) inv))
                 (lp-n (##fx+ k 1))))))
@@ -312,46 +329,38 @@
                  (let ((pos-first? (##fx= (##fxand (##fxarithmetic-shift-right j 4) 1) 0)))
                    (let lp-u ((i j) (blk 0) (acc 0.0))
                      (if (##fx< i H-unroll)
-                       (let ((p (##fx+ off i)))
-                         (lp-u (##fx+ i d8)
-                               (##fx+ blk 8)
-                               (if pos-first?
-                                 (##fl- (##fl+ (##fl- (##fl+ (##fl- (##fl+ (##fl- (##fl+ acc (##f32vector-ref h-f32 p))
-                                                                                  (##f32vector-ref h-f32 (##fx+ p d)))
-                                                                           (##f32vector-ref h-f32 (##fx+ p d2)))
-                                                                    (##f32vector-ref h-f32 (##fx+ p d3)))
-                                                             (##f32vector-ref h-f32 (##fx+ p d4)))
-                                                      (##f32vector-ref h-f32 (##fx+ p d5)))
-                                               (##f32vector-ref h-f32 (##fx+ p d6)))
-                                        (##f32vector-ref h-f32 (##fx+ p d7)))
-                                 (##fl+ (##fl- (##fl+ (##fl- (##fl+ (##fl- (##fl+ (##fl- acc (##f32vector-ref h-f32 p))
-                                                                                  (##f32vector-ref h-f32 (##fx+ p d)))
-                                                                           (##f32vector-ref h-f32 (##fx+ p d2)))
-                                                                    (##f32vector-ref h-f32 (##fx+ p d3)))
-                                                             (##f32vector-ref h-f32 (##fx+ p d4)))
-                                                      (##f32vector-ref h-f32 (##fx+ p d5)))
-                                               (##f32vector-ref h-f32 (##fx+ p d6)))
-                                        (##f32vector-ref h-f32 (##fx+ p d7))))))
+                       (let* ((p (##fx+ off i))
+                              (delta (##fl- (##fl+ (##fl- (##fl+ (##fl- (##fl+ (##fl- (##f32vector-ref h-f32 p)
+                                                                                      (##f32vector-ref h-f32 (##fx+ p d)))
+                                                                               (##f32vector-ref h-f32 (##fx+ p d2)))
+                                                                        (##f32vector-ref h-f32 (##fx+ p d3)))
+                                                                 (##f32vector-ref h-f32 (##fx+ p d4)))
+                                                          (##f32vector-ref h-f32 (##fx+ p d5)))
+                                                   (##f32vector-ref h-f32 (##fx+ p d6)))
+                                            (##f32vector-ref h-f32 (##fx+ p d7)))))
+                         (lp-u (##fx+ i d8) (##fx+ blk 8)
+                               (if pos-first? (##fl+ acc delta) (##fl- acc delta))))
                        (let lp-rem ((i i) (blk blk) (acc acc))
-                         (if (##fx>= i H)
-                           acc
+                         (if (##fx>= i H) acc
                            (let ((v (##f32vector-ref h-f32 (##fx+ off i))))
-                             (lp-rem (##fx+ i d)
-                                     (##fx+ blk 1)
+                             (lp-rem (##fx+ i d) (##fx+ blk 1)
                                      (if (##fx= (##fxand (##fx+ blk (##fxarithmetic-shift-right i 4)) 1) 0)
-                                       (##fl+ acc v)
-                                       (##fl- acc v)))))))))
+                                       (##fl+ acc v) (##fl- acc v)))))))))
                  (let lp-i ((i j) (blk 0) (acc 0.0))
-                   (if (##fx>= i H)
-                     acc
+                   (if (##fx>= i H) acc
                      (let ((v (##f32vector-ref h-f32 (##fx+ off i))))
-                       (lp-i (##fx+ i d)
-                             (##fx+ blk 1)
+                       (lp-i (##fx+ i d) (##fx+ blk 1)
                              (if (##fx= (##fxand (##fx+ blk (##fxarithmetic-shift-right i 4)) 1) 0)
-                               (##fl+ acc v)
-                               (##fl- acc v)))))))))
+                               (##fl+ acc v) (##fl- acc v)))))))))
           (##f64vector-set! out-f64 j acc)
           (lp-j (##fx+ j 1) (##fl+ ss (##fl* acc acc))))))))
+
+(def (latent-sketch-hidden-slice-into! (h-f32 : :f32vector) (off : :fixnum) (H : :fixnum)
+                                       (out-f64 : :f64vector) (d : :fixnum))
+  (unless (latent-sketch-bounds-valid? (f32vector-length h-f32) off H (f64vector-length out-f64) d)
+    (error "latent-sketch-hidden-slice-into!: out-of-bounds slice"
+           off H (f32vector-length h-f32) d (f64vector-length out-f64)))
+  (%latent-sketch-hidden-slice-unsafe! h-f32 off H out-f64 d))
 
 (def (latent-sketch-hidden-into! (h-f32 : :f32vector) (H : :fixnum)
                                  (out-f64 : :f64vector) (d : :fixnum))
@@ -385,15 +394,12 @@
            (alpha (if (fx= c 0) 1.0 (max 0.15 (/ 1.0 (exact->inexact (fx+ c 1))))))
            (beta  (- 1.0 alpha)))
       (u32vector-set! cnts slot (fx+ c 1))
-      (let ((ss 0.0))
-        (do ((j 0 (fx+ j 1))) ((fx>= j d))
-          (let ((nv (+ (* beta (f64vector-ref vecs (fx+ base j)))
-                       (* alpha (f64vector-ref sketch j)))))
-            (f64vector-set! vecs (fx+ base j) nv)
-            (set! ss (+ ss (* nv nv)))))
-        (let ((inv (if (> ss 1.0e-12) (/ 1.0 (sqrt ss)) 0.0)))
-          (do ((j 0 (fx+ j 1))) ((fx>= j d))
-            (f64vector-set! vecs (fx+ base j) (* (f64vector-ref vecs (fx+ base j)) inv))))))))
+      (do ((j 0 (fx+ j 1))) ((fx>= j d))
+        (let ((idx (fx+ base j)))
+          (f64vector-set! vecs idx
+            (fl+ (fl* beta (f64vector-ref vecs idx))
+                 (fl* alpha (f64vector-ref sketch j))))))
+      (%normalize-f64-inplace! vecs base d))))
 
 ;; Observe ONE verified target token (+ optional live UMA hidden state `h-f32`)
 ;; and update Rank-1 Sherman-Morrison RLS + prototypes + Bigram + Engram + Suffix.
@@ -413,14 +419,7 @@
     (when (and eng (fx>= clen 2))
       (let ((ord (fxmin 4 clen)))
         (engram-insert! eng ring (fx- clen ord) ord tok 920)))
-    (if (fx< clen 16)
-      (begin
-        (s32vector-set! ring clen tok)
-        (set! (latent-propagator-state-ctx-len st) (fx+ clen 1)))
-      (begin
-        (do ((i 0 (fx+ i 1))) ((fx= i 15))
-          (s32vector-set! ring i (s32vector-ref ring (fx+ i 1))))
-        (s32vector-set! ring 15 tok)))
+    (%push-ctx-ring! st tok)
     (when (and h-f32 (fx> H 0))
       (let ((cur  (latent-propagator-state-cur-sketch st))
             (prev (latent-propagator-state-prev-sketch st)))
@@ -450,8 +449,8 @@
         (if (fx>= s na)
           (and (fx>= bt 0)
                (fx>= bcnt min-count)
-               (>= bcos min-cos)
-               (>= (- bcos scos) min-margin)
+               (fl>= bcos min-cos)
+               (fl>= (fl- bcos scos) min-margin)
                bt)
           (let ((tk (s32vector-ref toks s)))
             (if (fx= tk forbid-tok)
@@ -459,14 +458,16 @@
               (let* ((base (fx* s d))
                      (dot  (let dlp ((j 0) (acc 0.0))
                              (if (fx>= j d) acc
-                               (dlp (fx+ j 1) (+ acc (* (f64vector-ref z j)
-                                                        (f64vector-ref vecs (fx+ base j))))))))
-                     (g    (if (> temp 0.0) (murmur3-coupled-gumbel-f32 seed step tk temp) 0.0))
-                     (sc   (+ dot g))
+                               (dlp (fx+ j 1) (fl+ acc (fl* (f64vector-ref z j)
+                                                            (f64vector-ref vecs (fx+ base j))))))))
+                     (g    (if (and (flfinite? temp) (fl> temp 0.0))
+                             (murmur3-coupled-gumbel-f32 seed step tk temp)
+                             0.0))
+                     (sc   (fl+ dot g))
                      (cnt  (u32vector-ref cnts s)))
-                (if (> sc bs)
-                  (lp (fx+ s 1) tk sc dot (if (fx>= bt 0) (max scos bcos) scos) cnt)
-                  (lp (fx+ s 1) bt bs bcos (max scos dot) bcnt))))))))))
+                (if (fl> sc bs)
+                  (lp (fx+ s 1) tk sc dot (if (fx>= bt 0) (flmax scos bcos) scos) cnt)
+                  (lp (fx+ s 1) bt bs bcos (flmax scos dot) bcnt))))))))))
 
 ;; Zero-allocation proposal writing up to `max-k` draft tokens directly into `out-s32[0..n)`.
 ;;   Tier 1:   Unboxed Suffix Automaton (verbatim/code-edit: up to `max-k`)
@@ -527,14 +528,7 @@
                              (and rls-ok?
                                   (begin
                                     (rls-projector-predict! rls z-cur z-nxt)
-                                    (let ((ss (let slp ((j 0) (a 0.0))
-                                                (if (fx>= j d) a
-                                                  (let ((v (f64vector-ref z-nxt j)))
-                                                    (slp (fx+ j 1) (+ a (* v v))))))))
-                                      (when (> ss 1.0e-12)
-                                        (let ((inv (/ 1.0 (sqrt ss))))
-                                          (do ((j 0 (fx+ j 1))) ((fx>= j d))
-                                            (f64vector-set! z-nxt j (* (f64vector-ref z-nxt j) inv))))))
+                                    (%normalize-f64-inplace! z-nxt 0 d)
                                     (%best-prototype-token st z-nxt step temp-f seed -1 0.90 0.08 2))))))
                   (if (not tok)
                     step
@@ -552,54 +546,61 @@
                                             hbuf (live-stride : :fixnum)
                                             toks parents (W : :fixnum)
                                             (target-m : :fixnum) (has-rec? : :boolean))
+  (unless (and (fx> W 0) (fx> target-m 0))
+    (error "latent-propagator-select-prefix-spine: invalid tree dimensions" W target-m))
   (let ((m (fxmax 1 (fxmin W target-m))))
     (if (or has-rec? (not parents) (fx= m W) (not hbuf))
       (let ((v (make-u32vector m 0)))
         (do ((i 0 (fx+ i 1))) ((fx>= i m) v) (u32vector-set! v i i)))
-      (let* ((d      (latent-propagator-state-latent-dim st))
-             (ht     (latent-propagator-state-tok->slot st))
-             (vecs   (latent-propagator-state-proto-vecs st))
-             (sk     (latent-propagator-state-pred-sketch st))
-             (scores (if (fx<= W +latent-max-tree-nodes+)
-                       (latent-propagator-state-scratch-scores st)
-                       (make-f64vector W 0.0)))
-             (chosen (if (fx<= W +latent-max-tree-nodes+)
-                       (latent-propagator-state-scratch-chosen st)
-                       (make-u8vector W 0))))
-        (do ((i 0 (fx+ i 1))) ((fx>= i W))
-          (f64vector-set! scores i 0.0)
-          (u8vector-set! chosen i 0))
-        ;; Direct zero-copy slice sketch for each candidate node `i > 0`
-        (do ((i 1 (fx+ i 1))) ((fx>= i W))
-          (let* ((par  (s32vector-ref parents i))
-                 (slot (hash-get ht (s32vector-ref toks i))))
-            (when (and (fx>= par 0) (fx< par W) slot)
-              (latent-sketch-hidden-slice-into! hbuf (fx* par live-stride) live-stride sk d)
-              (let ((base (fx* slot d)))
-                (f64vector-set! scores i
-                  (let dlp ((j 0) (a 0.0))
-                    (if (fx>= j d) a
-                      (dlp (fx+ j 1) (+ a (* (f64vector-ref sk j)
-                                             (f64vector-ref vecs (fx+ base j))))))))))))
-        ;; Greedily grow prefix-closed subtree of size `m` rooted at 0
-        (u8vector-set! chosen 0 1)
-        (do ((k 1 (fx+ k 1))) ((fx>= k m))
-          (let ((best-i -1) (best-s -1.0e30))
-            (do ((i 1 (fx+ i 1))) ((fx>= i W))
-              (when (and (fx= (u8vector-ref chosen i) 0)
-                         (let ((p (s32vector-ref parents i)))
-                           (and (fx>= p 0) (fx= (u8vector-ref chosen p) 1))))
-                (let ((sc (f64vector-ref scores i)))
-                  (when (> sc best-s) (set! best-s sc) (set! best-i i)))))
-            (when (fx>= best-i 0) (u8vector-set! chosen best-i 1))))
-        ;; Pack strictly increasing `u32vector` of chosen indices
-        (let ((out (make-u32vector m 0)))
-          (let lp ((i 0) (j 0))
-            (when (and (fx< i W) (fx< j m))
-              (if (fx= (u8vector-ref chosen i) 1)
-                (begin (u32vector-set! out j i) (lp (fx+ i 1) (fx+ j 1)))
-                (lp (fx+ i 1) j))))
-          out)))))
+      (begin
+        (unless (and (fx> live-stride 0)
+                     (s32vector? parents) (fx>= (s32vector-length parents) W)
+                     (s32vector? toks) (fx>= (s32vector-length toks) W))
+          (error "latent-propagator-select-prefix-spine: invalid slice buffers" live-stride W))
+        (let* ((d      (latent-propagator-state-latent-dim st))
+               (ht     (latent-propagator-state-tok->slot st))
+               (vecs   (latent-propagator-state-proto-vecs st))
+               (sk     (latent-propagator-state-pred-sketch st))
+               (scores (if (fx<= W +latent-max-tree-nodes+)
+                         (latent-propagator-state-scratch-scores st)
+                         (make-f64vector W 0.0)))
+               (chosen (if (fx<= W +latent-max-tree-nodes+)
+                         (latent-propagator-state-scratch-chosen st)
+                         (make-u8vector W 0))))
+          (do ((i 0 (fx+ i 1))) ((fx>= i W))
+            (f64vector-set! scores i 0.0)
+            (u8vector-set! chosen i 0))
+          ;; Direct zero-copy slice sketch for each candidate node `i > 0`
+          (do ((i 1 (fx+ i 1))) ((fx>= i W))
+            (let* ((par  (s32vector-ref parents i))
+                   (slot (hash-get ht (s32vector-ref toks i))))
+              (when (and (fx>= par 0) (fx< par W) slot)
+                (latent-sketch-hidden-slice-into! hbuf (fx* par live-stride) live-stride sk d)
+                (let ((base (fx* slot d)))
+                  (f64vector-set! scores i
+                    (let dlp ((j 0) (a 0.0))
+                      (if (fx>= j d) a
+                        (dlp (fx+ j 1) (fl+ a (fl* (f64vector-ref sk j)
+                                                   (f64vector-ref vecs (fx+ base j))))))))))))
+          ;; Greedily grow prefix-closed subtree of size `m` rooted at 0
+          (u8vector-set! chosen 0 1)
+          (do ((k 1 (fx+ k 1))) ((fx>= k m))
+            (let ((best-i -1) (best-s -1.0e30))
+              (do ((i 1 (fx+ i 1))) ((fx>= i W))
+                (when (and (fx= (u8vector-ref chosen i) 0)
+                           (let ((p (s32vector-ref parents i)))
+                             (and (fx>= p 0) (fx= (u8vector-ref chosen p) 1))))
+                  (let ((sc (f64vector-ref scores i)))
+                    (when (fl> sc best-s) (set! best-s sc) (set! best-i i)))))
+              (when (fx>= best-i 0) (u8vector-set! chosen best-i 1))))
+          ;; Pack strictly increasing `u32vector` of chosen indices
+          (let ((out (make-u32vector m 0)))
+            (let lp ((i 0) (j 0))
+              (when (and (fx< i W) (fx< j m))
+                (if (fx= (u8vector-ref chosen i) 1)
+                  (begin (u32vector-set! out j i) (lp (fx+ i 1) (fx+ j 1)))
+                  (lp (fx+ i 1) j))))
+            out))))))
 
 ;; Lazy persistent reusable overlap Actor (spawned at most ONCE per open session;
 ;; monotonic once-closed latch forbids post-close resurrection).
@@ -740,14 +741,7 @@
                (temp-f  (exact->inexact temp)))
           (when rls-ok?
             (rls-projector-predict! rls (latent-propagator-state-prev-sketch st) z-nxt)
-            (let ((ss (let slp ((j 0) (a 0.0))
-                        (if (fx>= j d) a
-                          (let ((v (f64vector-ref z-nxt j)))
-                            (slp (fx+ j 1) (fl+ a (fl* v v))))))))
-              (when (fl> ss 1.0e-12)
-                (let ((inv (fl/ 1.0 (flsqrt ss))))
-                  (do ((j 0 (fx+ j 1))) ((fx>= j d))
-                    (f64vector-set! z-nxt j (fl* (f64vector-ref z-nxt j) inv)))))))
+            (%normalize-f64-inplace! z-nxt 0 d))
           (let lp ((i 0) (bt (s32vector-ref legal-s32 0)) (bs -inf.0) (ss2 -inf.0))
             (if (fx>= i n)
               (values bt bs ss2)
@@ -763,7 +757,7 @@
                              0.0))
                      (eb   (if (and e-hit (fx= tk e-hit)) 1.25 0.0))
                      (bb   (if (and b-hit (fx= tk b-hit)) 0.75 0.0))
-                     (gumb (if (fl> temp-f 1.0e-6)
+                     (gumb (if (and (flfinite? temp-f) (fl> temp-f 1.0e-6))
                              (let ((u (exact->inexact (fxand (fx+ (fx* tk 26544357) seed) 65535))))
                                (gumbel-sample-max 1 temp-f (fl/ (fl+ u 0.5) 65536.0)))
                              0.0))
@@ -787,3 +781,11 @@
   join-overlap!:       latent-propagator-join-overlap!
   close-overlap!:      latent-propagator-close-overlap!
   memory-bytes:        latent-propagator-memory-bytes)
+
+(def %latent-micro-propagator-sealed?
+  (begin
+    (force-object LatentMicroPropagatorBase.)
+    #t))
+
+(def (latent-micro-propagator-sealed?) => :boolean
+  %latent-micro-propagator-sealed?)

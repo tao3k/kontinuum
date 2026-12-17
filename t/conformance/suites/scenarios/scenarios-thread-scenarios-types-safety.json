@@ -1,0 +1,36 @@
+{
+  "name": "scenarios-thread-scenarios-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/scenarios_thread_scenarios_types_safety_spec.qnt",
+  "main": "scenarios_thread_scenarios_types_safety_spec",
+  "sources": [
+    "scenarios/thread-scenarios/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "reports-4-and-type-corner",
+      "predicate": "reportSchemaCount == 4 and not(leakLieOrBadCountAdmitted) and threadScenariosTypesSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-leak-lie-or-bad-cnt",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "leak-lie-or-bad-cnt",
+      "traceFile": "dev/proofs/attacks/scenarios-thread-scenarios-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

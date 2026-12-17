@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-decision-stream-objects-safety",
+  "description": "Adversarial trace attempting MPSC SSE buffer capacity overshoot or zero-delta step-stream livelock",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "builtinFamilyCount": 4,
+        "overflowOrLivelockObserved": false,
+        "decisionStreamSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_overflow_or_livelock",
+      "state": {
+        "builtinFamilyCount": 4,
+        "overflowOrLivelockObserved": true,
+        "decisionStreamSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

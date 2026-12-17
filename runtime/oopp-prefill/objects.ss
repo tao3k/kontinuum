@@ -13,6 +13,7 @@
 ;;;   - Consumes `runtime/epistemic-attention/` cleanly by `SequenceMixingLayerContract`.
 
 (import :clan/poo/object
+        (only-in :clan/poo/object force-object)
         (only-in :clan/poo/type Type. Record define-type String Bool List Symbol Object element?)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/objects
@@ -25,6 +26,8 @@
                  ExFoldTableProto.
                  make-exfold-table
                  classify-single-moe-route))
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (export +oopp-prefill-contract-version+
         +oopp-prefill-max-layers+
@@ -69,7 +72,10 @@
         sort-oopp-waves-out-of-order
         settle-oopp-stream-lease
         plan-oopp-hetero-pingpong
-        verify-oopp-prefill-plan!)
+        verify-oopp-prefill-plan!
+        oopp-hybrid-masks-valid?
+        oopp-exfold-admit-bounds-valid?
+        oopp-prefill-objects-sealed?)
 
 (def +oopp-prefill-contract-version+     1)
 (def +oopp-prefill-max-layers+           64)
@@ -155,30 +161,48 @@
 ;;; 1. OOPP Prefill Boundary Contract (Zero-Rollback Commit & Disjoint Masks)
 ;;; =========================================================================
 
-(.def OoppPrefillBoundaryContract.
-  contract-version: +oopp-prefill-contract-version+
-  .valid-hybrid-masks?:
-    (lambda (layer-count attn-mask gdn-mask)
-      (and (> layer-count 0) (<= layer-count +oopp-prefill-max-layers+)
+(def (oopp-hybrid-masks-valid? layer-count attn-mask gdn-mask) => :boolean
+  (if (and (fixnum? layer-count) (fx> layer-count 0) (fx<= layer-count +oopp-prefill-max-layers+)
+           (exact-integer? attn-mask) (exact-integer? gdn-mask)
+           (>= attn-mask 0) (>= gdn-mask 0)
            (= (bitwise-and attn-mask gdn-mask) 0)
            (let ((valid-mask (- (arithmetic-shift 1 layer-count) 1)))
              (= (bitwise-and (bitwise-ior attn-mask gdn-mask)
                              (bitwise-not valid-mask))
-                0))))
+                0)))
+    #t #f))
+
+(def (%oopp-phase-valid? phase) => :boolean
+  (if (or (eq? phase 'oopp-prefill) (eq? phase 'decode) (eq? phase 'speculative-verify)) #t #f))
+
+(def (oopp-exfold-admit-bounds-valid? tau-fold-bps max-fold-fanin loss-bps target-fanin) => :boolean
+  (if (and (fixnum? tau-fold-bps) (fixnum? max-fold-fanin)
+           (fixnum? loss-bps) (fixnum? target-fanin)
+           (fx> tau-fold-bps 0) (fx<= tau-fold-bps 10000)
+           (fx> max-fold-fanin 0) (fx<= max-fold-fanin 32)
+           (fx>= loss-bps 0) (fx< loss-bps tau-fold-bps)
+           (fx>= target-fanin 0) (fx< target-fanin max-fold-fanin))
+    #t #f))
+
+(.def OoppPrefillBoundaryContract.
+  contract-version: +oopp-prefill-contract-version+
+  .valid-hybrid-masks?: oopp-hybrid-masks-valid?
   .validate-chunk-plan!:
     (lambda (plan)
       (unless (oopp-chunk-plan? plan)
         (error "OoppPrefillBoundaryContract.: expected oopp-chunk-plan"))
       (using (p plan :- oopp-chunk-plan)
-        (unless (and (>= p.prompt-offset 0)
-                     (> p.batch-tokens 0)
-                     (> p.chunk-tokens 0)
-                     (>= p.commit-len 0)
-                     (<= p.commit-len p.chunk-tokens)
-                     (>= p.pyramidal-retention-bps 2500)
-                     (<= p.pyramidal-retention-bps 10000)
-                     (or (not p.read-only-eval?) (= p.commit-len 0))
-                     (= p.host-syncs 0))
+        (unless (and (fx>= p.wave-id 0)
+                     (%oopp-phase-valid? p.phase)
+                     (fx>= p.prompt-offset 0)
+                     (fx> p.batch-tokens 0)
+                     (fx> p.chunk-tokens 0)
+                     (fx>= p.commit-len 0)
+                     (fx<= p.commit-len p.chunk-tokens)
+                     (fx>= p.pyramidal-retention-bps 2500)
+                     (fx<= p.pyramidal-retention-bps 10000)
+                     (or (not p.read-only-eval?) (fx= p.commit-len 0))
+                     (fx= p.host-syncs 0))
           (error "OoppPrefillBoundaryContract.: invalid oopp-chunk-plan invariants" p)))
       #t)
   .validate-hybrid-schedule!:
@@ -186,9 +210,8 @@
       (unless (oopp-hybrid-schedule? sched)
         (error "OoppPrefillBoundaryContract.: expected oopp-hybrid-schedule"))
       (using (s sched :- oopp-hybrid-schedule)
-        (unless (and (.call OoppPrefillBoundaryContract. .valid-hybrid-masks?
-                            s.layer-count s.attn-mask s.gdn-mask)
-                     (= s.host-syncs 0))
+        (unless (and (oopp-hybrid-masks-valid? s.layer-count s.attn-mask s.gdn-mask)
+                     (fx= s.host-syncs 0))
           (error "OoppPrefillBoundaryContract.: invalid oopp-hybrid-schedule" s)))
       #t))
 
@@ -257,16 +280,18 @@
 (def (slice-prompt-into-oopp-chunks sched (wave-id-base : :fixnum) (total-tokens : :fixnum)
                                     (arrival-priority : :fixnum := 0))
   => :list
-  (let ((cs (.@ sched chunk-size))
-        (ret (.@ sched pyramidal-retention-bps)))
+  (unless (and (fx>= wave-id-base 0) (fx>= total-tokens 0))
+    (error "slice-prompt-into-oopp-chunks: invalid bounds" wave-id-base total-tokens))
+  (let ((cs (:- (.@ sched chunk-size) :fixnum))
+        (ret (:- (.@ sched pyramidal-retention-bps) :fixnum)))
     (let lp ((off 0) (wid wave-id-base) (acc '()))
-      (if (>= off total-tokens)
+      (if (fx>= off total-tokens)
         (reverse acc)
-        (let* ((rem (- total-tokens off))
-               (take (if (> rem cs) cs rem))
+        (let* ((rem (fx- total-tokens off))
+               (take (if (fx> rem cs) cs rem))
                (plan (plan-oopp-chunk wid 'oopp-prefill arrival-priority off
                                       take take take ret #f)))
-          (lp (+ off take) (+ wid 1) (cons plan acc)))))))
+          (lp (fx+ off take) (fx+ wid 1) (cons plan acc)))))))
 
 (def (plan-oopp-hybrid-schedule sched
                                 (layer-count : :fixnum)
@@ -311,22 +336,24 @@
       (unless (oopp-pyramid-plan? plan)
         (error "OoppPyramidCurve.: expected oopp-pyramid-plan"))
       (using (p plan :- oopp-pyramid-plan)
-        (let ((floor-p (max (+ p.sink-tokens p.local-tail-tokens) p.spine-pinned-count)))
-          (unless (and (> p.layer-count 0) (<= p.layer-count +oopp-prefill-max-layers+)
-                       (> p.batch-init 0) (<= p.batch-init 512)
-                       (<= floor-p p.batch-init)
-                       (= (length p.layer-tokens) p.layer-count)
-                       (= (car p.layer-tokens) p.batch-init))
+        (let ((floor-p (fxmax (fx+ p.sink-tokens p.local-tail-tokens) p.spine-pinned-count)))
+          (unless (and (fx> p.layer-count 0) (fx<= p.layer-count +oopp-prefill-max-layers+)
+                       (fx> p.batch-init 0) (fx<= p.batch-init 512)
+                       (fx>= p.sink-tokens 0) (fx>= p.local-tail-tokens 0)
+                       (fx>= p.spine-pinned-count 0)
+                       (fx<= floor-p p.batch-init)
+                       (fx= (length p.layer-tokens) p.layer-count)
+                       (fx= (car p.layer-tokens) p.batch-init))
             (error "OoppPyramidCurve.: invalid top-level bounds" p))
           (let lp ((l 0) (prev p.batch-init) (xs p.layer-tokens))
             (unless (null? xs)
               (let ((cur (car xs)))
-                (unless (and (> cur 0) (<= cur prev) (>= cur floor-p)
-                             (>= (* cur 10000) (* p.batch-init min-retention-bps))
-                             (or (= cur prev)
-                                 (= (bitwise-and (arithmetic-shift p.pyramidal-prunable-mask (- l)) 1) 1)))
+                (unless (and (fx> cur 0) (fx<= cur prev) (fx>= cur floor-p)
+                             (fx>= (fx* cur 10000) (fx* p.batch-init min-retention-bps))
+                             (or (fx= cur prev)
+                                 (= (bitwise-and (arithmetic-shift p.pyramidal-prunable-mask (fx- 0 l)) 1) 1)))
                   (error "OoppPyramidCurve.: invariant violation at layer" l cur prev))
-                (lp (+ l 1) cur (cdr xs)))))))
+                (lp (fx+ l 1) cur (cdr xs)))))))
       #t))
 
 (def (oopp-effective-compute-ratio-bps (batch-init : :fixnum) (layer-tokens : :list))
@@ -348,21 +375,25 @@
                               (pyramidal-prunable-mask : :integer)
                               (stages : :list))
   => oopp-pyramid-plan
-  (let* ((floor-p (max (+ sink-tokens local-tail-tokens) spine-pinned-count))
-         (min-25 (quotient (+ (* batch-init 2500) 9999) 10000))
-         (hard-floor (max floor-p min-25))
+  (unless (and (fx> layer-count 0) (fx<= layer-count +oopp-prefill-max-layers+)
+               (fx> batch-init 0) (fx<= batch-init 512)
+               (fx>= sink-tokens 0) (fx>= local-tail-tokens 0) (fx>= spine-pinned-count 0))
+    (error "plan-oopp-pyramid-curve: invalid bounds" layer-count batch-init sink-tokens local-tail-tokens spine-pinned-count))
+  (let* ((floor-p (fxmax (fx+ sink-tokens local-tail-tokens) spine-pinned-count))
+         (min-25 (fxquotient (fx+ (fx* batch-init 2500) 9999) 10000))
+         (hard-floor (fxmax floor-p min-25))
          (toks
           (let lp ((l 0) (prev batch-init) (acc '()))
-            (if (>= l layer-count)
+            (if (fx>= l layer-count)
               (reverse acc)
               (let* ((bps (.call OoppPyramidCurve. .stage-bps-at-layer stages l))
-                     (raw (max hard-floor (quotient (* batch-init bps) 10000)))
-                     (prunable? (= (bitwise-and (arithmetic-shift pyramidal-prunable-mask (- l)) 1) 1))
+                     (raw (fxmax hard-floor (fxquotient (fx* batch-init bps) 10000)))
+                     (prunable? (= (bitwise-and (arithmetic-shift pyramidal-prunable-mask (fx- 0 l)) 1) 1))
                      (cur (cond
-                           ((= l 0) batch-init)
+                           ((fx= l 0) batch-init)
                            ((not prunable?) prev)
-                           (else (min prev raw)))))
-                (lp (+ l 1) cur (cons cur acc))))))
+                           (else (fxmin prev raw)))))
+                (lp (fx+ l 1) cur (cons cur acc))))))
          (eff-bps (oopp-effective-compute-ratio-bps batch-init toks))
          (plan (make-oopp-pyramid-plan layer-count batch-init sink-tokens local-tail-tokens
                                        spine-pinned-count pyramidal-prunable-mask toks eff-bps)))
@@ -377,45 +408,53 @@
       (using (p policy :- oopp-exfold-policy)
         (and (not is-protected?)
              (not p.audit-zero-ulp?)
-             (> p.tau-fold-bps 0)
              (not src-hot?)
              dst-hot?
-             (< loss-bps p.tau-fold-bps)
-             (> p.max-fold-fanin 0)
-             (< target-fanin p.max-fold-fanin)))))
+             (oopp-exfold-admit-bounds-valid?
+               p.tau-fold-bps p.max-fold-fanin loss-bps target-fanin)))))
 
 (def (plan-oopp-exfold-policy (tau-fold-bps : :fixnum := 0)
                               (max-fold-fanin : :fixnum := 4))
   => oopp-exfold-policy
-  (unless (and (>= tau-fold-bps 0) (<= tau-fold-bps 10000)
-               (> max-fold-fanin 0) (<= max-fold-fanin 32))
+  (unless (and (fx>= tau-fold-bps 0) (fx<= tau-fold-bps 10000)
+               (fx> max-fold-fanin 0) (fx<= max-fold-fanin 32))
     (error "Invalid OoppExFoldGpuPolicy bounds" tau-fold-bps max-fold-fanin))
-  (make-oopp-exfold-policy tau-fold-bps max-fold-fanin (= tau-fold-bps 0) #t))
+  (make-oopp-exfold-policy tau-fold-bps max-fold-fanin (fx= tau-fold-bps 0) #t))
+
+(def (%oopp-chunk-before? (a : oopp-chunk-plan) (b : oopp-chunk-plan)) => :boolean
+  (let ((pa (oopp-chunk-plan-arrival-priority a))
+        (pb (oopp-chunk-plan-arrival-priority b)))
+    (if (or (fx> pa pb)
+            (and (fx= pa pb)
+                 (fx< (oopp-chunk-plan-prompt-offset a)
+                      (oopp-chunk-plan-prompt-offset b))))
+      #t #f)))
 
 (.def OoppPriorityWaveQueue.
-  .chunk-before?:
-    (lambda (a b)
-      (using ((pa a :- oopp-chunk-plan)
-              (pb b :- oopp-chunk-plan))
-        (or (> pa.arrival-priority pb.arrival-priority)
-            (and (= pa.arrival-priority pb.arrival-priority)
-                 (< pa.prompt-offset pb.prompt-offset))))))
+  .chunk-before?: %oopp-chunk-before?)
 
-;;; Deterministic out-of-order insertion sort by `(arrival-priority DESC, prompt-offset ASC)`.
+(def (%oopp-merge-chunks a b)
+  (let lp ((xs a) (ys b) (acc '()))
+    (cond
+     ((null? xs) (append (reverse acc) ys))
+     ((null? ys) (append (reverse acc) xs))
+     ((%oopp-chunk-before? (car xs) (car ys))
+      (lp (cdr xs) ys (cons (car xs) acc)))
+     (else
+      (lp xs (cdr ys) (cons (car ys) acc))))))
+
+;;; Deterministic O(N log N) out-of-order merge sort by `(arrival-priority DESC, prompt-offset ASC)`.
 (def (sort-oopp-waves-out-of-order (chunks : :list))
   => :list
-  (let insert-all ((xs chunks) (sorted '()))
-    (if (null? xs)
-      sorted
-      (let ((item (car xs)))
-        (insert-all
-          (cdr xs)
-          (let ins ((ys sorted) (acc '()))
-            (cond
-             ((null? ys) (reverse (cons item acc)))
-             ((.call OoppPriorityWaveQueue. .chunk-before? item (car ys))
-              (append (reverse acc) (cons item ys)))
-             (else (ins (cdr ys) (cons (car ys) acc))))))))))
+  (let ms ((xs chunks) (n (length chunks)))
+    (if (fx<= n 1)
+      xs
+      (let* ((half (fxarithmetic-shift-right n 1))
+             (left (let sp ((k 0) (cur xs) (acc '()))
+                     (if (fx>= k half) (reverse acc)
+                       (sp (fx+ k 1) (cdr cur) (cons (car cur) acc)))))
+             (right (list-tail xs half)))
+        (%oopp-merge-chunks (ms left half) (ms right (fx- n half)))))))
 
 ;;; OOPP-4 bounded speculative-stream lease settlement (`billed <= executed <= lease-quota`).
 (def (settle-oopp-stream-lease (lease-quota : :fixnum)
@@ -465,10 +504,11 @@
         (rtm   (.@ policy router-tile-m))
         (rtk   (.@ policy router-tile-k))
         (gcap  (.@ policy group-cap)))
-    (unless (and (> bt 0) (<= bt max-b)
-                 (> tk 0) (<= (* bt tk) max-p)
-                 (>= ns min-s) (<= ns max-s))
-      (error "Invalid OoppSuperwaveHeteroPolicy bounds" bt tk ns max-b max-p))
+    (unless (and (fx> bt 0) (fx<= bt max-b)
+                 (fx> tk 0) (fx<= (fx* bt tk) max-p)
+                 (fx>= ns min-s) (fx<= ns max-s)
+                 (fx>= we 0))
+      (error "Invalid OoppSuperwaveHeteroPolicy bounds" bt tk ns we max-b max-p))
     (let ((gs (modulo we ns))
           (cs (modulo (+ we 1) ns)))
       (unless (.call policy .slots-disjoint? cs gs ns)
@@ -498,24 +538,17 @@
   hard-floor-bps: 1500
   .surprisal-octant:
     (lambda (surp-bps)
-      (+ (if (>= surp-bps  1250) 1 0)
-         (if (>= surp-bps  2500) 1 0)
-         (if (>= surp-bps  3750) 1 0)
-         (if (>= surp-bps  5000) 1 0)
-         (if (>= surp-bps  6250) 1 0)
-         (if (>= surp-bps  7500) 1 0)
-         (if (>= surp-bps  8750) 1 0)
-         (if (>= surp-bps 10000) 1 0)))
+      (if (fx<= surp-bps 0) 0 (fxmin 8 (fxquotient surp-bps 1250))))
   .select-k:
     (lambda (policy is-protected? surprisal-bps)
       (let* ((km (.@ policy k-max))
              (bt (.@ policy bypass-tau-bps))
-             (ep (min (max 1 (.@ policy k-min-protected)) km))
-             (en (min (max 1 (.@ policy k-min-normal)) km)))
+             (ep (fxmin (fxmax 1 (.@ policy k-min-protected)) km))
+             (en (fxmin (fxmax 1 (.@ policy k-min-normal)) km)))
         (cond
-         ((<= km 0) 0)
+         ((fx<= km 0) 0)
          (is-protected? ep)
-         ((and (> bt 0) (<= bt 10000) (< surprisal-bps bt)) 0)
+         ((and (fx> bt 0) (fx<= bt 10000) (fx>= surprisal-bps 0) (fx< surprisal-bps bt)) 0)
          (else en))))
   .adaptive-survival-bps:
     (lambda (policy wave-surprisal-bps)
@@ -559,7 +592,7 @@
              dst-slc-hot?
              (> mc 0) (<= mc 10000)
              (>= cos-sim-bps mc) (<= cos-sim-bps 10000)
-             (> mf 0) (<= mf 8) (< fanin-used mf)))))
+             (> mf 0) (<= mf 8) (>= fanin-used 0) (< fanin-used mf)))))
 
 (.def SlcHotExpertAffinityPolicy.
   slc-total-mib: 24
@@ -634,8 +667,10 @@
                                        (pressure-level : :symbol)
                                        (gpu-ffn-us : :fixnum)
                                        (gov ZeroPenaltyContextGovernor.))
-  (unless (and (> ctx-k-tokens 0) (<= ctx-k-tokens 2048) (> gpu-ffn-us 0))
-    (error "plan-zero-penalty-context-regime: invalid bounds" ctx-k-tokens gpu-ffn-us))
+  (unless (and (fx> ctx-k-tokens 0) (fx<= ctx-k-tokens 2048)
+               (fx>= wave-surprisal-bps 0) (fx>= live-avail-mib 0) (fx> gpu-ffn-us 0))
+    (error "plan-zero-penalty-context-regime: invalid bounds"
+           ctx-k-tokens wave-surprisal-bps live-avail-mib gpu-ffn-us))
   (.call ZeroPenaltyContextGovernor. .plan-regime gov
          ctx-k-tokens wave-surprisal-bps live-avail-mib pressure-level gpu-ffn-us))
 
@@ -714,8 +749,11 @@
                                  (wave-parity : :fixnum)
                                  (mw-pol MegaWaveAmortizationPolicy.)
                                  (slc-pol SerpentineSlcSchedulePolicy.))
-  (unless (and (> prompt-tokens 0) (> top-k 0) (<= top-k 16) (> n-experts 0) (<= n-experts 512))
-    (error "plan-megawave-slc-dispatch: invalid dimensions" prompt-tokens top-k n-experts))
+  (unless (and (fx> prompt-tokens 0) (fx> top-k 0) (fx<= top-k 16)
+               (fx> n-experts 0) (fx<= n-experts 512)
+               (fx> hidden-dim 0) (fx> ffn-dim 0) (fx>= live-avail-mib 0))
+    (error "plan-megawave-slc-dispatch: invalid dimensions"
+           prompt-tokens top-k n-experts hidden-dim ffn-dim live-avail-mib))
   (let* ((wf (.call MegaWaveAmortizationPolicy. .choose-waves-fused
                     mw-pol prompt-tokens top-k n-experts hidden-dim ffn-dim live-avail-mib pressure-level))
          (bt (* wf (.@ mw-pol base-wave-tokens)))
@@ -736,3 +774,17 @@
         cold-expert-phase: cph
         multitile-promoted?: promo?
         register-shuffle?: (.@ slc-pol enable-register-shuffle?))))
+
+(def %oopp-prefill-objects-sealed?
+  (begin
+    (for-each force-object
+              (list OoppChunkPlanType OoppHybridScheduleType OoppPrefillSchedulerContract
+                    OoppPrefillBoundaryContract. OoppPrefillScheduler. OoppPyramidCurve.
+                    OoppExFoldGpuPolicy. OoppPriorityWaveQueue. OoppSuperwaveHeteroPolicy.
+                    OoppEpistemicBypassPolicy. OnlineExFoldCentroidPolicy.
+                    SlcHotExpertAffinityPolicy. ZeroPenaltyContextGovernor.
+                    MegaWaveAmortizationPolicy. SerpentineSlcSchedulePolicy.))
+    #t))
+
+(def (oopp-prefill-objects-sealed?) => :boolean
+  %oopp-prefill-objects-sealed?)

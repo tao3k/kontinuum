@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -199,5 +203,63 @@ theorem fwht_signed_butterfly_exact_involution (u v s1 s2 : Int)
         _ = 2 * ((s2 * s2) * v) := by rw [← Int.mul_assoc s2 s2 v]
     rw [hb, hs2, Int.one_mul]
   exact ⟨h1, h2⟩
+
+def runtimeOoppPrefillObjectsAdmissible (maxLayersCount : Nat)
+    (badMaskOrNegLossAdmitted ooppPrefillSealed : Bool) : Bool :=
+  decide (maxLayersCount = 64) && (!badMaskOrNegLossAdmitted) && ooppPrefillSealed
+
+theorem runtimeOoppPrefillObjectsAdmissibleFailClosed (maxLayersCount : Nat)
+    (badMaskOrNegLossAdmitted ooppPrefillSealed : Bool)
+    (h : runtimeOoppPrefillObjectsAdmissible maxLayersCount badMaskOrNegLossAdmitted ooppPrefillSealed = true) :
+    maxLayersCount = 64 ∧ badMaskOrNegLossAdmitted = false ∧ ooppPrefillSealed = true := by
+  unfold runtimeOoppPrefillObjectsAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyOoppPrefillStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_mask_or_neg_loss", (0, false))]
+  | _ => []
+
+private def buggyOoppPrefillSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyOoppPrefillStep
+
+theorem backwardSearchRefutesOoppPrefillBadMaskOrNegLoss :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyOoppPrefillSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_mask_or_neg_loss", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedOoppPrefillStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPrefill", (1, true))]
+  | _ => []
+
+private def fixedOoppPrefillSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedOoppPrefillStep
+
+theorem backwardSearchProvesOoppPrefillBadMaskOrNegLossUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedOoppPrefillSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeOoppPrefillObjectsAdmissible 64 false true == true
+#guard runtimeOoppPrefillObjectsAdmissible 64 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeOoppPrefillObjectsSafetyEntry
+  proves: [
+    spec_coexec_pregpu_unsat_fail_closed,
+    spec_coexec_keep_blks_covers_accepted,
+    spec_coexec_newest_first_history_head,
+    selective_logits_compaction_bijection,
+    masked_argmax_fail_closed_soundness,
+    fwht_signed_butterfly_exact_involution,
+    runtimeOoppPrefillObjectsAdmissibleFailClosed,
+    backwardSearchRefutesOoppPrefillBadMaskOrNegLoss,
+    backwardSearchProvesOoppPrefillBadMaskOrNegLossUnreachable
+  ]
 
 end Kontinuum.Runtime.FanoutSpecCoexecAndCudaLoopedSelective

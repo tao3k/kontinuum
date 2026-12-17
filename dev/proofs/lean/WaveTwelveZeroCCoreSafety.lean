@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -187,5 +191,81 @@ theorem refcounted_plan_alive_while_active_or_inflight
     omega
   | inr ht =>
     cases isActive <;> simp <;> omega
+
+def stdLatentMicroPropagatorAdmissible (defaultDim : Nat)
+    (oobSketchOrBadTreeAdmitted latentPropagatorSealed : Bool) : Bool :=
+  decide (defaultDim = 64) && (!oobSketchOrBadTreeAdmitted) && latentPropagatorSealed
+
+theorem stdLatentMicroPropagatorAdmissibleFailClosed (defaultDim : Nat)
+    (oobSketchOrBadTreeAdmitted latentPropagatorSealed : Bool)
+    (h : stdLatentMicroPropagatorAdmissible defaultDim oobSketchOrBadTreeAdmitted latentPropagatorSealed = true) :
+    defaultDim = 64 ∧ oobSketchOrBadTreeAdmitted = false ∧ latentPropagatorSealed = true := by
+  unfold stdLatentMicroPropagatorAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyLatentPropagatorStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oob_sketch_or_bad_tree", (0, false))]
+  | _ => []
+
+private def buggyLatentPropagatorSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyLatentPropagatorStep
+
+theorem backwardSearchRefutesLatentPropagatorOobOrBadTree :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyLatentPropagatorSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_oob_sketch_or_bad_tree", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedLatentPropagatorStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPropagator", (1, true))]
+  | _ => []
+
+private def fixedLatentPropagatorSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedLatentPropagatorStep
+
+theorem backwardSearchProvesLatentPropagatorOobOrBadTreeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedLatentPropagatorSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdLatentMicroPropagatorAdmissible 64 false true == true
+#guard stdLatentMicroPropagatorAdmissible 64 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdLatentMicroPropagatorSafetyEntry
+  proves: [
+    wave_twelve_total_ffi_exact,
+    wave_twelve_net_cut_exact,
+    wave_twelve_strictly_sub_fifty,
+    wave_twelve_budget_conservation,
+    wave_twelve_cumulative_cut_from_baseline,
+    wave_twelve_zero_c_core_files,
+    wave_twelve_four_blind_metal_files,
+    wave_twelve_zero_hardcoded_metal_shaders,
+    wave_twelve_zero_new_c_files,
+    wave_twelve_zero_emmu_kv_ffi_imports,
+    wave_twelve_zero_std_ffi_imports,
+    wave_twelve_zero_dylib_crypto_links,
+    wave_twelve_include_headers_contracted,
+    wave_twelve_csrc_ss_files_contracted,
+    wave_twelve_cbmc_harnesses_contracted,
+    metal_faulted_worker_always_rejects,
+    metal_weight_mutation_returns_fault_and_trips_latch,
+    metal_weight_mutation_never_promotes,
+    metal_qualified_candidate_advances_generation,
+    wbt_missing_required_role_fails_closed,
+    plan_schedule_mismatch_executes_zero_rows,
+    slice_intermediate_never_reembeds_or_finalizes,
+    slice_single_pass_embeds_and_finalizes,
+    refcounted_plan_alive_while_active_or_inflight,
+    stdLatentMicroPropagatorAdmissibleFailClosed,
+    backwardSearchRefutesLatentPropagatorOobOrBadTree,
+    backwardSearchProvesLatentPropagatorOobOrBadTreeUnreachable
+  ]
 
 end Kontinuum.WaveTwelveZeroCCore

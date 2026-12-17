@@ -39,41 +39,22 @@
 ;;;        records champions into `LineageRegistry`, and propagates over live
 ;;;        mTLS `IHave -> IWant -> Delta`.
 
-(export LineageReplayGuardPolicySpec
-        LineageReplayGuardPolicy.
-        EvolvableLineageReplayGuardPolicy.
-        LineageChainEntry
-        LineageCheckpointSnapshot
-        LineagePromotionDecision
-        LineageCheckpointRecord
-        LineageReplayAuditReport
-        ReplayGuardEvolutionSummary
-        evolution-evolve-lineage-replay-guard-policy!
-        make-lineage-replay-guard
-        lineage-replay-guard?
-        lineage-guard-policy
-        lineage-guard-set-policy!
-        lineage-guard-register-tenant!
-        lineage-guard-admit-promotion!
-        lineage-guard-checkpoint!
-        lineage-guard-replay-audit!
-        lineage-guard-chain-tip
-        lineage-guard-tenant-chain-tip
-        lineage-guard-entry-count
-        lineage-guard-admissions
-        lineage-guard-hysteresis-drops
-        lineage-guard-cooldown-drops
-        lineage-guard-flapping-drops
-        lineage-guard-slow-drift-contained
-        lineage-guard-cross-tenant-drops
-        lineage-guard-quarantine-drops
-        lineage-guard-defederated-drops
-        lineage-guard-tamper-drops
-        lineage-guard-replays-verified
-        lineage-guard-evolve-from-telemetry!)
+(export LineageReplayGuardPolicySpec LineageReplayGuardPolicy. EvolvableLineageReplayGuardPolicy.
+        LineageChainEntry LineageCheckpointSnapshot LineagePromotionDecision
+        LineageCheckpointRecord LineageReplayAuditReport ReplayGuardEvolutionSummary
+        evolution-evolve-lineage-replay-guard-policy! make-lineage-replay-guard lineage-replay-guard?
+        lineage-guard-policy lineage-guard-set-policy! lineage-guard-register-tenant!
+        lineage-guard-admit-promotion! lineage-guard-checkpoint! lineage-guard-replay-audit!
+        lineage-guard-chain-tip lineage-guard-tenant-chain-tip lineage-guard-entry-count
+        lineage-guard-admissions lineage-guard-hysteresis-drops lineage-guard-cooldown-drops
+        lineage-guard-flapping-drops lineage-guard-slow-drift-contained lineage-guard-cross-tenant-drops
+        lineage-guard-quarantine-drops lineage-guard-defederated-drops lineage-guard-tamper-drops
+        lineage-guard-replays-verified lineage-guard-evolve-from-telemetry!
+        lineage-guard-policy-invariants-valid? lineage-guard-hysteresis-admit?
+        lineage-replay-guard-sealed?)
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@)
+        (only-in :clan/poo/object .def .o .@ force-object)
         :std/encoding/json
         :std/string/utf8
         :tao3k/kontinuum/std/ops/completion-gate
@@ -89,27 +70,54 @@
         :tao3k/kontinuum/reasoning/evolution/disagg-cluster
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file))
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 ;; ============================================================================
 ;; 1. Helpers & Cryptographic Hash-Chain Digest Construction
 ;; ============================================================================
 
 (def %genesis-digest "genesis-00000000000000000000000000000000")
 
-(def (%non-empty-str? s)
-  (and (string? s) (> (string-length s) 0)))
+(def (%non-empty-str? s) => :boolean
+  (if (and (string? s) (fx> (string-length s) 0)) #t #f))
 
-(def (%list-has-str? xs target)
-  (let lp ((cur xs))
-    (cond
-     ((null? cur) #f)
-     ((equal? (car cur) target) #t)
-     (else (lp (cdr cur))))))
+(def (%take-head-rev rev-xs n)
+  (let lp ((cur rev-xs) (k n) (acc '()))
+    (if (or (null? cur) (fx<= k 0))
+      acc
+      (lp (cdr cur) (fx- k 1) (cons (car cur) acc)))))
 
 (def (%take-tail xs n)
   (let ((len (length xs)))
-    (if (<= len n)
-      xs
-      (list-tail xs (- len n)))))
+    (if (fx<= len n) xs (list-tail xs (fx- len n)))))
+
+(def (lineage-guard-policy-invariants-valid? pol) => :boolean
+  (if (and (.@ pol require_mtls_replay_sync)
+           (.@ pol require_ucan_checkpoint_custody)
+           (.@ pol require_hash_chain_continuity)
+           (.@ pol forbid_history_rewrite)
+           (.@ pol forbid_quarantined_checkpoint_source)
+           (.@ pol forbid_defederated_checkpoint_export)
+           (.@ pol forbid_cross_tenant_replay_bleed)
+           (fx= (.@ pol require_parity_pct) 100)
+           (fx= (.@ pol max_drift_ppm) 0)
+           (fx> (.@ pol max_phys_mb) 0)
+           (fx<= (.@ pol max_phys_mb) 512)
+           (fx> (.@ pol hysteresis_min_margin_milli) 0)
+           (fx>= (.@ pol cooldown_promotion_epochs) 1)
+           (fx>= (.@ pol max_consecutive_reversals) 1)
+           (fx>= (.@ pol slow_drift_window_epochs) 1)
+           (fx>= (.@ pol checkpoint_retain_generations) 1))
+    #t #f))
+
+(def (lineage-guard-hysteresis-admit? delta-milli min-margin epoch last-epoch cooldown-epochs) => :boolean
+  (if (and (fixnum? delta-milli) (fixnum? min-margin)
+           (fixnum? epoch) (fixnum? last-epoch) (fixnum? cooldown-epochs)
+           (fx> min-margin 0) (fx>= cooldown-epochs 1)
+           (fx>= epoch last-epoch)
+           (fx>= (fx- epoch last-epoch) cooldown-epochs)
+           (fx>= delta-milli min-margin))
+    #t #f))
 
 (def (%host-did host)
   (EnsembleWireTransport-did (cast EnsembleWireTransport host)))
@@ -119,33 +127,20 @@
 
 (def (%compute-entry-digest seq epoch tenant-id domain-id cand-name
                             proposer-did speedup-milli delta-milli prev-digest)
-  (let ((canonical
-         (string-append
-           "entry|"
-           (number->string seq) "|"
-           (number->string epoch) "|"
-           tenant-id "|"
-           domain-id "|"
-           cand-name "|"
-           proposer-did "|"
-           (number->string speedup-milli) "|"
-           (number->string delta-milli) "|"
-           prev-digest)))
-    (disagg-u8vector-digest (string->utf8 canonical))))
+  (disagg-u8vector-digest
+    (string->utf8
+      (string-append "entry|" (number->string seq) "|" (number->string epoch) "|"
+                     tenant-id "|" domain-id "|" cand-name "|" proposer-did "|"
+                     (number->string speedup-milli) "|" (number->string delta-milli) "|"
+                     prev-digest))))
 
 (def (%compute-checkpoint-digest ckpt-id guard-did tenant-id epoch
                                  prev-ckpt-digest last-entry-digest entry-count)
-  (let ((canonical
-         (string-append
-           "checkpoint|"
-           ckpt-id "|"
-           guard-did "|"
-           tenant-id "|"
-           (number->string epoch) "|"
-           prev-ckpt-digest "|"
-           last-entry-digest "|"
-           (number->string entry-count))))
-    (disagg-u8vector-digest (string->utf8 canonical))))
+  (disagg-u8vector-digest
+    (string->utf8
+      (string-append "checkpoint|" ckpt-id "|" guard-did "|" tenant-id "|"
+                     (number->string epoch) "|" prev-ckpt-digest "|"
+                     last-entry-digest "|" (number->string entry-count)))))
 
 ;; ============================================================================
 ;; 2. Domain 14 Declarative POO Prototype & `json-proto` Policy Contract
@@ -300,11 +295,11 @@
        slow-drift-contained: (drift-n 1)
        replays-verified:     (rep-n 1)
        tampers-blocked:      (tamp-n 1))
-  (let* ((target-margin  (if (>= flap-n 1) 50 35))
-         (target-cool    (if (>= flap-n 1) 2 2))
+  (let* ((target-margin  (if (fx>= flap-n 1) 50 35))
+         (target-cool    (if (fx>= flap-n 1) 2 1))
          (target-rev     2)
-         (target-win     (if (>= drift-n 1) 4 5))
-         (target-retain  (if (>= rep-n 1) 12 10))
+         (target-win     (if (fx>= drift-n 1) 4 5))
+         (target-retain  (if (fx>= rep-n 1) 12 10))
          (oracle!
           (lambda (cand)
             (let* ((margin  (.@ cand hysteresis_min_margin_milli))
@@ -360,7 +355,8 @@
    admissions-box hysteresis-drops-box cooldown-drops-box flapping-drops-box
    slow-drift-contained-box cross-tenant-drops-box quarantine-drops-box
    defederated-drops-box tamper-drops-box replays-verified-box mtx)
-  transparent: #f)
+  transparent: #f
+  final: #t)
 
 (def (lineage-replay-guard? x) (%lineage-replay-guard? x))
 
@@ -368,6 +364,8 @@
                                 local-subcluster: (local-sc "cluster-alpha")
                                 policy:           (init-pol EvolvableLineageReplayGuardPolicy.))
   (let ((vpol (validate LineageReplayGuardPolicySpec init-pol)))
+    (unless (lineage-guard-policy-invariants-valid? vpol)
+      (error "make-lineage-replay-guard: sealed policy invariant violation" vpol))
     (make-%lineage-replay-guard
       host overlay ledger wire-node local-sc (make-atomic-box vpol)
       (make-hash-table) (make-hash-table) (make-hash-table)
@@ -398,20 +396,25 @@
 
 (def (lineage-guard-set-policy! g pol)
   (let ((vpol (validate LineageReplayGuardPolicySpec pol)))
+    (unless (lineage-guard-policy-invariants-valid? vpol)
+      (error "lineage-guard-set-policy!: sealed policy invariant violation" vpol))
     (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
       (atomic-box-set! (%lineage-replay-guard-policy-box g) vpol (memory-order release)))
     vpol))
 
 (def (lineage-guard-register-tenant! g tenant-id authorized-dids)
-  (unless (%non-empty-str? tenant-id)
-    (error "lineage-guard-register-tenant!: invalid tenant-id" tenant-id))
-  (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
-    (hash-put! (%lineage-replay-guard-tenants g) tenant-id authorized-dids))
+  (unless (and (%non-empty-str? tenant-id) (list? authorized-dids))
+    (error "lineage-guard-register-tenant!: invalid tenant-id or authorized-dids" tenant-id authorized-dids))
+  (let ((dset (make-hash-table)))
+    (for-each (lambda (d) (when (%non-empty-str? d) (hash-put! dset d #t))) authorized-dids)
+    (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+      (hash-put! (%lineage-replay-guard-tenants g) tenant-id dset)))
   #t)
 
 (def (%tenant-authorized? g tenant-id did)
-  (let ((allowed (hash-get (%lineage-replay-guard-tenants g) tenant-id)))
-    (and (list? allowed) (%list-has-str? allowed did))))
+  (let ((dset (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+                (hash-get (%lineage-replay-guard-tenants g) tenant-id))))
+    (and (hash-table? dset) (hash-get dset did) #t)))
 
 (def (%domain-key tenant-id domain-id)
   (string-append tenant-id "::" domain-id))
@@ -490,21 +493,23 @@
           (when (and (.@ pol forbid_history_rewrite) has-prev? (< epoch (hash-get dst 'last-epoch)))
             (reject! (%lineage-replay-guard-tamper-drops-box g) #f #f #f
                      "non-monotonic-epoch-history-rewrite"))
-          ;; Gate 5: Slow-drip Byzantine cumulative degradation detector
+          ;; Gate 5: Slow-drip Byzantine cumulative degradation detector (lock-protected drift window)
           (let* ((wlen     (.@ pol slow_drift_window_epochs))
                  (step-dr  (cond ((< drift-milli 0) drift-milli) ((< delta 0) delta) (else 0)))
                  (dr-key   (%drift-key tenant-id domain-id proposer-did))
-                 (prev-win (or (hash-get (%lineage-replay-guard-drift-windows g) dr-key) '()))
-                 (next-win (%take-tail (append prev-win (list step-dr)) wlen)))
-            (hash-put! (%lineage-replay-guard-drift-windows g) dr-key next-win)
-            (let* ((neg-cnt (let lp ((xs next-win) (c 0))
-                              (if (null? xs) c (lp (cdr xs) (if (< (car xs) 0) (+ c 1) c)))))
-                   (cum-dr  (let lp ((xs next-win) (s 0))
-                              (if (null? xs) s (lp (cdr xs) (+ s (car xs)))))))
-              (when (and (>= (length next-win) wlen) (>= neg-cnt wlen) (<= cum-dr (* -10 wlen)))
-                (%contain-slow-drift-peer! g proposer-did psubc)
-                (reject! (%lineage-replay-guard-slow-drift-contained-box g) #f #t #t
-                         "slow-drip-byzantine-drift-contained"))))
+                 (next-win (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+                             (let* ((prev-win (or (hash-get (%lineage-replay-guard-drift-windows g) dr-key) '()))
+                                    (nw (%take-tail (append prev-win (list step-dr)) wlen)))
+                               (hash-put! (%lineage-replay-guard-drift-windows g) dr-key nw)
+                               nw))))
+            (let lp-dr ((xs next-win) (len 0) (neg-cnt 0) (cum-dr 0))
+              (if (null? xs)
+                (when (and (fx>= len wlen) (fx>= neg-cnt wlen) (<= cum-dr (* -10 wlen)))
+                  (%contain-slow-drift-peer! g proposer-did psubc)
+                  (reject! (%lineage-replay-guard-slow-drift-contained-box g) #f #t #t
+                           "slow-drip-byzantine-drift-contained"))
+                (let ((v (car xs)))
+                  (lp-dr (cdr xs) (fx+ len 1) (if (< v 0) (fx+ neg-cnt 1) neg-cnt) (+ cum-dr v))))))
           ;; Gate 6: Anti-oscillation flapping (`A -> B -> A`) detector
           (let* ((cur-name  (if has-prev? (hash-get dst 'active-name) ""))
                  (prev-name (if has-prev? (hash-get dst 'prev-name) ""))
@@ -525,37 +530,37 @@
             (when (and has-prev? (< delta (.@ pol hysteresis_min_margin_milli)))
               (reject! (%lineage-replay-guard-hysteresis-drops-box g) #f #f #f
                        "below-hysteresis-margin"))
-            ;; Commit per-tenant hash-chained promotion entry atomically under guard gate
+            ;; Commit per-tenant hash-chained promotion entry atomically (O(1) prepend on reversed chain)
             (let ((new-digest
                    (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
-                     (let* ((ents      (or (hash-get (%lineage-replay-guard-tenant-chains g) tenant-id) '()))
-                              (cur-tip   (or (hash-get (%lineage-replay-guard-tenant-tips g) tenant-id)
-                                             %genesis-digest))
-                              (entry-seq (+ (length ents) 1))
-                              (ep-val    epoch)
-                              (dig       (%compute-entry-digest
-                                           entry-seq ep-val tenant-id domain-id cand-name
-                                           proposer-did speedup-milli delta cur-tip))
-                              (entry     (validate LineageChainEntry
-                                                   (.o seq: entry-seq epoch: ep-val tenant_id: tenant-id
-                                                       domain_id: domain-id candidate_name: cand-name
-                                                       proposer_did: proposer-did speedup_milli: speedup-milli
-                                                       delta_speedup_milli: delta prev_digest: cur-tip
-                                                       entry_digest: dig)))
-                              (nst     (make-hash-table)))
-                         (hash-put! nst 'active-name cand-name)
-                         (hash-put! nst 'prev-name cur-name)
-                         (hash-put! nst 'last-epoch epoch)
-                         (hash-put! nst 'active-speedup speedup-milli)
-                         (hash-put! nst 'reversals next-rev)
-                         (hash-put! (%lineage-replay-guard-domain-state g) dkey nst)
-                         (hash-put! (%lineage-replay-guard-tenant-chains g)
-                                    tenant-id (append ents (list entry)))
-                         (hash-put! (%lineage-replay-guard-tenant-tips g) tenant-id dig)
-                         (atomic-box-set! (%lineage-replay-guard-chain-tip-box g) dig (memory-order release))
-                         (%inc-box! (%lineage-replay-guard-total-entries-box g))
-                         (%inc-box! (%lineage-replay-guard-admissions-box g))
-                         dig))))
+                     (let* ((rev-ents  (or (hash-get (%lineage-replay-guard-tenant-chains g) tenant-id) '()))
+                            (cur-tip   (or (hash-get (%lineage-replay-guard-tenant-tips g) tenant-id)
+                                           %genesis-digest))
+                            (entry-seq (if (null? rev-ents) 1 (fx+ (.@ (car rev-ents) seq) 1)))
+                            (ep-val    epoch)
+                            (dig       (%compute-entry-digest
+                                         entry-seq ep-val tenant-id domain-id cand-name
+                                         proposer-did speedup-milli delta cur-tip))
+                            (entry     (validate LineageChainEntry
+                                                 (.o seq: entry-seq epoch: ep-val tenant_id: tenant-id
+                                                     domain_id: domain-id candidate_name: cand-name
+                                                     proposer_did: proposer-did speedup_milli: speedup-milli
+                                                     delta_speedup_milli: delta prev_digest: cur-tip
+                                                     entry_digest: dig)))
+                            (nst       (make-hash-table)))
+                       (hash-put! nst 'active-name cand-name)
+                       (hash-put! nst 'prev-name cur-name)
+                       (hash-put! nst 'last-epoch epoch)
+                       (hash-put! nst 'active-speedup speedup-milli)
+                       (hash-put! nst 'reversals next-rev)
+                       (hash-put! (%lineage-replay-guard-domain-state g) dkey nst)
+                       (hash-put! (%lineage-replay-guard-tenant-chains g)
+                                  tenant-id (cons entry rev-ents))
+                       (hash-put! (%lineage-replay-guard-tenant-tips g) tenant-id dig)
+                       (atomic-box-set! (%lineage-replay-guard-chain-tip-box g) dig (memory-order release))
+                       (%inc-box! (%lineage-replay-guard-total-entries-box g))
+                       (%inc-box! (%lineage-replay-guard-admissions-box g))
+                       dig))))
               (%make-promotion-decision #t domain-id tenant-id cand-name epoch delta
                                         #f #f #f new-digest "promotion-admitted-and-chained")))))
       (lambda (aborted) aborted))))
@@ -566,16 +571,9 @@
 
 (def (%make-checkpoint-record ok? ckpt-id ten-id ep cnt prev-d chain-d spath why)
   (validate LineageCheckpointRecord
-            (.o ok:             ok?
-                checkpoint_id:  ckpt-id
-                tenant_id:      ten-id
-                epoch:          ep
-                entry_count:    cnt
-                prev_digest:    prev-d
-                chain_digest:   chain-d
-                snapshot_path:  spath
-                rollback_bytes: 0
-                reason:         why)))
+            (.o ok: ok? checkpoint_id: ckpt-id tenant_id: ten-id epoch: ep
+                entry_count: cnt prev_digest: prev-d chain_digest: chain-d
+                snapshot_path: spath rollback_bytes: 0 reason: why)))
 
 (def (lineage-guard-checkpoint! g tenant-id snapshot-path
                                 target-subcluster: (target-sc #f)
@@ -608,17 +606,16 @@
             (abort-to-control-prompt ckpt-tag
               (%make-checkpoint-record #f "" tenant-id 0 0 prev-ckpt prev-ckpt snapshot-path
                                        "cross-tenant-checkpoint-export-blocked")))
-          ;; Read tenant-isolated chain & construct signed hash-chained snapshot
-          (let* ((t-ents   (or (hash-get (%lineage-replay-guard-tenant-chains g) tenant-id) '()))
+          ;; Read tenant-isolated reversed chain & construct signed hash-chained snapshot in O(retain)
+          (let* ((rev-ents (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+                             (or (hash-get (%lineage-replay-guard-tenant-chains g) tenant-id) '())))
                  (retain   (.@ pol checkpoint_retain_generations))
-                 (kept     (%take-tail t-ents retain))
+                 (kept     (%take-head-rev rev-ents retain))
                  (cnt      (length kept))
                  (max-ep   (let lp ((xs kept) (mx 0))
                              (if (null? xs) mx (lp (cdr xs) (max mx (.@ (car xs) epoch))))))
-                 (last-dig (if (null? kept)
-                             %genesis-digest
-                             (.@ (car (reverse kept)) entry_digest)))
-                 (cseq     (+ (atomic-fxbox-ref (%lineage-replay-guard-ckpt-seq-box g) (memory-order acquire)) 1))
+                 (last-dig (if (null? rev-ents) %genesis-digest (.@ (car rev-ents) entry_digest)))
+                 (cseq     (fx+ (atomic-fxbox-fetch-add! (%lineage-replay-guard-ckpt-seq-box g) 1 (memory-order acquire-release)) 1))
                  (ckpt-id  (string-append "ckpt-" tenant-id "-" (number->string cseq)))
                  (cdig     (%compute-checkpoint-digest
                              ckpt-id g-did tenant-id max-ep prev-ckpt last-dig cnt))
@@ -635,7 +632,6 @@
             (host-storage-call-with-output-file snapshot-path
               (lambda (p) (write-json p (proto->json-hash LineageCheckpointSnapshot snap))))
             (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
-              (atomic-fxbox-set! (%lineage-replay-guard-ckpt-seq-box g) cseq (memory-order release))
               (hash-put! (%lineage-replay-guard-tenant-last-ckpts g) tenant-id cdig))
             (%make-checkpoint-record #t ckpt-id tenant-id max-ep cnt prev-ckpt cdig
                                      snapshot-path "checkpoint-persisted-and-chained"))))
@@ -693,7 +689,7 @@
                   (when hydrate?
                     (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
                       (let ((old-cnt (length (or (hash-get (%lineage-replay-guard-tenant-chains g) tid) '()))))
-                        (hash-put! (%lineage-replay-guard-tenant-chains g) tid ents)
+                        (hash-put! (%lineage-replay-guard-tenant-chains g) tid (reverse ents))
                         (hash-put! (%lineage-replay-guard-tenant-tips g) tid last-dig)
                         (hash-put! (%lineage-replay-guard-tenant-last-ckpts g)
                                    tid (.@ snap chain_digest))
@@ -785,3 +781,12 @@
                     rollback_bytes:      (.@ gsum rollback_bytes)
                     wire_sync_promoted:  prom-sum
                     reason:              "replay-guard-evolved-and-synced")))))
+
+(def %lineage-replay-guard-sealed?
+  (begin
+    (for-each force-object
+              (list LineageReplayGuardPolicy. EvolvableLineageReplayGuardPolicy.))
+    #t))
+
+(def (lineage-replay-guard-sealed?) => :boolean
+  %lineage-replay-guard-sealed?)

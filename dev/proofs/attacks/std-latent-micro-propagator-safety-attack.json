@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-latent-micro-propagator-safety",
+  "description": "Adversarial trace attempting out-of-bounds slice sketch or non-positive prefix-spine tree admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "defaultDim": 64,
+        "oobSketchOrBadTreeAdmitted": false,
+        "latentPropagatorSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oob_sketch_or_bad_tree",
+      "state": {
+        "defaultDim": 64,
+        "oobSketchOrBadTreeAdmitted": true,
+        "latentPropagatorSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

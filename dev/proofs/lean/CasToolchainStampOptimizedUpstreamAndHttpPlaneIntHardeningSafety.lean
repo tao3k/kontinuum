@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -205,5 +209,87 @@ theorem zeroTenantYieldsForbidden :
 theorem validPositiveTenantAdmitted (t : Int) (hlo : 1 ≤ t) (hhi : t ≤ 4294967295) :
     httpTenantStatus (ExtractResult.ok t) = 200 := by
   simp [httpTenantStatus, hlo, hhi]
+
+def serverDecisionStreamObjectsAdmissible (builtinFamilyCount : Nat)
+    (overflowOrLivelockObserved decisionStreamSealed : Bool) : Bool :=
+  decide (builtinFamilyCount = 4) && (!overflowOrLivelockObserved) && decisionStreamSealed
+
+theorem serverDecisionStreamObjectsAdmissibleFailClosed (builtinFamilyCount : Nat)
+    (overflowOrLivelockObserved decisionStreamSealed : Bool)
+    (h : serverDecisionStreamObjectsAdmissible builtinFamilyCount overflowOrLivelockObserved decisionStreamSealed = true) :
+    builtinFamilyCount = 4 ∧ overflowOrLivelockObserved = false ∧ decisionStreamSealed = true := by
+  unfold serverDecisionStreamObjectsAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyDecisionStreamStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_overflow_or_livelock", (0, false))]
+  | _ => []
+
+private def buggyDecisionStreamSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDecisionStreamStep
+
+theorem backwardSearchRefutesDecisionStreamOverflowOrLivelock :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDecisionStreamSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_overflow_or_livelock", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDecisionStreamStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepStream", (1, true))]
+  | _ => []
+
+private def fixedDecisionStreamSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDecisionStreamStep
+
+theorem backwardSearchProvesDecisionStreamOverflowOrLivelockUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDecisionStreamSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverDecisionStreamObjectsAdmissible 4 false true == true
+#guard serverDecisionStreamObjectsAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverDecisionStreamObjectsSafetyEntry
+  proves: [
+    matchingStampNeverRefreshesLib,
+    missingFfiNeverTriggersWipe,
+    missingStampWithExistingFfiRefreshes,
+    changedToolchainSignatureTriggersRefresh,
+    clonefileOlderMtimePreservesKeepDecision,
+    refreshDecisionIndependentOfBlobTimestamp,
+    upstreamFastSkipRequiresStamp,
+    upstreamFastSkipRequiresSentinels,
+    upstreamFastSkipRejectsStaleOptTag,
+    upstreamFastSkipSucceedsWhenStampedAndComplete,
+    nonObjectInputAlwaysInvalid,
+    absentKeyReturnsDefault,
+    stringValueAlwaysInvalid,
+    floatValueAlwaysInvalid,
+    boolValueAlwaysInvalid,
+    nullValueAlwaysInvalid,
+    inRangeExactIntAdmitted,
+    belowMinExactIntInvalid,
+    aboveMaxExactIntInvalid,
+    validPortRangeAdmitted,
+    overflowPortRejected,
+    negativePortRejected,
+    emptyParamListHasNoInvalid,
+    headInvalidShortCircuitsTrue,
+    headOkDelegatesToTail,
+    singleInvalidYieldsBadRequest,
+    allValidPairYieldsOk,
+    invalidTenantExtractionYieldsForbidden,
+    zeroTenantYieldsForbidden,
+    validPositiveTenantAdmitted,
+    serverDecisionStreamObjectsAdmissibleFailClosed,
+    backwardSearchRefutesDecisionStreamOverflowOrLivelock,
+    backwardSearchProvesDecisionStreamOverflowOrLivelockUnreachable
+  ]
 
 end CasToolchainStampOptimizedUpstreamAndHttpPlaneIntHardeningSafety

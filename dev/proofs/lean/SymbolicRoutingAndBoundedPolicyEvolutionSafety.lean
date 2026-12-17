@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-!
   SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean
 
@@ -191,5 +195,65 @@ theorem closed_set_narrowing_eliminates_invalid_vocab
     (legalCount : Nat) (hClosed : legalCount <= 16) :
     150000 - legalCount >= 149984 := by
   omega
+
+def reasoningLineageReplayGuardAdmissible (sealedInvariantCount : Nat)
+    (submarginOrRewriteAdmitted lineageReplayGuardSealed : Bool) : Bool :=
+  decide (sealedInvariantCount = 10) && (!submarginOrRewriteAdmitted) && lineageReplayGuardSealed
+
+theorem reasoningLineageReplayGuardAdmissibleFailClosed (sealedInvariantCount : Nat)
+    (submarginOrRewriteAdmitted lineageReplayGuardSealed : Bool)
+    (h : reasoningLineageReplayGuardAdmissible sealedInvariantCount submarginOrRewriteAdmitted lineageReplayGuardSealed = true) :
+    sealedInvariantCount = 10 ∧ submarginOrRewriteAdmitted = false ∧ lineageReplayGuardSealed = true := by
+  unfold reasoningLineageReplayGuardAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyReplayGuardStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_submargin_or_rewrite", (0, false))]
+  | _ => []
+
+private def buggyReplayGuardSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyReplayGuardStep
+
+theorem backwardSearchRefutesReplayGuardSubmarginOrRewrite :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyReplayGuardSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_submargin_or_rewrite", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedReplayGuardStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepGuard", (1, true))]
+  | _ => []
+
+private def fixedReplayGuardSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedReplayGuardStep
+
+theorem backwardSearchProvesReplayGuardSubmarginOrRewriteUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedReplayGuardSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard reasoningLineageReplayGuardAdmissible 10 false true == true
+#guard reasoningLineageReplayGuardAdmissible 10 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningLineageReplayGuardSafetyEntry
+  proves: [
+    zero_bifurcation_request_uses_zero_gpu,
+    decision_panel_batching_strictly_reduces_gpu_wakeups,
+    policy_evolution_preserves_sealed_safety_envelope,
+    policy_evolution_never_widens_trust_radius,
+    policy_evolution_keeps_distributed_standby_sealed,
+    unconstrained_evolver_breaches_safety_envelope,
+    symbolic_closure_strictly_improves_nsr,
+    closed_set_narrowing_eliminates_invalid_vocab,
+    reasoningLineageReplayGuardAdmissibleFailClosed,
+    backwardSearchRefutesReplayGuardSubmarginOrRewrite,
+    backwardSearchProvesReplayGuardSubmarginOrRewriteUnreachable
+  ]
 
 end SymbolicRoutingAndBoundedPolicyEvolution

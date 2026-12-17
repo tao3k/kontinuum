@@ -36,7 +36,7 @@
     (for-each
       (lambda (fam)
         (cf-assert-true! "fam-known"     (model-architecture-profile-known? fam))
-        (let ((p (resolve-model-architecture-profile fam)))
+        (let ((p (lookup-model-architecture-profile fam)))
           (cf-assert-true! "fam-valid"   (model-architecture-profile-valid? p))
           (cf-assert-eq!   "fam-id-eq"   (.@ p family-id) fam)))
       '(generic qwen gemma llama))
@@ -46,8 +46,8 @@
     (cf-assert-eq!    "llama-eos"        (.@ LlamaArchitectureProfile. eos-token-id) 128009)
     (cf-assert-false! "fam-unknown"      (model-architecture-profile-known? 'mistral))
     (cf-assert-false! "fam-non-sym"      (model-architecture-profile-known? "qwen"))
-    (cf-assert-true!  "resolve-rej-unk"  (cf-rejects-error? (lambda () (resolve-model-architecture-profile 'mistral))))
-    (cf-assert-true!  "resolve-rej-str"  (cf-rejects-error? (lambda () (resolve-model-architecture-profile "qwen"))))
+    (cf-assert-true!  "resolve-rej-unk"  (cf-rejects-error? (lambda () (lookup-model-architecture-profile 'mistral))))
+    (cf-assert-true!  "resolve-rej-str"  (cf-rejects-error? (lambda () (lookup-model-architecture-profile "qwen"))))
 
     ;; 2. Decoupled SSE chunk kind LUT & checked smart constructor
     (for-each
@@ -104,7 +104,7 @@
            (sealed (cf-jbool (cf-jref st "typesSealed")))
            (uo     (cf-jbool (cf-jref st "unsafeObserved")))
            (fam    (%family-sym fc))
-           (prof   (resolve-model-architecture-profile fam))
+           (prof   (lookup-model-architecture-profile fam))
            (chk    (make-checked-decoupled-sse-chunk 'delta seq "ok"))
            (pol    (.mix (.o allow-lock-held-io?: lio
                              max-buffered-chunks: mbuf
@@ -119,7 +119,7 @@
   concurrency-step!:
   (lambda (wid it)
     (let* ((fam  (%family-sym (fxmodulo (fx+ wid it) 4)))
-           (prof (resolve-model-architecture-profile fam))
+           (prof (lookup-model-architecture-profile fam))
            (chk  (make-checked-decoupled-sse-chunk 'delta (fx+ (fx* wid 16) it) "tok")))
       (cf-assert-true! "w-sealed"   (decision-stream-types-sealed?))
       (cf-assert-true! "w-prof-ok"  (model-architecture-profile-valid? prof))

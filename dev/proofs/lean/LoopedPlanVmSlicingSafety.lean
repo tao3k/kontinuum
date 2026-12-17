@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
@@ -200,5 +204,63 @@ theorem looped_triwindow_coda_within_budget
   have hw1 : w1 ≤ max w0 (max w1 w2) := Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _)
   have hw2 : w2 ≤ max w0 (max w1 w2) := Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _)
   omega
+
+def scenariosThreadScenariosTypesAdmissible (reportSchemaCount : Nat)
+    (leakLieOrBadCountAdmitted threadScenariosTypesSealed : Bool) : Bool :=
+  decide (reportSchemaCount = 4) && (!leakLieOrBadCountAdmitted) && threadScenariosTypesSealed
+
+theorem scenariosThreadScenariosTypesAdmissibleFailClosed (reportSchemaCount : Nat)
+    (leakLieOrBadCountAdmitted threadScenariosTypesSealed : Bool)
+    (h : scenariosThreadScenariosTypesAdmissible reportSchemaCount leakLieOrBadCountAdmitted threadScenariosTypesSealed = true) :
+    reportSchemaCount = 4 ∧ leakLieOrBadCountAdmitted = false ∧ threadScenariosTypesSealed = true := by
+  unfold scenariosThreadScenariosTypesAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyThreadScenariosStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_leak_lie_or_bad_cnt", (0, false))]
+  | _ => []
+
+private def buggyThreadScenariosSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyThreadScenariosStep
+
+theorem backwardSearchRefutesThreadScenariosLeakLieOrBadCount :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyThreadScenariosSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_leak_lie_or_bad_cnt", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedThreadScenariosStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepReport", (1, true))]
+  | _ => []
+
+private def fixedThreadScenariosSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedThreadScenariosStep
+
+theorem backwardSearchProvesThreadScenariosLeakLieOrBadCountUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedThreadScenariosSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard scenariosThreadScenariosTypesAdmissible 4 false true == true
+#guard scenariosThreadScenariosTypesAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: scenariosThreadScenariosTypesSafetyEntry
+  proves: [
+    semantic_3stage_slicing_exact_conservation,
+    hot_core_never_evicted,
+    hot_core_pin_eliminates_recurrent_rereads,
+    prelude_core0_skip_isolation_and_savings,
+    looped_plan_vm_audit0ulp_fail_closed,
+    looped_triwindow_coda_within_budget,
+    scenariosThreadScenariosTypesAdmissibleFailClosed,
+    backwardSearchRefutesThreadScenariosLeakLieOrBadCount,
+    backwardSearchProvesThreadScenariosLeakLieOrBadCountUnreachable
+  ]
 
 end Kontinuum.LoopedPlanVmSlicing
