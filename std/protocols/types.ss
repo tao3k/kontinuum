@@ -15,7 +15,7 @@
 ;;; Strictly ZERO C/FFI imports.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .cc .mix)
+        (only-in :clan/poo/object .cc .mix force-object)
         (only-in :clan/poo/number Integer)
         (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Exactly List Or OrFalse)
         (only-in :clan/poo/mop ClosGenericFunction)
@@ -47,9 +47,14 @@
   ProtocolComponentContract
   PipelineStageContract
   ;; Lock-Free Atomic CLOS Epoch Mirror (`ADR-0203` Wave-16)
+  +clos-initial-epoch+
+  non-empty-symbol?
+  clos-epoch-registered?
+  clos-epoch-box-if-present
   clos-epoch-box-for
   clos-current-epoch
   clos-bump-epoch!
+  clos-epoch-registry-size
   ;; Sealed Yuanxu DI Scope Contracts (`Record` + `Function.` + `sealed: #t`)
   StdProtocolsPrototypesType
   StdProtocolsClassesType
@@ -82,13 +87,16 @@
 ;; 2. Native `:clan/poo/type` Composable `Record` + `.mix` + `Function.` Types
 ;; -------------------------------------------------------------------------
 
+(def (non-empty-symbol? x) => :boolean
+  (if (and (symbol? x) (fx> (string-length (symbol->string x)) 0)) #t #f))
+
 (define-type (NonDefaultComponentSymbol @ Type.)
   identity: 'std/non-default-component-symbol
-  .element?: (lambda (x) (and (symbol? x) (not (eq? x 'unspecified-component)))))
+  .element?: (lambda (x) (and (non-empty-symbol? x) (not (eq? x 'unspecified-component)))))
 
 (define-type (NonDefaultStageSymbol @ Type.)
   identity: 'std/non-default-stage-symbol
-  .element?: (lambda (x) (and (symbol? x) (not (eq? x 'unspecified-stage)))))
+  .element?: (lambda (x) (and (non-empty-symbol? x) (not (eq? x 'unspecified-stage)))))
 
 (define-type ZeroFfiTrueType
   (Exactly #t))
@@ -107,9 +115,11 @@
 (define-type ClosDispatchResolverFnType
   (.cc Function. inputs: [ClosGenericRefType Integer] outputs: [ClosDispatchFastFnType]))
 
+;; Fail-closed interface contract: accepts ONLY real `EpistemicStage` instances or
+;; structures implementing the `EpistemicStage` interface (removes arbitrary `##structure?` bypass).
 (define-type (EpistemicStageHandleType @ Type.)
   identity: 'std/protocols/epistemic-stage-handle
-  .element?: (lambda (x) (or (EpistemicStage? x) (is-EpistemicStage? x) (##structure? x))))
+  .element?: (lambda (x) (if (or (EpistemicStage? x) (is-EpistemicStage? x)) #t #f)))
 
 ;; Open base Record composed via `.mix` onto `AlgorithmRecordType` (`Std.Contracts`)!
 (define-type ProtocolComponentRecordType
@@ -156,13 +166,27 @@
 ;; cells so steady-state `clos-gen-cache-call-fast!` checks a single acquire
 ;; load (`##fx=`) in `< 50 ns` instead of invoking POO slot reflection (`68 µs`).
 
+(def +clos-initial-epoch+ 1)
+
 (def %clos-epoch-table-box (make-atomic-box (make-hash-table-eq)))
 
+(def (clos-epoch-box-if-present (gf-name : :symbol))
+  (let ((snap (atomic-box-ref %clos-epoch-table-box (memory-order acquire))))
+    (hash-get snap gf-name)))
+
+(def (clos-epoch-registered? (gf-name : :symbol)) => :boolean
+  (if (clos-epoch-box-if-present gf-name) #t #f))
+
+(def (clos-epoch-registry-size) => :fixnum
+  (hash-length (atomic-box-ref %clos-epoch-table-box (memory-order acquire))))
+
 (def (clos-epoch-box-for (gf-name : :symbol))
+  (unless (non-empty-symbol? gf-name)
+    (error "std/protocols/types: generic function name must be non-empty symbol" gf-name))
   (let* ((snap (atomic-box-ref %clos-epoch-table-box (memory-order acquire)))
          (existing (hash-get snap gf-name)))
     (or existing
-        (let ((cand (make-atomic-fxbox 1)))
+        (let ((cand (make-atomic-fxbox +clos-initial-epoch+)))
           (let lp ()
             (let* ((cur (atomic-box-ref %clos-epoch-table-box (memory-order acquire)))
                    (hit (hash-get cur gf-name)))
@@ -174,8 +198,15 @@
                     cand
                     (lp))))))))))
 
+;; Zero-allocation O(1) read-only epoch query: never mutates or leaks entries
+;; in `%clos-epoch-table-box` for unregistered generic symbols.
 (def (clos-current-epoch (gf-name : :symbol)) => :fixnum
-  (atomic-fxbox-ref (clos-epoch-box-for gf-name) (memory-order acquire)))
+  (unless (non-empty-symbol? gf-name)
+    (error "std/protocols/types: generic function name must be non-empty symbol" gf-name))
+  (let ((box (clos-epoch-box-if-present gf-name)))
+    (if box
+      (atomic-fxbox-ref box (memory-order acquire))
+      +clos-initial-epoch+)))
 
 (def (clos-bump-epoch! (gf-name : :symbol)) => :fixnum
   (fx+ (atomic-fxbox-fetch-add! (clos-epoch-box-for gf-name) 1 (memory-order acquire-release)) 1))
@@ -240,3 +271,26 @@
                types: [StdProtocolsDescriptorsType])
        identity: 'std/protocols-scope
        sealed: #t))
+
+;; Eagerly realize all exported POO types at load time to eliminate lazy-thunk
+;; contention across multicore callers and make first-use O(1).
+(for-each force-object
+          (list NonDefaultComponentSymbol
+                NonDefaultStageSymbol
+                ZeroFfiTrueType
+                StageRunnerFnType
+                ClosGenericRefType
+                ClosDispatchCacheType
+                ClosDispatchFastFnType
+                ClosDispatchResolverFnType
+                EpistemicStageHandleType
+                ProtocolComponentRecordType
+                ProtocolComponentSealedRecordType
+                PipelineStageRecordType
+                PipelineStageSealedRecordType
+                StdProtocolsPrototypesType
+                StdProtocolsClassesType
+                StdProtocolsGenericsType
+                StdProtocolsDispatchCacheType
+                StdProtocolsDescriptorsType
+                StdProtocolsScopeType))

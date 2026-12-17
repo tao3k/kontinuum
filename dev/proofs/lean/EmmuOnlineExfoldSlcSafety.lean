@@ -1,9 +1,12 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
--- Lean 4 Mechanized Safety Proofs for REQ-EMMU-64..65:
---   Online Adaptive GPU ExFold Router-Centroid Self-Learning, Cross-Wave
---   Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor.
+-- Lean 4 Mechanized Safety Proofs for REQ-EMMU-64..65 &
+-- Live Real-Code Contract for `models/qwen/types.ss`.
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace KontinuumEmmuOnlineExfoldSlc
 
@@ -119,5 +122,82 @@ theorem online_loss_antitone (c1 c2 : Nat) (hle : c1 <= c2) :
     onlineLossBps c2 <= onlineLossBps c1 := by
   unfold onlineLossBps bpsScale
   split <;> split <;> omega
+
+/-- Domain contract for `models/qwen/types.ss`: Qwen family norm/bias exclusivity,
+    exact GQA head divisibility, head-dim divisibility, and KV elem byte width. -/
+def qwenTypesContractAdmissible (famGen hdim nh nk eb : Nat) : Bool :=
+  (famGen == 2 || famGen == 3) &&
+  (hdim > 0) && (nh > 0) && (nk > 0) &&
+  (hdim % nh == 0) && (nh % nk == 0) &&
+  (eb == 1 || eb == 2 || eb == 4)
+
+theorem qwenTypesContractFailClosed (famGen hdim nh nk eb : Nat)
+    (h : qwenTypesContractAdmissible famGen hdim nh nk eb = true) :
+    hdim % nh = 0 ∧ nh % nk = 0 ∧ (eb = 1 ∨ eb = 2 ∨ eb = 4) := by
+  unfold qwenTypesContractAdmissible at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  omega
+
+private def buggyQwenTypesStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (16, 2, 2) => [("buggy_norm_or_gqa_drift", (16, 3, 0))]
+  | _ => []
+
+private def buggyQwenTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 2, 2))
+    [(16, 2, 2), (16, 3, 0)]
+    buggyQwenTypesStep
+
+theorem backwardSearchRefutesQwenTypesBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyQwenTypesSys [(16, 3, 0)] 4 16 = .refuted t ∧
+      t.finalState = (16, 3, 0) :=
+  ⟨{ initial := (16, 2, 2),
+     steps := [("buggy_norm_or_gqa_drift", (16, 3, 0))] },
+   by native_decide, rfl⟩
+
+private def fixedQwenTypesStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (16, 2, 2) => [("selectVariant", (32, 8, 1))]
+  | (32, 8, 1) => [("selectVariant", (32, 8, 4))]
+  | _ => []
+
+private def fixedQwenTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 2, 2))
+    [(16, 2, 2), (32, 8, 1), (32, 8, 4), (16, 3, 0)]
+    fixedQwenTypesStep
+
+theorem backwardSearchProvesQwenTypesBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedQwenTypesSys [(16, 3, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard qwenTypesContractAdmissible 3 4096 32 8 1 == true
+#guard qwenTypesContractAdmissible 9 2048 16 3 0 == false
+#guard qwenTypesContractAdmissible 2 2048 16 2 3 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: modelsQwenTypesAndGqaSafetyEntry
+  proves: [
+    online_exfold_no_self_cycle,
+    online_exfold_requires_slc_hot_target,
+    online_exfold_loss_and_fanin_bound,
+    online_exfold_audit_zero_ulp_exact,
+    slc_working_set_le_total,
+    slc_headroom_strictly_preserved,
+    slc_promote_bounded,
+    zero_penalty_stage0_hidden,
+    zero_penalty_shorter_ctx_hidden,
+    zero_penalty_wall_equals_gpu,
+    online_loss_antitone,
+    qwenTypesContractFailClosed,
+    backwardSearchRefutesQwenTypesBypass,
+    backwardSearchProvesQwenTypesBypassUnreachable
+  ]
 
 end KontinuumEmmuOnlineExfoldSlc

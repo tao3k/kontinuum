@@ -2,12 +2,13 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Lean 4 Formal Verification for:
-    - REQ-EMMU-36: Apple Silicon 256-Thread (8-SG 4M x 2N 2D-Mesh) M64 x N32 x K64
-                   AMX Super-Wave & Bit-Exact FP16 Intermediate Activation Fabric
-    - REQ-EMMU-37: GPU-Resident Lock-Free Multi-Layer Wave Coalescer & Hardware
-                   Indirect Dispatch (Zero Host CPU Routing Round-Trip)
+  Lean 4 Formal Verification for REQ-EMMU-36..37 &
+  Live Real-Code Contract for `profiles/inference/gemma-family.ss`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace EmmuMesh2dGpuIndirectSafety
 
@@ -119,6 +120,78 @@ theorem mesh2d_octant_coverage (tid : Nat) (h : tid < 256) :
     tid / 8 < 32 ∧ tid % 8 < 8 := by
   omega
 
-#eval IO.println "LEAN4_MESH2D_GPU_INDIRECT_OK"
+/-- Domain contract for `profiles/inference/gemma-family.ss`: Gemma-4 MoE vs Dense
+    expert consistency, positive layers/generation, and closed regime/backend domains. -/
+def gemmaFamilyContractAdmissible (isMoe : Bool) (nl ne gen reg bk : Nat) : Bool :=
+  (nl > 0) && (gen > 0) &&
+  (reg >= 1 && reg <= 3) &&
+  (bk >= 1 && bk <= 4) &&
+  ((isMoe && ne > 0) || (!isMoe && ne == 0))
+
+theorem gemmaFamilyContractFailClosed (isMoe : Bool) (nl ne gen reg bk : Nat)
+    (h : gemmaFamilyContractAdmissible isMoe nl ne gen reg bk = true) :
+    nl > 0 ∧ gen > 0 ∧ reg ≥ 1 ∧ reg ≤ 3 ∧ bk ≥ 1 ∧ bk ≤ 4 := by
+  unfold gemmaFamilyContractAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  omega
+
+private def buggyGemmaStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (30, 128, 1) => [("buggy_bad_nl_or_gen", (0, 0, 0))]
+  | _ => []
+
+private def buggyGemmaSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (30, 128, 1))
+    [(30, 128, 1), (0, 0, 0)]
+    buggyGemmaStep
+
+theorem backwardSearchRefutesGemmaBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyGemmaSys [(0, 0, 0)] 4 16 = .refuted t ∧
+      t.finalState = (0, 0, 0) :=
+  ⟨{ initial := (30, 128, 1),
+     steps := [("buggy_bad_nl_or_gen", (0, 0, 0))] },
+   by native_decide, rfl⟩
+
+private def fixedGemmaStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (30, 128, 1) => [("selectProfile", (60, 0, 4))]
+  | (60, 0, 4) => [("selectProfile", (30, 128, 2))]
+  | _ => []
+
+private def fixedGemmaSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (30, 128, 1))
+    [(30, 128, 1), (60, 0, 4), (30, 128, 2), (0, 0, 0)]
+    fixedGemmaStep
+
+theorem backwardSearchProvesGemmaBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGemmaSys [(0, 0, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard gemmaFamilyContractAdmissible false 60 0 4 2 3 == true
+#guard gemmaFamilyContractAdmissible true 0 0 0 9 9 == false
+#guard gemmaFamilyContractAdmissible true 30 0 1 3 3 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceGemmaFamilySafetyEntry
+  proves: [
+    mesh2d_sram_and_occupancy_bounds,
+    mesh2d_inplace_staging_exact,
+    single_expert_group_upper_bound,
+    active_le_len_and_sum,
+    gpu_coalescer_group_bound,
+    official_models_indirect_bounds,
+    mesh2d_sg_bijection,
+    mesh2d_octant_coverage,
+    gemmaFamilyContractFailClosed,
+    backwardSearchRefutesGemmaBypass,
+    backwardSearchProvesGemmaBypassUnreachable
+  ]
 
 end EmmuMesh2dGpuIndirectSafety

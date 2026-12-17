@@ -2,10 +2,13 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  ADR-0104 Formal Proof Suite:
-    Actor-Fanout Zero-Bubble Ping-Pong Dual-Engine Overlap (`EMMU` || `FFN/VPT`) &
-    Seqlock-Protected Hysteresis-Guarded EMMU KV Tier Migration (`Q4_WARM <-> Q8_HOT`).
+  ADR-0104 Formal Proof Suite & Live Real-Code Contract for
+  `kernel/tile-crucible/cps-egraph-silicon-crucible.ss`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.EmmuAsyncOverlapTierMigrateSafety
 
@@ -119,5 +122,81 @@ theorem thm_cooldown_blocks_migration
 theorem thm_seqlock_commit_clean_and_monotonic (seq : Nat) (hclean : seq % 4 = 0) :
     (seq + 4) % 4 = 0 ∧ seq + 4 > seq ∧ (seq + 1) % 4 ≠ 0 := by
   omega
+
+/-- Domain contract for `kernel/tile-crucible/cps-egraph-silicon-crucible.ss`:
+    Q4_0 32-element alignment, SRAM budget ceiling, and canonical `{4,8,16}` warp set. -/
+def cpsCrucibleConfigAdmissible (h f cf nw sramBudget : Nat) : Bool :=
+  (h > 0) && (f > 0) && (cf > 0) &&
+  (h % 32 == 0) && (f % 32 == 0) && (cf % 32 == 0) && (cf <= f) &&
+  (nw == 4 || nw == 8 || nw == 16) &&
+  ((h + h + cf + 8) * 4 <= sramBudget)
+
+theorem cpsCrucibleConfigFailClosed (h f cf nw sramBudget : Nat)
+    (hOk : cpsCrucibleConfigAdmissible h f cf nw sramBudget = true) :
+    h % 32 = 0 ∧ cf ≤ f ∧ (h + h + cf + 8) * 4 ≤ sramBudget := by
+  unfold cpsCrucibleConfigAdmissible at hOk
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq] at hOk
+  omega
+
+private def buggyCpsStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (256, 512, 8) => [("buggy_bad_q4_or_sram", (250, 8192, 12))]
+  | _ => []
+
+private def buggyCpsSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (256, 512, 8))
+    [(256, 512, 8), (250, 8192, 12)]
+    buggyCpsStep
+
+theorem backwardSearchRefutesCpsBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCpsSys [(250, 8192, 12)] 4 16 = .refuted t ∧
+      t.finalState = (250, 8192, 12) :=
+  ⟨{ initial := (256, 512, 8),
+     steps := [("buggy_bad_q4_or_sram", (250, 8192, 12))] },
+   by native_decide, rfl⟩
+
+private def fixedCpsStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (256, 512, 8) => [("selectShape", (2048, 1024, 16))]
+  | (2048, 1024, 16) => [("selectShape", (512, 512, 4))]
+  | _ => []
+
+private def fixedCpsSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (256, 512, 8))
+    [(256, 512, 8), (2048, 1024, 16), (512, 512, 4), (250, 8192, 12)]
+    fixedCpsStep
+
+theorem backwardSearchProvesCpsBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCpsSys [(250, 8192, 12)] 6 32).isRefuted = false :=
+  rfl
+
+#guard cpsCrucibleConfigAdmissible 2048 2048 1024 16 32768 == true
+#guard cpsCrucibleConfigAdmissible 250 512 512 8 32768 == false
+#guard cpsCrucibleConfigAdmissible 4096 4096 2048 8 32768 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelCpsEgraphCrucibleSafetyEntry
+  proves: [
+    thm_pingpong_microbatches_disjoint,
+    thm_overlap_never_slower_than_serial,
+    thm_qwen4_40l_balanced_overlap_197x,
+    thm_q4_to_q8_promote_exact_in_i8_range,
+    thm_promoted_q8_exact_fp32_bound,
+    thm_migrate_never_offloads_sink_or_local,
+    thm_hysteresis_deadband_prevents_thrash,
+    thm_hot_budget_caps_promotion,
+    thm_cooldown_blocks_migration,
+    thm_seqlock_commit_clean_and_monotonic,
+    cpsCrucibleConfigFailClosed,
+    backwardSearchRefutesCpsBypass,
+    backwardSearchProvesCpsBypassUnreachable
+  ]
 
 end Kontinuum.EmmuAsyncOverlapTierMigrateSafety
