@@ -22,6 +22,7 @@
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
         "holographic-branch-kv-cache.ss"
         "holographic-fused-prefill-verify.ss"
+        "holographic-closed-set-nodecode.ss"
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
@@ -91,6 +92,7 @@
   epistemic-chat-causal-cut-open-graph!
   epistemic-chat-causal-cut-reload-corpus!
   epistemic-chat-causal-cut-query!
+  epistemic-chat-causal-cut-collapse-closed-set!
   epistemic-chat-causal-cut-law34-stats
   epistemic-chat-causal-cut-law35-stats
   epistemic-chat-causal-cut-commit-turn-output!
@@ -521,12 +523,13 @@
             (when (pair? th-del)
               (set! ls.empty-thought-bypasses-tot (fx+ ls.empty-thought-bypasses-tot 1))
               (set! ls.empty-thought-delta-toks (fx+ ls.empty-thought-delta-toks (length th-del))))
-            ;; `FP-1a`/`FP-1e` Rules: Single-Wave Fused Query-Prefill-Verify + exact wall conservation!
+            ;; `FP-1a`/`FP-1e` + `ND-1a/1b/1e`: Single-Wave Fused Query-Prefill-Verify (Warm + Cold-FPV)!
             (let-values (((rtxt rids qpf-ms dms)
                           (fp-execute-fused-query-verify-turn!
                             ls.fp-memo drv ls.corpus-epoch ls.active-cut-digest ls.active-cut-tokens
                             ls.active-cut-len q-toks prompt-text max-tokens cert tenant cplan
-                            proj-ht ls.raw-text-by-id th-pr th-del (%active-super32-bank drv))))
+                            proj-ht ls.raw-text-by-id th-pr th-del (%active-super32-bank drv)
+                            enable-thinking?)))
               (when ls.active-branch-key-opt
                 (hc-branch-kv-cache-record-affinity! ls.branch-kv-cache ls.active-branch-key-opt prog))
               (let* ((arec  (and evict-chatter?
@@ -732,6 +735,56 @@
       (set! ls.gdn-tip-slot-id -1)))
   (void))
 
+;; `ND-1c`: Unified Scale-Free `KONTGAR1` x Quotient-DFA Closed-Set `K = 0` No-Decode!
+;; Collapses a finite `2..64`-option decision in ONE fused `mg_lmhead_shortlist` wave
+;; under `stale-in-cut == 0` & additive risk `<= 105 mnats`, or fails closed (Fano escape).
+(def (epistemic-chat-causal-cut-collapse-closed-set!
+       (csess : epistemic-causal-cut-session)
+       raw-query
+       (prompt-text : :string)
+       (candidate-strings : :list)
+       query-vt:         (query-vt : :fixnum := 10)
+       query-kt:         (query-kt : :fixnum := 10)
+       active-branch:    (active-branch : :fixnum := 0)
+       max-hops:         (max-hops : :fixnum := 4)
+       tenant:           (tenant (make-default-ics-tenant-scope))
+       certificate:      (cert ArgmaxInvariantCert.)
+       external-defeats: (external-defeats : :list := '())
+       enable-folding?:  (enable-folding? : :boolean := #t)
+       stale-in-cut:     (stale-in-cut : :fixnum := 0)
+       max-risk-mnats:   (max-risk-mnats : :fixnum := 105)) => nd-closed-set-result
+  (using (ls csess :- epistemic-causal-cut-session)
+    (let* ((ctx   (make-epistemic-mvcc-query-ctx
+                    query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
+           (cplan (epistemic-resolve-causal-cut
+                    ls.graph-index ctx raw-query
+                    max-hops: max-hops external-defeats: external-defeats
+                    materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid ""))))))
+      (if (not (epistemic-causal-cut-plan-admitted? cplan))
+        (make-nd-closed-set-result #f 2 'cut-not-admitted "" '() 0 0 0 0 0 0.0)
+        (let-values (((_hit? _mnt-ms _pf _ev _pht)
+                      (%ensure-causal-cut-mounted! csess cplan cert raw-query prompt-text enable-folding?)))
+          (let* ((drv   ls.drv)
+                 (sess  (epistemic-chat-driver-sess drv))
+                 (prog  (model-session-graph sess))
+                 (pool  (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
+                 (q-raw (fp-session-memo-encode-query!
+                          ls.fp-memo sess prompt-text ls.active-cut-len #f ls.corpus-epoch))
+                 (th-pr (%probe-empty-thought-suffixes! csess))
+                 (th-dl (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) q-raw))
+                 (q-tks (if (pair? th-dl) (append q-raw th-dl) q-raw))
+                 (res   (nd-execute-closed-set-collapse!
+                          drv q-tks candidate-strings stale-in-cut #t cert max-risk-mnats: max-risk-mnats)))
+            (if (nd-closed-set-result-collapsed? res)
+              (set! (fp-session-memo-closed-set-hits ls.fp-memo)
+                (fx+ (fp-session-memo-closed-set-hits ls.fp-memo) 1))
+              (set! (fp-session-memo-closed-set-escapes ls.fp-memo)
+                (fx+ (fp-session-memo-closed-set-escapes ls.fp-memo) 1)))
+            (gpu-prog-set-pos! prog ls.active-cut-len)
+            (when (and pool (fx>= ls.gdn-tip-slot-id 0))
+              (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0))
+            res))))))
+
 (.def EpistemicChatCausalCutSession.
   feature-name:          'law10-epistemic-causal-cut-emmu-kv-session
   implementation-name:   'uncompressed-causal-cut-mcone-and-anti-chatter-session
@@ -741,6 +794,7 @@
   open-graph!:           epistemic-chat-causal-cut-open-graph!
   reload-corpus!:        epistemic-chat-causal-cut-reload-corpus!
   query!:                epistemic-chat-causal-cut-query!
+  collapse-closed-set!:  epistemic-chat-causal-cut-collapse-closed-set!
   commit-turn-output!:   epistemic-chat-causal-cut-commit-turn-output!
   execute-mcone!:        epistemic-chat-causal-cut-execute-mcone!
   release!:              epistemic-chat-causal-cut-release!)

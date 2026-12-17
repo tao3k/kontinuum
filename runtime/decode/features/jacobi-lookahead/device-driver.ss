@@ -21,6 +21,8 @@
 (import :std/interface
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
+                 current-fused-prefill-spine-row)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "../../device-program.ss"
@@ -364,8 +366,8 @@
                            (and (fx= (s32vector-ref v-pars i) (fx- i 1))
                                 (lp (fx+ i 1))))))
            (hw-lim   (cond
-                       ;; `FP-1a`/`FP-1b` Rule: 64-node fused linear chain (query-prefill + verify)
-                       ((and v-chain? (fx> forced-prefix-len 0) (not d.has-ple?)) +emmu-kv-max-nodes+)
+                       ;; `FP-1a`/`FP-1b`/`ND-1a`: 64-node fused linear (GDN+Attn) OR multi-branch tree (pure-Attn/MoE)!
+                       ((and (fx> forced-prefix-len 0) (not d.has-ple?) (or v-chain? (not d.has-rec?))) +emmu-kv-max-nodes+)
                        ((not d.has-rec?) 32)
                        ((and v-chain? (not d.has-ple?)) 16)
                        (else 8)))
@@ -439,7 +441,10 @@
                            r0
                            (let* ((tkt  (if use-prn?
                                           (exact-lmhead-pruner-submit-fused! d.pruner-opt tenc eff-n pos0 akb 0.0 0)
-                                          (graph-tape-submit-range! tenc 0 nops eff-n pos0 1 akb)))
+                                          (let ((cur-sp (current-fused-prefill-spine-row)))
+                                            (parameterize ((current-fused-prefill-spine-row
+                                                             (if (fx>= cur-sp 0) cur-sp (if (fx> fpl 0) fpl -1))))
+                                              (graph-tape-submit-range! tenc 0 nops eff-n pos0 1 akb)))))
                                   (r1   (if (fx>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1)))
                              (gpu-prog-release-tickets! prog)
                              (if (fx= r1 0)

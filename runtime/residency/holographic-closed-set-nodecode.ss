@@ -1,0 +1,302 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Engineering Rule (`ND-1c`): Unified Scale-Free `KONTGAR1` x Quotient-DFA
+;;; Closed-Set `K = 0` No-Decode Executor (`runtime/residency/holographic-closed-set-nodecode.ss`).
+;;;
+;;; Fuses the mounted `10M+` `KONTGAR1` focal causal cut with:
+;;;   - `deg == 1`: `0`-GPU CPU fast-forward (`+nd-action-zero-gpu-ff+`),
+;;;   - `2 <= deg <= 64`: Single-wave Fused Query-Prefill + `mg_lmhead_shortlist`
+;;;     (`lm_off = fpl`, `lmB = 1`, `M * 16` LM-head rows instead of full vocab)
+;;;     with up to `4` trie hops, chain-rule additive risk `Σ R_h^LCB <= 105 mnats`,
+;;;     strict-prefix EOS disambiguation, `stale-in-cut == 0` defeat guard,
+;;;     and automatic Fano computational-deficit escape (`+nd-action-fano-escape+`).
+;;;
+;;; Strict boundaries: ZERO C/FFI imports, ZERO raw mutexes, `unwind-protect` GPU buffer cleanup.
+
+(import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
+        :tao3k/kontinuum/std/lease/full-line-nodecode-closure
+        :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/decode/device-program-waves
+                 gpu-prog-begin-wave! gpu-prog-end-wave!)
+        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+                 graph-tape-encoder
+                 graph-tape-encoder-shortlist-buf-id
+                 graph-tape-encoder-shortlist-len
+                 graph-tape-set-shortlist!
+                 graph-tape-submit-range!)
+        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+                 jacobi-device-driver-tenc)
+        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ZeroUlpExactCert.)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
+                 +six-law-track-flat-strict-zero-ulp+)
+        "epistemic-chat-session.ss")
+
+(export
+  (struct-out nd-closed-set-result)
+  nd-execute-closed-set-collapse!)
+
+(def +mg-op-lm-head-argmax+ 20)
+
+(defstruct nd-closed-set-result
+  ((collapsed?       : :boolean)
+   (action-code      : :fixnum)    ;; `0 = zero-gpu-ff`, `1 = shortlist`, `2 = fano-escape`
+   (reason           : :symbol)
+   (winner-text      : :string)
+   (winner-ids       : :list)
+   (hops-used        : :fixnum)
+   (waves-used       : :fixnum)
+   (sum-risk-mnats   : :fixnum)
+   (min-winner-bp    : :fixnum)
+   (min-margin-bp    : :fixnum)
+   (wall-ms          : :flonum))
+  transparent: #t
+  final: #t)
+
+(def (%now-ms) => :flonum
+  (fl* (host-clock-now-s) 1000.0))
+
+(def (%find-lmhead-blk-val-buf prog) => :fixnum
+  (let ((nops (:- (gpu-prog-op-count prog) :fixnum))
+        (op   (make-u32vector 40 0)))
+    (let lp ((i (fx- nops 1))) => :fixnum
+      (if (fx< i 0)
+        -1
+        (begin
+          (gpu-prog-read-op prog i op)
+          (if (fx= (u32vector-ref op 0) +mg-op-lm-head-argmax+)
+            (:- (u32vector-ref op 3) :fixnum)
+            (lp (fx- i 1))))))))
+
+(def (%list->s32 (xs : :list)) => :s32vector
+  (let* ((n (length xs)) (v (make-s32vector n 0)))
+    (let lp ((cur xs) (i 0))
+      (when (fx< i n)
+        (s32vector-set! v i (:- (car cur) :fixnum))
+        (lp (cdr cur) (fx+ i 1))))
+    v))
+
+(def (%take-n (xs : :list) (k : :fixnum)) => :list
+  (let lp ((cur xs) (i 0) (acc '())) => :list
+    (if (or (fx>= i k) (null? cur)) (reverse acc) (lp (cdr cur) (fx+ i 1) (cons (car cur) acc)))))
+
+(def (%drop-n (xs : :list) (k : :fixnum)) => :list
+  (let lp ((cur xs) (i 0)) => :list
+    (if (or (fx>= i k) (null? cur)) cur (lp (cdr cur) (fx+ i 1)))))
+
+(def (%list-common-prefix (a : :list) (b : :list)) => :list
+  (let lp ((xs a) (ys b) (acc '())) => :list
+    (if (and (pair? xs) (pair? ys) (fx= (:- (car xs) :fixnum) (:- (car ys) :fixnum)))
+      (lp (cdr xs) (cdr ys) (cons (car xs) acc))
+      (reverse acc))))
+
+(def (%lists-common-prefix (xss : :list)) => :list
+  (if (null? xss) '()
+    (let lp ((cur (cdr xss)) (pfx (:- (car xss) :list))) => :list
+      (if (or (null? cur) (null? pfx)) pfx
+        (lp (cdr cur) (%list-common-prefix pfx (:- (car cur) :list)))))))
+
+(def (%dedup-fixnums (xs : :list)) => :list
+  (let lp ((cur xs) (seen '()) (acc '())) => :list
+    (cond ((null? cur) (reverse acc))
+          ((memv (car cur) seen) (lp (cdr cur) seen acc))
+          (else (lp (cdr cur) (cons (car cur) seen) (cons (car cur) acc))))))
+
+(def (%has-strict-prefix? (tok-lists : :list)) => :boolean
+  (let outer ((xs tok-lists))
+    (if (null? xs)
+      #f
+      (let ((a (:- (car xs) :list)))
+        (if (let inner ((ys tok-lists))
+              (and (pair? ys)
+                   (let ((b (:- (car ys) :list)))
+                     (or (and (fx< (length a) (length b))
+                              (equal? a (%take-n b (length a))))
+                         (inner (cdr ys))))))
+          #t
+          (outer (cdr xs)))))))
+
+(def (%logits->winner-bp (logits : :f32vector) (n : :fixnum))
+  (let* ((max-l (let lp ((i 0) (m -1.0e30))
+                  (if (fx>= i n) m (lp (fx+ i 1) (flmax m (f32vector-ref logits i))))))
+         (exps  (make-f64vector n 0.0))
+         (sum-e (let lp ((i 0) (s 0.0))
+                  (if (fx>= i n) s
+                    (let ((ev (exp (- (f32vector-ref logits i) max-l))))
+                      (f64vector-set! exps i ev) (lp (fx+ i 1) (fl+ s ev))))))
+         (inv   (if (fl> sum-e 0.0) (fl/ 10000.0 sum-e) 0.0)))
+    (let lp ((i 0) (wi 0) (wb -1) (rb -1))
+      (if (fx>= i n)
+        (values wi (fxmax 0 (fxmin 10000 wb)) (fxmax 0 (fxmin 10000 rb)))
+        (let ((bp (inexact->exact (flround (fl* (f64vector-ref exps i) inv)))))
+          (cond ((fx> bp wb) (lp (fx+ i 1) i bp wb))
+                ((fx> bp rb) (lp (fx+ i 1) wi wb bp))
+                (else        (lp (fx+ i 1) wi wb rb))))))))
+
+(def (%safe-first-eos sess) => :fixnum
+  (let ((raw (model-session-eos-ids sess))
+        (vn  (model-session-vocab-size sess)))
+    (let lp ((xs raw))
+      (if (null? xs)
+        -1
+        (let* ((id (:- (car xs) :fixnum))
+               (tx (if (and (fx>= id 0) (fx< id vn))
+                     (model-session-decode-tokens->string sess (list id))
+                     "")))
+          (if (or (fx< id 0) (string=? tx "\"")) (lp (cdr xs)) id))))))
+
+;; Score `tok-list` (`2 <= |tok-list| <= 64`) in ONE fused wave advancing `in-toks` (`B >= 1`)
+;; with `LM_HEAD_ARGMAX` tail-sliced to `lm_off = B - 1` (`lmB = 1`) and `mg_lmhead_shortlist`!
+(def (%score-fused-shortlist-wave!
+       prog (tenc : graph-tape-encoder) (b2 : :fixnum) (nops : :fixnum)
+       (vocab : :fixnum) (in-toks : :list) (tok-list : :list) cert)
+  (let* ((B    (length in-toks))
+         (cnt  (length tok-list))
+         (v-sh (nd-shortlist-stride-padded-len cnt vocab)))
+    (if (or (fx<= B 0) (fx> B +nd-max-fused-nodes+) (fx< b2 0) (fx<= nops 0)
+            (fx<= v-sh 0) (fx< cnt 2) (fx>= (fx+ (gpu-prog-pos prog) B) (gpu-prog-max-seq prog)))
+      (values #f -1 0 0)
+      (let* ((sl-u32 (make-u32vector v-sh 0))
+             (tok-v  (%list->s32 in-toks))
+             (out-v  (make-s32vector B -1))
+             (st4    (make-u32vector 4 0))
+             (logits (make-f32vector cnt 0.0))
+             (sl-buf (gpu-prog-alloc-raw-buf! prog (fx* v-sh 4) 0)))
+        (if (fx< sl-buf 0)
+          (values #f -1 0 0)
+          (begin
+            (let fill ((j 0) (xs tok-list))
+              (when (pair? xs)
+                (let ((tid (:- (car xs) :fixnum)) (base (fx* j 16)))
+                  (do ((k 0 (fx+ k 1))) ((fx>= k 16))
+                    (u32vector-set! sl-u32 (fx+ base k) tid)))
+                (fill (fx+ j 1) (cdr xs))))
+            (gpu-prog-write-u32! prog sl-buf 0 sl-u32 v-sh)
+            (gpu-prog-ensure-batch-capacity! prog B)
+            (let ((old-b (graph-tape-encoder-shortlist-buf-id tenc))
+                  (old-l (graph-tape-encoder-shortlist-len tenc))
+                  (fpl   (fx- B 1)))
+              (unwind-protect
+                (dynamic-wind
+                  (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
+                  (lambda ()
+                    (let* ((run-fn
+                             (lambda ()
+                               (parameterize ((current-fused-prefill-spine-row (if (fx> fpl 0) fpl -1)))
+                                 (let* ((pos0 (:- (gpu-prog-pos prog) :fixnum))
+                                        (r0   (gpu-prog-begin-wave! prog tok-v B 0 #f))
+                                        (tk   (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops B pos0 1 0) -1))
+                                        (r1   (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+                                   (gpu-prog-release-tickets! prog)
+                                   (if (fx= r1 0) (gpu-prog-end-wave! prog B 1 0 out-v st4) -1)))))
+                           (rc (if (eq? cert ZeroUlpExactCert.)
+                                 (with-six-law-oopp-context
+                                   run-fn
+                                   verify-track: +six-law-track-flat-strict-zero-ulp+
+                                   capturing-emmu-slab?: #t)
+                                 (run-fn))))
+                      (if (or (not (fx= rc 0)) (fx> (u32vector-ref st4 0) 0))
+                        (values #f -1 0 0)
+                        (begin
+                          (gpu-prog-read-f32! prog b2 0 logits cnt)
+                          (let-values (((wi wb rb) (%logits->winner-bp logits cnt)))
+                            (values #t (:- (list-ref tok-list wi) :fixnum) wb (fxmax 0 (fx- wb rb))))))))
+                  (lambda () (graph-tape-set-shortlist! tenc old-b old-l)))
+                (gpu-prog-free-buf! prog sl-buf)))))))))
+
+;; Execute `ND-1c` Closed-Set `K = 0` No-Decode over a mounted `KONTGAR1` focal causal cut.
+(def (nd-execute-closed-set-collapse!
+       (drv : epistemic-chat-driver)
+       (q-toks : :list)
+       (candidate-strings : :list)
+       (stale-in-cut : :fixnum)
+       (cut-admitted? : :boolean)
+       cert
+       max-risk-mnats: (max-risk-mnats : :fixnum := +nd-max-risk-lcb-mnats+)) => nd-closed-set-result
+  (let* ((t0    (%now-ms))
+         (sess  (epistemic-chat-driver-sess drv))
+         (prog  (model-session-graph sess))
+         (tenc  (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv drv)))
+         (vocab (model-session-vocab-size sess))
+         (nops  (:- (gpu-prog-op-count prog) :fixnum))
+         (b2    (%find-lmhead-blk-val-buf prog))
+         (eos   (%safe-first-eos sess))
+         (cands (map (lambda (s) (cons s (model-session-encode-text sess s))) candidate-strings))
+         (nc    (length cands))
+         (hpfx? (%has-strict-prefix? (map cdr cands)))
+         (eos?  (fx>= eos 0))
+         (act0  (nd-closed-set-action nc 1 0 max-risk-mnats stale-in-cut cut-admitted? hpfx? eos?)))
+    (cond
+      ((fx= act0 +nd-action-fano-escape+)
+       (make-nd-closed-set-result #f act0 'fano-escape-precheck "" '() 0 0 0 0 0 (flmax 0.0 (fl- (%now-ms) t0))))
+      ((fx= act0 +nd-action-zero-gpu-ff+)
+       (let ((w (car cands)))
+         (make-nd-closed-set-result #t act0 'zero-gpu-fastforward (car w) (cdr w) 0 0 0 10000 10000
+                                    (flmax 0.0 (fl- (%now-ms) t0)))))
+      (else
+       (let hop-lp ((alive cands) (in-toks q-toks) (hop 0) (waves 0) (acc-r 0) (mwb 10000) (mmb 10000))
+         (cond
+           ((null? alive)
+            (make-nd-closed-set-result #f +nd-action-fano-escape+ 'empty-alive "" '() hop waves acc-r 0 0
+                                       (flmax 0.0 (fl- (%now-ms) t0))))
+           ((null? (cdr alive))
+            (let* ((w (car alive))
+                   (act-fin (nd-closed-set-action nc (fxmax 1 hop) acc-r max-risk-mnats stale-in-cut cut-admitted? hpfx? eos?)))
+              (if (fx= act-fin +nd-action-fano-escape+)
+                (make-nd-closed-set-result #f act-fin 'fano-risk-exceeded "" '() hop waves acc-r mwb mmb
+                                           (flmax 0.0 (fl- (%now-ms) t0)))
+                (make-nd-closed-set-result #t +nd-action-shortlist-collapse+ 'closed-set-shortlist-collapsed
+                                           (car w) (model-session-encode-text sess (car w))
+                                           hop waves acc-r mwb mmb (flmax 0.0 (fl- (%now-ms) t0))))))
+           ((fx>= hop +nd-max-trie-hops+)
+            (make-nd-closed-set-result #f +nd-action-fano-escape+ 'max-hops-exceeded "" '() hop waves acc-r mwb mmb
+                                       (flmax 0.0 (fl- (%now-ms) t0))))
+           (else
+            (let* ((pfx    (%lists-common-prefix (map cdr alive)))
+                   (plen   (length pfx))
+                   (in1    (if (fx> plen 0) (append in-toks pfx) in-toks))
+                   (alive1 (map (lambda (c) (cons (car c) (%drop-n (cdr c) plen))) alive))
+                   (ftoks  (%dedup-fixnums
+                             (map (lambda (c) (let ((r (cdr c))) (if (pair? r) (car r) eos))) alive1))))
+              (if (fx< (length ftoks) 2)
+                (let ((w (car alive1)))
+                  (make-nd-closed-set-result #t +nd-action-shortlist-collapse+ 'closed-set-prefix-collapsed
+                                             (car w) (model-session-encode-text sess (car w))
+                                             hop waves acc-r mwb mmb (flmax 0.0 (fl- (%now-ms) t0))))
+                ;; If `in1` exceeds 64 nodes, prefill the leading prefix delta so the final shortlist wave stays `<= 64`!
+                (let* ((in-len (length in1))
+                       (wave-in
+                         (if (fx> in-len +nd-max-fused-nodes+)
+                           (let* ((pref-n (fx- in-len 1))
+                                  (pref   (%take-n in1 pref-n)))
+                             (model-session-prefill-delta! sess (%list->s32 pref) (fx+ (gpu-prog-pos prog) pref-n))
+                             (list (list-ref in1 pref-n)))
+                           in1)))
+                  (let-values (((ok? win-tid wb mb)
+                                (%score-fused-shortlist-wave! prog tenc b2 nops vocab wave-in ftoks cert)))
+                    (if (not ok?)
+                      (make-nd-closed-set-result #f +nd-action-fano-escape+ 'shortlist-wave-failed "" '()
+                                                 hop waves acc-r 0 0 (flmax 0.0 (fl- (%now-ms) t0)))
+                      (let* ((nr (fx+ acc-r (nd-prob-bp->risk-lcb-mnats wb)))
+                             (act-h (nd-closed-set-action
+                                      (length ftoks) (fx+ hop 1) nr max-risk-mnats stale-in-cut cut-admitted? hpfx? eos?)))
+                        (if (fx= act-h +nd-action-fano-escape+)
+                          (make-nd-closed-set-result #f act-h 'fano-risk-exceeded "" '()
+                                                     (fx+ hop 1) (fx+ waves 1) nr (fxmin mwb wb) (fxmin mmb mb)
+                                                     (flmax 0.0 (fl- (%now-ms) t0)))
+                          (let ((next-alive
+                                  (let filt ((xs alive1) (acc '()))
+                                    (if (null? xs)
+                                      (reverse acc)
+                                      (let* ((c (car xs)) (rem (cdr c)) (ft (if (pair? rem) (car rem) eos)))
+                                        (filt (cdr xs)
+                                              (if (fx= ft win-tid)
+                                                (cons (cons (car c) (if (pair? rem) (cdr rem) '())) acc)
+                                                acc)))))))
+                            (hop-lp next-alive (if (fx= win-tid eos) '() (list win-tid))
+                                    (fx+ hop 1) (fx+ waves 1) nr (fxmin mwb wb) (fxmin mmb mb)))))))))))))))))
