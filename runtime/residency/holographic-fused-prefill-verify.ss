@@ -26,6 +26,7 @@
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
         :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
+        :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
@@ -57,7 +58,8 @@
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc jacobi-device-driver-has-ple? jacobi-device-exec-wave!)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
-                 mb-pool-reset! suffix-drafter-reset! suffix-drafter-observe-token!)
+                 mb-pool-reset! mb-pool-seed-tokens! mb-pool-sync-ring-tail!
+                 suffix-drafter-reset! suffix-drafter-seed-tokens! suffix-drafter-observe-token!)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session
                  epistemic-wave-session-mb-pool epistemic-wave-session-suffix-drv
@@ -142,12 +144,14 @@
    (seeded-cut-digest  : :integer)
    (seeded-tenant-id   : :integer)
    (seeded-clauses     : :list)
-   (drafter-seed-hits  : :fixnum))
+   (drafter-seed-hits  : :fixnum)
+   ;; `ND-5d` Defeat-Fenced Grounded Candidate Cold-Tail Drafter Pre-Seeding
+   (cold-drafter-seeds : :fixnum))
   transparent: #t
   final: #t)
 
 (def (fp-session-memo-create (live-epoch : :fixnum := 1)) => fp-session-memo
-  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0))
+  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0 0))
 
 ;; Strict `FP-1d` / `ND-4d` epoch-bump flush: zero stale BPE, focal-fact, or drafter cut-seed!
 (def (fp-session-memo-flush-epoch! (m : fp-session-memo) (new-epoch : :fixnum)) => :void
@@ -246,6 +250,37 @@
       ((or (null? xs) (fx>= k max-k)) (reverse acc))
       ((memv (car xs) eos-ids) (reverse acc))
       (else (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))))
+
+(def (%nd5-seed-cold-grounded-drafters!
+       (memo : fp-session-memo) sess (ws : epistemic-wave-session)
+       (lifter : nd-style-lifter) (corpus-epoch : :fixnum)
+       (enable-thinking? : :boolean) (has-ple? : :boolean)
+       (warm-hit? : :boolean) (ranked : :list)
+       (q-toks : :list) (last-tk : :fixnum) (eos-ids : :list) (max-tokens : :fixnum)) => :void
+  (when (and (not warm-hit?) (pair? ranked) (not enable-thinking?) (not has-ple?))
+    (let* ((c-strs (nd-style-lifter-synthesize-candidates
+                     lifter enable-thinking? ranked +nd5-max-cold-seed-candidates+))
+           (cnt    (length c-strs)))
+      (when (nd5-cold-drafter-seed-admissible?
+              warm-hit? 0 enable-thinking? has-ple? #t #t cnt #t)
+        (let ((mbp (epistemic-wave-session-mb-pool ws))
+              (sxd (epistemic-wave-session-suffix-drv ws))
+              (sep (if (pair? eos-ids) (:- (car eos-ids) :fixnum) 0))
+              (cap (fxmax 16 max-tokens)))
+          (for-each
+            (lambda (cs)
+              (let ((ct (%trim-eos-from-list
+                          (fp-session-memo-encode-focal-fact! memo sess cs corpus-epoch)
+                          eos-ids cap)))
+                (when (pair? ct)
+                  (let ((seq (cons last-tk (append ct (list sep)))))
+                    (suffix-drafter-seed-tokens! sxd seq)
+                    (mb-pool-seed-tokens! mbp seq)))))
+            c-strs)
+          (mb-pool-sync-ring-tail! mbp (%list->s32 q-toks))
+          (set! (fp-session-memo-cold-drafter-seeds memo)
+            (fx+ (fp-session-memo-cold-drafter-seeds memo) 1))))))
+  (void))
 
 (def (%seed-all-drafters-before-wave!
        (memo : fp-session-memo) (drv : epistemic-chat-driver)
@@ -521,6 +556,12 @@
                         (when (trace-jit-wave-bridge? tjb)
                           (trace-jit-bridge-observe-committed!
                             (:- tjb trace-jit-wave-bridge) last-tk rep-s32 n-gen warm-hit? #f))
+                        ;; `ND-5d`: On cold turns needing tail waves, seed defeat-fenced grounded
+                        ;; candidates into per-turn drafters BEFORE observing `emit-ids`!
+                        (unless done?
+                          (%nd5-seed-cold-grounded-drafters!
+                            memo sess ws lifter corpus-epoch enable-thinking? has-ple?
+                            warm-hit? ranked q-toks last-tk eos-ids max-tokens))
                         (let ((mbp (epistemic-wave-session-mb-pool ws))
                               (sxd (epistemic-wave-session-suffix-drv ws))
                               (ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
@@ -580,5 +621,6 @@
       (memo-hits           . ,(fp-session-memo-memo-hits m))
       (memo-misses         . ,(fp-session-memo-memo-misses m))
       (drafter-seed-hits   . ,(fp-session-memo-drafter-seed-hits m))
+      (cold-drafter-seeds  . ,(fp-session-memo-cold-drafter-seeds m))
       (style-lifter        . ,(and (nd-style-lifter? lf)
                                    (nd-style-lifter-stats (:- lf nd-style-lifter)))))))

@@ -55,12 +55,13 @@ import QuintProjection.IcsFullLineNoDecodeClosureSpec
 import QuintProjection.IcsHoleDagMconeNodecodeClosureSpec
 import QuintProjection.IcsTightMoeSharedCutNodecodeSpec
 import QuintProjection.IcsDependentTierFpvAndZeroSpillMoeSpec
+import QuintProjection.IcsHotCoreInvariantPrefixAndColdFpvSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (56/56 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (57/57 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -291,6 +292,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_dependent_tier_fpv_and_zero_spill_moe_spec.qnt"
       "ics_dependent_tier_fpv_and_zero_spill_moe_spec"
-      (fun _ => IcsDependentTierFpvAndZeroSpillMoe.artifact) ]
+      (fun _ => IcsDependentTierFpvAndZeroSpillMoe.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_hotcore_invariant_prefix_and_cold_fpv_spec.qnt"
+      "ics_hotcore_invariant_prefix_and_cold_fpv_spec"
+      (fun _ => IcsHotCoreInvariantPrefixAndColdFpv.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
