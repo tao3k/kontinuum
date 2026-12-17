@@ -27,6 +27,7 @@
         "hotcore-invariant-prefix-and-cold-fpv"
         "granular-list-fold-and-cold-subslice"
         "tight-causality-cold-convergence"
+        "tight-moe-zero-spill-and-title-cold-subslice"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

@@ -24,6 +24,8 @@
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode nd3-resolve-fold-prompt)
         (only-in :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
                  current-nd7-turn-cut-memo nd7-gdn-restore-skippable? nd7-turn-cut-memo-hit?)
+        (only-in :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
+                 nd8-pure-attn-cut-coalesce-admissible?)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
@@ -377,41 +379,39 @@
                     (begin
                       (set! ls.gdn-tip-slot-id -1)
                       (epistemic-chat-reset! drv)))
-                  (let lp ((xs rem-d) (first? (fx= lcp 0)))
-                    (when (pair? xs)
-                      (let* ((sv    (:- (car xs) :vector))
-                             (sid   (:- (vector-ref sv 0) :string))
-                             (fmsk  (:- (vector-ref sv 1) :fixnum))
-                             (dig   (:- (vector-ref sv 2) :integer))
-                             (txt   (:- (vector-ref sv 5) :string))
-                             (ckey  (sf-tok-cache-key sid fmsk dig ls.corpus-epoch first?))
-                             (ctok  (hash-ref ls.section-tok-cache-ht ckey #f))
-                             (ts    (if ctok
-                                      (begin
-                                        (set! ls.tok-cache-hits-tot (fx+ ls.tok-cache-hits-tot 1))
-                                        ctok)
-                                      (let ((enc (if first?
-                                                   (ics-session-encode-anchor-tokens sess txt)
-                                                   (model-session-encode-text sess txt))))
-                                        (set! ls.tok-cache-misses-tot (fx+ ls.tok-cache-misses-tot 1))
-                                        (hash-put! ls.section-tok-cache-ht ckey enc)
-                                        enc)))
-                             (tn    (length ts))
-                             (npos  (fx+ cur-pos tn)))
-                        (when (fx> tn 0)
-                          (with-six-law-oopp-context
-                            (lambda () (model-session-prefill-delta! sess (%list->s32 ts) npos))
-                            verify-track: +six-law-track-flat-strict-zero-ulp+
-                            capturing-emmu-slab?: #t))
-                        (let ((gslot (if (and has-gdn? pool (fx> npos 0))
-                                       (gdn-pool-alloc-and-snapshot! pool -1 1 0)
-                                       -1)))
-                          (set! toks-acc (append toks-acc ts))
-                          (set! cur-pos npos)
-                          (set! pf-spent (fx+ pf-spent tn))
-                          (set! new-ent
-                            (cons (make-folded-cut-prefix-entry sid fmsk dig ls.corpus-epoch npos gslot) new-ent)))
-                        (lp (cdr xs) #f))))
+                  (let ((batch-toks '()) (sec-n (length rem-d)))
+                    (let lp ((xs rem-d) (first? (fx= lcp 0)))
+                      (when (pair? xs)
+                        (let* ((sv    (:- (car xs) :vector))
+                               (sid   (:- (vector-ref sv 0) :string))
+                               (fmsk  (:- (vector-ref sv 1) :fixnum))
+                               (dig   (:- (vector-ref sv 2) :integer))
+                               (txt   (:- (vector-ref sv 5) :string))
+                               (ckey  (sf-tok-cache-key sid fmsk dig ls.corpus-epoch first?))
+                               (ctok  (hash-ref ls.section-tok-cache-ht ckey #f))
+                               (ts    (if ctok
+                                        (begin (set! ls.tok-cache-hits-tot (fx+ ls.tok-cache-hits-tot 1)) ctok)
+                                        (let ((enc (if first? (ics-session-encode-anchor-tokens sess txt)
+                                                       (model-session-encode-text sess txt))))
+                                          (set! ls.tok-cache-misses-tot (fx+ ls.tok-cache-misses-tot 1))
+                                          (hash-put! ls.section-tok-cache-ht ckey enc) enc)))
+                               (tn    (length ts))
+                               (npos  (fx+ cur-pos tn)))
+                          (if (and (not has-gdn?) (fx>= sec-n 2))
+                            (when (fx> tn 0) (set! batch-toks (append batch-toks ts)))
+                            (when (fx> tn 0)
+                              (with-six-law-oopp-context
+                                (lambda () (model-session-prefill-delta! sess (%list->s32 ts) npos))
+                                verify-track: +six-law-track-flat-strict-zero-ulp+ capturing-emmu-slab?: #t)))
+                          (let ((gslot (if (and has-gdn? pool (fx> npos 0)) (gdn-pool-alloc-and-snapshot! pool -1 1 0) -1)))
+                            (set! toks-acc (append toks-acc ts)) (set! cur-pos npos) (set! pf-spent (fx+ pf-spent tn))
+                            (set! new-ent (cons (make-folded-cut-prefix-entry sid fmsk dig ls.corpus-epoch npos gslot) new-ent)))
+                          (lp (cdr xs) #f))))
+                    (when (and (pair? batch-toks)
+                               (nd8-pure-attn-cut-coalesce-admissible? has-gdn? sec-n (length batch-toks) lcp-pos (gpu-prog-max-seq prog)))
+                      (with-six-law-oopp-context
+                        (lambda () (model-session-prefill-delta! sess (%list->s32 batch-toks) cur-pos))
+                        verify-track: +six-law-track-flat-strict-zero-ulp+ capturing-emmu-slab?: #t)))
                   (let* ((final-e (reverse new-ent))
                          (tip-sl  (if (pair? final-e)
                                     (folded-cut-prefix-entry-gdn-slot-id

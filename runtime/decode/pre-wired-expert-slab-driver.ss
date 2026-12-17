@@ -17,7 +17,7 @@
                  host-uma-weight-profile-active-working-set-mib)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/holographic-residency-corouting
-        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
+        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv :tao3k/kontinuum/std/lease/tight-causality-cold-convergence :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "pre-wired-transient-staging.ss"
@@ -362,18 +362,9 @@
          (cnts   (make-s32vector E 0))
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
     (let-values (((zw cd rp re ren? pfp)
-                  (if fused?
-                    (let ((tight-def? (and (fx> cap 0) (fx< cap +nd3-tight-env-cap-threshold+)
-                                           (fx= (current-nd5-prefix-union-cap-override) 0)
-                                           (fx= (current-nd5-spine-adj-window) +nd5-spine-adj-window+)
-                                           (current-nd5-verify-exact?))))
-                      (if tight-def?
-                        (parameterize ((current-nd5-spine-adj-window +nd7-tight-spine-adj-window+)
-                                       (current-nd5-verify-exact? #f)
-                                       (current-nd5-prefix-union-cap-override (nd7-tight-prefix-union-cap cap sc)))
-                          (nd5-prune-causal-fused-envelope-batch! B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) cap sc (hr-default-k-min K) sp-row (current-nd3-spine-mask)))
-                        (nd5-prune-causal-fused-envelope-batch! B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) cap sc (hr-default-k-min K) sp-row (current-nd3-spine-mask))))
-                    (belady-prune-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) pf? 1))))
+                  (nd8-dispatch-tight-moe-batch-prune!
+                    pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv)
+                    liveh cap sc fused? pf? sp-row (current-nd3-spine-mask))))
       (%hr-record-stats! drv zw cd rp re pfp)
       (when ren?
         (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)

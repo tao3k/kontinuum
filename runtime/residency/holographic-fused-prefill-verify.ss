@@ -29,8 +29,12 @@
         :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv
         :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
         :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
+        :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-be-env-cap)
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.)
@@ -264,8 +268,8 @@
   (when (and (not warm-hit?) (pair? ranked) (not enable-thinking?) (not has-ple?))
     (let* ((c-strs   (nd-style-lifter-synthesize-candidates
                        lifter enable-thinking? ranked +nd5-max-cold-seed-candidates+))
-           ;; `ND-6c`/`ND-7b`: Derive bounded `<= 8` head-trimmed & separator-triad BPE-clean sub-slices!
-           (sub-strs (nd7-derive-cold-subslice-strings c-strs +nd6-max-cold-subslice-seeds+))
+           ;; `ND-6c`/`ND-7b`/`ND-8c`: Derive bounded `<= 8` Title-Case & delimiter-balanced BPE-clean sub-slices!
+           (sub-strs (nd8-derive-cold-subslice-strings c-strs +nd6-max-cold-subslice-seeds+))
            (cnt      (length sub-strs))
            (rk-n     (length ranked)))
       (when (nd6-cold-subslice-admissible?
@@ -307,12 +311,6 @@
     (suffix-drafter-reset! (epistemic-wave-session-suffix-drv ws))
     (pb-session-seed-tokens! ws s32)
     (set! (epistemic-chat-driver-drafter-seeded? drv) #t)
-    (unless (fp-session-memo-psos-warmed? memo)
-      (epistemic-session-warmup-decode-psos!
-        (model-session-graph sess)
-        (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv drv))
-        '(1 2 4 8 16))
-      (set! (fp-session-memo-psos-warmed? memo) #t))
     (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
       (when (epistemic-context-wave-bridge? ecb)
         (let ((dom (ics-tenant-scope-domain-id tenant)))
@@ -472,8 +470,13 @@
                                  (qlp (cdr xs) (fx+ i 1))))
                              (values q-len 0 #f #f))
                            (let* ((allow-tr? (not has-rec?))
+                                  (pdrv      (pre-wired-expert-slab-driver-for-prog prog))
+                                  (env-cap   (if (pre-wired-expert-slab-driver? pdrv)
+                                               (pre-wired-expert-slab-driver-be-env-cap pdrv)
+                                               0))
+                                  (eff-cap   (nd8-cold-fpv-effective-node-cap allow-tr? env-cap q-len))
                                   (tree-cap  (if allow-tr?
-                                               (fxmax cbudget (fxmax 0 (fx- +fp-max-fused-nodes+ q-len)))
+                                               (fxmax cbudget (fxmax 0 (fx- eff-cap q-len)))
                                                cbudget))
                                   (c-strs    (nd-style-lifter-synthesize-candidates
                                                lifter enable-thinking? ranked (if allow-tr? 4 1)))
@@ -485,7 +488,7 @@
                              (let-values (((nb dn tr?)
                                            (nd-build-cold-fpv-plan!
                                              q-toks c-tlists v-toks v-pars
-                                             (fxmin +fp-max-fused-nodes+ (fx+ q-len tree-cap))
+                                             (fxmin eff-cap (fx+ q-len tree-cap))
                                              allow-tr?)))
                                (values nb dn tr? (fx> dn 0)))))))
                       (else
@@ -514,6 +517,9 @@
               (when (and super32-bank-opt (certified-super32-bank? super32-bank-opt) (fx> tot-p 32))
                 (certified-super32-bank-sync-full! (:- super32-bank-opt certified-super32-bank) tot-p))
               (let ((qpf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
+                (when (nd8-lazy-pso-warmup-required? (fp-session-memo-psos-warmed? memo) #f)
+                  (epistemic-session-warmup-decode-psos! prog tenc '(1 4 8))
+                  (set! (fp-session-memo-psos-warmed? memo) #t))
                 (set! (epistemic-chat-driver-cur-tok drv) last-tk)
                 (let-values (((rtxt rids dms _nan) (epistemic-chat-generate-turn! drv max-tokens)))
                   (when (trace-jit-wave-bridge? tjb)
@@ -604,6 +610,10 @@
                               (nd-style-lifter-observe-turn! lifter enable-thinking? ranked ftxt))
                             (values ftxt emit-ids q-share d-share))
                           (begin
+                            ;; `ND-8d`: Demand-driven PSO warmup only when entering multi-wave tail decode!
+                            (when (nd8-lazy-pso-warmup-required? (fp-session-memo-psos-warmed? memo) #f)
+                              (epistemic-session-warmup-decode-psos! prog tenc '(1 4 8))
+                              (set! (fp-session-memo-psos-warmed? memo) #t))
                             ;; Continue remaining answer tokens seamlessly with `epistemic-chat-generate-turn!`!
                             (set! (epistemic-chat-driver-cur-tok drv)
                               (if (fx> emit-n 0) (s32vector-ref rep-s32 (fx- emit-n 1)) last-tk))
