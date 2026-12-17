@@ -30,7 +30,8 @@
 ;;; ZERO I/O, ZERO C/FFI, ZERO `eval`, ZERO raw `box`.
 
 (import (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/std/contracts/objects)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice)
 
 (export
   +sf-max-foldable-blocks+
@@ -58,11 +59,12 @@
 ;; ============================================================================
 
 (defstruct org-fold-segment
-  ((kind      : :symbol)   ;; 'spine | 'drawer | 'plain-list | 'src-block | 'table
-   (block-idx : :fixnum)   ;; `-1` for `'spine`, `0..M-1` for foldable child blocks
-   (text      : :string)   ;; exact original UTF-8 lines including `\n`
-   (byte-len  : :fixnum)
-   (terms-ht  : :t))       ;; hash-table `normalized-term -> #t` (for foldable blocks)
+  ((kind          : :symbol)   ;; 'spine | 'drawer | 'plain-list | 'plain-list-caption | 'src-block | 'table
+   (block-idx     : :fixnum)   ;; `-1` for `'spine`, `0..M-1` for foldable child blocks
+   (text          : :string)   ;; exact original UTF-8 lines including `\n`
+   (byte-len      : :fixnum)
+   (terms-ht      : :t)        ;; hash-table `normalized-term -> #t` (for foldable blocks)
+   (list-group-id : :fixnum))  ;; `-1` for standalone blocks; `>= 0` for `ND-6a` granular list sibling groups
   transparent: #t
   final: #t)
 
@@ -286,15 +288,16 @@
          (segs-rev '())
          (spine-buf '())
          (blk-idx  0)
+         (next-grp 0)
          (has-prose? #f)
          (content-mask 0))
     (def (flush-spine!)
       (when (pair? spine-buf)
         (let ((tx (%concat-strings (reverse spine-buf))))
           (set! segs-rev
-            (cons (make-org-fold-segment 'spine -1 tx (%utf8-len tx) #f) segs-rev))
+            (cons (make-org-fold-segment 'spine -1 tx (%utf8-len tx) #f -1) segs-rev))
           (set! spine-buf '()))))
-    (def (emit-fold-block! kind slice-lines)
+    (def (emit-fold-block! kind slice-lines (grp-id : :fixnum := -1))
       (if (fx>= blk-idx +sf-max-foldable-blocks+)
         ;; Fail-closed cap: keep overflow blocks verbatim in spine!
         (for-each (lambda (ln) (set! spine-buf (cons ln spine-buf))) slice-lines)
@@ -304,10 +307,10 @@
                 (ht (make-hash-table))
                 (bi blk-idx))
             (%index-terms-into-ht! tx ht)
-            (when (memq kind '(plain-list src-block table))
+            (when (memq kind '(plain-list plain-list-caption src-block table))
               (set! content-mask (fxior content-mask (fxarithmetic-shift-left 1 bi))))
             (set! segs-rev
-              (cons (make-org-fold-segment kind bi tx (%utf8-len tx) ht) segs-rev))
+              (cons (make-org-fold-segment kind bi tx (%utf8-len tx) ht grp-id) segs-rev))
             (set! blk-idx (fx+ blk-idx 1))))))
     (let lp ((i 0))
       (when (fx< i n-lines)
@@ -357,17 +360,38 @@
                    (lp j)))))
 
             ;; 4. Org Plain-List (`- ...` / `+ ` / `1. `, optionally with immediate caption line)
+            ;; `ND-6a`: Large plain-lists (`N > 8` items) partition losslessly into sibling
+            ;; chunks (`<= +sf-max-foldable-blocks+`) for Shannon self-information selective unfold!
             ((or (%plain-list-line? tr)
                  (and (%list-caption-line? tr)
                       (fx< (fx+ i 1) n-lines)
                       (%plain-list-line? (vector-ref tvec (fx+ i 1)))))
-             (let* ((start-acc (if (%plain-list-line? tr) '() (list ln)))
+             (let* ((cap-line  (if (%plain-list-line? tr) #f ln))
                     (start-j   (if (%plain-list-line? tr) i (fx+ i 1))))
-               (let collect ((j start-j) (acc start-acc))
+               (let collect ((j start-j) (items-rev '()))
                  (if (and (fx< j n-lines) (%plain-list-line? (vector-ref tvec j)))
-                   (collect (fx+ j 1) (cons (vector-ref lvec j) acc))
-                   (begin
-                     (emit-fold-block! 'plain-list (reverse acc))
+                   (collect (fx+ j 1) (cons (vector-ref lvec j) items-rev))
+                   (let* ((items     (reverse items-rev))
+                          (item-n    (length items))
+                          (rem-slots (fxmax 0 (fx- +sf-max-foldable-blocks+ blk-idx)))
+                          (cap-cost  (if cap-line 1 0))
+                          (avail     (fxmax 0 (fx- rem-slots cap-cost)))
+                          (chunks    (nd6-list-chunk-count item-n avail)))
+                     (if (and (fx>= chunks 2) (fx> item-n +nd6-min-list-split-items+))
+                       (let ((gid   next-grp)
+                             (csz   (nd6-list-chunk-size item-n chunks)))
+                         (set! next-grp (fx+ next-grp 1))
+                         (when cap-line
+                           (emit-fold-block! 'plain-list-caption (list cap-line) gid))
+                         (let chunk-lp ((rem items))
+                           (when (pair? rem)
+                             (let take ((xs rem) (k 0) (acc '()))
+                               (if (or (null? xs) (fx>= k csz))
+                                 (begin
+                                   (emit-fold-block! 'plain-list (reverse acc) gid)
+                                   (chunk-lp xs))
+                                 (take (cdr xs) (fx+ k 1) (cons (car xs) acc)))))))
+                       (emit-fold-block! 'plain-list (if cap-line (cons cap-line items) items) -1))
                      (lp j))))))
 
             ;; 5. Verbatim Spine (headline or declarative prose paragraph)
@@ -450,7 +474,19 @@
            ((hash-key? bht (car xs)) #t)
            (else (lp (cdr xs)))))))
 
-;; Compute zero-silent-omission `unfold-mask` (`SF-1a` + `SF-1b`).
+(def (%count-terms-overlap-ht (qterms : :list) (bht : :t)) => :fixnum
+  (if (not (hash-table? bht))
+    0
+    (let lp ((xs qterms) (c 0))
+      (if (null? xs)
+        c
+        (lp (cdr xs) (if (hash-key? bht (car xs)) (fx+ c 1) c))))))
+
+;; Compute zero-silent-omission `unfold-mask` (`SF-1a` + `SF-1b` + `ND-6a`).
+;; For granular sibling plain-list groups (`list-group-id >= 0`, `M >= 2`),
+;; computes per-term sibling frequency `df(t)`: selective terms (`1 <= df(t) < M`,
+;; `I(t) = log2(M/df(t)) > 0`) unfold matching sibling chunks while pruning
+;; universal noise (`df == M`); when no term is selective, fails closed to all matches.
 ;; Returns `(values unfold-mask unfolded-count auto-triggered? prose-guarded?)`.
 (def (sf-compute-unfold-mask (sec-index : org-folded-section-index)
                              (query-terms : :list)
@@ -465,14 +501,59 @@
                      (else 0)))
              (auto? #f))
         (unless force-all?
-          (for-each
-            (lambda (seg)
-              (using (s seg :- org-fold-segment)
-                (when (and (fx>= s.block-idx 0)
-                           (%terms-overlap-ht? query-terms s.terms-ht))
-                  (set! mask (fxior mask (fxarithmetic-shift-left 1 s.block-idx)))
-                  (set! auto? #t))))
-            idx.segments))
+          (let ((grp-siblings (make-hash-table-eq))
+                (grp-captions (make-hash-table-eq)))
+            (for-each
+              (lambda (seg)
+                (using (s seg :- org-fold-segment)
+                  (cond
+                    ((fx< s.block-idx 0) (void))
+                    ((and (eq? s.kind 'plain-list) (fx>= s.list-group-id 0))
+                     (hash-put! grp-siblings s.list-group-id
+                                (cons s (hash-ref grp-siblings s.list-group-id '()))))
+                    ((and (eq? s.kind 'plain-list-caption) (fx>= s.list-group-id 0))
+                     (hash-put! grp-captions s.list-group-id s))
+                    (else
+                     (when (%terms-overlap-ht? query-terms s.terms-ht)
+                       (set! mask (fxior mask (fxarithmetic-shift-left 1 s.block-idx)))
+                       (set! auto? #t))))))
+              idx.segments)
+            ;; `ND-6a`: Resolve each granular sibling list group under Shannon self-information!
+            (hash-for-each
+              (lambda (gid sibs)
+                (let* ((m-sibs (length sibs))
+                       (sel-terms
+                         (let lp ((qt query-terms) (acc '()))
+                           (if (null? qt)
+                             acc
+                             (let* ((t  (car qt))
+                                    (df (let cnt ((xs sibs) (c 0))
+                                          (if (null? xs)
+                                            c
+                                            (let ((ht (org-fold-segment-terms-ht (:- (car xs) org-fold-segment))))
+                                              (cnt (cdr xs) (if (and (hash-table? ht) (hash-key? ht t)) (fx+ c 1) c)))))))
+                               (lp (cdr qt) (if (nd6-term-is-selective? df m-sibs) (cons t acc) acc))))))
+                       (sel-cnt (length sel-terms))
+                       (any-unfolded? #f))
+                  (for-each
+                    (lambda (seg)
+                      (using (s seg :- org-fold-segment)
+                        (let ((sel-hits (%count-terms-overlap-ht sel-terms s.terms-ht))
+                              (any-hits (%count-terms-overlap-ht query-terms s.terms-ht)))
+                          (when (nd6-sibling-chunk-unfold? #f prose-guard? sel-cnt sel-hits any-hits)
+                            (set! mask (fxior mask (fxarithmetic-shift-left 1 s.block-idx)))
+                            (when (or (fx> sel-hits 0) (fx> any-hits 0))
+                              (set! auto? #t))
+                            (set! any-unfolded? #t)))))
+                    sibs)
+                  (let ((cap (hash-ref grp-captions gid #f)))
+                    (when cap
+                      (using (cs cap :- org-fold-segment)
+                        (let ((cap-hit? (%terms-overlap-ht? query-terms cs.terms-ht)))
+                          (when (or any-unfolded? cap-hit? prose-guard?)
+                            (set! mask (fxior mask (fxarithmetic-shift-left 1 cs.block-idx)))
+                            (when cap-hit? (set! auto? #t)))))))))
+              grp-siblings)))
         (let ((cnt (let lp ((b 0) (c 0))
                      (if (fx>= b idx.total-blocks) c
                        (lp (fx+ b 1) (if (%mask-bit? mask b) (fx+ c 1) c))))))

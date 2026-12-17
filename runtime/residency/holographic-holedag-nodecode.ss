@@ -29,6 +29,7 @@
         :tao3k/kontinuum/std/lease/holedag-mcone-nodecode-closure
         :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
+        :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves
@@ -37,9 +38,9 @@
         (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
                  mimo-coalescer-run-continuous-queue!
                  mimo-queue-report-request-tokens
-                 mimo-queue-report-decode-waves
+                 mimo-queue-report-waves-total
                  mimo-queue-report-total-gen-tokens
-                 mimo-queue-report-decode-ms
+                 mimo-queue-report-elapsed-ms
                  mimo-queue-report-nan-count)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
@@ -231,8 +232,9 @@
                                     (txt  (model-session-decode-tokens->string sess tids)))
                                (lp (cdr xs) (fx+ i 1) (cons (list hid txt tids) acc))))))
                    (iso? (%restore-cut-and-verify! csess))
-                   (dms  (fl+ fold-ms (flmax 0.01 (mimo-queue-report-decode-ms qrep))))
-                   (wvs  (fx+ (if (fl> fold-ms 0.0) 1 0) (mimo-queue-report-decode-waves qrep)))
+                   ;; `ND-6d`: Honest total GPU wave & wall accounting (zero hidden stem-tail waves!).
+                   (dms  (fl+ fold-ms (flmax 0.01 (mimo-queue-report-elapsed-ms qrep))))
+                   (wvs  (nd6-honest-mcone-total-waves (fl> fold-ms 0.0) (mimo-queue-report-waves-total qrep)))
                    (toks (mimo-queue-report-total-gen-tokens qrep))
                    (nans (mimo-queue-report-nan-count qrep)))
               (values outs wvs toks dms nans iso? 0))))
@@ -514,7 +516,7 @@
                                      enable-folding?: enable-folding?
                                      stale-in-cut: stale-in-cut))
                              (w1   (%ws-total-waves ws))
-                             (dw   (fxmax 0 (fx- w1 w0)))
+                             (dw   (nd6-monotonic-wave-delta w0 w1))
                              (txt  (epistemic-causal-cut-query-report-reply-text qrep))
                              (ntk  (epistemic-causal-cut-query-report-gen-tokens qrep))
                              (dms  (epistemic-causal-cut-query-report-decode-ms qrep))

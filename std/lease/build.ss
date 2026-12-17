@@ -25,6 +25,7 @@
         "tight-moe-shared-cut-nodecode"
         "dependent-tier-fpv-and-zero-spill-moe"
         "hotcore-invariant-prefix-and-cold-fpv"
+        "granular-list-fold-and-cold-subslice"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

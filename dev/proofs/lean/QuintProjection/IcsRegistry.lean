@@ -56,12 +56,13 @@ import QuintProjection.IcsHoleDagMconeNodecodeClosureSpec
 import QuintProjection.IcsTightMoeSharedCutNodecodeSpec
 import QuintProjection.IcsDependentTierFpvAndZeroSpillMoeSpec
 import QuintProjection.IcsHotCoreInvariantPrefixAndColdFpvSpec
+import QuintProjection.IcsGranularListFoldAndColdSubsliceSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (57/57 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (58/58 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -296,6 +297,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_hotcore_invariant_prefix_and_cold_fpv_spec.qnt"
       "ics_hotcore_invariant_prefix_and_cold_fpv_spec"
-      (fun _ => IcsHotCoreInvariantPrefixAndColdFpv.artifact) ]
+      (fun _ => IcsHotCoreInvariantPrefixAndColdFpv.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_granular_list_fold_and_cold_subslice_spec.qnt"
+      "ics_granular_list_fold_and_cold_subslice_spec"
+      (fun _ => IcsGranularListFoldAndColdSubslice.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

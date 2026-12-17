@@ -27,6 +27,7 @@
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
         :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
         :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv
+        :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
@@ -145,13 +146,15 @@
    (seeded-tenant-id   : :integer)
    (seeded-clauses     : :list)
    (drafter-seed-hits  : :fixnum)
-   ;; `ND-5d` Defeat-Fenced Grounded Candidate Cold-Tail Drafter Pre-Seeding
-   (cold-drafter-seeds : :fixnum))
+   ;; `ND-5d` / `ND-6b` / `ND-6c`: Cold-Tail BPE Sub-Slice Seeding & Prompt Novelty Guard
+   (cold-drafter-seeds     : :fixnum)
+   (cold-subslice-seeds    : :fixnum)
+   (embedded-novelty-skips : :fixnum))
   transparent: #t
   final: #t)
 
 (def (fp-session-memo-create (live-epoch : :fixnum := 1)) => fp-session-memo
-  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0 0))
+  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0 0 0 0))
 
 ;; Strict `FP-1d` / `ND-4d` epoch-bump flush: zero stale BPE, focal-fact, or drafter cut-seed!
 (def (fp-session-memo-flush-epoch! (m : fp-session-memo) (new-epoch : :fixnum)) => :void
@@ -255,14 +258,17 @@
        (memo : fp-session-memo) sess (ws : epistemic-wave-session)
        (lifter : nd-style-lifter) (corpus-epoch : :fixnum)
        (enable-thinking? : :boolean) (has-ple? : :boolean)
-       (warm-hit? : :boolean) (ranked : :list)
+       (warm-hit? : :boolean) (ranked : :list) (embedded-val-cnt : :fixnum)
        (q-toks : :list) (last-tk : :fixnum) (eos-ids : :list) (max-tokens : :fixnum)) => :void
   (when (and (not warm-hit?) (pair? ranked) (not enable-thinking?) (not has-ple?))
-    (let* ((c-strs (nd-style-lifter-synthesize-candidates
-                     lifter enable-thinking? ranked +nd5-max-cold-seed-candidates+))
-           (cnt    (length c-strs)))
-      (when (nd5-cold-drafter-seed-admissible?
-              warm-hit? 0 enable-thinking? has-ple? #t #t cnt #t)
+    (let* ((c-strs   (nd-style-lifter-synthesize-candidates
+                       lifter enable-thinking? ranked +nd5-max-cold-seed-candidates+))
+           ;; `ND-6c`: Derive bounded `<= 8` head-trimmed & period-boundary BPE-clean sub-slices!
+           (sub-strs (nd6-derive-cold-subslice-strings c-strs +nd6-max-cold-subslice-seeds+))
+           (cnt      (length sub-strs))
+           (rk-n     (length ranked)))
+      (when (nd6-cold-subslice-admissible?
+              warm-hit? enable-thinking? has-ple? #t #t 0 rk-n embedded-val-cnt cnt)
         (let ((mbp (epistemic-wave-session-mb-pool ws))
               (sxd (epistemic-wave-session-suffix-drv ws))
               (sep (if (pair? eos-ids) (:- (car eos-ids) :fixnum) 0))
@@ -276,10 +282,12 @@
                   (let ((seq (cons last-tk (append ct (list sep)))))
                     (suffix-drafter-seed-tokens! sxd seq)
                     (mb-pool-seed-tokens! mbp seq)))))
-            c-strs)
+            sub-strs)
           (mb-pool-sync-ring-tail! mbp (%list->s32 q-toks))
           (set! (fp-session-memo-cold-drafter-seeds memo)
-            (fx+ (fp-session-memo-cold-drafter-seeds memo) 1))))))
+            (fx+ (fp-session-memo-cold-drafter-seeds memo) 1))
+          (set! (fp-session-memo-cold-subslice-seeds memo)
+            (fx+ (fp-session-memo-cold-subslice-seeds memo) cnt))))))
   (void))
 
 (def (%seed-all-drafters-before-wave!
@@ -399,7 +407,11 @@
                                                       (hash-ref proj-ht fid (hash-ref raw-text-by-id fid ""))))
                                             f-ids)))
                        (nd-extract-grounded-clauses ten-id nd-fspecs))))
-         (ranked   (nd-rank-clauses-for-query all-cl (%strip-wire-role-prefix prompt-text) 3)))
+         (clean-q  (%strip-wire-role-prefix prompt-text))
+         (ranked   (nd-rank-clauses-for-query all-cl clean-q 3))
+         (emb-cnt  (nd6-count-embedded-values-in-prompt
+                     clean-q (map (lambda (c) (nd-grounded-clause-val-phrase (:- c nd-grounded-clause))) ranked)))
+         (novel?   (nd6-cold-fpv-prompt-novelty-admissible? (length ranked) emb-cnt)))
     (%seed-all-drafters-before-wave!
       memo drv corpus-epoch cut-digest ten-id cut-tokens q-toks prompt-text
       tenant cplan proj-ht raw-text-by-id th-pr th-del same-cut? all-cl)
@@ -436,15 +448,22 @@
                              (s32vector-set! v-pars idx (fx- idx 1)))))
                        (values (fx+ q-len warm-n) warm-n #f #f))
                       ((and (fx>= q-len 2) (fx> max-d 0) (not enable-thinking?) (not has-ple?))
-                       (let ((cbudget (nd-cold-draft-budget
-                                        (length ranked) (nd-style-lifter-miss-streak lifter) max-d #f)))
+                       (let ((cbudget (if (and (pair? ranked) (not novel?))
+                                        0
+                                        (nd-cold-draft-budget
+                                          (length ranked) (nd-style-lifter-miss-streak lifter) max-d #f))))
                          (if (fx<= cbudget 0)
                            (begin
-                             (if (null? ranked)
-                               (set! (nd-style-lifter-ungrounded-skips lifter)
-                                 (fx+ (nd-style-lifter-ungrounded-skips lifter) 1))
-                               (set! (nd-style-lifter-breaker-skips lifter)
-                                 (fx+ (nd-style-lifter-breaker-skips lifter) 1)))
+                             (cond
+                               ((null? ranked)
+                                (set! (nd-style-lifter-ungrounded-skips lifter)
+                                  (fx+ (nd-style-lifter-ungrounded-skips lifter) 1)))
+                               ((not novel?)
+                                (set! (fp-session-memo-embedded-novelty-skips memo)
+                                  (fx+ (fp-session-memo-embedded-novelty-skips memo) 1)))
+                               (else
+                                (set! (nd-style-lifter-breaker-skips lifter)
+                                  (fx+ (nd-style-lifter-breaker-skips lifter) 1))))
                              (let qlp ((xs q-toks) (i 0))
                                (when (pair? xs)
                                  (s32vector-set! v-toks i (:- (car xs) :fixnum))
@@ -556,12 +575,12 @@
                         (when (trace-jit-wave-bridge? tjb)
                           (trace-jit-bridge-observe-committed!
                             (:- tjb trace-jit-wave-bridge) last-tk rep-s32 n-gen warm-hit? #f))
-                        ;; `ND-5d`: On cold turns needing tail waves, seed defeat-fenced grounded
-                        ;; candidates into per-turn drafters BEFORE observing `emit-ids`!
+                        ;; `ND-5d` / `ND-6c`: On cold turns needing tail waves, seed defeat-fenced
+                        ;; grounded BPE-clean sub-slices into per-turn drafters BEFORE observing `emit-ids`!
                         (unless done?
                           (%nd5-seed-cold-grounded-drafters!
                             memo sess ws lifter corpus-epoch enable-thinking? has-ple?
-                            warm-hit? ranked q-toks last-tk eos-ids max-tokens))
+                            warm-hit? ranked emb-cnt q-toks last-tk eos-ids max-tokens))
                         (let ((mbp (epistemic-wave-session-mb-pool ws))
                               (sxd (epistemic-wave-session-suffix-drv ws))
                               (ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
@@ -620,7 +639,9 @@
       (closed-set-escapes  . ,(fp-session-memo-closed-set-escapes m))
       (memo-hits           . ,(fp-session-memo-memo-hits m))
       (memo-misses         . ,(fp-session-memo-memo-misses m))
-      (drafter-seed-hits   . ,(fp-session-memo-drafter-seed-hits m))
-      (cold-drafter-seeds  . ,(fp-session-memo-cold-drafter-seeds m))
-      (style-lifter        . ,(and (nd-style-lifter? lf)
-                                   (nd-style-lifter-stats (:- lf nd-style-lifter)))))))
+      (drafter-seed-hits      . ,(fp-session-memo-drafter-seed-hits m))
+      (cold-drafter-seeds     . ,(fp-session-memo-cold-drafter-seeds m))
+      (cold-subslice-seeds    . ,(fp-session-memo-cold-subslice-seeds m))
+      (embedded-novelty-skips . ,(fp-session-memo-embedded-novelty-skips m))
+      (style-lifter           . ,(and (nd-style-lifter? lf)
+                                      (nd-style-lifter-stats (:- lf nd-style-lifter)))))))

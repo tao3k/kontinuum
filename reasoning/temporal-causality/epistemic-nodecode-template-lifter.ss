@@ -17,7 +17,8 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/std/lease/full-line-nodecode-closure)
+        :tao3k/kontinuum/std/lease/full-line-nodecode-closure
+        :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice)
 
 (export (struct-out nd-grounded-clause) (struct-out nd-style-template) (struct-out nd-style-lifter)
         nd-extract-grounded-clauses nd-rank-clauses-for-query create-nd-style-lifter
@@ -463,6 +464,7 @@
     ((%find-sub s "\n" 0) 'newline)
     ((%find-sub s ";" 0)  'semi-space)
     ((%find-sub s "," 0)  'comma-space)
+    ((%find-sub s "." 0)  'period-space)
     ((%find-sub-ci s "and" 0) 'and-space)
     (else 'semi-space)))
 
@@ -480,6 +482,7 @@
     ((eq-space)    " = ")
     ((comma-space) ", ")
     ((semi-space)  "; ")
+    ((period-space) ". ")
     ((newline)     "\n")
     ((and-space)   " and ")
     (else          "; ")))
@@ -547,6 +550,9 @@
                           cmode kstyle kv-sep csep c2cas term))
                    (htk (list thinking? m prp?)))
               (hash-put! (nd-style-lifter-templates-ht lifter) htk tpl)
+              ;; `ND-6e`: Also populate polymorphic multi-clause bucket (`m >= 2`) for cross-arity cold hits!
+              (when (fx> m 2)
+                (hash-put! (nd-style-lifter-templates-ht lifter) (list thinking? 2 prp?) tpl))
               (set! (nd-style-lifter-lifted-count lifter)
                 (fx+ (nd-style-lifter-lifted-count lifter) 1))
               ;; Crystallizing a verified template rearms the ROI circuit breaker!
@@ -625,9 +631,11 @@
        (let* ((c0    (:- (car clauses) nd-grounded-clause))
               (prp?  (nd-grounded-clause-is-prop? c0))
               (htk   (list thinking? m prp?))
-              (hit   (hash-ref (nd-style-lifter-templates-ht lifter) htk #f))
+              (tht   (nd-style-lifter-templates-ht lifter))
+              (hit   (or (hash-ref tht htk #f)
+                         (and (fx>= m 2) (hash-ref tht (list thinking? 2 prp?) #f))))
               (ok?   (and (nd-style-template? hit)
-                          (nd-style-template-reusable?
+                          (nd6-multiclause-style-reusable?
                             (nd-style-template-model-fp hit) (nd-style-lifter-model-fp lifter)
                             (nd-style-template-tenant-id hit) (nd-style-lifter-tenant-id lifter)
                             (nd-style-template-arity hit) m
