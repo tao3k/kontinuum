@@ -9,7 +9,19 @@
         "./codec.ss"
         "./fast-rpc-wire.ss")
 
-(export encode-fast-rpc-health
+(declare (block) (standard-bindings) (extended-bindings))
+
+(export +frpc-max-u16+
+        +frpc-nonce-bytes+
+        +frpc-offheap-max-ports+
+        +frpc-offheap-max-host-bytes+
+        +frpc-idwr-min-options+
+        +frpc-idwr-max-options+
+        +frpc-idwr-max-conf-milli+
+        fast-rpc-opcode-known?
+        fast-rpc-idwr-decide-bounds-valid?
+        fast-rpc-encode-sealed?
+        encode-fast-rpc-health
         encode-fast-rpc-cancel-race
         encode-fast-rpc-fact-retract
         encode-fast-rpc-watch-probe
@@ -25,6 +37,55 @@
         encode-fast-rpc-flight-join
         encode-fast-rpc-draft-graft
         encode-fast-rpc-idwr-decide)
+
+(def +frpc-max-u16+                #xffff)
+(def +frpc-nonce-bytes+            32)
+(def +frpc-offheap-max-ports+      16)
+(def +frpc-offheap-max-host-bytes+ 255)
+(def +frpc-idwr-min-options+       2)
+(def +frpc-idwr-max-options+       20)
+(def +frpc-idwr-max-conf-milli+    1000)
+
+;; Load-time immutable O(1) opcode registry for lock-free multicore validation.
+(def +frpc-known-opcodes+
+  (let ((ht (make-hash-table-eq)))
+    (for-each
+      (lambda (op) (hash-put! ht op #t))
+      (list +frpc-op-health+
+            +frpc-op-cancel-race-epoch+
+            +frpc-op-fact-retract+
+            +frpc-op-watch-probe+
+            +frpc-op-step-ping+
+            +frpc-op-shm-slab-desc+
+            +frpc-op-expert-hint+
+            +frpc-op-reply-ok+
+            +frpc-op-reply-err+
+            +frpc-op-shm-slab-desc-batch+
+            +frpc-op-offheap-lane-hello+
+            +frpc-op-merkle-kv-probe+
+            +frpc-op-steal-branch+
+            +frpc-op-flight-join+
+            +frpc-op-draft-graft+
+            +frpc-op-idwr-decide+))
+    ht))
+
+(def (fast-rpc-opcode-known? op) => :boolean
+  (and (fixnum? op) (hash-ref +frpc-known-opcodes+ op #f) #t))
+
+(def (fast-rpc-idwr-decide-bounds-valid? (num-options : :fixnum)
+                                         (chosen-slot : :fixnum)
+                                         (conf-milli : :fixnum)) => :boolean
+  (and (fx>= num-options +frpc-idwr-min-options+)
+       (fx<= num-options +frpc-idwr-max-options+)
+       (fx>= chosen-slot 0)
+       (fx< chosen-slot num-options)
+       (fx>= conf-milli 0)
+       (fx<= conf-milli +frpc-idwr-max-conf-milli+)))
+
+(def (fast-rpc-encode-sealed?) => :boolean
+  (and (fx= (hash-length +frpc-known-opcodes+) 16)
+       (fast-rpc-opcode-known? +frpc-op-health+)
+       (fast-rpc-opcode-known? +frpc-op-idwr-decide+)))
 
 (def (encode-fast-rpc-health (actor-name : :string) (seqno : :fixnum := 0)
                              (flags : :fixnum := +frpc-flag-req+))
@@ -46,25 +107,32 @@
 (def (encode-fast-rpc-fact-retract (actor-name : :string) (auto-abort? : :boolean)
                                    (roots : :list) (seqno : :fixnum := 0)
                                    (flags : :fixnum := +frpc-flag-oneway+))
-  (let* ((rbs (map (lambda (r) (string->utf8 (:- r :string))) roots))
-         (nr  (length rbs))
-         (plen (let lp ((xs rbs) (acc 2))
-                 (if (null? xs) acc
-                     (let ((l (u8vector-length (:- (car xs) :u8vector))))
-                       (when (fx> l #xffff) (error "fact-retract root exceeds u16" l))
-                       (lp (cdr xs) (fx+ acc (fx+ 2 l))))))))
-    (when (fx> nr #xffff) (error "fact-retract root count exceeds u16" nr))
-    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-fact-retract+ flags seqno
-                                               (if auto-abort? 1 0) actor-name plen)))
-      (write-u16-be! buf off nr)
-      (let lp ((xs rbs) (pos (fx+ off 2)))
-        (unless (null? xs)
-          (let* ((b (:- (car xs) :u8vector))
-                 (l (u8vector-length b)))
-            (write-u16-be! buf pos l)
-            (when (fx> l 0) (subu8vector-move! b 0 l buf (fx+ pos 2)))
-            (lp (cdr xs) (fx+ pos (fx+ 2 l))))))
-      (cons 'framed buf))))
+  ;; Single pre-allocation pass: validate string roots, convert UTF-8 once,
+  ;; count entries, and compute exact payload length without redundant list walks.
+  (let lp ((xs roots) (rev '()) (nr 0) (plen 2))
+    (if (pair? xs)
+      (let ((r (car xs)))
+        (unless (string? r)
+          (error "fact-retract root must be a string" r))
+        (let* ((b (string->utf8 r))
+               (l (u8vector-length b)))
+          (when (fx> l +frpc-max-u16+)
+            (error "fact-retract root exceeds u16" l))
+          (let ((next-nr (fx+ nr 1)))
+            (when (fx> next-nr +frpc-max-u16+)
+              (error "fact-retract root count exceeds u16" next-nr))
+            (lp (cdr xs) (cons b rev) next-nr (fx+ plen (fx+ 2 l))))))
+      (let-values (((buf off) (%alloc-frpc-frame +frpc-op-fact-retract+ flags seqno
+                                                 (if auto-abort? 1 0) actor-name plen)))
+        (write-u16-be! buf off nr)
+        (let wp ((bs (reverse rev)) (pos (fx+ off 2)))
+          (unless (null? bs)
+            (let* ((b (:- (car bs) :u8vector))
+                   (l (u8vector-length b)))
+              (write-u16-be! buf pos l)
+              (when (fx> l 0) (subu8vector-move! b 0 l buf (fx+ pos 2)))
+              (wp (cdr bs) (fx+ pos (fx+ 2 l))))))
+        (cons 'framed buf)))))
 
 (def (encode-fast-rpc-watch-probe (actor-name : :string) (key : :string)
                                   (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-req+))
@@ -145,6 +213,9 @@
                                      (seqno : :fixnum := 0) (flags : :fixnum := +frpc-flag-oneway+))
   (when (or (fx<= count 0) (fx> count +shm-max-batch+))
     (error "shm-desc-batch count out of range" count))
+  (when (or (not (u64vector? entries-u64))
+            (fx< (u64vector-length entries-u64) (fx* count 4)))
+    (error "shm-desc-batch entries-u64 missing or too short" count))
   (let ((plen (fx+ +shm-batch-hdr-bytes+ (fx* count +shm-batch-entry-bytes+))))
     (let-values (((buf off) (%alloc-frpc-frame +frpc-op-shm-slab-desc-batch+ flags seqno 0
                                                actor-name plen)))
@@ -172,30 +243,42 @@
                                     (n-lanes : :fixnum) (nonce32 : :u8vector)
                                     (ports : :list := '()) (host-ip : :string := "")
                                     (seqno : :fixnum := 0) (frame-flags : :fixnum := +frpc-flag-req+))
-  (unless (fx= (u8vector-length nonce32) 32)
+  (unless (fx= (u8vector-length nonce32) +frpc-nonce-bytes+)
     (error "offheap-hello nonce must be 32 bytes" (u8vector-length nonce32)))
-  (let* ((np (length ports))
-         (hb (string->utf8 host-ip))
-         (hl (u8vector-length hb))
-         (plen (fx+ 48 (fx+ (fx* np 2) hl))))
-    (when (or (fx> np 16) (fx> hl 255))
-      (error "offheap-hello ports/host out of bounds" np hl))
-    (let-values (((buf off) (%alloc-frpc-frame +frpc-op-offheap-lane-hello+ frame-flags seqno 0
-                                               actor-name plen)))
-      (write-u64-be! buf off rekey-epoch)
-      (write-u16-be! buf (fx+ off 8) hflags)
-      (write-u16-be! buf (fx+ off 10) n-lanes)
-      (write-u16-be! buf (fx+ off 12) np)
-      (subu8vector-move! nonce32 0 32 buf (fx+ off 14))
-      (let lp ((p (fx+ off 46)) (xs ports))
-        (if (null? xs)
-          (begin
-            (write-u16-be! buf p hl)
-            (when (fx> hl 0) (subu8vector-move! hb 0 hl buf (fx+ p 2))))
-          (begin
-            (write-u16-be! buf p (:- (car xs) :fixnum))
-            (lp (fx+ p 2) (cdr xs)))))
-      (cons 'framed buf))))
+  (when (or (fx< n-lanes 0) (fx> n-lanes +frpc-max-u16+))
+    (error "offheap-hello n-lanes out of u16 bounds" n-lanes))
+  ;; Single pre-allocation pass counts ports and validates each u16 port bound.
+  (let ((np (let lp ((xs ports) (cnt 0))
+              (if (pair? xs)
+                (let ((pt (car xs)))
+                  (when (or (not (fixnum? pt)) (fx< pt 0) (fx> pt +frpc-max-u16+))
+                    (error "offheap-hello port out of u16 bounds" pt))
+                  (let ((next-cnt (fx+ cnt 1)))
+                    (when (fx> next-cnt +frpc-offheap-max-ports+)
+                      (error "offheap-hello ports/host out of bounds" next-cnt 0))
+                    (lp (cdr xs) next-cnt)))
+                cnt)))
+        (hb (string->utf8 host-ip)))
+    (let* ((hl (u8vector-length hb))
+           (plen (fx+ 48 (fx+ (fx* np 2) hl))))
+      (when (fx> hl +frpc-offheap-max-host-bytes+)
+        (error "offheap-hello ports/host out of bounds" np hl))
+      (let-values (((buf off) (%alloc-frpc-frame +frpc-op-offheap-lane-hello+ frame-flags seqno 0
+                                                 actor-name plen)))
+        (write-u64-be! buf off rekey-epoch)
+        (write-u16-be! buf (fx+ off 8) hflags)
+        (write-u16-be! buf (fx+ off 10) n-lanes)
+        (write-u16-be! buf (fx+ off 12) np)
+        (subu8vector-move! nonce32 0 +frpc-nonce-bytes+ buf (fx+ off 14))
+        (let lp ((p (fx+ off 46)) (xs ports))
+          (if (null? xs)
+            (begin
+              (write-u16-be! buf p hl)
+              (when (fx> hl 0) (subu8vector-move! hb 0 hl buf (fx+ p 2))))
+            (begin
+              (write-u16-be! buf p (:- (car xs) :fixnum))
+              (lp (fx+ p 2) (cdr xs)))))
+        (cons 'framed buf)))))
 
 (def (encode-fast-rpc-merkle-probe (actor-name : :string) (root32 : :u8vector)
                                    (count-or-match : :fixnum) kt
@@ -204,8 +287,10 @@
                                    (sample-hashes :? :t := #f)
                                    (seqno : :fixnum := 0)
                                    (frame-flags : :fixnum := +frpc-flag-req+))
-  (unless (fx= (u8vector-length root32) 32)
+  (unless (fx= (u8vector-length root32) +frpc-nonce-bytes+)
     (error "merkle-probe root32 must be 32 bytes" (u8vector-length root32)))
+  (when (and sample-idxs (not (u32vector? sample-idxs)))
+    (error "merkle-probe sample-idxs must be a u32vector" sample-idxs))
   (let* ((sc (if sample-idxs (u32vector-length sample-idxs) 0))
          (plen (fx+ +mkv-probe-hdr-bytes+ (fx* sc +mkv-probe-sample-bytes+))))
     (when (fx> sc +mkv-probe-max-samples+)
@@ -282,8 +367,15 @@
                                   (quant-mode : :fixnum) (status : :fixnum) (max-w : :fixnum)
                                   toks-u32 (nt-opt : :fixnum := -1)
                                   (seqno : :fixnum := 0) (frame-flags : :fixnum := +frpc-flag-req+))
+  (when (and toks-u32 (not (u32vector? toks-u32)))
+    (error "draft-graft toks-u32 must be a u32vector" toks-u32))
   (let ((nt (if (fx< nt-opt 0) (if toks-u32 (u32vector-length toks-u32) 0) nt-opt)))
-    (when (or (fx< nt 0) (fx> nt +dg-max-toks+)) (error "draft-graft n_toks out of range" nt))
+    (when (or (fx< nt 0) (fx> nt +dg-max-toks+))
+      (error "draft-graft n_toks out of range" nt))
+    (when (and (fx> nt 0)
+               (or (not toks-u32)
+                   (fx< (u32vector-length toks-u32) nt)))
+      (error "draft-graft toks-u32 shorter than n_toks" nt))
     (let-values (((buf off) (%alloc-frpc-frame +frpc-op-draft-graft+ frame-flags seqno 0
                                                actor-name (fx+ +dg-hdr-bytes+ (fx* nt 4)))))
       (write-u64-be! buf off model-digest)
@@ -304,8 +396,8 @@
                                   (num-options : :fixnum) (chosen-slot : :fixnum)
                                   (conf-milli : :fixnum) (profile-slot : :fixnum)
                                   (seqno : :fixnum := 0) (frame-flags : :fixnum := +frpc-flag-req+))
-  (when (or (fx< num-options 2) (fx> num-options 20))
-    (error "idwr-decide num-options out of [2, 20] bounds" num-options))
+  (unless (fast-rpc-idwr-decide-bounds-valid? num-options chosen-slot conf-milli)
+    (error "idwr-decide bounds violated" num-options chosen-slot conf-milli))
   (let-values (((buf off) (%alloc-frpc-frame +frpc-op-idwr-decide+ frame-flags seqno 0
                                              actor-name +idwr-rpc-wire-bytes+)))
     (write-u64-be! buf off state-digest)

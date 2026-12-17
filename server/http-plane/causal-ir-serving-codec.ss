@@ -26,6 +26,9 @@
   +cir-max-prose-chars+
   +cir-min-render-tokens+
   +cir-max-render-tokens+
+  +cir-max-kv-int-digits+
+  cir-precond-kind-known?
+  causal-ir-serving-codec-sealed?
   cir-sym
   cir-kleene-val
   cir-int
@@ -59,6 +62,31 @@
 (def +cir-max-prose-chars+  16384)
 (def +cir-min-render-tokens+   12)
 (def +cir-max-render-tokens+   32)
+(def +cir-max-kv-int-digits+   15)
+
+;; Load-time immutable O(1) lookup tables for lock-free multicore serving hot paths.
+(def +cir-kleene-string-lut+
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "true" 'true)
+    (hash-put! ht "false" 'false)
+    (hash-put! ht "unknown" 'unknown)
+    ht))
+
+(def +cir-valid-precond-kinds+
+  (let ((ht (make-hash-table-eq)))
+    (for-each
+      (lambda (k) (hash-put! ht k #t))
+      '(fact= derived no-open resource>= resource<= resource=))
+    ht))
+
+(def (cir-precond-kind-known? k) => :boolean
+  (and (symbol? k) (hash-ref +cir-valid-precond-kinds+ k #f) #t))
+
+(def (causal-ir-serving-codec-sealed?) => :boolean
+  (and (fx= (hash-length +cir-kleene-string-lut+) 3)
+       (fx= (hash-length +cir-valid-precond-kinds+) 6)
+       (cir-precond-kind-known? 'fact=)
+       (cir-precond-kind-known? 'resource>=)))
 
 (def (cir-sym x (fallback 'unknown))
   (cond
@@ -72,10 +100,8 @@
     ((eq? x #f) 'false)
     ((symbol? x) x)
     ((string? x)
-     (cond ((string=? x "true") 'true)
-           ((string=? x "false") 'false)
-           ((string=? x "unknown") 'unknown)
-           (else (string->symbol x))))
+     (or (hash-ref +cir-kleene-string-lut+ x #f)
+         (if (fx> (string-length x) 0) (string->symbol x) 'unknown)))
     (else x)))
 
 (def (cir-int x (default 0))
@@ -92,7 +118,7 @@
 
 (def (cir-parse-fact-pair x)
   (cond
-    ((and (list? x) (fx>= (length x) 2))
+    ((and (pair? x) (pair? (cdr x)))
      (cons (cir-sym (car x)) (cir-sym (cadr x))))
     ((hash-table? x)
      (cons (cir-sym (json-get x "subject")) (cir-sym (json-get x "pred"))))
@@ -131,7 +157,8 @@
   (if (not (hash-table? h))
     #f
     (let* ((id    (cir-sym (json-get h "id") 'unnamed-action))
-           (lbl   (or (and (string? (json-get h "label")) (json-get h "label")) (symbol->string id)))
+           (raw-l (json-get h "label"))
+           (lbl   (if (string? raw-l) raw-l (symbol->string id)))
            (rf    (let ((xs (json-get h "read_facts")))
                     (if (list? xs) (filter pair? (map cir-parse-fact-pair xs)) '())))
            (wf    (let ((xs (json-get h "write_facts")))
@@ -154,22 +181,30 @@
   (let lp ((a pfx) (b full))
     (cond ((null? a) #t) ((null? b) #f) ((fx= (car a) (car b)) (lp (cdr a) (cdr b))) (else #f))))
 
+(def (%ascii-fold-lower (c : :char)) => :fixnum
+  (let ((code (char->integer c)))
+    (if (and (fx>= code 65) (fx<= code 90))
+      (fx+ code 32)
+      code)))
+
+;; Zero-allocation case-insensitive substring scanner (eliminates dual heap downcase copies).
 (def (cir-str-find-ci (hay : :string) (needle : :string))
-  (let* ((h (string-downcase hay))
-         (n (string-downcase needle))
-         (hlen (string-length h))
-         (nlen (string-length n)))
+  (let ((hlen (string-length hay))
+        (nlen (string-length needle)))
     (if (or (fx= nlen 0) (fx> nlen hlen))
       #f
-      (let lp ((i 0))
-        (cond
-          ((fx> (fx+ i nlen) hlen) #f)
-          ((let eq? ((j 0))
-             (cond ((fx>= j nlen) #t)
-                   ((char=? (string-ref h (fx+ i j)) (string-ref n j)) (eq? (fx+ j 1)))
-                   (else #f)))
-           i)
-          (else (lp (fx+ i 1))))))))
+      (let ((limit (fx- hlen nlen)))
+        (let lp ((i 0))
+          (cond
+            ((fx> i limit) #f)
+            ((let eq? ((j 0))
+               (cond ((fx>= j nlen) #t)
+                     ((fx= (%ascii-fold-lower (string-ref hay (fx+ i j)))
+                           (%ascii-fold-lower (string-ref needle j)))
+                      (eq? (fx+ j 1)))
+                     (else #f)))
+             i)
+            (else (lp (fx+ i 1)))))))))
 
 (def (cir-str-contains-ci? (hay : :string) (needle : :string)) => :boolean
   (and (cir-str-find-ci hay needle) #t))
@@ -182,7 +217,11 @@
             (n (string-length s)))
         (let lp ((i start) (acc 0) (digs 0))
           (if (and (fx< i n) (char>=? (string-ref s i) #\0) (char<=? (string-ref s i) #\9))
-            (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- (char->integer (string-ref s i)) 48)) (fx+ digs 1))
+            (if (fx>= digs +cir-max-kv-int-digits+)
+              #f
+              (lp (fx+ i 1)
+                  (fx+ (fx* acc 10) (fx- (char->integer (string-ref s i)) 48))
+                  (fx+ digs 1)))
             (if (fx> digs 0) acc #f)))))))
 
 (def (cir-extract-user-prose obj)
@@ -190,9 +229,11 @@
         (rawp (and (hash-table? obj) (json-get obj "prompt"))))
     (cond
       ((and (list? msgs) (pair? msgs))
-       (let ((last-m (car (reverse msgs))))
-         (or (and (hash-table? last-m) (string? (json-get last-m "content")) (json-get last-m "content"))
-             "")))
+       ;; Zero-allocation tail walk instead of O(N) list reversal.
+       (let* ((last-m (let lp ((xs msgs))
+                        (if (null? (cdr xs)) (car xs) (lp (cdr xs)))))
+              (content (and (hash-table? last-m) (json-get last-m "content"))))
+         (if (string? content) content "")))
       ((string? rawp) rawp)
       (else ""))))
 
@@ -208,15 +249,27 @@
             first-tier
             (length (causal-dag-plan-conflict-set plan)))))
 
-(def (%intervals-monotonic? xs)
-  (let lp ((rest xs))
+;; Single-pass early-exit count + bi-temporal interval monotonicity check.
+;; Returns 'ok, 'overflow, or 'inverted without traversing past max-len.
+(def (%cir-check-list-and-intervals xs (max-len : :fixnum))
+  (let lp ((rest xs) (cnt 0))
     (cond
-      ((null? rest) #t)
+      ((null? rest) 'ok)
+      ((fx>= cnt max-len) 'overflow)
       ((hash-table? (car rest))
        (let ((vs (cir-int (json-get (car rest) "vt_start") 0))
              (ve (cir-int (json-get (car rest) "vt_end") 10000)))
-         (and (<= vs ve) (lp (cdr rest)))))
-      (else (lp (cdr rest))))))
+         (if (<= vs ve) (lp (cdr rest) (fx+ cnt 1)) 'inverted)))
+      (else (lp (cdr rest) (fx+ cnt 1))))))
+
+(def (%cir-list-exceeds? xs (max-len : :fixnum)) => :boolean
+  (if (let lp ((rest xs) (cnt 0))
+        (cond
+          ((null? rest) #f)
+          ((fx>= cnt max-len) #t)
+          (else (lp (cdr rest) (fx+ cnt 1)))))
+    #t
+    #f))
 
 ;; Fail-closed request payload bounds & bi-temporal interval firewall.
 ;; Returns `(values #t #f)` when admissible, or `(values #f reason-string)` when rejected.
@@ -227,39 +280,40 @@
     ((fx> (string-length user-prose) +cir-max-prose-chars+)
      (values #f "user prose exceeds causal_ir maximum length"))
     (else
-     (let ((eg (json-get cir "egress_cap"))
-           (fs (json-get cir "facts"))
-           (rs (json-get cir "retractions"))
-           (drs (json-get cir "derivation_rules"))
-           (dcs (json-get cir "diff_constraints"))
-           (acts (json-get cir "actions"))
-           (bws (json-get cir "belief_worlds"))
-           (sf (json-get cir "safety_floor"))
-           (lp (json-get cir "lifter_patch")))
+     (let* ((eg (json-get cir "egress_cap"))
+            (fs (json-get cir "facts"))
+            (rs (json-get cir "retractions"))
+            (drs (json-get cir "derivation_rules"))
+            (dcs (json-get cir "diff_constraints"))
+            (acts (json-get cir "actions"))
+            (bws (json-get cir "belief_worlds"))
+            (sf (json-get cir "safety_floor"))
+            (lp (json-get cir "lifter_patch"))
+            (lp-fs (and (hash-table? lp) (json-get lp "facts")))
+            (fs-st (if (list? fs) (%cir-check-list-and-intervals fs +cir-max-facts+) 'ok))
+            (rs-st (if (list? rs) (%cir-check-list-and-intervals rs +cir-max-retractions+) 'ok)))
        (cond
          ((and eg (or (not (real? eg)) (not (finite? eg)) (< eg 0.0)))
           (values #f "causal_ir egress_cap must be a finite non-negative number"))
-         ((and (list? fs) (fx> (length fs) +cir-max-facts+))
+         ((eq? fs-st 'overflow)
           (values #f "causal_ir facts exceed maximum bound"))
-         ((and (list? fs) (not (%intervals-monotonic? fs)))
+         ((eq? fs-st 'inverted)
           (values #f "causal_ir fact contains inverted bi-temporal interval (vt_start > vt_end)"))
-         ((and (list? rs) (fx> (length rs) +cir-max-retractions+))
+         ((eq? rs-st 'overflow)
           (values #f "causal_ir retractions exceed maximum bound"))
-         ((and (list? rs) (not (%intervals-monotonic? rs)))
+         ((eq? rs-st 'inverted)
           (values #f "causal_ir retraction contains inverted bi-temporal interval (vt_start > vt_end)"))
-         ((and (list? drs) (fx> (length drs) +cir-max-rules+))
+         ((and (list? drs) (%cir-list-exceeds? drs +cir-max-rules+))
           (values #f "causal_ir derivation_rules exceed maximum bound"))
-         ((and (list? dcs) (fx> (length dcs) +cir-max-constraints+))
+         ((and (list? dcs) (%cir-list-exceeds? dcs +cir-max-constraints+))
           (values #f "causal_ir diff_constraints exceed maximum bound"))
-         ((and (list? acts) (fx> (length acts) +cir-max-actions+))
+         ((and (list? acts) (%cir-list-exceeds? acts +cir-max-actions+))
           (values #f "causal_ir actions exceed maximum bound"))
-         ((and (list? bws) (fx> (length bws) +cir-max-belief-worlds+))
+         ((and (list? bws) (%cir-list-exceeds? bws +cir-max-belief-worlds+))
           (values #f "causal_ir belief_worlds exceed maximum bound"))
-         ((and (list? sf) (fx> (length sf) +cir-max-safety-floor+))
+         ((and (list? sf) (%cir-list-exceeds? sf +cir-max-safety-floor+))
           (values #f "causal_ir safety_floor exceeds maximum bound"))
-         ((and (hash-table? lp) (list? (json-get lp "facts"))
-               (or (fx> (length (json-get lp "facts")) +cir-max-facts+)
-                   (not (%intervals-monotonic? (json-get lp "facts")))))
+         ((and (list? lp-fs) (not (eq? (%cir-check-list-and-intervals lp-fs +cir-max-facts+) 'ok)))
           (values #f "causal_ir lifter_patch facts violate count or interval bounds"))
          (else
           (values #t #f)))))))

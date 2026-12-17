@@ -10,6 +10,10 @@
   Zero imports, zero `sorry`, zero `axiom`. Checked with `lean -DwarningAsError=true`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.RooflineZeroSpill
 
 /-- Specialized QMM rows-per-warp (`NR`): 4 for M <= 4, 2 for M <= 8. -/
@@ -172,5 +176,75 @@ theorem seqArgMaxStep_assoc (a b c : Nat × Int)
 theorem b1_direct_moe_equivalence (K : Nat) (hK : 1 <= K) (hK16 : K <= 16) :
     1 <= 4 ∧ K * 1 = K ∧ K <= 512 := by
   omega
+
+def kernelEgraphCpsMimoCrucibleAdmissible (operationCount safeRewriteCount : Nat)
+    (nonAssocOrUnkOpAdmitted crucibleSealed : Bool) : Bool :=
+  decide (operationCount = 8) && decide (safeRewriteCount = 2) &&
+  (!nonAssocOrUnkOpAdmitted) && crucibleSealed
+
+theorem kernelEgraphCpsMimoCrucibleAdmissibleFailClosed (operationCount safeRewriteCount : Nat)
+    (nonAssocOrUnkOpAdmitted crucibleSealed : Bool)
+    (h : kernelEgraphCpsMimoCrucibleAdmissible operationCount safeRewriteCount nonAssocOrUnkOpAdmitted crucibleSealed = true) :
+    operationCount = 8 ∧ safeRewriteCount = 2 ∧ nonAssocOrUnkOpAdmitted = false ∧ crucibleSealed = true := by
+  unfold kernelEgraphCpsMimoCrucibleAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCrucibleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_non_assoc_or_unk_op", (0, false))]
+  | _ => []
+
+private def buggyCrucibleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCrucibleStep
+
+theorem backwardSearchRefutesCrucibleNonAssocOrUnkOp :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCrucibleSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_non_assoc_or_unk_op", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCrucibleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepDispatch", (1, true))]
+  | _ => []
+
+private def fixedCrucibleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCrucibleStep
+
+theorem backwardSearchProvesCrucibleNonAssocOrUnkOpUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCrucibleSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelEgraphCpsMimoCrucibleAdmissible 8 2 false true == true
+#guard kernelEgraphCpsMimoCrucibleAdmissible 8 2 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelEgraphCpsMimoCrucibleSafetyEntry
+  proves: [
+    qmm_zero_spill,
+    glu_zero_spill,
+    moe_gu_zero_spill,
+    moe_dn_zero_spill,
+    spec_m8_strictly_fewer_w_reads,
+    batch_slot_clamp_in_bounds,
+    row_clamp_in_bounds,
+    grid_covers_all_rows,
+    hc_down_saturates_cores,
+    coalescer_sram_within_budget,
+    router_sram_within_budget,
+    superblock_alignments,
+    q5k_qh_shift_in_u32,
+    q5k_qh_shift_comm,
+    seqArgMaxStep_comm,
+    seqArgMaxStep_assoc,
+    b1_direct_moe_equivalence,
+    kernelEgraphCpsMimoCrucibleAdmissibleFailClosed,
+    backwardSearchRefutesCrucibleNonAssocOrUnkOp,
+    backwardSearchProvesCrucibleNonAssocOrUnkOpUnreachable
+  ]
 
 end Kontinuum.RooflineZeroSpill

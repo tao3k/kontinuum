@@ -1,0 +1,36 @@
+{
+  "name": "runtime-fast-rpc-encode-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_fast_rpc_encode_safety_spec.qnt",
+  "main": "runtime_fast_rpc_encode_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "opcodes-16-and-wire-corner",
+      "predicate": "opcodeCount == 16 and not(oobSlotOrShortVecAdmitted) and encodeSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-slot-or-short-vec",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-slot-or-short-vec",
+      "traceFile": "dev/proofs/attacks/runtime-fast-rpc-encode-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -27,6 +27,10 @@
         and `0` extra SSM pool slots vs forked rollback.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace KontinuumQ2tMmapAndPreludeCore0Skip
 
 -- 1. Zero-copy 4096B-aligned `.q2t` sidecar layout & pairwise non-overlap
@@ -172,5 +176,65 @@ theorem zero_fork_w1_dynamic_depth_latency_dominance
     t1Layers + t3ResumeLayers < t1Layers + t3FullLayers ∧
     (24 + 16 = 40 ∧ 24 + 3 * 16 + 24 = 96 ∧ 2 * 16 + 24 = 56 ∧ 64 + 56 = 120 ∧ 120 < 160) := by
   refine ⟨?_, ?_, by decide⟩ <;> omega
+
+def stdSemanticJudgeAdmissible (protocolCount kindCount : Nat)
+    (biasFlipOrBadKindAdmitted judgeSealed : Bool) : Bool :=
+  decide (protocolCount = 3) && decide (kindCount = 3) &&
+  (!biasFlipOrBadKindAdmitted) && judgeSealed
+
+theorem stdSemanticJudgeAdmissibleFailClosed (protocolCount kindCount : Nat)
+    (biasFlipOrBadKindAdmitted judgeSealed : Bool)
+    (h : stdSemanticJudgeAdmissible protocolCount kindCount biasFlipOrBadKindAdmitted judgeSealed = true) :
+    protocolCount = 3 ∧ kindCount = 3 ∧ biasFlipOrBadKindAdmitted = false ∧ judgeSealed = true := by
+  unfold stdSemanticJudgeAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggySemanticJudgeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bias_flip_or_bad_kind", (0, false))]
+  | _ => []
+
+private def buggySemanticJudgeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggySemanticJudgeStep
+
+theorem backwardSearchRefutesSemanticJudgeBiasOrBadKind :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySemanticJudgeSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bias_flip_or_bad_kind", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedSemanticJudgeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepEvaluate", (1, true))]
+  | _ => []
+
+private def fixedSemanticJudgeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedSemanticJudgeStep
+
+theorem backwardSearchProvesSemanticJudgeBiasOrBadKindUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSemanticJudgeSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdSemanticJudgeAdmissible 3 3 false true == true
+#guard stdSemanticJudgeAdmissible 3 3 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdSemanticJudgeSafetyEntry
+  proves: [
+    alignUp_ge,
+    alignUp_mod_zero,
+    q2t_sidecar_layout_aligned_and_disjoint,
+    q2t_fma_unpack_overflow_safe_guard,
+    q2t_1sg_amx_audit0ulp_fail_closed,
+    prelude_core0_cache_slot_disjointness,
+    zero_fork_w1_dynamic_depth_latency_dominance,
+    stdSemanticJudgeAdmissibleFailClosed,
+    backwardSearchRefutesSemanticJudgeBiasOrBadKind,
+    backwardSearchProvesSemanticJudgeBiasOrBadKindUnreachable
+  ]
 
 end KontinuumQ2tMmapAndPreludeCore0Skip

@@ -22,9 +22,11 @@
 
 (import :std/sync/atomic :std/format
         :std/encoding/json
-        (only-in :clan/poo/object .def .@ .o)
+        (only-in :clan/poo/object .def .@ .o force-object object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         "scenario-suite-contract.ss")
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (export
   (struct-out semantic-judge-config)
@@ -35,11 +37,14 @@
   OpenAiChatJsonJudge.
   DeterministicOracleJudge.
   semantic-judge-score-pair
+  semantic-judge-protocol-known?
+  semantic-judge-kind-known?
+  semantic-judge-sealed?
   make-default-semantic-judge-config
   resolve-semantic-judge-prototype
   evaluate-debiased-semantic-assertion
-        semantic-judge-fault-count
-        reset-semantic-judge-fault-count!)
+  semantic-judge-fault-count
+  reset-semantic-judge-fault-count!)
 
 (def *semantic-judge-fault-count* (make-atomic-fxbox 0))
 (def (semantic-judge-fault-count) => :fixnum (atomic-fxbox-ref *semantic-judge-fault-count* (memory-order acquire)))
@@ -86,12 +91,25 @@
    message)
   final: #t)
 
+(def +sj-absent+ (gensym 'sj-absent))
+(def +sj-max-json-scan-attempts+ 32)
+
 (def (make-default-semantic-judge-config (judge-target #f)
                                          (judge-model "openjev-4b")
                                          (judge-protocol 'kontinuum-decision-head)
                                          (prompt-template SemanticJudgePromptTemplate.)
                                          (enforce-swap-consistency? #t)
                                          (oracle-fn #f))
+  (unless (and (string? judge-model) (fx> (string-length judge-model) 0))
+    (error "semantic-judge-config judge-model must be a non-empty string" judge-model))
+  (unless (semantic-judge-protocol-known? judge-protocol)
+    (error "unsupported semantic judge protocol" judge-protocol))
+  (unless (object? prompt-template)
+    (error "semantic-judge-config prompt-template must be a POO object" prompt-template))
+  (unless (boolean? enforce-swap-consistency?)
+    (error "semantic-judge-config enforce-swap-consistency? must be a boolean" enforce-swap-consistency?))
+  (when (and oracle-fn (not (procedure? oracle-fn)))
+    (error "semantic-judge-config oracle-fn must be #f or a procedure" oracle-fn))
   (make-semantic-judge-config
     judge-target judge-model judge-protocol prompt-template
     enforce-swap-consistency? oracle-fn))
@@ -108,22 +126,61 @@
 (.def (DeterministicOracleJudge. self [SemanticJudgeBase.])
   protocol-id: 'deterministic-oracle)
 
-(def (resolve-semantic-judge-prototype proto-sym)
-  (case proto-sym
-    ((kontinuum-decision-head) KontinuumDecisionHeadJudge.)
-    ((openai-chat-json)        OpenAiChatJsonJudge.)
-    ((deterministic-oracle)    DeterministicOracleJudge.)
-    (else (error "unsupported semantic judge protocol" proto-sym))))
+;; Eagerly materialize all concrete POO judge prototypes at module load time
+;; for lock-free multicore evaluation.
+(force-object SemanticJudgePromptTemplate.)
+(force-object SemanticJudgeBase.)
+(force-object KontinuumDecisionHeadJudge.)
+(force-object OpenAiChatJsonJudge.)
+(force-object DeterministicOracleJudge.)
 
+;; Load-time immutable O(1) protocol & assertion-kind lookup tables.
+(def +sj-protocol-lut+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'kontinuum-decision-head KontinuumDecisionHeadJudge.)
+    (hash-put! ht 'openai-chat-json OpenAiChatJsonJudge.)
+    (hash-put! ht 'deterministic-oracle DeterministicOracleJudge.)
+    ht))
+
+(def +sj-assertion-kinds+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'semantic-entails #t)
+    (hash-put! ht 'semantic-refutes #t)
+    (hash-put! ht 'semantic-calibration-reject #t)
+    ht))
+
+(def (semantic-judge-protocol-known? proto-sym) => :boolean
+  (and (symbol? proto-sym) (hash-ref +sj-protocol-lut+ proto-sym #f) #t))
+
+(def (semantic-judge-kind-known? kind-sym) => :boolean
+  (and (symbol? kind-sym) (hash-ref +sj-assertion-kinds+ kind-sym #f) #t))
+
+(def (semantic-judge-sealed?) => :boolean
+  (and (object? SemanticJudgePromptTemplate.)
+       (object? SemanticJudgeBase.)
+       (object? KontinuumDecisionHeadJudge.)
+       (object? OpenAiChatJsonJudge.)
+       (object? DeterministicOracleJudge.)
+       (fx= (hash-length +sj-protocol-lut+) 3)
+       (fx= (hash-length +sj-assertion-kinds+) 3)))
+
+(def (resolve-semantic-judge-prototype proto-sym)
+  (let ((proto (and (symbol? proto-sym) (hash-ref +sj-protocol-lut+ proto-sym #f))))
+    (if proto proto (error "unsupported semantic judge protocol" proto-sym))))
+
+;; Single-probe sentinel hash lookups (eliminates redundant hash-key? + hash-get).
 (def (%hget ht key (defv #f))
-  (if (and (hash-table? ht) (hash-key? ht key)) (hash-get ht key) defv))
+  (if (hash-table? ht)
+    (let ((v (hash-ref ht key +sj-absent+)))
+      (if (eq? v +sj-absent+) defv v))
+    defv))
 
 (def (%hpath ht path (defv #f))
   (let lp ((cur ht) (ps path))
     (cond ((null? ps) cur)
           ((hash-table? cur)
-           (let ((k (car ps)))
-             (if (hash-key? cur k) (lp (hash-get cur k) (cdr ps)) defv)))
+           (let ((v (hash-ref cur (car ps) +sj-absent+)))
+             (if (eq? v +sj-absent+) defv (lp v (cdr ps)))))
           (else defv))))
 
 (def (%clamp-prob x)
@@ -134,21 +191,22 @@
 
 (def (%extract-first-json-object (txt : :string))
   (let ((n (string-length txt)))
-    (let lp-start ((i 0))
+    (let lp-start ((i 0) (attempts 0))
       (cond
-        ((fx>= i n) #f)
+        ((or (fx>= i n) (fx>= attempts +sj-max-json-scan-attempts+)) #f)
         ((char=? (string-ref txt i) #\{)
-         (let lp-end ((j (fx- n 1)))
+         (let lp-end ((j (fx- n 1)) (att attempts))
            (cond
-             ((fx< j i) #f)
+             ((fx>= att +sj-max-json-scan-attempts+) #f)
+             ((fx< j i) (lp-start (fx+ i 1) att))
              ((char=? (string-ref txt j) #\})
               (with-catch
-                (lambda (_e) (%semantic-judge-record-fault! _e) (lp-end (fx- j 1)))
+                (lambda (_e) (%semantic-judge-record-fault! _e) (lp-end (fx- j 1) (fx+ att 1)))
                 (lambda ()
                   (let ((obj (string->json (substring txt i (fx+ j 1)) %sj-json-opts)))
-                    (if (hash-table? obj) obj (lp-end (fx- j 1)))))))
-             (else (lp-end (fx- j 1))))))
-        (else (lp-start (fx+ i 1)))))))
+                    (if (hash-table? obj) obj (lp-end (fx- j 1) (fx+ att 1)))))))
+             (else (lp-end (fx- j 1) att)))))
+        (else (lp-start (fx+ i 1) attempts))))))
 
 ;; CLOS-MOP Generic: scores a single ordered pair `(optA, optB)` for `content`
 ;; using `http-post-fn` = `(target route-path payload) -> (values status body dt-ms)`.
@@ -208,9 +266,8 @@
             (values #f -1 0.0 0.0 (format "openai-json judge HTTP %a" st))
             (let* ((cs  (%hget body "choices"))
                    (c0  (and (list? cs) (pair? cs) (car cs)))
-                   (txt (or (and (hash-table? c0) (hash-table? (%hget c0 "message"))
-                                 (%hget (%hget c0 "message") "content"))
-                            ""))
+                   (msg (and (hash-table? c0) (%hget c0 "message")))
+                   (txt (or (and (hash-table? msg) (%hget msg "content")) ""))
                    (obj (and (string? txt) (%extract-first-json-object txt))))
               (if (not (hash-table? obj))
                 (values #f -1 0.0 0.0 "openai-json judge returned non-JSON payload")
@@ -244,6 +301,16 @@
                                            contrast-opt
                                            min-prob-opt
                                            min-margin-opt)
+  (unless (semantic-judge-kind-known? kind)
+    (error "unsupported semantic assertion kind" kind))
+  (when (and min-prob-opt
+             (or (not (real? min-prob-opt)) (not (finite? min-prob-opt))
+                 (< min-prob-opt 0.0) (> min-prob-opt 1.0)))
+    (error "semantic-judge min-prob must be finite in [0.0, 1.0]" min-prob-opt))
+  (when (and min-margin-opt
+             (or (not (real? min-margin-opt)) (not (finite? min-margin-opt))
+                 (< min-margin-opt 0.0) (> min-margin-opt 1.0)))
+    (error "semantic-judge min-margin must be finite in [0.0, 1.0]" min-margin-opt))
   (let* ((jtarget  (semantic-judge-config-judge-target cfg))
          (proto    (semantic-judge-config-judge-protocol cfg))
          (judge    (resolve-semantic-judge-prototype proto))
@@ -252,8 +319,8 @@
          (indep?   (or (eq? proto 'deterministic-oracle)
                        (and (scenario-server-target? jtarget)
                             (not (string=? (scenario-server-target-base-url jtarget) sut-base-url)))))
-         (min-p    (or min-prob-opt 0.55))
-         (min-m    (or min-margin-opt 0.08))
+         (min-p    (if min-prob-opt (exact->inexact min-prob-opt) 0.55))
+         (min-m    (if min-margin-opt (exact->inexact min-margin-opt) 0.08))
          (refute?  (or (eq? kind 'semantic-refutes) (eq? kind 'semantic-calibration-reject)))
          (opt-tgt  (if refute?
                      (string-append (.@ tpl refute-positive-prefix) expected-hyp)

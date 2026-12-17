@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-causal-ir-serving-codec-safety",
+  "description": "Adversarial trace attempting inverted bi-temporal interval or overflowing KV-int admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "kleeneCount": 3,
+        "precondCount": 6,
+        "invertedOrOvfAdmitted": false,
+        "codecSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_inverted_or_ovf_int",
+      "state": {
+        "kleeneCount": 3,
+        "precondCount": 6,
+        "invertedOrOvfAdmitted": true,
+        "codecSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

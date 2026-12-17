@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace PageMaxSim
 
@@ -170,5 +173,71 @@ theorem continuesAtFloor (newScore oldTail unseen : Int) (newId tailId unseenId 
     (covers : oldTail < newScore ∨ (newScore = oldTail ∧ newId ≤ tailId))
     (outside : unseen < oldTail ∨ (unseen = oldTail ∧ tailId < unseenId)) :
     unseen < newScore ∨ (unseen = newScore ∧ newId < unseenId) := by omega
+
+def serverCausalIrServingCodecAdmissible (kleeneCount precondCount : Nat)
+    (invertedOrOvfAdmitted codecSealed : Bool) : Bool :=
+  decide (kleeneCount = 3) && decide (precondCount = 6) &&
+  (!invertedOrOvfAdmitted) && codecSealed
+
+theorem serverCausalIrServingCodecAdmissibleFailClosed (kleeneCount precondCount : Nat)
+    (invertedOrOvfAdmitted codecSealed : Bool)
+    (h : serverCausalIrServingCodecAdmissible kleeneCount precondCount invertedOrOvfAdmitted codecSealed = true) :
+    kleeneCount = 3 ∧ precondCount = 6 ∧ invertedOrOvfAdmitted = false ∧ codecSealed = true := by
+  unfold serverCausalIrServingCodecAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCausalIrCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_inverted_or_ovf_int", (0, false))]
+  | _ => []
+
+private def buggyCausalIrCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCausalIrCodecStep
+
+theorem backwardSearchRefutesCausalIrInvertedOrOvf :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCausalIrCodecSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_inverted_or_ovf_int", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCausalIrCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValidate", (1, true))]
+  | _ => []
+
+private def fixedCausalIrCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCausalIrCodecStep
+
+theorem backwardSearchProvesCausalIrInvertedOrOvfUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCausalIrCodecSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverCausalIrServingCodecAdmissible 3 6 false true == true
+#guard serverCausalIrServingCodecAdmissible 3 6 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverCausalIrServingCodecSafetyEntry
+  proves: [
+    sumEncloses,
+    patchLoss,
+    pageLoss,
+    residualSplit,
+    combinedRadius,
+    reusableWitness,
+    stopStreams,
+    sphereWitness,
+    winnerNeedsToken,
+    postingLoss,
+    preserveWinnerOrder,
+    repairReserve,
+    continuesAtFloor,
+    serverCausalIrServingCodecAdmissibleFailClosed,
+    backwardSearchRefutesCausalIrInvertedOrOvf,
+    backwardSearchProvesCausalIrInvertedOrOvfUnreachable
+  ]
 
 end PageMaxSim

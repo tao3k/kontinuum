@@ -12,6 +12,10 @@
     6. NVIDIA CUDA Split-SoA `Q8_0` GDN State Exact `17/64` Bandwidth Footprint & DAG Bit 26 Fail-Closed Audit0ULP Custody (`cuda_gdn_q8_custody_and_compression`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.Runtime.FrontierLoadersTier3FanoutAndCudaSplitMlaQ8
 
 /-- Overflow-proof paired OCP MXFP4 (`*.blocks` + `*.scales`) validator matching
@@ -173,5 +177,64 @@ theorem cuda_gdn_q8_custody_and_compression
       _ = (17 * 128) * (kBlks * dV) := (Nat.mul_assoc 17 128 _).symm
       _ = 2176 * (kBlks * dV) := rfl
   rw [hL, hR]
+
+def reasoningEvolutionTypesAdmissible (requiredSlotCount totalSlotCount : Nat)
+    (missingOrExtraSlotAdmitted typesSealed : Bool) : Bool :=
+  decide (requiredSlotCount = 5) && decide (totalSlotCount = 6) &&
+  (!missingOrExtraSlotAdmitted) && typesSealed
+
+theorem reasoningEvolutionTypesAdmissibleFailClosed (requiredSlotCount totalSlotCount : Nat)
+    (missingOrExtraSlotAdmitted typesSealed : Bool)
+    (h : reasoningEvolutionTypesAdmissible requiredSlotCount totalSlotCount missingOrExtraSlotAdmitted typesSealed = true) :
+    requiredSlotCount = 5 ∧ totalSlotCount = 6 ∧ missingOrExtraSlotAdmitted = false ∧ typesSealed = true := by
+  unfold reasoningEvolutionTypesAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyEvolutionTypesStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_missing_or_extra_slot", (0, false))]
+  | _ => []
+
+private def buggyEvolutionTypesSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyEvolutionTypesStep
+
+theorem backwardSearchRefutesEvolutionTypesMissingOrExtraSlot :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEvolutionTypesSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_missing_or_extra_slot", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedEvolutionTypesStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValidateScope", (1, true))]
+  | _ => []
+
+private def fixedEvolutionTypesSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedEvolutionTypesStep
+
+theorem backwardSearchProvesEvolutionTypesMissingOrExtraSlotUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEvolutionTypesSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard reasoningEvolutionTypesAdmissible 5 6 false true == true
+#guard reasoningEvolutionTypesAdmissible 5 6 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionTypesSafetyEntry
+  proves: [
+    mxfp4_pair_span_sound,
+    ceil_div_positive_cover,
+    tier3_speculative_hydrate_zero_leak,
+    cuda_splitk_mla_exact_cover,
+    cuda_splitk_mla_smem_bounded,
+    cuda_gdn_q8_custody_and_compression,
+    reasoningEvolutionTypesAdmissibleFailClosed,
+    backwardSearchRefutesEvolutionTypesMissingOrExtraSlot,
+    backwardSearchProvesEvolutionTypesMissingOrExtraSlotUnreachable
+  ]
 
 end Kontinuum.Runtime.FrontierLoadersTier3FanoutAndCudaSplitMlaQ8

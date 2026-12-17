@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-types-safety",
+  "description": "Adversarial trace attempting missing required slot or unknown extra slot admission into sealed scope",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "requiredSlotCount": 5,
+        "totalSlotCount": 6,
+        "missingOrExtraSlotAdmitted": false,
+        "typesSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_missing_or_extra_slot",
+      "state": {
+        "requiredSlotCount": 5,
+        "totalSlotCount": 6,
+        "missingOrExtraSlotAdmitted": true,
+        "typesSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
