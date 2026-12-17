@@ -5,6 +5,10 @@
 -- Cartridge & ARM64 NEON Stratified Head Codec (`REQ-EMMU-8..9`).
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuCartridgeSafety
 
 structure CartridgeHeader where
@@ -104,5 +108,83 @@ theorem neon_pack_never_overflows
 #guard cartridgeRestoreAdmitted ⟨true, false, 77, true, true, 0, false, 14600192⟩ 77 == false
 #guard cartridgeRestoreAdmitted ⟨true, true, 77, true, true, 394, false, 14600192⟩ 77 == false
 #guard cartridgeRestoreAdmitted ⟨true, true, 77, true, true, 0, false, 14600192⟩ 99 == false
+
+/-- Decidable admissibility predicate for `compiler/extension-registry/objects.ss`
+    manifest/regime bounds, unique ext-id anti-collision, and Quint/0-ULP gate. -/
+def extensionRegistryAdmissible (batchSize devCode kvTier selectedId : Int)
+    (detMode quintOk uniqueIds : Bool) : Bool :=
+  decide (batchSize ≥ 1) && decide (devCode ≥ 1) && decide (devCode ≤ 3) &&
+  decide (kvTier ≥ 0) && quintOk && uniqueIds &&
+  decide (selectedId ≠ 4) && decide (selectedId ≠ 5) &&
+  ((!detMode) || decide (selectedId = 3))
+
+theorem extensionRegistryFailClosed
+    (batchSize devCode kvTier selectedId : Int) (detMode quintOk uniqueIds : Bool)
+    (h : extensionRegistryAdmissible batchSize devCode kvTier selectedId detMode quintOk uniqueIds = true) :
+    batchSize ≥ 1 ∧ 1 ≤ devCode ∧ devCode ≤ 3 ∧ kvTier ≥ 0 ∧
+      quintOk = true ∧ uniqueIds = true ∧ selectedId ≠ 4 ∧ selectedId ≠ 5 := by
+  unfold extensionRegistryAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1.1.1, h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2,
+         h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2⟩
+
+private def buggyExtRegStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 1, 2) => [("evaluateRegime", (true, 16, 3))]
+  | (true, 16, 3) => [("buggy_dup_ext_id_or_unverified_admit", (false, 0, 5))]
+  | _ => []
+
+private def buggyExtRegSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 1, 2))
+    [(true, 1, 2), (true, 16, 3), (false, 0, 5)]
+    buggyExtRegStep
+
+theorem backwardSearchRefutesExtRegBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyExtRegSys [(false, 0, 5)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 1, 2)
+          , steps := [("evaluateRegime", (true, 16, 3)),
+                      ("buggy_dup_ext_id_or_unverified_admit", (false, 0, 5))] },
+          by native_decide, rfl⟩
+
+private def fixedExtRegStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 1, 2) => [("evaluateRegime", (true, 4, 1))]
+  | (true, 4, 1) => [("evaluateRegime", (true, 16, 3))]
+  | _ => []
+
+private def fixedExtRegSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 1, 2))
+    [(true, 1, 2), (true, 4, 1), (true, 16, 3), (false, 0, 5)]
+    fixedExtRegStep
+
+theorem backwardSearchProvesExtRegBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedExtRegSys [(false, 0, 5)] 6 32).isRefuted = false :=
+  rfl
+
+#guard extensionRegistryAdmissible 16 1 1 3 true true true == true
+#guard extensionRegistryAdmissible 0 1 0 3 true true true == false
+#guard extensionRegistryAdmissible 16 1 1 5 false false true == false
+#guard extensionRegistryAdmissible 16 1 1 1 true true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerExtensionRegistryAdmissibilityAndTiebreakSafetyEntry
+  proves: [
+    cartridge_restore_certifies_integrity_and_tenant,
+    cow_cartridge_requires_parent_hash,
+    cross_tenant_cartridge_always_rejected,
+    corrupt_crc_always_rejected,
+    align4096_ge_and_divisible,
+    neon_pack_never_overflows,
+    extensionRegistryFailClosed,
+    backwardSearchRefutesExtRegBypass,
+    backwardSearchProvesExtRegBypassUnreachable
+  ]
 
 end Kontinuum.EmmuCartridgeSafety

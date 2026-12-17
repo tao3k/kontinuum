@@ -14,7 +14,7 @@
 ;;; `ConcurrencyPresetContract`) with ZERO duplicate schemas and declarative
 ;;; alias/tombstone migration values right inside the Interface.
 
-(import (only-in :clan/poo/object .def .o .@ .ref .slot? .all-slots .call object?)
+(import (only-in :clan/poo/object .def .o .@ .ref .slot? .all-slots .call object? force-object)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/profiles/inference/headroom-overclock
@@ -64,6 +64,10 @@
   validate-epistemic-annihilation-proto!
   EpistemicAnnihilationConfigDomain.
   DefaultConfigInterface.
+  certified-thinking-mode?
+  certified-fact-projection-mode?
+  safe-model-catalog-id-str?
+  profile-id-list-unique?
   config-interface-domain-ids
   resolve-config-domain-entry)
 
@@ -95,12 +99,12 @@
    (k-max                      :fixnum  ProtoInteger 8)
    (prompt-prefix              :string  ProtoString  "Concise verified reply:")))
 
-(def (%certified-thinking-mode? m)
+(def (certified-thinking-mode? m) => :boolean
   (and (symbol? m)
        (or (eq? m 'exact-lossless)
            (eq? m 'certified-shortcircuit))))
 
-(def (%certified-fact-projection-mode? m)
+(def (certified-fact-projection-mode? m) => :boolean
   (and (symbol? m)
        (or (eq? m 'dfa-constrained)
            (eq? m 'decision-head)
@@ -139,7 +143,7 @@
       (error "HostSymbioticServing: max-gen-tokens violates [1, 2048]" mg))
     (unless (boolean? et)
       (error "HostSymbioticServing: enable-thinking must be boolean (M16)" et))
-    (unless (%certified-thinking-mode? tmd)
+    (unless (certified-thinking-mode? tmd)
       (error "HostSymbioticServing: thinking-mode must be exact-lossless or certified-shortcircuit" tmd))
     (unless (and (fixnum? tmb) (fx>= tmb 32) (fx<= tmb 4096))
       (error "HostSymbioticServing: think-min-budget violates [32, 4096]" tmb))
@@ -149,10 +153,13 @@
       (error "HostSymbioticServing: answer-max-tokens violates [1, 2048] (M16)" am))
     (when et
       (unless (and (fixnum? tm) (fx>= tm 64) (fx<= tm 8192))
-        (error "HostSymbioticServing: thinking-max-tokens violates [64, 8192] when enable-thinking=#t (M16)" tm)))
+        (error "HostSymbioticServing: thinking-max-tokens violates [64, 8192] when enable-thinking=#t (M16)" tm))
+      (unless (fx<= tmb tm)
+        (error "HostSymbioticServing: think-min-budget exceeds thinking-max-tokens"
+               (list 'think-min-budget tmb 'thinking-max-tokens tm))))
     (unless (and (fixnum? tm) (fx>= tm 0) (fx<= tm 8192))
       (error "HostSymbioticServing: thinking-max-tokens violates [0, 8192] (M16)" tm))
-    (unless (or (%certified-fact-projection-mode? fm)
+    (unless (or (certified-fact-projection-mode? fm)
                 (eq? fm 'disabled))
       (error "HostSymbioticServing: fact-projection-mode must be certified (dfa-constrained|decision-head|tool-boundary|disabled) (M13)" fm))
     (unless (eq? rb #t)
@@ -186,6 +193,8 @@
   .extend:  (lambda (layer) (proto-compose layer self))
   compute-wave-pacing:
     (lambda (p jitter-pct)
+      (unless (and (fixnum? jitter-pct) (fx>= jitter-pct 0))
+        (error "HostSymbioticServing: jitter-pct must be a non-negative fixnum" jitter-pct))
       (let ((base-y (.@ p vsync-yield-us))
             (share-pct (.@ p host-share-pct)))
         (cond
@@ -209,7 +218,9 @@
   slot-aliases:   (list (cons 'slice-ms
                               (cons 'slice-us
                                     (lambda (v)
-                                      (if (real? v) (inexact->exact (round (* v 1000))) v))))
+                                      (if (and (real? v) (finite? v))
+                                        (inexact->exact (round (* v 1000)))
+                                        v))))
                         (cons 'share-pct
                               (cons 'host-share-pct #f)))
   ;; Declarative slot tombstones (fail-closed diagnostic, never silently dropped):
@@ -262,7 +273,7 @@
    (weight-arena-mode          :symbol  ProtoSymbol          'uma-pinned)
    (kv-page-layout             :symbol  ProtoSymbol          'emmu-paged)))
 
-(def (%safe-model-catalog-id-str? s) => :boolean
+(def (safe-model-catalog-id-str? s) => :boolean
   (if (and (string? s) (fx> (string-length s) 0) (fx<= (string-length s) 128))
     (let ((n (string-length s)))
       (if (let lp ((i 0))
@@ -276,7 +287,7 @@
         #f))
     #f))
 
-(def (%profile-id-list-unique? syms) => :boolean
+(def (profile-id-list-unique? syms) => :boolean
   (if (let lp ((xs syms) (seen '()))
         (cond
          ((null? xs) #t)
@@ -295,14 +306,14 @@
         (wdtype   (.@ proto pinned-weight-dtype))
         (warena   (.@ proto weight-arena-mode))
         (kvlay    (.@ proto kv-page-layout)))
-    (unless (%safe-model-catalog-id-str? def-id)
+    (unless (safe-model-catalog-id-str? def-id)
       (error "ModelCatalog: default-model-id must be a safe non-empty string" def-id))
     (unless (and (fixnum? max-m) (fx>= max-m 1) (fx<= max-m 16))
       (error "ModelCatalog: max-active-models violates [1, 16] bound" max-m))
     (unless (and (list? act-ids) (pair? act-ids) (fx<= (length act-ids) max-m))
       (error "ModelCatalog: active-profile-ids must be non-empty and <= max-active-models"
              (list 'active-profile-ids act-ids 'max-active-models max-m)))
-    (unless (%profile-id-list-unique? act-ids)
+    (unless (profile-id-list-unique? act-ids)
       (error "ModelCatalog: active-profile-ids must not contain duplicates" act-ids))
     (for-each
       (lambda (pid)
@@ -413,9 +424,13 @@
 ;;   - `'retired` : `(values 'retired id retired-obj alias-notes)`
 ;;   - `'unknown` : `(values 'unknown id #f alias-notes)`
 (def (resolve-config-domain-entry iface domain-id)
-  (let lp ((cur domain-id) (hops 0) (notes '()))
+  (unless (object? iface)
+    (error "Profiles.Config: iface must be a POO object" iface))
+  (unless (symbol? domain-id)
+    (error "Profiles.Config: domain-id must be a symbol" domain-id))
+  (let lp ((cur domain-id) (hops 0) (visited '()) (notes '()))
     (cond
-     ((fx> hops 8)
+     ((or (fx> hops 8) (memq cur visited))
       (error "Profiles.Config: cyclic ConfigDomainAlias chain" domain-id))
      ((not (.slot? iface cur))
       (values 'unknown cur #f (reverse notes)))
@@ -427,6 +442,7 @@
          ((config-domain-alias? entry)
           (let ((tgt (.@ entry target)))
             (lp tgt (fx+ hops 1)
+                (cons cur visited)
                 (cons (string-append "domain-alias: " (symbol->string cur)
                                      " -> " (symbol->string tgt)
                                      " (" (.@ entry reason) ")")
@@ -435,3 +451,12 @@
           (values 'retired cur entry (reverse notes)))
          (else
           (values 'unknown cur #f (reverse notes)))))))))
+
+(for-each force-object
+          (list HostSymbioticServingProfile.
+                ModelCatalogProfile.
+                ServingConfigDomain.
+                HeadroomConfigDomain.
+                ConcurrencyConfigDomain.
+                ModelCatalogConfigDomain.
+                DefaultConfigInterface.))

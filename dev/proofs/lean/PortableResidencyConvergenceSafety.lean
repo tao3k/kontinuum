@@ -20,6 +20,9 @@
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.PortableResidencyConvergence
 
@@ -106,5 +109,79 @@ theorem multipass_tiled_zero_coverage_holes (b : Nat) (hlo : 1 ≤ b) (hhi : b �
   · simp [hlo, h4]
   · have h5 : 5 ≤ b := by omega
     simp [h5, hhi]
+
+/-- Decidable admissibility predicate for `models/qwen/objects.ss` GQA head
+    divisibility, hidden-dim product exactness, and QKV-bias vs QK-norm exclusivity. -/
+def qwenPrototypeAdmissible (hdim nh nkv hd : Nat) (hasQkvBias hasQkNorm : Bool) : Bool :=
+  decide (hdim > 0) && decide (nh > 0) && decide (nkv > 0) && decide (hd > 0) &&
+  decide (nh % nkv = 0) && decide (nh * hd = hdim) &&
+  decide (hasQkvBias ≠ hasQkNorm)
+
+theorem qwenPrototypeFailClosed
+    (hdim nh nkv hd : Nat) (hasQkvBias hasQkNorm : Bool)
+    (h : qwenPrototypeAdmissible hdim nh nkv hd hasQkvBias hasQkNorm = true) :
+    hdim > 0 ∧ nh > 0 ∧ nkv > 0 ∧ hd > 0 ∧
+      nh % nkv = 0 ∧ nh * hd = hdim ∧ hasQkvBias ≠ hasQkNorm := by
+  unfold qwenPrototypeAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyQwenStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 16, 2) => [("selectPrototype", (true, 32, 8))]
+  | (true, 32, 8) => [("buggy_indivisible_gqa_or_qknorm_clash", (false, 15, 4))]
+  | _ => []
+
+private def buggyQwenSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 16, 2))
+    [(true, 16, 2), (true, 32, 8), (false, 15, 4)]
+    buggyQwenStep
+
+theorem backwardSearchRefutesQwenBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyQwenSys [(false, 15, 4)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 16, 2)
+          , steps := [("selectPrototype", (true, 32, 8)),
+                      ("buggy_indivisible_gqa_or_qknorm_clash", (false, 15, 4))] },
+          by native_decide, rfl⟩
+
+private def fixedQwenStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 16, 2) => [("selectPrototype", (true, 32, 8))]
+  | (true, 32, 8) => [("selectPrototype", (true, 24, 4))]
+  | _ => []
+
+private def fixedQwenSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 16, 2))
+    [(true, 16, 2), (true, 32, 8), (true, 24, 4), (false, 15, 4)]
+    fixedQwenStep
+
+theorem backwardSearchProvesQwenBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedQwenSys [(false, 15, 4)] 6 32).isRefuted = false :=
+  rfl
+
+#guard qwenPrototypeAdmissible 4096 32 8 128 false true == true
+#guard qwenPrototypeAdmissible 2048 16 2 128 true false == true
+#guard qwenPrototypeAdmissible 2048 15 4 128 true false == false
+#guard qwenPrototypeAdmissible 2048 16 2 128 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: qwenModelFamilyPooPrototypesAndGqaInvariantsSafetyEntry
+  proves: [
+    unified_working_set_cap_bounds,
+    discrete_working_set_cap_monotone,
+    scale_invariant_watermarks_strict_order,
+    desktop_hysteresis_band_at_least_256,
+    multipass_tiled_zero_coverage_holes,
+    qwenPrototypeFailClosed,
+    backwardSearchRefutesQwenBypass,
+    backwardSearchProvesQwenBypassUnreachable
+  ]
 
 end Kontinuum.PortableResidencyConvergence

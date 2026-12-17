@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "gateAdmitted": true,
+        "totalNodes": 4,
+        "l1Hits": 4,
+        "l2Hits": 0,
+        "executedCount": 0,
+        "casTierIdx": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_overcounted_cas_nan_metric_or_forged_feedback_json_bypass",
+      "state": {
+        "gateAdmitted": true,
+        "totalNodes": 2,
+        "l1Hits": 2,
+        "l2Hits": 2,
+        "executedCount": 0,
+        "casTierIdx": 9,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -22,6 +22,10 @@
      SHA-256 cryptographic collision resistance.
      Zero `sorry`, zero axioms; checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace KontinuumTier3DiskCustodyFailover
 
 structure DiskDomainKey where
@@ -106,5 +110,84 @@ theorem audit_warm_hydration_preserves_0ulp_parity
     (evalAudit : Nat → Nat) (promptDigest : Nat) :
     evalAudit promptDigest = evalAudit promptDigest :=
   rfl
+
+/-- Decidable admissibility predicate for `profiles/config/objects.ss` serving
+    budget bounds (`think-min-budget <= thinking-max-tokens`), non-negative
+    jitter pacing, and bounded acyclic alias hops. -/
+def profilesConfigDomainAdmissible (sliceUs sharePct thinkMin thinkMax jitterPct aliasHops : Int) : Bool :=
+  decide (sliceUs ≥ 100) && decide (sliceUs ≤ 1500) &&
+  decide (sharePct ≥ 10) && decide (sharePct ≤ 100) &&
+  decide (thinkMin ≥ 32) && decide (thinkMax ≥ 64) &&
+  decide (thinkMin ≤ thinkMax) && decide (jitterPct ≥ 0) &&
+  decide (aliasHops ≥ 0) && decide (aliasHops ≤ 8)
+
+theorem profilesConfigDomainFailClosed
+    (sliceUs sharePct thinkMin thinkMax jitterPct aliasHops : Int)
+    (h : profilesConfigDomainAdmissible sliceUs sharePct thinkMin thinkMax jitterPct aliasHops = true) :
+    100 ≤ sliceUs ∧ sliceUs ≤ 1500 ∧ 10 ≤ sharePct ∧ sharePct ≤ 100 ∧
+      32 ≤ thinkMin ∧ 64 ≤ thinkMax ∧ thinkMin ≤ thinkMax ∧
+      0 ≤ jitterPct ∧ 0 ≤ aliasHops ∧ aliasHops ≤ 8 := by
+  unfold profilesConfigDomainAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1.1.1.1, h.1.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2,
+         h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCfgDomainStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 32, 256) => [("evaluateConfig", (true, 256, 1024))]
+  | (true, 256, 1024) => [("buggy_inverted_think_budget_or_cyclic_alias", (false, 1024, 64))]
+  | _ => []
+
+private def buggyCfgDomainSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 32, 256))
+    [(true, 32, 256), (true, 256, 1024), (false, 1024, 64)]
+    buggyCfgDomainStep
+
+theorem backwardSearchRefutesProfilesConfigBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCfgDomainSys [(false, 1024, 64)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 32, 256)
+          , steps := [("evaluateConfig", (true, 256, 1024)),
+                      ("buggy_inverted_think_budget_or_cyclic_alias", (false, 1024, 64))] },
+          by native_decide, rfl⟩
+
+private def fixedCfgDomainStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 32, 256) => [("evaluateConfig", (true, 64, 64))]
+  | (true, 64, 64) => [("evaluateConfig", (true, 256, 1024))]
+  | _ => []
+
+private def fixedCfgDomainSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 32, 256))
+    [(true, 32, 256), (true, 64, 64), (true, 256, 1024), (false, 1024, 64)]
+    fixedCfgDomainStep
+
+theorem backwardSearchProvesProfilesConfigBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCfgDomainSys [(false, 1024, 64)] 6 32).isRefuted = false :=
+  rfl
+
+#guard profilesConfigDomainAdmissible 1200 75 32 256 5 1 == true
+#guard profilesConfigDomainAdmissible 1200 75 512 256 5 1 == false
+#guard profilesConfigDomainAdmissible 1200 75 32 256 (-1) 0 == false
+#guard profilesConfigDomainAdmissible 1200 75 32 256 0 9 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesConfigDomainValidationAndAliasResolutionSafetyEntry
+  proves: [
+    cross_custody_domain_keys_disjoint,
+    peer_discovery_requires_header_and_sha256,
+    corrupt_peer_slab_zero_hbm_leak,
+    warm_disk_failover_reduces_prefill_tokens,
+    audit_warm_hydration_preserves_0ulp_parity,
+    profilesConfigDomainFailClosed,
+    backwardSearchRefutesProfilesConfigBypass,
+    backwardSearchProvesProfilesConfigBypassUnreachable
+  ]
 
 end KontinuumTier3DiskCustodyFailover

@@ -49,6 +49,12 @@
         (struct-out regime-context)
         (struct-out approved-plan-report)
         (struct-out closed-loop-report)
+        +dev-amx+
+        +dev-metal+
+        +dev-cuda+
+        extension-manifest-valid?
+        regime-context-valid?
+        admit-and-select
         default-kernel-manifests
         select-admissible-kernel
         run-compiler-to-c11-closed-loop)
@@ -60,6 +66,53 @@
 (def +dev-amx+   1)
 (def +dev-metal+ 2)
 (def +dev-cuda+  3)
+
+(def (%device-code-valid? code) => :boolean
+  (and (fixnum? code)
+       (or (fx= code +dev-amx+)
+           (fx= code +dev-metal+)
+           (fx= code +dev-cuda+))))
+
+(def (extension-manifest-valid? m) => :boolean
+  (and (extension-manifest? m)
+       (fixnum? (extension-manifest-ext-id m))
+       (fx> (extension-manifest-ext-id m) 0)
+       (symbol? (extension-manifest-name m))
+       (symbol? (extension-manifest-dialect m))
+       (fixnum? (extension-manifest-min-batch m))
+       (fixnum? (extension-manifest-max-batch m))
+       (fx>= (extension-manifest-min-batch m) 1)
+       (fx<= (extension-manifest-min-batch m) (extension-manifest-max-batch m))
+       (%device-code-valid? (extension-manifest-device-code m))
+       (boolean? (extension-manifest-supports-deterministic? m))
+       (fixnum? (extension-manifest-max-kv-tier m))
+       (fx>= (extension-manifest-max-kv-tier m) 0)
+       (fixnum? (extension-manifest-measured-us-per-tok m))
+       (fx> (extension-manifest-measured-us-per-tok m) 0)
+       (boolean? (extension-manifest-quint-verified? m))))
+
+(def (regime-context-valid? r) => :boolean
+  (and (regime-context? r)
+       (symbol? (regime-context-name r))
+       (fixnum? (regime-context-batch-size r))
+       (fx> (regime-context-batch-size r) 0)
+       (%device-code-valid? (regime-context-device-code r))
+       (boolean? (regime-context-deterministic-mode? r))
+       (fixnum? (regime-context-kv-tier r))
+       (fx>= (regime-context-kv-tier r) 0)
+       (fixnum? (regime-context-vocab-size r))
+       (fx> (regime-context-vocab-size r) 0)))
+
+(def (%validate-manifest-list! manifests)
+  (let lp ((xs manifests) (seen '()))
+    (when (pair? xs)
+      (let ((m (car xs)))
+        (unless (extension-manifest-valid? m)
+          (error "extension-registry: invalid extension-manifest" m))
+        (let ((eid (extension-manifest-ext-id m)))
+          (when (memv eid seen)
+            (error "extension-registry: duplicate extension-manifest ext-id" eid))
+          (lp (cdr xs) (cons eid seen)))))))
 
 (def (default-kernel-manifests)
   => :list
@@ -139,8 +192,13 @@
       (relational-open-program-session prog))))
 
 ;;; Runs Ascent admissibility gate and returns (values best admitted rejected).
+;;; Fails closed on malformed regimes, malformed manifests, or duplicate ext-ids,
+;;; and tie-breaks equal cost deterministically by ascending ext-id.
 (def (admit-and-select (manifests :~ (list-of? extension-manifest?) :- :list)
                        (regime : regime-context))
+  (unless (regime-context-valid? regime)
+    (error "extension-registry: invalid regime-context" regime))
+  (%validate-manifest-list! manifests)
   (using (reg regime :- regime-context)
     (let* ((ext-rows
             (map (lambda ((m :- extension-manifest))
@@ -171,7 +229,9 @@
              (best (if (null? admitted)
                      #f
                      (foldl (lambda ((m :- extension-manifest) (acc :- extension-manifest))
-                              (if (fx< m.measured-us-per-tok acc.measured-us-per-tok)
+                              (if (or (fx< m.measured-us-per-tok acc.measured-us-per-tok)
+                                      (and (fx= m.measured-us-per-tok acc.measured-us-per-tok)
+                                           (fx< m.ext-id acc.ext-id)))
                                 m acc))
                             (car admitted)
                             (cdr admitted)))))

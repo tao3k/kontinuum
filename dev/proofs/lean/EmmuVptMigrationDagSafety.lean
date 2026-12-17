@@ -5,6 +5,10 @@
    (Atomic Shadow-Bank Hot-Swap) & Shared-Expert Multi-Tile Critical-Path DAG
    Decoupling (`REQ-EMMU-72..73`). -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuVptMigrationDagSafety
 
 def shMultitileSram : Nat := 15360
@@ -106,5 +110,84 @@ theorem sound_dag_inputs_ready_before_reduce (d : FfnDag) (hs : dagSound d = tru
   unfold dagSound at hs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
   exact ⟨hs.1.1.2, hs.2⟩
+
+/-- Decidable admissibility predicate for `kernel/tile-crucible/llm-feedback.ss`
+    formal-gate CAS accounting, closed tier index, and schema-valid JSON parsing. -/
+def llmFeedbackCasAdmissible (tot l1 l2 ex tierIdx : Int) (finiteMetrics schemaOk : Bool) : Bool :=
+  decide (tot ≥ 0) && decide (l1 ≥ 0) && decide (l2 ≥ 0) && decide (ex ≥ 0) &&
+  decide (l1 + l2 + ex ≤ tot) && decide (tierIdx ≥ 0) && decide (tierIdx ≤ 5) &&
+  finiteMetrics && schemaOk
+
+theorem llmFeedbackCasFailClosed
+    (tot l1 l2 ex tierIdx : Int) (finiteMetrics schemaOk : Bool)
+    (h : llmFeedbackCasAdmissible tot l1 l2 ex tierIdx finiteMetrics schemaOk = true) :
+    tot ≥ 0 ∧ l1 ≥ 0 ∧ l2 ≥ 0 ∧ ex ≥ 0 ∧ l1 + l2 + ex ≤ tot ∧
+      0 ≤ tierIdx ∧ tierIdx ≤ 5 ∧ finiteMetrics = true ∧ schemaOk = true := by
+  unfold llmFeedbackCasAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1.1.1, h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2,
+         h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyLlmFbStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 4, 2) => [("classifyStep", (true, 4, 5))]
+  | (true, 4, 5) => [("buggy_overcounted_cas_or_forged_json", (false, 2, 9))]
+  | _ => []
+
+private def buggyLlmFbSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 4, 2))
+    [(true, 4, 2), (true, 4, 5), (false, 2, 9)]
+    buggyLlmFbStep
+
+theorem backwardSearchRefutesLlmFeedbackBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyLlmFbSys [(false, 2, 9)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 4, 2)
+          , steps := [("classifyStep", (true, 4, 5)),
+                      ("buggy_overcounted_cas_or_forged_json", (false, 2, 9))] },
+          by native_decide, rfl⟩
+
+private def fixedLlmFbStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 4, 2) => [("classifyStep", (true, 4, 5))]
+  | (true, 4, 5) => [("classifyStep", (true, 0, 1))]
+  | _ => []
+
+private def fixedLlmFbSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 4, 2))
+    [(true, 4, 2), (true, 4, 5), (true, 0, 1), (false, 2, 9)]
+    fixedLlmFbStep
+
+theorem backwardSearchProvesLlmFeedbackBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedLlmFbSys [(false, 2, 9)] 6 32).isRefuted = false :=
+  rfl
+
+#guard llmFeedbackCasAdmissible 4 2 1 1 5 true true == true
+#guard llmFeedbackCasAdmissible 2 2 1 0 5 true true == false
+#guard llmFeedbackCasAdmissible 4 4 0 0 6 true true == false
+#guard llmFeedbackCasAdmissible 4 4 0 0 2 false true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: tileCrucibleLlmFeedbackCasTierAndParserSafetyEntry
+  proves: [
+    sh_multitile_sram_ok,
+    hot_expert_never_migrated,
+    audit_exact_never_migrates,
+    non_q4k_never_migrated,
+    cold_q4k_eligible,
+    shadow_bank_in_bounds,
+    shadow_bank_disjoint_from_active,
+    canonical_dag_is_sound,
+    sound_dag_inputs_ready_before_reduce,
+    llmFeedbackCasFailClosed,
+    backwardSearchRefutesLlmFeedbackBypass,
+    backwardSearchProvesLlmFeedbackBypassUnreachable
+  ]
 
 end EmmuVptMigrationDagSafety

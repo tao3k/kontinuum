@@ -23,7 +23,7 @@
 (import :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
         :std/list/walist
-        (only-in :clan/poo/object .def .o .@ .cc object?)
+        (only-in :clan/poo/object .def .o .@ .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
         :tao3k/kontinuum/std/contracts/types
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
@@ -39,6 +39,9 @@
   CrucibleNextActionSymbol
   CrucibleMutationHintContract
   CrucibleLlmFeedbackContract
+  formal-cas-tier-valid?
+  crucible-next-action-valid?
+  formal-gate-accounting-valid?
   classify-formal-cas-tier
   derive-crucible-mutation-hints
   build-crucible-llm-feedback
@@ -114,7 +117,30 @@
 ;; 2. Formal CAS Tier Classifier & Bottleneck-to-Mutation Prescriber
 ;; ---------------------------------------------------------------------------
 
+(def (formal-cas-tier-valid? sym) => :boolean
+  (if (memq sym '(l1-std-cache l2-disk-cas cold-executed mixed-cas empty-gate gate-blocked))
+    #t
+    #f))
+
+(def (crucible-next-action-valid? sym) => :boolean
+  (if (memq sym '(crystallize-pareto-front
+                  mutate-schedule-axes
+                  mutate-wave-boundary-cut
+                  repair-formal-or-premises
+                  repair-operator-invariants))
+    #t
+    #f))
+
+(def (formal-gate-accounting-valid? tot l1 l2 exec) => :boolean
+  (and (fixnum? tot) (fx>= tot 0)
+       (fixnum? l1) (fx>= l1 0)
+       (fixnum? l2) (fx>= l2 0)
+       (fixnum? exec) (fx>= exec 0)
+       (fx<= (fx+ l1 (fx+ l2 exec)) tot)))
+
 (def (%round-3 (v : :flonum)) => :flonum
+  (unless (and (flonum? v) (finite? v))
+    (error "llm-feedback: non-finite flonum metric" v))
   (/ (round (* v 1000.0)) 1000.0))
 
 (def (classify-formal-cas-tier fg) => :symbol
@@ -123,13 +149,18 @@
         (l1    (.@ fg l1-hits))
         (l2    (.@ fg l2-hits))
         (exec  (.@ fg executed-count)))
+    (unless (boolean? ok?)
+      (error "classify-formal-cas-tier: admitted? must be boolean" ok?))
+    (unless (formal-gate-accounting-valid? tot l1 l2 exec)
+      (error "classify-formal-cas-tier: inconsistent formal-gate node accounting"
+             (list 'tot tot 'l1 l1 'l2 l2 'exec exec)))
     (cond
-      ((not ok?)                'gate-blocked)
-      ((fx= tot 0)              'empty-gate)
-      ((and (fx= l1 tot) (fx= exec 0)) 'l1-std-cache)
-      ((and (fx= l2 tot) (fx= exec 0)) 'l2-disk-cas)
-      ((and (fx= exec tot) (fx= l1 0) (fx= l2 0)) 'cold-executed)
-      (else                     'mixed-cas))))
+      ((not ok?)                                    'gate-blocked)
+      ((fx= tot 0)                                  'empty-gate)
+      ((and (fx= l1 tot) (fx= l2 0) (fx= exec 0))   'l1-std-cache)
+      ((and (fx= l2 tot) (fx= l1 0) (fx= exec 0))   'l2-disk-cas)
+      ((and (fx= exec tot) (fx= l1 0) (fx= l2 0))   'cold-executed)
+      (else                                         'mixed-cas))))
 
 (def (%prescription-for-bottleneck (bneck : :symbol))
   (case bneck
@@ -177,6 +208,8 @@
                (pso (.@ tr pso-name))
                (c0  (hash-ref counts b 0))
                (w0  (hash-ref worst-us b -1.0)))
+          (unless (and (flonum? us) (finite? us) (>= us 0.0))
+            (error "derive-crucible-mutation-hints: non-finite or negative measured-us" us))
           (hash-put! counts b (fx+ c0 1))
           (when (> us w0)
             (hash-put! worst-us b us)
@@ -211,11 +244,19 @@
         (values (%round-3 max-d)
                 (%round-3 max-c)
                 (%round-3 (/ sum-r (exact->inexact (max 1 n)))))
-        (let ((tr (car xs)))
+        (let* ((tr (car xs))
+               (dr (.@ tr dram-roof-pct))
+               (cr (.@ tr compute-roof-pct))
+               (rr (.@ tr residual-ratio)))
+          (unless (and (flonum? dr) (finite? dr) (>= dr 0.0)
+                       (flonum? cr) (finite? cr) (>= cr 0.0)
+                       (flonum? rr) (finite? rr) (>= rr 0.0))
+            (error "llm-feedback: non-finite or negative Pareto trial metrics"
+                   (list dr cr rr)))
           (lp (cdr xs)
-              (max max-d (.@ tr dram-roof-pct))
-              (max max-c (.@ tr compute-roof-pct))
-              (+ sum-r (.@ tr residual-ratio))
+              (max max-d dr)
+              (max max-c cr)
+              (+ sum-r rr)
               (fx+ n 1)))))))
 
 (def (%decide-next-action report
@@ -389,16 +430,45 @@
      (map %normalize-json-tree v))
     (else v)))
 
+(def (%alist-of-pairs? x) => :boolean
+  (if (and (pair? x)
+           (let lp ((xs x))
+             (cond
+               ((null? xs) #t)
+               ((and (pair? xs) (pair? (car xs))) (lp (cdr xs)))
+               (else #f))))
+    #t
+    #f))
+
+(def (%valid-next-action-string? s) => :boolean
+  (and (string? s)
+       (crucible-next-action-valid? (string->symbol s))))
+
 (def (parse-crucible-llm-feedback-json (json-str : :string))
   (let ((raw (with-catch %llm-feedback-record-fault-false!
                          (lambda () (read-json (open-input-string json-str))))))
     (if (not raw)
       #f
       (let* ((al  (%normalize-json-tree raw))
-             (sch (and (list? al) (assoc "schema" al)))
-             (bl  (and (list? al) (assoc "boundary_ledger" al)))
-             (el  (and (list? al) (assoc "epistemic_ledger" al))))
+             (sch (and (%alist-of-pairs? al) (assoc "schema" al)))
+             (cid (and (%alist-of-pairs? al) (assoc "crucible_id" al)))
+             (adm (and (%alist-of-pairs? al) (assoc "admitted" al)))
+             (nxt (and (%alist-of-pairs? al) (assoc "next_action" al)))
+             (fg  (and (%alist-of-pairs? al) (assoc "formal_gate" al)))
+             (bl  (and (%alist-of-pairs? al) (assoc "boundary_ledger" al)))
+             (el  (and (%alist-of-pairs? al) (assoc "epistemic_ledger" al))))
         (if (and sch (equal? (cdr sch) +tile-crucible-llm-feedback-schema-id+)
-                 bl el)
+                 cid (string? (cdr cid)) (fx> (string-length (cdr cid)) 0)
+                 adm (boolean? (cdr adm))
+                 nxt (%valid-next-action-string? (cdr nxt))
+                 fg  (%alist-of-pairs? (cdr fg))
+                 bl  (%alist-of-pairs? (cdr bl))
+                 el  (%alist-of-pairs? (cdr el)))
           al
-          #f)))))
+          (%llm-feedback-record-fault-false! 'invalid-schema))))))
+
+(for-each force-object
+          (list FormalCasTierSymbol
+                CrucibleNextActionSymbol
+                CrucibleMutationHintContract
+                CrucibleLlmFeedbackContract))

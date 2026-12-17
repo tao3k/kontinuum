@@ -50,11 +50,13 @@
   host-default-c-compiler
   host-default-shell-executable
   host-default-ps-executable
+  host-rel-subpath-safe?
   ;; Pure-Scheme Hermetic Byte Port & 5 Polymorphic Binary Port Lifecycle Ops
   make-hermetic-byte-port
   hermetic-byte-port?
   hermetic-byte-port-bytes
   hermetic-byte-port-closed?
+  hermetic-byte-port-position
   host-port-close!
   host-port-close-input!
   host-port-close-output!
@@ -64,7 +66,33 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
+(def (host-rel-subpath-safe? rel) => :boolean
+  (if (not (string? rel))
+    #f
+    (let ((n (string-length rel)))
+      (if (let lp ((i 0) (seg-start 0))
+            (if (fx>= i n)
+              (not (and (fx= (fx- n seg-start) 2)
+                        (char=? (string-ref rel seg-start) #\.)
+                        (char=? (string-ref rel (fx+ seg-start 1)) #\.)))
+              (let ((ch (string-ref rel i)))
+                (cond
+                  ((or (char=? ch #\nul) (char=? ch #\\)) #f)
+                  ((char=? ch #\/)
+                   (if (and (fx= (fx- i seg-start) 2)
+                            (char=? (string-ref rel seg-start) #\.)
+                            (char=? (string-ref rel (fx+ seg-start 1)) #\.))
+                     #f
+                     (lp (fx+ i 1) (fx+ i 1))))
+                  (else (lp (fx+ i 1) seg-start))))))
+        #t
+        #f))))
+
 (def (%join-rel-path (root : :string) (rel : :string)) => :string
+  (unless (and (string? root) (fx> (string-length root) 0))
+    (error "host-endpoints-and-paths: root path must be a non-empty string" root))
+  (unless (host-rel-subpath-safe? rel)
+    (error "host-endpoints-and-paths: unsafe relative subpath (traversal/NUL/backslash rejected)" rel))
   (let ((rlen (string-length root))
         (plen (string-length rel)))
     (cond
@@ -170,6 +198,10 @@
        c-compiler:         (%cc-str         : :string := "hermetic-cc")
        shell-executable:   (%sh-str         : :string := "hermetic-sh")
        ps-executable:      (%ps-str         : :string := "hermetic-ps"))
+  (for-each (lambda (s)
+              (unless (and (string? s) (fx> (string-length s) 0))
+                (error "make-hermetic-host-endpoints-and-paths-capability: topology/toolchain string must be non-empty" s)))
+            (list %loopback-str %cache-str %build-str %models-str %cc-str %sh-str %ps-str))
   (let ((%queries-box (make-atomic-fxbox 0)))
     (.mix (.o provider-id:  id
               registered?:  #t
@@ -297,6 +329,9 @@
 (def (hermetic-byte-port-closed? port) => :boolean
   (and (atomic-box-ref (%hermetic-byte-port-closed?-box port) (memory-order acquire)) #t))
 
+(def (hermetic-byte-port-position port) => :fixnum
+  (atomic-fxbox-ref (%hermetic-byte-port-pos-box port) (memory-order acquire)))
+
 (def (host-port-close! port) => :void
   (if (%hermetic-byte-port? port)
     (begin
@@ -325,6 +360,10 @@
       (void))))
 
 (def (host-port-read-subu8vector! (buf : :u8vector) (start : :fixnum) (end : :fixnum) port) => :fixnum
+  (let ((blen (u8vector-length buf)))
+    (unless (and (fx>= start 0) (fx<= start end) (fx<= end blen))
+      (error "host-port-read-subu8vector!: invalid buffer slice bounds"
+             (list 'start start 'end end 'buf-len blen))))
   (if (%hermetic-byte-port? port)
     (let* ((want (fx- end start)))
       (if (or (fx<= want 0) (hermetic-byte-port-closed? port))
@@ -333,44 +372,57 @@
                (len   (u8vector-length src))
                (pbox  (%hermetic-byte-port-pos-box port)))
           (let lp ()
-            (let* ((pos   (atomic-fxbox-ref pbox (memory-order acquire)))
-                   (avail (fxmax 0 (fx- len pos)))
-                   (take  (fxmin want avail)))
-              (if (fx<= take 0)
-                0
-                (if (fx= (atomic-fxbox-compare-and-swap! pbox pos (fx+ pos take) (memory-order acquire-release)) pos)
-                  (begin
-                    (subu8vector-move! src pos (fx+ pos take) buf start)
-                    take)
-                  (lp))))))))
+            (if (hermetic-byte-port-closed? port)
+              0
+              (let* ((pos   (atomic-fxbox-ref pbox (memory-order acquire)))
+                     (avail (fxmax 0 (fx- len pos)))
+                     (take  (fxmin want avail)))
+                (if (fx<= take 0)
+                  0
+                  (if (fx= (atomic-fxbox-compare-and-swap! pbox pos (fx+ pos take) (memory-order acquire-release)) pos)
+                    (begin
+                      (subu8vector-move! src pos (fx+ pos take) buf start)
+                      take)
+                    (lp)))))))))
     (:- (read-subu8vector buf start end port) :fixnum)))
 
 (def (host-port-write-subu8vector! (buf : :u8vector) (start : :fixnum) (end : :fixnum) port) => :fixnum
+  (let ((blen (u8vector-length buf)))
+    (unless (and (fx>= start 0) (fx<= start end) (fx<= end blen))
+      (error "host-port-write-subu8vector!: invalid buffer slice bounds"
+             (list 'start start 'end end 'buf-len blen))))
   (if (%hermetic-byte-port? port)
     (let ((n (fx- end start)))
       (if (or (fx<= n 0) (hermetic-byte-port-closed? port))
         0
         (let lp ()
-          (let* ((old (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
-                 (olen (u8vector-length old))
-                 (nxt (make-u8vector (fx+ olen n) 0)))
-            (when (fx> olen 0)
-              (subu8vector-move! old 0 olen nxt 0))
-            (subu8vector-move! buf start end nxt olen)
-            (if (eq? (atomic-box-compare-and-swap! (%hermetic-byte-port-buf-box port)
-                                                   old nxt (memory-order acquire-release))
-                     old)
-              n
-              (lp))))))
+          (if (hermetic-byte-port-closed? port)
+            0
+            (let* ((old (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
+                   (olen (u8vector-length old))
+                   (nxt (make-u8vector (fx+ olen n) 0)))
+              (when (fx> olen 0)
+                (subu8vector-move! old 0 olen nxt 0))
+              (subu8vector-move! buf start end nxt olen)
+              (if (eq? (atomic-box-compare-and-swap! (%hermetic-byte-port-buf-box port)
+                                                     old nxt (memory-order acquire-release))
+                       old)
+                n
+                (lp)))))))
     (:- (write-subu8vector buf start end port) :fixnum)))
 
 (def (host-port-input-byte-position! port (pos : :integer)) => :integer
   (if (%hermetic-byte-port? port)
-    (let* ((src (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
-           (lim (u8vector-length src))
-           (clamped (fxmax 0 (fxmin lim (:- pos :fixnum)))))
-      (atomic-fxbox-set! (%hermetic-byte-port-pos-box port) clamped (memory-order release))
-      clamped)
+    (begin
+      (when (hermetic-byte-port-closed? port)
+        (error "host-port-input-byte-position!: cannot seek closed hermetic byte port"))
+      (let* ((src (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
+             (lim (u8vector-length src))
+             (clamped (cond ((<= pos 0) 0)
+                            ((>= pos lim) lim)
+                            (else (:- pos :fixnum)))))
+        (atomic-fxbox-set! (%hermetic-byte-port-pos-box port) clamped (memory-order release))
+        clamped))
     (:- (input-port-byte-position port pos) :integer)))
 
 (for-each materialize-capability-slice! (list HostEndpointsAndPathsCap. DefaultHostEndpointsAndPathsCap.))

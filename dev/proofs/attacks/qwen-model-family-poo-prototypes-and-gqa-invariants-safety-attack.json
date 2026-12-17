@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "modelIdx": 0,
+        "hiddenDim": 2048,
+        "nHeads": 16,
+        "nKvHeads": 2,
+        "headDim": 128,
+        "hasQkvBias": true,
+        "hasQkNorm": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_indivisible_gqa_head_dim_mismatch_or_qknorm_bias_clash_bypass",
+      "state": {
+        "modelIdx": 9,
+        "hiddenDim": 2048,
+        "nHeads": 15,
+        "nKvHeads": 4,
+        "headDim": 128,
+        "hasQkvBias": true,
+        "hasQkNorm": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "compiler-extension-registry-admissibility-and-tiebreak-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_extension_registry_admissibility_and_tiebreak_safety_spec.qnt",
+  "main": "compiler_extension_registry_admissibility_and_tiebreak_safety_spec",
+  "sources": [
+    "compiler/extension-registry/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bs <= 0 or dev < 1 or dev > 3 or tier < 0 or best == 4 or best == 5 or (det and best != 3)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "amx-det-0ulp-corner",
+      "predicate": "batchSize == 16 and deviceCode == 1 and deterministicMode and kvTier == 1 and selectedExtId == 3 and admittedCount == 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-id-or-unverified",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-id-or-unverified",
+      "traceFile": "dev/proofs/attacks/compiler-extension-registry-admissibility-and-tiebreak-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

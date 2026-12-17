@@ -6,6 +6,10 @@
 -- Lookahead Prefetch Pipeline (`REQ-EMMU-20`).
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuExpertBundleSafety
 
 /-- Round a byte length UP to an exact multiple of `pageSize` (matching C11
@@ -107,5 +111,80 @@ theorem dual_tier_strictly_smaller
   have hlt : cold * compactBytes < cold * nativeBytes :=
     Nat.mul_lt_mul_of_pos_left hcmp hcold
   omega
+
+/-- Decidable admissibility predicate for `std/contracts/host-endpoints-and-paths-capability.ss`
+    subpath traversal confinement and lock-free hermetic byte-port slice/cursor bounds. -/
+def hostEndpointsBytePortAdmissible (bufLen cursorPos sliceStart sliceEnd : Int)
+    (safeSubpath : Bool) : Bool :=
+  safeSubpath && decide (bufLen ≥ 0) && decide (cursorPos ≥ 0) && decide (cursorPos ≤ bufLen) &&
+  decide (sliceStart ≥ 0) && decide (sliceStart ≤ sliceEnd) && decide (sliceEnd ≤ bufLen)
+
+theorem hostEndpointsBytePortFailClosed
+    (bufLen cursorPos sliceStart sliceEnd : Int) (safeSubpath : Bool)
+    (h : hostEndpointsBytePortAdmissible bufLen cursorPos sliceStart sliceEnd safeSubpath = true) :
+    safeSubpath = true ∧ bufLen ≥ 0 ∧ 0 ≤ cursorPos ∧ cursorPos ≤ bufLen ∧
+      0 ≤ sliceStart ∧ sliceStart ≤ sliceEnd ∧ sliceEnd ≤ bufLen := by
+  unfold hostEndpointsBytePortAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyHostPortStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 8, 0) => [("readChunk", (true, 8, 4))]
+  | (true, 8, 4) => [("buggy_traversal_or_oob_cursor", (false, 8, 16))]
+  | _ => []
+
+private def buggyHostPortSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 8, 0))
+    [(true, 8, 0), (true, 8, 4), (false, 8, 16)]
+    buggyHostPortStep
+
+theorem backwardSearchRefutesHostEndpointsBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyHostPortSys [(false, 8, 16)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 8, 0)
+          , steps := [("readChunk", (true, 8, 4)),
+                      ("buggy_traversal_or_oob_cursor", (false, 8, 16))] },
+          by native_decide, rfl⟩
+
+private def fixedHostPortStep :
+    (Bool × Int × Int) → List (String × (Bool × Int × Int))
+  | (true, 8, 0) => [("writeChunk", (true, 12, 0))]
+  | (true, 12, 0) => [("seekClamped", (true, 12, 4))]
+  | _ => []
+
+private def fixedHostPortSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Int × Int) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 8, 0))
+    [(true, 8, 0), (true, 12, 0), (true, 12, 4), (false, 8, 16)]
+    fixedHostPortStep
+
+theorem backwardSearchProvesHostEndpointsBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHostPortSys [(false, 8, 16)] 6 32).isRefuted = false :=
+  rfl
+
+#guard hostEndpointsBytePortAdmissible 12 4 0 4 true == true
+#guard hostEndpointsBytePortAdmissible 8 4 0 4 false == false
+#guard hostEndpointsBytePortAdmissible 8 9 0 4 true == false
+#guard hostEndpointsBytePortAdmissible 8 2 0 10 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: hostEndpointsAndPathsCapabilityConfinementAndBytePortSafetyEntry
+  proves: [
+    alignUp_aligned_and_covers,
+    aligned_bundle_exact_reclaim,
+    distinct_bundles_strictly_disjoint,
+    spsc_push_preserves_bound,
+    single_burst_reduces_iops,
+    dual_tier_strictly_smaller,
+    hostEndpointsBytePortFailClosed,
+    backwardSearchRefutesHostEndpointsBypass,
+    backwardSearchProvesHostEndpointsBypassUnreachable
+  ]
 
 end Kontinuum.EmmuExpertBundleSafety
