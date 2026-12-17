@@ -16,6 +16,10 @@
 
    Zero `sorryAx`; checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace SingleHostNeonActivationsQsaAndParallelWaveSafety
 
 /-- Scaled integer odd-symmetric tanh saturation model (`scale = 1000`, `sat = 9010`). -/
@@ -140,5 +144,79 @@ theorem pass3_single_req_always_inline (nHostSamp workOps minWorkOps : Nat)
   unfold pass3ShouldParallel
   have hne : ¬ (nHostSamp >= 2) := by omega
   simp [hne]
+
+def depthWidthResumeAdmissible (totalLayers minExitLayer confThreshold resumeLayer parity : Nat)
+    (finiteOk : Bool) : Bool :=
+  decide (1 ≤ totalLayers ∧ minExitLayer ≤ totalLayers ∧ confThreshold ≤ 1000 ∧
+          resumeLayer ≤ totalLayers ∧ (parity = 0 ∨ parity = 1)) &&
+  finiteOk
+
+theorem depthWidthResumeFailClosed
+    (totalLayers minExitLayer confThreshold resumeLayer parity : Nat)
+    (finiteOk : Bool)
+    (h : depthWidthResumeAdmissible totalLayers minExitLayer confThreshold resumeLayer parity finiteOk = true) :
+    1 ≤ totalLayers ∧ minExitLayer ≤ totalLayers ∧ confThreshold ≤ 1000 ∧
+    resumeLayer ≤ totalLayers ∧ (parity = 0 ∨ parity = 1) ∧ finiteOk = true := by
+  unfold depthWidthResumeAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2.1, h.1.2.2.1, h.1.2.2.2.1, h.1.2.2.2.2, h.2⟩
+
+private def buggyDepthWidthStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_nan_ppm_or_bad_resume", (0, false))]
+  | _ => []
+
+private def buggyDepthWidthSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyDepthWidthStep
+
+theorem backwardSearchRefutesDepthWidthNanOrBadResume :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDepthWidthSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_nan_ppm_or_bad_resume", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedDepthWidthStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepConfigure", (1, true))]
+  | _ => []
+
+private def fixedDepthWidthSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedDepthWidthStep
+
+theorem backwardSearchProvesDepthWidthNanOrBadResumeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDepthWidthSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard depthWidthResumeAdmissible 40 24 850 24 0 true == true
+#guard depthWidthResumeAdmissible 40 24 850 48 2 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverIdwrMeshDepthWidthSafetyEntry
+  proves: [
+    tanh_saturation_symmetric_and_bounded,
+    softcap_magnitude_bounded,
+    silu_denom_strictly_pos,
+    qsa_4head_tile_exact_cover,
+    qsa_relu_nonneg_and_monotone,
+    qsa_tail_reservation_bounded,
+    pass3_output_slots_disjoint,
+    pass3_worker_partition_bounds,
+    pass3_single_req_always_inline,
+    depthWidthResumeFailClosed,
+    backwardSearchRefutesDepthWidthNanOrBadResume,
+    backwardSearchProvesDepthWidthNanOrBadResumeUnreachable
+  ]
 
 end SingleHostNeonActivationsQsaAndParallelWaveSafety

@@ -9,7 +9,7 @@
 ;;;   prototypes (`AppleM2ProTargetProto.`, `AppleM3M4TargetProto.`,
 ;;;   `CudaSm89TargetProto.`, `CudaSm90TargetProto.`) for full 4-axis composition.
 
-(import (only-in :clan/poo/object .def .@ .cc .o object?)
+(import (only-in :clan/poo/object .def .@ .cc .o object? .has? force-object)
         (only-in :clan/poo/type define-type Type. Record Symbol List element?)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
@@ -21,6 +21,7 @@
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia)
 
 (export SiliconTargetContract
+        silicon-target-contract-valid?
         DequantProto.
         Q4_0DequantProto.
         Q8_0DequantProto.
@@ -60,7 +61,11 @@
   .element?: (lambda (xs) (and (list? xs) (andmap kernel-dispatch-rule? xs))))
 
 (define-type (PositiveSramConstraint @ Type.)
-  .element?: (lambda (v) (and (object? v) (> (.@ v max-tg-sram-bytes) 0))))
+  .element?: (lambda (v)
+               (and (object? v)
+                    (.has? v max-tg-sram-bytes)
+                    (let ((sram (.@ v max-tg-sram-bytes)))
+                      (and (fixnum? sram) (fx> sram 0))))))
 
 (define-type SiliconTargetRecord
   (.cc (Record axis: [Symbol]
@@ -99,26 +104,63 @@
   max-tg-sram-bytes: 49152
   dispatch-rules: +cuda-sm90-h100-rules+)
 
+;; Eagerly materialize all POO types and canonical target prototypes at module
+;; load for tear-free multicore reads and O(1) eq? fast-path contract checks.
+(for-each force-object
+          (list KernelRuleListType
+                PositiveSramConstraint
+                SiliconTargetRecord
+                SiliconTargetContract
+                SiliconTargetProto.
+                AppleM2ProTargetProto.
+                AppleM3M4TargetProto.
+                CudaSm89TargetProto.
+                CudaSm90TargetProto.))
+
+;; Load-time immutable O(1) eq? set of pre-validated canonical silicon targets.
+(def +canonical-silicon-targets+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (p) (hash-put! ht p #t))
+              (list SiliconTargetProto.
+                    AppleM2ProTargetProto.
+                    AppleM3M4TargetProto.
+                    CudaSm89TargetProto.
+                    CudaSm90TargetProto.))
+    ht))
+
+(def (silicon-target-contract-valid? v) => :boolean
+  (if (hash-get +canonical-silicon-targets+ v)
+    #t
+    (if (element? SiliconTargetContract v) #t #f)))
+
 (def (validate-msl-tile deq-proto acc-proto epi-proto tgt-proto
                         dim: (dim : :fixnum := 512)
                         require-0ulp?: (req0 : :boolean := #t))
   => tile-validation
-  (let* ((d-id (.@ deq-proto dtype-id))
-         (a-id (.@ acc-proto accum-id))
-         (e-id (.@ epi-proto epilogue-id))
-         (t-id (.@ tgt-proto target-id))
-         (p-0ulp (and (.@ deq-proto audit-0ulp?)
-                      (.@ acc-proto audit-0ulp?)
-                      (.@ epi-proto audit-0ulp?))))
-    (if (and req0 (not p-0ulp))
-      (make-tile-validation #f 'audit-0ulp-custody-violation 0
-                            "Prototype declares audit-0ulp?: #f under require-0ulp?: #t")
-      (validate-tile-composition
-        (lookup-tile-dequant d-id)
-        (lookup-tile-accum a-id)
-        (lookup-tile-epilogue e-id)
-        (lookup-tile-target t-id)
-        dim req0))))
+  (cond
+    ((fx<= dim 0)
+     (make-tile-validation #f 'invalid-tile-dim 0
+                           "Tile dimension must be strictly positive"))
+    ((not (silicon-target-contract-valid? tgt-proto))
+     (make-tile-validation #f 'invalid-silicon-target 0
+                           "Target prototype violated SiliconTargetContract"))
+    (else
+     (let* ((d-id (.@ deq-proto dtype-id))
+            (a-id (.@ acc-proto accum-id))
+            (e-id (.@ epi-proto epilogue-id))
+            (t-id (.@ tgt-proto target-id))
+            (p-0ulp (and (.@ deq-proto audit-0ulp?)
+                         (.@ acc-proto audit-0ulp?)
+                         (.@ epi-proto audit-0ulp?))))
+       (if (and req0 (not p-0ulp))
+         (make-tile-validation #f 'audit-0ulp-custody-violation 0
+                               "Prototype declares audit-0ulp?: #f under require-0ulp?: #t")
+         (validate-tile-composition
+           (lookup-tile-dequant d-id)
+           (lookup-tile-accum a-id)
+           (lookup-tile-epilogue e-id)
+           (lookup-tile-target t-id)
+           dim req0))))))
 
 (def (compose-msl-tile deq-proto acc-proto epi-proto tgt-proto
                        dim: (dim : :fixnum := 512)
@@ -139,7 +181,9 @@
 (def (compose-ptq1-amx-tile deq-proto acc-proto epi-proto tgt-proto
                             dim: (dim : :fixnum := 5120))
   => staged-msl-kernel
-  (unless (element? SiliconTargetContract tgt-proto)
+  (unless (fx> dim 0)
+    (error "compose-ptq1-amx-tile: dim must be positive" dim))
+  (unless (silicon-target-contract-valid? tgt-proto)
     (error "Target prototype violated SiliconTargetContract" 'kontinuum.silicon-target))
   (compose-tile-kernel deq-proto acc-proto epi-proto tgt-proto dim: dim))
 
@@ -148,7 +192,9 @@
                                   (regime : :symbol) (b : :fixnum) (n : :fixnum)
                                   require-0ulp?: (req0 : :boolean := #t))
   => kernel-dispatch-rule
-  (unless (element? SiliconTargetContract tgt-proto)
+  (unless (and (fx> b 0) (fx> n 0))
+    (error "select-target-dispatch-rule: batch and output dim must be positive" b n))
+  (unless (silicon-target-contract-valid? tgt-proto)
     (error "Target prototype violated SiliconTargetContract" 'kontinuum.silicon-target))
   (select-kernel-dispatch-rule
     (.@ tgt-proto dispatch-rules)
@@ -161,7 +207,9 @@
                              head-dim: (d : :fixnum := 256)
                              bm: (bm : :fixnum := 8))
   => :list
-  (unless (element? SiliconTargetContract tgt-proto)
+  (unless (and (fx> h 0) (fx> d 0) (fx> bm 0))
+    (error "stage-target-27b-suite: hidden-dim, head-dim, and bm must be positive" h d bm))
+  (unless (silicon-target-contract-valid? tgt-proto)
     (error "Target prototype violated SiliconTargetContract" 'kontinuum.silicon-target))
   (let ((budget (.@ tgt-proto max-tg-sram-bytes))
         (suite  (stage-gpu-27b-suite (.@ tgt-proto target-id) h d bm)))

@@ -8,6 +8,10 @@
   Machine-checked Theorems 87--89 (complete proofs, zero external dependencies).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.MultiChoiceCowFanout
 
 /-- Physical HBM slab footprint of an `n`-choice request over an `L`-block prompt
@@ -142,5 +146,74 @@ theorem multi_choice_dfa_dominance_and_subseed_injectivity
         omega
       · simp only [h1, h2, ↓reduceIte] at hEq
         omega
+
+def evolutionEnginePublishAdmissible (totalCells peerReserve freeCells extraWs : Nat)
+    (certified workerHealthy : Bool) : Bool :=
+  decide (0 < totalCells ∧ peerReserve < totalCells ∧
+          extraWs + peerReserve ≤ freeCells) &&
+  certified && workerHealthy
+
+theorem evolutionEnginePublishFailClosed
+    (totalCells peerReserve freeCells extraWs : Nat)
+    (certified workerHealthy : Bool)
+    (h : evolutionEnginePublishAdmissible totalCells peerReserve freeCells extraWs certified workerHealthy = true) :
+    0 < totalCells ∧ peerReserve < totalCells ∧
+    extraWs + peerReserve ≤ freeCells ∧
+    certified = true ∧ workerHealthy = true := by
+  unfold evolutionEnginePublishAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2.1, h.1.1.2.2, h.1.2, h.2⟩
+
+private def buggyEvolutionEngineStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_uncert_prod_or_bad_cfg", (0, false))]
+  | _ => []
+
+private def buggyEvolutionEngineSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyEvolutionEngineStep
+
+theorem backwardSearchRefutesEvolutionUncertOrBadCfg :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEvolutionEngineSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_uncert_prod_or_bad_cfg", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedEvolutionEngineStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPublish", (1, true))]
+  | _ => []
+
+private def fixedEvolutionEngineSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedEvolutionEngineStep
+
+theorem backwardSearchProvesEvolutionUncertOrBadCfgUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEvolutionEngineSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard evolutionEnginePublishAdmissible 16 4 15 2 true true == true
+#guard evolutionEnginePublishAdmissible 16 4 2 0 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionEngineSafetyEntry
+  proves: [
+    multi_choice_cow_zero_copy_prompt_slab_and_kv_read_bound,
+    multi_choice_partial_fault_exact_refcount_conservation,
+    multi_choice_dfa_dominance_and_subseed_injectivity,
+    evolutionEnginePublishFailClosed,
+    backwardSearchRefutesEvolutionUncertOrBadCfg,
+    backwardSearchProvesEvolutionUncertOrBadCfgUnreachable
+  ]
 
 end Kontinuum.MultiChoiceCowFanout

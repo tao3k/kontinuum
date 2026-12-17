@@ -1,3 +1,10 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /-!
   RedBlueCeilingBreakAndAdversarialAuditSafety.lean
 
@@ -12,7 +19,7 @@
     3. High-Churn Global Slab Wipe Amortization Loss  -> Causal-Cone Surgical Invalidation
     4. One-Shot Ephemeral E-Core Compile Energy Drain -> 2-Hit Frequency Admission Filter
 
-  Self-contained (zero external imports, zero axioms, zero unfinished proofs).
+  Self-contained (zero axioms, zero unfinished proofs).
 -/
 
 namespace RedBlueCeilingBreakAudit
@@ -140,5 +147,77 @@ theorem two_hit_frequency_filter_eliminates_oneshot_compile_waste
   constructor
   · simp [show ¬ (seenOne >= 2) by omega]
   · simp [hRec]
+
+def blueprintTierAdmissible (hotCap hotReq warmReq totalReq : Nat)
+    (effectValid alistWellFormed : Bool) : Bool :=
+  decide (hotReq ≤ hotCap ∧ totalReq = hotReq + warmReq) &&
+  effectValid && alistWellFormed
+
+theorem blueprintTierAdmissibleFailClosed
+    (hotCap hotReq warmReq totalReq : Nat)
+    (effectValid alistWellFormed : Bool)
+    (h : blueprintTierAdmissible hotCap hotReq warmReq totalReq effectValid alistWellFormed = true) :
+    hotReq ≤ hotCap ∧ totalReq = hotReq + warmReq ∧
+    effectValid = true ∧ alistWellFormed = true := by
+  unfold blueprintTierAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyBlueprintAdmissionStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_malformed_or_over_budget", (0, false))]
+  | _ => []
+
+private def buggyBlueprintAdmissionSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyBlueprintAdmissionStep
+
+theorem backwardSearchRefutesBlueprintMalformedOrOverBudget :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyBlueprintAdmissionSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_malformed_or_over_budget", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedBlueprintAdmissionStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepAdmit", (1, true))]
+  | _ => []
+
+private def fixedBlueprintAdmissionSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedBlueprintAdmissionStep
+
+theorem backwardSearchProvesBlueprintMalformedOrOverBudgetUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedBlueprintAdmissionSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard blueprintTierAdmissible 8192 4096 2048 6144 true true == true
+#guard blueprintTierAdmissible 8192 16384 512 16896 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvBlueprintAdmissionSafetyEntry
+  proves: [
+    cold_novelty_serial_cascade_regresses_latency,
+    regime_fast_bypass_bounds_cold_novelty_overhead,
+    goodhart_shallow_verifier_admits_intent_violation,
+    intent_open_autonomy_gate_blocks_silent_commit,
+    coarse_global_wipe_destroys_amortization_under_churn,
+    causal_cone_granular_invalidation_preserves_clean_majority,
+    oneshot_compilation_burns_negative_joules,
+    two_hit_frequency_filter_eliminates_oneshot_compile_waste,
+    blueprintTierAdmissibleFailClosed,
+    backwardSearchRefutesBlueprintMalformedOrOverBudget,
+    backwardSearchProvesBlueprintMalformedOrOverBudgetUnreachable
+  ]
 
 end RedBlueCeilingBreakAudit

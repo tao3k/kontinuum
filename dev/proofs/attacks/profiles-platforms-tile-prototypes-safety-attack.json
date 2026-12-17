@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "sramBudget": 32768,
+        "tileDim": 512,
+        "batchSize": 8,
+        "audit0Ulp": true,
+        "contractValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_sram_or_dim",
+      "state": {
+        "sramBudget": 0,
+        "tileDim": -16,
+        "batchSize": 0,
+        "audit0Ulp": false,
+        "contractValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

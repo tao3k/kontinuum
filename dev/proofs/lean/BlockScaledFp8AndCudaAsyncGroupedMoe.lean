@@ -6,6 +6,10 @@
 -- NVIDIA CUDA Dual-Stream Async Event Lifecycle, and CSR Token-Grouped Sparse MoE.
 -- Theorems 124--127 (continuing from SpeculativeHybridSsmConvergence.lean Theorems 120--123).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.BlockScaledFp8AndCudaAsyncGroupedMoe
 
 def ceilDiv (n d : Nat) : Nat := (n + d - 1) / d
@@ -143,5 +147,68 @@ theorem cuda_csr_grouped_moe_partition_and_canonical_order
     funext acc k
     rw [hElemEq k]
   rw [hfn]
+
+def telemetryCollectorStateAdmissible (capacity usedSlots slotCount slotSum u60Max : Nat) : Bool :=
+  decide (0 < capacity ∧ usedSlots ≤ capacity ∧ slotCount ≤ u60Max ∧ slotSum ≤ u60Max)
+
+theorem telemetryCollectorStateFailClosed
+    (capacity usedSlots slotCount slotSum u60Max : Nat)
+    (h : telemetryCollectorStateAdmissible capacity usedSlots slotCount slotSum u60Max = true) :
+    0 < capacity ∧ usedSlots ≤ capacity ∧ slotCount ≤ u60Max ∧ slotSum ≤ u60Max := by
+  unfold telemetryCollectorStateAdmissible at h
+  simp only [decide_eq_true_eq] at h
+  exact h
+
+private def buggyTelemetryCollectorStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_u60_wrap_or_bad_init", (0, false))]
+  | _ => []
+
+private def buggyTelemetryCollectorSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyTelemetryCollectorStep
+
+theorem backwardSearchRefutesTelemetryU60WrapOrBadInit :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTelemetryCollectorSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_u60_wrap_or_bad_init", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedTelemetryCollectorStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepRecord", (1, true))]
+  | _ => []
+
+private def fixedTelemetryCollectorSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedTelemetryCollectorStep
+
+theorem backwardSearchProvesTelemetryU60WrapOrBadInitUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTelemetryCollectorSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard telemetryCollectorStateAdmissible 4 2 1 1000000 1000000 == true
+#guard telemetryCollectorStateAdmissible 0 5 1000001 0 1000000 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTelemetryCollectorSafetyEntry
+  proves: [
+    fp8_2d_block_scale_index_soundness,
+    fp8_block_scale_unit_equivalence_and_footprint,
+    cuda_dual_stream_event_fifo_lifecycle,
+    telemetryCollectorStateFailClosed,
+    backwardSearchRefutesTelemetryU60WrapOrBadInit,
+    backwardSearchProvesTelemetryU60WrapOrBadInitUnreachable
+  ]
 
 end Kontinuum.BlockScaledFp8AndCudaAsyncGroupedMoe

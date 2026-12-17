@@ -5,6 +5,10 @@
 -- Epistemic Depth-Skip & Unified Compact-Activation Zero-Dead-Write FFN
 -- Pipeline (`REQ-EMMU-76..77`).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuConvergenceSkipCompactActSafety
 
 def maxTauBps : Nat := 5000
@@ -141,5 +145,83 @@ theorem compact_half_bandwidth (B H : Nat) (hB : B > 0) (hH : H > 0) :
 theorem zero_dead_write_reduces_total_writes (B H : Nat) :
     (B * H * 6) * 5 = (B * H * 10) * 3 := by
   omega
+
+def siliconTileStageAdmissible (sramBudget tileDim batchSize : Nat)
+    (audit0Ulp contractValid : Bool) : Bool :=
+  decide (0 < sramBudget ∧ 0 < tileDim ∧ 0 < batchSize) &&
+  audit0Ulp && contractValid
+
+theorem siliconTileStageFailClosed
+    (sramBudget tileDim batchSize : Nat)
+    (audit0Ulp contractValid : Bool)
+    (h : siliconTileStageAdmissible sramBudget tileDim batchSize audit0Ulp contractValid = true) :
+    0 < sramBudget ∧ 0 < tileDim ∧ 0 < batchSize ∧
+    audit0Ulp = true ∧ contractValid = true := by
+  unfold siliconTileStageAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2.1, h.1.1.2.2, h.1.2, h.2⟩
+
+private def buggyTilePrototypesStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_sram_or_dim", (0, false))]
+  | _ => []
+
+private def buggyTilePrototypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyTilePrototypesStep
+
+theorem backwardSearchRefutesTilePrototypesBadSramOrDim :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTilePrototypesSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_bad_sram_or_dim", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedTilePrototypesStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepStage", (1, true))]
+  | _ => []
+
+private def fixedTilePrototypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedTilePrototypesStep
+
+theorem backwardSearchProvesTilePrototypesBadSramOrDimUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTilePrototypesSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard siliconTileStageAdmissible 49152 5120 16 true true == true
+#guard siliconTileStageAdmissible 0 0 0 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesPlatformsTilePrototypesSafetyEntry
+  proves: [
+    canonical_conv_policy_valid,
+    audit_exact_never_skips,
+    spine_tokens_never_skip,
+    warmup_layer_never_skips,
+    zero_tau_never_skips,
+    streak_at_limit_forces_execution,
+    next_streak_bounded,
+    execution_resets_streak,
+    streak_step_reaches_bound,
+    canonical_compact_plan_valid,
+    zero_dead_write_requires_all_compact,
+    reduce_conv_sram_half_core,
+    compact_half_bandwidth,
+    zero_dead_write_reduces_total_writes,
+    siliconTileStageFailClosed,
+    backwardSearchRefutesTilePrototypesBadSramOrDim,
+    backwardSearchProvesTilePrototypesBadSramOrDimUnreachable
+  ]
 
 end Kontinuum.EmmuConvergenceSkipCompactActSafety

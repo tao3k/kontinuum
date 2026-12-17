@@ -39,6 +39,10 @@
         (struct-out evolution-engine)
         default-noop-evolution-hw-actuator
         current-evolution-hw-actuator
+        evolution-trust-domain-valid?
+        evolution-engine-config-valid?
+        evolution-engine-budget-valid?
+        evolution-select-best-route
         create-evolution-engine
         admissible-evolution-routes
         evolution-engine-epoch-snapshot
@@ -178,7 +182,43 @@
    (hw-actuator     : :t))
   final: #t)
 
-;;; Exact mirror of `Kontinuum.LiveEvolutionChoice.admissibleActions`.
+;; Load-time immutable O(1) eq? whitelist for evolution trust domains.
+(def +evolution-valid-trust-domains+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'managed-logic #t)
+    (hash-put! ht 'native-prod #t)
+    (hash-put! ht 'native-eval #t)
+    ht))
+
+;; Pre-interned immutable route lists for zero-allocation O(1) dispatch.
+(def +routes-decline+                '(decline))
+(def +routes-isolated-eval+          '(decline isolated-eval))
+(def +routes-live-recompute+         '(decline live-recompute-kv))
+(def +routes-live-reuse-recompute+   '(decline live-reuse-kv live-recompute-kv))
+(def +routes-quiescent-reuse+        '(decline quiescent-reuse-kv))
+(def +routes-all-managed+            '(decline live-reuse-kv live-recompute-kv quiescent-reuse-kv))
+
+(def (evolution-trust-domain-valid? domain) => :boolean
+  (and (symbol? domain)
+       (if (hash-get +evolution-valid-trust-domains+ domain) #t #f)))
+
+(def (evolution-engine-config-valid? total-cells peer-b-reserve) => :boolean
+  (and (fixnum? total-cells)
+       (fixnum? peer-b-reserve)
+       (fx> total-cells 0)
+       (fx>= peer-b-reserve 0)
+       (fx<= peer-b-reserve (fx- total-cells 1))))
+
+(def (evolution-engine-budget-valid? (free-cells : :fixnum)
+                                     (extra-ws : :fixnum)
+                                     (peer-b-reserve : :fixnum)
+                                     (peer-prot? : :boolean))
+  => :boolean
+  (and (fx>= extra-ws 0)
+       (fx>= (fx- free-cells extra-ws)
+             (if peer-prot? peer-b-reserve 0))))
+
+;;; Exact zero-allocation mirror of `Kontinuum.LiveEvolutionChoice.admissibleActions`.
 (def (admissible-evolution-routes (domain : :symbol)
                                   (certified? : :boolean)
                                   (worker-healthy? : :boolean)
@@ -187,27 +227,46 @@
                                   (quiescent? : :boolean))
   => :list
   (cond
-    ((not worker-healthy?) '(decline))
-    ((eq? domain 'native-eval) '(decline isolated-eval))
-    ((and (eq? domain 'native-prod) (not certified?)) '(decline))
+    ((not worker-healthy?) +routes-decline+)
+    ((eq? domain 'native-eval) +routes-isolated-eval+)
+    ((and (eq? domain 'native-prod) (not certified?)) +routes-decline+)
     ((or (eq? domain 'managed-logic) (and (eq? domain 'native-prod) certified?))
-     (let* ((acc '(decline))
-            (acc (if budget-ok?
-                   (if kv-ok?
-                     (append acc '(live-reuse-kv live-recompute-kv))
-                     (append acc '(live-recompute-kv)))
-                   acc))
-            (acc (if (and quiescent? kv-ok?)
-                   (append acc '(quiescent-reuse-kv))
-                   acc)))
-       acc))
-    (else '(decline))))
+     (if budget-ok?
+       (if kv-ok?
+         (if quiescent? +routes-all-managed+ +routes-live-reuse-recompute+)
+         +routes-live-recompute+)
+       (if (and quiescent? kv-ok?)
+         +routes-quiescent-reuse+
+         +routes-decline+)))
+    (else +routes-decline+)))
+
+;; Zero-allocation O(1) route priority selector matching `admissible-evolution-routes`.
+(def (evolution-select-best-route (domain : :symbol)
+                                  (certified? : :boolean)
+                                  (worker-healthy? : :boolean)
+                                  (kv-ok? : :boolean)
+                                  (budget-ok? : :boolean)
+                                  (quiescent? : :boolean))
+  => :symbol
+  (cond
+    ((not worker-healthy?) 'decline)
+    ((eq? domain 'native-eval) 'isolated-eval)
+    ((or (eq? domain 'managed-logic) (and (eq? domain 'native-prod) certified?))
+     (cond
+       ((and quiescent? kv-ok?) 'quiescent-reuse-kv)
+       ((and budget-ok? kv-ok?) 'live-reuse-kv)
+       (budget-ok?              'live-recompute-kv)
+       (else                    'decline)))
+    (else 'decline)))
 
 (def (create-evolution-engine (total-cells : :fixnum := 16)
                                  (peer-b-reserve : :fixnum := 4)
                                  (hw-actuator (or (current-evolution-hw-actuator)
                                                   (resolve-evolution-hw-actuator))))
   => evolution-engine
+  (unless (evolution-engine-config-valid? total-cells peer-b-reserve)
+    (error "create-evolution-engine: invalid total-cells or peer-b-reserve"
+           total-cells peer-b-reserve))
   (unless (evolution-hw-actuator-capability? hw-actuator)
     (error "create-evolution-engine: expected EvolutionHwActuatorCap." hw-actuator))
   (.call hw-actuator .validate!)
@@ -218,7 +277,7 @@
       (make-fx-counter 1)
       (make-fx-counter 1)
       peer-b-reserve
-      (fxmax 0 (fx- total-cells 1))
+      (fx- total-cells 1)
       init-h
       #f
       (make-completion-fifo-gate 'kont-evolution-engine)
@@ -252,6 +311,8 @@
             ("status" "reset-ok")))))
 
 (def (evolution-engine-admit! (eng : evolution-engine) obj)
+  (unless (hash-table? obj)
+    (error "evolution-engine-admit!: expected hash-table candidate envelope" obj))
   (using (s eng :- evolution-engine)
     (let* ((hw          s.hw-actuator)
            (sha         (%as-str (%hget obj "artifact_sha256") ""))
@@ -289,10 +350,8 @@
                       (let* ((cur-ep      (fx-counter-ref s.epoch-counter))
                              (expected-ep (%as-fx (%hget obj "expected_epoch") cur-ep))
                              (healthy?    (fx= (fx-counter-ref s.health-flag) 1))
-                             (budget-ok?  (and (fx>= extra-ws 0)
-                                               (if peer-prot?
-                                                 (fx>= (fx- s.free-cells extra-ws) s.peer-b-reserve)
-                                                 (fx>= (fx- s.free-cells extra-ws) 0))))
+                             (budget-ok?  (evolution-engine-budget-valid?
+                                            s.free-cells extra-ws s.peer-b-reserve peer-prot?))
                              (kv-ok?      (and root-read? (fx> root-toks 0) (producer-digest-equal? root-prod prod)))
                              (pre-hw-ok?  (if (and (eq? domain 'native-prod) has-msl?)
                                             (and (hash-table? pre-mq)
@@ -302,12 +361,7 @@
                                             #t))
                              (prod-key    (%producer-digest->key prod))
                              (routes      (admissible-evolution-routes domain cert? healthy? kv-ok? budget-ok? quiescent?))
-                             (chosen      (cond
-                                            ((memq 'quiescent-reuse-kv routes) 'quiescent-reuse-kv)
-                                            ((memq 'live-reuse-kv routes)      'live-reuse-kv)
-                                            ((memq 'live-recompute-kv routes)  'live-recompute-kv)
-                                            ((memq 'isolated-eval routes)      'isolated-eval)
-                                            (else                              'decline)))
+                             (chosen      (evolution-select-best-route domain cert? healthy? kv-ok? budget-ok? quiescent?))
                              (final-ep    cur-ep)
                              (status-sym  'declined)
                              (pso-promoted? #f))

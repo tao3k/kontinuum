@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-blueprint-admission-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_blueprint_admission_safety_spec.qnt",
+  "main": "runtime_emmu_kv_blueprint_admission_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/blueprint-residency-admission.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (cap < 0 or h < 0 or w < 0 or h > cap or tot != h + w or not(effOk) or not(wf)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "tier-partition-and-lut-corner",
+      "predicate": "hotCap == 16384 and hotReq == 8192 and warmReq == 4096 and totalReq == 12288 and effectValid and alistWellFormed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-malformed-or-over-budget",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "malformed-or-over-budget",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-blueprint-admission-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}
