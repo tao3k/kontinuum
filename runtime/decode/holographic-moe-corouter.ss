@@ -30,6 +30,8 @@
 
 (import (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-mix-int-le +fnv64-offset+)
+        (only-in :tao3k/kontinuum/std/lease/single-authority-corouting-and-mcone-bulk-prefill
+                 nd9-gpu-corouter-admissible?)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-ast
                  emit-gqa-certified-super32-f16-msl)
@@ -379,7 +381,7 @@
             tenc
             tag
             (lambda (j op B emit-t ndy!)
-              (when (and (fx>= B 3) (fx<= B 16)
+              (when (and (nd9-gpu-corouter-admissible? (graph-tape-has-range-submit-hook? tenc) B)
                          (fx= (u32vector-ref op 0) +mg-op-router-topk+))
                 (let ((lay (hash-get c.layers-by-op j)))
                   (when (holographic-moe-layer? lay)

@@ -167,6 +167,7 @@
         "mimo-dark-slot-scheduler"
         "mimo-flash-rewriter"
         "mimo-wave-coalescer"
+        "mimo-bulk-suffix-prefill"
         "moe-certified-sparse-driver"
         "objects"
         "oopp-wave-planner"

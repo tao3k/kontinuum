@@ -38,11 +38,14 @@
         (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder graph-tape-submit-range!)
         (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
                  mimo-coalescer-run-continuous-queue!
+                 mimo-discover-min-kv-cap
                  mimo-queue-report-request-tokens
                  mimo-queue-report-waves-total
                  mimo-queue-report-total-gen-tokens
                  mimo-queue-report-elapsed-ms
                  mimo-queue-report-nan-count)
+        (only-in :tao3k/kontinuum/runtime/decode/mimo-bulk-suffix-prefill
+                 mimo-try-pure-attn-joint-tree-prefill!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
@@ -201,25 +204,52 @@
                (lcp-n  (fxmin (length lcp) (fxmax 0 (fx- min-l 1))))
                (fold?  (and (not has-p?)
                             (nd4-mcone-shared-stem-fold-admissible?
-                              m-cnt lcp-n min-l ls.active-cut-len (gpu-prog-max-seq prog) stale-in-cut))))
-          (let-values (((fold-pos eff-slists fold-ms)
-                        (if (not fold?)
-                          (values ls.active-cut-len slists 0.0)
-                          (let* ((tf0   (%now-ms))
-                                 (pvec  (%list->s32-nd4 (%take-n-nd4 lcp lcp-n)))
-                                 (nops  (gpu-prog-op-count prog))
-                                 (meta4 (make-u32vector 4 0)))
-                            (gpu-prog-ensure-batch-capacity! prog (fxmax lcp-n (fxmin max-lanes m-cnt)))
-                            (let ((rc (gpu-prog-begin-wave! prog pvec lcp-n 0 #f)))
-                              (if (not (fx= rc 0))
-                                (values ls.active-cut-len slists 0.0)
-                                (let ((tk (graph-tape-submit-range! tenc 0 nops lcp-n ls.active-cut-len 0 0)))
-                                  (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                                  (gpu-prog-release-tickets! prog)
-                                  (gpu-prog-end-wave! prog lcp-n 0 1 #f meta4)
-                                  (values (fx+ ls.active-cut-len lcp-n)
-                                          (map (lambda (xs) (%drop-n-nd4 (:- xs :list) lcp-n)) slists)
-                                          (flmax 0.001 (fl- (%now-ms) tf0))))))))))
+                              m-cnt lcp-n min-l ls.active-cut-len (gpu-prog-max-seq prog) stale-in-cut)))
+               (has-r? (and (gpu-prog-has-recurrent? prog) #t))
+               (sufs   (if fold? (map (lambda (xs) (%drop-n-nd4 (:- xs :list) lcp-n)) slists) slists))
+               (sum-sf (let lp ((xs sufs) (a 0)) (if (null? xs) a (lp (cdr xs) (fx+ a (length (car xs)))))))
+               (jt-k   (cond
+                         ((or (not fold?) has-r? has-p?) 0)
+                         ((fx<= (fx+ lcp-n sum-sf) 64) lcp-n)
+                         ((fx<= (fx+ 1 sum-sf) 64) 1)
+                         (else 0)))
+               (pre-n  (if (fx> jt-k 0) (fx- lcp-n jt-k) (if fold? lcp-n 0))))
+          (let-values (((fold-pos eff-slists fold-ms pre-seed)
+                        (let-values (((p0 pf-ms)
+                                      (if (fx<= pre-n 0)
+                                        (values ls.active-cut-len 0.0)
+                                        (let* ((tf0   (%now-ms))
+                                               (pvec  (%list->s32-nd4 (%take-n-nd4 lcp pre-n)))
+                                               (nops  (gpu-prog-op-count prog))
+                                               (meta4 (make-u32vector 4 0)))
+                                          (gpu-prog-ensure-batch-capacity! prog (fxmax pre-n (fxmin max-lanes m-cnt)))
+                                          (let ((rc (gpu-prog-begin-wave! prog pvec pre-n 0 #f)))
+                                            (if (not (fx= rc 0))
+                                              (values ls.active-cut-len 0.0)
+                                              (let ((tk (graph-tape-submit-range! tenc 0 nops pre-n ls.active-cut-len 0 0)))
+                                                (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                                                (gpu-prog-release-tickets! prog)
+                                                (gpu-prog-end-wave! prog pre-n 0 1 #f meta4)
+                                                (values (fx+ ls.active-cut-len pre-n)
+                                                        (flmax 0.001 (fl- (%now-ms) tf0))))))))))
+                          (if (and (fx> jt-k 0) (fx= p0 (fx+ ls.active-cut-len pre-n)))
+                            (let* ((keep-lcp (%drop-n-nd4 (%take-n-nd4 lcp lcp-n) pre-n))
+                                   (jres     (mimo-try-pure-attn-joint-tree-prefill!
+                                               prog tenc p0 keep-lcp sufs max-g
+                                               (mimo-discover-min-kv-cap prog))))
+                              (if jres
+                                (values (:- (vector-ref jres 0) :fixnum) sufs pf-ms (vector-ref jres 1))
+                                (let* ((tf1 (%now-ms)) (pv1 (%list->s32-nd4 keep-lcp))
+                                       (nops (gpu-prog-op-count prog)) (m4 (make-u32vector 4 0)))
+                                  (gpu-prog-ensure-batch-capacity! prog (fxmax jt-k (fxmin max-lanes m-cnt)))
+                                  (if (fx= (gpu-prog-begin-wave! prog pv1 jt-k 0 #f) 0)
+                                    (let ((tk (graph-tape-submit-range! tenc 0 nops jt-k p0 0 0)))
+                                      (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                                      (gpu-prog-release-tickets! prog)
+                                      (gpu-prog-end-wave! prog jt-k 0 1 #f m4)
+                                      (values (fx+ p0 jt-k) sufs (fl+ pf-ms (flmax 0.001 (fl- (%now-ms) tf1))) #f))
+                                    (values ls.active-cut-len slists 0.0 #f)))))
+                            (values p0 (if (fx> p0 ls.active-cut-len) sufs slists) pf-ms #f)))))
             (let* ((qrep (mimo-coalescer-run-continuous-queue!
                            prog tenc '() eff-slists max-g
                            max-lanes: (fxmin max-lanes m-cnt)
@@ -227,7 +257,8 @@
                            b1-bytes: b1b
                            reuse-live-prefix-pos: fold-pos
                            pending-dirty?: #f
-                           gdn-pool-opt: (epistemic-chat-driver-mimo-gdn-pool ls.drv)))
+                           gdn-pool-opt: (epistemic-chat-driver-mimo-gdn-pool ls.drv)
+                           pre-seeded: pre-seed))
                    (rvec (mimo-queue-report-request-tokens qrep))
                    (outs (let lp ((xs stems) (i 0) (acc '()))
                            (if (null? xs)
@@ -237,8 +268,9 @@
                                     (txt  (model-session-decode-tokens->string sess tids)))
                                (lp (cdr xs) (fx+ i 1) (cons (list hid txt tids) acc))))))
                    (iso? (%restore-cut-and-verify! csess))
+                   (pre-ms (if pre-seed (:- (vector-ref pre-seed 3) :flonum) 0.0))
                    ;; `ND-6d`: Honest total GPU wave & wall accounting (zero hidden stem-tail waves!).
-                   (dms  (fl+ fold-ms (flmax 0.01 (mimo-queue-report-elapsed-ms qrep))))
+                   (dms  (fl+ fold-ms pre-ms (flmax 0.01 (mimo-queue-report-elapsed-ms qrep))))
                    (wvs  (nd6-honest-mcone-total-waves (fl> fold-ms 0.0) (mimo-queue-report-waves-total qrep)))
                    (toks (mimo-queue-report-total-gen-tokens qrep))
                    (nans (mimo-queue-report-nan-count qrep)))

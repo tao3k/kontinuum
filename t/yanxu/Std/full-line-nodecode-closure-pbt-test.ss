@@ -61,7 +61,8 @@
         (check (nd-grounded-clause-val-phrase (car q-props)) => "10")
         (check (nd-grounded-clause-key-phrase (cadr q-props)) => "TX_TIME")
         (check (nd-grounded-clause-val-phrase (cadr q-props)) => "100")
-        ;; Online anti-unification lifts title-case + comma-space + no-period with ZERO corpus values
+        ;; Online anti-unification (`ND-1b` + `ND-9e`): 1st non-default observation holds prior;
+        ;; 2nd confirmation lifts title-case + comma-space + no-period with ZERO corpus values!
         (let ((lf (create-nd-style-lifter 42 7 1)))
           (check (nd-style-lifter-observe-turn!
                    lf #f q-body "Bus Voltage: 340 Volts, Coolant Flow Rate: 14.5 mg/s") => #t)
@@ -69,9 +70,14 @@
                  (new-cl  (nd-rank-clauses-for-query
                             (nd-extract-grounded-clauses 7 new-sec)
                             "Report plasma injector bus voltage and xenon flow rate." 3))
-                 (cands   (nd-style-lifter-synthesize-candidates lf #f new-cl 1)))
-            (check (length cands) => 1)
-            (check (car cands) => "Plasma Injector Bus Voltage: 515 Volts, Xenon Flow Rate: 31.2 mg/s")))))
+                 (cands1  (nd-style-lifter-synthesize-candidates lf #f new-cl 1)))
+            (check (length cands1) => 1)
+            (check (car cands1) => "Plasma injector bus voltage: 515 Volts; Xenon flow rate: 31.2 mg/s.")
+            (check (nd-style-lifter-observe-turn!
+                     lf #f q-body "Bus Voltage: 340 Volts, Coolant Flow Rate: 14.5 mg/s") => #t)
+            (let ((cands2 (nd-style-lifter-synthesize-candidates lf #f new-cl 1)))
+              (check (length cands2) => 1)
+              (check (car cands2) => "Plasma Injector Bus Voltage: 515 Volts, Xenon Flow Rate: 31.2 mg/s"))))))
 
     (test-case "ND-1a/1b: Prefix-shared topological tree Cold-FPV DAG integrity"
       (let* ((q-toks '(10 11 12 13))

@@ -28,6 +28,7 @@
         "granular-list-fold-and-cold-subslice"
         "tight-causality-cold-convergence"
         "tight-moe-zero-spill-and-title-cold-subslice"
+        "single-authority-corouting-and-mcone-bulk-prefill"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

@@ -25,6 +25,7 @@
         "concurrent-batch-server.ss"
         "mimo-dark-slot-scheduler.ss"
         "banked-gdn-pool.ss"
+        "mimo-bulk-suffix-prefill.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :std/sync/atomic)
 
@@ -491,7 +492,8 @@
        on-prefix-plan:        (on-prefix-plan #f)
        on-wave-complete:      (on-wave-complete #f)
        on-lane-event:         (on-lane-event #f)
-       gdn-pool-opt:          (gdn-pool-opt #f))
+       gdn-pool-opt:          (gdn-pool-opt #f)
+       pre-seeded:            (pre-seeded #f))
   => mimo-queue-report
   (let* ((has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
          (pvec      (%as-s32 prefix-toks))
@@ -599,24 +601,27 @@
                               (gpu-prog-release-tickets! prog)
                               (gpu-prog-end-wave! prog c 0 1 #f meta4)))
                           (pf-lp (fx+ pos c))))))))
-              ;; Broadcast frozen prefix GDN states (`conv_state` + `S_all`) to all `K` active lanes
-              ;; unconditionally (`Lean Theorem 50` & `[RED-NEG 48b]` — ZERO cross-turn bleed!).
-              (when gdn-bank
-                (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank K)
-                (when pooled?
-                  (let ((pool (:- gdn-pool-opt banked-gdn-pool)))
-                    (banked-gdn-pool-mark-blitted! pool prog K)
-                    (unless (banked-gdn-pool-wave-zero-admissible? pool prog K)
-                      (error "mimo-coalescer-run-continuous-queue!: pooled GDN wave-0 blit invariant failed" K))))
-                (set! prev-rw (%mimo-gdn-bank-install-rewriter! tenc gdn-bank mask-box))
-                (set! installed? #t))
-              ;; Seed initial `K` lanes with requests `0 .. K-1`.
-              (do ((b 0 (fx+ b 1))) ((fx>= b K))
-                (u32vector-set! job-id b b)
-                (s32vector-set! toks b (s32vector-ref (vector-ref rvecs b) 0)))
-              ;; 2. Continuous-Batching Mixed Prefill+Decode `is_tree = 2` Queue Wave Loop!
-              (let loop ((w 0) (dec-w 0) (tot-gen 0) (dec-ms 0.0) (nan-c 0)
-                         (next-job K) (recycled 0) (compacts 0) (act-sum 0) (blit-ms 0.0))
+              (let ((gdn-seed #f))
+                (when gdn-bank
+                  (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank K)
+                  (when pooled?
+                    (let ((pool (:- gdn-pool-opt banked-gdn-pool)))
+                      (banked-gdn-pool-mark-blitted! pool prog K)
+                      (unless (banked-gdn-pool-wave-zero-admissible? pool prog K)
+                        (error "mimo-coalescer-run-continuous-queue!: pooled GDN wave-0 blit invariant failed" K))))
+                  (unless pre-seeded
+                    (set! gdn-seed (mimo-try-gdn-reverse-bulk-suffix-prefill! prog tenc gdn-bank rvecs K N P S min-cap)))
+                  (set! prev-rw (%mimo-gdn-bank-install-rewriter! tenc gdn-bank mask-box))
+                  (set! installed? #t))
+                (do ((b 0 (fx+ b 1))) ((fx>= b K)) (u32vector-set! job-id b b))
+                (let-values (((w0 dw0 tg0 dm0)
+                              (let ((sv (or pre-seeded gdn-seed)))
+                                (if sv
+                                  (mimo-seed-bulk-prefill-lanes! sv K S mgvec eos-ids depths pidx gcnt hist toks done? outv on-lane-event)
+                                  (begin (do ((b 0 (fx+ b 1))) ((fx>= b K)) (s32vector-set! toks b (s32vector-ref (vector-ref rvecs b) 0)))
+                                         (values 0 0 0 0.0))))))
+                  (let loop ((w w0) (dec-w dw0) (tot-gen tg0) (dec-ms dm0) (nan-c 0)
+                             (next-job K) (recycled 0) (compacts 0) (act-sum (fx* w0 K)) (blit-ms 0.0))
                 => mimo-queue-report
                 ;; 2a. Recycle any finished lane `b` immediately from pending queue (`depths[b] := 0`)!
                 (let-values (((nj r-cnt r-lanes)
@@ -752,7 +757,7 @@
                                     (if (fx> w-gen 0) (fx+ dec-w 1) dec-w)
                                     (fx+ tot-gen w-gen)
                                     (if (fx> w-gen 0) (fl+ dec-ms wms rb-ms) dec-ms)
-                                    nan-c nj n-rec n-cmp (fx+ act-sum alive-n) n-blit))))))))))
+                                    nan-c nj n-rec n-cmp (fx+ act-sum alive-n) n-blit))))))))))))
             (when installed? (%mimo-gdn-bank-restore-rewriter! tenc prev-rw))
             (if pooled?
               (banked-gdn-pool-mark-dirty! (:- gdn-pool-opt banked-gdn-pool))

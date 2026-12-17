@@ -19,7 +19,9 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
         :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
-        :tao3k/kontinuum/std/lease/tight-causality-cold-convergence)
+        :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
+        (only-in :tao3k/kontinuum/std/lease/single-authority-corouting-and-mcone-bulk-prefill
+                 +nd9-default-prior-weight+ nd9-prior-confirm-displace?))
 
 (export (struct-out nd-grounded-clause) (struct-out nd-style-template) (struct-out nd-style-lifter)
         nd-extract-grounded-clauses nd-rank-clauses-for-query create-nd-style-lifter
@@ -552,26 +554,27 @@
                           cmode kstyle kv-sep csep c2cas term))
                    (tht (nd-style-lifter-templates-ht lifter))
                    (hht (nd-style-lifter-hyst-ht lifter))
+                   (def-p? (or prp? (fx= m 1) (and (eq? cmode 'sentence) (eq? kv-sep 'colon-space))))
                    (put-hyst!
                      (lambda (bk)
                        (let ((st (hash-ref hht bk #f)))
                          (if (not st)
-                           (begin (hash-put! hht bk (vector tpl 1 #f 0)) (hash-put! tht bk tpl))
-                           (let* ((dom  (:- (vector-ref st 0) nd-style-template))
-                                  (dv   (:- (vector-ref st 1) :fixnum))
+                           (begin
+                             (hash-put! hht bk (vector tpl 1 #f 0))
+                             (when (nd9-prior-confirm-displace? def-p? 1 +nd9-default-prior-weight+) (hash-put! tht bk tpl)))
+                           (let* ((dom  (:- (vector-ref st 0) nd-style-template)) (dv (:- (vector-ref st 1) :fixnum))
                                   (same? (and (eq? (nd-style-template-clause-sep-kind dom) csep)
                                               (eq? (nd-style-template-casing-mode dom) cmode)
                                               (eq? (nd-style-template-kv-sep-kind dom) kv-sep))))
-                             (if same?
-                               (begin (vector-set! st 0 tpl) (vector-set! st 1 (fx+ dv 1)) (hash-put! tht bk tpl))
-                               (let* ((ch   (vector-ref st 2))
-                                      (cv0  (:- (vector-ref st 3) :fixnum))
-                                      (cv   (if (and (nd-style-template? ch)
-                                                     (eq? (nd-style-template-clause-sep-kind (:- ch nd-style-template)) csep))
-                                              (fx+ cv0 1) 1)))
-                                 (if (nd7-style-hysteresis-switch? #f dv cv #f)
-                                   (begin (hash-put! hht bk (vector tpl cv dom dv)) (hash-put! tht bk tpl))
-                                   (begin (vector-set! st 2 tpl) (vector-set! st 3 cv)))))))))))
+                             (cond
+                               (same? (vector-set! st 0 tpl) (vector-set! st 1 (fx+ dv 1)) (hash-put! tht bk tpl))
+                               ((and def-p? (not (hash-ref tht bk #f))) (hash-put! hht bk (vector tpl 2 dom dv)) (hash-put! tht bk tpl))
+                               (else
+                                (let* ((ch (vector-ref st 2)) (cv0 (:- (vector-ref st 3) :fixnum))
+                                       (cv (if (and (nd-style-template? ch) (eq? (nd-style-template-clause-sep-kind (:- ch nd-style-template)) csep)) (fx+ cv0 1) 1)))
+                                  (if (nd7-style-hysteresis-switch? #f dv cv #f)
+                                    (begin (hash-put! hht bk (vector tpl cv dom dv)) (hash-put! tht bk tpl))
+                                    (begin (vector-set! st 2 tpl) (vector-set! st 3 cv))))))))))))
               (put-hyst! (list thinking? m prp?))
               (when (fx> m 2) (put-hyst! (list thinking? 2 prp?)))
               (set! (nd-style-lifter-lifted-count lifter)
