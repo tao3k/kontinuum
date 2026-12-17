@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
@@ -263,7 +263,7 @@
   (spec-draft-vsync-width-cap req-w per-tok-us))
 
 ;; Priority-ordered frontier provider chain delegating registry & telemetry to
-;; single-authority `runtime/decode/speculative-draft-engine`.
+;; single-authority `runtime/epistemic-collapse/speculative-draft-engine`.
 (def (draft-provider-propose-frontier! (st : server-state) (req : gen-req)
                                        (cur-pos : :fixnum) (max-w0 : :fixnum)
                                        (eos : :fixnum) (det : :fixnum)

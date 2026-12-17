@@ -20,10 +20,10 @@
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ascent-bridge
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-lemma-capsule
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-frame-batch-driver
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-byzantine-capsule-mesh
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-frame-batch-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane)
 
 (export

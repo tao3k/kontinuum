@@ -18,16 +18,16 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
-        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
-        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/epistemic-wave-governor
+        :tao3k/kontinuum/runtime/epistemic-collapse/cegar-early-exit-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
                  match-depth->confidence-bp)
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/concurrent-batch-server
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/concurrent-batch-server
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "./telemetry.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))

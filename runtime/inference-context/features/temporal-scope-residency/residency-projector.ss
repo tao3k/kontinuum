@@ -11,7 +11,7 @@
 ;;;   - Owned strictly inside `Runtime.InferenceContext` (`+temporal-scope-residency`),
 ;;;     reusing ICS's native `EpistemicMemoryBeliefReviser.` / `epistemic-org-graph-index`
 ;;;     / `epistemic-causal-cut-plan` without duplicating Org/GQL extraction outside ICS.
-;;;   - Dispatched downward to `runtime/residency/` and `runtime/decode/` purely via
+;;;   - Dispatched downward to `runtime/residency/` and `runtime/wavefront/` purely via
 ;;;     CLOS-MOP (`.defgeneric` / `.defmethod` on `TemporalScopeResidencyProjector.`
 ;;;     and `EntropyWeightedResidencyProjector.`) + sealed `:clan/poo/type` `Record`s.
 ;;;   - Strictly ZERO hardcoded domain names, layer indices, or model paths.
@@ -28,12 +28,13 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
-        :tao3k/kontinuum/runtime/decode/expert-lazy-loader
-        :tao3k/kontinuum/runtime/decode/temporal-scope-choice-engine
-        :tao3k/kontinuum/runtime/decode/temporal-scope-slot-ops
-        :tao3k/kontinuum/runtime/decode/temporal-scope-expert-scheduler
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+        :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
+        :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
+        :tao3k/kontinuum/runtime/wavefront/temporal-scope-choice-engine
+        :tao3k/kontinuum/runtime/wavefront/temporal-scope-slot-ops
+        :tao3k/kontinuum/runtime/wavefront/temporal-scope-expert-scheduler
         "./types.ss")
 
 (export

@@ -20,46 +20,46 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
-        :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver
-        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
-        :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
-        :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
-        :tao3k/kontinuum/runtime/decode/dflash-block-drafter
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
-        :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
-        :tao3k/kontinuum/runtime/decode/banked-gdn-pool
-        :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
-        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
+        :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-rewriter
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/prewarm-egraph-autolock
+        :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-tree-draft-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/wavefront/banked-gdn-pool
+        :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
+        :tao3k/kontinuum/runtime/wavefront/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-tree-governor-b1-bytes)
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/residency/epistemic-full-kv-prefill
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-wy-fold
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-decode-hook
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-frontends
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-wy-fold
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-decode-hook
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export

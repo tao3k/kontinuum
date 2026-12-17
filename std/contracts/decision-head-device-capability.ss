@@ -9,9 +9,9 @@
 ;;; below `{runtime, server}` (`REASONING_IMPORTS_RUNTIME=0`) via two orthogonal
 ;;; `:clan/poo/mop` capability slices docked downward by `runtime/decode/`:
 ;;;   1. `DecisionHeadGdnPoolCap.` (`decision-head.gdn-pool`, 6-procedure contract)
-;;;      docked by `runtime/decode/gdn-lineage-pool.ss`.
+;;;      docked by `runtime/wavefront/gdn-lineage-pool.ss`.
 ;;;   2. `DecisionHeadDeviceProgramCap.` (`decision-head.device-program`,
-;;;      7-procedure contract) docked by `runtime/decode/device-program.ss`.
+;;;      7-procedure contract) docked by `runtime/wavefront/device-program.ss`.
 ;;;      - `dh-gpu-program?` fails closed to `#f` when unregistered, preserving
 ;;;        zero-runtime portable CPU mounts.
 ;;;      - All imperative device/pool calls fail closed when unregistered.

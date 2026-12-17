@@ -30,9 +30,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/serve-boot-config
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session

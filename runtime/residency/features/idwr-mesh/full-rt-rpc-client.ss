@@ -198,9 +198,17 @@
                              (= (%get-u32 ack 2) seq))
                       (%get-u32 ack 4) 0)))
           (%client-rpc-step! "stream-open-fail-close" (lambda () (host-port-close! conn)))
-          (if (= ecod 1)
-            (error "open-remote-moe-full-stream!: host UMA WindowServer guard rejected admission (insufficient free zero-swap RAM; close heavy apps or switch to openjev-4b)" slot)
-            (error "open-remote-moe-full-stream!: worker prefill/stream open failed" slot))))
+          (cond
+            ((= ecod 1)
+             (error "open-remote-moe-full-stream!: host UMA WindowServer guard rejected admission (insufficient free zero-swap RAM; close heavy apps or switch to openjev-4b)" slot))
+            ((= ecod 2)
+             (error "open-remote-moe-full-stream!: residency circuit breaker denied GPU wave (host memory pressure elevated)" slot))
+            ((= ecod 3)
+             (error "open-remote-moe-full-stream!: worker prefill wave returned non-positive token count" slot))
+            ((= ecod 4)
+             (error "open-remote-moe-full-stream!: worker raised exception during stream prefill (see worker stderr)" slot))
+            (else
+             (error "open-remote-moe-full-stream!: worker prefill/stream open failed" slot)))))
       (vector conn seq (%get-u32 ack 5) (%get-u32 ack 6) 0 (%get-u32 ack 8) #f))))
 
 (def (remote-moe-full-stream-close! h)

@@ -25,8 +25,8 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
         :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/decode/certified-envelope-sync
-        :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
+        :tao3k/kontinuum/runtime/wavefront/certified-envelope-sync
+        :tao3k/kontinuum/runtime/wavefront/certified-mimo-splitk-plan
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/runtime/concurrency/continuation-watch-index
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline

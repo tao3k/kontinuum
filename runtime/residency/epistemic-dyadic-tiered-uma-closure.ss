@@ -35,22 +35,22 @@
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+)
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
-        :tao3k/kontinuum/runtime/decode/certified-super32-driver
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/certified-mimo-splitk-plan
+        :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  with-six-law-oopp-context)
-        (only-in :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
                  epistemic-context-wave-bridge?
                  epistemic-context-bridge-seed-grounded-nodes!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
                  mb-pool-reset!
                  suffix-drafter-reset!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session-mb-pool
                  epistemic-wave-session-suffix-drv
                  epistemic-wave-session-epistemic-ctx-opt

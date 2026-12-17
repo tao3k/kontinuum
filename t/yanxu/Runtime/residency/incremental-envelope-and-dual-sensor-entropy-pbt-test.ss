@@ -11,11 +11,11 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/certified-envelope-sync
-        :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
-        :tao3k/kontinuum/runtime/decode/certified-super32-driver
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/certified-envelope-sync
+        :tao3k/kontinuum/runtime/wavefront/certified-mimo-splitk-plan
+        :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/residency/epistemic-chat-certified-holographic)
 
 (export incremental-envelope-and-dual-sensor-entropy-pbt-test)

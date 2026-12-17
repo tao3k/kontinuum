@@ -12,7 +12,7 @@ package GlobalAtomicCellZeroRawBoxSafety {
   }
 
   part def AuxThunkTakeOnceCell {
-    doc /* Acquire-release atomic-box-swap! cell in runtime/decode/continuation-batch.ss guaranteeing at-most-once execution of the auxiliary decode wave thunk. */
+    doc /* Acquire-release atomic-box-swap! cell in runtime/wavefront/continuation-batch.ss guaranteeing at-most-once execution of the auxiliary decode wave thunk. */
     attribute armed : Boolean;
     attribute executions : Integer;
   }

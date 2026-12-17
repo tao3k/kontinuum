@@ -30,7 +30,8 @@
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/http-plane/features/decision-stream/types
+        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/types
+                   resolve-model-architecture-profile)
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools

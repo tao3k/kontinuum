@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
-        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/types
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/objects
         (prefix-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/interface fg-feat.)
@@ -397,7 +397,7 @@
              (pd-if  ((.@ pd-exp make-iface) dist)))
         (check (.@ eb-feat.Feature refine) => EnableDecodeEpistemicBridge)
         (check (.@ eb-feat.Feature contract) => DecodeEpistemicBridgeFeatureContract)
-        (check (.@ eb-feat.Feature requires) => '(decode/epistemic-orchestrator))
+        (check (.@ eb-feat.Feature requires) => '(epistemic-collapse/epistemic-orchestrator))
         (check (.@ eb-exp pipeline) => EpistemicServingPipeline.)
         (check (.@ eb-exp telemetry) => EpistemicServingTelemetryCollector.)
         (using (eb eb-if :- EpistemicDecodeBridgeIface)

@@ -12,10 +12,10 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-ast
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/certified-super32-driver
-        :tao3k/kontinuum/runtime/decode/holographic-router-tap
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+        :tao3k/kontinuum/runtime/wavefront/holographic-router-tap
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
         :tao3k/kontinuum/runtime/residency/epistemic-chat-certified-holographic)
 
 (export batched-certified-super32-stack-pbt-test)

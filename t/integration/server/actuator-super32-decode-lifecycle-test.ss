@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Metal 3 End-to-End Test for Optional Decode-Actuator Super32 Wave Hook
-;;; (`runtime/decode/device-wave-actuator.ss` + `super32-graph-rewriter.ss`).
+;;; (`runtime/wavefront/device-wave-actuator.ss` + `super32-graph-rewriter.ss`).
 ;;;
 ;;; Grounded in Lean 4 Theorem 41 & Quint `actuator_unified_plane.qnt` (`[NEG 15..16]`):
 ;;;   1. Real `gpu-prog-append-op!` 2-layer mixed SWA (`swa=256`) + Global (`swa=0`)
@@ -24,11 +24,11 @@
 (import :std/test
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
-        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :std/sync/atomic)
 
 (export actuator-super32-live-decode-lifecycle-test)

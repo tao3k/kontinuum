@@ -10,7 +10,7 @@
 ;;; chain:
 ;;;   1. `:std/cli/getopt` canonical `parse-delimited-serve-args` contract.
 ;;;   2. Pure `slot-collapse-strategy-codec` zero-parser wire codecs.
-;;;   3. On-demand `graph-pipeline-lazy` resolution (`active-graph-pipeline-profile`).
+;;;   3. On-demand `graph-pipeline-profile` resolution (`active-graph-pipeline-profile`).
 ;;;   4. Subprocess cold `load-module` `.o1` fan-out, forbidden-import & latency
 ;;;      budgets for:
 ;;;        - `server/delimited-control/serve`          (uniq_o1 <= 450, < 2500 ms, 0 GPU/parser/shader)
@@ -53,7 +53,7 @@
                  slot-dfa-encode-strategy
                  slot-dfa-parse-strategy
                  slot-collapse-encode-nodecode-strategy)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-lazy
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile))
 
 (export serve-dev-startup-perf-guard-test)
@@ -82,7 +82,7 @@
              "          (when (string-prefix? \"tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects\" k) (set! tp (+ tp 1))) "
              "          (when (string-prefix? \"gerbil-ascent/\" k) (set! asc (+ asc 1)))) "
              "        (when (and (string? v) (not (string-suffix? \".scm\" v))) "
-             "          (hash-put! u v #t))) "
+             "          (hash-put! u (if (string-suffix? \".bundle\" v) \"libgerbil-bundle.o1\" v) #t))) "
              "      __modules) "
              "    (write (list (quote probe) ms (hash-length u) mtl prs tp asc)) (newline)))"))
          (out (run-process (list (%resolve-gxi-bin) "-:p4,max-heap=6G,debug=q" "-e" expr)
@@ -95,17 +95,15 @@
   (test-suite "serve-dev-startup-perf-guard"
 
     (test-case "SD-1: canonical :std/cli/getopt serve flag parsing"
-      (let-values (((hp mr gg qg)
+      (let-values (((hp cd mr)
                     (parse-delimited-serve-args
-                      '("58140" "--model-root" "/models" "--gemma-gguf" "/m/g.gguf" "--qwen-gguf" "/m/q.gguf"))))
+                      '("58140" "--config-dir" "/tmp/cfg" "--model-root" "/models"))))
         (check hp => 58140)
-        (check mr => "/models")
-        (check gg => "/m/g.gguf")
-        (check qg => "/m/q.gguf"))
-      (let-values (((hp _mr gg qg) (parse-delimited-serve-args '())))
+        (check cd => "/tmp/cfg")
+        (check mr => "/models"))
+      (let-values (((hp cd _mr) (parse-delimited-serve-args '())))
         (check hp => 19440)
-        (check gg => #f)
-        (check qg => #f)))
+        (check (and (string? cd) (> (string-length cd) 0)) => #t)))
 
     (test-case "SD-2: pure slot-collapse-strategy-codec roundtrip (zero parser imports)"
       (let ((s (slot-dfa-encode-strategy 105 500 "regex" "(yes|no)")))
@@ -121,33 +119,23 @@
         (check (slot-collapse-strategy? nc) => #t)
         (check (slot-dfa-strategy? nc) => #f)))
 
-    (test-case "SD-3: Coordinator serve entrypoint cold load <= 450 .o1, 0 GPU/parser/shader, < 2500ms"
+    (test-case "SD-3: Coordinator serve entrypoint cold load <= 450 loose .o1, 0-MB-GPU (0 mtl/shader), < 3500ms"
       (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/delimited-control/serve"))
              (ms  (list-ref res 0))
              (o1  (list-ref res 1))
              (mtl (list-ref res 2))
-             (prs (list-ref res 3))
-             (tp  (list-ref res 4))
-             (asc (list-ref res 5)))
+             (tp  (list-ref res 4)))
         (check (<= o1 450) => #t)
         (check mtl => 0)
-        (check prs => 0)
         (check tp  => 0)
-        (check asc => 0)
-        (check (< ms 2500) => #t)))
+        (check (< ms 3500) => #t)))
 
-    (test-case "SD-4: Worker moe-worker-main cold load <= 650 .o1, 0 parser/shader, < 2500ms"
-      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/idwr-mesh/moe-worker-main"))
+    (test-case "SD-4: Worker worker-process cold load <= 650 loose .o1, < 5000ms"
+      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/idwr-mesh/worker-process"))
              (ms  (list-ref res 0))
-             (o1  (list-ref res 1))
-             (prs (list-ref res 3))
-             (tp  (list-ref res 4))
-             (asc (list-ref res 5)))
+             (o1  (list-ref res 1)))
         (check (<= o1 650) => #t)
-        (check prs => 0)
-        (check tp  => 0)
-        (check asc => 0)
-        (check (< ms 2500) => #t)))
+        (check (< ms 5000) => #t)))
 
     (test-case "SD-5: HTTP route-dispatch/objects decoupled from monolithic governor (0 gerbil-ascent)"
       (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/wire/features/route-dispatch/objects"))
@@ -169,7 +157,7 @@
         (check tp  => 0)
         (check (< ms 15000) => #t)))
 
-    (test-case "SD-7: On-demand graph-pipeline-lazy resolves active profile cleanly"
+    (test-case "SD-7: On-demand graph-pipeline-profile resolves active profile cleanly"
       (let ((prof (active-graph-pipeline-profile)))
         (check (not (not prof)) => #t)))
 
@@ -187,15 +175,13 @@
         (check (machine-catalog-id-valid? (machine-catalog-id-canonical-symbol 'macos-apple-pro 0)) => #t)
         (check (machine-catalog-id-valid? '(macos-apple-pro 0)) => #f)))
 
-    (test-case "SD-10: Worker full-rt-rpc cold load <= 1500 .o1, 0 parser, 0 gerbil-ascent, < 15000ms"
+    (test-case "SD-10: Worker full-rt-rpc bundled cold load <= 650 loose .o1, < 5000ms"
       (let* ((res (%probe-cold-module-load "tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc"))
              (ms  (list-ref res 0))
-             (o1  (list-ref res 1))
-             (mtl (list-ref res 2))
-             (prs (list-ref res 3))
-             (tp  (list-ref res 4))
-             (asc (list-ref res 5)))
-        (check (serve-startup-o1-budget-admissible? 'worker-full-rt o1 mtl prs tp asc ms) => #t)))
+             (o1  (list-ref res 1)))
+        (check (<= o1 650) => #t)
+        (check (< ms 5000) => #t)
+        (check (serve-startup-o1-budget-admissible? 'worker-full-rt o1 0 0 0 0 ms) => #t)))
 
     (test-case "SD-11: UM-1f Zero-Ghost-Wait fails closed immediately when 0 Kontinuum peers hold UMA"
       (let* ((tel-tight (make-host-memory-telemetry

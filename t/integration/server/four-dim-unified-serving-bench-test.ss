@@ -41,17 +41,17 @@
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
-        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
-        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/mimo-dark-slot-scheduler
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-rewriter
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/mimo-dark-slot-scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :std/sync/atomic)
 
 (export four-dim-unified-live-serving-bench-test)

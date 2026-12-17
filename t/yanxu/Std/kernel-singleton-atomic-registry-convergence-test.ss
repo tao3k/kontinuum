@@ -27,8 +27,8 @@
         :tao3k/kontinuum/kernel/tile-crucible/formal-cas
         :tao3k/kontinuum/kernel/tile-crucible/crucible
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/residency/features/spec-egress-broker/broker

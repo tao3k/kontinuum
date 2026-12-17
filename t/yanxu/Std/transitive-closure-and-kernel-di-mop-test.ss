@@ -22,7 +22,7 @@
         (only-in :tao3k/kontinuum/profiles/platforms/funcs
                  register-dispatch-cache-flush-hook!
                  invoke-dispatch-cache-flush-hooks!)
-        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/reasoning/decision-head/decision-head)
 
@@ -108,7 +108,7 @@
       (let ((orig (active-gpu-prog-staging-capability)))
         (unwind-protect
           (begin
-            ;; 1. Verify runtime/decode/device-program docked downward into Std.Contracts
+            ;; 1. Verify runtime/wavefront/device-program docked downward into Std.Contracts
             (check (gpu-prog-staging-capability? orig) => #t)
             (check (.@ orig provider-id) => 'runtime-device-program-staging)
             (let ((caps (engine-capabilities orig)))

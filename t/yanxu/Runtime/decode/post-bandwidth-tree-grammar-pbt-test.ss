@@ -13,18 +13,18 @@
         :clan/poo/object
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
-        :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/packs
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver)
+        :tao3k/kontinuum/runtime/epistemic-collapse/cegar-early-exit-driver
+        :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/packs
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-frontends
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver)
 
 (export post-bandwidth-tree-grammar-pbt-test)
 

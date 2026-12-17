@@ -27,8 +27,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop)
 
 (export
   ;; 1. Typed `final: #t` execution wave Effect Payloads & Turn Receipt

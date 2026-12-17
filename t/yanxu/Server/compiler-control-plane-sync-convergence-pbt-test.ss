@@ -38,9 +38,9 @@
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
         :tao3k/kontinuum/server/delimited-control/checkpoint
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/idwr-mesh/objects)

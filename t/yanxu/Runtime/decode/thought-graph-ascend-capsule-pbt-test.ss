@@ -14,27 +14,27 @@
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
-        :tao3k/kontinuum/runtime/decode/continuation-batch
+        :tao3k/kontinuum/runtime/wavefront/continuation-batch
         :tao3k/kontinuum/kernel/tile-schedule/ascend-davinci-ub-cube-router
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ascent-bridge
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-wy-fold
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-actor
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ascend-super32
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-lemma-capsule
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-capsule-packstore
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-decode-hook
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-speculative-scheduler
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-frame-batch-driver
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/objects)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/oracle
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-wy-fold
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-actor
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascend-super32
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-capsule-packstore
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-decode-hook
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-speculative-scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-frame-batch-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/objects)
 
 (export thought-graph-ascend-capsule-pbt-test)
 

@@ -17,7 +17,7 @@
 ;;;     on real silicon!
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
-        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program
         "../../ics-types.ss"
         "../structural-kv-hit-lattice/pyramidal-index.ss"
         "../org-gql-jump-materializer/residency-resonance.ss")

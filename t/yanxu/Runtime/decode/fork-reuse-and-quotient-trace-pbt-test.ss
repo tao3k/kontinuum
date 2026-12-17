@@ -12,10 +12,10 @@
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge)
+        :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge)
 
 (export live-fork-reuse-and-quotient-trace-pbt-test)
 

@@ -24,7 +24,7 @@
         "remote-moe-worker-client"
         "remote-moe-worker"
         "worker-session"
-        "moe-worker-main"
+        "worker-process"
         "standard-serving-codec"
         "state-handoff-codec"
         "state-handoff-state"

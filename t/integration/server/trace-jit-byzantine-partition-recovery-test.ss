@@ -19,7 +19,7 @@
 ;;;          across 5x deterministic repeatability runs.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
         :tao3k/kontinuum/server/wire/http-framing
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-peer-client

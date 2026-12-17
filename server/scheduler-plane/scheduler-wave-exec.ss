@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit

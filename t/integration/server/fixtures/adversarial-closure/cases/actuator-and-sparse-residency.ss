@@ -21,13 +21,13 @@
 ;;;      residency controller + zero raw mutexes.
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/decode/features/device-slab/types
-        :tao3k/kontinuum/runtime/decode/features/device-slab/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/device-slab/interface dev-slab-feat-)
+        :tao3k/kontinuum/runtime/wavefront/features/device-slab/types
+        :tao3k/kontinuum/runtime/wavefront/features/device-slab/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/device-slab/interface dev-slab-feat-)
         :tao3k/kontinuum/std/lease/sparse-expert-residency
         (prefix-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/interface ser-feat-)
         :tao3k/kontinuum/runtime/residency/interface
-        :tao3k/kontinuum/runtime/decode/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/interface
         :tao3k/kontinuum/runtime/emmu-kv/interface)
 
 (def (%assert! cond? msg)

@@ -514,7 +514,7 @@ def main() -> int:
         r"(?:##object->serial-number|##eq\?-hash)(?![A-Za-z0-9_?!*+/<>=-])"
     )
     allowed_blind_gpu_adapter_callers = {
-        "runtime/decode/device-program.ss",
+        "runtime/wavefront/device-program.ss",
         "runtime/inference-engine/device-evaluator.ss",
     }
     rx_sub_host_os_probe_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/host-os-probe\b")
@@ -852,7 +852,7 @@ def main() -> int:
                         wire_lease_clos_epoch_legacy_shackles.append((p, idx))
                     if rx_slab_lifecycle_shadow_mut.search(code):
                         slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
-                    if p == "runtime/decode/epistemic-trace-jit.ss" and "(if (fx= w 0) 6 w)" in code:
+                    if p == "runtime/epistemic-collapse/epistemic-trace-jit.ss" and "(if (fx= w 0) 6 w)" in code:
                         slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
                     if p == "server/http-plane/causal-abduction-bridge.ss" and rx_abduction_bridge_legacy_tokens.search(code):
                         slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
@@ -875,8 +875,8 @@ def main() -> int:
                     ):
                         single_authority_emmu_inline_counter_track_shackles.append((p, idx))
                     if p in (
-                        "runtime/decode/graph-dispatch-spec.ss",
-                        "runtime/decode/oopp-wave-planner.ss",
+                        "runtime/wavefront/graph-dispatch-spec.ss",
+                        "runtime/wavefront/oopp-wave-planner.ss",
                     ) and (
                         "'auto" in code
                         or "(not (eq? (current-oopp-verify-track) +six-law-track-flat-strict-zero-ulp+))" in code
@@ -884,19 +884,19 @@ def main() -> int:
                         single_authority_emmu_inline_counter_track_shackles.append((p, idx))
                     if rx_device_agnostic_decode_actuator_jacobi_shackles.search(code):
                         device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
-                    if p == "runtime/decode/engine.ss" and (
+                    if p == "runtime/epistemic-collapse/engine.ss" and (
                         "device-wave-actuator" in code
                         or "graph-pipeline-objects" in code
                         or "(with-catch void (lambda () (.call act" in code
                         or "(with-catch (lambda (_e) #f) (lambda () (.call act" in code
                     ):
                         device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
-                    if p == "runtime/decode/features/jacobi-lookahead/objects.ss" and re.search(
+                    if p == "runtime/epistemic-collapse/features/jacobi-lookahead/objects.ss" and re.search(
                         r"\(\s*(?:jacobi-metal-driver|create-metal-driver|metal-seed-tokens!|metal-observe-external!|metal-draft-v!|metal-exec-wave!|metal-driver-stats)\s*:=",
                         code,
                     ):
                         device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
-                    if p == "runtime/decode/holographic-moe-corouter.ss" and "read-silicon-stats!:" in code:
+                    if p == "runtime/wavefront/holographic-moe-corouter.ss" and "read-silicon-stats!:" in code:
                         device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
                     if rx_disjoint_cascade_proposal_shackles.search(code):
                         disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((p, idx))
@@ -1246,9 +1246,9 @@ def main() -> int:
     )
     # Verify live EntropyTreeGovernor / Maxwell's Demon / fail-closed provider wiring
     for req_rel, req_tokens in (
-        ("runtime/decode/engine.ss", ("entropy-governor-observe-wave!", "entropy-governor-admit-cold-probe?")),
+        ("runtime/epistemic-collapse/engine.ss", ("entropy-governor-observe-wave!", "entropy-governor-admit-cold-probe?")),
         ("server/speculative-plane/mode-selector.ss", ("entropy-observer-admissible?", "*sel-maxwell-throttles*")),
-        ("runtime/decode/speculative-draft-engine.ss", ("%spec-draft-provider-kind-admissible?",)),
+        ("runtime/epistemic-collapse/speculative-draft-engine.ss", ("%spec-draft-provider-kind-admissible?",)),
     ):
         if os.path.exists(req_rel):
             with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
@@ -1261,7 +1261,7 @@ def main() -> int:
 
     for req_rel, req_tokens in (
         ("std/lease/emmu-slab-storage.ss", ("emmu-slab-arena-closed?", "emmu-seq-released?")),
-        ("runtime/decode/epistemic-trace-jit.ss", ("+jit-anonymous-session-key+", "'missing-anchor-window")),
+        ("runtime/epistemic-collapse/epistemic-trace-jit.ss", ("+jit-anonymous-session-key+", "'missing-anchor-window")),
         ("server/http-plane/causal-abduction-bridge.ss", ("schema-parse-structured-abduct-line",)),
     ):
         if os.path.exists(req_rel):
@@ -1292,8 +1292,8 @@ def main() -> int:
     for req_rel, req_tokens in (
         ("runtime/emmu-kv/short-circuit-mmu.ss", ("(rt-state := rs)",)),
         ("runtime/emmu-kv/offheap-tcp-server.ss", ("(recv-slabs     : :fixnum)", "%srv-atomic-add-seq-cst!")),
-        ("runtime/decode/graph-dispatch-spec.ss", ("(make-parameter +six-law-track-star-causal-routed-top-m+)",)),
-        ("runtime/decode/oopp-wave-planner.ss", ("(make-parameter +six-law-track-star-causal-routed-top-m+)", "six-law-head-role-split-allowed?", "six-law-strict-track?")),
+        ("runtime/wavefront/graph-dispatch-spec.ss", ("(make-parameter +six-law-track-star-causal-routed-top-m+)",)),
+        ("runtime/wavefront/oopp-wave-planner.ss", ("(make-parameter +six-law-track-star-causal-routed-top-m+)", "six-law-head-role-split-allowed?", "six-law-strict-track?")),
     ):
         if os.path.exists(req_rel):
             with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
@@ -1305,9 +1305,9 @@ def main() -> int:
             single_authority_emmu_inline_counter_track_shackles.append((req_rel, "missing:file"))
 
     for req_rel, req_tokens in (
-        ("runtime/decode/engine.ss", ("(.has? actuator .enable-exact-lmhead-pruner!)", "(.has? act .pruner-stats)")),
-        ("runtime/decode/features/jacobi-lookahead/device-driver.ss", ("(defstruct jacobi-device-driver", "(struct-out jacobi-device-driver)")),
-        ("runtime/decode/holographic-moe-corouter.ss", ("holographic-moe-corouter-read-full-silicon-stats!", "read-full-stats!:")),
+        ("runtime/epistemic-collapse/engine.ss", ("(.has? actuator .enable-exact-lmhead-pruner!)", "(.has? act .pruner-stats)")),
+        ("runtime/epistemic-collapse/features/jacobi-lookahead/device-driver.ss", ("(defstruct jacobi-device-driver", "(struct-out jacobi-device-driver)")),
+        ("runtime/wavefront/holographic-moe-corouter.ss", ("holographic-moe-corouter-read-full-silicon-stats!", "read-full-stats!:")),
     ):
         if os.path.exists(req_rel):
             with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
@@ -1321,8 +1321,8 @@ def main() -> int:
     for req_rel, req_tokens in (
         ("runtime/wave-compiler/dynamic-pipeline.ss", ("(def (create-cascade-worker-slab",)),
         ("server/speculative-plane/spec-batch.ss", ("spec-cascade-propose-drafts-with-slab!", "create-cascade-worker-slab")),
-        ("runtime/decode/engine.ss", ("suffix-drafter-propose-into!", "latent-propagator-propose-into!")),
-        ("runtime/decode/features/epistemic-orchestrator/engine.ss", ("suffix-drafter-propose-into!",)),
+        ("runtime/epistemic-collapse/engine.ss", ("suffix-drafter-propose-into!", "latent-propagator-propose-into!")),
+        ("runtime/epistemic-collapse/features/epistemic-orchestrator/engine.ss", ("suffix-drafter-propose-into!",)),
     ):
         if os.path.exists(req_rel):
             with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
@@ -1367,7 +1367,7 @@ def main() -> int:
         ("runtime/inference-engine/execution-engine-protos.ss", ("(for-each force-object",)),
         ("profiles/platforms/platform-profile.ss", ("(for-each force-object",)),
         ("runtime/emmu-kv/objects.ss", ("(for-each force-object",)),
-        ("runtime/decode/continuation-batch.ss", ("(for-each force-object", "OverlapFiberScheduler.")),
+        ("runtime/wavefront/continuation-batch.ss", ("(for-each force-object", "OverlapFiberScheduler.")),
         ("runtime/residency/features/ensemble-peer-rx/rx.ss", ("direct-reply-callback-fault-count", "%direct-reply-callback-faults")),
     ):
         if os.path.exists(req_rel):
@@ -2011,9 +2011,9 @@ def main() -> int:
         (
             "server/delimited-control/http-sse.ss",
             (
-                "(thr-b       (make-atomic-box #f))",
-                "(atomic-box-set! (.@ gw thread-box) th (memory-order release))",
-                "(atomic-box-take! (.@ gw thread-box))",
+                "host-http-server-start!",
+                "host-http-server-stop!",
+                "(atomic-box-take! (.@ gw srv-atomic))",
             ),
         ),
         (

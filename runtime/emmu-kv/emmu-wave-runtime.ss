@@ -56,9 +56,12 @@
         model-attach-synthetic-mtp-head!
         model-mtp-propose-s32!
         emmu-wave-seed-from-hidden
+        emmu-wave-alloc-logits-buf
         emmu-wave-mtp-propose-bounded!
         emmu-wave-coexec-plan-valid?)
 
+(def (emmu-wave-alloc-logits-buf (V : :fixnum))
+  (and (fx> V 0) (make-f32vector V 0.0)))
 
 ;; Pure-Scheme engine batch-row sampler: copies batch logits via FFI and
 ;; runs `runtime/emmu-kv/logits-sampler.ss` with zero C sampler code.
@@ -67,7 +70,7 @@
     (if (not m)
       -1
       (let* ((V   (c-kont-model-vocab-size m))
-             (buf (and (fx> V 0) (make-f32vector V 0.0))))
+             (buf (emmu-wave-alloc-logits-buf V)))
         (if (or (not buf) (fx<= (c-kont-engine-copy-batch-logits-f32 eng bi buf) 0))
           -1
           (sample-logits-ex-f32 buf V mask h hl fp tk sd st tn bids bvals blen mf ti tl))))))

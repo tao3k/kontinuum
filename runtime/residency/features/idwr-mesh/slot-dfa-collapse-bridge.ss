@@ -27,11 +27,11 @@
         (only-in :tao3k/kontinuum/std/algorithms/nodecode-value-refutation-policy
                  +nvpr-max-trie-hops+ +nvpr-max-shortlist-branch+
                  +nvpr-dfa-action-shortlist-collapse+ nvpr-dfa-state-collapse-action)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
                  grammar-turn-snapshot? lr-state-expectation?
                  lr-state-expectation-literals lr-state-expectation-token-kinds
                  lr-state-expectation-forced-literal grammar-snapshot-state-expectation)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
                  make-closure-bpe-codec-iface make-lr-structural-oracle-iface
                  lr-structural-oracle-state lr-structural-oracle-accepted?
                  lr-structural-oracle-advance-lexeme!)
@@ -39,19 +39,19 @@
                  +nd2-open-mode-spec-kv-rewind+
                  nd2-dfa-open-span-mode nd2-dfa-open-span-strategy-name
                  nd2-kv-rewind-pos nd2-kv-rewind-in-bounds?)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-op-count gpu-prog-pos gpu-prog-set-pos! gpu-prog-read-op
                  gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-write-u32! gpu-prog-read-f32! gpu-prog-wait-ticket!)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program-waves
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
                  gpu-prog-begin-wave! gpu-prog-end-wave!)
-        (only-in :tao3k/kontinuum/runtime/decode/device-wave-actuator make-metal-tape-encoder)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator make-metal-tape-encoder)
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder graph-tape-encoder-shortlist-buf-id
                  graph-tape-encoder-shortlist-len graph-tape-set-shortlist!
                  graph-tape-submit-range!)
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  model-session-vocab-size model-session-encode-text
                  model-session-decode-tokens->string

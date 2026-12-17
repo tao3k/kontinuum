@@ -16,8 +16,8 @@
                  emit-exact-lmhead-pruning-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-router-mass-tiles
                  emit-moe-router-mass-tiles-ast)
-        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
-        :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver)
+        :tao3k/kontinuum/runtime/epistemic-collapse/cegar-early-exit-driver
+        :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver)
 
 (export cegar-moe-certified-sparse-pbt-test)
 

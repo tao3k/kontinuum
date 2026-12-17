@@ -16,7 +16,7 @@
 ;;;        at piece 6/16 on `Gemma-4-26B` 30L, saving 10 full-30L Metal AMX token steps!).
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/streaming)

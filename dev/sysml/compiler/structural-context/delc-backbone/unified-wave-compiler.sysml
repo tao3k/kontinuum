@@ -14,7 +14,7 @@ package KontinuumDelcUnifiedWaveCompiler {
          * sixty-four-token prefill chunking, immutable hardware-profile tile
          * solver snapshots, and fused single-command-buffer inline recurrent
          * snapshot execution onto the authoritative runtime engine
-         * `runtime/decode/unified-wave-compiler.ss` mounted under Yuanxu
+         * `runtime/wavefront/unified-wave-compiler.ss` mounted under Yuanxu
          * Feature `(decode +unified-wave-compiler)` with strict
          * `RUNTIME_IMPORTS_SERVER = 0`, `RAW_MUTEX_* = 0`, zero C/FFI, and
          * exact lossless greedy parity:

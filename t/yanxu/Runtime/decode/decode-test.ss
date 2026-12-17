@@ -20,9 +20,9 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/suffix-automaton
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/causal-spec
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/wavefront/causal-spec
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/contract
         :tao3k/kontinuum/runtime/emmu-kv/tree
@@ -47,8 +47,8 @@
 (def decode-test
   (test-suite "Runtime.decode"
 
-    (test-case "Yuanxu Runtime.decode module admission & 6 built-in json-proto strategies"
-      (let* ((mod (.get Runtime decode))
+    (test-case "Yuanxu Runtime.epistemic-collapse module admission & 6 built-in json-proto strategies"
+      (let* ((mod (.get Runtime epistemic-collapse))
              (names ((.get mod registered-decode-strategies))))
         (for-each
           (lambda (nm)
@@ -121,7 +121,7 @@
       (check (next-governor-gamma 12 1 13 31) => 1))
 
     (test-case "Bit-exact 0-ULP lossless parity & exact rollback across all lossless strategies"
-      (let ((mod (.get Runtime decode)))
+      (let ((mod (.get Runtime epistemic-collapse)))
         (for-each
           (lambda (strat-name)
             (let ((tel ((.get mod run-decode-lossless-parity-check) strat-name 40)))

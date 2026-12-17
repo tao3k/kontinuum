@@ -1,0 +1,460 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-emmu-org-gql-bridge
+;;;
+;;; Thin live-chat adapter wiring `Runtime.InferenceContext` (`OrgBabelGqlCompressor.`,
+;;; `ics-org-gql-store`, `ics-org-gql-dual-channel-jump!`, `org-contract-bridge`)
+;;; and `epistemic-chat-ics-emmu-kv` (`emmu-direct-arena`) directly into the
+;;; live IDWR chat worker (`full-rt-rpc.ss`), plus multi-turn thinking hygiene.
+;;;
+;;; Zero duplicated Org parsers, zero duplicated GQL stores, zero duplicated
+;;; EMUU-KV arena code, zero C/FFI, zero top-level mutable globals.
+
+(import (only-in :std/list/list filter)
+        (only-in :clan/poo/object .@)
+        (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
+                 org-scan-projection-document)
+        (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
+                 c4-fnv1a-64-string c4-stable-sort)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
+                 chat-context-idf-term-weight)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill
+                 ChatContextPrefillSpec.)
+        (only-in :tao3k/kontinuum/models/mtl-graph/dsl
+                 mg-parse-turns-wire)
+        :tao3k/kontinuum/runtime/inference-context/ics-types
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-babel-gql-compressor
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
+                 emmu-direct-arena? emmu-arena-create-direct emmu-arena-free-direct!
+                 emmu-publish-direct!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+                 certified-super32-bank? certified-super32-bank-set-org-anchors!)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 str-find-sub))
+
+(export
+  (struct-out slot-emmu-org-gql-state)
+  slot-emmu-strip-thinking-trace
+  slot-emmu-encode-turns-wire
+  create-slot-emmu-org-gql-state
+  slot-emmu-org-gql-close!
+  slot-emmu-org-gql-prepare-turns!
+  slot-emmu-org-gql-sync-anchors!
+  slot-emmu-org-gql-stats)
+
+(defstruct slot-emmu-org-gql-state
+  ((gql-store         : :t)       ;; `ics-org-gql-store` from `Runtime.InferenceContext`
+   (emmu-arena        : :t)       ;; `emmu-direct-arena` from `Runtime.EmmuKv`
+   (arena-cap         : :fixnum)
+   (next-slot         : :fixnum)
+   (emmu-slots        : :fixnum)
+   (published-digs    : :t)       ;; hash-table `digest -> node-id`
+   (archived-toks     : :fixnum)
+   (folded-turns      : :fixnum)
+   (folded-sections   : :fixnum)
+   (focal-mounted     : :fixnum)
+   (gql-writebacks    : :fixnum)
+   (thinking-rewinds  : :fixnum)
+   (last-ratio-pct    : :fixnum)
+   (last-focal-spans  : :list)
+   (last-budget       : :fixnum))
+  final: #t)
+
+(def (%put-u64-le! (dst : :u8vector) (off : :fixnum) (val : :integer)) => :void
+  (do ((k 0 (fx+ k 1))) ((fx>= k 8))
+    (u8vector-set! dst (fx+ off k) (bitwise-and (arithmetic-shift val (fx* -8 k)) #xFF)))
+  (void))
+
+(def (%emmu-spine32 (nid : :string) (dig : :string)) => :u8vector
+  (let ((out (make-u8vector 32 0)))
+    (%put-u64-le! out 0  (c4-fnv1a-64-string (string-append "sp0|" nid "|" dig)))
+    (%put-u64-le! out 8  (c4-fnv1a-64-string (string-append "sp1|" dig "|" nid)))
+    (%put-u64-le! out 16 (c4-fnv1a-64-string (string-append "sp2|" nid)))
+    (%put-u64-le! out 24 (c4-fnv1a-64-string (string-append "sp3|" dig)))
+    out))
+
+(def (%emmu-ghost16 (dig : :string)) => :u8vector
+  (let ((out (make-u8vector 16 0)))
+    (%put-u64-le! out 0 (c4-fnv1a-64-string (string-append "gh0|" dig)))
+    (%put-u64-le! out 8 (c4-fnv1a-64-string (string-append "gh1|" dig)))
+    out))
+
+(def (%est-toks (s : :string)) => :fixnum
+  (fxmax 1 (fxquotient (fx+ (u8vector-length (string->utf8 s)) 2) 3)))
+
+(def (%trim-leading-ws (s : :string)) => :string
+  (let ((n (string-length s)))
+    (let lp ((i 0))
+      (if (and (fx< i n) (let ((c (string-ref s i))) (or (char=? c #\newline) (char=? c #\return) (char=? c #\space) (char=? c #\tab))))
+        (lp (fx+ i 1))
+        (if (fx= i 0) s (substring s i n))))))
+
+;; Strip stale reasoning traces from prior assistant turns (`<channel|>` / `</think>`)
+;; so Gemma-4/Qwen-4 templates never double-wrap thinking blocks or poison multi-turn LCP.
+(def (slot-emmu-strip-thinking-trace (text : :string))
+  (let ((p1 (str-find-sub text "<channel|>"))
+        (p2 (str-find-sub text "</think>")))
+    (cond
+      ((and (fixnum? p1) (fx>= p1 0)) (values (%trim-leading-ws (substring text (fx+ p1 10) (string-length text))) #t))
+      ((and (fixnum? p2) (fx>= p2 0)) (values (%trim-leading-ws (substring text (fx+ p2 8) (string-length text))) #t))
+      (else (values text #f)))))
+
+(def (slot-emmu-encode-turns-wire (turns : :list)) => :string
+  (let ((p1 (string (integer->char 1))) (p2 (string (integer->char 2))))
+    (apply string-append
+           (map (lambda (rc)
+                  (string-append p1 (if (string? (car rc)) (:- (car rc) :string) "user")
+                                 p2 (if (string? (cdr rc)) (:- (cdr rc) :string) "")))
+                turns))))
+
+(def (%ident-char? (c : :char)) => :boolean
+  (let ((b (char->integer c)))
+    (or (and (fx>= b 48) (fx<= b 57)) (and (fx>= b 65) (fx<= b 90))
+        (and (fx>= b 97) (fx<= b 122)) (fx= b 45) (fx= b 95) (fx>= b 128))))
+
+(def (%query-terms (text : :string)) => :list
+  (let ((n (string-length text)) (seen (make-hash-table)))
+    (let lp ((i 0) (acc '()) (cnt 0))
+      (cond
+        ((or (fx>= i n) (fx>= cnt 64)) acc)
+        ((not (%ident-char? (string-ref text i))) (lp (fx+ i 1) acc cnt))
+        (else
+         (let lp2 ((j (fx+ i 1)))
+           (if (and (fx< j n) (%ident-char? (string-ref text j)))
+             (lp2 (fx+ j 1))
+             (let ((tok (if (fx>= (fx- j i) 3) (string-downcase (substring text i j)) "")))
+               (if (and (fx>= (fx- j i) 3) (not (hash-get seen tok)))
+                 (begin (hash-put! seen tok #t) (lp j (cons tok acc) (fx+ cnt 1)))
+                 (lp j acc cnt))))))))))
+
+(def (%term-hit-score (qterms : :list) (text : :string)) => :fixnum
+  (if (null? qterms)
+    0
+    (let ((lo (string-downcase text)))
+      (let lp ((xs qterms) (sc 0))
+        (if (null? xs)
+          sc
+          (let ((p (str-find-sub lo (car xs))))
+            (lp (cdr xs)
+                (if (and (fixnum? p) (fx>= p 0))
+                  (fx+ sc (if (fx>= (string-length (car xs)) 6) 3 1))
+                  sc))))))))
+
+(def (%has-org-headlines? (text : :string)) => :boolean
+  (or (and (fx>= (string-length text) 2) (string=? (substring text 0 2) "* "))
+      (let ((p (str-find-sub text "\n* "))) (and (fixnum? p) (fx>= p 0)))))
+
+;; Extract focused query substring from the trailing question line/window of a prompt
+;; (avoids poisoning query terms with leading boilerplate of a huge pasted document).
+(def (%extract-query-focus (text : :string)) => :string
+  (let* ((n    (string-length text))
+         (wlen (:- (.@ ChatContextPrefillSpec. query-tail-window-chars) :fixnum))
+         (tail (if (fx> n wlen) (substring text (fx- n wlen) n) text))
+         (tn   (string-length tail)))
+    (if (fx<= n wlen)
+      text
+      ;; Prefer the final non-empty paragraph/line when the user appended a question after a huge paste.
+      (let find-end ((j (fx- tn 1)))
+        (cond
+          ((fx< j 0) tail)
+          ((or (char=? (string-ref tail j) #\newline) (char=? (string-ref tail j) #\return) (char=? (string-ref tail j) #\space))
+           (find-end (fx- j 1)))
+          (else
+           (let find-nl ((i j))
+             (cond
+               ((fx< i 0) tail)
+               ((char=? (string-ref tail i) #\newline)
+                (let ((seg (substring tail (fx+ i 1) (fx+ j 1))))
+                  (if (fx>= (string-length seg) 12) seg tail)))
+               (else (find-nl (fx- i 1)))))))))))
+
+;; Star-topology canonical Org projection for huge plain-text pastes (`LCP-4` / `[RED-NEG-LCP-2]`):
+;; EVERY chunk attaches directly to Stratum-0 root (`s0`) with ZERO transitive `:AFTER:` chain
+;; between arbitrary chunks so `OrgBabelGqlCompressor.` backward closure stays strictly `O(maxSeeds)`.
+(def (%plain-text->canonical-org (turn-idx : :fixnum) (text : :string)) => :string
+  (let* ((n        (string-length text))
+         (chunk-sz (:- (.@ ChatContextPrefillSpec. plain-chunk-chars) :fixnum)))
+    (let lp ((pos 0) (k 0) (parts '()))
+      (if (fx>= pos n)
+        (apply string-append (reverse parts))
+        (let* ((raw-end (fxmin n (fx+ pos chunk-sz)))
+               (end (if (fx>= raw-end n) n
+                      (let seek ((j raw-end))
+                        (cond
+                          ((fx<= j (fx+ pos 300)) raw-end)
+                          ((char=? (string-ref text j) #\newline) (fx+ j 1))
+                          (else (seek (fx- j 1)))))))
+               (cid (string-append "t" (number->string turn-idx) "-s" (number->string k)))
+               (sec (string-append
+                      "* Section " (number->string k) "\n"
+                      ":PROPERTIES:\n"
+                      ":ID: " cid "\n"
+                      ":EMUU_STRATUM: " (if (fx= k 0) "0" "1") "\n"
+                      ":END:\n"
+                      (substring text pos end) "\n")))
+          (lp end (fx+ k 1) (cons sec parts)))))))
+
+;; Compute IDF-weighted relevance score for each Org section (`LCP-5` / `[RED-NEG-LCP-3]`):
+;; Ubiquitous boilerplate appearing in > `idf-boilerplate-max-df-pct`% of sections gets weight 0;
+;; rare/unique focal evidence (e.g. a vault key or identifier) gets maximum weight.
+(def (%idf-score-specs (specs : :list) (qterms : :list)) => :list
+  (let* ((n-sec   (length specs))
+         (max-dfp (:- (.@ ChatContextPrefillSpec. idf-boilerplate-max-df-pct) :fixnum))
+         (lowers  (map (lambda (s) (string-downcase (ics-org-element-section-spec-raw-text s))) specs))
+         (df-ht   (make-hash-table)))
+    (for-each
+      (lambda (term)
+        (let ((df (let lp ((xs lowers) (c 0))
+                    (if (null? xs) c
+                      (let ((p (str-find-sub (car xs) term)))
+                        (lp (cdr xs) (if (and (fixnum? p) (fx>= p 0)) (fx+ c 1) c)))))))
+          (hash-put! df-ht term (chat-context-idf-term-weight df n-sec (string-length term) max-dfp))))
+      qterms)
+    (let lp ((ss specs) (ls lowers) (acc '()))
+      (if (null? ss)
+        (reverse acc)
+        (let ((sc (let tlp ((ts qterms) (sum 0))
+                    (if (null? ts) sum
+                      (let* ((t (car ts)) (w (or (hash-get df-ht t) 0)))
+                        (if (fx<= w 0)
+                          (tlp (cdr ts) sum)
+                          (let ((p (str-find-sub (car ls) t)))
+                            (tlp (cdr ts) (if (and (fixnum? p) (fx>= p 0)) (fx+ sum w) sum)))))))))
+          (lp (cdr ss) (cdr ls)
+              (cons (cons (ics-org-element-section-spec-id (car ss)) sc) acc)))))))
+
+;; Compress an oversized Org or plain-text turn strictly via `Runtime.InferenceContext`
+;; (`org-scan-projection-document` -> `ics-extract-org-element-sections-from-scanned` -> `ics-compress-org-babel-gql`).
+(def (%compress-turn-via-ics (turn-idx : :fixnum) (body : :string) (qterms : :list))
+  (let* ((org-src (if (%has-org-headlines? body) body (%plain-text->canonical-org turn-idx body)))
+         (path    (string-append "chat/turn-" (number->string turn-idx) ".org"))
+         (scanned (org-scan-projection-document org-src))
+         (specs   (ics-extract-org-element-sections-from-scanned scanned path))
+         (max-s   (:- (.@ ChatContextPrefillSpec. max-l3-seed-sections) :fixnum)))
+    (if (fx< (length specs) 3)
+      (values body 0 100 '())
+      (let* ((scored (c4-stable-sort (%idf-score-specs specs qterms)
+                                     (lambda (a b) (fx> (cdr a) (cdr b)))))
+             (pos-s  (let lp ((xs scored) (k 0) (acc '()))
+                       (if (or (null? xs) (fx>= k max-s))
+                         (reverse acc)
+                         (if (fx> (cdar xs) 0)
+                           (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))
+                           (lp (cdr xs) k acc)))))
+             ;; When no rare query hit exists (e.g. generic "summarize"), pick Stratum-0 + tail section.
+             (seeds  (if (pair? pos-s)
+                       pos-s
+                       (list (ics-org-element-section-spec-id (list-ref specs (fx- (length specs) 1))))))
+             (rcpt   (ics-compress-org-babel-gql
+                       #f (list (cons path scanned)) specs
+                       gql-seed-ids: seeds
+                       gql-relations: '(AFTER DEPENDS_ON SUPPORTS)
+                       gql-max-hops: 2)))
+        (if (not (ics-babel-gql-compression-receipt-admitted? rcpt))
+          (values body 0 100 '())
+          (let* ((pspecs (ics-babel-gql-compression-receipt-projected-specs rcpt))
+                 (folded (fx+ (length (ics-babel-gql-compression-receipt-l1-stub-ids rcpt))
+                              (length (ics-babel-gql-compression-receipt-l0-stub-ids rcpt))
+                              (length (ics-babel-gql-compression-receipt-l2-babel-folded-ids rcpt))))
+                 (pct    (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
+                 (ancs   (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
+                 (joined (apply string-append (map ics-org-element-section-spec-raw-text pspecs))))
+            (values joined folded pct ancs)))))))
+
+(def (create-slot-emmu-org-gql-state (arena-cap : :fixnum := 256)) => slot-emmu-org-gql-state
+  (make-slot-emmu-org-gql-state
+    (create-ics-org-gql-store)
+    (emmu-arena-create-direct arena-cap)
+    arena-cap 0 0
+    (make-hash-table)
+    0 0 0 0 0 0 100 '() 0))
+
+(def (slot-emmu-org-gql-close! st-opt) => :void
+  (when (slot-emmu-org-gql-state? st-opt)
+    (let ((ar (slot-emmu-org-gql-state-emmu-arena st-opt)))
+      (when (emmu-direct-arena? ar)
+        (emmu-arena-free-direct! ar))
+      (set! (slot-emmu-org-gql-state-emmu-arena st-opt) #f)))
+  (void))
+
+(def (%ingest-turn-into-ics! (st : slot-emmu-org-gql-state) (idx : :fixnum)
+                             (role : :string) (body : :string) (est : :fixnum)) => :string
+  (let* ((dig (number->string (c4-fnv1a-64-string (string-append role "|" body)) 16))
+         (nid (string-append "turn-" (number->string idx)))
+         (hit (hash-get (slot-emmu-org-gql-state-published-digs st) dig)))
+    (if hit
+      hit
+      (let* ((store (slot-emmu-org-gql-state-gql-store st))
+             (ar    (slot-emmu-org-gql-state-emmu-arena st))
+             (cap   (fxmax 1 (slot-emmu-org-gql-state-arena-cap st)))
+             (strat (if (string=? role "system") 0 1))
+             (wit   (make-ics-kv-numerical-witness #t #t #t #t #t #t))
+             (node  (make-ics-org-gql-node nid strat idx body dig est (fx* est 128) '() wit)))
+        (when (ics-org-gql-store? store)
+          (ics-org-gql-upsert-node! store node)
+          (when (fx> idx 0)
+            (ics-org-gql-add-edge! store (string-append "turn-" (number->string (fx- idx 1)))
+                                   nid 'AFTER 'symbolic-gql)))
+        (when (emmu-direct-arena? ar)
+          (let ((sl (fxmodulo (slot-emmu-org-gql-state-next-slot st) cap)))
+            (emmu-publish-direct! ar sl (%emmu-spine32 nid dig) (%emmu-ghost16 dig)
+                                  4097 est 0 strat sl 0)
+            (set! (slot-emmu-org-gql-state-next-slot st) (fx+ (slot-emmu-org-gql-state-next-slot st) 1))
+            (set! (slot-emmu-org-gql-state-emmu-slots st) (fxmin cap (fx+ (slot-emmu-org-gql-state-emmu-slots st) 1)))))
+        (hash-put! (slot-emmu-org-gql-state-published-digs st) dig nid)
+        (set! (slot-emmu-org-gql-state-archived-toks st)
+              (fx+ (slot-emmu-org-gql-state-archived-toks st) est))
+        nid))))
+
+(def (slot-emmu-org-gql-prepare-turns! (st : slot-emmu-org-gql-state)
+                                       (turns-str : :string)
+                                       (max-seq : :fixnum)
+                                       (encode-len-fn #f))
+  (let* ((raw-turns (mg-parse-turns-wire turns-str))
+         (nt        (length raw-turns))
+         (fpct      (:- (.@ ChatContextPrefillSpec. focal-budget-pct) :fixnum))
+         (fthresh   (:- (.@ ChatContextPrefillSpec. oversized-turn-fold-threshold-toks) :fixnum))
+         (budget    (fxmax 256 (fxquotient (fx* max-seq fpct) 100)))
+         (rewinds   0)
+         (clean-ts  (let lp ((xs raw-turns) (i 0) (acc '()))
+                      (if (null? xs) (reverse acc)
+                        (let* ((rc (car xs))
+                               (role (if (string? (car rc)) (:- (car rc) :string) "user"))
+                               (body (if (string? (cdr rc)) (:- (cdr rc) :string) "")))
+                          (if (and (string=? role "assistant") (fx< i (fx- nt 1)))
+                            (let-values (((cln hit?) (slot-emmu-strip-thinking-trace body)))
+                              (when hit? (set! rewinds (fx+ rewinds 1)))
+                              (lp (cdr xs) (fx+ i 1) (cons (cons role cln) acc)))
+                            (lp (cdr xs) (fx+ i 1) (cons (cons role body) acc))))))))
+    (set! (slot-emmu-org-gql-state-thinking-rewinds st)
+          (fx+ (slot-emmu-org-gql-state-thinking-rewinds st) rewinds))
+    (set! (slot-emmu-org-gql-state-last-budget st) budget)
+    (let* ((nids    (let lp ((xs clean-ts) (i 0) (acc '()))
+                      (if (null? xs) (reverse acc)
+                        (let* ((rc (car xs)) (est (%est-toks (cdr rc))))
+                          (lp (cdr xs) (fx+ i 1) (cons (%ingest-turn-into-ics! st i (car rc) (cdr rc) est) acc))))))
+           (ests    (map (lambda (rc) (%est-toks (cdr rc))) clean-ts))
+           (est-tot (let lp ((xs ests) (s 0)) (if (null? xs) s (lp (cdr xs) (fx+ s (car xs))))))
+           (clean-wire (if (fx> rewinds 0) (slot-emmu-encode-turns-wire clean-ts) turns-str))
+           (tot-est (if (procedure? encode-len-fn)
+                      (fxmax est-tot (:- (encode-len-fn clean-wire) :fixnum))
+                      est-tot))
+           (last-q  (if (pair? clean-ts) (cdr (list-ref clean-ts (fx- nt 1))) ""))
+           (qfocus  (%extract-query-focus last-q))
+           (qterms  (%query-terms qfocus))
+           (big-doc? (let lp ((xs ests)) (and (pair? xs) (or (fx> (car xs) fthresh) (lp (cdr xs)))))))
+      (if (and (fx<= tot-est budget) (not big-doc?))
+        (begin
+          (set! (slot-emmu-org-gql-state-focal-mounted st) nt)
+          (set! (slot-emmu-org-gql-state-last-focal-spans st)
+                (let lp ((xs ests) (off 0) (acc '()))
+                  (if (null? xs) (reverse acc) (lp (cdr xs) (fx+ off (car xs)) (cons (cons off (fx+ off (car xs))) acc)))))
+          (values clean-wire 0 nt))
+        ;; Delegate oversized pasted turn folding to `OrgBabelGqlCompressor.` (`ics-compress-org-babel-gql`)
+        ;; and multi-turn focal selection to `ics-org-gql-dual-channel-jump!`.
+        (let* ((eff-bodies (list->vector (map cdr clean-ts)))
+               (f-sec 0) (last-pct 100))
+          (do ((i 0 (fx+ i 1))) ((fx>= i nt))
+            (when (fx> (list-ref ests i) fthresh)
+              (let-values (((fb fcnt pct _ancs) (%compress-turn-via-ics i (vector-ref eff-bodies i) qterms)))
+                (when (fx> fcnt 0)
+                  ;; Keep user's trailing question verbatim if folded turn is the active query turn!
+                  (let ((out-b (if (and (fx= i (fx- nt 1)) (fx> (string-length qfocus) 0)
+                                        (not (str-find-sub fb qfocus)))
+                                 (string-append fb "\n" qfocus)
+                                 fb)))
+                    (vector-set! eff-bodies i out-b)
+                    (set! f-sec (fx+ f-sec fcnt))
+                    (set! last-pct pct))))))
+          (let* ((eff-tot (let lp ((i 0) (s 0)) (if (fx>= i nt) s (lp (fx+ i 1) (fx+ s (%est-toks (vector-ref eff-bodies i)))))))
+                 (keep-v  (make-vector nt (fx<= eff-tot budget)))
+                 (wb-cnt  0))
+            (unless (fx<= eff-tot budget)
+              (let* ((wake-ids
+                      (map car
+                           (filter (lambda (p) (fx> (cdr p) 0))
+                                   (c4-stable-sort
+                                     (let lp ((i 0) (acc '()))
+                                       (if (fx>= i nt) acc
+                                         (lp (fx+ i 1) (cons (cons (list-ref nids i) (%term-hit-score qterms (vector-ref eff-bodies i))) acc))))
+                                     (lambda (a b) (fx> (cdr a) (cdr b)))))))
+                     (seeds   (let ((s '()))
+                                (when (fx> nt 0) (set! s (cons (list-ref nids 0) s)))
+                                (when (fx> nt 1) (set! s (cons (list-ref nids (fx- nt 1)) s)))
+                                (when (fx> nt 2) (set! s (cons (list-ref nids (fx- nt 2)) s)))
+                                s))
+                     (k-cap   (fxmax 4 (fxmin nt (fxquotient budget 256))))
+                     (jres    (ics-org-gql-dual-channel-jump!
+                                (slot-emmu-org-gql-state-gql-store st)
+                                seeds '(AFTER DEPENDS_ON SUPPORTS RESONATED_WITH) 2
+                                wake-ids k-cap (if (fx> nt 0) (list-ref nids 0) "")))
+                     (mounted (ics-dual-jump-result-mounted-zero-ulp jres))
+                     (used    0))
+                (set! wb-cnt (ics-dual-jump-result-writeback-admitted jres))
+                (do ((i 0 (fx+ i 1))) ((fx>= i nt))
+                  (let* ((role (car (list-ref clean-ts i)))
+                         (nid  (list-ref nids i))
+                         (tk   (%est-toks (vector-ref eff-bodies i))))
+                    (when (or (string=? role "system") (fx>= i (fx- nt 2))
+                              (and (member nid mounted) (fx<= (fx+ used tk) budget)))
+                      (vector-set! keep-v i #t)
+                      (set! used (fx+ used tk)))))))
+            (let ((folded-n 0) (mounted-n 0) (out-turns '()) (spans '()) (off 0))
+              (do ((i 0 (fx+ i 1))) ((fx>= i nt))
+                (if (vector-ref keep-v i)
+                  (let* ((role (car (list-ref clean-ts i)))
+                         (body (vector-ref eff-bodies i))
+                         (tk   (%est-toks body)))
+                    (set! mounted-n (fx+ mounted-n 1))
+                    (set! spans (cons (cons off (fx+ off tk)) spans))
+                    (set! off (fx+ off tk))
+                    (set! out-turns (cons (cons role body) out-turns)))
+                  (set! folded-n (fx+ folded-n 1))))
+              (set! (slot-emmu-org-gql-state-folded-turns st) (fx+ (slot-emmu-org-gql-state-folded-turns st) folded-n))
+              (set! (slot-emmu-org-gql-state-folded-sections st) (fx+ (slot-emmu-org-gql-state-folded-sections st) f-sec))
+              (set! (slot-emmu-org-gql-state-focal-mounted st) mounted-n)
+              (set! (slot-emmu-org-gql-state-gql-writebacks st) (fx+ (slot-emmu-org-gql-state-gql-writebacks st) wb-cnt))
+              (set! (slot-emmu-org-gql-state-last-ratio-pct st) last-pct)
+              (set! (slot-emmu-org-gql-state-last-focal-spans st) (reverse spans))
+              (values (slot-emmu-encode-turns-wire (reverse out-turns)) folded-n mounted-n))))))))
+
+(def (slot-emmu-org-gql-sync-anchors! st-opt c4-opt (total-toks : :fixnum)) => :fixnum
+  (if (or (not (slot-emmu-org-gql-state? st-opt)) (not (c4-rewriter-stack? c4-opt)) (fx<= total-toks 32))
+    0
+    (let ((cs32 (c4-rewriter-stack-active-certified-super32 c4-opt)))
+      (if (not (certified-super32-bank? cs32))
+        0
+        (let* ((spans (slot-emmu-org-gql-state-last-focal-spans st-opt))
+               (max-b (fxquotient (fx- total-toks 1) 32))
+               (seen  (make-hash-table)) (blks '()))
+          (for-each
+            (lambda (sp)
+              (let ((b (fxmin max-b (fxquotient (fxmax 0 (car sp)) 32))))
+                (unless (hash-get seen b) (hash-put! seen b #t) (set! blks (cons b blks)))))
+            spans)
+          (let ((sorted (c4-stable-sort blks fx<)))
+            (when (pair? sorted) (certified-super32-bank-set-org-anchors! cs32 sorted))
+            (length sorted)))))))
+
+(def (slot-emmu-org-gql-stats st-opt) => :list
+  (if (not (slot-emmu-org-gql-state? st-opt))
+    '()
+    (let ((gs (slot-emmu-org-gql-state-gql-store st-opt)))
+      `((gql-nodes        . ,(if (ics-org-gql-store? gs) (ics-org-gql-node-count gs) 0))
+        (gql-edges        . ,(if (ics-org-gql-store? gs) (ics-org-gql-edge-count gs) 0))
+        (durable-bytes    . ,(if (ics-org-gql-store? gs) (ics-org-gql-durable-bytes gs) 0))
+        (emmu-slots       . ,(slot-emmu-org-gql-state-emmu-slots st-opt))
+        (archived-toks    . ,(slot-emmu-org-gql-state-archived-toks st-opt))
+        (folded-turns     . ,(slot-emmu-org-gql-state-folded-turns st-opt))
+        (folded-sections  . ,(slot-emmu-org-gql-state-folded-sections st-opt))
+        (focal-mounted    . ,(slot-emmu-org-gql-state-focal-mounted st-opt))
+        (gql-writebacks   . ,(slot-emmu-org-gql-state-gql-writebacks st-opt))
+        (thinking-rewinds . ,(slot-emmu-org-gql-state-thinking-rewinds st-opt))
+        (comp-ratio-pct   . ,(slot-emmu-org-gql-state-last-ratio-pct st-opt))
+        (focal-budget     . ,(slot-emmu-org-gql-state-last-budget st-opt))))))

@@ -30,6 +30,7 @@
         (only-in :clan/poo/object .def .o .@ .has? object?)
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamic-config-runtime)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
@@ -46,6 +47,7 @@
   delimited-gateway-health-config-summary
   delimited-gateway-resolve-model-slot
   delimited-gateway-default-model-id
+  delimited-gateway-enable-thinking-default
   delimited-gateway-handle-config-route!
   start-delimited-gateway-config-actor!
   stop-delimited-gateway-config-actor!
@@ -86,7 +88,8 @@
    active-profile-entries
    doctor-ok
    bundle-digest
-   serving-max-tokens)
+   serving-max-tokens
+   enable-thinking-default)
   transparent: #t)
 
 (def (%str-nonempty? s)
@@ -178,14 +181,19 @@
            (s-desc    (and has-s? (dynamic-config-active-desc rt 'serving)))
            (max-toks  (if (host-symbiotic-serving-desc? s-desc)
                         (max 1 (host-symbiotic-serving-desc-max-gen-tokens s-desc))
-                        256)))
+                        256))
+           (think-def (if (host-symbiotic-serving-desc? s-desc)
+                        (host-symbiotic-serving-desc-enable-thinking s-desc)
+                        #t)))
       (delimited-gateway-config-snapshot
-        gen eff-def active entries doc-ok digest max-toks))))
+        gen eff-def active entries doc-ok digest max-toks think-def))))
 
 (def (make-delimited-gateway-config-runtime (rt-override #f))
-  (if (dynamic-config-runtime? rt-override)
-    rt-override
-    (make-dynamic-config-runtime DefaultConfigInterface.)))
+  (cond
+    ((dynamic-config-runtime? rt-override) rt-override)
+    ((dynamic-config-runtime? (active-serve-dynamic-config-runtime))
+     (active-serve-dynamic-config-runtime))
+    (else (make-dynamic-config-runtime DefaultConfigInterface.))))
 
 ;; Wait-free acquire read of the gateway's published immutable config snapshot.
 ;; Strictly fail-closed: requires a gateway carrying `config-snap-atomic`.
@@ -211,6 +219,11 @@
 (def (delimited-gateway-default-model-id gw)
   (delimited-gateway-config-snapshot-default-model-id
     (delimited-gateway-config-snapshot-ref gw)))
+
+(def (delimited-gateway-enable-thinking-default gw) => :boolean
+  (and (delimited-gateway-config-snapshot-enable-thinking-default
+         (delimited-gateway-config-snapshot-ref gw))
+       #t))
 
 (def (%find-profile-entry-for-id entries mid)
   (let lp ((xs entries))
@@ -302,7 +315,8 @@
          (matched (or (%match-active-model-id ids entries requested-model)
                       (and (%str-nonempty? requested-model)
                            (let ((lo-r (string-downcase requested-model)))
-                             (and (or (rc-string-contains? lo-r "openjev")
+                             (and (rc-string-contains? lo-r "-")
+                                  (or (rc-string-contains? lo-r "openjev")
                                       (%compact-slot-family? requested-model "unknown"))
                                   requested-model)))
                       (and (not (%str-nonempty? requested-model))

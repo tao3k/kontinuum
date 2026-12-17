@@ -32,16 +32,16 @@
         :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends)
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-frontends)
 
 (export nextgen-verify-r1-cartridge-pbt-test)
 

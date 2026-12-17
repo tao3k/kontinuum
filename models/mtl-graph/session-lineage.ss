@@ -8,10 +8,10 @@
 ;;;            Injection (`</think><|im_end|>\n<|im_start|>user\n...`).
 
 (import :std/sync/concurrent
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder)
 
 (export
   +session-gdn-pools+

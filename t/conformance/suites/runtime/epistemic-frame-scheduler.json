@@ -7,7 +7,7 @@
   ],
   "main": "epistemic_wave_governor_spec",
   "sources": [
-    "runtime/decode/features/epistemic-frame-scheduler/scheduler.ss"
+    "runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/epistemic-frame-scheduler-pure-pbt-test.ss"

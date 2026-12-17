@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure PBT & Adversarial Refutation Suite for `graph-dispatch-spec`
-;;; (`runtime/decode/graph-dispatch-spec.ss`).
+;;; (`runtime/wavefront/graph-dispatch-spec.ss`).
 
 (import :std/test
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+
                  +six-law-track-star-causal-routed-top-m+)
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec)
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec)
 
 (export graph-dispatch-spec-pure-pbt-test)
 
@@ -48,8 +48,10 @@
           (check (plan-name p7) => (plan-name p8))
           (check (fx> (cdr (assq 'hits st-post)) (cdr (assq 'hits st-pre))) => #t)
           (check (cdr (assq 'misses st-post)) => (cdr (assq 'misses st-pre))))
-        ;; B=7 vs B=512 grid-y scales proportionally with ceil(B / tm)
+        ;; B=7 vs B=512 grid-y scales proportionally with ceil(B / tm), and dyadic tile-m increases monotonically
         (check (equal? p7 p7b) => #t)
+        (check (fx< (plan-tm p1) (plan-tm p7)) => #t)
+        (check (fx< (plan-tm p7) (plan-tm pbg)) => #t)
         (check (fx>= (plan-gy pbg) (plan-gy p7)) => #t)
         ;; B <= 0 produces #f or gy=0 fail-closed
         (check (or (not p0) (fx= (plan-gy p0) 0)) => #t)

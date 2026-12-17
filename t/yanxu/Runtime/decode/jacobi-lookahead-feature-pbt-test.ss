@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Red-Blue Adversarial Property-Based Test Suite for `(decode +jacobi-lookahead)`:
-;;;   1. Yuanxu Feature registration & contract validation (`DecodeEngine`,
+;;;   1. Yuanxu Feature registration & contract validation (`EpistemicCollapse`,
 ;;;      `DecodeJacobiLookaheadFeatureContract`, `EnableDecodeJacobiLookahead`).
 ;;;   2. Exact Break-Even & Serial Self-Draft Impossibility Laws (exact integer
 ;;;      invariants with zero floating-point drift).
@@ -22,14 +22,14 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/interface
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/interface jl-feat.)
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine)
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/interface jl-feat.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine)
 
 (export jacobi-lookahead-feature-pbt-test)
 
@@ -59,11 +59,11 @@
   (test-suite "Decode +jacobi-lookahead Feature Red-Blue PBT"
 
     (test-case "Yuanxu feature registration and scope contract"
-      (check (and (memq 'jacobi-lookahead (.@ DecodeEngine features)) #t) => #t)
+      (check (and (memq 'jacobi-lookahead (.@ EpistemicCollapse features)) #t) => #t)
       (check (eq? (.@ jl-feat.Feature contract) DecodeJacobiLookaheadFeatureContract) => #t)
-      (let* ((base-scope (.@ DecodeEngine core exports))
+      (let* ((base-scope (.@ EpistemicCollapse core exports))
              (refined    (EnableDecodeJacobiLookahead base-scope)))
-        (check (element? DecodeEngineScopeType refined) => #t)
+        (check (element? EpistemicCollapseScopeType refined) => #t)
         (check (element? DecodeJacobiLookaheadFeatureContract refined) => #t)
         (let ((slot (.@ refined jacobi-lookahead)))
           (check (.@ slot feature) => 'decode-disjoint-parallel-jacobi-lookahead)

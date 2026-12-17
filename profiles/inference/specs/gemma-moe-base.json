@@ -29,5 +29,6 @@
   "default-prefill-chunk": 512,
   "prefix-publish-policy": "exact-boundary",
   "tier3-cartridge-mode": "kslab-only",
-  "checkpoint-dir": "Gemma-4-26B-A4B"
+  "checkpoint-dir": "Gemma-4-26B-A4B",
+  "checkpoint-file": "gemma-4-26B_q4_0-it.gguf"
 }

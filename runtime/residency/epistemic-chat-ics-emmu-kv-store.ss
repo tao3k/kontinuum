@@ -20,7 +20,7 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge

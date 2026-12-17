@@ -40,20 +40,20 @@
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
-        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver)
 
 (export live-session-trace-jit-metal-bench-test)
 

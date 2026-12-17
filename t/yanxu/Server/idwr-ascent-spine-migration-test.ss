@@ -13,8 +13,8 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/runtime/decode/features/spine-migration/migration)
+        :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
+        :tao3k/kontinuum/runtime/wavefront/features/spine-migration/migration)
 
 (def (%r2 x) (/ (round (* 100.0 x)) 100.0))
 

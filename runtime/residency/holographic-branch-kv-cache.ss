@@ -32,9 +32,9 @@
                  ArgmaxInvariantCert.)
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
-        (only-in :tao3k/kontinuum/runtime/decode/device-program gpu-prog-set-pos!)
-        :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
-        :tao3k/kontinuum/runtime/decode/pre-wired-transient-staging
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-set-pos!)
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
         "epistemic-emmu-kv-slab-codec.ss")
 
 (export

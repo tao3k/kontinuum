@@ -24,14 +24,14 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        :tao3k/kontinuum/runtime/decode/unified-wave-compiler
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/interface
-        :tao3k/kontinuum/runtime/decode/features/unified-wave-compiler/types
-        :tao3k/kontinuum/runtime/decode/features/unified-wave-compiler/objects
-        :tao3k/kontinuum/runtime/decode/features/unified-wave-compiler/interface
+        :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/types
+        :tao3k/kontinuum/runtime/wavefront/interface
+        :tao3k/kontinuum/runtime/wavefront/features/unified-wave-compiler/types
+        :tao3k/kontinuum/runtime/wavefront/features/unified-wave-compiler/objects
+        :tao3k/kontinuum/runtime/wavefront/features/unified-wave-compiler/interface
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects)
 
@@ -279,17 +279,15 @@
     (test-case "1. Yuanxu Feature (decode +unified-wave-compiler) contract & authority binding"
       (check (element? DecodeUnifiedWaveCompilerContract UnifiedWaveCompilerCoordinator.) => #t)
       (check (element? AlgorithmContract UnifiedWaveCompilerCoordinator.) => #t)
-      (check (and (memq 'unified-wave-compiler (.@ DecodeEngine features)) #t) => #t)
+      (check (and (memq 'unified-wave-compiler (.@ WavefrontEngine features)) #t) => #t)
       (check (eq? (.@ Feature refine) EnableDecodeUnifiedWaveCompiler) => #t)
       (check (eq? (.@ Feature contract) DecodeUnifiedWaveCompilerFeatureContract) => #t)
-      (let* ((base (.o registered-decode-strategies: (lambda () '())
-                       resolve-decode-strategy: (lambda (_s) #f)
-                       entropy-governed-wave-width: (lambda (_a _b _c _d) 1)
-                       run-decode-lossless-parity-check: (lambda (_s) #f)))
+      (let* ((base (.o wavefront-substrate-id: (lambda () "wavefront")
+                       wavefront-active-features: (lambda () '())))
              (refined (EnableDecodeUnifiedWaveCompiler base))
              (exports (.@ refined unified-wave-compiler)))
         (check (element? DecodeUnifiedWaveCompilerFeatureContract refined) => #t)
-        (check (element? DecodeEngineScopeType refined) => #t)
+        (check (element? WavefrontScopeType refined) => #t)
         (check (.@ exports feature) => 'decode-unified-wave-compiler)
         (check (.@ exports implementation) => 'single-authority-parametric-tape-compiler)
         (check (cdr (assq 'max-dyadic-classes ((.@ exports summary)))) => 7)

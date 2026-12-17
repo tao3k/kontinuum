@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope

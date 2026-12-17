@@ -27,9 +27,9 @@
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
+        :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache

@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/thought-graph-ast-ascent-cegar/thought_graph_ast_ascent_cegar.qnt",
   "main": "thought_graph_ast_ascent_cegar",
   "sources": [
-    "runtime/decode/features/structural-grammar/thought-graph-fold.ss"
+    "runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/thought-graph-fold-pure-pbt-test.ss"

@@ -13,13 +13,13 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar-codec
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-merkle-range-hydration-policy
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-index
-        :tao3k/kontinuum/runtime/decode/super-topm-topology
-        :tao3k/kontinuum/runtime/decode/eagle-keg3-codec
+        :tao3k/kontinuum/runtime/wavefront/super-topm-topology
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-keg3-codec
         :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
         :tao3k/kontinuum/std/contracts/compiler-exec-capability
         :tao3k/kontinuum/compiler/contract-decoder/funcs)
 

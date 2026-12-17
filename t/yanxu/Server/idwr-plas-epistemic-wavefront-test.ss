@@ -22,11 +22,11 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
-        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
+        :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/runtime/decode/features/dense-router/router
+        :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
         :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)

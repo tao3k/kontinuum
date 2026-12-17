@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Metal 3 Speculative Decode Wave Isolation, Rollback Invalidation &
 ;;; Dynamic Cumulative `ln(N_kv)` Super32 Cutoff E2E Test
-;;; (`runtime/decode/super32-graph-rewriter.ss` + `device-cps-annihilation-driver.ss`).
+;;; (`runtime/wavefront/super32-graph-rewriter.ss` + `device-cps-annihilation-driver.ss`).
 ;;;
 ;;; Grounded in Lean 4 Theorems 38 & 39 and Quint `[NEG 13]`:
 ;;;   1. `super32-cumulative-cutoff` is strictly monotonic in `n-kv` and dominates
@@ -26,10 +26,10 @@
 
 (import :std/test
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
-        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
         :std/sync/atomic)
 
 (export super32-speculative-wave-cumulative-cutoff-test)

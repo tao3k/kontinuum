@@ -1,0 +1,30 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "slabAmxAdmit",
+      "useSchemeAmx": true,
+      "slabActive": true
+    },
+    {
+      "action": "slabPrunerAdmit",
+      "slabActive": true
+    },
+    {
+      "action": "slabFullWillneedAdmit",
+      "slabActive": true
+    },
+    {
+      "action": "proseZeroLoadReject",
+      "promptText": "asd"
+    },
+    {
+      "action": "proseZeroLoadReject",
+      "promptText": "hello, please explain quantum entanglement in simple terms"
+    },
+    {
+      "action": "streamZeroLoadReject",
+      "streamText": "It looks like you might have just typed some random characters.\nHow can I help you today?"
+    }
+  ]
+}

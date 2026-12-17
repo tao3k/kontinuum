@@ -101,11 +101,21 @@
       +fiber-continuation-lane
       +actor-executor)
     (batch-coalescer)
-    (decode
-      +speculative-draft
+    (wavefront
       +epistemic-wave-governor
       +unified-wave-compiler
       +geometric-wave-horizon
+      +compute-dag-installer
+      +dense-router
+      +expert-planner
+      +gguf-tokenizer
+      +wavefront-runtime
+      +spine-lda-wavefront
+      +core-schedulers
+      +elastic-wavefront-moe
+      +spine-migration)
+    (epistemic-collapse
+      +speculative-draft
       +structural-grammar
       +jacobi-lookahead
       +epistemic-orchestrator
@@ -116,18 +126,9 @@
       +bitplane-fastweight
       +sampler-config
       +plan-repair-verifier
-      +compute-dag-installer
       +kbp-bilinear-decoder
       +epistemic-slot-slab
       +epistemic-frame-scheduler
-      +dense-router
-      +expert-planner
-      +gguf-tokenizer
-      +wavefront-runtime
-      +spine-lda-wavefront
-      +core-schedulers
-      +elastic-wavefront-moe
-      +spine-migration
       +spec-verify-lanes)
     (emmu-kv
       +kv-planner

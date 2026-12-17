@@ -8,7 +8,7 @@
   ],
   "main": "ics_incremental_envelope_dual_sensor_spec",
   "sources": [
-    "runtime/decode/certified-envelope-sync.ss"
+    "runtime/wavefront/certified-envelope-sync.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/certified-envelope-sync-pure-pbt-test.ss"

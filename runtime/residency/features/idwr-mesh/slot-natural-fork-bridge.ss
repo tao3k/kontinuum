@@ -25,7 +25,34 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
                  atomic-box-update! atomic-box-try-set-once! atomic-box-get-or-init! atomic-fxbox-update!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-engine
+                 execute-mcone-single-request! thought-mcone-report-waves-executed
+                 thought-mcone-report-total-tokens thought-mcone-report-bpat-gb
+                 thought-mcone-report-bpat-reduction-x thought-mcone-report-nan-count
+                 thought-mcone-report-hole-outputs)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-schema-mcone-compiler
+                 cone-compile-spec cone-route-lanes cone-assemble-output)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-cone-frontends
+                 StreamingNaturalForkCompiler. extract-prompt-enumerated-items stream-fork-observe-text)
         (only-in :clan/poo/object .@ .call .has?)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
+                 wave-gov-trigger-a-load-heavy?
+                 wave-gov-trigger-b-probe-budget
+                 wave-gov-trigger-b-load-heavy?
+                 wave-gov-natural-fork-dispatch-admissible?)
+        (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
+                 WaveExecutionGovernorSpec.)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-spawn/name)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-kernel-pressure-level)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-be-env-cap)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 natural-fork-prompt-might-enumerate?
+                 natural-fork-stream-might-have-headings?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  natural-fork-turn-admissible?
                  natural-fork-hole-token-budget
@@ -39,12 +66,12 @@
                  natural-fork-trigger-b-join-separator)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-certified-super32
                  c4-rewriter-stack-active-holographic-moe-corouter)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank? certified-super32-bank-set-org-anchors!)
-        (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        (only-in :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
                  holographic-moe-corouter? holographic-moe-corouter-certificate
                  holographic-moe-corouter-set-certificate!
                  holographic-moe-corouter-clear-slc-ring!)
@@ -56,57 +83,35 @@
                  mg-parse-turns-wire
                  model-session-graph model-session-eos-ids
                  model-session-encode-text model-session-decode-tokens->string)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-op-count gpu-prog-pos gpu-prog-max-seq
                  gpu-prog-has-recurrent? gpu-program-has-moe?
                  gpu-prog-wait-ticket! gpu-prog-release-tickets!)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program-waves
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
                  gpu-prog-begin-wave! gpu-prog-end-wave!)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-submit-range!)
-        (only-in :tao3k/kontinuum/runtime/decode/banked-gdn-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/banked-gdn-pool
                  banked-gdn-pool? create-banked-gdn-pool)
-        (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
+        (only-in :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
                  mimo-discover-min-kv-cap mimo-live-root-reuse-admissible?
                  mimo-release-gdn-pool!))
 
-;; On-demand loader for the `thought-graph-*` M-Cone compiler stack (`~376` `.o1`
-;; modules): keeps Worker `MOE_WORKER_READY` boot fast while AOT (`kontinuum.ss`)
-;; links them statically so `(hash-key? __modules ...)` hits in O(1).
-(def +tg-mcone-engine-mod+
-  "tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine")
-(def +tg-mcone-compiler-mod+
-  "tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler")
-(def +tg-cone-frontends-mod+
-  "tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends")
+;; `thought-graph-cone-frontends` is statically imported and bundled via `:std/make`.
+(def (slot-natural-fork-preload-async!) => :boolean #t)
+(def (slot-natural-fork-maybe-preload-quiescent!) => :boolean #t)
 
-(def *tg-ops-box* (make-atomic-box #f))
-(def (%ensure-tg-ops!)
-  (atomic-box-get-or-init!
-    *tg-ops-box*
-    (lambda ()
-      (unless (hash-key? __modules +tg-mcone-engine-mod+)
-        (load-module +tg-mcone-engine-mod+))
-      (unless (hash-key? __modules +tg-mcone-compiler-mod+)
-        (load-module +tg-mcone-compiler-mod+))
-      (unless (hash-key? __modules +tg-cone-frontends-mod+)
-        (load-module +tg-cone-frontends-mod+))
-      (vector
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#execute-mcone-single-request!)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-waves-executed)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-total-tokens)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-bpat-gb)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-bpat-reduction-x)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-nan-count)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine#thought-mcone-report-hole-outputs)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler#cone-compile-spec)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler#cone-route-lanes)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler#cone-assemble-output)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends#StreamingNaturalForkCompiler.)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends#extract-prompt-enumerated-items)
-        (eval 'tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends#stream-fork-observe-text)))))
+(def (%natural-fork-envelope-ready? prog (turn-adm? : :boolean)) => :boolean
+  (let* ((pdrv   (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+         (pw?    (and pdrv #t))
+         (ecap   (if pw? (:- (pre-wired-expert-slab-driver-be-env-cap pdrv) :fixnum) 0))
+         (prs    (if pw? (:- (host-memory-telemetry-kernel-pressure-level (host-os-detailed-memory-telemetry)) :fixnum) 0))
+         (mcap   (:- (.@ WaveExecutionGovernorSpec. natural-fork-prewired-min-cap) :fixnum)))
+    (wave-gov-natural-fork-dispatch-admissible? turn-adm? #t pw? ecap prs mcap)))
 
 (export
+  slot-natural-fork-preload-async!
+  slot-natural-fork-maybe-preload-quiescent!
   slot-natural-fork-fault-count
   reset-slot-natural-fork-fault-count!
   slot-natural-fork-ensure-pool!
@@ -305,24 +310,13 @@
        (rem-toks : :fixnum) gdn-pool-opt (trigger-sym : :symbol)
        compiler
        (c4-opt #f) (emit-text-fn #f) (prefix-str : :string := ""))
-  (let* ((ops      (%ensure-tg-ops!))
-         (exec-m!  (vector-ref ops 0))
-         (rep-wvs  (vector-ref ops 1))
-         (rep-toks (vector-ref ops 2))
-         (rep-bpat (vector-ref ops 3))
-         (rep-redx (vector-ref ops 4))
-         (rep-nan  (vector-ref ops 5))
-         (rep-outs (vector-ref ops 6))
-         (c-spec   (vector-ref ops 7))
-         (c-route  (vector-ref ops 8))
-         (c-asm    (vector-ref ops 9))
-         (t0       (%now-ms))
+  (let* ((t0       (%now-ms))
          (has-rec? (and (gpu-prog-has-recurrent? prog) #t))
          (has-moe? (and (gpu-program-has-moe? prog) #t))
-         (dag      (c-spec compiler headings)))
+         (dag      (cone-compile-spec compiler headings)))
     (if (not (.@ dag valid?))
       #f
-      (let-values (((fb? eff-w) (c-route compiler (length headings) has-rec? 0)))
+      (let-values (((fb? eff-w) (cone-route-lanes compiler (length headings) has-rec? 0)))
         (if (or fb? (fx< eff-w 2))
           #f
           (let* ((fields   (.@ dag fields))
@@ -365,7 +359,7 @@
                                   (when use-holo?
                                     (holographic-moe-corouter-set-certificate! hcr ArgmaxInvariantCert.)))
                                 (lambda ()
-                                  (exec-m!
+                                  (execute-mcone-single-request!
                                     prog tenc '() stems dec-fn
                                     encode-text-fn: enc-fn
                                     initial-source: (.@ dag thought-ast-src)
@@ -385,19 +379,19 @@
                                 (lambda ()
                                   (when use-holo?
                                     (holographic-moe-corouter-set-certificate! hcr prev-cert))))))
-                        (if (not (fx= (rep-nan rep) 0))
+                        (if (not (fx= (thought-mcone-report-nan-count rep) 0))
                           #f
                           (let ((streamed? (if (procedure? finish-ev) (and (finish-ev) #t) #f)))
                             (let-values (((md _vals ok? _st)
-                                          (c-asm compiler dag (rep-outs rep))))
+                                          (cone-assemble-output compiler dag (thought-mcone-report-hole-outputs rep))))
                               (if (not ok?)
                                 #f
                                 (vector md
-                                        (rep-toks rep)
-                                        (rep-wvs rep)
+                                        (thought-mcone-report-total-tokens rep)
+                                        (thought-mcone-report-waves-executed rep)
                                         eff-w
-                                        (rep-bpat rep)
-                                        (rep-redx rep)
+                                        (thought-mcone-report-bpat-gb rep)
+                                        (thought-mcone-report-bpat-reduction-x rep)
                                         (atomic-box-ref reused-b)
                                         (atomic-box-ref repref-b)
                                         live-pos
@@ -411,21 +405,22 @@
        rt prog tenc (turns-str : :string) (frontier-tok : :fixnum)
        (max-toks : :fixnum) (temp : :flonum) (think? : :boolean)
        (strat-nm : :string) gdn-pool-opt (c4-opt #f) (emit-text-fn #f))
-  (let* ((u-txt (slot-natural-fork-extract-user-prompt turns-str))
+  (let* ((u-txt  (slot-natural-fork-extract-user-prompt turns-str))
          (stoch? (fl> temp 1e-4))
-         (b1?    (string=? strat-nm "b1-baseline")))
-    (if (not (natural-fork-turn-admissible?
-               stoch? think? b1? (string-length u-txt) max-toks
-               (:- (gpu-prog-pos prog) :fixnum) (:- (gpu-prog-max-seq prog) :fixnum)))
+         (b1?    (string=? strat-nm "b1-baseline"))
+         (adm0   (wave-gov-trigger-a-load-heavy?
+                   (natural-fork-turn-admissible?
+                     stoch? think? b1? (string-length u-txt) max-toks
+                     (:- (gpu-prog-pos prog) :fixnum) (:- (gpu-prog-max-seq prog) :fixnum))
+                   (natural-fork-prompt-might-enumerate? u-txt))))
+    (if (not (%natural-fork-envelope-ready? prog adm0))
       #f
       (with-catch
         (lambda (e) (%record-fault! "trigger-a" e) #f)
         (lambda ()
-          (let* ((ops   (%ensure-tg-ops!))
-                 (comp  (vector-ref ops 10))
-                 (ext!  (vector-ref ops 11))
+          (let* ((comp  StreamingNaturalForkCompiler.)
                  (obs   (.@ comp stream-observer))
-                 (items (ext! u-txt (.@ obs max-headings))))
+                 (items (extract-prompt-enumerated-items u-txt (.@ obs max-headings))))
             (if (fx< (length items) (.@ obs min-headings))
               #f
               (%run-live-root-mcone!
@@ -438,15 +433,14 @@
        prog (turns-str : :string) (max-toks : :fixnum)
        (temp : :flonum) (think? : :boolean) (strat-nm : :string))
   (let* ((u-txt  (slot-natural-fork-extract-user-prompt turns-str))
-         (admit? (natural-fork-turn-admissible?
+         (adm0   (natural-fork-turn-admissible?
                    (fl> temp 1e-4) think? (string=? strat-nm "b1-baseline")
                    (string-length u-txt) max-toks
                    (:- (gpu-prog-pos prog) :fixnum) (:- (gpu-prog-max-seq prog) :fixnum)))
-         (mprobe (if admit?
-                   (let* ((comp (vector-ref (%ensure-tg-ops!) 10))
-                          (obs  (.@ comp stream-observer)))
-                     (fxmin (:- (.@ obs probe-max-tokens) :fixnum) (fxquotient max-toks 2)))
-                   0)))
+         (admit? (%natural-fork-envelope-ready? prog adm0))
+         (mprobe (wave-gov-trigger-b-probe-budget
+                   admit? max-toks
+                   (:- (.@ WaveExecutionGovernorSpec. stream-fork-probe-max-tokens) :fixnum))))
     (vector admit? mprobe (make-atomic-fxbox 0) (make-atomic-box '()) (make-atomic-box #f)
             (make-atomic-fxbox -1) (make-atomic-fxbox 0))))
 
@@ -471,12 +465,12 @@
           (when (let has-nl? ((k 0))
                   (and (fx< k plen)
                        (or (char=? (string-ref piece k) #\newline) (has-nl? (fx+ k 1)))))
-            (let* ((txt (apply string-append (reverse (atomic-box-ref (vector-ref tb-st 3) (memory-order acquire)))))
-                   (ops (%ensure-tg-ops!))
-                   (obs (.@ (vector-ref ops 10) stream-observer))
-                   (res ((vector-ref ops 12) obs txt)))
-              (when (.@ res ready?)
-                (atomic-box-try-set-once! (vector-ref tb-st 4) (.@ res headings)))))))))
+            (let ((txt (apply string-append (reverse (atomic-box-ref (vector-ref tb-st 3) (memory-order acquire))))))
+              (when (wave-gov-trigger-b-load-heavy? #t #t (natural-fork-stream-might-have-headings? txt))
+                (let* ((obs (.@ StreamingNaturalForkCompiler. stream-observer))
+                       (res (stream-fork-observe-text obs txt)))
+                  (when (.@ res ready?)
+                    (atomic-box-try-set-once! (vector-ref tb-st 4) (.@ res headings)))))))))))
   (void))
 
 (def (slot-natural-fork-exec-trigger-b!
@@ -496,7 +490,7 @@
         (lambda ()
           (%run-live-root-mcone!
             rt prog tenc hdgs ltok rem-toks gdn-pool-opt 'mid-stream-natural-fork
-            (vector-ref (%ensure-tg-ops!) 10) c4-opt emit-text-fn
+            StreamingNaturalForkCompiler. c4-opt emit-text-fn
             (natural-fork-trigger-b-join-separator tnl)))))))
 
 ;; Stream assembled UTF-8 text in `<= 192 B` wire chunks via caller-supplied chunk sink.

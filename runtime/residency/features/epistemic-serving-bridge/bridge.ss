@@ -22,8 +22,8 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/slab
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types

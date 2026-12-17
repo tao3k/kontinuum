@@ -1,0 +1,46 @@
+{
+  "expectRejected": false,
+  "states": [
+    {
+      "action": "safeUmaAdaptiveBudget",
+      "um2aFloorMb": 4901,
+      "fullMb": 14400,
+      "availMb": 14800,
+      "swapoutPs": 0,
+      "pressure": 0,
+      "marginMb": 4096,
+      "ocExtraMb": 2000,
+      "explicitReqMb": 0,
+      "expectBudgetMb": 10704
+    },
+    {
+      "action": "safeSingleCbModeAPromoteAndShallowDemote",
+      "capPerLayer": 94,
+      "nExperts": 128,
+      "splitLayer": 4,
+      "roiStart": 8,
+      "consecStart": 2
+    },
+    {
+      "action": "safeSingleCbModeBRestoreAndCooldown",
+      "roiStart": 4
+    },
+    {
+      "action": "safeGpuHrAndUnbindAndZeroCbTicket",
+      "floorQ16": 52428,
+      "resK": 6,
+      "actK": 8,
+      "kMin": 2,
+      "resWQ16": 59000,
+      "totWQ16": 65536
+    },
+    {
+      "action": "safeColdBootKmslAndEnumerationSoundness",
+      "enumPrompt": "Compare:\n1. Apple Metal\n2. CUDA\n3. Vulkan",
+      "headingStream": "## Overview\nFirst paragraph.\n## Details\nSecond paragraph."
+    },
+    {
+      "action": "safeJsonDefaultSpecValid"
+    }
+  ]
+}

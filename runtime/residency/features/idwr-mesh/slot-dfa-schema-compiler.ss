@@ -7,7 +7,7 @@
 ;;;            LALR(1) Grammar Compiler for Universal Structural Collapse.
 ;;;
 ;;; Strictly 0-MB-GPU Coordinator-Safe:
-;;;   - ZERO GPU/Metal, ZERO `models/`, ZERO `runtime/decode/engine` imports!
+;;;   - ZERO GPU/Metal, ZERO `models/`, ZERO `runtime/epistemic-collapse/engine` imports!
 ;;;   - Single-authority fail-closed pipeline: Yuanxu `(json-schema)` (`$defs`/`$ref`
 ;;;     resolution + diagnostic check) -> `:gerbil-parser` `LrStructuralZeroDramEngine`.
 ;;;   - Unsupported schema nodes or unsupported regexes FAIL CLOSED (`#f`).
@@ -32,9 +32,9 @@
         (only-in :tao3k/kontinuum/std/algorithms/nodecode-value-refutation-policy
                  +nvpr-max-shortlist-branch+)
         "slot-collapse-strategy-codec.ss"
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
                  grammar-turn-snapshot? pin-turn-grammar-snapshot)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-compiler-frontend
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-compiler-frontend
                  compile-antlr4-r1-grammar! compile-json-schema-r1-grammar!))
 
 (export

@@ -42,12 +42,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-disk-store
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port

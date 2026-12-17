@@ -30,7 +30,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines

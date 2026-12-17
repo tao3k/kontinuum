@@ -11,8 +11,8 @@
   "main": "banked_gdn_pool_and_safe_quotient_spec",
   "maxSteps": 25,
   "sources": [
-    "runtime/decode/banked-gdn-pool.ss",
-    "runtime/decode/canonical-quotient-verifier.ss"
+    "runtime/wavefront/banked-gdn-pool.ss",
+    "runtime/epistemic-collapse/canonical-quotient-verifier.ss"
   ],
   "implArgs": [
     "t/conformance/banked-gdn-quotient-itf-conformance.ss"

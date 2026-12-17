@@ -9,7 +9,7 @@
   "main": "persistent_cps_mimo_trace_jit",
   "maxSteps": 25,
   "sources": [
-    "runtime/decode/epistemic-trace-jit.ss"
+    "runtime/epistemic-collapse/epistemic-trace-jit.ss"
   ],
   "implArgs": [
     "t/conformance/epistemic-trace-jit-gossip-itf-conformance.ss"

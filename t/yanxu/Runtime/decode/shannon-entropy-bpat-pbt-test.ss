@@ -24,22 +24,22 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
-        :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
-        :tao3k/kontinuum/runtime/decode/mimo-dark-slot-scheduler
-        :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
-        :tao3k/kontinuum/runtime/decode/eagle-bottleneck-runtime
-        :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
-        :tao3k/kontinuum/runtime/decode/eagle-self-distiller
-        :tao3k/kontinuum/runtime/decode/eagle-bottleneck-distiller
-        :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
-        :tao3k/kontinuum/runtime/decode/dflash-block-drafter
+        :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/wavefront/mimo-dark-slot-scheduler
+        :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-bottleneck-runtime
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-tree-draft-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-self-distiller
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-bottleneck-distiller
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-safetensors-loader
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/types
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder)
 
 (export shannon-entropy-bpat-pbt-test)
 

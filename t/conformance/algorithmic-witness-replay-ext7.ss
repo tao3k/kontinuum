@@ -9,7 +9,7 @@
 (import "./witness-replay-common"
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/lease/host-uma-process-lease
-        :tao3k/kontinuum/runtime/decode/causal-spec)
+        :tao3k/kontinuum/runtime/wavefront/causal-spec)
 
 ;; Witness #99 (`causal-spec-tree`):
 ;; Naive unguarded speculative tree accepts cycles, leaks descendants of retracted nodes,

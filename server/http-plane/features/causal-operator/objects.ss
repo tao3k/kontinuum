@@ -27,7 +27,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/types

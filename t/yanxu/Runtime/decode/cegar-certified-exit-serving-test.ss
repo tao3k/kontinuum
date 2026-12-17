@@ -30,9 +30,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/concurrent-batch-server
-        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver)
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/concurrent-batch-server
+        :tao3k/kontinuum/runtime/epistemic-collapse/cegar-early-exit-driver)
 
 (export cegar-certified-exit-serving-test)
 

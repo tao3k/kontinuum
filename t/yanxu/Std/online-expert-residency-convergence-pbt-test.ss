@@ -8,7 +8,7 @@
 (import :std/test
         (only-in :clan/poo/object .mix)
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
-        :tao3k/kontinuum/runtime/decode/expert-trigger)
+        :tao3k/kontinuum/runtime/wavefront/expert-trigger)
 
 (export online-expert-residency-convergence-pbt-test)
 

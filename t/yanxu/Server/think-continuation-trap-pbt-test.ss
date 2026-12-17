@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/continuation/features/think-trap/objects
         (prefix-in :tao3k/kontinuum/runtime/continuation/features/think-trap/interface tt-feat-)
         :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
-        (only-in :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
                  make-sync-buffer-span-emitter-iface)
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/http-plane/metrics-routes

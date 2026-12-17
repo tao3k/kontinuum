@@ -30,9 +30,9 @@
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+)
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge

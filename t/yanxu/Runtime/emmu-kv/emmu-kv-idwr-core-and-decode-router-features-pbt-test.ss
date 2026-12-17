@@ -24,14 +24,14 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/abi
         :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/objects
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/interface tabi.)
-        :tao3k/kontinuum/runtime/decode/features/dense-router/types
-        :tao3k/kontinuum/runtime/decode/features/dense-router/router
-        :tao3k/kontinuum/runtime/decode/features/dense-router/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/dense-router/interface dr.)
-        :tao3k/kontinuum/runtime/decode/features/expert-planner/types
-        :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
-        :tao3k/kontinuum/runtime/decode/features/expert-planner/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/expert-planner/interface ep.))
+        :tao3k/kontinuum/runtime/wavefront/features/dense-router/types
+        :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
+        :tao3k/kontinuum/runtime/wavefront/features/dense-router/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/dense-router/interface dr.)
+        :tao3k/kontinuum/runtime/wavefront/features/expert-planner/types
+        :tao3k/kontinuum/runtime/wavefront/features/expert-planner/planner
+        :tao3k/kontinuum/runtime/wavefront/features/expert-planner/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/expert-planner/interface ep.))
 
 (export emmu-kv-idwr-core-and-decode-router-features-pbt-test)
 

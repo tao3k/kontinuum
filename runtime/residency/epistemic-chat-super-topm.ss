@@ -21,11 +21,11 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
-        :tao3k/kontinuum/runtime/decode/super-topm-rewriter
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/wavefront/super-topm-rewriter
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session)
 
 (export

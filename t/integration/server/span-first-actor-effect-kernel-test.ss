@@ -48,7 +48,7 @@
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
@@ -424,8 +424,8 @@
   (test-suite "Wave B+C Entropy-Driven Span-First Actor-Effect Continuation Serving Kernel"
 
     (test-case "1. Static hygiene, module line caps, CLOS-MOP & `:std/interface` closure"
-      (let* ((new-files '("runtime/decode/features/serving-regime-mop/types.ss"
-                          "runtime/decode/features/serving-regime-mop/engine.ss"
+      (let* ((new-files '("runtime/epistemic-collapse/features/serving-regime-mop/types.ss"
+                          "runtime/epistemic-collapse/features/serving-regime-mop/engine.ss"
                           "runtime/residency/features/span-serving-actors/effects.ss"
                           "runtime/residency/features/span-serving-actors/actor.ss"))
              (mod-files (append new-files
@@ -447,8 +447,8 @@
                => #t)
         ;; `(decode +serving-regime-mop)` holds canonical CLOS-MOP + `:std/interface`
         ;; closure (`>= 5` `.defgeneric`, `>= 4` interfaces, and `.mix` only with ZERO `.cc`).
-        (let ((types-txt (read-file-string "runtime/decode/features/serving-regime-mop/types.ss"))
-              (eng-txt   (read-file-string "runtime/decode/features/serving-regime-mop/engine.ss")))
+        (let ((types-txt (read-file-string "runtime/epistemic-collapse/features/serving-regime-mop/types.ss"))
+              (eng-txt   (read-file-string "runtime/epistemic-collapse/features/serving-regime-mop/engine.ss")))
           (check (fx>= (%count-code-occurrences eng-txt "(.defgeneric ") 5) => #t)
           (check (fx>= (%count-code-occurrences types-txt "(interface ") 4) => #t)
           (check (fx= (%count-code-occurrences eng-txt "(.cc ") 0) => #t))))

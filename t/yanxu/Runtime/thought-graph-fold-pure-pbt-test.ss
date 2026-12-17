@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure branch-complete PBT for Zero-CST Fold-Graph & Region Plan
-;;; (`runtime/decode/features/structural-grammar/thought-graph-fold.ss`).
+;;; (`runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold)
 
 (export thought-graph-fold-pure-pbt-test)
 

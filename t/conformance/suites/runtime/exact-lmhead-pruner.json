@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/post-bandwidth-prose-moe/pruner_cegar_moe_lookahead_spec.qnt",
   "main": "pruner_cegar_moe_lookahead_spec",
   "sources": [
-    "runtime/decode/exact-lmhead-pruner.ss"
+    "runtime/wavefront/exact-lmhead-pruner.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/exact-lmhead-pruner-pure-pbt-test.ss"

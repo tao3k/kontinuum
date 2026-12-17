@@ -1,0 +1,19 @@
+{
+  "name": "dense-arena-pressure-or-exhaust",
+  "steps": [
+    {
+      "op": "dense-arena",
+      "hasMoe": false,
+      "attached": false,
+      "allowPack": true,
+      "activeTurns": 0,
+      "availMb": 16384,
+      "estPackMb": 2350,
+      "floorMb": 4096,
+      "swapUsedMb": 5099,
+      "press": 1,
+      "maxIdleSwapMb": 12288,
+      "claimedAdmit": true
+    }
+  ]
+}

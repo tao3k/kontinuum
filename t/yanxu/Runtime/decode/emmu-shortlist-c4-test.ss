@@ -20,10 +20,10 @@
         :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-mv-wide
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/spec-quant-tiles
@@ -352,7 +352,7 @@
 
     (test-case "15. ADR-0160 every `mg_*` PSO referenced by graph-dispatch-encoder.ss is defined in graph-ast/"
       (let* ((read-all (lambda (p) (call-with-input-file p (lambda (in) (read-line in #f)))))
-             (enc-txt  (read-all "runtime/decode/graph-dispatch-encoder.ss"))
+             (enc-txt  (read-all "runtime/wavefront/graph-dispatch-encoder.ss"))
              ;; Collect every double-quoted "mg_..." string literal from encoder
              (used (let lp ((i 0) (acc '()))
                      (let ((q (string-contains enc-txt "\"mg_" i)))

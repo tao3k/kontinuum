@@ -9,6 +9,8 @@
   defbuild-script:
   (.o spec:
       '("json-proto-codec"
+        "wave-execution-governor"
+        "chat-context-prefill"
         "concurrency-core"
         "headroom-overclock"
         "model-graph-contract"

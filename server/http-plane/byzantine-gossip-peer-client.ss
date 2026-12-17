@@ -31,9 +31,9 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/server/wire/http-framing
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-lemma-capsule
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
                  +tier-c-cross-silicon-eps-milli+)
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-byzantine-capsule-mesh
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire

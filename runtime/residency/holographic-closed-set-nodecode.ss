@@ -23,18 +23,18 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/device-program
-        (only-in :tao3k/kontinuum/runtime/decode/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
                  gpu-prog-begin-wave! gpu-prog-end-wave!)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder
                  graph-tape-encoder-shortlist-buf-id
                  graph-tape-encoder-shortlist-len
                  graph-tape-set-shortlist!
                  graph-tape-submit-range!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
@@ -92,7 +92,7 @@
 
 (def (%drop-n (xs : :list) (k : :fixnum)) => :list
   (let lp ((cur xs) (i 0)) => :list
-    (if (or (fx>= i k) (null? cur)) cur (lp (cdr cur) (fx+ i 1)))))
+    (if (or (fx>= i k) (null? cur)) (:- cur :list) (lp (cdr cur) (fx+ i 1)))))
 
 (def (%list-common-prefix (a : :list) (b : :list)) => :list
   (let lp ((xs a) (ys b) (acc '())) => :list
@@ -103,8 +103,8 @@
 (def (%lists-common-prefix (xss : :list)) => :list
   (if (null? xss) '()
     (let lp ((cur (cdr xss)) (pfx (:- (car xss) :list))) => :list
-      (if (or (null? cur) (null? pfx)) pfx
-        (lp (cdr cur) (%list-common-prefix pfx (:- (car cur) :list)))))))
+      (if (or (null? cur) (null? pfx)) (:- pfx :list)
+        (lp (cdr cur) (%list-common-prefix (:- pfx :list) (:- (car cur) :list)))))))
 
 (def (%dedup-fixnums (xs : :list)) => :list
   (let lp ((cur xs) (seen '()) (acc '())) => :list
@@ -146,7 +146,7 @@
 (def (%safe-first-eos sess) => :fixnum
   (let ((raw (model-session-eos-ids sess))
         (vn  (model-session-vocab-size sess)))
-    (let lp ((xs raw))
+    (let lp ((xs raw)) => :fixnum
       (if (null? xs)
         -1
         (let* ((id (:- (car xs) :fixnum))

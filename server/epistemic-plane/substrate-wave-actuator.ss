@@ -28,16 +28,16 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/decoder
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-fxbox-max!))
 
 (export
   ;; Re-exported KBP bilinear decoder & 128B still telemetry collector
-  (import: :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder)
+  (import: :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/decoder)
 
   ;; 1. Auto-Spec DFA PLE-Bounded Cap Oracle
   compute-dfa-auto-spec-cap

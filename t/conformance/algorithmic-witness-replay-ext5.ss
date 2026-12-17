@@ -12,17 +12,17 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-cross-turn-prefix-reload-policy
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold
         :tao3k/kontinuum/runtime/concurrency/continuation-core
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher
-        :tao3k/kontinuum/runtime/decode/superstage-fusion-rewriter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/slab
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-matcher
+        :tao3k/kontinuum/runtime/wavefront/superstage-fusion-rewriter
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine)
 

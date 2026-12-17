@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Apple Silicon Metal 3 `0-ULP` Parity & Speedup Verification for
 ;;; Hardware-Parametric Persistent Megakernel VM Multi-Op Subgraph Lowering
-;;; (`runtime/decode/persistent-megakernel-rewriter.ss` +
+;;; (`runtime/wavefront/persistent-megakernel-rewriter.ss` +
 ;;;  `kernel/tile-pipeline/features/msl-staging/persistent-megakernel-vm-ast.ss`)
 ;;; against REAL production `slot 0`/`slot 1` kernels (`mg_rmsnorm_b`,
 ;;; `mg_glu_q4_0`, `mg_gemv_q4_0`, `mg_residual_add`).
@@ -19,11 +19,11 @@
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
-        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-rewriter
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :std/sync/atomic)
 
 (export persistent-megakernel-lowering-live-bench-test)

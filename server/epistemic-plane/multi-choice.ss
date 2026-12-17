@@ -29,7 +29,7 @@
                  substrate-dispatch-fanout-admissible?)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard

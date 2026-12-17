@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/http-plane/metrics-routes

@@ -36,24 +36,24 @@
                  +nd2-open-mode-spec-kv-rewind+
                  nd2-dfa-open-span-mode nd2-dfa-open-span-strategy-name
                  nd2-kv-rewind-pos nd2-kv-rewind-in-bounds?)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-op-count gpu-prog-op-kind gpu-prog-has-recurrent?
                  gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq
                  gpu-prog-read-op gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-write-u32! gpu-prog-read-f32!
                  gpu-prog-wait-ticket!)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program-waves
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
                  gpu-prog-begin-wave! gpu-prog-end-wave!)
-        (only-in :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
                  make-metal-tape-encoder)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder
                  graph-tape-encoder-shortlist-buf-id
                  graph-tape-encoder-shortlist-len
                  graph-tape-set-shortlist!
                  graph-tape-submit-range!)
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  model-session-vocab-size
                  model-session-encode-text
@@ -61,18 +61,8 @@
                  model-session-last-prompt-ids
                  model-session-decode-token->utf8!
                  model-session-eos-ids)
+        (only-in "slot-dfa-collapse-bridge.ss" slot-dfa-run-stream!)
         "slot-collapse-strategy-codec.ss")
-
-(def +slot-dfa-collapse-bridge-mod+
-  "tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-collapse-bridge")
-(def *slot-dfa-run-stream-fn-box* (make-atomic-box #f))
-(def (%resolve-slot-dfa-run-stream!)
-  (atomic-box-get-or-init!
-    *slot-dfa-run-stream-fn-box*
-    (lambda ()
-      (unless (hash-key? __modules +slot-dfa-collapse-bridge-mod+)
-        (load-module +slot-dfa-collapse-bridge-mod+))
-      (eval 'tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-collapse-bridge#slot-dfa-run-stream!))))
 
 (export
   slot-collapse-strategy?
@@ -519,7 +509,7 @@
       (lambda ()
         (cond
           ((slot-dfa-strategy? strat-nm)
-           ((%resolve-slot-dfa-run-stream!)
+           (slot-dfa-run-stream!
              rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
           ((or (%str-prefix? "ecc-nodecode:" strat-nm)
                (%str-prefix? "ecc-nodecode-de:" strat-nm))

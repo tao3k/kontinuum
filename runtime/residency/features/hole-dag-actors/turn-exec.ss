@@ -20,8 +20,8 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         ./effects.ss
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine)
 
 (export proto:/kontinuum-mcone-hole default-mcone-actor-telemetry-sink
         (struct-out mcone-hole-supervisor) (struct-out mcone-turn-request)

@@ -8,8 +8,8 @@
 
 (import :std/sync/atomic (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
+        :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
+        :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/runtime)
 
 (export DepthWidthWavefrontController.
         depth-width-controller-params-valid?

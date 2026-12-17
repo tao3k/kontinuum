@@ -49,12 +49,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-delta-sediment-policy
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
-        :tao3k/kontinuum/runtime/decode/certified-super32-driver
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment

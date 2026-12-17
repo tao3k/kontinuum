@@ -195,7 +195,7 @@ package KontinuumDelcKvLineageDecodePlanes {
 
     requirement def <'REQ-DELC-19'> SingleAuthorityDecodeSpeculativeDraftRequirement {
         doc /* Single-Authority DecodeEngine Speculative Draft Coordinator & Borrow-Fenced Resource Lifecycle Convergence:
-             * (1) `runtime/decode/speculative-draft-engine.ss` mounted via Yuanxu Feature `(decode +speculative-draft)`
+             * (1) `runtime/epistemic-collapse/speculative-draft-engine.ss` mounted via Yuanxu Feature `(decode +speculative-draft)`
              *     (`SpeculativeDraftCoordinator.`, `DecodeSpeculativeDraftFeatureContract`) is the sole authoritative
              *     speculative draft coordinator, adaptive window/branch/compatibility policy engine, closed-set L2
              *     ranker owner, lock-free lineage scratch pool, and borrow-fenced resource lease cell (`spec-lease-slot`),

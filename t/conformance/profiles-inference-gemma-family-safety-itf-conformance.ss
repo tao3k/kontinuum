@@ -81,6 +81,10 @@
     ;; Layer counts match Google Gemma-4-26B-A4B (30L) & Gemma-4-31B (60L)
     (cf-assert-eq! "moe-30l" (model-profile-desc-n-layers (gemma4-profile-lowered Gemma4Moe26BModelProfile.)) 30)
     (cf-assert-eq! "dense-60l" (model-profile-desc-n-layers (gemma4-profile-lowered Gemma4Dense31BModelProfile.)) 60)
+    ;; Implicit ffn-kind inference when n-routed-experts > 0 (kills fx> -> fx< mutant at L183)
+    (cf-assert-true! "inferred-moe-valid"
+      (gemma4-profile-valid?
+        (.o profile-id: 'gemma4-inferred-moe n-layers: 4 state-kind: 'hybrid-swa-global n-routed-experts: 8)))
 
     ;; Non-gen-1 WBT compiles cleanly without corrupting gen-1 cache
     (let ((w1 (gemma4-weight-binding-table Gemma4Dense31BModelProfile. 1))

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/lease/objects
         ./effects.ss
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         ./turn-exec.ss)

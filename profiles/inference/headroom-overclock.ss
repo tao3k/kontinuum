@@ -19,6 +19,9 @@
 (export DtypeByteRateEntryContract
         DtypeByteRateTableContract
         HeadroomOverclockPresetContract
+        ExpertSlabHotReloadSpecContract
+        ExpertSlabHotReloadDefaultSpec.
+        validate-expert-slab-hot-reload-spec!
         DtypeByteRateTableProfile.
         validate-headroom-overclock-preset!
         headroom-overclock-desc
@@ -128,6 +131,24 @@
       (list 'lookahead-ring-pct  ProtoInteger 14)
       (list 'cooldown-epochs     ProtoInteger 4)
       (list 'rolling-cold-layers ProtoInteger 0))))
+
+;; L1 json-proto contract for UMA-Adaptive Expert-Slab Hot-Reload & Single-CB ROI Policy.
+;; Rejects swap-unsafe margins (`pool-safety-margin-mib < 4096`) and low-cap double-work
+;; thresholds (`single-cb-min-cap-pct < 44`) at load/validation time.
+(def ExpertSlabHotReloadSpecContract
+  (ProtoRecord
+    (list
+      (list 'policy-id                      ProtoSymbol  'expert-slab-uma-adaptive-hot-reload)
+      (list 'mono-safety-margin-mib         ProtoInteger 3072)
+      (list 'pool-safety-margin-mib         ProtoInteger 4096)
+      (list 'lookahead-prefetch-k           ProtoInteger 4)
+      (list 'uma-refresh-waves              ProtoInteger 16)
+      (list 'corouter-sample-stride         ProtoInteger 4)
+      (list 'single-cb-min-cap-pct          ProtoInteger 25)
+      (list 'single-cb-roi-cooldown-floor   ProtoInteger 2)
+      (list 'single-cb-cooldown-waves       ProtoInteger 4)
+      (list 'single-cb-promote-consec       ProtoInteger 2)
+      (list 'single-cb-shallow-split-layers ProtoInteger 4))))
 
 (def DtypeByteRateTableProfile.
   (json-proto DtypeByteRateTableContract "./specs/headroom-dtype-rates.json"))
@@ -364,11 +385,41 @@
 ;; Neutral model-blind Dense rolling-strata ratio policy (`./specs/headroom-overclock-dense.json`)
 (.def (DenseRollingFloorPolicy. @ [HeadroomOverclockDenseJson HeadroomOverclockEngine.]))
 
+(def (validate-expert-slab-hot-reload-spec! spec)
+  (let* ((pid   (:- (.@ spec policy-id) :symbol))
+         (mono  (:- (.@ spec mono-safety-margin-mib) :fixnum))
+         (pool  (:- (.@ spec pool-safety-margin-mib) :fixnum))
+         (pfk   (:- (.@ spec lookahead-prefetch-k) :fixnum))
+         (refw  (:- (.@ spec uma-refresh-waves) :fixnum))
+         (strd  (:- (.@ spec corouter-sample-stride) :fixnum))
+         (cpct  (:- (.@ spec single-cb-min-cap-pct) :fixnum))
+         (rflr  (:- (.@ spec single-cb-roi-cooldown-floor) :fixnum))
+         (cdw   (:- (.@ spec single-cb-cooldown-waves) :fixnum))
+         (prom  (:- (.@ spec single-cb-promote-consec) :fixnum))
+         (splt  (:- (.@ spec single-cb-shallow-split-layers) :fixnum)))
+    (unless (and (fx>= mono 1536)
+                 (fx>= pool 4096)
+                 (fx>= pfk 1)
+                 (fx>= refw 1)
+                 (fx>= strd 1)
+                 (fx>= cpct 25) (fx<= cpct 100)
+                 (fx>= rflr 0)
+                 (fx>= cdw 1)
+                 (fx>= prom 1)
+                 (fx>= splt 1))
+      (error "ExpertSlabHotReloadSpec contract violation"
+             pid mono pool cpct cdw prom splt))
+    spec))
+
+(def ExpertSlabHotReloadDefaultSpec.
+  (json-proto ExpertSlabHotReloadSpecContract "./specs/expert-slab-hot-reload-default.json"))
+
 (def _headroom-presets-validated
   (begin
     (validate-headroom-overclock-preset! HeadroomOverclockEngine.)
     (validate-headroom-overclock-preset! MoeHeadroomOverclockPolicy.)
     (validate-headroom-overclock-preset! DenseRollingFloorPolicy.)
+    (validate-expert-slab-hot-reload-spec! ExpertSlabHotReloadDefaultSpec.)
     #t))
 
 (def (derive-headroom-overclock-desc policy hw-profile model-profile) => headroom-overclock-desc

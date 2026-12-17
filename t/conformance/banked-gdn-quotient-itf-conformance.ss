@@ -6,8 +6,8 @@
 ;;; Replays concrete Quint ITF JSON trajectories generated from
 ;;; `dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt`
 ;;; directly against REAL production Gerbil Scheme modules:
-;;;   - `:tao3k/kontinuum/runtime/decode/banked-gdn-pool`
-;;;   - `:tao3k/kontinuum/runtime/decode/canonical-quotient-verifier`
+;;;   - `:tao3k/kontinuum/runtime/wavefront/banked-gdn-pool`
+;;;   - `:tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier`
 ;;;
 ;;; Verifies:
 ;;;   1. Exact step-for-step state equivalence on all 9 pool telemetry fields,
@@ -19,8 +19,8 @@
 
 (import (only-in :std/encoding/json/util read-json json->alist)
         (only-in :clan/poo/object .o)
-        :tao3k/kontinuum/runtime/decode/banked-gdn-pool
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier)
+        :tao3k/kontinuum/runtime/wavefront/banked-gdn-pool
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier)
 
 (def +lane-bytes+ 53477376)
 

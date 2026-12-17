@@ -9,21 +9,21 @@
         (only-in :clan/poo/object .o .@ .call)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/interface mcone-feat.)
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/interface mcone-feat.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/driver
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator
         (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
                  build-std-telemetry-prometheus-metrics)
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in "../../../dev/check-actuator-boundary.ss"
                  assert-pure-scheme-control-plane-boundary!))

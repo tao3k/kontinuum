@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure Property-Based & Adversarial Mutation-Killing Test Suite for
-;;; `runtime/decode/persistent-megakernel-matcher.ss`
+;;; `runtime/wavefront/persistent-megakernel-matcher.ss`
 ;;; (Target: `persistent-megakernel-matcher`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher)
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-matcher)
 
 (export persistent-megakernel-matcher-pure-pbt-test)
 

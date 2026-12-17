@@ -2,7 +2,9 @@
   "profile-id": "model-catalog-default",
   "default-model-id": "qwen4-35b-a3b-moe",
   "active-profile-ids": [
-    "qwen4-35b-a3b-moe"
+    "qwen4-35b-a3b-moe",
+    "gemma4-26b-a4b-moe-q4km",
+    "openjev-4b-decision-q4"
   ],
   "fallback-profile-id": "qwen4-35b-a3b-moe",
   "max-active-models": 4,

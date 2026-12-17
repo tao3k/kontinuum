@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt",
   "main": "cow_speculative_tree_verifier",
   "sources": [
-    "runtime/decode/causal-spec.ss"
+    "runtime/wavefront/causal-spec.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/causal-spec-tree-pure-pbt-test.ss"

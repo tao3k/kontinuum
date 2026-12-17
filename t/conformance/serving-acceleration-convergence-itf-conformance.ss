@@ -8,7 +8,7 @@
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
         :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge)
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge)
 
 (include "itf-harness.ss")
 

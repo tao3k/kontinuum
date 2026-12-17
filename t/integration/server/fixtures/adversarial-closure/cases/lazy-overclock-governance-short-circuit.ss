@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)

@@ -14,7 +14,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/algorithms/byte-dfa
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
@@ -25,7 +25,7 @@
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/slab
         "./state.ss")
 
 (export

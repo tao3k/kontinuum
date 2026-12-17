@@ -29,7 +29,7 @@
                  host-crypto-sha256)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-fnv1a-64-string)
-        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
 
 (export

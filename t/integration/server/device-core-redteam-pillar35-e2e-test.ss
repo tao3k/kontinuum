@@ -18,9 +18,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops
         :tao3k/kontinuum/runtime/emmu-kv/delc-jtms-superposition
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/std/testing/scenario-suite-contract

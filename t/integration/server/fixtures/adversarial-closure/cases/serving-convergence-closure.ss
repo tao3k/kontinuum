@@ -30,7 +30,7 @@
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/records
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/egress-mailbox

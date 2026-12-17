@@ -62,10 +62,10 @@
                  execution-residency-telemetry-snapshot
                  execution-residency-telemetry-reset!)
         (prefix-in :tao3k/kontinuum/runtime/residency/features/execution-residency/interface res-feat-)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/execution-residency/interface dec-feat-)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/execution-residency/interface dec-feat-)
         (prefix-in :tao3k/kontinuum/runtime/inference-engine/features/execution-residency/interface inf-feat-)
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dram-residency/interface kv-feat-)
-        (only-in :tao3k/kontinuum/runtime/decode/engine
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/engine
                  DecodeBase.
                  register-decode-strategy!
                  resolve-decode-strategy
@@ -74,13 +74,13 @@
                  make-decode-engine
                  decode-engine-run!
                  decode-engine-reset!)
-        (only-in :tao3k/kontinuum/runtime/decode/types
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/types
                  decode-telemetry-tokens-emitted
                  decode-telemetry-waves)
-        (only-in :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
                  gpu-prog-run-step!
                  gpu-prog-prewarm-dyadic-waves!)
-        (only-in :tao3k/kontinuum/runtime/decode/continuation-batch
+        (only-in :tao3k/kontinuum/runtime/wavefront/continuation-batch
                  BatchContinuationScheduler.
                  make-wave-scheduler-state)
         (only-in :tao3k/kontinuum/std/lease/emmu-slab-arena
@@ -98,9 +98,9 @@
                  emmu-arena-create-direct
                  emmu-arena-free-direct!
                  emmu-arena-closed-direct?)
-        (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/scheduler
                  make-spec-parallelizable-policy)
-        (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/driver
                  make-closure-stratum-wave-actuator-iface
                  make-mcone-stratum-hole-task
                  mcone-stratum-run-receipt-status

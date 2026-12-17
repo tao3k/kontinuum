@@ -18,24 +18,26 @@
                  telemetry-snapshot-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-tree-governor? entropy-governor-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-layers
                  c4-rewriter-stack-active-certified-super32
                  c4-rewriter-stack-active-logit-entropy-sensor
                  c4-rewriter-stack-active-holographic-moe-corouter)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank? certified-super32-bank-stats
                  certified-super32-bank-read-silicon-stats!)
-        (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        (only-in :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
                  holographic-moe-corouter? holographic-moe-corouter-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
+        (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
                  logit-entropy-sensor? logit-entropy-sensor-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
                  entropy-certificate-bridge? entropy-certificate-bridge-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? trace-jit-bridge-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-stats)
         (only-in "slot-spine-slab-ledger.ss"
                  slot-spine-slab-ledger? slot-spine-slab-ledger-stats))
 
@@ -75,7 +77,9 @@
                                        (tenc-opt #f)
                                        (nf-opt #f)
                                        (rl-opt #f)
-                                       (tl-opt #f))
+                                       (tl-opt #f)
+                                       (pdrv-opt #f)
+                                       (emmu-opt #f))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -208,6 +212,36 @@
                          ("mrr_imports" (%alist-ref tl-opt 'mrr-imports 0))
                          ("active_cert_rank" (%alist-ref tl-opt 'nd13-active-cert-rank 2)))
                    #f))
+         (pw-h   (if (pre-wired-expert-slab-driver? pdrv-opt)
+                   (let ((st (pre-wired-expert-slab-driver-stats pdrv-opt)))
+                     (hash ("be_env_cap" (%alist-ref st 'be-env-cap 0))
+                           ("budget_mib" (%alist-ref st 'be-safe-budget-mib 0))
+                           ("live_hot" (%alist-ref st 'live-resident-slots 0))
+                           ("fills" (%alist-ref st 'hot-core-fills 0))
+                           ("promotes" (%alist-ref st 'hot-core-promotions 0))
+                           ("stage_copies" (%alist-ref st 'stage-copies 0))
+                           ("evictions" (%alist-ref st 'evictions 0))
+                           ("handoff_fills" (%alist-ref st 'handoff-fills 0))
+                           ("handoff_swaps" (%alist-ref st 'handoff-swaps 0))
+                           ("sb_hits" (%alist-ref st 'ind-superblock-hits 0))
+                           ("sb_misses" (%alist-ref st 'ind-superblock-misses 0))
+                           ("cert_kind" (symbol->string (%alist-ref st 'cert-kind 'zero-ulp-exact)))
+                           ("floor_q16" (%alist-ref st 'res-mass-floor-q16 65536))))
+                   #f))
+         (em-h   (if (and (pair? emmu-opt) (pair? (car emmu-opt)))
+                   (hash ("gql_nodes" (%alist-ref emmu-opt 'gql-nodes 0))
+                         ("gql_edges" (%alist-ref emmu-opt 'gql-edges 0))
+                         ("durable_bytes" (%alist-ref emmu-opt 'durable-bytes 0))
+                         ("emmu_slots" (%alist-ref emmu-opt 'emmu-slots 0))
+                         ("archived_toks" (%alist-ref emmu-opt 'archived-toks 0))
+                         ("folded_turns" (%alist-ref emmu-opt 'folded-turns 0))
+                         ("folded_sections" (%alist-ref emmu-opt 'folded-sections 0))
+                         ("focal_mounted" (%alist-ref emmu-opt 'focal-mounted 0))
+                         ("gql_writebacks" (%alist-ref emmu-opt 'gql-writebacks 0))
+                         ("thinking_rewinds" (%alist-ref emmu-opt 'thinking-rewinds 0))
+                         ("comp_ratio_pct" (%alist-ref emmu-opt 'comp-ratio-pct 100))
+                         ("focal_budget" (%alist-ref emmu-opt 'focal-budget 0)))
+                   #f))
          (root   (hash ("active_layers" layers)
                        ("weight_wiring" wire-h)
                        ("swap_guard" swap-h))))
@@ -221,6 +255,8 @@
     (when nf-h   (hash-put! root "natural_fork" nf-h))
     (when sl-h   (hash-put! root "spine_slab_ledger" sl-h))
     (when tl-h   (hash-put! root "topic_lifecycle" tl-h))
+    (when pw-h   (hash-put! root "prewired_moe" pw-h))
+    (when em-h   (hash-put! root "emmu_org_gql" em-h))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

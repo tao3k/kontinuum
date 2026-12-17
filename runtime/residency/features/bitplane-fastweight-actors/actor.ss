@@ -29,9 +29,9 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         ./effects.ss
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime

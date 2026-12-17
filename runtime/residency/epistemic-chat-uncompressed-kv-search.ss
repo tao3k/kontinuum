@@ -42,11 +42,11 @@
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack-active-certified-super32)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank
                  certified-super32-bank?
                  certified-super32-bank-set-certificate!
@@ -54,18 +54,18 @@
                  certified-super32-bank-sync-full!
                  certified-super32-bank-reset-silicon-stats!
                  certified-super32-bank-read-silicon-stats!)
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
                  mb-pool-reset!
                  suffix-drafter-reset!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session-mb-pool
                  epistemic-wave-session-suffix-drv
                  pb-session-discard-pending-r1!

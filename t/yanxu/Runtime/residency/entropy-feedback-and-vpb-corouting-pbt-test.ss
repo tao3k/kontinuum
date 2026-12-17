@@ -28,13 +28,13 @@
                  u8-put-u32-le! u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/unified-wave-compiler
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
-        :tao3k/kontinuum/runtime/decode/logit-entropy-sensor)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor)
 
 (export live-entropy-feedback-and-vpb-corouting-pbt-test)
 

@@ -13,7 +13,7 @@
         :std/net/http/server
         (only-in :clan/poo/object .@ .o .+ .call)
         :tao3k/kontinuum/std/lease/dispatch-residency-governor
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/server/wire/agent-context-shield
         :tao3k/kontinuum/reasoning/temporal-causality/store)
 

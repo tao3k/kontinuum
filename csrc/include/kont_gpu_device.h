@@ -53,6 +53,10 @@ int32_t  kont_gpu_dev_alloc_buf(kont_gpu_device_t *dev, uint64_t n_bytes, uint32
  *   - bit 60 (`1ULL << 60`): lazily open/mmap `file_path` (`PROT_READ`, `MAP_SHARED`)
  *     without binding any `MTLBuffer`, returning `mmap_idx` (`>= 0`) for blind
  *     mmap-to-buffer copy via `kont_gpu_dev_copy_buf` (`src_buf_id = 0x80000000u | mmap_idx`).
+ *   - bit 59 (`1ULL << 59`): write resolved 64-bit GPU virtual address of handle
+ *     `(uint32_t)(byte_len & 0xFFFFFFFFULL)` (or `0ULL` for dummy handle) into
+ *     `uint64_t` slot `(uint32_t)byte_off` of host-visible UMA buffer
+ *     `dst_buf_id = (uint32_t)(byte_off >> 32)`.
  * Otherwise binds via coarse chunk map and returns weight_id (`>= 0`) or `< 0`. */
 int32_t  kont_gpu_dev_bind_file_range(kont_gpu_device_t *dev,
                                       const char *file_path,

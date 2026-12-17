@@ -23,8 +23,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
-        :tao3k/kontinuum/runtime/decode/mid-layer-compactor
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/epistemic-collapse/mid-layer-compactor
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/runtime/emmu-kv/tree)
 

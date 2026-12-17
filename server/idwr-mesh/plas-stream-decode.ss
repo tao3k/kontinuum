@@ -44,10 +44,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
-        :tao3k/kontinuum/runtime/decode/features/dense-router/router
+        :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/runtime
+        :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file))
 

@@ -21,8 +21,8 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor

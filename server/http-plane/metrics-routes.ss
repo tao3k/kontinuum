@@ -11,10 +11,10 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
@@ -72,7 +72,7 @@
         (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
                  ThinkTrapTelemetryCollector.
                  think-trap-metrics-hash)
-        (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/scheduler
                  MconeStratumTelemetryCollector.
                  mcone-stratum-metrics-hash)
         (only-in :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline

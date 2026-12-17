@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/declarative-fusion-cuda-parity/declarative_fusion_cuda_parity.qnt",
   "main": "declarative_fusion_cuda_parity",
   "sources": [
-    "runtime/decode/superstage-fusion-rewriter.ss"
+    "runtime/wavefront/superstage-fusion-rewriter.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/superstage-fusion-rewriter-pure-pbt-test.ss"

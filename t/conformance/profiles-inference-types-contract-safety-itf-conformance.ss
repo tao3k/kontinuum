@@ -11,6 +11,7 @@
         (only-in :clan/poo/object .def .o)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/testing/conformance-funflow
+        (only-in :tao3k/kontinuum/profiles/inference/profile-records make-kernel-dispatch-rule)
         :tao3k/kontinuum/profiles/inference/types)
 
 (include "conformance-funflow-runner.ss")
@@ -158,7 +159,22 @@
         (cf-assert-true! "cp-contract"   (element? ConcurrencyProfileContract cp))
         (cf-assert-true! "sv-contract"   (element? ServingProfileContract sv))
         (cf-assert-true! "gf-contract"   (element? GovernanceFloorContract gf))
-        (cf-assert-true! "md-contract"   (element? ModelRuntimeConfigContract md)))))
+        (cf-assert-true! "md-contract"   (element? ModelRuntimeConfigContract md))
+        (let ((kd (.o profile-id: 'kd-1
+                      silicon-target: 'apple-m2-pro
+                      dispatch-rules:
+                      (list (make-kernel-dispatch-rule
+                              'linear 'any 'any 1 65536 1 1048576 1024 #t 301 "cpu_simd_4bx4n_0ulp")))))
+          (cf-assert-true! "pb-bounds-ok"
+            (element? ProfileBundleContract
+              (.o model-profile: md hardware-profile: hw kernel-profile: kd
+                  serving-profile: sv concurrency-profile: cp memory-envelope: me
+                  governance-floor: gf actual-ssm-pool-slots: 4 generation: 1)))
+          (cf-assert-false! "pb-bounds-bad"
+            (element? ProfileBundleContract
+              (.o model-profile: md hardware-profile: hw kernel-profile: kd
+                  serving-profile: sv concurrency-profile: cp memory-envelope: me
+                  governance-floor: gf actual-ssm-pool-slots: -2 generation: 1)))))))
 
   state-check!:
   (lambda (st _idx)

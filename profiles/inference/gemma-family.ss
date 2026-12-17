@@ -164,7 +164,7 @@
 ;; Tier-1 slots for ASCENT x ISO GQL x Lineage on-demand POO Expand & Remove.
 (.def (Gemma4Moe26BExpertResidencyProfile. self [ExpertBaseCorePolicy.])
   profile-id:                    'gemma4-26b-a4b-expert-residency
-  base-core-ratio-q16:           26214
+  base-core-ratio-q16:           45875
   min-dynamic-slots:             12
   base-floor-protect-count:      4
   warm-calibration-tokens:       6

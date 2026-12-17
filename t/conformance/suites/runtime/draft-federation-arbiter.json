@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/mcone_coalescing_continuation_and_strata_admission_spec.qnt",
   "main": "mcone_coalescing_continuation_and_strata_admission_spec",
   "sources": [
-    "runtime/decode/features/jacobi-lookahead/draft-federation-arbiter.ss"
+    "runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/draft-federation-arbiter-pure-pbt-test.ss"

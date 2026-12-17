@@ -21,11 +21,11 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
@@ -263,8 +263,8 @@
 
     (test-case "1. Static Architectural Hygiene (<=800L, 0 Any, 0 ObjectContract., 0 .cc, 0 C/FFI, 0 ADR)"
       (let ((new-files
-             '("runtime/decode/features/bitplane-fastweight/mop.ss"
-               "runtime/decode/features/bitplane-fastweight/store.ss"
+             '("runtime/epistemic-collapse/features/bitplane-fastweight/mop.ss"
+               "runtime/epistemic-collapse/features/bitplane-fastweight/store.ss"
                "runtime/residency/features/bitplane-fastweight-actors/effects.ss"
                "runtime/residency/features/bitplane-fastweight-actors/actor.ss"))
             (wired-files

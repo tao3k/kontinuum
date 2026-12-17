@@ -4,17 +4,17 @@
 ;;;
 ;;; Thin Server Leaf Adapter (`server/epistemic-plane/program-verifiers.ss`).
 ;;; Single authoritative owner: `(decode +plan-repair-verifier)`
-;;; (`runtime/decode/features/plan-repair-verifier/verifier.ss`).
+;;; (`runtime/epistemic-collapse/features/plan-repair-verifier/verifier.ss`).
 ;;; Bridges the compute-plane worker executor into `CandidateParallelExecutorIface`.
 
 (import :tao3k/kontinuum/compiler/program-ir/core
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/types
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/verifier
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/verifier
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         (only-in :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/core fanout-adaptive-worker-count))
 
-(export (import: :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/types)
-        (import: :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/verifier)
+(export (import: :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/types)
+        (import: :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/verifier)
         fanout-verify-candidates-parallel!)
 
 (defstruct server-parallel-verifier-executor () final: #t)

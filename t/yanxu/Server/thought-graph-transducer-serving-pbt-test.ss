@@ -17,11 +17,11 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
-        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ascent-bridge
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-frame-batch-driver
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-frame-batch-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/http-five-tier-router)
 

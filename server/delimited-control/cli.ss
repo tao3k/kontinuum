@@ -38,7 +38,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
@@ -578,80 +578,11 @@
               (display-exception e (host-console-error-port)))
             (lambda () (session-close! (atomic-box-ref sess-box)))))))))
 
-(def (%gguf-file? name)
-  (let ((n (string-length name)))
-    (and (fx> n 5)
-         (string=? (substring name (fx- n 5) n) ".gguf"))))
-
-(def (%discover-first-gguf-in-dir dir)
-  (and (string? dir)
-       (host-storage-file-exists? dir)
-       (eq? (host-file-info-type (host-storage-file-info dir)) 'directory)
-       ;; Deterministic lexicographic min selects shard `00001-of-NNNNN.gguf`
-       ;; (which owns `tokenizer.ggml.tokens`) regardless of filesystem `readdir` order.
-       (let lp ((entries (host-storage-directory-files dir)) (best #f))
-         (cond
-          ((null? entries) (and best (host-storage-path-expand best dir)))
-          ((%gguf-file? (car entries))
-           (let ((name (car entries)))
-             (lp (cdr entries) (if (or (not best) (string<? name best)) name best))))
-          (else (lp (cdr entries) best))))))
-
-(def (%discover-gguf-under-root root-dir match-substr)
-  (and (string? root-dir)
-       (host-storage-file-exists? root-dir)
-       (eq? (host-file-info-type (host-storage-file-info root-dir)) 'directory)
-       (let lp ((entries (host-storage-directory-files root-dir)))
-         (if (null? entries)
-           #f
-           (let* ((name (car entries))
-                  (sub  (host-storage-path-expand name root-dir))
-                  (hit  (and (or (not match-substr)
-                                 (str-find-sub (string-downcase name) match-substr))
-                             (%discover-first-gguf-in-dir sub))))
-             (or hit (lp (cdr entries))))))))
-
-(def (%make-lazy-gguf-tokenizer path)
-  (let ((tok-box (make-atomic-box #f)))
-    (values
-      (lambda ()
-        (atomic-box-get-or-init!
-          tok-box
-          (lambda ()
-            (unless (and (string? path) (host-storage-file-exists? path))
-              (error "delimited-cli serve: lazy tokenizer GGUF unavailable" path))
-            (open-gguf-bpe-tokenizer path))
-          gguf-tok-close!))
-      (lambda ()
-        (let ((t (atomic-box-take! tok-box)))
-          (when t
-            (gguf-tok-close! t)))))))
-
-(def (make-bound-openai-sse-gateway! hport wport worker-proc model-root g-arg q-arg)
-  (let* ((g-path (or g-arg (%discover-gguf-under-root model-root "gemma")))
-         (q-path (or q-arg (%discover-gguf-under-root model-root "qwen"))))
-    (let-values (((tok-g close-tok-g!) (%make-lazy-gguf-tokenizer g-path))
-                 ((tok-q close-tok-q!) (%make-lazy-gguf-tokenizer q-path)))
-      (let* ((sess  (make-worker-session-controller wport))
-             (_     (begin
-                      (atomic-box-set! (.@ sess proc-box) worker-proc)
-                      (atomic-box-set! (.@ sess client-box) (make-remote-moe-worker-client wport (host-default-loopback-address)))
-                      (atomic-box-set! (.@ sess closed-box) #f)))
-             (plane (make-idwr-delimited-control-plane sess))
-             (gw    (attach-openai-sse-gateway-actors!
-                      (make-openai-sse-gateway hport sess plane tok-g tok-q)))
-             (close! (lambda ()
-                       (detach-openai-sse-gateway-actors! gw)
-                       (session-close! sess)
-                       (close-tok-g!)
-                       (close-tok-q!))))
-        (values gw sess close!)))))
-
 (def (main . args)
-  ;; `kontinuum serve [http-port] [--model-root DIR] [--gemma-gguf PATH] [--qwen-gguf PATH]`
+  ;; `kontinuum serve [http-port] [--config-dir DIR] [--model-root DIR]`
   ;; launches the OpenAI SSE gateway; `kontinuum [worker-port]` launches the interactive REPL.
   (if (and (pair? args) (string=? (car args) "serve"))
-    (let-values (((hport model-root g-arg q-arg) (parse-delimited-serve-args (cdr args))))
-      (run-delimited-serve! hport model-root g-arg q-arg))
+    (let-values (((hport config-dir model-root) (parse-delimited-serve-args (cdr args))))
+      (run-delimited-serve! hport config-dir model-root))
     (let ((port (if (pair? args) (or (string->number (car args)) 19437) 19437)))
       (run-idwr-control-plane-cli! port #f))))

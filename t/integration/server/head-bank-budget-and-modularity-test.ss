@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-frontends
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
 (export head-bank-budget-and-modularity-test)

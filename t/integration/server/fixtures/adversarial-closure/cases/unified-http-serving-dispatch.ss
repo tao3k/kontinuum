@@ -22,8 +22,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
         :tao3k/kontinuum/std/lease/dispatch-residency-governor
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
-        :tao3k/kontinuum/runtime/decode/unified-wave-compiler
-        :tao3k/kontinuum/runtime/decode/geometric-wave-horizon)
+        :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
+        :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon)
 
 (def (%assert! cond? msg)
   (unless cond?

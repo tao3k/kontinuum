@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure branch-complete PBT for Model-Blind Global Attention Topology & NeoX
-;;; Frequency-Split Discovery (`runtime/decode/super-topm-topology.ss`).
+;;; Frequency-Split Discovery (`runtime/wavefront/super-topm-topology.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/super-topm-topology)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/super-topm-topology)
 
 (export super-topm-topology-pure-pbt-test)
 

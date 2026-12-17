@@ -16,7 +16,8 @@
         :std/sync/threads
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
-        :tao3k/kontinuum/server/http-plane/features/decision-stream/types
+        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/types
+                   resolve-model-architecture-profile)
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session

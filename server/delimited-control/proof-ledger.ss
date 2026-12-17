@@ -20,6 +20,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
+        (only-in :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
+                 ascent-verify-workflow-schedule ascent-workflow-ready-frontier)
         :std/algorithm/graph :std/algorithm/scc :std/algorithm/witness :std/sync/atomic :std/sync/concurrent
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -45,17 +47,6 @@
   timeline-rollback-to-verified!
   schedule-epistemic-subgraph proof-ledger-fault-count reset-proof-ledger-fault-count!)
 
-(def %wf-planner-gate (make-completion-fifo-gate 'proof-ledger-wf-planner))
-(def %wf-planner-box (make-atomic-box #f))
-(def (%wf-planner-fns!)
-  (or (atomic-box-ref %wf-planner-box (memory-order acquire))
-      (with-completion-fifo-gate %wf-planner-gate
-        (or (atomic-box-ref %wf-planner-box (memory-order acquire))
-            (let* ((m "tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner")
-                   (_ (unless (hash-key? __modules m) (load-module m)))
-                   (p (cons (eval 'tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner#ascent-verify-workflow-schedule)
-                            (eval 'tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner#ascent-workflow-ready-frontier))))
-              (atomic-box-set! %wf-planner-box p (memory-order release)) p)))))
 (def *proof-ledger-fault-count* (make-atomic-fxbox 0))
 (def (proof-ledger-fault-count) => :fixnum (atomic-fxbox-ref *proof-ledger-fault-count* (memory-order acquire)))
 (def (reset-proof-ledger-fault-count!) => :void (atomic-fxbox-set! *proof-ledger-fault-count* 0 (memory-order release)) (void))
@@ -738,16 +729,15 @@
                                            task-specs))
                    (cp-alist   (let clp ((u 0) (acc '()))
                                  (if (>= u n) (reverse acc)
-                                   (clp (+ u 1) (cons (cons (compact-graph-key g-dag u) (vector-ref cp-vec u)) acc)))))
-                   (wfp        (%wf-planner-fns!)))
+                                   (clp (+ u 1) (cons (cons (compact-graph-key g-dag u) (vector-ref cp-vec u)) acc))))))
               (let-values (((asc-ok? asc-rep)
-                            ((car wfp) ids pre-edges post-edges ord-ids tenants: tenants)))
+                            (ascent-verify-workflow-schedule ids pre-edges post-edges ord-ids tenants: tenants)))
                 (if (not (and asc-ok?
                               (eq? (not (not cyclic?))
                                    (not (not (cdr (assq 'was-cyclic asc-rep)))))))
                   #f
                   (let-values (((_fr-ok? fr-rep)
-                                ((cdr wfp) ids post-edges '() '())))
+                                (ascent-workflow-ready-frontier ids post-edges '() '())))
                     `((was-cyclic            . ,cyclic?)
                       (post-break-acyclic    . ,acyc-ok?)
                       (scc-count-before      . ,scc0)

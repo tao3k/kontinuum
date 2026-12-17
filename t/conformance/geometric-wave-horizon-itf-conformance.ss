@@ -5,8 +5,8 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/geometric_wave_horizon_spec.qnt` directly to the REAL
 ;;; production Gerbil modules:
-;;;   - `runtime/decode/geometric-wave-horizon.ss`
-;;;   - `runtime/decode/epistemic-wave-governor.ss`
+;;;   - `runtime/wavefront/geometric-wave-horizon.ss`
+;;;   - `runtime/wavefront/epistemic-wave-governor.ss`
 ;;;
 ;;; Replays every Quint-generated ITF trace against live `dyadic-prewarm-coordinator`,
 ;;; geometric survival & optimal-stopping selectors, cost-optimal prefill DP, and
@@ -18,8 +18,8 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
-        :tao3k/kontinuum/runtime/decode/epistemic-wave-governor)
+        :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
+        :tao3k/kontinuum/runtime/wavefront/epistemic-wave-governor)
 
 (def (jref obj key)
   (cond

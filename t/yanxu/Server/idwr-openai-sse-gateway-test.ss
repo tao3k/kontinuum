@@ -13,7 +13,7 @@
 ;;;     5. `POST /v1/park` -> 0 big MoEs (`~275 MiB` RSS), clean shutdown (`worker_exit=0`).
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config

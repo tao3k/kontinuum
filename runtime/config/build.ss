@@ -22,4 +22,5 @@
         "governed-reload"
         "interface"
         "types"
+        "objects"
         "features/governed-reload/objects")))

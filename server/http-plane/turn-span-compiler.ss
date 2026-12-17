@@ -23,13 +23,13 @@
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/codec/objects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/oracle
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects

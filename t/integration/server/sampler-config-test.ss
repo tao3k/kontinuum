@@ -13,7 +13,7 @@
 (import
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging

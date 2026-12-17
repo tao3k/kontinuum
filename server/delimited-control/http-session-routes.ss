@@ -244,13 +244,7 @@
                   (lambda () (http-send-sse-json! conn obj)))))
             (with-catch
               (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-set! disconn? #t))
-              (lambda ()
-                (display (string-append "HTTP/1.1 200 OK\r\n"
-                                        "Content-Type: text/event-stream\r\n"
-                                        "Cache-Control: no-cache\r\n"
-                                        "Connection: close\r\n\r\n")
-                         conn)
-                (force-output conn)))
+              (lambda () (http-begin-sse! conn)))
             (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
             (unless (atomic-box-ref disconn?)
               (let ((res (timeline-pruned-multishot-auto-merge!
@@ -313,9 +307,7 @@
                           ("coord_gpu_mb" 0))))
                 (unless (atomic-box-ref disconn?)
                   (with-catch %http-session-routes-record-fault!
-                    (lambda ()
-                      (display "data: [DONE]\n\n" conn)
-                      (force-output conn)))))))
+                    (lambda () (http-send-sse-done! conn)))))))
           (let ((res (timeline-multishot-compare-merge!
                        store plane sid src-br tgt-turn prefix body max-toks judge)))
             (if (not res)
@@ -428,13 +420,7 @@
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
                   (lambda (_e) (%http-session-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
-                  (lambda ()
-                    (display (string-append "HTTP/1.1 200 OK\r\n"
-                                            "Content-Type: text/event-stream\r\n"
-                                            "Cache-Control: no-cache\r\n"
-                                            "Connection: close\r\n\r\n")
-                             conn)
-                    (force-output conn)))
+                  (lambda () (http-begin-sse! conn)))
                 (unless (atomic-box-ref disconn?)
                   (let ((res (timeline-verified-multishot-merge!
                                store plane eng sid src-br tgt-turn prefix body max-toks vfn
@@ -472,9 +458,7 @@
                         (send-sse! h)))
                     (unless (atomic-box-ref disconn?)
                       (with-catch %http-session-routes-record-fault!
-                        (lambda ()
-                          (display "data: [DONE]\n\n" conn)
-                          (force-output conn)))))))
+                        (lambda () (http-send-sse-done! conn)))))))
               (let ((res (timeline-verified-multishot-merge!
                            store plane eng sid src-br tgt-turn prefix body max-toks vfn)))
                 (if (not res)

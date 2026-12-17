@@ -31,17 +31,17 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
-        :tao3k/kontinuum/runtime/decode/certified-super32-driver
-        :tao3k/kontinuum/runtime/decode/holographic-router-tap
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
-        :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
-        (only-in :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
+        :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+        :tao3k/kontinuum/runtime/wavefront/holographic-router-tap
+        :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-set-certificate!)
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
 

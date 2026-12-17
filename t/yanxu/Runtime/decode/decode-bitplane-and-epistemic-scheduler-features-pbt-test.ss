@@ -23,19 +23,19 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/objects
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/interface bp.)
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/types
-        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
-        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/interface kbp.)
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/types
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/interface slab.)
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/types
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/interface sched.))
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/decoder
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/interface kbp.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/slab
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/interface slab.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/interface sched.))
 
 (export decode-bitplane-and-epistemic-scheduler-features-pbt-test)
 

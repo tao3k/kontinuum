@@ -316,13 +316,7 @@
                           (lambda () (http-send-sse-json! conn obj)))))
                     (with-catch
                       (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
-                      (lambda ()
-                        (display (string-append "HTTP/1.1 200 OK\r\n"
-                                                "Content-Type: text/event-stream\r\n"
-                                                "Cache-Control: no-cache\r\n"
-                                                "Connection: close\r\n\r\n")
-                                 conn)
-                        (force-output conn)))
+                      (lambda () (http-begin-sse! conn)))
                     (unless (atomic-box-ref disconn?)
                       (let ((res (execute-verified-epistemic-workflow!
                                    store plane eng pcache sid specs max-toks req-vt?
@@ -372,9 +366,7 @@
                             (send-sse! h)))
                         (unless (atomic-box-ref disconn?)
                           (with-catch %http-proof-routes-record-fault!
-                            (lambda ()
-                              (display "data: [DONE]\n\n" conn)
-                              (force-output conn)))))))
+                            (lambda () (http-send-sse-done! conn)))))))
                   (let ((res (execute-verified-epistemic-workflow!
                                store plane eng pcache sid specs max-toks req-vt? #f inj-sk)))
                     (if (not res)
@@ -488,13 +480,7 @@
                           (lambda () (http-send-sse-json! conn obj)))))
                     (with-catch
                       (lambda (_e) (%http-proof-routes-record-fault! _e) (atomic-box-set! disconn? #t))
-                      (lambda ()
-                        (display (string-append "HTTP/1.1 200 OK\r\n"
-                                                "Content-Type: text/event-stream\r\n"
-                                                "Cache-Control: no-cache\r\n"
-                                                "Connection: close\r\n\r\n")
-                                 conn)
-                        (force-output conn)))
+                      (lambda () (http-begin-sse! conn)))
                     (unless (atomic-box-ref disconn?)
                       (let ((res (timeline-reverify-dirty-cone!
                                    store plane eng pcache sid seeds prompt max-toks exec?
@@ -523,9 +509,7 @@
                             (send-sse! h)))
                         (unless (atomic-box-ref disconn?)
                           (with-catch %http-proof-routes-record-fault!
-                            (lambda ()
-                              (display "data: [DONE]\n\n" conn)
-                              (force-output conn)))))))
+                            (lambda () (http-send-sse-done! conn)))))))
                   (let ((res (timeline-reverify-dirty-cone!
                                store plane eng pcache sid seeds prompt max-toks exec?)))
                     (if (not res)

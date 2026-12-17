@@ -11,9 +11,9 @@
 (import :std/test
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-lemma-capsule
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-frame-batch-driver
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-byzantine-capsule-mesh)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-frame-batch-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh)
 
 (export thought-graph-byzantine-mesh-pbt-test)
 

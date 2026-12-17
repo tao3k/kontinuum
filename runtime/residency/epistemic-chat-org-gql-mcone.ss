@@ -44,14 +44,14 @@
                  ZeroUlpExactCert. ArgmaxInvariantCert.
                  coerce-information-certificate cert-strictness-rank)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-delta-sediment-policy
-        :tao3k/kontinuum/runtime/decode/certified-super32-driver
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
+        :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting

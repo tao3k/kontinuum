@@ -12,20 +12,22 @@
 ;;;     - `POST /v1/chat/completions` (SSE + commit barrier + disconnect abort + SIGKILL heal + `stream: false` + auto `"tools"`)
 ;;;     - `POST /v1/park`, `/v1/fork`, `/v1/hibernate`, `/v1/resume`, `/v1/agent/tool-loop`, `/v1/search`
 
-(import :gerbil/runtime/thread
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line host-process-handle-status)
-        (only-in :std/actor/state actor-local-state)
+(import (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line host-process-handle-status)
+        (only-in :tao3k/kontinuum/std/ops/clock now-epoch-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-http-server-make-static-mux host-http-server-start! host-http-server-stop!
+                 host-http-request-method host-http-request-target host-http-request-header
+                 host-http-request-read-body-utf8 host-transport-localhost4 host-transport-inet-address)
         (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client remote-moe-full-warm!)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/wire/features/route-dispatch/types
         :tao3k/kontinuum/server/wire/features/route-dispatch/objects
@@ -41,9 +43,7 @@
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
         :tao3k/kontinuum/server/delimited-control/http-session-routes
         :tao3k/kontinuum/server/delimited-control/http-proof-routes
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
                  atomic-box-update! atomic-box-update/old! atomic-box-try-set-once! atomic-box-take!))
 
@@ -58,7 +58,7 @@
   make-openai-sse-gateway
   delimited-gateway-with-serialized-admission!
   dispatch-openai-sse-parsed-request!
-  dispatch-openai-sse-connection!
+  dispatch-openai-sse-http-request!
   attach-openai-sse-gateway-actors!
   detach-openai-sse-gateway-actors!
   start-openai-sse-gateway!
@@ -103,58 +103,6 @@
   (= 1 (c-kont-idwr-http-chat-resilience-admitted
          sigkill-rec zero-500 chunks done-ok tel-200 tel-heal
          max-ab coord-gpu nan)))
-
-(def (%read-ascii-line conn)
-  (let lp ((acc '()))
-    (let ((b (read-u8 conn)))
-      (cond
-       ((eof-object? b)
-        (if (null? acc) #!eof (utf8->string (list->u8vector (reverse acc)))))
-       ((= b 10)
-        (let ((bytes (if (and (pair? acc) (= (car acc) 13)) (cdr acc) acc)))
-          (utf8->string (list->u8vector (reverse bytes)))))
-       (else (lp (cons b acc)))))))
-
-(def (%read-exact-u8 conn n)
-  (let ((buf (make-u8vector n 0)))
-    (let lp ((off 0))
-      (if (>= off n)
-        buf
-        (let ((k (host-port-read-subu8vector! buf off n conn)))
-          (if (or (not (number? k)) (<= k 0))
-            (subu8vector buf 0 off)
-            (lp (+ off k))))))))
-
-(def (%read-http-request conn)
-  (let ((req-line (%read-ascii-line conn)))
-    (if (eof-object? req-line)
-      #f
-      (let-values (((clen auth-hdr)
-                    (let hlp ((len 0) (auth ""))
-                      (let ((hl (%read-ascii-line conn)))
-                        (cond
-                         ((eof-object? hl) (values len auth))
-                         ((string=? hl "") (values len auth))
-                         (else
-                          (let ((low (string-downcase hl)))
-                            (cond
-                             ((string-prefix? "content-length:" low)
-                              (let* ((rest (substring low 15 (string-length low)))
-                                     (v (let d ((i 0) (acc 0))
-                                          (if (>= i (string-length rest))
-                                            acc
-                                            (let ((c (string-ref rest i)))
-                                              (if (char-numeric? c)
-                                                (d (+ i 1) (+ (* acc 10) (- (char->integer c) 48)))
-                                                (d (+ i 1) acc)))))))
-                                (hlp v auth)))
-                             ((string-prefix? "authorization:" low)
-                              (hlp len (substring hl 14 (string-length hl))))
-                             (else (hlp len auth))))))))))
-        (let ((body (if (> clen 0)
-                      (utf8->string (%read-exact-u8 conn clen))
-                      "")))
-          (list req-line body auth-hdr))))))
 
 (.def (IdwrOpenAiSseGateway. self [EpistemicEngine.])
   engine-id:                'idwr-openai-sse-gateway
@@ -377,6 +325,7 @@
     (http-send-json! conn "200 OK"
       (hash ("id" "chatcmpl-kont")
             ("object" "chat.completion")
+            ("created" (now-epoch-s))
             ("model" model-id)
             ("choices" (list (hash ("index" 0)
                                    ("message" (hash ("role" "assistant")
@@ -432,7 +381,7 @@
              (temp     (rc-opt-finite-float req "temperature" 0.0 0.0 2.0))
              (strategy (rc-opt-string req "decode_strategy" "tree-spec"))
              (stream?  (rc-opt-bool req "stream" #t))
-             (think?   (rc-opt-bool req "enable_thinking" #f))
+             (think?   (rc-opt-bool req "enable_thinking" (delimited-gateway-enable-thinking-default gw)))
              (prompt-v (rc-opt-string req "prompt" "")))
         (cond
          ((eq? temp 'invalid)
@@ -475,7 +424,7 @@
                     http-send-json!))
                  ((idwr-ecc-try-l0-short-circuit!
                     conn req turns-wire slot model-id temp think? stream? ecc-mode
-                    http-send-json! http-send-sse-json!) (void))
+                    http-send-json! http-send-sse-json! http-send-sse-done! http-send-sse-delta!) (void))
                  (else
                 (let* ((max-toks      (max 1 (min 65536 raw-max)))
                        (stream-false? (not stream?)))
@@ -500,14 +449,7 @@
                                         (atomic-box-try-set-once! headers-sent? #t))
                                (with-catch
                                  (lambda (_e) (%http-sse-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
-                                 (lambda ()
-                                   (let ((hdr (string->utf8
-                                                (string-append "HTTP/1.1 200 OK\r\n"
-                                                               "Content-Type: text/event-stream; charset=utf-8\r\n"
-                                                               "Cache-Control: no-cache\r\n"
-                                                               "Connection: close\r\n\r\n"))))
-                                     (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
-                                     (force-output conn))))))))
+                                 (lambda () (http-begin-sse! conn)))))))
                     (unless (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'pre-open) 'defer-headers)
                       (send-sse-headers!))
                     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
@@ -524,9 +466,7 @@
                                           (lambda ()
                                             (http-send-sse-json! conn
                                               (hash ("error" (let ((os (open-output-string))) (display-exception e os) (get-output-string os)))))
-                                            (let ((done (string->utf8 "data: [DONE]\n\n")))
-                                              (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
-                                              (force-output conn)))))
+                                            (http-send-sse-done! conn))))
                                       (atomic-box-try-set-once! disconn? #t)
                                       #f)))
                                 (lambda ()
@@ -549,13 +489,7 @@
                                                   (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
                                                   (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
                                               (lambda ()
-                                                (http-send-sse-json! conn
-                                                  (hash ("id" "chatcmpl-kont")
-                                                        ("object" "chat.completion.chunk")
-                                                        ("model" model-id)
-                                                        ("choices" (list (hash ("index" 0)
-                                                                               ("delta" (hash ("content" piece)))
-                                                                               ("finish_reason" #!void))))))))))
+                                                (http-send-sse-delta! conn "chatcmpl-kont" piece model-id)))))
                                         (lambda (_step _tid _piece) (atomic-box-ref disconn?))
                                         (lambda ()
                                           (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 eff-strategy think?)))))))))
@@ -589,6 +523,7 @@
                             (http-send-sse-json! conn
                               (hash ("id" "chatcmpl-kont")
                                     ("object" "chat.completion.chunk")
+                                    ("created" (now-epoch-s))
                                     ("model" model-id)
                                     ("choices" (list (hash ("index" 0)
                                                            ("delta" (hash))
@@ -596,19 +531,17 @@
                                     ("usage" (hash ("prompt_tokens" pt)
                                                    ("completion_tokens" ct)
                                                    ("total_tokens" (+ pt ct)))))))
-                          (let ((done (string->utf8 "data: [DONE]\n\n")))
-                            (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
-                            (force-output conn))))))))))))))))))))))
+                          (http-send-sse-done! conn)))))))))))))))))))))
 
 (def (dispatch-openai-sse-parsed-request! gw conn rl bd auth-hdr)
-  (try
-    (with-catch
-      (lambda (e)
+  (with-catch
+    (lambda (e)
+      (unless (http-sse-started? conn)
         (with-catch %http-sse-record-fault!
           (lambda ()
             (http-send-json! conn "500 Internal Server Error"
-              (hash ("error" (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))))))
-      (lambda ()
+              (hash ("error" (let ((os (open-output-string))) (display-exception e os) (get-output-string os)))))))))
+    (lambda ()
         (cond
          ((rc-http-request-line-match? rl "GET" "/health")
                 (let* ((hib?  (not (not (delimited-gateway-flag-ref (.@ gw hibernated-atomic)))))
@@ -732,18 +665,29 @@
                               ("active_big" 0)
                               ("worker_rss_mb" (atomic-box-ref (.@ pl tool-park-rss-box)))))))))
                (else
-                (http-send-json! conn "404 Not Found" (hash ("error" "not_found")))))))
-    (finally (with-catch %http-sse-record-fault! (lambda () (host-port-close! conn))))))
+                (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))
 
-(def (%dispatch-http-conn! gw conn)
-  (let ((req (with-catch %http-sse-record-fault-false! (lambda () (%read-http-request conn)))))
-    (if req
-      (dispatch-openai-sse-parsed-request! gw conn (car req) (cadr req) (if (and (pair? (cdr req)) (pair? (cddr req))) (caddr req) ""))
-      (with-catch %http-sse-record-fault! (lambda () (host-port-close! conn))))))
+(def (dispatch-openai-sse-http-request! gw req resp)
+  (let* ((sink   (open-http-response-sink resp))
+         (method (host-http-request-method req))
+         (target (host-http-request-target req))
+         (rl     (string-append method " " target " HTTP/1.1"))
+         (auth   (host-http-request-header req "authorization" ""))
+         (body   (host-http-request-read-body-utf8 req +DEFAULT-MAX-HTTP-BODY-BYTES+))
+         (done   (make-completion 'kont-http-req-done))
+         (res    (delimited-gateway-dispatch-client-actor!
+                   gw
+                   (lambda ()
+                     (try
+                       (dispatch-openai-sse-parsed-request! gw sink rl body auth)
+                       (finally (completion-try-post! done #t)))))))
+    (if (eq? res #t)
+      (completion-wait! done)
+      (with-catch %http-sse-record-fault!
+        (lambda ()
+          (http-send-json! sink "503 Service Unavailable"
+            (hash ("error" "adaptive_actor_pool_backpressure"))))))))
 
-(def (dispatch-openai-sse-connection! gw conn)
-  (unless (eq? (delimited-gateway-dispatch-client-actor! gw (lambda () (%dispatch-http-conn! gw conn))) #t)
-    (with-catch %http-sse-record-fault! (lambda () (http-send-json! conn "503 Service Unavailable" (hash ("error" "adaptive_actor_pool_backpressure"))) (host-port-close! conn)))))
 (def (attach-openai-sse-gateway-actors! gw) (start-delimited-gateway-config-actor! gw) (start-delimited-gateway-adaptive-pool! gw) gw)
 (def (detach-openai-sse-gateway-actors! gw) (stop-delimited-gateway-adaptive-pool! gw) (stop-delimited-gateway-config-actor! gw))
 
@@ -751,50 +695,26 @@
   (start-delimited-gateway-config-actor! gw)
   (start-delimited-gateway-adaptive-pool! gw)
   (let* ((port  (.@ gw http-port))
-         (srv   (host-transport-open-tcp-server (list port-number: port
-                                       local-address: (host-default-loopback-address)
-                                       reuse-address: #t
-                                       coalesce: #f)))
-         (run-a (.@ gw run-atomic))
-         (ready (make-completion 'kont-openai-sse-gw-ready)))
-    (delimited-gateway-flag-set! (.@ gw srv-atomic) srv)
-    (delimited-gateway-flag-set! run-a #t)
-    (let ((th (spawn-actor
-                (lambda ()
-                  (actor-local-state)
-                  (completion-try-post! ready #t)
-                  (let lp ()
-                    (when (delimited-gateway-flag-ref run-a)
-                      (let ((conn (with-catch %http-sse-record-fault-false! (lambda () (read srv)))))
-                        (when (and conn (port? conn))
-                          (let ((res (delimited-gateway-dispatch-client-actor!
-                                       gw
-                                       (lambda () (%dispatch-http-conn! gw conn)))))
-                            (unless (eq? res #t)
-                              (with-catch %http-sse-record-fault!
-                                (lambda ()
-                                  (http-send-json! conn "503 Service Unavailable"
-                                    (hash ("error" "adaptive_actor_pool_backpressure")))
-                                  (host-port-close! conn))))))
-                        (when (delimited-gateway-flag-ref run-a) (lp))))))
-                '()
-                (list 'kont-openai-sse-gw port)
-                (make-detached-thread-group 'kont-openai-sse-gw))))
-      (atomic-box-set! (.@ gw thread-box) th (memory-order release))
-      (completion-wait! ready)
-      gw)))
+         (mux   (host-http-server-make-static-mux
+                  (list (cons 'rest (cons "/" (lambda (req resp)
+                                                (dispatch-openai-sse-http-request! gw req resp)))))))
+         (httpd (host-http-server-start!
+                  mux: mux
+                  listen: (list (host-transport-inet-address host-transport-localhost4 port))
+                  request-timeout-s: 60
+                  response-timeout-s: 600)))
+    (delimited-gateway-flag-set! (.@ gw srv-atomic) httpd)
+    (delimited-gateway-flag-set! (.@ gw run-atomic) #t)
+    gw))
 
-;; Strict 4-step Drain-Before-Stop shutdown:
+;; Strict Drain-Before-Stop shutdown via native `:std/net/http/server`:
 ;;   1. Flip `run-atomic` -> `#f`;
-;;   2. Close TCP listener to unblock accept;
-;;   3. Join accept Actor thread so zero new connections enter dispatch;
-;;   4. Close & drain adaptive pool (`'closed` fail-closed), then stop config Actor.
+;;   2. Stop HTTP server (drains listeners & active handlers cleanly);
+;;   3. Close & drain adaptive pool (`'closed` fail-closed), then stop config Actor.
 (def (stop-openai-sse-gateway! gw)
   (delimited-gateway-flag-set! (.@ gw run-atomic) #f)
-  (let ((srv (delimited-gateway-flag-ref (.@ gw srv-atomic))))
-    (when srv (with-catch %http-sse-record-fault! (lambda () (host-port-close! srv)))))
-  (let ((th (atomic-box-take! (.@ gw thread-box))))
-    (when (thread? th)
-      (with-catch %http-sse-record-fault! (lambda () (host-thread-join! th 2.0)))))
+  (let ((httpd (atomic-box-take! (.@ gw srv-atomic))))
+    (when httpd
+      (with-catch %http-sse-record-fault! (lambda () (host-http-server-stop! httpd)))))
   (stop-delimited-gateway-adaptive-pool! gw)
   (stop-delimited-gateway-config-actor! gw))

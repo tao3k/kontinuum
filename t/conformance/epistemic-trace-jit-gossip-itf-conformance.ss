@@ -5,7 +5,7 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt`
 ;;; directly to the REAL production Gerbil module:
-;;;   - `runtime/decode/epistemic-trace-jit.ss`
+;;;   - `runtime/epistemic-collapse/epistemic-trace-jit.ss`
 ;;;
 ;;; Replays every Quint-generated ITF trace against live `epistemic-trace-jit`
 ;;; instances, verifying `< 256 B` gossip admission, post-compaction relocatable
@@ -15,8 +15,8 @@
 
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier)
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier)
 
 (def (jref obj key)
   (cond

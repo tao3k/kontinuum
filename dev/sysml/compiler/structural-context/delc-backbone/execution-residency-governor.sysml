@@ -21,7 +21,7 @@ package KontinuumDelcExecutionResidencyGovernor {
      *
      * Organized under independent runtime feature directories
      * (`runtime/residency/features/execution-residency`,
-     *  `runtime/decode/features/execution-residency`,
+     *  `runtime/epistemic-collapse/features/execution-residency`,
      *  `runtime/inference-engine/features/execution-residency`,
      *  `runtime/emmu-kv/features/dram-residency`), eliminating hardcoded
      * `max-batch <= 64` ceilings, bare mutable global registries, blocking

@@ -24,9 +24,9 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-radix-batch-tenant-policy
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+)
-        :tao3k/kontinuum/runtime/decode/device-program
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  pb-session-discard-pending-r1! pb-session-flush!)
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
         "epistemic-chat-session.ss"

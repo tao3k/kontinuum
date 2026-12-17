@@ -8,7 +8,7 @@
   ],
   "main": "persistent_megakernel_lowering",
   "sources": [
-    "runtime/decode/persistent-megakernel-matcher.ss"
+    "runtime/wavefront/persistent-megakernel-matcher.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/persistent-megakernel-matcher-pure-pbt-test.ss"

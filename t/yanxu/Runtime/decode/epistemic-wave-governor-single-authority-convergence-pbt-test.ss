@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Single-Authority DecodeEngine Epistemic Wave-Execution & Pareto Roofline
+;;; Single-Authority WavefrontEngine Epistemic Wave-Execution & Pareto Roofline
 ;;; Batch Governor Convergence Verification Suite.
 ;;;
 ;;; Verifies via `Std.Testing` (`define-algorithm-spec` + `define-algorithm-test-suite`),
@@ -23,13 +23,13 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/interface
-        :tao3k/kontinuum/runtime/decode/features/epistemic-wave-governor/types
-        :tao3k/kontinuum/runtime/decode/features/epistemic-wave-governor/objects
-        :tao3k/kontinuum/runtime/decode/features/epistemic-wave-governor/interface
+        :tao3k/kontinuum/runtime/wavefront/epistemic-wave-governor
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/types
+        :tao3k/kontinuum/runtime/wavefront/interface
+        :tao3k/kontinuum/runtime/wavefront/features/epistemic-wave-governor/types
+        :tao3k/kontinuum/runtime/wavefront/features/epistemic-wave-governor/objects
+        :tao3k/kontinuum/runtime/wavefront/features/epistemic-wave-governor/interface
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge)
@@ -150,7 +150,7 @@
           (lambda () '(tile 32 1 128)))))))
 
 (define-algorithm-test-suite epistemic-wave-governor-pbt-test
-  "Single-Authority DecodeEngine Epistemic Wave Governor Convergence"
+  "Single-Authority WavefrontEngine Epistemic Wave Governor Convergence"
   EpistemicWaveGovernorSpec.)
 
 (def (%spawn-and-join thunks)
@@ -171,21 +171,19 @@
       (else #f))))
 
 (def epistemic-wave-governor-convergence-unit-test
-  (test-suite "Single-Authority DecodeEngine Epistemic Wave Governor & 6-Actor Stress"
+  (test-suite "Single-Authority WavefrontEngine Epistemic Wave Governor & 6-Actor Stress"
 
-    (test-case "1. Yuanxu Feature contract, sealed coordinator & DecodeEngine registration"
+    (test-case "1. Yuanxu Feature contract, sealed coordinator & WavefrontEngine registration"
       (check (element? DecodeEpistemicWaveGovernorContract EpistemicWaveGovernorCoordinator.) => #t)
       (check (element? AlgorithmContract EpistemicWaveGovernorCoordinator.) => #t)
-      (check (and (memq 'epistemic-wave-governor (.@ DecodeEngine features)) #t) => #t)
+      (check (and (memq 'epistemic-wave-governor (.@ WavefrontEngine features)) #t) => #t)
       (check (eq? (.@ Feature refine) EnableDecodeEpistemicWaveGovernor) => #t)
       (check (eq? (.@ Feature contract) DecodeEpistemicWaveGovernorFeatureContract) => #t)
-      (let* ((base (.o registered-decode-strategies: (lambda () '())
-                       resolve-decode-strategy: (lambda (_s) #f)
-                       entropy-governed-wave-width: (lambda (_a _b _c _d) 1)
-                       run-decode-lossless-parity-check: (lambda (_s) #f)))
+      (let* ((base (.o wavefront-substrate-id: (lambda () "wavefront")
+                       wavefront-active-features: (lambda () '())))
              (ref  (EnableDecodeEpistemicWaveGovernor base)))
         (check (element? DecodeEpistemicWaveGovernorFeatureContract ref) => #t)
-        (check (element? DecodeEngineScopeType ref) => #t)
+        (check (element? WavefrontScopeType ref) => #t)
         (check (eq? (.@ (.@ ref epistemic-wave-governor) feature)
                     'decode-epistemic-wave-governor) => #t)
         (check (eq? (.@ (.@ ref epistemic-wave-governor) coordinator)

@@ -15,37 +15,37 @@
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-begin-turn-trigger! lineage-expert-reloader-commit-turn! lineage-expert-reloader-flush-epoch!)
-        (only-in :tao3k/kontinuum/runtime/decode/topic-expert-lifecycle
+        (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader!)
-        (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
         "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss"
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode nd3-resolve-fold-prompt)
         (only-in :tao3k/kontinuum/std/lease/tight-causality-cold-convergence current-nd7-turn-cut-memo nd7-gdn-restore-skippable? nd7-turn-cut-memo-hit?)
         (only-in :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice nd8-pure-attn-cut-coalesce-admissible?)
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack c4-rewriter-stack-active-certified-super32)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-rewriter-stack-active-certified-super32)
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-set-certificate! certified-super32-bank-set-org-anchors!
                  certified-super32-bank-clear-org-excludes! certified-super32-bank-sync-full!
                  certified-super32-bank-reset-silicon-stats! certified-super32-bank-read-silicon-stats!)
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing +six-law-track-flat-strict-zero-ulp+)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver jacobi-device-driver-tenc)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver jacobi-device-driver-tenc)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
                  mb-pool-reset! suffix-drafter-reset!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session-mb-pool epistemic-wave-session-suffix-drv
                  epistemic-wave-session-epistemic-ctx-opt epistemic-wave-session-trace-jit-opt
                  epistemic-wave-session-entropy-gov pb-session-discard-pending-r1!
                  pb-session-flush! pb-session-seed-tokens!)
-        (only-in :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
                  epistemic-context-wave-bridge? epistemic-context-bridge-seed-grounded-nodes!
                  epistemic-context-bridge-seed-prompt! epistemic-context-bridge-seed-focal-facts!
                  epistemic-context-bridge-set-thought-delimiters! epistemic-context-bridge-begin-turn!)
@@ -57,7 +57,7 @@
                  org-fold-projection-receipt-unfold-mask org-fold-projection-receipt-folded-bytes-saved
                  org-fold-projection-receipt-auto-unfold-triggered? sf-parse-org-subsection-index
                  sf-project-org-section-for-query sf-compute-lcp-len sf-tok-cache-key)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-engine
                  execute-mcone-single-request! thought-mcone-report-converged? thought-mcone-report-total-tokens
                  thought-mcone-report-decode-ms thought-mcone-report-bpat-gb thought-mcone-report-bpat-reduction-x
                  thought-mcone-report-nan-count thought-mcone-report-hole-outputs)

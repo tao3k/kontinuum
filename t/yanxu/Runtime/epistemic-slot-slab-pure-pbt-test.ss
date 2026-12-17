@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure PBT & Adversarial Refutation Suite for `epistemic-slot-slab`
-;;; (`runtime/decode/features/epistemic-slot-slab/slab.ss`).
+;;; (`runtime/epistemic-collapse/features/epistemic-slot-slab/slab.ss`).
 
 (import :std/test
         :std/sync/atomic
         :tao3k/kontinuum/std/types/objects
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/types
-        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/slab)
 
 (export epistemic-slot-slab-pure-pbt-test)
 

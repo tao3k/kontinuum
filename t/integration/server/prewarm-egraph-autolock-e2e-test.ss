@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Apple Silicon Metal 3 E2E Test & Benchmark for Prewarm In-Process
 ;;; E-Graph Top-3 PSO Auto-Locking on Cold-Resident Mmap Weights
-;;; (`runtime/decode/prewarm-egraph-autolock.ss` + `device-wave-actuator.ss`).
+;;; (`runtime/wavefront/prewarm-egraph-autolock.ss` + `device-wave-actuator.ss`).
 ;;;
 ;;; Formal Verification Alignment:
 ;;;   - Lean 4 (`tao3k/lean-poo`): `dev/proofs/lean/persistent-cps-mimo/PrewarmEgraphAutoLockSafety.lean`
@@ -17,11 +17,11 @@
                  f32-bit-equal? f32->u32-bits)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
-        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
-        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-rewriter
+        :tao3k/kontinuum/runtime/wavefront/prewarm-egraph-autolock
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator)
 
 (export prewarm-egraph-autolock-live-test)
 

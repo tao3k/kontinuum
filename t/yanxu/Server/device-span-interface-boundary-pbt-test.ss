@@ -18,8 +18,8 @@
         :std/interface
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/dev/check-actuator-boundary
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
         :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge

@@ -47,6 +47,7 @@
   host-build-runtime-subpath
   host-models-root
   host-model-dir-for-id
+  host-config-dir
   host-default-c-compiler
   host-default-shell-executable
   host-default-ps-executable
@@ -291,6 +292,12 @@
 
 (def (host-model-dir-for-id (model-id : :string)) => :string
   (%join-rel-path (host-models-root) model-id))
+
+(def (host-config-dir) => :string
+  (let ((env (host-env-get "KONTINUUM_CONFIG_DIR" #f)))
+    (if (and (string? env) (fx> (string-length env) 0))
+      (:- env :string)
+      ".data/config")))
 
 (def (host-default-c-compiler) => :string
   (:- ((.@ (active-host-endpoints-and-paths-capability) default-c-compiler)) :string))

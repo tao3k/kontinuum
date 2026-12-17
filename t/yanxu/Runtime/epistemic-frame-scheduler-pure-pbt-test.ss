@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure PBT & Adversarial Refutation Suite for `epistemic-frame-scheduler`
-;;; (`runtime/decode/features/epistemic-frame-scheduler/scheduler.ss`).
+;;; (`runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler.ss`).
 
 (import :std/test
         :tao3k/kontinuum/std/algorithms/epistemic-governor
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/types
-        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler)
 
 (export epistemic-frame-scheduler-pure-pbt-test)
 

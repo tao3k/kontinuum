@@ -8,7 +8,7 @@
   ],
   "main": "ics_batched_certified_super32_stack_spec",
   "sources": [
-    "runtime/decode/super-topm-topology.ss"
+    "runtime/wavefront/super-topm-topology.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/super-topm-topology-pure-pbt-test.ss"

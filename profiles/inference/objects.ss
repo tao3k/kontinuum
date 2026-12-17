@@ -14,6 +14,7 @@
         "deepseek-mla.ss"
         "llama-moe.ss"
         "gemma-family.ss"
+        "openjev-compact.ss"
         "headroom-overclock.ss"
         "kernel-capability-matrix.ss")
 (export KontinuumSlotSpecs
@@ -31,6 +32,8 @@
         resolve-model-profile/strict
         model-profile-checkpoint-dir
         model-profile-checkpoint-file
+        model-profile-checkpoint-relpath
+        model-profile-decision-head-relpath
         ProfileBase.
         ModelProfile.
         HardwareProfile.
@@ -290,7 +293,10 @@
     (cons 'gemma4-26b-a4b-moe-mxfp4      Gemma4Moe26BMxfp4ModelProfile.)
     (cons 'gemma4-26b-a4b-moe-ptq1       Gemma4Moe26BPtq1ModelProfile.)
     (cons 'gemma4-31b-dense              Gemma4Dense31BModelProfile.)
-    (cons 'gemma4-31b-dense-mxfp4        Gemma4Dense31BMxfp4ModelProfile.)))
+    (cons 'gemma4-31b-dense-mxfp4        Gemma4Dense31BMxfp4ModelProfile.)
+    (cons 'openjev-4b-decision           OpenJev4bDecisionProfile.)
+    (cons 'openjev-4b-decision-q4        OpenJev4bQ4DecisionProfile.)
+    (cons 'openjev-4b-decision-q2t       OpenJev4bQ2tDecisionProfile.)))
 
 (def ModelProfileCatalog
   (object<-alist +model-profile-entries+))
@@ -314,6 +320,21 @@
        (.has? prof checkpoint-file)
        (let ((f (.@ prof checkpoint-file)))
          (and (string? f) (fx> (string-length f) 0) f))))
+
+(def (model-profile-checkpoint-relpath prof)
+  (let ((d (model-profile-checkpoint-dir prof))
+        (f (model-profile-checkpoint-file prof)))
+    (cond
+      ((and d f) (string-append d "/" f))
+      (d d)
+      (else #f))))
+
+(def (model-profile-decision-head-relpath prof)
+  (let ((d (model-profile-checkpoint-dir prof))
+        (h (and (object? prof) (.has? prof decision-head-file)
+                (let ((v (.@ prof decision-head-file)))
+                  (and (string? v) (fx> (string-length v) 0) v)))))
+    (and d h (string-append d "/" h))))
 
 (def (model-profile-catalog-unique-keys?) => :boolean
   (if (let lp ((es +model-profile-entries+) (seen '()))

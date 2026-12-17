@@ -7,7 +7,7 @@
 ;;; Lean `BackwardSearch` attack trace
 ;;; `dev/proofs/attacks/device-slab-lifecycle-and-reclaim-safety-attack.json`
 ;;; directly to REAL production module
-;;; `runtime/decode/features/device-slab/objects.ss`.
+;;; `runtime/wavefront/features/device-slab/objects.ss`.
 
 (import :std/sync/atomic
         (only-in :std/encoding/json/util read-json json->alist)
@@ -15,8 +15,8 @@
         (only-in :clan/poo/object .o .mix)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
                  host-thread-join!)
-        :tao3k/kontinuum/runtime/decode/features/device-slab/types
-        :tao3k/kontinuum/runtime/decode/features/device-slab/objects)
+        :tao3k/kontinuum/runtime/wavefront/features/device-slab/types
+        :tao3k/kontinuum/runtime/wavefront/features/device-slab/objects)
 
 (include "itf-harness.ss")
 

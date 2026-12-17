@@ -4,13 +4,13 @@
 ;;;
 ;;; Pure branch-complete PBT for EAGLE-3 KEG3 Binary Codec, Unified-Memory
 ;;; Budget Guard, Hidden Tap Discovery, FR-Spec Shortlist & Rollout Topology
-;;; (`runtime/decode/eagle-keg3-codec.ss`).
+;;; (`runtime/epistemic-collapse/eagle-keg3-codec.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/eagle-keg3-codec)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/epistemic-collapse/eagle-keg3-codec)
 
 (export eagle-keg3-codec-pure-pbt-test)
 

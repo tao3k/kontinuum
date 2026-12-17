@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/byte-dfa
-        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/stratum-exit
         "types.ss")

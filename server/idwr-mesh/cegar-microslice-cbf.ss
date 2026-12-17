@@ -27,7 +27,7 @@
 (import :std/sync/atomic (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
+        :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/runtime
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def +cegar-max-wave-tokens+ 32)

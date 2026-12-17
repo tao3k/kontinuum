@@ -55,7 +55,7 @@
         :tao3k/kontinuum/reasoning/evolution/features/reasoning-sync-governor/interface
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/decode/expert-trigger
+        :tao3k/kontinuum/runtime/wavefront/expert-trigger
         :tao3k/kontinuum/reasoning/decision-head/decision-head-backend
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop)

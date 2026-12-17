@@ -13,29 +13,30 @@
         (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/runtime/emmu-kv/interface
-        :tao3k/kontinuum/runtime/decode/interface
+        :tao3k/kontinuum/runtime/wavefront/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/interface
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/interface scs-feat.)
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/objects scs-obj.)
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/types
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/boot-barrier
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/sampler-config/interface samp-feat.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/sampler-config/objects samp-obj.)
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/types
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/interface prv-feat.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/objects prv-obj.)
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/types
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/verifier
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/interface dag-feat.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/objects dag-obj.)
-        :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/types
-        :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/installer
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/interface samp-feat.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/objects samp-obj.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/interface prv-feat.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/objects prv-obj.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/verifier
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/interface dag-feat.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/objects dag-obj.)
+        :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/types
+        :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/installer
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/boot-barrier srv-bb.)
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine srv-scs.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/sampler-config/engine srv-samp.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair srv-pr.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine srv-samp.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair srv-pr.)
         (prefix-in :tao3k/kontinuum/server/epistemic-plane/program-verifiers srv-pv.)
         (prefix-in :tao3k/kontinuum/server/epistemic-plane/dag-compiler srv-dag.))
 
@@ -70,13 +71,14 @@
 (def decode-epistemic-closure-features-pbt-test
   (test-suite "epistemic-plane closure Yuanxu Features PBT"
 
-    (test-case "all 4 Yuanxu Features are mounted in EmmuKv and DecodeEngine"
+    (test-case "all 4 Yuanxu Features are mounted in EmmuKv, WavefrontEngine, and EpistemicCollapse"
       (let ((emmu-feats (.@ EmmuKv features))
-            (dec-feats  (.@ DecodeEngine features)))
+            (wf-feats   (.@ WavefrontEngine features))
+            (dec-feats  (.@ EpistemicCollapse features)))
         (check (and (memq 'short-circuit-serving emmu-feats) #t) => #t)
         (check (and (memq 'sampler-config dec-feats) #t) => #t)
         (check (and (memq 'plan-repair-verifier dec-feats) #t) => #t)
-        (check (and (memq 'compute-dag-installer dec-feats) #t) => #t)
+        (check (and (memq 'compute-dag-installer wf-feats) #t) => #t)
         (check (procedure? (.@ scs-feat.Feature refine)) => #t)
         (check (procedure? (.@ samp-feat.Feature refine)) => #t)
         (check (procedure? (.@ prv-feat.Feature refine)) => #t)

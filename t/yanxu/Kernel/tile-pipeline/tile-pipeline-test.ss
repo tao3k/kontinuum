@@ -22,7 +22,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/shader-bundles/kernel-pipeline
         :tao3k/kontinuum/kernel/tile-pipeline/features/shader-bundles/kernel-synthesis
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
-        :tao3k/kontinuum/runtime/decode/tile-pipeline-runner)
+        :tao3k/kontinuum/runtime/wavefront/tile-pipeline-runner)
 (export tile-pipeline-test)
 
 (def tile-pipeline-test

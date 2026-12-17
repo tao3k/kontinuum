@@ -27,8 +27,9 @@ extern "C" {
 #define KONT_GPU_DISP_TG         0u /* 3D threadgroup/block grid launch */
 #define KONT_GPU_DISP_THREADS    1u /* 3D total-thread launch */
 #define KONT_GPU_DISP_INDIRECT   2u /* GPU-indirect threadgroup launch */
-#define KONT_GPU_DISP_BLIT_COPY  3u /* GPU buffer-to-buffer copy */
-#define KONT_GPU_DISP_BLIT_ZERO  4u /* GPU buffer zero-fill */
+#define KONT_GPU_DISP_BLIT_COPY   3u /* GPU buffer-to-buffer copy */
+#define KONT_GPU_DISP_BLIT_ZERO   4u /* GPU buffer zero-fill */
+#define KONT_GPU_DISP_USE_WEIGHTS 5u /* Declare live dedicated read-only buffers resident on encoder */
 
 /* High 4-bit buffer handle namespace tags (lower 28 bits = index). */
 #define KONT_GPU_BUF_TAG_MASK    0xF0000000u

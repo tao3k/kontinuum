@@ -13,36 +13,36 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
-        :tao3k/kontinuum/runtime/decode/interface
-        (rename-in :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/interface
+        (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/interface
                    (Feature ServingRegimeMopFeature))
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/types
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        (rename-in :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/interface
                    (Feature StructuralConeSpecFeature))
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/types
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
-        (rename-in :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/oracle
+        (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/interface
                    (Feature MconeHoleMopFeature))
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/types
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        (rename-in :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
+        (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/interface
                    (Feature BitplaneFastweightFeature))
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine srv-srm.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine srv-mhm.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop srv-bfm.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store srv-sfs.))
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine srv-srm.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine srv-mhm.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop srv-bfm.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store srv-sfs.))
 
 (export decode-mop-and-bitplane-features-pbt-test)
 
 (def decode-mop-and-bitplane-features-pbt-test
   (test-suite "Decode MOP, Structural-Cone, M-Cone Hole & Bitplane-Fastweight Yuanxu Features"
-    (test-case "Yuanxu DecodeEngine mounts all four extracted features"
-      (let ((feats (.@ DecodeEngine features)))
+    (test-case "Yuanxu EpistemicCollapse mounts all four extracted features"
+      (let ((feats (.@ EpistemicCollapse features)))
         (check (and (memq 'serving-regime-mop feats) #t) => #t)
         (check (and (memq 'structural-cone-spec feats) #t) => #t)
         (check (and (memq 'mcone-hole-mop feats) #t) => #t)

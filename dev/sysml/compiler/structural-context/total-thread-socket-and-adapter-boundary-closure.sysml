@@ -72,7 +72,7 @@ package KontinuumTotalThreadSocketAndAdapterBoundaryClosure {
         doc /* runtime/substrate-bridge/blind-gpu-device-adapter (rank 7):
              * Sole functional C/FFI physical hardware adapter; external
              * production imports are strictly restricted to the exact 2-file
-             * positive allowlist (runtime/decode/device-program.ss and
+             * positive allowlist (runtime/wavefront/device-program.ss and
              * runtime/inference-engine/device-evaluator.ss). */
         attribute tierRank : Integer = 7;
         attribute allowedExternalCallerCount : Integer = 2;

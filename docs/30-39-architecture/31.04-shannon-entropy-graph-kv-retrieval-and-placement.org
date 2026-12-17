@@ -48,7 +48,7 @@ Under the Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-ent
 
 - Primary Implementation Contract: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][profiles/platforms/types.ss::MachineProfileSpecContract]]
 - Core First Law Decision: [[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & BPAT Decisions]], [[file:../../std/algorithms/entropy-tree-governor.ss][std/algorithms/entropy-tree-governor.ss]]
-- Whole-Architecture Holographic Co-Routing (Law 8): [[file:../../runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting.ss::HolographicCoRouting.][holographic-corouting.ss]], [[file:../../runtime/decode/holographic-router-tap.ss::HolographicRouterTap.][holographic-router-tap.ss]], [[file:../../runtime/emmu-kv/lazy-model-extents.ss::GgufExtentBacking.][lazy-model-extents.ss]], [[file:../../runtime/residency/holographic-corouting-bridge.ss::HolographicCoRoutingBridge.][holographic-corouting-bridge.ss]]
+- Whole-Architecture Holographic Co-Routing (Law 8): [[file:../../runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting.ss::HolographicCoRouting.][holographic-corouting.ss]], [[file:../../runtime/wavefront/holographic-router-tap.ss::HolographicRouterTap.][holographic-router-tap.ss]], [[file:../../runtime/emmu-kv/lazy-model-extents.ss::GgufExtentBacking.][lazy-model-extents.ss]], [[file:../../runtime/residency/holographic-corouting-bridge.ss::HolographicCoRoutingBridge.][holographic-corouting-bridge.ss]]
 - SysML v2 Structural Package: =KontinuumPostBandwidthComponents= (plus =KontinuumPostBandwidthComponents=)
 
 ** 31.04.30 Mechanized Formal Evidence & Proof Closure

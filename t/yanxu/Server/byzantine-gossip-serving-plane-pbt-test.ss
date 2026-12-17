@@ -17,9 +17,9 @@
         :std/misc/ports
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-lemma-capsule
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-byzantine-capsule-mesh
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         :tao3k/kontinuum/server/http-plane/http-five-tier-router)

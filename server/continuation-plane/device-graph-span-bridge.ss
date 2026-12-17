@@ -19,25 +19,25 @@
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
-        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
-        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/epistemic-wave-governor
+        :tao3k/kontinuum/runtime/epistemic-collapse/cegar-early-exit-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
                  create-dyadic-prewarm-coordinator
                  dyadic-prewarm-coordinator?
                  dyadic-prewarm-close!
                  plan-optimal-prefill-chunks)
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "device-span-wave-actuator.ss"
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver

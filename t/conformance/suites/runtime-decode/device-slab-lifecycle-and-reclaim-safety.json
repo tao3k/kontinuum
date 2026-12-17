@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/device_slab_lifecycle_and_reclaim_safety_spec.qnt",
   "main": "device_slab_lifecycle_and_reclaim_safety_spec",
   "sources": [
-    "runtime/decode/features/device-slab/objects.ss"
+    "runtime/wavefront/features/device-slab/objects.ss"
   ],
   "fault": {
     "anchor": "uafViolations' = if (canReclaim and liveSlices > 0) uafViolations + 1 else uafViolations,",

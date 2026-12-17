@@ -17,14 +17,14 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
         :tao3k/kontinuum/std/ops/binary-cursor-ops
-        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
-        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-rewriter
+        :tao3k/kontinuum/runtime/wavefront/prewarm-egraph-autolock
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :std/sync/atomic)
 
 (export dual-occupancy-persistent-megakernel-live-bench-test)

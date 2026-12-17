@@ -94,8 +94,8 @@
                  EnableResidencyGuard)
         (only-in :tao3k/kontinuum/runtime/inference-engine/types InferenceEngineScopeType)
         (only-in :tao3k/kontinuum/runtime/inference-engine/interface InferenceEngine)
-        (only-in :tao3k/kontinuum/runtime/decode/types DecodeEngineScopeType)
-        (only-in :tao3k/kontinuum/runtime/decode/interface DecodeEngine)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/types DecodeEngineScopeType)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/interface DecodeEngine)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/types EmmuKvScopeType)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/interface EmmuKv)
         (only-in :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit

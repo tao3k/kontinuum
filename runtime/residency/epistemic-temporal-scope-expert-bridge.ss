@@ -11,7 +11,7 @@
 ;;; via CLOS-MOP generics (`ics-residency-*`).
 
 (import (only-in :clan/poo/object .def .@)
-        :tao3k/kontinuum/runtime/decode/temporal-scope-expert-scheduler
+        :tao3k/kontinuum/runtime/wavefront/temporal-scope-expert-scheduler
         :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/residency-projector
         :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/objects
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects)

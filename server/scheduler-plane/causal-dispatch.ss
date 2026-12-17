@@ -12,8 +12,8 @@
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard

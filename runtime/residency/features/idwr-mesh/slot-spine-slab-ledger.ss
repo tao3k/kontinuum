@@ -35,10 +35,10 @@
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  mg-parse-turns-wire
                  model-session-encode-chat-tokens)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-oopp-compacted?
                  gpu-prog-restore-oopp-cursors!)
-        (only-in :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
                  gdn-pool-restore-slot-async!)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
                  ics-discover-gpu-topology

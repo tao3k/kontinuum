@@ -195,6 +195,8 @@
         "tool-effect-and-causal-handoff"
         "turn-quiescent-config-governor"
         "chat-turn-lifecycle-policy"
+        "wave-execution-governor-policy"
+        "chat-context-prefill-policy"
         "serve-startup-budget-policy"
         "cold-boot-and-mmap-prefill-policy"
         "breaker-birth-and-sse-framing-policy"
@@ -206,6 +208,7 @@
         "entropy-feedback-telemetry-policy"
         "resumable-wiring-and-holographic-moe-policy"
         "certificate-morph-and-swap-guard-policy"
+        "expert-slab-single-cb-and-cold-boot-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

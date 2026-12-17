@@ -4,7 +4,7 @@
 ;;;
 ;;; Adversarial Red-Blue PBT & Yuanxu Feature Contract Verification for
 ;;; `(decode +structural-grammar)` & `GrammarCatalogConfigDomain.` (`grammars:`):
-;;;   1. Yuanxu Feature contract & `DecodeEngine` refinement (`(decode +structural-grammar)`),
+;;;   1. Yuanxu Feature contract & `EpistemicCollapse` refinement (`(decode +structural-grammar)`),
 ;;;      plus Dynamic Config `grammars:` domain default boot, hot-reload, alias/tombstone,
 ;;;      cold-slot protection, safety-invariant fail-closed rejection, and rollback.
 ;;;   2. Bounded compilation sandbox (state/production limits, malformed IR fail-closed)
@@ -27,26 +27,26 @@
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/cli-bridge
-        :tao3k/kontinuum/runtime/decode/interface
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/packs
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ascent-bridge
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-wy-fold
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-actor
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/interface sgf.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/packs
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-wy-fold
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-actor
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/interface sgf.)
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
         :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/oracle)
 
 (export structural-grammar-feature-pbt-test)
 
@@ -134,10 +134,10 @@
     ;; ------------------------------------------------------------------------
     (test-case "Yuanxu feature contract & Dynamic Config grammars domain reload/fail-closed/rollback"
       ;; Verify `(decode +structural-grammar)` Feature contract and refinement
-      (check (and (memq 'structural-grammar (.@ DecodeEngine features)) #t) => #t)
-      (let* ((core-exports (.@ (.@ DecodeEngine core) exports))
+      (check (and (memq 'structural-grammar (.@ EpistemicCollapse features)) #t) => #t)
+      (let* ((core-exports (.@ (.@ EpistemicCollapse core) exports))
              (refined      ((.@ sgf.Feature refine) core-exports)))
-        (check (element? DecodeEngineScopeType refined) => #t)
+        (check (element? EpistemicCollapseScopeType refined) => #t)
         (check (element? DecodeStructuralGrammarFeatureContract refined) => #t)
         (check (.@ (.@ refined structural-grammar) feature) => 'decode-single-authority-structural-grammar))
 

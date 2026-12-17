@@ -6,8 +6,8 @@
 ;;; (`std/contracts/causal-expert-analyzer-capability.ss`).
 ;;;
 ;;; Replaces the unsynchronized mutable `*causal-expert-analyzer-hook*` global
-;;; in `runtime/decode/causal-spec.ss` with Kontinuum's native `:clan/poo/mop`
-;;; capability protocol docked by `runtime/decode/expert-trigger.ss`.
+;;; in `runtime/wavefront/causal-spec.ss` with Kontinuum's native `:clan/poo/mop`
+;;; capability protocol docked by `runtime/wavefront/expert-trigger.ss`.
 ;;;
 ;;; Proven in `RuntimeDiMopAndBuildSpecSafety.lean` (Theorems 1, 4) and
 ;;; `runtime_di_mop_and_build_spec_negative_mutants.qnt` (6/6 NEG).

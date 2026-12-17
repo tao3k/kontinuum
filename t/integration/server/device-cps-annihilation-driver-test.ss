@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Metal 3 E2E Closure Test for `runtime/decode/device-cps-annihilation-driver.ss`:
+;;; Live Metal 3 E2E Closure Test for `runtime/wavefront/device-cps-annihilation-driver.ss`:
 ;;;   1) Chunked F-Streaming Persistent Multi-Layer `Q4_0` CPS FFN on live `gpu-program`
 ;;;      (`H=2048, F=2048, L=2`, 6->1 dispatch, literal `0-ULP` bit-exact parity,
 ;;;      dynamic accelerator core envelope, and fail-closed over-occupancy fallback).
@@ -14,8 +14,8 @@
 
 (import :std/test
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-cps-annihilation-driver
         :std/sync/atomic)
 
 (export device-cps-annihilation-live-driver-test)

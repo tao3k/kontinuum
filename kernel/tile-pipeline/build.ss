@@ -160,7 +160,6 @@
         "features/attention-moe-ast/qwen-moe-ast"
         "features/decode-ssm-ast/hybrid-ssm-dense-ast"
         "features/graph-ast/graph-pipeline-objects"
-        "features/graph-ast/graph-pipeline-lazy"
         "features/unary-quant-ast/ternary-quant-core-amx-ast"
         "features/unary-quant-ast/unary-quant-fast-ast"
         "features/shader-bundles/kernel-pipeline"

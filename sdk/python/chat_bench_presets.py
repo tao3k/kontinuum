@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -43,9 +44,140 @@ def _discover_main_repo_root(repo_root: Path) -> Path:
 
 MAIN_REPO_ROOT = _discover_main_repo_root(REPO_ROOT)
 DEFAULT_SERVE_BIN = REPO_ROOT / ".gerbil" / "bin" / "kontinuum"
-QWEN4_GGUF = ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-GEMMA4_GGUF = ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"
+_SPECS_DIR = REPO_ROOT / "profiles" / "inference" / "specs"
+
+
+def _load_profile_spec_json(name: str) -> Dict[str, object]:
+    p = _SPECS_DIR / name
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _resolve_profile_gguf_from_specs(family_prefix: str, fallback: str) -> str:
+    """Resolve `.cache/models/<checkpoint-dir>/<checkpoint-file>` dynamically from `profiles/inference/specs/*.json`."""
+    cat = _load_profile_spec_json("model-catalog-default.json")
+    active = cat.get("active-profile-ids")
+    target_pid: Optional[str] = None
+    if isinstance(active, list):
+        for pid in active:
+            if isinstance(pid, str) and pid.startswith(family_prefix):
+                target_pid = pid
+                break
+    # Scan spec JSONs under profiles/inference/specs/ for matching profile-id.
+    if target_pid and _SPECS_DIR.is_dir():
+        for sp in sorted(_SPECS_DIR.glob("*.json")):
+            obj = _load_profile_spec_json(sp.name)
+            if obj.get("profile-id") == target_pid:
+                cdir = obj.get("checkpoint-dir")
+                cfile = obj.get("checkpoint-file")
+                if isinstance(cdir, str) and cdir and isinstance(cfile, str) and cfile:
+                    return f".cache/models/{cdir}/{cfile}"
+    return fallback
+
+
+def _resolve_default_enable_thinking() -> bool:
+    srv = _load_profile_spec_json("host-symbiotic-serving-default.json")
+    val = srv.get("enable-thinking")
+    return bool(val) if isinstance(val, bool) else True
+
+
+DEFAULT_ENABLE_THINKING: bool = _resolve_default_enable_thinking()
+DEFAULT_CONFIG_DIR: Path = Path(os.environ.get("KONTINUUM_CONFIG_DIR") or str(REPO_ROOT / ".data" / "config"))
+QWEN4_GGUF = _resolve_profile_gguf_from_specs(
+    "qwen4-35b",
+    ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+)
+GEMMA4_GGUF = _resolve_profile_gguf_from_specs(
+    "gemma4-26b",
+    ".cache/models/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf",
+)
 OPENJEV_TOK = ".cache/models/openjev-4b/tokenizer/tokenizer.json"
+
+
+def _profile_id_for_preset(preset_name: str) -> Optional[str]:
+    cat = _load_profile_spec_json("model-catalog-default.json")
+    active = [p for p in (cat.get("active-profile-ids") or []) if isinstance(p, str)]
+    prefix_map = {
+        "gemma4-26b": "gemma4-26b",
+        "qwen4-35b": "qwen4-35b",
+        "openjev-4b-idwr": "openjev-4b",
+    }
+    pfx = prefix_map.get(preset_name)
+    if not pfx:
+        return None
+    for pid in active:
+        if pid.startswith(pfx):
+            return pid
+    return None
+
+
+def sync_chat_bench_config_dir(config_dir: Path, spec: PresetSpec, enable_thinking: bool) -> Path:
+    """Maintain `<config-dir>` (`interface.ss`, `models.json`, `serving.json`) dynamically for `kontinuum`."""
+    config_dir.mkdir(parents=True, exist_ok=True)
+    # 1. Maintain `serving.json` override (`enable-thinking`) preserving any user-tuned fields.
+    srv_path = config_dir / "serving.json"
+    srv_obj: Dict[str, object] = {}
+    if srv_path.is_file():
+        try:
+            loaded = json.loads(srv_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                srv_obj = loaded
+        except Exception:
+            srv_obj = {}
+    srv_obj["enable-thinking"] = bool(enable_thinking)
+    srv_path.write_text(json.dumps(srv_obj, indent=2) + "\n", encoding="utf-8")
+
+    # 2. Maintain `models.json` override (`default-model-id` / `active-profile-ids`) preserving user edits.
+    mod_path = config_dir / "models.json"
+    mod_obj: Dict[str, object] = {}
+    if mod_path.is_file():
+        try:
+            loaded = json.loads(mod_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                mod_obj = loaded
+        except Exception:
+            mod_obj = {}
+    base_cat = _load_profile_spec_json("model-catalog-default.json")
+    if "active-profile-ids" not in mod_obj and isinstance(base_cat.get("active-profile-ids"), list):
+        mod_obj["active-profile-ids"] = list(base_cat["active-profile-ids"])
+    target_pid = _profile_id_for_preset(spec.name)
+    if target_pid:
+        mod_obj["default-model-id"] = target_pid
+        act = mod_obj.get("active-profile-ids")
+        if isinstance(act, list) and target_pid not in act:
+            act.append(target_pid)
+    mod_path.write_text(json.dumps(mod_obj, indent=2) + "\n", encoding="utf-8")
+
+    # 3. Ensure `interface.ss` layers `./models.json` and `./serving.json` over `./defaults/*.json`.
+    iface_path = config_dir / "interface.ss"
+    if not iface_path.is_file():
+        iface_path.write_text(
+            ";;; Declarative Dynamic Configuration Interface (managed by chat_bench.py)\n"
+            "(config-interface\n"
+            "  (domain models\n"
+            "    (json \"./defaults/models.json\")\n"
+            "    (json \"./models.json\"))\n"
+            "  (domain serving\n"
+            "    (json \"./defaults/serving.json\")\n"
+            "    (json \"./serving.json\"))\n"
+            "  (domain headroom\n"
+            "    (json \"./defaults/headroom.json\"))\n"
+            "  (domain concurrency\n"
+            "    (json \"./defaults/concurrency.json\"))\n"
+            "  (domain grammars\n"
+            "    (json \"./defaults/grammars.json\"))\n"
+            "  (domain tile-catalog\n"
+            "    (json \"./defaults/tile-catalog.json\"))\n"
+            "  (domain epistemic-annihilation\n"
+            "    (json \"./defaults/epistemic-annihilation.json\")))\n",
+            encoding="utf-8",
+        )
+    return config_dir
 
 _BASE_SERVE_ENV: Dict[str, str] = {
     "KONTINUUM_BACKEND": "metal",
@@ -156,12 +288,10 @@ PRESETS: Dict[str, PresetSpec] = {
     "openjev-4b-idwr": PresetSpec(
         name="openjev-4b-idwr",
         engine="idwr-sse",
-        description="OpenJEV-4B Q4_0 Metal 3 zero-copy mmap chat via IDWR SSE gateway (fast startup)",
+        description="OpenJEV-4B Q4_0 Metal 3 C4-RewriterStack + Q4GpuArena + M-Cone chat via IDWR SSE gateway",
         required_paths=(
             ".cache/models/openjev-4b/backbone-q4_0.gguf",
             OPENJEV_TOK,
-            QWEN4_GGUF,
-            GEMMA4_GGUF,
         ),
         default_model="openjev-4b",
     ),
@@ -268,6 +398,7 @@ PRESETS: Dict[str, PresetSpec] = {
 }
 
 AUTO_PRESET_ORDER = (
+    "openjev-4b-idwr",
     "openjev-4b",
     "qwen4-35b",
     "gemma4-26b",

@@ -25,13 +25,13 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
-        :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/interface
-        :tao3k/kontinuum/runtime/decode/features/geometric-wave-horizon/types
-        :tao3k/kontinuum/runtime/decode/features/geometric-wave-horizon/objects
-        :tao3k/kontinuum/runtime/decode/features/geometric-wave-horizon/interface)
+        :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
+        :tao3k/kontinuum/runtime/wavefront/epistemic-wave-governor
+        :tao3k/kontinuum/runtime/wavefront/types
+        :tao3k/kontinuum/runtime/wavefront/interface
+        :tao3k/kontinuum/runtime/wavefront/features/geometric-wave-horizon/types
+        :tao3k/kontinuum/runtime/wavefront/features/geometric-wave-horizon/objects
+        :tao3k/kontinuum/runtime/wavefront/features/geometric-wave-horizon/interface)
 
 (export GeometricWaveHorizonSpec.
         geometric-wave-horizon-pbt-test
@@ -161,15 +161,15 @@
         (select-geometric-optimal-batch %hot-lats 8500 32)))))
 
 (define-algorithm-test-suite geometric-wave-horizon-pbt-test
-  "Single-Authority DecodeEngine Geometric Wave-Horizon Convergence"
+  "Single-Authority WavefrontEngine Geometric Wave-Horizon Convergence"
   GeometricWaveHorizonSpec.)
 
 (def geometric-wave-horizon-convergence-unit-test
   (test-suite "geometric-wave-horizon-single-authority-convergence"
 
-    (test-case "1. Sealed Yuanxu Feature contract & DecodeEngine registration"
+    (test-case "1. Sealed Yuanxu Feature contract & WavefrontEngine registration"
       (check (element? DecodeGeometricWaveHorizonContract GeometricWaveHorizonCoordinator.) => #t)
-      (check (and (memq 'geometric-wave-horizon (.@ DecodeEngine features)) #t) => #t)
+      (check (and (memq 'geometric-wave-horizon (.@ WavefrontEngine features)) #t) => #t)
       (check (.@ DecodeGeometricWaveHorizonExports feature) => 'decode-geometric-wave-horizon)
       (check (.@ DecodeGeometricWaveHorizonExports coordinator) => GeometricWaveHorizonCoordinator.)
       (check (cdr (assq 'runtime-imports-server (geometric-wave-horizon-summary))) => 0)

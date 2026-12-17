@@ -21,8 +21,8 @@
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
@@ -187,7 +187,7 @@
   (test-suite "Waves D+E: Space-Like M-Cone Parallel Curry-Howard Hole-Filling Actor-Effect Kernel"
 
     (test-case "1. Static hygiene, 4-mode compile-time hole effect manifests, and CLOS-MOP .mix extension"
-      (let ((files '("runtime/decode/features/mcone-hole-mop/engine.ss"
+      (let ((files '("runtime/epistemic-collapse/features/mcone-hole-mop/engine.ss"
                      "runtime/residency/features/hole-dag-actors/effects.ss"
                      "runtime/residency/features/hole-dag-actors/actor.ss")))
         (for-each

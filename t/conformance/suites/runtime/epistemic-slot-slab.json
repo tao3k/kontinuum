@@ -7,7 +7,7 @@
   ],
   "main": "gambit_zero_ffi_emmu_slab_spec",
   "sources": [
-    "runtime/decode/features/epistemic-slot-slab/slab.ss"
+    "runtime/epistemic-collapse/features/epistemic-slot-slab/slab.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/epistemic-slot-slab-pure-pbt-test.ss"

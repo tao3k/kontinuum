@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/mcone_coalescing_continuation_and_strata_admission_spec.qnt",
   "main": "mcone_coalescing_continuation_and_strata_admission_spec",
   "sources": [
-    "runtime/decode/eagle-keg3-codec.ss"
+    "runtime/epistemic-collapse/eagle-keg3-codec.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/eagle-keg3-codec-pure-pbt-test.ss"

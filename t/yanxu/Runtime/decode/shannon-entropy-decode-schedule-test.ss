@@ -14,9 +14,9 @@
 
 (import :std/test
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :std/sync/atomic)
 

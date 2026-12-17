@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(decode/epistemic-orchestrator)
+  requires: '(epistemic-collapse/epistemic-orchestrator)
   implied-modules: '()
   refine: EnableDecodeEpistemicBridge
   contract: DecodeEpistemicBridgeFeatureContract)

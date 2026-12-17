@@ -20,7 +20,8 @@
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile list-model-profiles
-                 model-profile-checkpoint-dir)
+                 model-profile-checkpoint-dir
+                 model-profile-checkpoint-relpath)
         "types.ss"
         "grammar-catalog.ss"
         "tile-catalog.ss"
@@ -41,6 +42,8 @@
   validate-model-catalog-proto!
   model-catalog-checkpoint-dir-for-id
   model-catalog-default-checkpoint-dir
+  model-catalog-checkpoint-relpath-for-id
+  model-catalog-checkpoint-relpath-for-family
   ServingConfigDomain.
   HeadroomConfigDomain.
   ConcurrencyConfigDomain.
@@ -355,6 +358,25 @@
 
 (def (model-catalog-default-checkpoint-dir (catalog-proto : :t := ModelCatalogProfile.)) => :string
   (model-catalog-checkpoint-dir-for-id (.@ catalog-proto default-model-id)))
+
+(def (model-catalog-checkpoint-relpath-for-id mid)
+  (let* ((s    (if (symbol? mid) (symbol->string mid) (if (string? mid) mid "")))
+         (prof (and (fx> (string-length s) 0)
+                    (resolve-model-profile (string->symbol s)))))
+    (and prof (model-profile-checkpoint-relpath prof))))
+
+(def (model-catalog-checkpoint-relpath-for-family (prefix : :string) (catalog-proto : :t := ModelCatalogProfile.))
+  (let* ((act (if (and (object? catalog-proto) (.slot? catalog-proto 'active-profile-ids))
+                (.@ catalog-proto active-profile-ids)
+                '()))
+         (hit (let lp ((xs act))
+                (cond
+                  ((null? xs) #f)
+                  ((and (symbol? (car xs))
+                        (string-prefix? prefix (symbol->string (car xs))))
+                   (car xs))
+                  (else (lp (cdr xs)))))))
+    (and hit (model-catalog-checkpoint-relpath-for-id hit))))
 
 (def ModelCatalogJson
   (json-proto ModelCatalogContract "../inference/specs/model-catalog-default.json"))

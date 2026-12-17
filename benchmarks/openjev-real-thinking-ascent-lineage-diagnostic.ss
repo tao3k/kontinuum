@@ -24,8 +24,8 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle

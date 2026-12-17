@@ -8,7 +8,7 @@
 (import (only-in :clan/poo/object .def .o object?)
         :tao3k/kontinuum/std/lease/temporal-scope-expert-quota
         :tao3k/kontinuum/std/lease/entropy-weighted-layer-quota
-        :tao3k/kontinuum/runtime/decode/temporal-scope-choice-engine
+        :tao3k/kontinuum/runtime/wavefront/temporal-scope-choice-engine
         "./residency-projector.ss")
 
 (export

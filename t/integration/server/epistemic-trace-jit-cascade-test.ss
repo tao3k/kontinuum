@@ -7,7 +7,7 @@
 ;;; (`t/integration/server/epistemic-trace-jit-cascade-test.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 

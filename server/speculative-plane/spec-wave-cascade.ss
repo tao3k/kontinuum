@@ -39,8 +39,8 @@
                  epistemic-annihilation-desc-trace-jit-max-candidates)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-epistemic-annihilation-desc)
-        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools

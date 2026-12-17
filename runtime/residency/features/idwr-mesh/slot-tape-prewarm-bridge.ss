@@ -18,7 +18,7 @@
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO raw mutexes, ZERO raw boxes.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-op-count gpu-prog-has-recurrent? gpu-prog-batch-cap
                  gpu-prog-ensure-batch-capacity! gpu-program-has-moe?
                  gpu-program-max-moe-h gpu-program-moe-tmp-bytes gpu-program-moe-tmp-bytes-set!
@@ -31,36 +31,48 @@
                  gpu-program-last-plan-linear? gpu-program-last-plan-linear?-set!
                  gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
                  gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
                  prefill-audit-exact? set-prefill-audit-exact!)
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder graph-tape-compile-or-patch-range!
                  graph-tape-encoder-tape-cache
                  graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-mimo-splitk-plan
                  certified-mimo-splitk-bundle certified-mimo-splitk-bundle?
                  certified-mimo-splitk-bundle-active-splitk? certified-mimo-splitk-bundle-active-splitk?-set!
                  certified-mimo-splitk-bundle-active-p-ex certified-mimo-splitk-bundle-active-p-ex-set!
                  certified-mimo-splitk-bundle-active-p-mid certified-mimo-splitk-bundle-active-p-mid-set!
                  certified-mimo-splitk-bundle-cls-p-ex certified-mimo-splitk-bundle-cls-p-mid
                  certified-mimo-bundle-prepare-wave!)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-certificate certified-super32-bank-set-certificate!
                  certified-super32-layer-slot certified-super32-bank-sync-rw-tag!)
-        (only-in :tao3k/kontinuum/runtime/decode/unified-wave-compiler
+        (only-in :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
                  compiled-tape-template? compiled-tape-template-n-dispatches
                  compiled-tape-template-tape-u8
                  clone-compiled-tape-template-rebind-handles)
+        (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
+                 wave-gov-prewarm-mode
+                 wave-gov-prewarm-batch-cap)
+        (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
+                 WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  slot-prewarm-tier-plan
                  slot-prewarm-pruner-upgrade-needed?
                  tape-handle-rebind-admissible?)
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-active-certified-super32)
-        (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
+        (only-in :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
                  mimo-coalescer-prewarm-tapes!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-layers
+                 pre-wired-slab-layer pre-wired-slab-layer-router-end
+                 pre-wired-slab-layer-moe-gu-op
+                 pre-wired-slab-layer-dense-lo pre-wired-slab-layer-dense-hi
+                 pre-wired-slab-layer-merge-lo)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port))
 
@@ -154,6 +166,68 @@
 ;;     preserving `0` tape misses across live `B = 1` & `M-Cone` turns!
 ;;   - Under `Theorem ZM-1b`, `CertifiedSuper32` omits live certificate params from `rw-tag`,
 ;;     so no duplicate `ArgmaxInvariantCert.` prewarm pass is needed.
+;; Compile-only sub-range prewarm for pre-wired Sparse-MoE drivers:
+;; sizes batch scratch to 64 (never 512) and pre-compiles ONLY the exact B=1
+;; per-layer sub-ranges actually dispatched (zero dead whole-program tapes,
+;; zero unused monolithic MoE PSOs, zero GPU submits, zero KV mutation).
+(def (%prewarm-prewired-moe-tapes! prog (tenc : graph-tape-encoder) drv) => :fixnum
+  (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
+         (lays (pre-wired-expert-slab-driver-layers drv))
+         (nl   (if (vector? lays) (vector-length lays) 0)))
+    (if (or (fx<= nops 0) (fx<= nl 0))
+      0
+      (let* ((pre-cap (wave-gov-prewarm-batch-cap
+                        #t #f (gpu-prog-batch-cap prog) 1
+                        (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-prewired) :fixnum)
+                        (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-monolithic) :fixnum)))
+             (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
+             (need-mt (fx* pre-cap 8 mh 4))
+             (lay0    (:- (vector-ref lays 0) pre-wired-slab-layer))
+             (ncmp    0))
+        (gpu-prog-ensure-batch-capacity! prog pre-cap)
+        (when (fx> need-mt (gpu-program-moe-tmp-bytes prog))
+          (let ((old (gpu-program-moe-tmp-buf prog)) (nb (gpu-prog-alloc-raw-buf! prog need-mt 1)))
+            (set! (gpu-program-moe-tmp-buf prog) nb) (set! (gpu-program-moe-tmp-bytes prog) need-mt)
+            (when (fx>= old 0) (gpu-prog-free-buf! prog old))))
+        (let ((old-lin (gpu-program-last-plan-linear? prog)))
+          (dynamic-wind
+            void
+            (lambda ()
+              (for-each
+                (lambda (spec)
+                  (let ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec)))
+                    (set! (gpu-program-last-plan-linear? prog) lin?)
+                    (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-router-end lay0) bw 0 #f 0)
+                    (set! ncmp (fx+ ncmp 1))
+                    (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+                      (let* ((lay  (:- (vector-ref lays i) pre-wired-slab-layer))
+                             (dlo  (pre-wired-slab-layer-dense-lo lay))
+                             (dhi  (pre-wired-slab-layer-dense-hi lay))
+                             (last? (and lm-last? (fx= (fx+ i 1) nl)))
+                             (tend (if (fx= (fx+ i 1) nl) nops (pre-wired-slab-layer-router-end (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer)))))
+                        (when (fx< dlo dhi)
+                          (graph-tape-compile-or-patch-range! tenc dlo dhi bw 0 #f 0)
+                          (set! ncmp (fx+ ncmp 1)))
+                        (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) tend bw 0 last? 0)
+                        (set! ncmp (fx+ ncmp 1))
+                        ;; Pre-compile Single-CB superblock body sub-ranges `[0..gu-op)` & `[merge-lo..next-gu-op)`
+                        ;; plus `op-end = nops - 1` (`lm = #f`) for fused `ExactBitplaneLmHeadPruner.` so Turn 1 has ~0 tape misses!
+                        (when (fx= bw 1)
+                          (when (fx= i 0)
+                            (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-moe-gu-op lay) 1 0 #f 0)
+                            (set! ncmp (fx+ ncmp 1)))
+                          (if (fx< (fx+ i 1) nl)
+                            (let ((ngu (pre-wired-slab-layer-moe-gu-op (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer))))
+                              (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) ngu 1 0 #f 0)
+                              (set! ncmp (fx+ ncmp 1)))
+                            (when (fx> nops 1)
+                              (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) (fx- nops 1) 1 0 #f 0)
+                              (set! ncmp (fx+ ncmp 1)))))))))
+                '((1 #f #t) (1 #t #t) (16 #f #f) (32 #f #f) (64 #f #f))))
+            (lambda ()
+              (set! (gpu-program-last-plan-linear? prog) old-lin))))
+        ncmp))))
+
 (def (slot-prewarm-zero-recompile-tapes! prog tenc (c4-opt #f) (widths '(1 2 4 8))
                                          full-splitk?: (full-splitk? : :boolean := #t)
                                          pruner-enabled?: (pruner-enabled? : :boolean := #f)
@@ -171,7 +245,13 @@
         (lambda ()
           (let* ((saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
                  (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum))
-                 (cs32    (and (c4-rewriter-stack? c4-opt)
+                 (pdrv         (pre-wired-expert-slab-driver-for-prog prog)))
+            (if (and pdrv (eq? (wave-gov-prewarm-mode #t) 'prewired-subranges))
+              (let ((ncmp (%prewarm-prewired-moe-tapes! prog tenc pdrv)))
+                (set! (graph-tape-encoder-cache-hits tenc) (if preserve-stats? saved-hits 0))
+                (set! (graph-tape-encoder-cache-misses tenc) (if preserve-stats? saved-misses 0))
+                ncmp)
+              (let* ((cs32    (and (c4-rewriter-stack? c4-opt)
                                (c4-rewriter-stack-active-certified-super32 c4-opt)))
                  (mode-fn (and (certified-super32-bank? cs32)
                                (lambda (rlm? lin? bw pos-h th)
@@ -330,7 +410,7 @@
             ;; when running a post-upgrade quiescent prewarm (`preserve-stats? = #t`).
             (set! (graph-tape-encoder-cache-hits tenc) (if preserve-stats? saved-hits 0))
             (set! (graph-tape-encoder-cache-misses tenc) (if preserve-stats? saved-misses 0))
-            ncmp))) :fixnum))))
+            ncmp))))) :fixnum))))
 
 (def (%tape-cache-has-body-only? tenc (nops : :fixnum)) => :boolean
   (if (fx<= nops 1)

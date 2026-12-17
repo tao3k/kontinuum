@@ -48,8 +48,8 @@ package KontinuumIdwrSchemeAbiCore {
     }
 
     part def AotSchemeExpertAndFiberSchedulerLayer {
-        attribute expertPlannerModule : String = "runtime/decode/features/expert-planner/planner.ss";
-        attribute schedulersModule    : String = "runtime/decode/features/core-schedulers/schedulers.ss";
+        attribute expertPlannerModule : String = "runtime/wavefront/features/expert-planner/planner.ss";
+        attribute schedulersModule    : String = "runtime/wavefront/features/core-schedulers/schedulers.ss";
         attribute l2LdaAnalyticAlign  : Boolean = true;
         attribute fiberParallelBeam2  : Boolean = true;
         attribute o1HashRadixTtl      : Boolean = true;

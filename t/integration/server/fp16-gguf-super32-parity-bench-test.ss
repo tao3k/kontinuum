@@ -21,11 +21,11 @@
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
-        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :std/sync/atomic)
 
 (export fp16-gguf-super32-live-parity-bench-test)

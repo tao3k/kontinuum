@@ -16,7 +16,7 @@ package KontinuumDelcGeometricWaveHorizon {
          * partition DP, high-occupancy dual-weight SRAM tile calibration,
          * and context-depth-aware epistemic draft confidence fusion mounted
          * under Yuanxu Feature `(decode +geometric-wave-horizon)` in
-         * `runtime/decode/geometric-wave-horizon.ss` with strict
+         * `runtime/wavefront/geometric-wave-horizon.ss` with strict
          * `RUNTIME_IMPORTS_SERVER = 0`, `RAW_MUTEX_* = 0`, zero C/FFI, and
          * exact lossless greedy parity:
          *

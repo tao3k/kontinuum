@@ -26,7 +26,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
-        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine)
 
 (export
   ;; 1. Typed `final: #t` Hole-DAG Effect Payloads & Receipts

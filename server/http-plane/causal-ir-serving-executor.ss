@@ -17,7 +17,7 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  substrate-floor-gov?
                  substrate-floor-aux-track-binding)

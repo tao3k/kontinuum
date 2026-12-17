@@ -15,8 +15,8 @@
         :tao3k/kontinuum/profiles/inference/gemma-family
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
-        :tao3k/kontinuum/runtime/decode/expert-trigger
-        :tao3k/kontinuum/runtime/decode/expert-lazy-loader)
+        :tao3k/kontinuum/runtime/wavefront/expert-trigger
+        :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader)
 
 (export expert-base-core-and-ascent-pbt-test)
 

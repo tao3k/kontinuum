@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
-        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline)
 

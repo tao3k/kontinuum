@@ -16,7 +16,7 @@
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client
         :tao3k/kontinuum/server/delimited-control/control-plane
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))

@@ -8,7 +8,7 @@
   ],
   "main": "ics_splitk_collective_certified_super32_spec",
   "sources": [
-    "runtime/decode/certified-mimo-splitk-plan.ss"
+    "runtime/wavefront/certified-mimo-splitk-plan.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/certified-mimo-splitk-plan-pure-pbt-test.ss"

@@ -33,7 +33,7 @@
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store

@@ -11,9 +11,9 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
         :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
-        :tao3k/kontinuum/runtime/decode/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        :tao3k/kontinuum/runtime/decode/continuation-batch
+        :tao3k/kontinuum/runtime/wavefront/continuation-batch
         :std/sync/atomic)
 
 (export plas-cjk-test)

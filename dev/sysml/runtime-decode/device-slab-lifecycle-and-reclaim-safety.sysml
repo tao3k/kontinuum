@@ -5,7 +5,7 @@ package DeviceSlabLifecycleAndReclaimSafety {
   private import ScalarValues::*;
 
   requirement def AlignedDisjointSubAllocationReq {
-    doc /* `runtime/decode/features/device-slab/objects.ss` MUST allocate pairwise
+    doc /* `runtime/wavefront/features/device-slab/objects.ss` MUST allocate pairwise
          * disjoint aligned slices bounded within slab capacity under its leaf
          * completion gate and reject all allocations after backing reclaim. */
   }
@@ -18,7 +18,7 @@ package DeviceSlabLifecycleAndReclaimSafety {
 
   part def DeviceSlabLifecycleAuthority {
     attribute tier : String = "tier-5-runtime-decode-device-slab";
-    attribute sourceModule : String = "runtime/decode/features/device-slab/objects.ss";
+    attribute sourceModule : String = "runtime/wavefront/features/device-slab/objects.ss";
     attribute zeroUafViolations : Boolean = true;
     attribute zeroDoubleReclaimViolations : Boolean = true;
   }

@@ -9,7 +9,7 @@
         (only-in :clan/poo/object .@)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/evolution/objects)
 
 (export quiescent-catalog-swap-test)

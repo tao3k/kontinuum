@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure PBT for `runtime/decode/features/jacobi-lookahead/draft-federation-arbiter.ss`.
+;;; Pure PBT for `runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter.ss`.
 
 (import :std/test
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter)
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter)
 
 (export draft-federation-arbiter-pure-pbt-test)
 

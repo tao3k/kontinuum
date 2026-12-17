@@ -48,8 +48,8 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def +DEFAULT-MAX-HTTP-BODY-BYTES+ 1048576)
-(def +DEFAULT-MAX-TOKENS-CEILING+    32768)
+(def +DEFAULT-MAX-HTTP-BODY-BYTES+ 33554432)
+(def +DEFAULT-MAX-TOKENS-CEILING+    65536)
 
 (def (create-unified-route-dispatcher) => unified-route-dispatcher
   (make-unified-route-dispatcher

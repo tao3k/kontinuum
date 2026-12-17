@@ -13,7 +13,7 @@
 (import (only-in :clan/poo/object .@ .+ .call)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :clan/poo/type validate)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-lazy
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  substrate-sparse-expert-create-controller
@@ -24,10 +24,10 @@
         :tao3k/kontinuum/models/mtl-graph/chat-templates
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/inference/model-graph-contract
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         :std/sync/atomic)
 

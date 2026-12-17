@@ -14,7 +14,7 @@
 ;;;      `server_healthy_after_disconnect == 1`, `max_active_big == 1`, `Coordinator = 0 MB GPU`!
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config

@@ -9,8 +9,8 @@
 (import :std/test
         :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
         :tao3k/kontinuum/std/algorithms/depth-exit-waterfill-continuum-policy
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler
         :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
         :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway)

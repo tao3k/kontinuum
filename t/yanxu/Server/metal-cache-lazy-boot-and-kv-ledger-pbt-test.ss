@@ -15,17 +15,17 @@
         :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
         :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-span-bridge
-        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability

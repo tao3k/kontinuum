@@ -88,7 +88,10 @@
       (list 'option-persist-kv?      ProtoBool    #f)
       (list 'writeback-bytes         ProtoInteger 96)
       (list 'early-exit-layer        ProtoInteger 20)
-      (list 'emmu-adaptive-custody?  ProtoBool    #t))))
+      (list 'emmu-adaptive-custody?  ProtoBool    #t)
+      (list 'checkpoint-dir          ProtoString  "openjev-4b")
+      (list 'checkpoint-file         ProtoString  "backbone-mxfp4.gguf")
+      (list 'decision-head-file      ProtoString  "decision_head.safetensors"))))
 
 ;; Unified POO deployment topology & calibration policy (default: single-host).
 ;; Note: `rpc-opcode` is absent from `decision-router-single-host.json` (no slot defined).

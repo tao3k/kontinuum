@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unit & Adversarial Tests for ADR-0151 Pure-Scheme Fiber & SRFI-226
-;;; Delimited Continuation Batch Runtime (`runtime/decode/continuation-batch.ss`).
+;;; Delimited Continuation Batch Runtime (`runtime/wavefront/continuation-batch.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/ops/control-ops
-        :tao3k/kontinuum/runtime/decode/continuation-batch)
+        :tao3k/kontinuum/runtime/wavefront/continuation-batch)
 
 (export continuation-batch-test)
 

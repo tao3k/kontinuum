@@ -13,10 +13,10 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-lookahead-confinement-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-q4gpu-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
-        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-engine
+        :tao3k/kontinuum/runtime/wavefront/prewarm-egraph-autolock
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session)
 
 (export mcone-and-phase-c-pbt-test)

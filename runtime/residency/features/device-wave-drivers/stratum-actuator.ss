@@ -23,15 +23,15 @@
 (import :std/interface
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/concurrent-batch-server
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/concurrent-batch-server
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
-        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/scheduler
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-stratum/driver)
 
 (export
   (struct-out device-stratum-actuator)

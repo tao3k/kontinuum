@@ -15,7 +15,7 @@
 ;;;      post-compaction (zero-prefix, zero KV splice) hit across 5x deterministic runs.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-peer-client

@@ -11,7 +11,7 @@
 ;;;     2. Emits `KONTINUUM_OPENAI_SSE_READY` and serves `GET /health` immediately
 ;;;        while single-flight preloading the full route plane (`cli` + `http-sse`)
 ;;;        on a background thread (`atomic-box-get-or-init!`). In AOT binaries
-;;;        (`kontinuum.ss`), `(hash-key? __modules ...)` hits in O(1).
+;;;        (`kontinuum.ss`), the module provider registry hits lock-free in O(1).
 ;;;     3. Dispatches all routes through `http-sse`'s canonical handlers (zero
 ;;;        port re-bind, zero dropped connections, zero GPU imports in Coordinator).
 
@@ -19,29 +19,46 @@
         :std/sync/completion
         :std/encoding/json
         :std/cli/getopt
+        (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-get-or-init! atomic-box-take!)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile model-profile-checkpoint-relpath)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 bootstrap-serve-dynamic-config! active-serve-model-profile-ids)
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy +worker-pipe-arm-byte+)
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
+        :tao3k/kontinuum/server/idwr-mesh/worker-session
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/http-sse
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-os-port-processor-count host-process-command-line host-process-spawn)
+                 host-os-port-processor-count host-process-command-line host-process-spawn host-env-set!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
-                 host-storage-path-expand host-transport-open-tcp-server)
+                 host-file-info-type host-storage-directory-files host-storage-file-exists?
+                 host-storage-file-info host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 OK Internal-Server-Error
+                 host-http-server-make-static-mux host-http-server-start! host-http-server-stop!
+                 host-http-response-write! host-transport-localhost4 host-transport-inet-address)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
                  host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-displayln host-console-flush-stdout!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-default-loopback-address host-models-root host-port-close!
-                 host-port-read-subu8vector! host-port-write-subu8vector!))
+                 host-default-loopback-address host-models-root host-config-dir host-port-close!
+                 host-port-write-subu8vector!))
 
 (export
   parse-delimited-serve-args
+  make-bound-openai-sse-gateway!
   run-delimited-serve!
   main
   serve-fault-count
   reset-serve-fault-count!)
-
-(def +cli-mod+ "tao3k/kontinuum/server/delimited-control/cli")
 
 (def *serve-faults* (make-atomic-fxbox 0))
 (def (serve-fault-count) => :fixnum
@@ -56,83 +73,28 @@
   (atomic-fxbox-fetch-add! *serve-faults* 1 (memory-order relaxed))
   #f)
 
-(def (%ascii-downcase (s : :string)) => :string
-  (let* ((n (string-length s)) (out (make-string n)))
-    (do ((i 0 (fx+ i 1))) ((fx>= i n) out)
-      (string-set! out i (char-downcase (string-ref s i))))))
+(def (%send-fast-models! resp)
+  (let* ((ids (active-serve-model-profile-ids))
+         (items (map (lambda (pid)
+                       (hash ("id" (symbol->string pid))
+                             ("object" "model")
+                             ("owned_by" "kontinuum")
+                             ("profile_id" (symbol->string pid))))
+                     ids)))
+    (host-http-response-write!
+      resp OK
+      '(("Content-Type" . "application/json; charset=utf-8"))
+      (json->u8vector (hash ("object" "list") ("data" items))))))
 
-(def (%trim-l (s : :string)) => :string
-  (let ((n (string-length s)))
-    (let lp ((i 0))
-      (if (and (fx< i n) (or (char=? (string-ref s i) #\space) (char=? (string-ref s i) #\tab)))
-        (lp (fx+ i 1))
-        (substring s i n)))))
-
-(def (%read-exact-str conn (n : :fixnum)) => :string
-  (if (fx<= n 0)
-    ""
-    (let ((buf (make-u8vector n 0)))
-      (let lp ((got 0))
-        (if (fx>= got n)
-          (utf8->string buf)
-          (let ((k (host-port-read-subu8vector! buf got n conn)))
-            (if (or (not (fixnum? k)) (fx<= k 0))
-              (utf8->string (subu8vector buf 0 got))
-              (lp (fx+ got k)))))))))
-
-(def (%read-ascii-line conn)
-  (let lp ((acc '()))
-    (let ((b (read-u8 conn)))
-      (cond
-        ((eof-object? b)
-         (if (null? acc) #!eof (utf8->string (list->u8vector (reverse acc)))))
-        ((fx= b 10)
-         (let ((bytes (if (and (pair? acc) (fx= (car acc) 13)) (cdr acc) acc)))
-           (utf8->string (list->u8vector (reverse bytes)))))
-        (else (lp (cons b acc)))))))
-
-(def (%read-http-req conn)
-  (let ((rl (%read-ascii-line conn)))
-    (if (or (eof-object? rl) (not (string? rl)))
-      #f
-      (let ((req-line rl))
-        (let lp ((clen 0) (auth ""))
-          (let ((ln (%read-ascii-line conn)))
-            (cond
-              ((or (eof-object? ln) (not (string? ln)))
-               (list req-line "" auth))
-              ((fx= (string-length ln) 0)
-               (list req-line (%read-exact-str conn clen) auth))
-              (else
-               (let ((sl (%ascii-downcase ln)))
-                 (cond
-                   ((string-prefix? "content-length:" sl)
-                    (let ((v (string->number (%trim-l (substring ln 15 (string-length ln))))))
-                      (lp (if (and (fixnum? v) (fx>= v 0)) v clen) auth)))
-                   ((string-prefix? "authorization:" sl)
-                    (lp clen (%trim-l (substring ln 14 (string-length ln)))))
-                   (else (lp clen auth))))))))))))
-
-(def (%send-health! conn)
-  (let* ((body (json->string
-                 (hash ("status" "ok")
-                       ("coord_gpu_mb" 0)
-                       ("active_big_max" 1)
-                       ("hibernated" #f))))
-         (bu8  (string->utf8 body))
-         (hdr  (string->utf8
-                 (string-append
-                   "HTTP/1.1 200 OK\r\n"
-                   "Content-Type: application/json\r\n"
-                   "Content-Length: " (number->string (u8vector-length bu8)) "\r\n"
-                   "Connection: close\r\n\r\n"))))
-    (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
-    (host-port-write-subu8vector! bu8 0 (u8vector-length bu8) conn)
-    (force-output conn)))
-
-(def (%health-req? (rl : :string)) => :boolean
-  (or (string-prefix? "GET /health " rl)
-      (string-prefix? "GET /health?" rl)))
+(def (%send-fast-health! resp)
+  (host-http-response-write!
+    resp OK
+    '(("Content-Type" . "application/json; charset=utf-8"))
+    (json->u8vector
+      (hash ("status" "ok")
+            ("coord_gpu_mb" 0)
+            ("active_big_max" 1)
+            ("hibernated" #f)))))
 
 (def (%resolve-worker-bin raw)
   (if (and (string? raw) (string-suffix? "gxtest" raw))
@@ -153,8 +115,8 @@
                    (list p-opt "-e"
                          (string-append
                            "(begin "
-                           "(load-module \"tao3k/kontinuum/server/idwr-mesh/moe-worker-main\") "
-                           "((eval (quote tao3k/kontinuum/server/idwr-mesh/moe-worker-main#main)) \""
+                           "(load-module \"tao3k/kontinuum/server/idwr-mesh/worker-process\") "
+                           "((eval (quote tao3k/kontinuum/server/idwr-mesh/worker-process#main)) \""
                            (number->string wport) "\"))"))
                    (list p-opt "worker" (number->string wport)))))
     (host-process-spawn bin argv stdin?: #t stdout?: #t stderr?: #f)))
@@ -172,20 +134,104 @@
         (host-port-write-subu8vector! arm 0 1 proc)
         (force-output proc)))))
 
-(def (%load-gateway! hport wport worker-proc model-root g-arg q-arg)
-  (unless (hash-key? __modules +cli-mod+)
-    (load-module +cli-mod+))
-  (let* ((mk-bound!  (eval 'tao3k/kontinuum/server/delimited-control/cli#make-bound-openai-sse-gateway!))
-         (disp-conn! (eval 'tao3k/kontinuum/server/delimited-control/http-sse#dispatch-openai-sse-connection!))
-         (disp-req!  (eval 'tao3k/kontinuum/server/delimited-control/http-sse#dispatch-openai-sse-parsed-request!)))
-    (let-values (((gw sess close!) (mk-bound! hport wport worker-proc model-root g-arg q-arg)))
-      (vector gw disp-conn! disp-req! close! sess))))
+(def (%gguf-file? name)
+  (let ((n (string-length name)))
+    (and (fx> n 5)
+         (string=? (substring name (fx- n 5) n) ".gguf"))))
+
+(def (%discover-first-gguf-in-dir dir)
+  (and (string? dir)
+       (host-storage-file-exists? dir)
+       (eq? (host-file-info-type (host-storage-file-info dir)) 'directory)
+       ;; Deterministic lexicographic min selects shard `00001-of-NNNNN.gguf`
+       ;; (which owns `tokenizer.ggml.tokens`) regardless of filesystem `readdir` order.
+       (let lp ((entries (host-storage-directory-files dir)) (best #f))
+         (cond
+          ((null? entries) (and best (host-storage-path-expand best dir)))
+          ((%gguf-file? (car entries))
+           (let ((name (car entries)))
+             (lp (cdr entries) (if (or (not best) (string<? name best)) name best))))
+          (else (lp (cdr entries) best))))))
+
+(def (%discover-gguf-under-root root-dir match-substr)
+  (and (string? root-dir)
+       (host-storage-file-exists? root-dir)
+       (eq? (host-file-info-type (host-storage-file-info root-dir)) 'directory)
+       (let lp ((entries (host-storage-directory-files root-dir)))
+         (if (null? entries)
+           #f
+           (let* ((name (car entries))
+                  (sub  (host-storage-path-expand name root-dir))
+                  (hit  (and (or (not match-substr)
+                                 (str-find-sub (string-downcase name) match-substr))
+                             (%discover-first-gguf-in-dir sub))))
+             (or hit (lp (cdr entries))))))))
+
+(def (%make-lazy-gguf-tokenizer path)
+  (let ((tok-box (make-atomic-box #f)))
+    (values
+      (lambda ()
+        (atomic-box-get-or-init!
+          tok-box
+          (lambda ()
+            (unless (and (string? path) (host-storage-file-exists? path))
+              (error "delimited-serve: lazy tokenizer GGUF unavailable" path))
+            (open-gguf-bpe-tokenizer path))
+          gguf-tok-close!))
+      (lambda ()
+        (let ((t (atomic-box-take! tok-box)))
+          (when t
+            (gguf-tok-close! t)))))))
+
+(def (%resolve-active-profile-gguf-under-root model-root family-prefix)
+  (and (string? model-root)
+       (let lp ((xs (active-serve-model-profile-ids)))
+         (if (null? xs)
+           #f
+           (let* ((raw (car xs))
+                  (pid (cond ((symbol? raw) raw)
+                             ((string? raw) (string->symbol raw))
+                             (else #f)))
+                  (ps  (and pid (string-downcase (symbol->string pid)))))
+             (if (and ps (string-prefix? family-prefix ps))
+               (let* ((prof (resolve-model-profile pid))
+                      (rel  (and prof (model-profile-checkpoint-relpath prof)))
+                      (cand (and rel (host-storage-path-expand rel model-root))))
+                 (if (and cand (host-storage-file-exists? cand))
+                   cand
+                   (lp (cdr xs))))
+               (lp (cdr xs))))))))
+
+(def (make-bound-openai-sse-gateway! hport wport worker-proc model-root)
+  (let* ((g-path (or (%resolve-active-profile-gguf-under-root model-root "gemma")
+                     (%discover-gguf-under-root model-root "gemma")))
+         (q-path (or (%resolve-active-profile-gguf-under-root model-root "qwen")
+                     (%discover-gguf-under-root model-root "qwen"))))
+    (let-values (((tok-g close-tok-g!) (%make-lazy-gguf-tokenizer g-path))
+                 ((tok-q close-tok-q!) (%make-lazy-gguf-tokenizer q-path)))
+      (let* ((sess  (make-worker-session-controller wport))
+             (_     (begin
+                      (atomic-box-set! (.@ sess proc-box) worker-proc)
+                      (atomic-box-set! (.@ sess client-box) (make-remote-moe-worker-client wport (host-default-loopback-address)))
+                      (atomic-box-set! (.@ sess closed-box) #f)))
+             (plane (make-idwr-delimited-control-plane sess))
+             (gw    (attach-openai-sse-gateway-actors!
+                      (make-openai-sse-gateway hport sess plane tok-g tok-q)))
+             (close! (lambda ()
+                       (detach-openai-sse-gateway-actors! gw)
+                       (session-close! sess)
+                       (close-tok-g!)
+                       (close-tok-q!))))
+        (values gw sess close!)))))
+
+(def (%load-gateway! hport wport worker-proc model-root)
+  (let-values (((gw sess close!) (make-bound-openai-sse-gateway! hport wport worker-proc model-root)))
+    (vector gw dispatch-openai-sse-http-request! close! sess)))
 
 (def %serve-cli
   (getopt
+    (option 'config-dir "--config-dir" default: #f)
     (option 'model-root "--model-root" default: #f)
-    (option 'gemma-gguf "--gemma-gguf" default: #f)
-    (option 'qwen-gguf  "--qwen-gguf"  default: #f)
     (rest-arguments 'rest)))
 
 (def (parse-delimited-serve-args rest)
@@ -200,14 +246,16 @@
                           ((null? xs) 19440)
                           ((string->number (car xs)) => values)
                           (else (lp (cdr xs)))))))
+         (cdir      (or (hash-get opt 'config-dir) (host-config-dir)))
          (mroot     (or (hash-get opt 'model-root) (host-models-root))))
-    (values hport mroot (hash-get opt 'gemma-gguf) (hash-get opt 'qwen-gguf))))
+    (values hport cdir mroot)))
 
-(def (run-delimited-serve! (hport : :fixnum) (model-root : :string) g-arg q-arg)
+(def (run-delimited-serve! (hport : :fixnum) (config-dir : :string) (model-root : :string))
+  (host-env-set! "KONTINUUM_CONFIG_DIR" config-dir)
+  (bootstrap-serve-dynamic-config! config-dir)
   (let* ((wport       (fx+ hport 1))
          (worker-proc (%spawn-worker-proc! wport))
          (worker-rdy  (make-completion 'delimited-serve-worker-ready))
-         (run-box     (make-atomic-fxbox 1))
          (gw-box      (make-atomic-box #f))
          (gw-gate     (make-completion-fifo-gate 'delimited-serve-gw-load))
          (done-cmp    (make-completion 'delimited-serve-shutdown))
@@ -218,15 +266,46 @@
                    (or (atomic-box-ref gw-box (memory-order acquire))
                        (begin
                          (completion-wait! worker-rdy)
-                         (let ((loaded (%load-gateway! hport wport worker-proc model-root g-arg q-arg)))
+                         (let ((loaded (%load-gateway! hport wport worker-proc model-root)))
                            (atomic-box-set! gw-box loaded (memory-order release))
                            loaded)))))))
-         (srv         (host-transport-open-tcp-server
-                        (list port-number: hport
-                              local-address: (host-default-loopback-address)
-                              reuse-address: #t
-                              coalesce: #f)))
-         (accept-rdy  (make-completion 'delimited-serve-accept-ready)))
+         (handle-health!
+           (lambda (req resp)
+             (let ((full (atomic-box-ref gw-box (memory-order acquire))))
+               (if full
+                 ((vector-ref full 1) (vector-ref full 0) req resp)
+                 (%send-fast-health! resp)))))
+         (handle-models!
+           (lambda (req resp)
+             (let ((full (atomic-box-ref gw-box (memory-order acquire))))
+               (if full
+                 ((vector-ref full 1) (vector-ref full 0) req resp)
+                 (%send-fast-models! resp)))))
+         (handle-gateway!
+           (lambda (req resp)
+             (with-catch
+               (lambda (e)
+                 (%record-serve-fault! e)
+                 (let ((os (open-output-string)))
+                   (display-exception e os)
+                   (with-catch %record-serve-fault!
+                     (lambda ()
+                       (host-http-response-write!
+                         resp Internal-Server-Error
+                         '(("Content-Type" . "application/json; charset=utf-8"))
+                         (json->u8vector (hash ("error" (get-output-string os)))))))))
+               (lambda ()
+                 (let ((full (ensure-gw!)))
+                   ((vector-ref full 1) (vector-ref full 0) req resp))))))
+         (mux         (host-http-server-make-static-mux
+                        (list (cons "/health" handle-health!)
+                              (cons "/v1/models" handle-models!)
+                              (cons 'rest (cons "/" handle-gateway!)))))
+         (httpd       (host-http-server-start!
+                        mux: mux
+                        listen: (list (host-transport-inet-address host-transport-localhost4 hport))
+                        request-timeout-s: 60
+                        response-timeout-s: 600)))
     (try
       (host-thread-spawn/name 'delimited-serve-worker-arm
         (lambda ()
@@ -237,53 +316,6 @@
             (lambda ()
               (%await-worker-ready-and-arm! worker-proc)
               (completion-try-post! worker-rdy #t)))))
-      (host-thread-spawn/name (list 'kont-http-accept hport)
-        (lambda ()
-          (completion-try-post! accept-rdy #t)
-          (let lp ()
-            (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1)
-              (let ((conn (with-catch %record-serve-fault-false! (lambda () (read srv)))))
-                (when (and conn (port? conn))
-                  (let ((full (atomic-box-ref gw-box (memory-order acquire))))
-                    (if full
-                      ((vector-ref full 1) (vector-ref full 0) conn)
-                      (host-thread-spawn/name 'kont-http-req
-                        (lambda ()
-                          (let ((req (with-catch %record-serve-fault-false! (lambda () (%read-http-req conn)))))
-                            (cond
-                              ((not req)
-                               (with-catch %record-serve-fault! (lambda () (host-port-close! conn))))
-                              ((%health-req? (car req))
-                               (try
-                                 (%send-health! conn)
-                                 (finally
-                                   (with-catch %record-serve-fault! (lambda () (host-port-close! conn))))))
-                              (else
-                               (with-catch
-                                 (lambda (e)
-                                   (%record-serve-fault! e)
-                                   (let* ((os   (open-output-string))
-                                          (_    (display-exception e os))
-                                          (body (json->string (hash ("error" (get-output-string os)))))
-                                          (bu8  (string->utf8 body))
-                                          (hdr  (string->utf8
-                                                  (string-append
-                                                    "HTTP/1.1 500 Internal Server Error\r\n"
-                                                    "Content-Type: application/json\r\n"
-                                                    "Content-Length: " (number->string (u8vector-length bu8)) "\r\n"
-                                                    "Connection: close\r\n\r\n"))))
-                                     (with-catch %record-serve-fault!
-                                       (lambda ()
-                                         (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
-                                         (host-port-write-subu8vector! bu8 0 (u8vector-length bu8) conn)
-                                         (force-output conn)))
-                                     (with-catch %record-serve-fault! (lambda () (host-port-close! conn)))))
-                                 (lambda ()
-                                   (let ((f (ensure-gw!)))
-                                     ((vector-ref f 2) (vector-ref f 0) conn (car req) (cadr req) (caddr req)))))))))))))
-                (when (fx= (atomic-fxbox-ref run-box (memory-order acquire)) 1)
-                  (lp)))))))
-      (completion-wait! accept-rdy)
       (host-console-displayln "KONTINUUM_OPENAI_SSE_READY http://" (host-default-loopback-address) ":" hport " (0 MB GPU Coordinator)")
       (host-console-flush-stdout!)
       (host-thread-spawn/name 'coordinator-gateway-preload
@@ -292,14 +324,13 @@
             (lambda () (ensure-gw!)))))
       (completion-wait! done-cmp)
       (finally
-        (atomic-fxbox-set! run-box 0 (memory-order release))
-        (with-catch %record-serve-fault! (lambda () (host-port-close! srv)))
+        (with-catch %record-serve-fault! (lambda () (host-http-server-stop! httpd)))
         (let ((full (atomic-box-ref gw-box (memory-order acquire))))
           (if full
-            (with-catch %record-serve-fault! (lambda () ((vector-ref full 3))))
+            (with-catch %record-serve-fault! (lambda () ((vector-ref full 2))))
             (with-catch %record-serve-fault! (lambda () (host-port-close! worker-proc)))))))))
 
 (def (main . args)
   (let ((rest (if (and (pair? args) (string=? (car args) "serve")) (cdr args) args)))
-    (let-values (((hport model-root g-arg q-arg) (parse-delimited-serve-args rest)))
-      (run-delimited-serve! hport model-root g-arg q-arg))))
+    (let-values (((hport config-dir model-root) (parse-delimited-serve-args rest)))
+      (run-delimited-serve! hport config-dir model-root))))

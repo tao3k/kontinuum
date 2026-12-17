@@ -35,7 +35,8 @@
   ],
   "cpu-no-cast-dirs": [
     "std",
-    "runtime/decode",
+    "runtime/wavefront",
+    "runtime/epistemic-collapse",
     "runtime/emmu-kv",
     "server/idwr-mesh"
   ],

@@ -44,7 +44,7 @@
   stage-graph-amx-suite!)
 
 ;; Tier-1 `:clan/poo/mop` `GpuProgStagingCap.` facade docked downward by
-;; `runtime/decode/device-program` (single atomic validated slice publication;
+;; `runtime/wavefront/device-program` (single atomic validated slice publication;
 ;; zero torn writes and zero upward `runtime/` imports).
 (def (register-gpu-prog-staging-hooks! load-lib-fn reg-amx-fn)
   (register-gpu-prog-staging-capability!

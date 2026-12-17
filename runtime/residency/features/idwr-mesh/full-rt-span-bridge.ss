@@ -12,28 +12,36 @@
 
 (import :std/interface :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+                 start-span-kernel-supervisor! stop-span-kernel-supervisor!)
+        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec
+                 span-kernel-supervisor? execute-span-turn-actor! make-span-turn-request)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
                  +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy trace-jit-slot-scope-valid?)
-        "weight-wiring-scheduler.ss" "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-spine-slab-ledger.ss"
-        (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
+                 wave-gov-snapshot-kv-coherent? wave-gov-oopp-prefill-chunk-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog)
+        "weight-wiring-scheduler.ss" "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-spine-slab-ledger.ss" "slot-emmu-org-gql-bridge.ss"
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/device-program :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-free-owned! c4-rewriter-stack-active-certified-super32 rewriter-stack-upgrade-deferred-arena!)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank? certified-super32-bank-acknowledge-prefix-rewind!)
-        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
-        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/core
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-file-size)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current host-thread-join! host-thread-spawn/name)
@@ -89,7 +97,8 @@
    wiring
    actuator
    mimo-gdn-pool
-   spine-slab-ledger)
+   spine-slab-ledger
+   emmu-org-gql)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -101,7 +110,7 @@
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
-      (create-weight-wiring-state) #f #f (create-slot-spine-slab-ledger 16))))
+      (create-weight-wiring-state) #f #f (create-slot-spine-slab-ledger 16) (create-slot-emmu-org-gql-state))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -239,15 +248,15 @@
         (set! w.live-kv-rev '())
         (set! w.live-kv-len 0)
         (when w.span-sup
-          (let ((ops (atomic-box-ref %span-actor-ops-box (memory-order acquire))))
-            (when (and (vector? ops) ((vector-ref ops 0) w.span-sup))
-              (%full-rt-span-cleanup-step! "stop-span-sup" (lambda () ((vector-ref ops 2) w.span-sup)))))
+          (when (span-kernel-supervisor? w.span-sup)
+            (%full-rt-span-cleanup-step! "stop-span-sup" (lambda () (stop-span-kernel-supervisor! w.span-sup))))
           (set! w.span-sup #f))
         (when (c4-rewriter-stack? w.c4-stack)
           (let ((tenc (and w.rt (make-metal-tape-encoder (model-session-graph w.rt)))))
             (%full-rt-span-cleanup-step! "free-c4-stack" (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
           (set! w.c4-stack #f))
         (slot-spine-slab-ledger-clear! w.spine-slab-ledger)
+        (slot-emmu-org-gql-close! w.emmu-org-gql) (set! w.emmu-org-gql #f)
         (slot-natural-fork-release-pool! w.mimo-gdn-pool)
         (set! w.mimo-gdn-pool #f)
         (set! w.actuator #f)
@@ -305,17 +314,18 @@
              (clen      (length (full-rt-worker-ctx-prefix-pf-toks w)))
              (mt-len    (length (full-rt-worker-ctx-mt-pf-toks w)))
              (pf-ok?    (and (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
-                             (fx> clen 0)
+                             (wave-gov-snapshot-kv-coherent? live-ok? live-lcp clen)
                              (%frt-prefix? (full-rt-worker-ctx-prefix-pf-toks w) pids)))
              (mt-ok?    (and (fx>= (full-rt-worker-ctx-mt-slot-id w) 0)
-                             (fx> mt-len 0)
+                             (wave-gov-snapshot-kv-coherent? live-ok? live-lcp mt-len)
                              (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids))))
         (let-values (((reuse-strat reuse-len)
                       (full-rt-select-prefix-reuse-strategy
                         n-pids clen (and pf-ok? (fx= clen (fx- n-pids 1))) pf-ok?
                         mt-len mt-ok? live-ok? (full-rt-worker-ctx-live-kv-len w) live-lcp has-rec?)))
           (let* ((exact-sl? (eq? reuse-strat 'exact-slot)) (mt-sl? (eq? reuse-strat 'mt-slot))
-                 (live-ex?  (eq? reuse-strat 'live-exact)) (gqa-rw? (eq? reuse-strat 'gqa-rewind))
+                 (live-ex?  (eq? reuse-strat 'live-exact))
+                 (gqa-rw?   (and (eq? reuse-strat 'gqa-rewind) (not (gpu-prog-oopp-compacted? prog))))
                  (slot-ok?  (eq? reuse-strat 'prefix-slot)) (rl-slot (full-rt-worker-ctx-active-slot w))
                  (rl-ack    (full-rt-worker-ctx-prefix-evict-ack w))
                  (rl-evp?   (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b w) (memory-order acquire)) :fixnum) rl-ack)))
@@ -341,7 +351,9 @@
              (res
               (residency-wave-guard-execute!
                 (lambda ()
-                  (with-prefill-chunk-cap +dyadic-prefill-max-chunk+
+                  (with-prefill-chunk-cap
+                    (wave-gov-oopp-prefill-chunk-cap
+                      (and (pre-wired-expert-slab-driver-for-prog prog) #t) nominal? n-pids)
                     (lambda ()
                       (let ((pool (model-session-gdn-pool rt)))
                         (slot-spine-slab-ledger-maybe-spill-branch!
@@ -653,21 +665,6 @@
 (implement WaveActuatorIface idwr-metal-wave-actuator
   (exec-coalesced-wave! %idwr-act-wave!))
 
-(def +span-actor-mod+ "tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor")
-(def %span-actor-gate (make-completion-fifo-gate 'full-rt-span-actor-load))
-(def %span-actor-ops-box (make-atomic-box #f))
-(def (%ensure-span-actor-ops!)
-  (or (atomic-box-ref %span-actor-ops-box (memory-order acquire))
-      (with-completion-fifo-gate %span-actor-gate
-        (or (atomic-box-ref %span-actor-ops-box (memory-order acquire))
-            (begin (unless (hash-key? __modules +span-actor-mod+) (load-module +span-actor-mod+))
-                   (let ((ops (vector (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec#span-kernel-supervisor?)
-                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor#start-span-kernel-supervisor!)
-                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor#stop-span-kernel-supervisor!)
-                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec#execute-span-turn-actor!)
-                                      (eval 'tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec#make-span-turn-request))))
-                     (atomic-box-set! %span-actor-ops-box ops (memory-order release)) ops))))))
-
 (def (full-rt-worker-run-span-first-stream! (st : full-rt-worker-ctx)
                                             (bk : decode-backend)
                                             conn (seq : :fixnum)
@@ -676,11 +673,10 @@
                                             (wave-buf : :u8vector) (out-u8 : :u8vector)
                                             (rss0 : :fixnum) step-cnt-box
                                             (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum))
-  (let* ((sops  (%ensure-span-actor-ops!))
-         (rt    (full-rt-worker-ctx-rt st))
+  (let* ((rt    (full-rt-worker-ctx-rt st))
          (t-sp0 (host-clock-now-s))
          (sup   (or (full-rt-worker-ctx-span-sup st)
-                    (let ((s ((vector-ref sops 1))))
+                    (let ((s (start-span-kernel-supervisor!)))
                       (set! (full-rt-worker-ctx-span-sup st) s)
                       s)))
          (pids  (model-session-last-prompt-ids rt))
@@ -706,9 +702,9 @@
                      ""
                      (let ((pl (:- (model-session-decode-token->utf8! rt tid #f out-u8) :fixnum)))
                        (if (fx> pl 0) (utf8->string (subu8vector out-u8 0 pl)) "")))))
-         (rcpt  ((vector-ref sops 3)
+         (rcpt  (execute-span-turn-actor!
                   sup
-                  ((vector-ref sops 4)
+                  (make-span-turn-request
                     (string-append "idwr-" (number->string seq))
                     "idwr-metal" #t max-toks 1
                     (:- (model-session-next-input-tok rt) :fixnum)

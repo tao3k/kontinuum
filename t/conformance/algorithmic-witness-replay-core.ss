@@ -7,14 +7,14 @@
 
 (import "./witness-replay-common"
         :tao3k/kontinuum/std/algorithms/lowmem-asymmetric-silicon
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
         :tao3k/kontinuum/std/algorithms/epistemic-frontier-kernels
         :tao3k/kontinuum/reasoning/evidence/proto-slot-slab
         :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl
         :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
-        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
+        :tao3k/kontinuum/runtime/wavefront/prewarm-egraph-autolock
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/std/algorithms/reversible-epistemic-continuation
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse

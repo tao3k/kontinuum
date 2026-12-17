@@ -12,22 +12,22 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/types
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/interface gt.)
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/types
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/interface wfr.)
-        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/types
-        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/interface slda.)
-        :tao3k/kontinuum/runtime/decode/features/core-schedulers/types
-        :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers
-        :tao3k/kontinuum/runtime/decode/features/core-schedulers/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/core-schedulers/interface cs.)
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/types
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/interface gt.)
+        :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/types
+        :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/runtime
+        :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/interface wfr.)
+        :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/types
+        :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
+        :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/interface slda.)
+        :tao3k/kontinuum/runtime/wavefront/features/core-schedulers/types
+        :tao3k/kontinuum/runtime/wavefront/features/core-schedulers/schedulers
+        :tao3k/kontinuum/runtime/wavefront/features/core-schedulers/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/core-schedulers/interface cs.)
         :tao3k/kontinuum/runtime/emmu-kv/features/pingpong-lfu/types
         :tao3k/kontinuum/runtime/emmu-kv/features/pingpong-lfu/lfu
         :tao3k/kontinuum/runtime/emmu-kv/features/pingpong-lfu/objects
@@ -55,10 +55,10 @@
                => 'rejected)))
 
     (test-case "decode +wavefront-runtime and +spine-lda-wavefront feature contracts and L2 drift"
-      (check (equal? (.@ wfr.Feature requires) '(decode/expert-planner)) => #t)
+      (check (equal? (.@ wfr.Feature requires) '(wavefront/expert-planner)) => #t)
       (check (eq? (.@ DecodeWavefrontRuntimeExports feature) 'decode-wavefront-runtime) => #t)
       (check (WavefrontRuntimeIface? (.@ DecodeWavefrontRuntimeExports wavefront-runtime-iface)) => #t)
-      (check (equal? (.@ slda.Feature requires) '(decode/expert-planner decode/wavefront-runtime)) => #t)
+      (check (equal? (.@ slda.Feature requires) '(wavefront/expert-planner wavefront/wavefront-runtime)) => #t)
       (check (eq? (.@ DecodeSpineLdaWavefrontExports feature) 'decode-spine-lda-wavefront) => #t)
       (let ((iface (.@ DecodeSpineLdaWavefrontExports spine-lda-wavefront-iface)))
         (check (SpineLdaWavefrontIface? iface) => #t)

@@ -12,14 +12,14 @@
 
 (import :std/test
         (only-in :clan/poo/object .o .@)
-        :tao3k/kontinuum/runtime/decode/features/elastic-wavefront-moe/types
-        :tao3k/kontinuum/runtime/decode/features/elastic-wavefront-moe/moe
-        :tao3k/kontinuum/runtime/decode/features/elastic-wavefront-moe/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/elastic-wavefront-moe/interface ewm.)
-        :tao3k/kontinuum/runtime/decode/features/spine-migration/types
-        :tao3k/kontinuum/runtime/decode/features/spine-migration/migration
-        :tao3k/kontinuum/runtime/decode/features/spine-migration/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/spine-migration/interface smig.)
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/types
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/moe
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
+        :tao3k/kontinuum/runtime/wavefront/features/spine-migration/types
+        :tao3k/kontinuum/runtime/wavefront/features/spine-migration/migration
+        :tao3k/kontinuum/runtime/wavefront/features/spine-migration/objects
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/spine-migration/interface smig.)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/types
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/feedback
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/objects
@@ -58,7 +58,7 @@
   (test-suite "emmu-kv-feedback-packstore-scope-and-mmu-features-pbt-test"
     (test-case "decode +elastic-wavefront-moe feature contract and cosine similarity invariants"
       (check (equal? (.@ ewm.Feature requires)
-                     '(decode/expert-planner decode/wavefront-runtime decode/spine-lda-wavefront)) => #t)
+                     '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)) => #t)
       (check (eq? (.@ DecodeElasticWavefrontMoeExports feature) 'decode-elastic-wavefront-moe) => #t)
       (let* ((iface (.@ DecodeElasticWavefrontMoeExports elastic-wavefront-moe-iface))
              (a (f32vector 1.0 2.0 3.0 4.0))
@@ -69,7 +69,7 @@
         (check (ElasticWavefrontMoeIface-cosine-sim-milli iface a o) => 0)))
 
     (test-case "decode +spine-migration feature contract and migrator construction"
-      (check (equal? (.@ smig.Feature requires) '(decode/spine-lda-wavefront)) => #t)
+      (check (equal? (.@ smig.Feature requires) '(wavefront/spine-lda-wavefront)) => #t)
       (check (eq? (.@ DecodeSpineMigrationExports feature) 'decode-spine-migration) => #t)
       (let* ((iface (.@ DecodeSpineMigrationExports spine-migration-iface))
              (init-sp (vector (vector 0 1) (vector 2 3)))

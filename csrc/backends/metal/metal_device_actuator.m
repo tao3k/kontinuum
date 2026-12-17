@@ -23,6 +23,25 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+
+/* SDK-agnostic forward declarations for macOS 15+ `MTLResidencySet` so the
+ * blind Metal actuator compiles cleanly against both macOS 14 and 15+ SDKs
+ * while using O(1) queue-attached residency sets at runtime when available. */
+@protocol KontMTLResidencySetDescProto <NSObject>
+@property (nullable, copy, nonatomic) NSString *label;
+@property (nonatomic) NSUInteger initialCapacity;
+@end
+@protocol KontMTLResidencySetProto <NSObject>
+- (void)addAllocation:(id<MTLResource>)allocation;
+- (void)removeAllocation:(id<MTLResource>)allocation;
+- (void)removeAllAllocations;
+- (void)commit;
+@end
+@interface NSObject (KontMTLResidencyExt)
+- (nullable id<KontMTLResidencySetProto>)newResidencySetWithDescriptor:(id)desc error:(NSError **)err;
+- (void)addResidencySet:(id<KontMTLResidencySetProto>)residencySet;
+- (void)removeResidencySet:(id<KontMTLResidencySetProto>)residencySet;
+@end
 #include <dispatch/dispatch.h>
 #import <CommonCrypto/CommonDigest.h>
 #include "kont_gpu_device.h"
@@ -95,6 +114,11 @@ struct kont_gpu_device {
     id<MTLBinaryArchive> __strong         bin_archive;
     NSString * __strong                   bin_archive_path;
     int                                   bin_archive_dirty;
+#define KONT_RES_SHARDS 32u
+
+    id __strong                           weight_res_sets[KONT_RES_SHARDS];
+    int                                   weight_res_dirty[KONT_RES_SHARDS];
+    int                                   weight_res_enabled;
 
     kont_gpu_mmap_reg_t                  *mmaps;
     uint32_t                              n_mmaps;
@@ -327,6 +351,13 @@ static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
             d->weight_retire_epoch[w] <= d->completed_epoch) {
             uint32_t ci = d->weights[w].chunk;
             if (ci < d->n_chunks && d->chunk_dedicated[ci]) {
+                if (d->weight_res_enabled && d->mmap_chunks[ci]) {
+                    uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
+                    if (d->weight_res_sets[sh]) {
+                        [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] removeAllocation:d->mmap_chunks[ci]];
+                        d->weight_res_dirty[sh] = 1;
+                    }
+                }
                 d->mmap_chunks[ci]     = nil;
                 d->chunk_states[ci]    = KONT_SLOT_FREE;
                 d->chunk_dedicated[ci] = 0u;
@@ -770,6 +801,39 @@ kont_gpu_device_t *kont_gpu_dev_create(void) {
             return NULL;
         }
         memset([d->dummy_buf contents], 0, 4096u);
+        {
+            Class rdesc_cls = NSClassFromString(@"MTLResidencySetDescriptor");
+            if (rdesc_cls &&
+                [d->dev respondsToSelector:@selector(newResidencySetWithDescriptor:error:)] &&
+                [d->queue respondsToSelector:@selector(addResidencySet:)]) {
+                int all_ok = 1;
+                for (uint32_t sh = 0u; sh < KONT_RES_SHARDS; ++sh) {
+                    id<KontMTLResidencySetDescProto> rdesc = (id<KontMTLResidencySetDescProto>)[rdesc_cls new];
+                    rdesc.label = [NSString stringWithFormat:@"kont.weight_res_%u", sh];
+                    rdesc.initialCapacity = 64u;
+                    NSError *rerr = nil;
+                    id<KontMTLResidencySetProto> rset = [(id)d->dev newResidencySetWithDescriptor:rdesc error:&rerr];
+                    if (!rset) { all_ok = 0; break; }
+                    [rset commit];
+                    [(id)d->queue addResidencySet:rset];
+                    d->weight_res_sets[sh]  = rset;
+                    d->weight_res_dirty[sh] = 0;
+                }
+                if (all_ok) {
+                    d->weight_res_enabled = 1;
+                } else {
+                    for (uint32_t sh = 0u; sh < KONT_RES_SHARDS; ++sh) {
+                        if (d->weight_res_sets[sh]) {
+                            id<KontMTLResidencySetProto> rset = (id<KontMTLResidencySetProto>)d->weight_res_sets[sh];
+                            [(id)d->queue removeResidencySet:rset];
+                            d->weight_res_sets[sh]  = nil;
+                            d->weight_res_dirty[sh] = 0;
+                        }
+                    }
+                    d->weight_res_enabled = 0;
+                }
+            }
+        }
         dev_init_binary_archive(d);
         return d;
     }
@@ -780,6 +844,21 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
     @autoreleasepool {
         kont_gpu_dev_release_tickets(d);
         pthread_rwlock_wrlock(&d->lock);
+        if (d->weight_res_enabled) {
+            for (uint32_t sh = 0u; sh < KONT_RES_SHARDS; ++sh) {
+                if (d->weight_res_sets[sh]) {
+                    id<KontMTLResidencySetProto> rset = (id<KontMTLResidencySetProto>)d->weight_res_sets[sh];
+                    if (d->queue && [d->queue respondsToSelector:@selector(removeResidencySet:)]) {
+                        [(id)d->queue removeResidencySet:rset];
+                    }
+                    [rset removeAllAllocations];
+                    [rset commit];
+                    d->weight_res_sets[sh]  = nil;
+                    d->weight_res_dirty[sh] = 0;
+                }
+            }
+            d->weight_res_enabled = 0;
+        }
         for (uint32_t i = 0u; i < d->n_chunks; ++i) {
             d->mmap_chunks[i] = nil;
         }
@@ -884,6 +963,8 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
     }
 }
 
+static inline id<MTLBuffer> dev_resolve_handle_locked(kont_gpu_device_t *d, uint32_t handle, NSUInteger *out_off);
+
 int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                                      const char *file_path,
                                      uint64_t byte_off, uint64_t byte_len) {
@@ -892,6 +973,34 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
     const uint64_t dedicated_flag = (1ULL << 62);
     const uint64_t unbind_flag    = (1ULL << 61);
     const uint64_t mmap_only_flag = (1ULL << 60);
+    const uint64_t gpu_addr_flag  = (1ULL << 59);
+    /* Write resolved 64-bit GPU virtual address into a UMA table slot (`bit 59`). */
+    if ((byte_len & gpu_addr_flag) != 0ULL) {
+        uint32_t dst_bid  = (uint32_t)(byte_off >> 32);
+        uint32_t slot_idx = (uint32_t)(byte_off & 0xFFFFFFFFULL);
+        uint32_t src_hdl  = (uint32_t)(byte_len & 0xFFFFFFFFULL);
+        pthread_rwlock_rdlock(&d->lock);
+        if (dst_bid >= d->n_bufs || d->buf_states[dst_bid] != KONT_SLOT_LIVE || !d->bufs[dst_bid]) {
+            pthread_rwlock_unlock(&d->lock);
+            return -1;
+        }
+        id<MTLBuffer> dst = d->bufs[dst_bid];
+        void *ptr = [dst contents];
+        if (!ptr || ((uint64_t)slot_idx + 1ULL) * 8ULL > (uint64_t)dst.length) {
+            pthread_rwlock_unlock(&d->lock);
+            return -2;
+        }
+        uint64_t gaddr = 0ULL;
+        if (src_hdl != KONT_GPU_BUF_DUMMY) {
+            NSUInteger bo = 0u;
+            id<MTLBuffer> sb = dev_resolve_handle_locked(d, src_hdl, &bo);
+            if (!sb) { pthread_rwlock_unlock(&d->lock); return -3; }
+            gaddr = (uint64_t)[sb gpuAddress] + (uint64_t)bo;
+        }
+        ((uint64_t *)ptr)[slot_idx] = gaddr;
+        pthread_rwlock_unlock(&d->lock);
+        return 0;
+    }
     /* Epoch-quiesced unbind of a dedicated zero-copy weight handle (`bit 61`). */
     if ((byte_len & unbind_flag) != 0ULL) {
         uint32_t wid = (uint32_t)byte_off;
@@ -912,6 +1021,13 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                 d->weight_retire_epoch[wid] = d->submit_epoch;
                 d->chunk_states[ci]         = KONT_SLOT_QUARANTINED;
             } else {
+                if (d->weight_res_enabled && d->mmap_chunks[ci]) {
+                    uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
+                    if (d->weight_res_sets[sh]) {
+                        [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] removeAllocation:d->mmap_chunks[ci]];
+                        d->weight_res_dirty[sh] = 1;
+                    }
+                }
                 d->mmap_chunks[ci]          = nil;
                 d->chunk_states[ci]         = KONT_SLOT_FREE;
                 d->chunk_dedicated[ci]      = 0u;
@@ -1071,6 +1187,13 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
         d->mmap_chunks[ci]          = tb;
         d->chunk_states[ci]         = KONT_SLOT_LIVE;
         d->chunk_dedicated[ci]      = (uint8_t)is_dedicated;
+        if (is_dedicated && d->weight_res_enabled) {
+            uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
+            if (d->weight_res_sets[sh]) {
+                [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] addAllocation:tb];
+                d->weight_res_dirty[sh] = 1;
+            }
+        }
         d->chunk_mmaps[ci]          = (uint32_t)ri;
         d->weights[wid].chunk       = ci;
         d->weights[wid].off         = rel_off;
@@ -1414,6 +1537,13 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
             }
         }
 
+        if (n_dispatches == 0u) {
+            d->ticket_cbs[slot]    = nil;
+            d->ticket_active[slot] = 1u;
+            d->ticket_epochs[slot] = d->submit_epoch;
+            pthread_rwlock_unlock(&d->lock);
+            return slot;
+        }
         const kont_gpu_dispatch_t *ds = (const kont_gpu_dispatch_t *)tape_bytes;
         id<MTLCommandBuffer> cb = [d->queue commandBuffer];
         if (!cb) { pthread_rwlock_unlock(&d->lock); return -7; }
@@ -1450,6 +1580,33 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                     id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
                     [bl fillBuffer:db range:NSMakeRange(doff, sz) value:0];
                     [bl endEncoding];
+                }
+                continue;
+            }
+            if (c->kind == KONT_GPU_DISP_USE_WEIGHTS) {
+                if (d->weight_res_enabled) {
+                    for (uint32_t sh = 0u; sh < KONT_RES_SHARDS; ++sh) {
+                        if (d->weight_res_dirty[sh] && d->weight_res_sets[sh]) {
+                            [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] commit];
+                            d->weight_res_dirty[sh] = 0;
+                        }
+                    }
+                    continue;
+                }
+                if (!enc) enc = [cb computeCommandEncoder];
+                __unsafe_unretained id<MTLResource> batch[256];
+                NSUInteger nb_use = 0u;
+                for (uint32_t ci = 0u; ci < d->n_chunks; ++ci) {
+                    if (d->chunk_states[ci] == KONT_SLOT_LIVE && d->chunk_dedicated[ci] && d->mmap_chunks[ci]) {
+                        batch[nb_use++] = d->mmap_chunks[ci];
+                        if (nb_use == 256u) {
+                            [enc useResources:batch count:nb_use usage:MTLResourceUsageRead];
+                            nb_use = 0u;
+                        }
+                    }
+                }
+                if (nb_use > 0u) {
+                    [enc useResources:batch count:nb_use usage:MTLResourceUsageRead];
                 }
                 continue;
             }
@@ -1509,9 +1666,13 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
 int32_t kont_gpu_dev_poll_ticket(kont_gpu_device_t *d, int32_t ticket) {
     if (!d || ticket < 0) return -1;
     pthread_rwlock_rdlock(&d->lock);
-    if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket] || !d->ticket_cbs[ticket]) {
+    if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket]) {
         pthread_rwlock_unlock(&d->lock);
         return -1;
+    }
+    if (!d->ticket_cbs[ticket]) {
+        pthread_rwlock_unlock(&d->lock);
+        return 1;
     }
     MTLCommandBufferStatus st = d->ticket_cbs[ticket].status;
     pthread_rwlock_unlock(&d->lock);
@@ -1525,12 +1686,21 @@ int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
     @autoreleasepool {
         id<MTLCommandBuffer> cb = nil;
         pthread_rwlock_rdlock(&d->lock);
-        if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket] || !d->ticket_cbs[ticket]) {
+        if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket]) {
             pthread_rwlock_unlock(&d->lock);
             return -1;
         }
         cb = d->ticket_cbs[ticket];
         pthread_rwlock_unlock(&d->lock);
+        if (!cb) {
+            pthread_rwlock_wrlock(&d->lock);
+            if ((uint32_t)ticket < d->cap_tickets && d->ticket_active[ticket] && !d->ticket_cbs[ticket]) {
+                d->ticket_active[ticket] = 0u;
+                d->ticket_epochs[ticket] = 0ULL;
+            }
+            pthread_rwlock_unlock(&d->lock);
+            return 0;
+        }
 
         /* Wait strictly outside structural rwlock */
         if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
@@ -1557,16 +1727,31 @@ void kont_gpu_dev_release_tickets(kont_gpu_device_t *d) {
         for (;;) {
             id<MTLCommandBuffer> cb = nil;
             uint32_t found = 0u;
+            int has_empty = 0;
             pthread_rwlock_rdlock(&d->lock);
             for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
-                if (d->ticket_active[k] && d->ticket_cbs[k]) {
+                if (d->ticket_active[k] && !d->ticket_cbs[k]) {
+                    has_empty = 1;
+                } else if (d->ticket_active[k] && d->ticket_cbs[k]) {
                     cb = d->ticket_cbs[k];
                     found = k;
                     break;
                 }
             }
             pthread_rwlock_unlock(&d->lock);
-            if (!cb) break;
+            if (!cb) {
+                if (has_empty) {
+                    pthread_rwlock_wrlock(&d->lock);
+                    for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
+                        if (d->ticket_active[k] && !d->ticket_cbs[k]) {
+                            d->ticket_active[k] = 0u;
+                            d->ticket_epochs[k] = 0ULL;
+                        }
+                    }
+                    pthread_rwlock_unlock(&d->lock);
+                }
+                break;
+            }
             if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
             pthread_rwlock_wrlock(&d->lock);
             if (found < d->cap_tickets && d->ticket_cbs[found] == cb) {

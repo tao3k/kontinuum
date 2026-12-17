@@ -30,15 +30,15 @@
                  f32->u32-bits u32s->u8v-le pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/super-topm-rewriter
-        :tao3k/kontinuum/runtime/decode/mimo-flash-rewriter
-        :tao3k/kontinuum/runtime/decode/mimo-sparse-topm-driver
-        :tao3k/kontinuum/runtime/decode/holographic-router-tap
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/super-topm-rewriter
+        :tao3k/kontinuum/runtime/wavefront/mimo-flash-rewriter
+        :tao3k/kontinuum/runtime/wavefront/mimo-sparse-topm-driver
+        :tao3k/kontinuum/runtime/wavefront/holographic-router-tap
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
         :tao3k/kontinuum/runtime/residency/epistemic-chat-mimo-flash)
 
 (export mimo-sparse-topm-silicon-test)

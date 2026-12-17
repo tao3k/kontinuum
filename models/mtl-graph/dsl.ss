@@ -25,22 +25,22 @@
                  make-decision-head-model-session-capability register-decision-head-model-session-capability!)
         (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease
                  with-acquired-model-uma-lease host-uma-release-model-lease!)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-                 c-kont-tok-load c-kont-tok-destroy c-kont-tok-encode-into-s32 c-kont-tok-decode-piece-into-u8)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-lazy
+        (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
+                 tok-load tok-destroy! tok-encode-into-s32! tok-decode-piece-into-u8!)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
-        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/per-expert-sliced-driver
-        :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+        :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/per-expert-sliced-driver
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
-        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+        (only-in :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         :tao3k/kontinuum/models/mtl-graph/session-lineage)
 
@@ -75,7 +75,7 @@
 (def current-enable-thinking? (make-parameter #t))
 (def *prefill-chunk-size* (make-parameter 2048))
 (def (with-prefill-chunk-cap cap thunk)
-  (parameterize ((*prefill-chunk-size* (max 1 (min 64 cap)))) (thunk)))
+  (parameterize ((*prefill-chunk-size* (max 1 (min 2048 cap)))) (thunk)))
 
 (def (mg-meta-str store key (default-val ""))
   (gguf-mmap-store-meta-str store key default-val))
@@ -137,7 +137,7 @@
 (def (mg-tok-encode-list tok text)
   (if (or (not (string? text)) (= (string-length text) 0)) '()
     (let* ((cap (max 64 (+ (* 4 (string-length text)) 32))) (buf (make-s32vector cap 0))
-           (n (c-kont-tok-encode-into-s32 tok text buf cap)))
+           (n (tok-encode-into-s32! tok text buf cap)))
       (if (<= n 0) '()
         (let lp ((i 0) (acc '())) (if (>= i n) (reverse acc) (lp (+ i 1) (cons (s32vector-ref buf i) acc))))))))
 
@@ -240,7 +240,7 @@
 (def (%make-raw-piece-decoder tok clean-bytes-fn)
   (let ((raw-tmp (make-u8vector 256 0)))
     (lambda (tid out-u8)
-      (let ((rlen (c-kont-tok-decode-piece-into-u8 tok tid raw-tmp)))
+      (let ((rlen (tok-decode-piece-into-u8! tok tid raw-tmp)))
         (if (<= rlen 0)
           0
           (if clean-bytes-fn
@@ -264,7 +264,7 @@
                      (reverse acc)
                      (let* ((id   (car xs))
                             (rlen (if (and (fixnum? id) (fx>= id 0))
-                                    (c-kont-tok-decode-piece-into-u8 tok id tmp)
+                                    (tok-decode-piece-into-u8! tok id tmp)
                                     0))
                             (p1?  (and (fx= rlen 1)
                                        (let ((b (u8vector-ref tmp 0)))
@@ -285,9 +285,9 @@
                               (hash-get (atomic-box-ref +model-arch-registry-box+ (memory-order acquire)) arch))))
             (unless builder (gguf-mmap-store-close! store)
               (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
-            (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path))) (g (gpu-prog-create store max-seq-len)))
+            (let ((tok (tok-load (or tok-gguf-path gguf-path))) (g (gpu-prog-create store max-seq-len)))
               (unless (and tok g)
-                (when tok (c-kont-tok-destroy tok)) (when g (gpu-prog-close! g)) (gguf-mmap-store-close! store)
+                (when tok (tok-destroy! tok)) (when g (gpu-prog-close! g)) (gguf-mmap-store-close! store)
                 (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
               (.call (active-graph-pipeline-profile) .stage-libraries! g)
               (let* ((use-pool? (and req-sliced? (gguf-header-requests-pre-wired-pool? gguf-path)))
@@ -330,7 +330,7 @@
       (when pool (concurrent-table-delete! +session-gdn-pools+ sess) (gdn-pool-drain-tickets! pool)))
     (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
       (when mtp ((vector-ref mtp 3)) (vector-set! sess 13 #f)))
-    (when (vector-ref sess 3) (c-kont-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
+    (when (vector-ref sess 3) (tok-destroy! (vector-ref sess 3)) (vector-set! sess 3 #f))
     (when (vector-ref sess 2)
       (let ((p (pre-wired-expert-slab-driver-for-prog (vector-ref sess 2)))) (when p (pre-wired-expert-slab-driver-close! p)))
       (let ((d (per-expert-sliced-driver-for-prog (vector-ref sess 2)))) (when d (per-expert-sliced-driver-close! d)))
@@ -387,7 +387,7 @@
     (if is-eos?
       (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
       (let* ((raw-buf (make-u8vector 256 0))
-             (raw-len (c-kont-tok-decode-piece-into-u8 tok tok-id raw-buf)))
+             (raw-len (tok-decode-piece-into-u8! tok tok-id raw-buf)))
         (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
           (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))
 
@@ -636,13 +636,28 @@
         n))))
 
 (def (model-session-continue-encoded-with-anchor! sess pids start-pos anchor-len (snap-hook #f))
-  (let* ((g (vector-ref sess 2))
-         (n (if (list? pids) (length pids) 0)))
-    (if (<= n 0)
+  (let* ((g       (vector-ref sess 2))
+         (max-seq (gpu-prog-max-seq g))
+         (cap     (max 64 (- max-seq 64)))
+         (raw-n   (if (list? pids) (length pids) 0)))
+    (if (<= raw-n 0)
       (values -3 0)
-      (let* ((st  (if (and (> start-pos 0) (< start-pos n) (= (gpu-prog-pos g) start-pos))
+      (let* ((over? (> raw-n cap))
+             (eff-pids (if (not over?)
+                         pids
+                         ;; Preserve Stratum-0 prefix (first 64 toks) + most recent focal tail within `cap`
+                         (let* ((head-k (min 64 (quotient cap 4)))
+                                (tail-k (- cap head-k))
+                                (drop-k (- raw-n tail-k)))
+                           (append
+                             (let lp ((xs pids) (k head-k) (acc '()))
+                               (if (or (<= k 0) (null? xs)) (reverse acc) (lp (cdr xs) (- k 1) (cons (car xs) acc))))
+                             (let dr ((xs pids) (d drop-k))
+                               (if (or (<= d 0) (null? xs)) xs (dr (cdr xs) (- d 1))))))))
+             (n   (length eff-pids))
+             (st  (if (and (not over?) (> start-pos 0) (< start-pos n) (= (gpu-prog-pos g) start-pos))
                     start-pos 0))
-             (anc (max st (min (- n 1) anchor-len)))
+             (anc (max st (min (- n 1) (if over? (- n 1) anchor-len))))
              (tot (- n 1))
              (take-range
                (lambda (xs lo hi)
@@ -654,15 +669,15 @@
         (when (= st 0)
           (model-session-reset! sess)
           (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
-            (when mtp ((vector-ref mtp 2) pids))))
+            (when mtp ((vector-ref mtp 2) eff-pids))))
         (when (> anc st)
-          (model-session-prefill-delta! sess (take-range pids st anc) tot))
+          (model-session-prefill-delta! sess (take-range eff-pids st anc) tot))
         (when (and snap-hook (= (gpu-prog-pos g) anc))
           (snap-hook))
         (when (> tot anc)
-          (model-session-prefill-delta! sess (take-range pids anc tot) tot))
-        (vector-set! sess 12 pids)
-        (vector-set! sess 7 (list-ref pids (- n 1)))
+          (model-session-prefill-delta! sess (take-range eff-pids anc tot) tot))
+        (vector-set! sess 12 eff-pids)
+        (vector-set! sess 7 (list-ref eff-pids (- n 1)))
         (vector-set! sess 8 #t)
         (vector-set! sess 9 #f)
         (u32vector-set! (vector-ref sess 11) 0 0)
@@ -728,7 +743,7 @@
           (if is-eos?
             (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
             (let* ((raw-buf (if sc (vector-ref sc 4) (make-u8vector 256 0)))
-                   (raw-len (c-kont-tok-decode-piece-into-u8 tok next-tok raw-buf)))
+                   (raw-len (tok-decode-piece-into-u8! tok next-tok raw-buf)))
               (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
                 (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))))))
 

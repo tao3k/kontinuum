@@ -10,7 +10,7 @@
   "main": "prewarm_egraph_autolock",
   "maxSteps": 25,
   "sources": [
-    "runtime/decode/prewarm-egraph-autolock.ss"
+    "runtime/wavefront/prewarm-egraph-autolock.ss"
   ],
   "implArgs": [
     "t/conformance/prewarm-egraph-autolock-itf-conformance.ss"

@@ -24,6 +24,7 @@
         :std/log
         :std/time/timeout
         :std/net/address
+        :std/net/url
         :std/net/http/server
         (only-in :std/crypto/random random-bytes)
         (only-in :clan/poo/object .def .o .@ .mix)
@@ -36,12 +37,13 @@
   ;; HTTP Status Constants & Status Code Extractor
   OK Created No-Content
   Bad-Request Unauthorized Forbidden Not-Found Method-Not-Allowed
-  Conflict
+  Conflict Request-Entity-Too-Large
   Internal-Server-Error Service-Unavailable Gateway-Timeout
   host-http-status-code
   host-http-status-valid?
   host-http-start-bounds-valid?
   host-http-port-sealed?
+  host-http-status-from-string
   ;; Slice #11: HostHttpServerCap. (`host.http-server`)
   HostHttpServerContract HostHttpServerCap. PosixHostHttpServerCap.
   make-host-http-server-capability
@@ -56,66 +58,38 @@
   host-http-server-make-quiet-log-sink
   host-http-server-start!
   host-http-server-stop!
-  host-http-request-body
-  host-http-response-write!
-  host-http-response-begin!
+  host-http-request-body host-http-request-method host-http-request-target
+  host-http-request-header host-http-request-read-body-utf8
+  host-http-response-write! host-http-response-begin!
   ;; Hermetic HTTP Request / Response / Server Inspection & Dispatch
-  make-hermetic-http-request
-  hermetic-http-request?
-  hermetic-http-request-method
-  hermetic-http-request-path
-  hermetic-http-request-headers
-  make-hermetic-http-response
-  hermetic-http-response?
-  hermetic-http-response-status
-  hermetic-http-response-headers
-  hermetic-http-response-body
-  hermetic-http-response-body-string
-  hermetic-http-mux?
-  hermetic-http-server?
-  hermetic-http-server-listen
-  hermetic-http-server-stopped?
-  hermetic-http-server-dispatch!
-  hermetic-http-server-active-count
+  make-hermetic-http-request hermetic-http-request?
+  hermetic-http-request-method hermetic-http-request-path hermetic-http-request-headers
+  make-hermetic-http-response hermetic-http-response?
+  hermetic-http-response-status hermetic-http-response-headers
+  hermetic-http-response-body hermetic-http-response-body-string
+  hermetic-http-mux? hermetic-http-server?
+  hermetic-http-server-listen hermetic-http-server-stopped?
+  hermetic-http-server-dispatch! hermetic-http-server-active-count
   ;; Network Address Isolation (`:std/net/address` sole port facade)
-  Address
-  host-transport-localhost4
-  host-transport-ip4-address
-  host-transport-inet-address
-  host-transport-inet-address-port
-  host-transport-string->address
-  host-transport-address->string
-  make-hermetic-stream-socket
-  hermetic-stream-socket?
-  make-hermetic-server-socket
-  hermetic-server-socket?
-  host-transport-socket-reader
-  host-transport-socket-writer
-  host-transport-server-socket-accept
-  host-transport-server-socket-address
+  Address host-transport-localhost4 host-transport-ip4-address
+  host-transport-inet-address host-transport-inet-address-port
+  host-transport-string->address host-transport-address->string
+  make-hermetic-stream-socket hermetic-stream-socket?
+  make-hermetic-server-socket hermetic-server-socket?
+  host-transport-socket-reader host-transport-socket-writer
+  host-transport-server-socket-accept host-transport-server-socket-address
   host-transport-socket-close!
   ;; Pure-Scheme Hermetic Stream / Buffered I/O & 10 Polymorphic `:std/io` Ops
-  make-hermetic-stream-reader
-  hermetic-stream-reader?
-  make-hermetic-stream-writer
-  hermetic-stream-writer?
-  hermetic-stream-writer-bytes
-  hermetic-stream-writer-closed?
-  make-hermetic-buffered-reader
-  hermetic-buffered-reader?
-  make-hermetic-buffered-writer
-  hermetic-buffered-writer?
-  hermetic-buffered-writer-bytes
-  hermetic-buffered-writer-flushes
-  host-transport-reader-read
-  host-transport-writer-write
-  host-transport-writer-close!
-  host-transport-open-buffered-reader
-  host-transport-open-buffered-writer
-  host-transport-buffered-reader-peek-u8
-  host-transport-buffered-reader-read-line-utf8
-  host-transport-buffered-writer-write
-  host-transport-buffered-writer-write-string-utf8
+  make-hermetic-stream-reader hermetic-stream-reader?
+  make-hermetic-stream-writer hermetic-stream-writer?
+  hermetic-stream-writer-bytes hermetic-stream-writer-closed?
+  make-hermetic-buffered-reader hermetic-buffered-reader?
+  make-hermetic-buffered-writer hermetic-buffered-writer?
+  hermetic-buffered-writer-bytes hermetic-buffered-writer-flushes
+  host-transport-reader-read host-transport-writer-write host-transport-writer-close!
+  host-transport-open-buffered-reader host-transport-open-buffered-writer
+  host-transport-buffered-reader-peek-u8 host-transport-buffered-reader-read-line-utf8
+  host-transport-buffered-writer-write host-transport-buffered-writer-write-string-utf8
   host-transport-buffered-writer-flush!
   ;; Slice #12: HostEntropyCap. (`host.entropy`)
   HostEntropyContract HostEntropyCap. OsHostEntropyCap.
@@ -155,6 +129,16 @@
 (def +%hermetic-http-plain-hdrs+ '(("Content-Type" . "text/plain")))
 (def +%hermetic-http-stopped-u8+ (string->utf8 "hermetic-http-server stopped"))
 (def +%hermetic-http-not-found-u8+ (string->utf8 "not found"))
+
+(def (host-http-status-from-string (s : :string)) => Status
+  (let ((v (and (fx>= (string-length s) 3) (string->number (substring s 0 3)))))
+    (case v
+      ((200) OK) ((201) Created) ((204) No-Content)
+      ((400) Bad-Request) ((401) Unauthorized) ((403) Forbidden)
+      ((404) Not-Found) ((405) Method-Not-Allowed) ((409) Conflict)
+      ((413) Request-Entity-Too-Large) ((500) Internal-Server-Error)
+      ((503) Service-Unavailable) ((504) Gateway-Timeout)
+      (else Internal-Server-Error))))
 
 ;; ── Quiet POSIX HTTP LogSink (Isolated Inside Tier-1 Port) ─────────────────
 
@@ -245,6 +229,45 @@
     (:- (open-buffered-reader (%hermetic-http-request-body-u8 req)) BufferedReader)
     (:- (Request-body req) BufferedReader)))
 
+(def (host-http-request-method req) => :string
+  (if (%hermetic-http-request? req)
+    (:- (%hermetic-http-request-method req) :string)
+    (:- (Request-method req) :string)))
+
+(def (host-http-request-target req) => :string
+  (if (%hermetic-http-request? req)
+    (:- (%hermetic-http-request-path req) :string)
+    (let* ((u (Request-url req))
+           (p (:- (URL-path u) :string))
+           (q (URL-query u)))
+      (if (and (string? q) (fx> (string-length q) 0))
+        (string-append p "?" (:- q :string))
+        p))))
+
+(def (host-http-request-header req (name : :string) (default-val : :string := "")) => :string
+  (let ((hdrs (if (%hermetic-http-request? req)
+                (%hermetic-http-request-headers req)
+                (Request-headers req))))
+    (let lp ((xs hdrs))
+      (cond
+        ((null? xs) default-val)
+        ((and (pair? (car xs)) (string? (caar xs)) (string-ci=? (caar xs) name) (string? (cdar xs)))
+         (:- (cdar xs) :string))
+        (else (lp (cdr xs)))))))
+
+(def (host-http-request-read-body-utf8 req (max-bytes : :fixnum := 16777216)) => :string
+  (let ((br  (host-http-request-body req))
+        (cap (fx+ (fxmax 0 max-bytes) 1))
+        (buf (make-u8vector 4096 0)))
+    (let lp ((chunks '()) (total 0))
+      (if (fx>= total cap)
+        (utf8->string (apply u8vector-append (reverse chunks)))
+        (let* ((want (fxmin 4096 (fx- cap total)))
+               (n    (BufferedReader-read br buf 0 want 0)))
+          (if (or (not (fixnum? n)) (fx<= n 0))
+            (if (null? chunks) "" (utf8->string (apply u8vector-append (reverse chunks))))
+            (lp (cons (subu8vector buf 0 n) chunks) (fx+ total n))))))))
+
 (def (host-http-response-write! resp status (headers : :list) (body-u8 : :u8vector)) => :void
   (if (%hermetic-http-response? resp)
     (begin
@@ -281,13 +304,14 @@
   (let lp ((xs routes) (args '()))
     (if (null? xs)
       (apply new-static-mux (reverse args))
-      (let* ((entry (car xs))
-             (path  (car entry))
-             (fn    (cdr entry)))
-        (lp (cdr xs)
-            (cons (new-closure-handler fn)
-                  (cons path
-                        (cons path: args))))))))
+      (let ((entry (car xs)))
+        (if (and (pair? entry) (eq? (car entry) 'rest) (pair? (cdr entry)))
+          (lp (cdr xs)
+              (cons (new-closure-handler (cddr entry))
+                    (cons (cadr entry) (cons rest: args))))
+          (lp (cdr xs)
+              (cons (new-closure-handler (cdr entry))
+                    (cons (car entry) (cons path: args)))))))))
 
 (def (%posix-http-start-server! mux listen log-sink max-conns req-to-s resp-to-s)
   (let ((httpd (new-http-server
@@ -379,6 +403,29 @@
 (def (hermetic-http-server-active-count cap) => :fixnum
   (:- (atomic-fxbox-ref (.@ cap active-servers-box) (memory-order acquire)) :fixnum))
 
+(def (%hermetic-strip-query (target : :string)) => :string
+  (let ((n (string-length target)))
+    (let lp ((i 0))
+      (cond ((fx>= i n) target)
+            ((char=? (string-ref target i) #\?) (substring target 0 i))
+            (else (lp (fx+ i 1)))))))
+
+(def (%hermetic-route-handler (routes : :list) (req-path : :string))
+  (or (let exact ((xs routes))
+        (cond ((null? xs) #f)
+              ((and (pair? (car xs)) (string? (caar xs)) (string=? (caar xs) req-path)) (cdar xs))
+              (else (exact (cdr xs)))))
+      (let rest-lp ((xs routes))
+        (cond ((null? xs) #f)
+              ((and (pair? (car xs)) (eq? (caar xs) 'rest) (pair? (cdar xs)))
+               (let* ((pfx (cadar xs))
+                      (pl  (string-length pfx))
+                      (p/  (if (or (fx= pl 0) (char=? (string-ref pfx (fx- pl 1)) #\/)) pfx (string-append pfx "/"))))
+                 (if (or (string=? req-path pfx) (string-prefix? p/ req-path))
+                   (cddar xs)
+                   (rest-lp (cdr xs)))))
+              (else (rest-lp (cdr xs)))))))
+
 (def (hermetic-http-server-dispatch! (srv : hermetic-http-server)
                                      (method : :string)
                                      (path : :string)
@@ -394,8 +441,10 @@
        resp)
       (else
        (let* ((mux     (hermetic-http-server-mux srv))
+              (clean-p (%hermetic-strip-query path))
               (handler (and (hermetic-http-mux? mux)
-                            (hash-get (hermetic-http-mux-route-table mux) path))))
+                            (or (hash-get (hermetic-http-mux-route-table mux) clean-p)
+                                (%hermetic-route-handler (hermetic-http-mux-routes mux) clean-p)))))
          (if (not handler)
            (begin
              (host-http-response-write! resp Not-Found
@@ -581,65 +630,38 @@
 
 (def (host-transport-socket-close! sock) => :void
   (cond
-    ((%hermetic-stream-socket? sock)
-     (atomic-box-set! (%hermetic-stream-socket-closed?-box sock) #t (memory-order release))
-     (void))
-    ((%hermetic-server-socket? sock)
-     (atomic-box-set! (%hermetic-server-socket-closed?-box sock) #t (memory-order release))
-     (void))
-    (else
-     (Closer-close sock)
-     (void))))
-
+    ((%hermetic-stream-socket? sock) (atomic-box-set! (%hermetic-stream-socket-closed?-box sock) #t (memory-order release)) (void))
+    ((%hermetic-server-socket? sock) (atomic-box-set! (%hermetic-server-socket-closed?-box sock) #t (memory-order release)) (void))
+    (else (Closer-close sock) (void))))
 ;; ── 4. Pure-Scheme Hermetic Stream / Buffered I/O & 10 Polymorphic `:std/io` Ops ─
-
 (defstruct %hermetic-stream-reader (buf pos-box closed?-box) final: #t)
 (defstruct %hermetic-stream-writer (buf-box closed?-box) final: #t)
 (defstruct %hermetic-buffered-reader (reader) final: #t)
 (defstruct %hermetic-buffered-writer (writer flushes-box) final: #t)
-
 (def hermetic-stream-reader? %hermetic-stream-reader?)
 (def hermetic-stream-writer? %hermetic-stream-writer?)
 (def hermetic-buffered-reader? %hermetic-buffered-reader?)
 (def hermetic-buffered-writer? %hermetic-buffered-writer?)
-
 (def (make-hermetic-stream-reader (data : :u8vector := (make-u8vector 0)))
-  (let* ((n  (u8vector-length data))
-         (cp (make-u8vector n 0)))
-    (when (fx> n 0)
-      (subu8vector-move! data 0 n cp 0))
+  (let* ((n (u8vector-length data)) (cp (make-u8vector n 0)))
+    (when (fx> n 0) (subu8vector-move! data 0 n cp 0))
     (make-%hermetic-stream-reader cp (make-atomic-fxbox 0) (make-atomic-box #f))))
-
 (def (make-hermetic-stream-writer)
   (make-%hermetic-stream-writer (make-atomic-box (make-u8vector 0)) (make-atomic-box #f)))
-
 (def (hermetic-stream-writer-bytes wtr) => :u8vector
   (let* ((src (:- (atomic-box-ref (%hermetic-stream-writer-buf-box wtr) (memory-order acquire)) :u8vector))
-         (n   (u8vector-length src))
-         (out (make-u8vector n 0)))
-    (when (fx> n 0)
-      (subu8vector-move! src 0 n out 0))
-    out))
-
+         (n (u8vector-length src)) (out (make-u8vector n 0)))
+    (when (fx> n 0) (subu8vector-move! src 0 n out 0)) out))
 (def (hermetic-stream-writer-closed? wtr) => :boolean
   (and (atomic-box-ref (%hermetic-stream-writer-closed?-box wtr) (memory-order acquire)) #t))
-
 (def (make-hermetic-buffered-reader (rdr-or-bytes (make-u8vector 0)))
   (make-%hermetic-buffered-reader
-    (if (%hermetic-stream-reader? rdr-or-bytes)
-      rdr-or-bytes
+    (if (%hermetic-stream-reader? rdr-or-bytes) rdr-or-bytes
       (make-hermetic-stream-reader (if (u8vector? rdr-or-bytes) rdr-or-bytes (make-u8vector 0))))))
-
 (def (make-hermetic-buffered-writer (wtr #f))
-  (make-%hermetic-buffered-writer
-    (if (%hermetic-stream-writer? wtr) wtr (make-hermetic-stream-writer))
-    (make-atomic-fxbox 0)))
-
-(def (hermetic-buffered-writer-bytes bw) => :u8vector
-  (hermetic-stream-writer-bytes (%hermetic-buffered-writer-writer bw)))
-
-(def (hermetic-buffered-writer-flushes bw) => :fixnum
-  (atomic-fxbox-ref (%hermetic-buffered-writer-flushes-box bw) (memory-order acquire)))
+  (make-%hermetic-buffered-writer (if (%hermetic-stream-writer? wtr) wtr (make-hermetic-stream-writer)) (make-atomic-fxbox 0)))
+(def (hermetic-buffered-writer-bytes bw) => :u8vector (hermetic-stream-writer-bytes (%hermetic-buffered-writer-writer bw)))
+(def (hermetic-buffered-writer-flushes bw) => :fixnum (atomic-fxbox-ref (%hermetic-buffered-writer-flushes-box bw) (memory-order acquire)))
 
 (def (%hermetic-reader-read-into! rdr (buf : :u8vector) (start : :fixnum) (end : :fixnum)) => :fixnum
   (let* ((blen (u8vector-length buf))
@@ -691,22 +713,12 @@
 
 (def (host-transport-writer-close! wtr) => :void
   (if (%hermetic-stream-writer? wtr)
-    (begin
-      (atomic-box-set! (%hermetic-stream-writer-closed?-box wtr) #t (memory-order release))
-      (void))
-    (begin
-      (Writer-close wtr)
-      (void))))
-
+    (atomic-box-set! (%hermetic-stream-writer-closed?-box wtr) #t (memory-order release))
+    (Writer-close wtr)) (void))
 (def (host-transport-open-buffered-reader rdr)
-  (if (%hermetic-stream-reader? rdr)
-    (make-hermetic-buffered-reader rdr)
-    (open-buffered-reader rdr)))
-
+  (if (%hermetic-stream-reader? rdr) (make-hermetic-buffered-reader rdr) (open-buffered-reader rdr)))
 (def (host-transport-open-buffered-writer wtr)
-  (if (%hermetic-stream-writer? wtr)
-    (make-hermetic-buffered-writer wtr)
-    (open-buffered-writer wtr)))
+  (if (%hermetic-stream-writer? wtr) (make-hermetic-buffered-writer wtr) (open-buffered-writer wtr)))
 
 (def (host-transport-buffered-reader-peek-u8 br)
   (if (%hermetic-buffered-reader? br)
@@ -758,12 +770,8 @@
 
 (def (host-transport-buffered-writer-flush! bw) => :void
   (if (%hermetic-buffered-writer? bw)
-    (begin
-      (atomic-fxbox-fetch-add! (%hermetic-buffered-writer-flushes-box bw) 1 (memory-order relaxed))
-      (void))
-    (begin
-      (BufferedWriter-flush bw)
-      (void))))
+    (atomic-fxbox-fetch-add! (%hermetic-buffered-writer-flushes-box bw) 1 (memory-order relaxed))
+    (BufferedWriter-flush bw)) (void))
 
 (def (host-http-port-sealed?) => :boolean
   (and (host-http-server-capability? PosixHostHttpServerCap.)

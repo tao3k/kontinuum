@@ -12,17 +12,17 @@
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/certified-envelope-sync
-        :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan
-        :tao3k/kontinuum/runtime/decode/certified-super32-driver
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
-        :tao3k/kontinuum/runtime/decode/holographic-router-tap
-        :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/certified-envelope-sync
+        :tao3k/kontinuum/runtime/wavefront/certified-mimo-splitk-plan
+        :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
+        :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/wavefront/holographic-router-tap
+        :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv
         :tao3k/kontinuum/runtime/residency/epistemic-chat-org-gql-mcone)

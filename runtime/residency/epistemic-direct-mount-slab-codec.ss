@@ -27,7 +27,7 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-lookahead-prefetch-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-direct-mount-fanout-policy
-        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
         "epistemic-emmu-kv-slab-codec.ss")
 

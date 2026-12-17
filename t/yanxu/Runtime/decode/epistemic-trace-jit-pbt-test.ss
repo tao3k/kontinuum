@@ -8,8 +8,8 @@
 ;;; (`t/yanxu/Runtime/decode/epistemic-trace-jit-pbt-test.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier)
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier)
 
 (export epistemic-trace-jit-pbt-test)
 

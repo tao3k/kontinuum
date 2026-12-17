@@ -3,10 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure PBT & Adversarial Refutation Suite for `causal-spec-tree`
-;;; (`runtime/decode/causal-spec.ss`).
+;;; (`runtime/wavefront/causal-spec.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/decode/causal-spec)
+        :tao3k/kontinuum/runtime/wavefront/causal-spec)
 
 (export causal-spec-tree-pure-pbt-test)
 

@@ -5,7 +5,7 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/persistent-cps-mimo-trace-jit/prewarm_egraph_autolock.qnt`
 ;;; directly to the REAL production Gerbil module:
-;;;   - `runtime/decode/prewarm-egraph-autolock.ss`
+;;;   - `runtime/wavefront/prewarm-egraph-autolock.ss`
 ;;;
 ;;; Replays every Quint-generated ITF trace against the live in-process
 ;;; Ordered-Spine `0-ULP` E-Graph planner (`persistent-megakernel-egraph-plan`)
@@ -20,7 +20,7 @@
         :std/misc/ports
         (only-in :tao3k/kontinuum/profiles/platforms/platform-profile
                  active-accelerator-profile)
-        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock)
+        :tao3k/kontinuum/runtime/wavefront/prewarm-egraph-autolock)
 
 (def (jref obj key)
   (cond

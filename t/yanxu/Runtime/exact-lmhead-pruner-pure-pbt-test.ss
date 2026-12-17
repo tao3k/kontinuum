@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure branch-complete PBT for Exact 0-ULP Bit-Plane + Cauchy-Schwarz +
-;;; Coupled Max-Stable Gumbel-Max LM-Head Pruner (`runtime/decode/exact-lmhead-pruner.ss`).
+;;; Coupled Max-Stable Gumbel-Max LM-Head Pruner (`runtime/wavefront/exact-lmhead-pruner.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .o .@ .mix .call)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner)
 
 (export exact-lmhead-pruner-pure-pbt-test)
 

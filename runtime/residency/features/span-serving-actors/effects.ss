@@ -22,10 +22,10 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
-        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine)
 
 (export
   ;; 1. Typed `final: #t` Effect Request & Response Payloads

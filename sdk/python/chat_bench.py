@@ -35,6 +35,7 @@ from collections import deque
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import socket
 import subprocess
@@ -42,7 +43,13 @@ import sys
 import threading
 import time
 from typing import Any, Deque, Dict, List, Optional, Tuple
+import unicodedata
 import urllib.request
+
+try:
+    import termios as _termios
+except ImportError:
+    _termios = None  # type: ignore[assignment]
 
 _USE_GNU_READLINE = False
 try:
@@ -67,8 +74,174 @@ def _configure_utf8_stdio() -> None:
                 pass
 
 
+def _char_display_width(ch: str) -> int:
+    if ch == "\t":
+        return 4
+    w = unicodedata.east_asian_width(ch)
+    return 2 if w in ("W", "F") else 1
+
+
+def _strip_thinking_trace(text: str) -> str:
+    """Remove Gemma-4 `<channel|>` or Qwen-4 `</think>` reasoning prefix before storing turn history."""
+    for marker in ("<channel|>", "</think>"):
+        idx = text.find(marker)
+        if idx >= 0:
+            return text[idx + len(marker):].lstrip("\r\n ")
+    return text
+
+
+def _format_paste_pill(idx: int, text: str) -> str:
+    n_chars = len(text)
+    n_lines = text.count("\n") + 1
+    if n_lines > 1:
+        return f"[Pasted text #{idx}: {n_chars:,} chars, {n_lines:,} lines]"
+    return f"[Pasted text #{idx}: {n_chars:,} chars]"
+
+
+def _read_utf8_char_fd(fd: int, first_byte: bytes) -> str:
+    b0 = first_byte[0]
+    if b0 < 0x80:
+        return first_byte.decode("ascii", errors="replace")
+    if (b0 & 0xE0) == 0xC0:
+        need = 1
+    elif (b0 & 0xF0) == 0xE0:
+        need = 2
+    elif (b0 & 0xF8) == 0xF0:
+        need = 3
+    else:
+        return first_byte.decode("utf-8", errors="replace")
+    buf = bytearray(first_byte)
+    while len(buf) < 1 + need:
+        nxt = os.read(fd, 1 + need - len(buf))
+        if not nxt:
+            break
+        buf.extend(nxt)
+    return bytes(buf).decode("utf-8", errors="replace")
+
+
+def _read_tty_with_bracketed_paste(prompt: str) -> str:
+    """TTY reader supporting CJK IME, instant Ctrl+C, and silent collapsed bracketed paste."""
+    fd = sys.stdin.fileno()
+    old_attr = _termios.tcgetattr(fd)
+    new_attr = _termios.tcgetattr(fd)
+    # Turn off ICANON and ECHO while keeping ISIG ON so Ctrl+C raises KeyboardInterrupt immediately.
+    new_attr[3] = (new_attr[3] & ~(_termios.ICANON | _termios.ECHO)) | _termios.ISIG
+    new_attr[6][_termios.VMIN] = 1
+    new_attr[6][_termios.VTIME] = 0
+
+    # Each segment is (actual_text, displayed_text)
+    segments: List[Tuple[str, str]] = []
+    paste_idx = 0
+    is_tty = sys.stdout.isatty()
+    sys.stdout.write(prompt)
+    if is_tty:
+        sys.stdout.write("\x1b[?2004h")
+    sys.stdout.flush()
+    _termios.tcsetattr(fd, _termios.TCSADRAIN, new_attr)
+    try:
+        while True:
+            b = os.read(fd, 1)
+            if not b:
+                if not segments:
+                    raise EOFError
+                break
+            b0 = b[0]
+            if b0 == 0x04:  # Ctrl+D
+                if not segments:
+                    raise EOFError
+                continue
+            if b0 in (0x0D, 0x0A):  # Enter
+                # If non-bracketed paste burst still has buffered bytes right behind newline, capture as collapsed paste!
+                rdy, _, _ = select.select([fd], [], [], 0.025)
+                if rdy:
+                    burst = bytearray(b"\n")
+                    while True:
+                        r2, _, _ = select.select([fd], [], [], 0.04)
+                        if not r2:
+                            break
+                        chunk = os.read(fd, 65536)
+                        if not chunk:
+                            break
+                        burst.extend(chunk)
+                    extra = bytes(burst).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+                    paste_idx += 1
+                    pill = _format_paste_pill(paste_idx, extra)
+                    segments.append((extra, pill))
+                    sys.stdout.write(f" \033[36m{pill}\033[0m\n" if is_tty else f" {pill}\n")
+                    sys.stdout.flush()
+                    break
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+                break
+            if b0 in (0x7F, 0x08):  # Backspace
+                if segments:
+                    _act, disp = segments.pop()
+                    w = sum(_char_display_width(c) for c in disp)
+                    sys.stdout.write("\b" * w + " " * w + "\b" * w)
+                    sys.stdout.flush()
+                continue
+            if b0 == 0x15:  # Ctrl+U clear line
+                while segments:
+                    _act, disp = segments.pop()
+                    w = sum(_char_display_width(c) for c in disp)
+                    sys.stdout.write("\b" * w + " " * w + "\b" * w)
+                sys.stdout.flush()
+                continue
+            if b0 == 0x1B:  # ESC sequence (check bracketed paste \x1b[200~ ... \x1b[201~)
+                seq = bytearray(b)
+                while len(seq) < 6:
+                    rdy, _, _ = select.select([fd], [], [], 0.03)
+                    if not rdy:
+                        break
+                    nxt = os.read(fd, 1)
+                    if not nxt:
+                        break
+                    seq.extend(nxt)
+                    if nxt[0] in (ord("~"), ord("A"), ord("B"), ord("C"), ord("D"), ord("H"), ord("F")):
+                        break
+                if bytes(seq) == b"\x1b[200~":
+                    pbuf = bytearray()
+                    end_marker = b"\x1b[201~"
+                    while True:
+                        chunk = os.read(fd, 65536)
+                        if not chunk:
+                            break
+                        pbuf.extend(chunk)
+                        pos = pbuf.find(end_marker)
+                        if pos >= 0:
+                            pbuf = pbuf[:pos]
+                            break
+                    pasted = bytes(pbuf).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+                    if len(pasted) > 160 or "\n" in pasted:
+                        paste_idx += 1
+                        pill = _format_paste_pill(paste_idx, pasted)
+                        segments.append((pasted, pill))
+                        sys.stdout.write(f"\033[36m{pill}\033[0m" if is_tty else pill)
+                        sys.stdout.flush()
+                    else:
+                        for ch in pasted:
+                            segments.append((ch, ch))
+                        sys.stdout.write(pasted)
+                        sys.stdout.flush()
+                continue
+            if b0 < 0x20 and b0 != 0x09:
+                continue
+            ch = _read_utf8_char_fd(fd, b)
+            segments.append((ch, ch))
+            sys.stdout.write(ch)
+            sys.stdout.flush()
+    finally:
+        _termios.tcsetattr(fd, _termios.TCSADRAIN, old_attr)
+        if is_tty:
+            sys.stdout.write("\x1b[?2004l")
+            sys.stdout.flush()
+    return "".join(seg[0] for seg in segments)
+
+
 def _read_user_line(prompt: str) -> str:
-    """Read one UTF-8 line safely (bypasses macOS libedit CJK IME EOF crash)."""
+    """Read UTF-8 user input with silent collapsed multi-line paste in TTY."""
+    if sys.stdin.isatty() and _termios is not None:
+        return _read_tty_with_bracketed_paste(prompt)
     if _USE_GNU_READLINE and sys.stdin.isatty():
         return input(prompt)
     sys.stdout.write(prompt)
@@ -83,10 +256,10 @@ import httpx
 
 try:
     from chat_bench_presets import (
+        DEFAULT_CONFIG_DIR,
+        DEFAULT_ENABLE_THINKING,
         DEFAULT_SERVE_BIN,
-        GEMMA4_GGUF,
         PRESETS,
-        QWEN4_GGUF,
         REPO_ROOT,
         PresetSpec,
         build_server_env,
@@ -99,13 +272,14 @@ try:
         resolve_repo_path,
         serve_bin_staleness_reason,
         should_use_serve_dev,
+        sync_chat_bench_config_dir,
     )
 except ImportError:
     from .chat_bench_presets import (
+        DEFAULT_CONFIG_DIR,
+        DEFAULT_ENABLE_THINKING,
         DEFAULT_SERVE_BIN,
-        GEMMA4_GGUF,
         PRESETS,
-        QWEN4_GGUF,
         REPO_ROOT,
         PresetSpec,
         build_server_env,
@@ -118,6 +292,7 @@ except ImportError:
         resolve_repo_path,
         serve_bin_staleness_reason,
         should_use_serve_dev,
+        sync_chat_bench_config_dir,
     )
 
 
@@ -197,8 +372,7 @@ class ManagedServer:
             models_root = self.env.get("KONTINUUM_MODELS_ROOT") or (
                 str(discover_models_root()) if discover_models_root() is not None else ".cache/models"
             )
-            gemma_gguf = str(resolve_repo_path(GEMMA4_GGUF))
-            qwen_gguf = str(resolve_repo_path(QWEN4_GGUF))
+            config_dir = self.env.get("KONTINUUM_CONFIG_DIR") or str(DEFAULT_CONFIG_DIR)
             stale_reason = serve_bin_staleness_reason(self.serve_bin, self.explicit_bin, self.force_serve_dev)
             if stale_reason is None and self.serve_bin.is_file() and self.serve_bin.name == "kontinuum":
                 cmd = [
@@ -206,12 +380,10 @@ class ManagedServer:
                     self.gambit_opts,
                     "gateway",
                     str(self.port),
+                    "--config-dir",
+                    config_dir,
                     "--model-root",
                     models_root,
-                    "--gemma-gguf",
-                    gemma_gguf,
-                    "--qwen-gguf",
-                    qwen_gguf,
                 ]
                 return cmd, f"idwr-sse [aot] ({self.spec.default_model}, worker_port={self.port + 1})"
             if self.toolchain_home is None:
@@ -223,8 +395,8 @@ class ManagedServer:
                 '(begin '
                 '(load-module "tao3k/kontinuum/server/delimited-control/serve") '
                 '((eval (quote tao3k/kontinuum/server/delimited-control/serve#main)) '
-                f'"serve" "{self.port}" "--model-root" {json.dumps(models_root)} '
-                f'"--gemma-gguf" {json.dumps(gemma_gguf)} "--qwen-gguf" {json.dumps(qwen_gguf)}))'
+                f'"serve" "{self.port}" "--config-dir" {json.dumps(config_dir)} '
+                f'"--model-root" {json.dumps(models_root)}))'
             )
             fb_tag = f"gxi-fallback: {stale_reason}" if stale_reason else "gxi-fallback"
             return [gxi, self.gambit_opts, "-e", expr], f"idwr-sse [{fb_tag}] ({self.spec.default_model}, worker_port={self.port + 1})"
@@ -354,7 +526,7 @@ class ManagedServer:
 
 def list_server_models(client: OpenAI) -> List[str]:
     try:
-        return [m.id for m in client.models.list().data if getattr(m, "id", None)]
+        return [m.id for m in client.models.list(timeout=3.0).data if getattr(m, "id", None)]
     except Exception:
         return []
 
@@ -440,6 +612,20 @@ def _print_acceleration_summary(base_url: str) -> None:
             f"mcone=({nf.get('trigger')}, W={nf.get('lanes', 1)}, "
             f"bpat={nf.get('bpat_gb', 0.0)}GB/{nf.get('bpat_reduction_x', 1.0)}x, "
             f"rpf={nf.get('re_prefill_tokens', 0)})"
+        )
+    pw = accel.get("prewired_moe")
+    if isinstance(pw, dict):
+        parts.append(
+            f"pw=(hot={pw.get('live_hot', 0)}/{pw.get('be_env_cap', 0)}, "
+            f"sb={pw.get('sb_hits', 0)}/{pw.get('sb_hits', 0) + pw.get('sb_misses', 0)}, "
+            f"ev={pw.get('evictions', 0)})"
+        )
+    em = accel.get("emmu_org_gql")
+    if isinstance(em, dict):
+        parts.append(
+            f"ics=(nodes={em.get('gql_nodes', 0)}, slots={em.get('emmu_slots', 0)}, "
+            f"arch={em.get('archived_toks', 0)}t, fold={em.get('folded_turns', 0)}t/{em.get('folded_sections', 0)}s, "
+            f"ratio={em.get('comp_ratio_pct', 100)}%, rw={em.get('thinking_rewinds', 0)})"
         )
     wire = accel.get("weight_wiring")
     if isinstance(wire, dict):
@@ -591,6 +777,15 @@ class _ThinkingStreamRenderer:
             self._in_think = False
         sys.stdout.flush()
 
+    def abort(self) -> None:
+        self._pending = ""
+        if self._started and self._in_think:
+            sys.stdout.write("\n[/Thinking (aborted)]\033[0m" if self._is_tty else "\n[/Thinking (aborted)]")
+            self._in_think = False
+        elif self._is_tty:
+            sys.stdout.write("\033[0m")
+        sys.stdout.flush()
+
 
 def run_turn(
     client: OpenAI,
@@ -602,7 +797,7 @@ def run_turn(
     raw_completions: bool,
     include_usage_opt: bool = True,
     decode_strategy: Optional[str] = None,
-    enable_thinking: bool = False,
+    enable_thinking: bool = DEFAULT_ENABLE_THINKING,
     wait_prefix: str = "Assistant> ",
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
@@ -621,6 +816,7 @@ def run_turn(
     extra_body: Dict[str, Any] = {"extra_body": eb}
     wait_ind = _TtftWaitIndicator("thinking/prefill" if enable_thinking else "warming/prefill", prefix=wait_prefix)
     renderer = _ThinkingStreamRenderer(enable_thinking and not raw_completions)
+    active_resp: Any = None
     wait_ind.start()
     try:
         if raw_completions:
@@ -634,6 +830,7 @@ def run_turn(
                     stream=True,
                     **extra_stream,  # type: ignore[arg-type]
                 )
+                active_resp = resp
                 for ev in resp:
                     if ev.choices:
                         if getattr(ev.choices[0], "finish_reason", None):
@@ -677,6 +874,7 @@ def run_turn(
                 **extra_stream,  # type: ignore[arg-type]
                 **extra_body,  # type: ignore[arg-type]
             )
+            active_resp = resp
             for ev in resp:
                 if ev.choices:
                     if getattr(ev.choices[0], "finish_reason", None):
@@ -711,6 +909,17 @@ def run_turn(
             renderer.emit(text)
             renderer.finish()
             prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
+    except KeyboardInterrupt:
+        if active_resp is not None:
+            close_fn = getattr(active_resp, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+        wait_ind.clear()
+        renderer.abort()
+        raise
     finally:
         wait_ind.clear()
 
@@ -761,6 +970,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Auto-launched local model preset (default: auto-detect cached model)",
     )
     p.add_argument("--serve-bin", default=None, help=f"Path to unified `kontinuum` binary (default: {DEFAULT_SERVE_BIN})")
+    p.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR), help=f"Dynamic config directory maintained for `kontinuum` (default: {DEFAULT_CONFIG_DIR})")
     p.add_argument("--serve-dev", action="store_true", help="Force Actor-Fanout `gxi` dev mode (server/http-plane/kontinuum.ss)")
     p.add_argument("--host", default="127.0.0.1", help="Bind host for managed server (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=0, help="Bind port for managed server (0 = auto free port)")
@@ -785,40 +995,23 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", "kontinuum"), help="API key")
     p.add_argument("--model", default=None, help="Model ID (auto-detected from /v1/models or preset if omitted)")
     p.add_argument("--system", default=None, help="Optional system prompt")
-    p.add_argument("--max-tokens", type=int, default=2048, help="Max completion tokens per turn (default: 2048)")
+    p.add_argument("--max-tokens", type=int, default=16384, help="Max completion tokens per turn (default: 16384)")
     p.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (default: 0.0)")
-    p.add_argument("--thinking", action="store_true", help="Enable visible reasoning/thinking chain (default: off)")
+    p.add_argument(
+        "--thinking",
+        action=argparse.BooleanOptionalAction,
+        default=DEFAULT_ENABLE_THINKING,
+        help=f"Enable visible reasoning/thinking chain (default: {'on' if DEFAULT_ENABLE_THINKING else 'off'} from profiles/inference/specs/host-symbiotic-serving-default.json)",
+    )
     p.add_argument("--no-stream", action="store_true", help="Disable SSE streaming")
     p.add_argument("--completions", action="store_true", help="Use raw /v1/completions instead of chat")
     p.add_argument("--prompt", default=None, help="Run a single prompt and exit")
     return p.parse_args(argv)
 
 
-class _CloseConnTransport(httpx.HTTPTransport):
-    """Sets Connection: close for single-request-per-socket IDWR HTTP gateways (raw UTF-8 safe)."""
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            headers = dict(request.headers)
-            headers["connection"] = "close"
-            request = httpx.Request(
-                method=request.method,
-                url=request.url,
-                headers=headers,
-                content=request.content,
-            )
-        return super().handle_request(request)
-
-
 def make_openai_client(base_url: str, api_key: str, is_idwr: bool) -> OpenAI:
-    if not is_idwr:
-        return OpenAI(base_url=base_url, api_key=api_key, timeout=300.0)
-    return OpenAI(
-        base_url=base_url,
-        api_key=api_key,
-        timeout=300.0,
-        http_client=httpx.Client(transport=_CloseConnTransport(), timeout=300.0),
-    )
+    # Both `kontinuum-serve` and `idwr-sse` run native RFC 9112 Keep-Alive + chunked SSE.
+    return OpenAI(base_url=base_url, api_key=api_key, timeout=300.0)
 
 
 def run_chat_session(
@@ -903,8 +1096,9 @@ def run_chat_session(
 
     _trigger_bg_warm(model)
     print(
-        "Commands: /models, /model <id>, /think [on|off], /strategy <name>, /reset, /stats, /metrics, "
+        "Commands: /models, /model <id>, /think [on|off], /paste, /file <path>, /strategy <name>, /reset, /stats, /metrics, "
         "/logs, /max <N>, /temp <F>, /stream, /help, /quit\n"
+        "Tips: Paste huge multi-line text directly (auto-collapsed); press Ctrl+C anytime during thinking/streaming to abort.\n"
     )
 
     while True:
@@ -927,10 +1121,37 @@ def run_chat_session(
             continue
         if user_text == "/help":
             print(
-                "Commands: /models, /model <id>, /think [on|off], /strategy <name>, /reset, /stats, /metrics, "
+                "Commands: /models, /model <id>, /think [on|off], /paste, /file <path>, /strategy <name>, /reset, /stats, /metrics, "
                 "/logs, /max <N>, /temp <F>, /stream, /quit\n"
             )
             continue
+        if user_text == "/paste":
+            print("[paste mode: paste multi-line text, then enter `/end` on its own line (or Ctrl+D)]")
+            plines: List[str] = []
+            while True:
+                try:
+                    ln = sys.stdin.readline()
+                except KeyboardInterrupt:
+                    plines = []
+                    print("\n[paste cancelled]\n")
+                    break
+                if ln == "" or ln.rstrip("\r\n") == "/end":
+                    break
+                plines.append(ln)
+            user_text = "".join(plines).strip()
+            if not user_text:
+                continue
+            print(f"{_format_paste_pill(1, user_text)}")
+        elif user_text.startswith("/file "):
+            fpath = Path(user_text[6:].strip()).expanduser()
+            if not fpath.is_file():
+                print(f"[file not found: {fpath}]\n")
+                continue
+            user_text = fpath.read_text(encoding="utf-8", errors="replace").strip()
+            if not user_text:
+                print(f"[file empty: {fpath}]\n")
+                continue
+            print(f"[Loaded {fpath.name}: {len(user_text):,} chars, {user_text.count(chr(10)) + 1:,} lines — collapsed]")
         if user_text == "/think" or user_text.startswith("/think "):
             arg = user_text[6:].strip().lower()
             if arg in ("on", "1", "true"):
@@ -1015,7 +1236,7 @@ def run_chat_session(
                 enable_thinking=enable_thinking,
             )
         except KeyboardInterrupt:
-            print("\n[interrupted]\n")
+            print("\n[interrupted — generation aborted]\n")
             messages.pop()
             continue
         except Exception as exc:
@@ -1031,7 +1252,7 @@ def run_chat_session(
             print("[note] output reached max_tokens; type `/max 4096` (or higher) for longer replies.")
         print()
         if not (args.completions and not is_idwr):
-            messages.append({"role": "assistant", "content": reply})
+            messages.append({"role": "assistant", "content": _strip_thinking_trace(reply)})
         tot_turns += 1
         tot_comp_toks += ct
         tot_wall_s += total_s
@@ -1053,7 +1274,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     spec = PRESETS[preset_name]
     toolchain_home = discover_toolchain_gerbil_home()
     port = args.port if args.port > 0 else pick_free_port(args.host, adjacent_pair=(spec.engine == "idwr-sse"))
+    config_dir = sync_chat_bench_config_dir(Path(args.config_dir), spec, bool(args.thinking))
     env = build_server_env(args, spec, port, toolchain_home)
+    env["KONTINUUM_CONFIG_DIR"] = str(config_dir)
     explicit_bin = args.serve_bin is not None
     serve_bin = Path(args.serve_bin) if explicit_bin else resolve_default_serve_bin()
 

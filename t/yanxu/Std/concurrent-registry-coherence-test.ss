@@ -11,9 +11,9 @@
 ;;;      CAS COW profile registry zero lost updates + striped staging caches.
 ;;;   3. `kernel/tile-pipeline/features/graph-ast/graph-amx-algebra`:
 ;;;      striped concurrent staging library & AMX caches under parallel calls.
-;;;   4. `runtime/decode/engine`: unified `%backend-meta` gated weak-key table
+;;;   4. `runtime/epistemic-collapse/engine`: unified `%backend-meta` gated weak-key table
 ;;;      eliminating torn triple-field visibility (`recurrent?`, `has-ple?`, `actuator`).
-;;;   5. `runtime/decode/features/structural-cone-spec/drafter`:
+;;;   5. `runtime/epistemic-collapse/features/structural-cone-spec/drafter`:
 ;;;      gated weak-key recurrent-mode toggle safety under parallel toggles & proposals.
 ;;;   6. `runtime/emmu-kv/emmu-wave-runtime`: striped concurrent `*synthetic-mtp-models*`.
 ;;;   7. `runtime/residency/features/kernel-staging/staging`:
@@ -35,8 +35,8 @@
         :tao3k/kontinuum/profiles/inference/model-graph-families
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
-        :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/drafter
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/models/mtl-graph/dsl)
@@ -143,7 +143,7 @@
               (check (andmap (lambda (x) (eq? x #t)) res2) => #t)
               (check (atomic-fxbox-ref load-calls (memory-order acquire)) => before))))))
 
-    (test-case "runtime/decode/engine: unified weak-meta table has zero torn triple projections"
+    (test-case "runtime/epistemic-collapse/engine: unified weak-meta table has zero torn triple projections"
       (let* ((mk-act (lambda (rec? ple? tag)
                        (.o
                          (profile                   UnifiedAmxProfile.)

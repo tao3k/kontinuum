@@ -15,6 +15,8 @@
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler
+                 slot-dfa-normalize-and-compile-lr-snapshot)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         (only-in :tao3k/kontinuum/std/telemetry/objects
                  make-still-telemetry-sink telemetry-sink-record-slot!
@@ -34,9 +36,7 @@
                  slot-collapse-encode-nodecode-strategy
                  slot-collapse-encode-nodecode-depth-strategy
                  slot-collapse-encode-holedag-strategy
-                 slot-collapse-parse-hole-template)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-port-write-subu8vector!))
+                 slot-collapse-parse-hole-template))
 
 (export
   idwr-ecc-world-epoch
@@ -128,23 +128,6 @@
 (def (idwr-ecc-fault-count) => :fixnum (%telem-read 14))
 (def (reset-idwr-ecc-fault-count!) => :void (telemetry-sink-reset! %ecc-telem-sink) (void))
 (def (%ecc-record-fault! _e) (%telem-add! 14 1) (void))
-
-(def +rf-validator-mod+
-  "tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler")
-(def %rf-validator-gate (make-completion-fifo-gate 'ecc-rf-validator))
-(def %rf-validator-box  (make-atomic-box #f))
-(def slot-dfa-normalize-and-compile-lr-snapshot
-  (lambda (kstr pay)
-    (let ((fn (or (atomic-box-ref %rf-validator-box (memory-order acquire))
-                  (with-completion-fifo-gate %rf-validator-gate
-                    (or (atomic-box-ref %rf-validator-box (memory-order acquire))
-                        (begin
-                          (unless (hash-key? __modules +rf-validator-mod+)
-                            (load-module +rf-validator-mod+))
-                          (let ((v (eval 'tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler#slot-dfa-normalize-and-compile-lr-snapshot)))
-                            (atomic-box-set! %rf-validator-box v (memory-order release))
-                            v)))))))
-      (fn kstr pay))))
 
 (def (idwr-ecc-world-epoch) => :fixnum
   (atomic-fxbox-ref *ecc-world-epoch* (memory-order acquire)))
@@ -511,7 +494,9 @@
                                      (temp : :flonum) (think? : :boolean)
                                      (stream? : :boolean) (mode-tag : :string)
                                      (send-json-fn : :procedure)
-                                     (send-sse-fn : :procedure)) => :boolean
+                                     (send-sse-fn : :procedure)
+                                     (send-done-fn #f)
+                                     (send-delta-fn #f)) => :boolean
   (let* ((temp-milli (inexact->exact (round (* temp 1000.0))))
          (spec-ok?   (%request-spec-complete? req))
          (stop-ban?  (%request-has-stop-or-ban? req))
@@ -548,19 +533,16 @@
                     (%telem-add! 0 1)
                     (%telem-add! 8 (fxmax 1 (fxquotient (fx+ (string-length ans) 3) 4)))
                     (if stream?
-                      (let ((hdr (string->utf8
-                                   (string-append "HTTP/1.1 200 OK\r\n"
-                                                  "Content-Type: text/event-stream; charset=utf-8\r\n"
-                                                  "Cache-Control: no-cache\r\n"
-                                                  "Connection: close\r\n\r\n"))))
-                        (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
-                        (send-sse-fn conn
-                          (hash ("id" "chatcmpl-kont-l0")
-                                ("object" "chat.completion.chunk")
-                                ("model" model-id)
-                                ("choices" (list (hash ("index" 0)
-                                                       ("delta" (hash ("content" ans)))
-                                                       ("finish_reason" #!void))))))
+                      (begin
+                        (if (procedure? send-delta-fn)
+                          (send-delta-fn conn "chatcmpl-kont-l0" ans model-id)
+                          (send-sse-fn conn
+                            (hash ("id" "chatcmpl-kont-l0")
+                                  ("object" "chat.completion.chunk")
+                                  ("model" model-id)
+                                  ("choices" (list (hash ("index" 0)
+                                                         ("delta" (hash ("content" ans)))
+                                                         ("finish_reason" #!void)))))))
                         (send-sse-fn conn
                           (hash ("id" "chatcmpl-kont-l0")
                                 ("object" "chat.completion.chunk")
@@ -576,9 +558,8 @@
                                        ("gpu_decode_waves" 0)
                                        ("risk_lcb_mnats" 0)
                                        ("world_epoch" cur-ep)))))
-                        (let ((done (string->utf8 "data: [DONE]\n\n")))
-                          (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
-                          (force-output conn)))
+                        (when (procedure? send-done-fn)
+                          (send-done-fn conn)))
                       (send-json-fn conn "200 OK"
                         (hash ("id" "chatcmpl-kont-l0")
                               ("object" "chat.completion")

@@ -27,7 +27,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-prefix-floor-tiered-disk-policy
-        :tao3k/kontinuum/runtime/decode/certified-envelope-sync
+        :tao3k/kontinuum/runtime/wavefront/certified-envelope-sync
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port
         :tao3k/kontinuum/runtime/residency/epistemic-prefix-floor-disk-tier-closure)
 

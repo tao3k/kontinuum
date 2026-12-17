@@ -44,9 +44,9 @@
                  lazy-model-sync-hot-pool!
                  lazy-model-verify-hot-pool-0ulp?
                  lazy-model-record-routed-experts!)
-        (only-in :tao3k/kontinuum/runtime/decode/expert-trigger
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-trigger
                  ascent-analyze-causal-experts)
-        (only-in :tao3k/kontinuum/runtime/decode/holographic-router-tap
+        (only-in :tao3k/kontinuum/runtime/wavefront/holographic-router-tap
                  holographic-router-tap?
                  holographic-router-tap-supported?
                  holographic-router-tap-n-moe-layers
@@ -58,17 +58,17 @@
                  with-holographic-router-tap
                  holographic-router-tap-read-coords!
                  holographic-router-tap-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank? certified-super32-bank-set-certificate!
                  certified-super32-bank-set-org-anchors! certified-super32-bank-clear-org-anchors!)
-        (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        (only-in :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
                  holographic-moe-corouter? holographic-moe-corouter-set-certificate!
                  holographic-moe-corouter-upload-coords! holographic-moe-corouter-clear-coords!
                  holographic-moe-corouter-clear-slc-ring! holographic-moe-corouter-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack-active-holographic-tap
                  c4-rewriter-stack-set-holographic-tap!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
                  holographic-corouting-signature
@@ -597,7 +597,7 @@
       h-inv)))
 
 ;; Project a `holographic-corouting-plan` into Kontinuum's stratified `:gerbil-ascent`
-;; Datalog causal expert trigger engine (`runtime/decode/expert-trigger.ss`).
+;; Datalog causal expert trigger engine (`runtime/wavefront/expert-trigger.ss`).
 (def (holographic-bridge-project-ascent-triggers
        (plan : holographic-corouting-plan)
        (all-coords : :list)

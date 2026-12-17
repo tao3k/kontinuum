@@ -32,6 +32,12 @@
       (cf-assert-eq! "attach-nonfix-seed"    (model-attach-synthetic-mtp-head! tok-handle #f) 1)
       (cf-assert-eq! "has-still-one"         (model-has-mtp-head tok-handle) 1))
 
+    ;; 1b. Fail-closed logits buffer allocator (V > 0)
+    (let ((lb (emmu-wave-alloc-logits-buf 8)))
+      (cf-assert-true!  "logits-buf-pos" (and (f32vector? lb) (fx= (f32vector-length lb) 8)))
+      (cf-assert-false! "logits-buf-0"   (emmu-wave-alloc-logits-buf 0))
+      (cf-assert-false! "logits-buf-neg" (emmu-wave-alloc-logits-buf -4)))
+
     ;; 2. Fail-closed hidden-state seed extraction (NaN/Inf/bignum-safe)
     (cf-assert-eq! "seed-from-tag"      (emmu-wave-seed-from-hidden #f 1234) 1234)
     (cf-assert-eq! "seed-from-tag-mask" (emmu-wave-seed-from-hidden #f 70000) (fxand 70000 65535))

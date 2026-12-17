@@ -17,11 +17,11 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/gpu-tape-capability
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
-        :tao3k/kontinuum/runtime/decode/types
-        :tao3k/kontinuum/runtime/decode/interface
-        :tao3k/kontinuum/runtime/decode/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/epistemic-annihilation-plane/types eap-ty.)
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/epistemic-annihilation-plane/interface eap-feat.))
+        :tao3k/kontinuum/runtime/epistemic-collapse/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-annihilation-plane/types eap-ty.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-annihilation-plane/interface eap-feat.))
 
 (export epistemic-annihilation-plane-and-crucible-cap-test)
 

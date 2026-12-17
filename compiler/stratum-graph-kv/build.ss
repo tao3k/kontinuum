@@ -20,4 +20,5 @@
         "core"
         "context-algebra-ir"
         "agent-shield"
-        "ascent-engine")))
+        "ascent-engine"
+        "objects")))

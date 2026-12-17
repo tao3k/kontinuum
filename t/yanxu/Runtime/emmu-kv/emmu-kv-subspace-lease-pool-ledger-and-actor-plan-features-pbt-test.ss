@@ -26,10 +26,10 @@
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/objects
         (prefix-in :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/interface shb.)
-        :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/types
-        :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
-        :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/objects
-        (prefix-in :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/interface svl.)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/spec-verify-lanes/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/spec-verify-lanes/lanes
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/spec-verify-lanes/objects
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/spec-verify-lanes/interface svl.)
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/types
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/objects

@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/profile-driven-model-kernel-framework/profile_driven_model_kernel_framework.qnt",
   "main": "profile_driven_model_kernel_framework",
   "sources": [
-    "runtime/decode/graph-dispatch-spec.ss"
+    "runtime/wavefront/graph-dispatch-spec.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/graph-dispatch-spec-pure-pbt-test.ss"

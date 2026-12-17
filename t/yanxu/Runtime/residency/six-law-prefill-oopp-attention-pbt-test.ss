@@ -12,9 +12,9 @@
         :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
         :tao3k/kontinuum/runtime/oopp-prefill/six-law-prefill
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-routed-attn-ast
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/oopp-wave-planner
-        :tao3k/kontinuum/runtime/decode/routed-attention-driver
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+        :tao3k/kontinuum/runtime/wavefront/routed-attention-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-six-law-router)
 
 (export six-law-prefill-oopp-attention-pbt-test)

@@ -8,8 +8,8 @@
 (import :std/test
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/certified-envelope-sync)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/certified-envelope-sync)
 
 (export certified-envelope-sync-pure-pbt-test)
 

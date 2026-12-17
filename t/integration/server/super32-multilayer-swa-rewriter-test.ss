@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Metal 3 Multi-Layer Mixed SWA + Global Super32 Attention Bank &
 ;;; `graph-tape-encoder` Op-Rewriter E2E Test
-;;; (`runtime/decode/super32-graph-rewriter.ss`):
+;;; (`runtime/wavefront/super32-graph-rewriter.ss`):
 ;;;   - Layer 0 (SWA):    H_q=8,  H_kv=2, D=64, kv_cap=512,  swa_window=512
 ;;;   - Layer 1 (Global): H_q=8,  H_kv=2, D=64, kv_cap=2048, swa_window=0
 ;;;   - Layer 2 (Global): H_q=16, H_kv=4, D=64, kv_cap=2048, swa_window=0
@@ -25,10 +25,10 @@
 
 (import :std/test
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
-        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
         :std/sync/atomic)
 
 (export super32-multilayer-swa-rewriter-test)

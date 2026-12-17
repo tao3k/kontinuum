@@ -22,5 +22,8 @@
   "option-persist-kv?": false,
   "writeback-bytes": 96,
   "early-exit-layer": 20,
-  "emmu-adaptive-custody?": true
+  "emmu-adaptive-custody?": true,
+  "checkpoint-dir": "openjev-4b",
+  "checkpoint-file": "backbone-mxfp4.gguf",
+  "decision-head-file": "decision_head.safetensors"
 }

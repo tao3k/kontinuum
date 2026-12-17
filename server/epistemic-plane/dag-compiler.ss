@@ -4,16 +4,16 @@
 ;;;
 ;;; Thin Server Leaf Adapter (`server/epistemic-plane/dag-compiler.ss`).
 ;;; Single authoritative owner: `(decode +compute-dag-installer)`
-;;; (`runtime/decode/features/compute-dag-installer/installer.ss`).
+;;; (`runtime/wavefront/features/compute-dag-installer/installer.ss`).
 
 (import :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
-        :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/types
-        :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/installer
+        :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/types
+        :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/installer
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/hw-calibration)
 
-(export (import: :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/types)
-        (import: :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/installer)
+(export (import: :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/types)
+        (import: :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/installer)
         install-server-dag!
         hotswap-server-dag!
         sync-server-dag-regime!)

@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure Property-Based & Adversarial Mutation-Killing Test Suite for
-;;; `runtime/decode/superstage-fusion-rewriter.ss`
+;;; `runtime/wavefront/superstage-fusion-rewriter.ss`
 ;;; (Target: `superstage-fusion-rewriter`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/superstage-fusion-rewriter)
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/superstage-fusion-rewriter)
 
 (export superstage-fusion-rewriter-pure-pbt-test)
 

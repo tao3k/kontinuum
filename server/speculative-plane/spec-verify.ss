@@ -5,7 +5,7 @@
 ;;; Scheme-Owned Persistent-Pool Actor-Fanout Coalesced Speculative Co-Execution
 ;;; & Cooperative Async Verification Engine (`server/speculative-plane/spec-verify.ss`).
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t` types.
-;;; Re-exports lane helpers from `runtime/decode/features/spec-verify-lanes/lanes.ss`.
+;;; Re-exports lane helpers from `runtime/epistemic-collapse/features/spec-verify-lanes/lanes.ss`.
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/std/ops/atomic-cell-ops
@@ -22,8 +22,8 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
-        :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/spec-verify-lanes/lanes
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export actor-exec-spec-wave-core!

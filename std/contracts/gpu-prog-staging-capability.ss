@@ -8,7 +8,7 @@
 ;;; Replaces the unsynchronized two-global `set!` DI hooks in
 ;;; `kernel/tile-pipeline/features/graph-ast/graph-amx-algebra.ss` with a single
 ;;; atomic, contract-validated `:clan/poo/mop` capability slice docked downward
-;;; by `runtime/decode/device-program.ss`. Eliminates torn two-field writes,
+;;; by `runtime/wavefront/device-program.ss`. Eliminates torn two-field writes,
 ;;; enforces `ProcedureType` contracts fail-closed, and supports actor-scoped
 ;;; `with-gpu-prog-staging-capability` overrides.
 ;;;
@@ -87,7 +87,7 @@
 (def (%require-gpu-prog-staging-cap op-name)
   (or (active-capability-slice 'kernel.gpu-prog-staging)
       (error (string-append (symbol->string op-name)
-                            ": GpuProgStagingCap. not registered (load runtime/decode/device-program)"))))
+                            ": GpuProgStagingCap. not registered (load runtime/wavefront/device-program)"))))
 
 (def (gpu-prog-staging-load-library! graph slot src)
   ((.@ (%require-gpu-prog-staging-cap 'gpu-prog-staging-load-library!) load-library!)

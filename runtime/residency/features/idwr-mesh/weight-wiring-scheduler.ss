@@ -24,7 +24,7 @@
                  wiring-cursor-advance)
         (only-in :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
                  swap-guard-admit-wiring?)
-        (only-in :tao3k/kontinuum/runtime/decode/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-advise-file-range!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-storage-file-exists? host-storage-file-size)

@@ -23,12 +23,12 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  f32->u32-bits u8-put-u32-le! pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator
-        :tao3k/kontinuum/runtime/decode/holographic-router-tap
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/holographic-router-tap
+        :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack)
 
 (export holographic-moe-corouter-pbt-test)
 

@@ -7,8 +7,8 @@
   ],
   "main": "geometric_wave_horizon_spec",
   "sources": [
-    "runtime/decode/geometric-wave-horizon.ss",
-    "runtime/decode/epistemic-wave-governor.ss"
+    "runtime/wavefront/geometric-wave-horizon.ss",
+    "runtime/wavefront/epistemic-wave-governor.ss"
   ],
   "fault": {
     "anchor": "prewarmCount' = prewarmCount + 1,",

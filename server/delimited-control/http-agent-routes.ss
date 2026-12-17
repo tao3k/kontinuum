@@ -21,8 +21,18 @@
 
 (import :std/sync/atomic :std/encoding/json
         :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :tao3k/kontinuum/std/ops/clock now-epoch-s)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 OK host-http-status-from-string host-http-response-write! host-http-response-begin!
+                 host-transport-buffered-writer-write host-transport-buffered-writer-write-string-utf8
+                 host-transport-buffered-writer-flush!)
+        (only-in :tao3k/kontinuum/std/codec/objects
+                 still-wire-ring-try-borrow-slot! still-wire-ring-release-slot!)
+        (only-in :tao3k/kontinuum/server/wire/epistemic-wire-codec
+                 default-sse-wire-ring encode-sse-delta-into!
+                 encode-sse-delta-u8 +sse-done-still-u8+)
         (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
@@ -35,10 +45,13 @@
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         (only-in :tao3k/kontinuum/server/delimited-control/stratum-graph-wire idwr-stratum-graph-telemetry)
         (only-in :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway
-                 idwr-ecc-telemetry-hash idwr-ecc-revoke-world-epoch!)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
+                 idwr-ecc-telemetry-hash idwr-ecc-revoke-world-epoch!))
 
 (export
+  (struct-out http-response-sink)
+  open-http-response-sink
+  http-sse-started?
+  http-begin-sse!
   http-str-contains?
   http-parse-json-strict
   http-parse-json
@@ -46,6 +59,8 @@
   http-json-string
   http-send-json!
   http-send-sse-json!
+  http-send-sse-delta!
+  http-send-sse-done!
   http-model-slot-from-req
   handle-http-telemetry!
   handle-http-fork!
@@ -102,21 +117,60 @@
   (let ((v (and (hash-table? obj) (hash-get obj key))))
     (if (string? v) v default-val)))
 
-(def (http-send-json! conn status-str obj)
-  (let* ((body-bytes (if (string? obj) (string->utf8 obj) (json->u8vector obj)))
-         (hdr-bytes  (string->utf8
-                       (string-append "HTTP/1.1 " status-str "\r\n"
-                                      "Content-Type: application/json; charset=utf-8\r\n"
-                                      "Content-Length: " (number->string (u8vector-length body-bytes)) "\r\n"
-                                      "Connection: close\r\n\r\n"))))
-    (host-port-write-subu8vector! hdr-bytes 0 (u8vector-length hdr-bytes) conn)
-    (host-port-write-subu8vector! body-bytes 0 (u8vector-length body-bytes) conn)
-    (force-output conn)))
+(defstruct http-response-sink (resp writer-box) final: #t)
 
-(def (http-send-sse-json! conn obj)
-  (let ((frame (string->utf8 (string-append "data: " (json->string obj) "\n\n"))))
-    (host-port-write-subu8vector! frame 0 (u8vector-length frame) conn)
-    (force-output conn)))
+(def (open-http-response-sink resp)
+  (make-http-response-sink resp (make-atomic-box #f)))
+
+(def (http-sse-started? (sink : http-response-sink)) => :boolean
+  (and (atomic-box-ref (http-response-sink-writer-box sink) (memory-order acquire)) #t))
+
+(def (http-begin-sse! (sink : http-response-sink))
+  (atomic-box-get-or-init!
+    (http-response-sink-writer-box sink)
+    (lambda ()
+      (host-http-response-begin!
+        (http-response-sink-resp sink)
+        OK
+        '(("Content-Type" . "text/event-stream; charset=utf-8")
+          ("Cache-Control" . "no-cache")
+          ("X-Accel-Buffering" . "no"))))))
+
+(def (http-send-json! (sink : http-response-sink) status-str obj)
+  (let ((st       (if (string? status-str) (host-http-status-from-string status-str) status-str))
+        (body-u8  (if (string? obj) (string->utf8 obj) (json->u8vector obj))))
+    (host-http-response-write! (http-response-sink-resp sink)
+                               st
+                               '(("Content-Type" . "application/json; charset=utf-8"))
+                               body-u8)))
+
+(def (http-send-sse-json! (sink : http-response-sink) obj)
+  (let ((bw      (http-begin-sse! sink))
+        (payload (string-append "data: " (json->string obj) "\n\n")))
+    (host-transport-buffered-writer-write-string-utf8 bw payload)
+    (host-transport-buffered-writer-flush! bw)))
+
+(def (http-send-sse-delta! (sink : http-response-sink) (req-id : :string) (piece : :string) (model-id : :string))
+  (let ((bw (http-begin-sse! sink))
+        (ts (now-epoch-s)))
+    (let-values (((idx buf) (still-wire-ring-try-borrow-slot! default-sse-wire-ring)))
+      (if (fx>= idx 0)
+        (unwind-protect
+          (let ((len (encode-sse-delta-into! (:- buf :u8vector) 0 #t req-id ts model-id 0 piece)))
+            (if (fx>= len 0)
+              (host-transport-buffered-writer-write bw (:- buf :u8vector) 0 len)
+              (let ((fb (encode-sse-delta-u8 #t req-id ts model-id 0 piece)))
+                (host-transport-buffered-writer-write bw fb 0 (u8vector-length fb))))
+            (host-transport-buffered-writer-flush! bw))
+          (still-wire-ring-release-slot! default-sse-wire-ring idx))
+        (let ((fb (encode-sse-delta-u8 #t req-id ts model-id 0 piece)))
+          (host-transport-buffered-writer-write bw fb 0 (u8vector-length fb))
+          (host-transport-buffered-writer-flush! bw))))))
+
+(def (http-send-sse-done! (sink : http-response-sink))
+  (let ((bw (http-begin-sse! sink)))
+    (host-transport-buffered-writer-write bw +sse-done-still-u8+ 0 (u8vector-length +sse-done-still-u8+))
+    (host-transport-buffered-writer-flush! bw)))
 
 (def (http-model-slot-from-req req raw-body (key "model") (gw #f))
   (let ((m (http-json-string req key "")))
@@ -308,25 +362,16 @@
                     (with-token-stream-handler
                       strm
                       (lambda (_step _tid piece)
-                        (send-sse!
-                          (hash ("id" "chatcmpl-kont-agent")
-                                ("object" "chat.completion.chunk")
-                                ("model" model-id)
-                                ("choices" (list (hash ("index" 0)
-                                                       ("delta" (hash ("content" piece)))
-                                                       ("finish_reason" #!void)))))))
+                        (unless (atomic-box-ref disconn?)
+                          (with-catch
+                            (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
+                            (lambda () (http-send-sse-delta! conn "chatcmpl-kont-agent" piece model-id)))))
                       (lambda (_step _tid _piece) (atomic-box-ref disconn?))
                       (lambda ()
                         (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 6144)))))
                 (with-catch
                   (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
-                  (lambda ()
-                    (display (string-append "HTTP/1.1 200 OK\r\n"
-                                            "Content-Type: text/event-stream\r\n"
-                                            "Cache-Control: no-cache\r\n"
-                                            "Connection: close\r\n\r\n")
-                             conn)
-                    (force-output conn)))
+                  (lambda () (http-begin-sse! conn)))
                 (%gw-arm-barrier! gw)
                 (unless (atomic-box-ref disconn?)
                   (with-idwr-commit-barrier
@@ -357,9 +402,7 @@
                                              post-n)))))))
                   (unless (atomic-box-ref disconn?)
                     (with-catch %http-agent-routes-record-fault!
-                      (lambda ()
-                        (display "data: [DONE]\n\n" conn)
-                        (force-output conn))))))))))))))
+                      (lambda () (http-send-sse-done! conn))))))))))))))
 
 (def (handle-http-resilient-search! gw conn body with-admission!)
   (let ((req (http-parse-json-strict body)))
@@ -385,13 +428,7 @@
                       (lambda () (http-send-sse-json! conn obj)))))
                 (with-catch
                   (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
-                  (lambda ()
-                    (display (string-append "HTTP/1.1 200 OK\r\n"
-                                            "Content-Type: text/event-stream\r\n"
-                                            "Cache-Control: no-cache\r\n"
-                                            "Connection: close\r\n\r\n")
-                             conn)
-                    (force-output conn)))
+                  (lambda () (http-begin-sse! conn)))
                 (%gw-arm-barrier! gw)
                 (unless (atomic-box-ref disconn?)
                   (let* ((candidates (list (list 'gemma-30l 1 full-n #f)
@@ -440,6 +477,4 @@
                             ("coord_gpu_mb" 0)))
                     (unless (atomic-box-ref disconn?)
                       (with-catch %http-agent-routes-record-fault!
-                        (lambda ()
-                          (display "data: [DONE]\n\n" conn)
-                          (force-output conn))))))))))))))
+                        (lambda () (http-send-sse-done! conn))))))))))))))

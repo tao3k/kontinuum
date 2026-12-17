@@ -31,7 +31,7 @@
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse
         :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/actor
-        :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers)
+        :tao3k/kontinuum/runtime/wavefront/features/core-schedulers/schedulers)
 
 (export ActorFullServerConvergenceSpec.
         actor-full-server-convergence-protocol-pbt-test

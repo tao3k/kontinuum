@@ -13,10 +13,10 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
-        :tao3k/kontinuum/runtime/decode/features/speculative-draft/types
-        :tao3k/kontinuum/runtime/decode/features/speculative-draft/objects
-        :tao3k/kontinuum/runtime/decode/features/speculative-draft/interface
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/speculative-draft/types
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/speculative-draft/objects
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/speculative-draft/interface
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)

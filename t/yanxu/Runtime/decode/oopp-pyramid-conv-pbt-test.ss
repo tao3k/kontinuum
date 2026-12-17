@@ -17,9 +17,9 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/oopp-wave-planner
-        :tao3k/kontinuum/runtime/decode/geometric-wave-horizon)
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+        :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon)
 
 (export oopp-pyramid-conv-pbt-test)
 

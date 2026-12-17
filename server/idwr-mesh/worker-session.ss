@@ -119,8 +119,8 @@
                   (list p-opt "-e"
                         (string-append
                           "(begin "
-                          "(load-module \"tao3k/kontinuum/server/idwr-mesh/moe-worker-main\") "
-                          "((eval (quote tao3k/kontinuum/server/idwr-mesh/moe-worker-main#main)) \""
+                          "(load-module \"tao3k/kontinuum/server/idwr-mesh/worker-process\") "
+                          "((eval (quote tao3k/kontinuum/server/idwr-mesh/worker-process#main)) \""
                           (number->string port) "\"))")))
                  (else
                   (list p-opt script (number->string port)))))

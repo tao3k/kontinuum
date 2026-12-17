@@ -23,8 +23,8 @@
         (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-hybrid-bundle
                  select-gdn-cartridge-repr
                  evaluate-cross-layer-coupling-policy)
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool)
 
 (export
   +cartridge-fnv64-offset+

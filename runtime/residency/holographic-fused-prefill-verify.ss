@@ -31,19 +31,19 @@
         :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
         :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program
-        (only-in :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-be-env-cap)
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+)
-        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-sync-full! certified-super32-bank-prepare-step!)
-        (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-wave-bridge-scoped-store
                  trace-jit-model-fingerprint-from-graph
@@ -51,9 +51,9 @@
                  trace-jit-bridge-set-context-scope!
                  trace-jit-bridge-observe-committed!
                  trace-jit-bridge-flush-tail!)
-        (only-in :tao3k/kontinuum/runtime/decode/holographic-scoped-trace-cache
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/holographic-scoped-trace-cache
                  hc-scoped-trace-store-peek)
-        (only-in :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
                  epistemic-context-wave-bridge?
                  epistemic-context-bridge-seed-grounded-nodes!
                  epistemic-context-bridge-seed-prompt!
@@ -61,12 +61,12 @@
                  epistemic-context-bridge-set-thought-delimiters!
                  epistemic-context-bridge-begin-turn!
                  epistemic-context-bridge-observe-committed!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc jacobi-device-driver-has-ple? jacobi-device-exec-wave!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
                  mb-pool-reset! mb-pool-seed-tokens! mb-pool-sync-ring-tail!
                  suffix-drafter-reset! suffix-drafter-seed-tokens! suffix-drafter-observe-token!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session
                  epistemic-wave-session-mb-pool epistemic-wave-session-suffix-drv
                  epistemic-wave-session-epistemic-ctx-opt epistemic-wave-session-trace-jit-opt
@@ -243,9 +243,9 @@
 (def (%safe-eos-ids sess) => :list
   (let ((raw (model-session-eos-ids sess))
         (vn  (model-session-vocab-size sess)))
-    (let lp ((xs raw) (acc '()))
+    (let lp ((xs raw) (acc '())) => :list
       (if (null? xs)
-        (reverse acc)
+        (:- (reverse acc) :list)
         (let* ((id (:- (car xs) :fixnum))
                (tx (if (and (fx>= id 0) (fx< id vn))
                      (model-session-decode-tokens->string sess (list id))

@@ -24,11 +24,11 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/decode/mimo-flash-rewriter
-        :tao3k/kontinuum/runtime/decode/mimo-sparse-topm-driver
-        :tao3k/kontinuum/runtime/decode/super-topm-rewriter
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/wavefront/mimo-flash-rewriter
+        :tao3k/kontinuum/runtime/wavefront/mimo-sparse-topm-driver
+        :tao3k/kontinuum/runtime/wavefront/super-topm-rewriter
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
 

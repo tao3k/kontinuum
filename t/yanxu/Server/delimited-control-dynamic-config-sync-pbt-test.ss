@@ -18,6 +18,7 @@
         :std/sync/atomic
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/contracts/host-http-port-capability
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/profiles/config/objects
@@ -270,7 +271,7 @@
           ;; 1. GET /health includes wait-free dynamic_config summary
           (let-values (((st-h h-obj)
                         (%http-split-status-and-json
-                          (%http-exchange port "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))))
+                          (%http-exchange port "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))))
             (check (string=? st-h "HTTP/1.1 200 OK") => #t)
             (let ((dc (hash-ref h-obj "dynamic_config")))
               (check (hash-ref dc "mounted") => #t)
@@ -279,7 +280,7 @@
           ;; 2. Unauthorized GET /v1/admin/config/domains fails closed (403)
           (let-values (((st-403 _obj)
                         (%http-split-status-and-json
-                          (%http-exchange port "GET /v1/admin/config/domains HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))))
+                          (%http-exchange port "GET /v1/admin/config/domains HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))))
             (check (string=? st-403 "HTTP/1.1 403 Forbidden") => #t))
           ;; 3. Authorized POST /v1/admin/config/models/json updates GET /v1/models live
           (let* ((body (json->string
@@ -289,6 +290,7 @@
                          "POST /v1/admin/config/models/json HTTP/1.1\r\n"
                          "Host: 127.0.0.1\r\n"
                          "Authorization: Bearer loop-admin-secret\r\n"
+                         "Connection: close\r\n"
                          "Content-Length: " (number->string (u8vector-length (string->utf8 body))) "\r\n\r\n"
                          body)))
             (let-values (((st-m _obj)
@@ -296,12 +298,21 @@
               (check (string=? st-m "HTTP/1.1 200 OK") => #t)))
           (let-values (((st-l l-obj)
                         (%http-split-status-and-json
-                          (%http-exchange port "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))))
+                          (%http-exchange port "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))))
             (check (string=? st-l "HTTP/1.1 200 OK") => #t)
             (check (hash-ref l-obj "default_model_id") => "gemma4-26b-a4b-moe")
             (let ((ids (map (lambda (h) (hash-ref h "id")) (hash-ref l-obj "data"))))
               (check (car ids) => "gemma4-26b-a4b-moe")
               (check (and (member "qwen4-35b-a3b-moe" ids) #t) => #t)))
+          ;; 4. Native HTTP/1.1 Keep-Alive: two sequential requests on ONE TCP connection!
+          (let ((raw-ka (%http-exchange
+                          port
+                          (string-append
+                            "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+                            "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))))
+            (check (http-str-contains? raw-ka "HTTP/1.1 200 OK") => #t)
+            (check (http-str-contains? raw-ka "\"coord_gpu_mb\":0") => #t)
+            (check (http-str-contains? raw-ka "\"default_model_id\":\"gemma4-26b-a4b-moe\"") => #t))
           (finally
             (stop-openai-sse-gateway! gw))))
 
@@ -333,4 +344,37 @@
             (check (list-ref r1 2) => "gemma4-26b-a4b-moe"))
           (finally
             (stop-delimited-gateway-config-actor! gw)
-            (check (delimited-gateway-config-actor-running? gw) => #f))))))))
+            (check (delimited-gateway-config-actor-running? gw) => #f))))
+
+    (test-case "hermetic HostHttpServerCap gateway dispatch & zero-alloc StillWireRing SSE protocol"
+      (let ((hcap (make-hermetic-host-http-server-capability)))
+        (with-host-http-server-capability hcap
+          (lambda ()
+            (let ((gw (%make-test-gw 0 "herm-secret")))
+              (start-openai-sse-gateway! gw)
+              (try
+                (let* ((srv (delimited-gateway-flag-ref (.@ gw srv-atomic)))
+                       (r-h (hermetic-http-server-dispatch! srv "GET" "/health"))
+                       (r-m (hermetic-http-server-dispatch! srv "GET" "/v1/models"))
+                       (r-4 (hermetic-http-server-dispatch! srv "GET" "/v1/nope"))
+                       (r-s (make-hermetic-http-response))
+                       (snk (open-http-response-sink r-s)))
+                  (check (host-http-status-code (hermetic-http-response-status r-h)) => 200)
+                  (check (http-str-contains? (hermetic-http-response-body-string r-h) "\"coord_gpu_mb\":0") => #t)
+                  (check (host-http-status-code (hermetic-http-response-status r-m)) => 200)
+                  (check (host-http-status-code (hermetic-http-response-status r-4)) => 404)
+                  ;; Verify native SSE response headers + zero-alloc StillWireRing OpenAI delta + [DONE]
+                  (http-send-sse-delta! snk "chatcmpl-herm" "Hello!" "gemma-4-26b-a4b")
+                  (http-send-sse-done! snk)
+                  (let ((hdrs (hermetic-http-response-headers r-s))
+                        (body (hermetic-http-response-body-string r-s)))
+                    (check (host-http-status-code (hermetic-http-response-status r-s)) => 200)
+                    (check (cdr (assoc "Content-Type" hdrs)) => "text/event-stream; charset=utf-8")
+                    (check (cdr (assoc "Cache-Control" hdrs)) => "no-cache")
+                    (check (cdr (assoc "X-Accel-Buffering" hdrs)) => "no")
+                    (check (http-str-contains? body "\"chat.completion.chunk\"") => #t)
+                    (check (http-str-contains? body "\"created\":") => #t)
+                    (check (http-str-contains? body "\"content\":\"Hello!\"") => #t)
+                    (check (http-str-contains? body "data: [DONE]\n\n") => #t)))
+                (finally
+                  (stop-openai-sse-gateway! gw))))))))))))

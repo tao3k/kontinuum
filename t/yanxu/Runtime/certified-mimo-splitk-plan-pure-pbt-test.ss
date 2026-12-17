@@ -7,9 +7,9 @@
 
 (import :std/test
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/unified-wave-compiler
-        :tao3k/kontinuum/runtime/decode/certified-mimo-splitk-plan)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
+        :tao3k/kontinuum/runtime/wavefront/certified-mimo-splitk-plan)
 
 (export certified-mimo-splitk-plan-pure-pbt-test)
 

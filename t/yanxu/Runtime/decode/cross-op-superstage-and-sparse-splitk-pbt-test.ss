@@ -36,13 +36,13 @@
                  emit-persistent-megakernel-vm-msl)
         (only-in :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
                  crucible-seed-q4-0-weights-u8 crucible-seed-f32-vec)
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/persistent-megakernel-matcher
-        :tao3k/kontinuum/runtime/decode/gpu-weight-arena
-        :tao3k/kontinuum/runtime/decode/superstage-fusion-rewriter
-        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/mimo-sparse-topm-driver
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-matcher
+        :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/superstage-fusion-rewriter
+        :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/wavefront/mimo-sparse-topm-driver
         :std/sync/atomic)
 
 (export cross-op-superstage-and-sparse-splitk-pbt-test)

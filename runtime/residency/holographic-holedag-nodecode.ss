@@ -32,11 +32,11 @@
         :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
         :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/device-program-waves
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder graph-tape-submit-range!)
-        (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder graph-tape-submit-range!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
                  mimo-coalescer-run-continuous-queue!
                  mimo-discover-min-kv-cap
                  mimo-queue-report-request-tokens
@@ -44,15 +44,15 @@
                  mimo-queue-report-total-gen-tokens
                  mimo-queue-report-elapsed-ms
                  mimo-queue-report-nan-count)
-        (only-in :tao3k/kontinuum/runtime/decode/mimo-bulk-suffix-prefill
+        (only-in :tao3k/kontinuum/runtime/wavefront/mimo-bulk-suffix-prefill
                  mimo-try-pure-attn-joint-tree-prefill!)
-        (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
+        (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-commit-turn!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session-entropy-gov pb-session-stats)
         "cross-turn-cartridge.ss"
         "epistemic-chat-session.ss"

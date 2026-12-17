@@ -29,8 +29,8 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector)
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-lemma-capsule
-        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-byzantine-capsule-mesh
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int)

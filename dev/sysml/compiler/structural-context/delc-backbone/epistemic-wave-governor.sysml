@@ -14,7 +14,7 @@ package KontinuumDelcEpistemicWaveGovernor {
          * restore-and-replay caching, non-recurrent linear-chain separation,
          * and generation-versioned Ascent lineage DAG memoization onto the
          * single authoritative runtime engine
-         * `runtime/decode/epistemic-wave-governor.ss` mounted under Yuanxu
+         * `runtime/wavefront/epistemic-wave-governor.ss` mounted under Yuanxu
          * Feature `(decode +epistemic-wave-governor)` with strict
          * `RUNTIME_IMPORTS_SERVER = 0`, `RAW_MUTEX_* = 0`, zero C/FFI, and
          * zero floating-point yield drift:

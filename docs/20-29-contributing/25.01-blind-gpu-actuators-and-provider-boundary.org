@@ -239,7 +239,7 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    encapsulates all 5 polymorphic =:std/io= socket-handle operations with
    pure-Scheme hermetic virtual sockets, and external production callers of
    =runtime/substrate-bridge/blind-gpu-device-adapter= are locked to an exact
-   2-file positive allowlist (=runtime/decode/device-program.ss= and
+   2-file positive allowlist (=runtime/wavefront/device-program.ss= and
    =runtime/inference-engine/device-evaluator.ss=). Proven in
    [[file:../../dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean][TotalThreadSocketAndAdapterBoundaryClosureSafety.lean]],
    [[file:../../dev/proofs/quint/total_thread_socket_and_adapter_boundary_negative_mutants.qnt][total_thread_socket_and_adapter_boundary_negative_mutants.qnt]],

@@ -15,7 +15,7 @@
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         ./records.ss
         ./egress-mailbox.ss)

@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/oracle
         :tao3k/kontinuum/server/actor-protocol/engine-actor)
 
 (export fabric-residency-governor-test)

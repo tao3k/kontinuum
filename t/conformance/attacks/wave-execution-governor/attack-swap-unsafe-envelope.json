@@ -1,0 +1,16 @@
+{
+  "name": "swap-unsafe-envelope",
+  "expectRejected": true,
+  "steps": [
+    {
+      "op": "envelope-budget",
+      "effAvail": 13793,
+      "margin": 1638,
+      "hcap": 21300,
+      "um2aFloor": 4901,
+      "press": 0,
+      "swp": 1,
+      "claimedBudget": 7293
+    }
+  ]
+}

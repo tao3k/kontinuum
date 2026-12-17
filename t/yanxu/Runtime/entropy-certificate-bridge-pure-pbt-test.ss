@@ -3,15 +3,16 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure branch-complete PBT for Closed-Loop Entropy-to-Certificate Bridge
-;;; (`runtime/decode/entropy-certificate-bridge.ss`).
+;;; (`runtime/wavefront/entropy-certificate-bridge.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
-        :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge)
+        :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge)
 
 (export entropy-certificate-bridge-pure-pbt-test)
 
@@ -144,4 +145,45 @@
           (check (%stat-ref s1 'eff-rank) => +cert-rank-argmax+)
           (check (%stat-ref s1 'effective-cert) => 'argmax-invariant))
         (rst b)
-        (check (%stat-ref (sts b) 'eff-rank) => +cert-rank-zero-ulp+)))))
+        (check (%stat-ref (sts b) 'eff-rank) => +cert-rank-zero-ulp+)))
+
+    (test-case "Pre-wired expert slab driver follows BoundedKl on calm waves and tightens on surprisal spike or negative entropy"
+      (let* ((pdrv-bkl (pre-wired-expert-slab-driver-create #f #f ""))
+             (b-bkl    (create-entropy-certificate-bridge
+                         caller-floor: BoundedKlCert.
+                         pdrv-opt:     pdrv-bkl))
+             (pdrv-zul (pre-wired-expert-slab-driver-create #f #f ""))
+             (b-zul    (create-entropy-certificate-bridge
+                         caller-floor: ZeroUlpExactCert.
+                         pdrv-opt:     pdrv-zul)))
+        ;; Reset under BoundedKl sets slab driver directly to BoundedKl (no cold ZeroUlp lockout)
+        (entropy-certificate-bridge-reset! b-bkl)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'bounded-kl)
+        ;; Calm wave keeps slab driver at BoundedKl even on narrow synonym margin
+        (entropy-certificate-bridge-observe-wave! b-bkl #t 500 100)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'bounded-kl)
+        ;; Negative fresh entropy reading fails closed to ArgmaxInvariant
+        (entropy-certificate-bridge-observe-wave! b-bkl #t -1 1000)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'argmax-invariant)
+        ;; Calm recovery returns slab driver to BoundedKl
+        (entropy-certificate-bridge-observe-wave! b-bkl #t 400 1000)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'bounded-kl)
+        ;; Genuine high-surprisal spike (> 3500 mbits) tightens slab driver to ArgmaxInvariant
+        (entropy-certificate-bridge-observe-wave! b-bkl #t 3600 1000)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'argmax-invariant)
+        ;; ZeroUlp caller floor pins slab driver strictly at ZeroUlpExact
+        (entropy-certificate-bridge-reset! b-zul)
+        (entropy-certificate-bridge-observe-wave! b-zul #t 400 1000)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-zul) => 'zero-ulp-exact)
+        ;; ArgmaxInvariant caller floor pins slab driver strictly at ArgmaxInvariant
+        ;; across reset!, calm waves, margin snaps, and high surprisal (no cold ZeroUlp lockout!)
+        (let* ((pdrv-amx (pre-wired-expert-slab-driver-create #f #f ""))
+               (b-amx    (create-entropy-certificate-bridge
+                           caller-floor: ArgmaxInvariantCert.
+                           pdrv-opt:     pdrv-amx)))
+          (entropy-certificate-bridge-reset! b-amx)
+          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'argmax-invariant)
+          (entropy-certificate-bridge-observe-wave! b-amx #t 500 100)
+          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'argmax-invariant)
+          (entropy-certificate-bridge-observe-wave! b-amx #t 3600 1000)
+          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'argmax-invariant))))))

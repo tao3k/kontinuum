@@ -20,8 +20,8 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         ./effects.ss
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-cone-spec/drafter
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))

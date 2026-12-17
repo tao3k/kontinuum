@@ -11,8 +11,8 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/decode/device-program
-        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/epistemic-chat-emmu-kv-gdn-chain

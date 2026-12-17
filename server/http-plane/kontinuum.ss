@@ -21,26 +21,11 @@
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main control-plane-cli-main))
-        (rename-in :tao3k/kontinuum/server/idwr-mesh/moe-worker-main (main worker-main))
+        (rename-in :tao3k/kontinuum/server/idwr-mesh/worker-process (main worker-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
-        ;; Static AOT link roots for on-demand Worker compiler bridges (zero dev `dlopen` tax).
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
-                 active-graph-pipeline-profile)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-collapse-bridge
-                 slot-dfa-run-stream!)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends
-                 StreamingNaturalForkCompiler.)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
-                 idwr-emmu-rt-open)
-        (only-in :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
-                 moe-fast-rpc-dispatch-frame!)
-        (only-in :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
-                 ascent-verify-workflow-schedule)
-        (only-in :tao3k/kontinuum/runtime/decode/causal-spec-ascent
-                 ascent-run-spec-tree-datalog)
-        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
-                 start-span-kernel-supervisor!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
+                 host-config-dir)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-env-get host-process-exit!)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout!))
@@ -77,11 +62,9 @@
                (let ((rc (run-serve-dry-run-boot!)))
                  (unless (fx= rc 0) (host-process-exit! rc)))
                (begin
-                 (let ((cdir   (host-env-get "KONTINUUM_CONFIG_DIR" #f))
+                 (let ((cdir   (host-config-dir))
                        (preset (host-env-get "KONTINUUM_PRESET" #f)))
-                   (when (or (and (string? cdir) (fx> (string-length cdir) 0))
-                             (and (string? preset) (fx> (string-length preset) 0)))
-                     (bootstrap-serve-dynamic-config! cdir preset: preset)))
+                   (bootstrap-serve-dynamic-config! cdir preset: preset))
                  (serve-main)))))))
         ((config)
          (let ((rc (run-kontinuum-config-subcommand! rest)))
