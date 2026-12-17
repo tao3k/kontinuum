@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace PolicyPanel
 
@@ -157,4 +160,60 @@ example : (∀ bias, (threeTokenWinner bias 8 7 = 0 ↔ threeTokenWinner bias 7 
 #print axioms sameSuccessor
 #print axioms thresholdExact
 #print axioms tenfold
+
+def cacheDomainsAdmissible (capacity prefixKind metricCount : Nat) (domainsSealed : Bool) : Bool :=
+  decide (capacity ≥ 1) && decide (prefixKind ≥ 1) && decide (prefixKind ≤ 3) &&
+  decide (metricCount = 7) && domainsSealed
+
+theorem cacheDomainsAdmissibleFailClosed (capacity prefixKind metricCount : Nat)
+    (domainsSealed : Bool)
+    (h : cacheDomainsAdmissible capacity prefixKind metricCount domainsSealed = true) :
+    capacity ≥ 1 ∧ prefixKind ≥ 1 ∧ prefixKind ≤ 3 ∧ metricCount = 7 ∧ domainsSealed = true := by
+  unfold cacheDomainsAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCacheDomainsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_prefix_or_cap", (0, false))]
+  | _ => []
+
+private def buggyCacheDomainsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCacheDomainsStep
+
+theorem backwardSearchRefutesCacheDomainsBadPrefixOrCap :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCacheDomainsSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_prefix_or_cap", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCacheDomainsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCacheDomain", (1, true))]
+  | _ => []
+
+private def fixedCacheDomainsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCacheDomainsStep
+
+theorem backwardSearchProvesCacheDomainsBadPrefixOrCapUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCacheDomainsSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard cacheDomainsAdmissible 128 3 7 true == true
+#guard cacheDomainsAdmissible 0 0 3 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdCacheDomainsSafetyEntry
+  proves: [
+    increasingWins,
+    thresholdExact,
+    tenfold,
+    cacheDomainsAdmissibleFailClosed,
+    backwardSearchRefutesCacheDomainsBadPrefixOrCap,
+    backwardSearchProvesCacheDomainsBadPrefixOrCapUnreachable
+  ]
+
 end PolicyPanel

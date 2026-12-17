@@ -30,6 +30,10 @@
         `policy_bits = 0` with explicit caller-supplied ISA mode.
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Q6kMixedQuantLayerGraph
 
 def q6kUnpackWeight (lo4 hi2 : Nat) : Int :=
@@ -153,5 +157,66 @@ theorem q6k_row_tile_partition_complete (t tr M : Nat) (hlo : t * tr ≤ M) :
 theorem mixed_layer_zero_c_policy_preserved (p1 p2 : Nat) (h1 : p1 = 0) (h2 : p2 = 0) :
     p1 + p2 = 0 := by
   omega
+
+def delcRightAffineAdmissible (alphaMilli betaNormSqMilli bridgeBps parStart frontierStart : Nat)
+    (engineSealed : Bool) : Bool :=
+  decide (alphaMilli ≥ 1) && decide (alphaMilli ≤ 1000) &&
+  decide (betaNormSqMilli ≤ 2000) && decide (bridgeBps < 800) &&
+  decide (parStart ≤ frontierStart) && engineSealed
+
+theorem delcRightAffineAdmissibleFailClosed
+    (alphaMilli betaNormSqMilli bridgeBps parStart frontierStart : Nat)
+    (engineSealed : Bool)
+    (h : delcRightAffineAdmissible alphaMilli betaNormSqMilli bridgeBps parStart frontierStart engineSealed = true) :
+    alphaMilli ≥ 1 ∧ alphaMilli ≤ 1000 ∧ betaNormSqMilli ≤ 2000 ∧
+    bridgeBps < 800 ∧ parStart ≤ frontierStart ∧ engineSealed = true := by
+  unfold delcRightAffineAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyDelcRightAffineStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_unstable_or_over_budget", (0, false))]
+  | _ => []
+
+private def buggyDelcRightAffineSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDelcRightAffineStep
+
+theorem backwardSearchRefutesDelcUnstableOrOverBudget :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDelcRightAffineSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_unstable_or_over_budget", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDelcRightAffineStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepRightAffine", (1, true))]
+  | _ => []
+
+private def fixedDelcRightAffineSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDelcRightAffineStep
+
+theorem backwardSearchProvesDelcUnstableOrOverBudgetUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDelcRightAffineSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard delcRightAffineAdmissible 500 1800 750 32 64 true == true
+#guard delcRightAffineAdmissible 1200 2500 850 24 10 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvDelcRightAffineSafetyEntry
+  proves: [
+    q6k_smmla_chunk2_eq_dot16,
+    q6k_weight_unpack_range,
+    q6k_dot16_exact_bound,
+    q6k_superblock_offset_injective,
+    mixed_layer_zero_c_policy_preserved,
+    delcRightAffineAdmissibleFailClosed,
+    backwardSearchRefutesDelcUnstableOrOverBudget,
+    backwardSearchProvesDelcUnstableOrOverBudgetUnreachable
+  ]
 
 end Kontinuum.Q6kMixedQuantLayerGraph

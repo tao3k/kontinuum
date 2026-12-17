@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "capacity": 64,
+        "ttlMs": 0,
+        "prefixKind": 1,
+        "metricCount": 7,
+        "domainsSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_prefix_or_cap",
+      "state": {
+        "capacity": 0,
+        "ttlMs": -5,
+        "prefixKind": 0,
+        "metricCount": 3,
+        "domainsSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

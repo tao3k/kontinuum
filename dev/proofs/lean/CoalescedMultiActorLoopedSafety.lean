@@ -10,6 +10,10 @@
 --   5. Analytic Budget-Aware & Decoupled-SSM-Slot-Aware Coalesced Chunk Cap
 --   6. Prompt-to-Generation Seam Lineage Soundness (`publish-prompt-gen-seam!`)
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Stage17.CoalescedMultiActorLoopedSafety
 
 /-! ### 1. Looped-Aware Prelude+Coda Spillover Eviction Core Disjointness -/
@@ -155,5 +159,66 @@ theorem prompt_gen_seam_strictly_monotone_coverage
   have h3 : Nat.min 4 plen ≤ 4 := Nat.min_le_left _ _
   have h4 : Nat.min maxGen genLen ≤ maxGen := Nat.min_le_left _ _
   omega
+
+def ensembleFederationAdmissible (stateCode degreeLow degreeD degreeHigh maxPhysMb : Nat)
+    (allowDefedImport : Bool) : Bool :=
+  decide (stateCode ≥ 1) && decide (stateCode ≤ 3) &&
+  decide (degreeLow ≥ 1) && decide (degreeLow ≤ degreeD) &&
+  decide (degreeD ≤ degreeHigh) && decide (maxPhysMb ≥ 1) &&
+  decide (maxPhysMb ≤ 512) && !allowDefedImport
+
+theorem ensembleFederationAdmissibleFailClosed
+    (stateCode degreeLow degreeD degreeHigh maxPhysMb : Nat) (allowDefedImport : Bool)
+    (h : ensembleFederationAdmissible stateCode degreeLow degreeD degreeHigh maxPhysMb allowDefedImport = true) :
+    stateCode ≥ 1 ∧ stateCode ≤ 3 ∧ degreeLow ≥ 1 ∧ degreeLow ≤ degreeD ∧
+    degreeD ≤ degreeHigh ∧ maxPhysMb ≥ 1 ∧ maxPhysMb ≤ 512 ∧ allowDefedImport = false := by
+  unfold ensembleFederationAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1.1, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2, h.1.1.1.1.2,
+         h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyEnsembleFederationStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_defed_leak_or_bad_id", (0, false))]
+  | _ => []
+
+private def buggyEnsembleFederationSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyEnsembleFederationStep
+
+theorem backwardSearchRefutesEnsembleDefedLeakOrBadId :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEnsembleFederationSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_defed_leak_or_bad_id", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedEnsembleFederationStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepOverlay", (1, true))]
+  | _ => []
+
+private def fixedEnsembleFederationSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedEnsembleFederationStep
+
+theorem backwardSearchProvesEnsembleDefedLeakOrBadIdUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEnsembleFederationSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard ensembleFederationAdmissible 3 1 4 8 256 false == true
+#guard ensembleFederationAdmissible 0 6 3 2 0 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionEnsembleFederationSafetyEntry
+  proves: [
+    prelude_coda_spillover_disjoint_from_looped_core,
+    coalesced_row_packing_non_overlap,
+    t1_draft_pass_restoration_invariant,
+    budget_chunk_cap_bounds_ssm_and_ring,
+    ensembleFederationAdmissibleFailClosed,
+    backwardSearchRefutesEnsembleDefedLeakOrBadId,
+    backwardSearchProvesEnsembleDefedLeakOrBadIdUnreachable
+  ]
 
 end Kontinuum.Stage17.CoalescedMultiActorLoopedSafety

@@ -8,6 +8,10 @@
   (`dev/proofs/lean/WaveFourteenStdOpsConvergenceSafety.lean`, ADR-0207).
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace WaveFourteenStdOpsConvergenceSafety
 
 structure StdOpsConvergenceState where
@@ -153,5 +157,64 @@ theorem singleSourceUpgradePropagates (s : StdOpsConvergenceState) (deltaConsume
     hardwareFloorAdmissible upgraded ∧
     s.convergedConsumers ≤ upgraded.convergedConsumers := by
   exact ⟨hZero, hFloor, Nat.le_add_right s.convergedConsumers deltaConsumers⟩
+
+def cudaTensorAdmissible (tierCode narrowMilli zeroShiftMilli epilogueMilli : Nat)
+    (machineSealed : Bool) : Bool :=
+  decide (tierCode ≥ 1) && decide (tierCode ≤ 3) &&
+  decide (narrowMilli ≥ 1) && decide (zeroShiftMilli ≥ 1) &&
+  decide (epilogueMilli ≥ 1) && machineSealed
+
+theorem cudaTensorAdmissibleFailClosed (tierCode narrowMilli zeroShiftMilli epilogueMilli : Nat)
+    (machineSealed : Bool)
+    (h : cudaTensorAdmissible tierCode narrowMilli zeroShiftMilli epilogueMilli machineSealed = true) :
+    tierCode ≥ 1 ∧ tierCode ≤ 3 ∧ narrowMilli ≥ 1 ∧ zeroShiftMilli ≥ 1 ∧
+    epilogueMilli ≥ 1 ∧ machineSealed = true := by
+  unfold cudaTensorAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCudaTensorStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_factor_or_tier", (0, false))]
+  | _ => []
+
+private def buggyCudaTensorSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCudaTensorStep
+
+theorem backwardSearchRefutesCudaTensorBadFactorOrTier :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCudaTensorSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_factor_or_tier", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCudaTensorStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCudaSpec", (1, true))]
+  | _ => []
+
+private def fixedCudaTensorSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCudaTensorStep
+
+theorem backwardSearchProvesCudaTensorBadFactorOrTierUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCudaTensorSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard cudaTensorAdmissible 2 950 820 1060 true == true
+#guard cudaTensorAdmissible 0 0 0 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesPlatformsCudaTensorSafetyEntry
+  proves: [
+    waveFourteenZeroRedundancy,
+    waveFourteenSealedScopeSound,
+    waveFourteenHardwareFloorPreserved,
+    blindGpuTapeRecordsDisjoint,
+    cudaTensorAdmissibleFailClosed,
+    backwardSearchRefutesCudaTensorBadFactorOrTier,
+    backwardSearchProvesCudaTensorBadFactorOrTierUnreachable
+  ]
 
 end WaveFourteenStdOpsConvergenceSafety

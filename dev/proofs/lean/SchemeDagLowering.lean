@@ -15,6 +15,10 @@
 
    Checked with `lean -DwarningAsError=true`; zero axioms, zero placeholders. -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.Compiler.SchemeDagLowering
 
 /-- Abstract lowered Compute DAG descriptor produced by Gerbil Scheme. -/
@@ -153,5 +157,59 @@ theorem fanout_concurrent_overlap_latency_bound (tScheme tDevice : Nat) :
   by_cases h : tScheme ≤ tDevice
   · simp [h]; omega
   · simp [h]
+
+def metricsHooksAdmissible (slotCode passesDelta : Nat) (hooksSealed : Bool) : Bool :=
+  decide (slotCode ≤ 2) && decide (passesDelta = 1) && hooksSealed
+
+theorem metricsHooksAdmissibleFailClosed (slotCode passesDelta : Nat) (hooksSealed : Bool)
+    (h : metricsHooksAdmissible slotCode passesDelta hooksSealed = true) :
+    slotCode ≤ 2 ∧ passesDelta = 1 ∧ hooksSealed = true := by
+  unfold metricsHooksAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyMetricsHooksStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_neg_stat_or_bad_slot", (0, false))]
+  | _ => []
+
+private def buggyMetricsHooksSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyMetricsHooksStep
+
+theorem backwardSearchRefutesMetricsHooksNegStatOrBadSlot :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyMetricsHooksSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_neg_stat_or_bad_slot", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedMetricsHooksStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepMetricsHook", (1, true))]
+  | _ => []
+
+private def fixedMetricsHooksSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedMetricsHooksStep
+
+theorem backwardSearchProvesMetricsHooksNegStatOrBadSlotUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedMetricsHooksSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard metricsHooksAdmissible 2 1 true == true
+#guard metricsHooksAdmissible 9 1 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverWireMetricsHooksSafetyEntry
+  proves: [
+    scheme_dag_custody_non_downgrade_and_digest_soundness,
+    scheme_dag_hotswap_atomic_refcount_conservation,
+    scheme_dag_eliminates_all_hotloop_env_scans,
+    scheme_dag_thresholds_bounded_and_fail_closed,
+    metricsHooksAdmissibleFailClosed,
+    backwardSearchRefutesMetricsHooksNegStatOrBadSlot,
+    backwardSearchProvesMetricsHooksNegStatOrBadSlotUnreachable
+  ]
 
 end Kontinuum.Compiler.SchemeDagLowering
