@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-declarative-operator-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_declarative_operator_types_safety_spec.qnt",
+  "main": "reasoning_declarative_operator_types_safety_spec",
+  "sources": [
+    "reasoning/temporal-causality/features/declarative-operator/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (lo > hi or vc < 0 or rej < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slot-envelope-verdict-corner",
+      "predicate": "minDelta == -5 and maxDelta == 5 and violationCount == 0 and verdictValid and rejectedTokens == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-inverted-delta-or-verdict",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "inverted-delta-or-verdict",
+      "traceFile": "dev/proofs/attacks/reasoning-declarative-operator-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

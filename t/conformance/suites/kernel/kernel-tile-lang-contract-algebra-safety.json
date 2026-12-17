@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-lang-contract-algebra-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_lang_contract_algebra_safety_spec.qnt",
+  "main": "kernel_tile_lang_contract_algebra_safety_spec",
+  "sources": [
+    "kernel/tile-lang/contract.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (tm <= 0 or tn <= 0 or sn <= 0 or sn > tn or tk <= 0 or pad < 0 or wpt <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "sram-mma-eqset-algebra-corner",
+      "predicate": "tileM == 32 and tileN == 64 and stripeN == 32 and tileK == 32 and bankPad == 8 and warpsPerTg == 4 and sramBytes == 5120 and liveAcc == 4 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-divzero-or-neg-sram",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "divzero-or-neg-sram",
+      "traceFile": "dev/proofs/attacks/kernel-tile-lang-contract-algebra-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

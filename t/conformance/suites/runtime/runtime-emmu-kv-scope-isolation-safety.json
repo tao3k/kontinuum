@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-scope-isolation-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_scope_isolation_safety_spec.qnt",
+  "main": "runtime_emmu_kv_scope_isolation_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/features/kv-scope/scope.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (d < 1 or p < 1 or r < 1 or pk < 1 or not(clean)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "four-tuple-delim-and-hit-corner",
+      "predicate": "domainId == 1 and principalId == 1 and restrictionId == 1 and producerId == 1 and delimClean and admitted and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-delim-or-cross-tenant",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "delim-or-cross-tenant",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-scope-isolation-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

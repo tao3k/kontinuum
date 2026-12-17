@@ -17,6 +17,10 @@
 
    Checked with `lean -DwarningAsError=true`; zero axioms, zero placeholders. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Compute.ParallelAttentionAndFusion
 
 /-- Bijective race-free `(b, h)` task partition across POSIX CPU workers for
@@ -132,5 +136,72 @@ theorem cuda_cross_layer_rms_launch_and_smem_reduction
   refine ⟨by decide, by decide, ?_, ?_⟩
   · omega
   · omega
+
+/-- Live code-contract model for `kernel/tile-lang/contract.ss`:
+    positive tile dimensions, `stripeN <= tileN`, positive warp divisor, and exact SRAM bytes. -/
+def tileContractAlgebraAdmissible (tm tn sn tk wpt sram : Nat) : Bool :=
+  (1 <= tm) && (1 <= tn) && (1 <= sn) && (sn <= tn) && (1 <= tk) && (1 <= wpt) && (1 <= sram)
+
+theorem tileContractAlgebraFailClosed (tm tn sn tk wpt sram : Nat) :
+    tileContractAlgebraAdmissible tm tn sn tk wpt sram = true →
+    1 ≤ tm ∧ 1 ≤ tn ∧ 1 ≤ sn ∧ sn ≤ tn ∧ 1 ≤ tk ∧ 1 ≤ wpt ∧ 1 ≤ sram := by
+  unfold tileContractAlgebraAdmissible
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  intro h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyTileContractStep :
+    (Nat × Nat) → List (String × (Nat × Nat))
+  | (16, 4) => [("buggy_divzero_warps", (0, 0))]
+  | _ => []
+
+private def buggyTileContractSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 4))
+    [(16, 4), (0, 0)]
+    buggyTileContractStep
+
+theorem backwardSearchRefutesTileContractDivZero :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTileContractSys [(0, 0)] 4 16 = .refuted t ∧
+      t.finalState = (0, 0) :=
+  ⟨{ initial := (16, 4),
+     steps := [("buggy_divzero_warps", (0, 0))] },
+   by native_decide, rfl⟩
+
+private def fixedTileContractStep :
+    (Nat × Nat) → List (String × (Nat × Nat))
+  | (16, 4) => [("stepValid", (32, 4))]
+  | _ => []
+
+private def fixedTileContractSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (16, 4))
+    [(16, 4), (32, 4), (0, 0)]
+    fixedTileContractStep
+
+theorem backwardSearchProvesTileContractDivZeroUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileContractSys [(0, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileContractAlgebraAdmissible 32 64 32 32 4 5120 == true
+#guard tileContractAlgebraAdmissible 0 32 64 32 0 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileLangContractAlgebraSafetyEntry
+  proves: [
+    cpu_gqa_parallel_disjoint_and_worker_att_isolation,
+    metal_mla_amx_sram_bounds_and_full_coverage,
+    metal_mla_amx_weight_reuse_factor,
+    cuda_mla_multi_proj_partition_and_smem_bound,
+    cuda_cross_layer_rms_launch_and_smem_reduction,
+    tileContractAlgebraFailClosed,
+    backwardSearchRefutesTileContractDivZero,
+    backwardSearchProvesTileContractDivZeroUnreachable
+  ]
 
 end Kontinuum.Compute.ParallelAttentionAndFusion

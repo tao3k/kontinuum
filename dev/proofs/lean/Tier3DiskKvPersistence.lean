@@ -4,6 +4,10 @@
 -- Machine-Checked Algebraic & Systems Proofs for Tier-3 Content-Addressed
 -- Persistent NVMe/Disk KV Prefix Store (ADR-0017, Theorems 83--86).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Tier3DiskKvPersistence
 
 /-- Domain key fencing a Tier-3 Disk KV block across producer, KV dtype,
@@ -129,5 +133,72 @@ theorem q8_tier3_disk_io_and_capacity_amplification
   · have hpos : nLayers * tpb > 0 := Nat.mul_pos hL hT
     have hlt : 68 * kvGroups32 < 128 * kvGroups32 := by omega
     exact Nat.mul_lt_mul_of_pos_left hlt hpos
+
+/-- Live code-contract model for `runtime/emmu-kv/features/kv-scope/scope.ss`:
+    physical 4-tuple KV prefix isolation admits reuse iff delimiter-clean and
+    domain, principal, restriction, and producer keys match. -/
+def kvScopeIsolationAdmissible (d p r pk : Nat) (delimClean : Bool) : Bool :=
+  (d == 1) && (p == 1) && (r == 1) && (pk == 1) && delimClean
+
+theorem kvScopeIsolationFailClosed (d p r pk : Nat) (delimClean : Bool) :
+    kvScopeIsolationAdmissible d p r pk delimClean = true →
+    d = 1 ∧ p = 1 ∧ r = 1 ∧ pk = 1 ∧ delimClean = true := by
+  unfold kvScopeIsolationAdmissible
+  simp only [Bool.and_eq_true, beq_iff_eq]
+  intro h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyKvScopeStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_delim_spoof", (2, false))]
+  | _ => []
+
+private def buggyKvScopeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (2, false)]
+    buggyKvScopeStep
+
+theorem backwardSearchRefutesKvScopeSpoof :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyKvScopeSys [(2, false)] 4 16 = .refuted t ∧
+      t.finalState = (2, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_delim_spoof", (2, false))] },
+   by native_decide, rfl⟩
+
+private def fixedKvScopeStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValid", (1, true))]
+  | _ => []
+
+private def fixedKvScopeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (2, false)]
+    fixedKvScopeStep
+
+theorem backwardSearchProvesKvScopeSpoofUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedKvScopeSys [(2, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kvScopeIsolationAdmissible 1 1 1 1 true == true
+#guard kvScopeIsolationAdmissible 2 1 1 1 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvScopeIsolationSafetyEntry
+  proves: [
+    disk_merkle_prefix_domain_separation,
+    disk_atomic_rename_and_checksum_fail_closed,
+    three_tier_disk_lru_budget_conservation,
+    q8_tier3_disk_io_and_capacity_amplification,
+    kvScopeIsolationFailClosed,
+    backwardSearchRefutesKvScopeSpoof,
+    backwardSearchProvesKvScopeSpoofUnreachable
+  ]
 
 end Kontinuum.Tier3DiskKvPersistence

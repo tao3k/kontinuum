@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-mesh-http-router-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_mesh_http_router_safety_spec.qnt",
+  "main": "server_idwr_mesh_http_router_safety_spec",
+  "sources": [
+    "server/idwr-mesh/mesh-http-router.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (cl < 0 or cl > 67108864 or ub < 0 or tid < 1 or not(safe)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cl-parse-and-utf8-len-corner",
+      "predicate": "contentLen == 65536 and utf8Bytes == 65536 and tenantId == 4096 and crlfSafe and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-cl-smuggle-or-crlf",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cl-smuggle-or-crlf",
+      "traceFile": "dev/proofs/attacks/server-idwr-mesh-http-router-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

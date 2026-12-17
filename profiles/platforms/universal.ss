@@ -13,7 +13,7 @@
 ;;; Strictly ZERO `models/`, `runtime/`, `reasoning/`, or `server/` imports
 ;;; (`PROFILES_IMPORTS_HIGHER=0`).
 
-(import (only-in :clan/poo/object .def .o .@ .mix force-object)
+(import (only-in :clan/poo/object .def .o .@ .mix .slot? object? force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -37,7 +37,11 @@
   UniversalMachineSpec
   UniversalModels.
   UniversalOps.
-  UniversalMachine.)
+  UniversalMachine.
+  universal-models-static-lookup
+  universal-models-coherent?
+  universal-ops-coherent?
+  universal-machine-coherent?)
 
 (def UniversalMachineSpec
   (json-proto MachineProfileSpecContract "./specs/universal-machine.json"))
@@ -147,5 +151,77 @@
             (cons 'adaptation-tier (.@ mach adaptation-tier))
             (cons 'core-sram-bytes (.@ (.@ mach hardware) core-sram-bytes))))))
 
-(for-each force-object (list UniversalMachineSpec UniversalModels. UniversalOps.))
+;; Load-time immutable O(1) `eq?` index for canonical universal model families.
+(def +universal-required-arches+ '(qwen2 qwen3 qwen35 qwen4 gemma4))
+
+(def +universal-model-index+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'qwen2  Qwen2Profile.)
+    (hash-put! ht 'qwen3  Qwen3Profile.)
+    (hash-put! ht 'qwen35 Qwen35Profile.)
+    (hash-put! ht 'qwen4  Qwen4Profile.)
+    (hash-put! ht 'gemma4 Gemma4Profile.)
+    ht))
+
+(def (universal-models-static-lookup arch)
+  (and (symbol? arch) (hash-get +universal-model-index+ arch)))
+
+(def (universal-models-coherent? m) => :boolean
+  (if (and (object? m)
+           (element? PlatformModelsContract m)
+           (.slot? m 'catalog)
+           (let ((cat (.@ m catalog)))
+             (and (pair? cat)
+                  (let lp ((req +universal-required-arches+))
+                    (cond
+                     ((null? req) #t)
+                     ((let ((p (assq (car req) cat)))
+                        (and p (object? (cdr p))))
+                      (lp (cdr req)))
+                     (else #f))))))
+    #t #f))
+
+(def (universal-ops-coherent? o) => :boolean
+  (if (and (object? o)
+           (element? PlatformOpsContract o)
+           (.slot? o 'ops)
+           (.slot? o 'descriptors)
+           (.slot? o 'coalesced-narrow-factor)
+           (.slot? o 'zero-shift-factor)
+           (.slot? o 'fp32-epilogue-factor)
+           (let ((ops (.@ o ops))
+                 (ds  (.@ o descriptors))
+                 (f1  (.@ o coalesced-narrow-factor))
+                 (f2  (.@ o zero-shift-factor))
+                 (f3  (.@ o fp32-epilogue-factor)))
+             (and (pair? ops)
+                  (pair? ds)
+                  (real? f1) (finite? f1) (> f1 0)
+                  (real? f2) (finite? f2) (> f2 0)
+                  (real? f3) (finite? f3) (> f3 0))))
+    #t #f))
+
+(def (universal-machine-coherent? mach) => :boolean
+  (if (and (object? mach)
+           (engine-contract-admissible? mach #f)
+           (.slot? mach 'hardware)
+           (.slot? mach 'models)
+           (.slot? mach 'ops)
+           (let ((hw (.@ mach hardware)))
+             (and (object? hw)
+                  (.slot? hw 'core-sram-bytes)
+                  (let ((sram (.@ hw core-sram-bytes)))
+                    (and (fixnum? sram) (fx> sram 0)))))
+           (universal-models-coherent? (.@ mach models))
+           (universal-ops-coherent? (.@ mach ops))
+           (pair? (engine-capabilities mach))
+           (pair? (engine-diagnostics mach #f)))
+    #t #f))
+
+;; Eagerly materialize all base prototypes (including `UniversalMachine.` and
+;; its derived hardware-filtered `ops` mixin) so multicore `p4`/`p8` slot reads
+;; never race on lazy POO thunk memoization.
+(for-each force-object
+          (list UniversalMachineSpec UniversalModels. UniversalOps.
+                UniversalMachine. (.@ UniversalMachine. ops)))
 (register-universal-machine-base! UniversalMachine.)

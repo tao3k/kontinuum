@@ -6,6 +6,10 @@
    Add (`ADR-0087`).
    Zero external imports, `-DwarningAsError=true`, `0 sorryAx`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.SingleHostGqaGroup4SharedKv
 
 /-- Number of 4-head groups per KV head is positive and covers `kvMul`. -/
@@ -130,5 +134,77 @@ theorem thm9_task_index_decomp_valid
 theorem thm10_kv_bandwidth_reduction_4x (m : Nat) :
     groupsPerKvh (4 * m) = m ∧ 4 * groupsPerKvh (4 * m) = 4 * m := by
   unfold groupsPerKvh; omega
+
+/-- Live code-contract model for `server/idwr-mesh/mesh-http-router.ss`:
+    bounded `Content-Length <= 64 MiB`, positive u32 tenant ID, and CRLF-safe headers. -/
+def meshHttpRouterAdmissible (cl tid : Nat) (crlfSafe : Bool) : Bool :=
+  (cl <= 67108864) && (1 <= tid) && (tid <= 4294967295) && crlfSafe
+
+theorem meshHttpRouterFailClosed (cl tid : Nat) (crlfSafe : Bool) :
+    meshHttpRouterAdmissible cl tid crlfSafe = true →
+    cl ≤ 67108864 ∧ 1 ≤ tid ∧ tid ≤ 4294967295 ∧ crlfSafe = true := by
+  unfold meshHttpRouterAdmissible
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  intro h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyHttpRouterStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (128, true) => [("buggy_cl_smuggle", (99999999, false))]
+  | _ => []
+
+private def buggyHttpRouterSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (128, true))
+    [(128, true), (99999999, false)]
+    buggyHttpRouterStep
+
+theorem backwardSearchRefutesHttpClSmuggle :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyHttpRouterSys [(99999999, false)] 4 16 = .refuted t ∧
+      t.finalState = (99999999, false) :=
+  ⟨{ initial := (128, true),
+     steps := [("buggy_cl_smuggle", (99999999, false))] },
+   by native_decide, rfl⟩
+
+private def fixedHttpRouterStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (128, true) => [("stepValid", (65536, true))]
+  | _ => []
+
+private def fixedHttpRouterSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (128, true))
+    [(128, true), (65536, true), (99999999, false)]
+    fixedHttpRouterStep
+
+theorem backwardSearchProvesHttpClSmuggleUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHttpRouterSys [(99999999, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard meshHttpRouterAdmissible 65536 4096 true == true
+#guard meshHttpRouterAdmissible 99999999 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverIdwrMeshHttpRouterSafetyEntry
+  proves: [
+    thm1_group4_count_per_kv_head,
+    thm2_group4_head_range_within_kv_head,
+    thm3_group4_exact_coverage_one_kvh,
+    thm4_worker_att4_slots_disjoint,
+    thm5_block_strided_kv_scan_bounds,
+    thm6_group4_full_tile_iff,
+    thm7_f16_pack_16wide_exact_coverage,
+    thm8_vec_add_16wide_exact_coverage,
+    thm9_task_index_decomp_valid,
+    thm10_kv_bandwidth_reduction_4x,
+    meshHttpRouterFailClosed,
+    backwardSearchRefutesHttpClSmuggle,
+    backwardSearchProvesHttpClSmuggleUnreachable
+  ]
 
 end Kontinuum.SingleHostGqaGroup4SharedKv

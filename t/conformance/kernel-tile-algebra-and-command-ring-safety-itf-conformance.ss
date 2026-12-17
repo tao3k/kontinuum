@@ -146,6 +146,13 @@
     (assert-eq! 'desc-sram (tile-kernel-descriptor-sram-bytes desc) 6912)
     (assert-eq! 'desc-live (tile-kernel-descriptor-live-mma-accumulators desc) 8)
     (assert-true! 'desc-struct (tile-kernel-descriptor? desc))
+    (assert-true! 'desc-coherent (tile-kernel-descriptor-coherent? desc))
+    (assert-true! 'plan-coherent
+                  (tile-dispatch-plan-coherent?
+                    (make-tile-dispatch-plan 'gemm 'compact-q4 "pso_q4" 32 1 128 12.5 32 6912 8)))
+    (assert-true! 'plan-neg-rejected
+                  (not (tile-dispatch-plan-coherent?
+                         (make-tile-dispatch-plan 'gemm 'compact-q4 "pso_q4" 32 1 128 -1.0 32 6912 8))))
     (assert-true! 'desc-contract
                   (element? TileKernelDescriptorContract
                             (.o feature-name: 'gemm

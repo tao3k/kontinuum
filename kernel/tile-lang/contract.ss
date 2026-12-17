@@ -15,8 +15,8 @@
 ;;;   - A single thin wire-boundary codec (`ggml-wire-dtype->symbol`) translates
 ;;;     binary graph-header quant ids into canonical symbolic dtypes at entry.
 
-(import (only-in :clan/poo/object .cc .o .@ object?)
-        (only-in :clan/poo/type define-type Type. Record Object Symbol String Bool Or Exactly)
+(import (only-in :clan/poo/object .cc .o .@ object? force-object)
+        (only-in :clan/poo/type define-type Type. Record Object Symbol String Bool Or Exactly element?)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects)
@@ -29,6 +29,14 @@
   AccumulatorPrecisionSymbol
   BatchCoverageModeSymbol
   RecurrentCommitPolicySymbol
+  tile-operator-symbol?
+  tile-family-symbol?
+  batch-coverage-mode-symbol?
+  recurrent-commit-policy-symbol?
+  tile-sram-inputs-valid?
+  tile-mma-inputs-valid?
+  tile-kernel-descriptor-coherent?
+  tile-dispatch-plan-coherent?
   ;; Single thin binary wire-boundary codec
   ggml-wire-dtype->symbol
   symbol->ggml-wire-dtype
@@ -42,7 +50,8 @@
   TileEngineContract
   (struct-out tile-kernel-descriptor)
   (struct-out tile-dispatch-plan)
-  make-algebraic-tile-descriptor)
+  make-algebraic-tile-descriptor
+  make-checked-algebraic-tile-descriptor)
 
 ;; -------------------------------------------------------------------------
 ;; 1. Canonical Symbolic Domain Types
@@ -50,39 +59,82 @@
 ;;     and quant block physics inherited from `Std.Contracts`)
 ;; -------------------------------------------------------------------------
 
-(define-type TileOperatorSymbol
-  (Or (Exactly 'linear)
-      (Exactly 'gated-linear-unit)
-      (Exactly 'hyperconnection-down)
-      (Exactly 'hyperconnection-up)
-      (Exactly 'shared-expert-down)
-      (Exactly 'lm-head)
-      (Exactly 'moe-gate-up)
-      (Exactly 'moe-down)))
+;; Load-time immutable O(1) `eq?` symbol sets replace linear `Or`/`Exactly` chains.
+(def (%make-eq-sym-set syms)
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s #t)) syms)
+    ht))
 
-(define-type TileFamilySymbol
-  (Or (Exactly 'compact-sram-mma)
-      (Exactly 'coalesced-narrow-mma)
-      (Exactly 'bank-free-half-staging-simd)
-      (Exactly 'zero-shift-hoisted-gemv)
-      (Exactly 'register-specialized-gemv)
-      (Exactly 'ternary-lut-simd)))
+(def +tile-operator-set+
+  (%make-eq-sym-set
+    '(linear gated-linear-unit hyperconnection-down hyperconnection-up
+      shared-expert-down lm-head moe-gate-up moe-down)))
 
-(define-type BatchCoverageModeSymbol
-  (Or (Exactly 'exact-single-pass)
-      (Exactly 'multi-pass-tiled)))
+(def +tile-family-set+
+  (%make-eq-sym-set
+    '(compact-sram-mma coalesced-narrow-mma bank-free-half-staging-simd
+      zero-shift-hoisted-gemv register-specialized-gemv ternary-lut-simd)))
 
-(define-type RecurrentCommitPolicySymbol
-  (Or (Exactly 'async-snapshot-zero-replay)
-      (Exactly 'readonly-prefix-replay)))
+(def +batch-coverage-mode-set+
+  (%make-eq-sym-set '(exact-single-pass multi-pass-tiled)))
+
+(def +recurrent-commit-policy-set+
+  (%make-eq-sym-set '(async-snapshot-zero-replay readonly-prefix-replay)))
+
+(def (tile-operator-symbol? s) => :boolean
+  (if (and (symbol? s) (hash-get +tile-operator-set+ s)) #t #f))
+
+(def (tile-family-symbol? s) => :boolean
+  (if (and (symbol? s) (hash-get +tile-family-set+ s)) #t #f))
+
+(def (batch-coverage-mode-symbol? s) => :boolean
+  (if (and (symbol? s) (hash-get +batch-coverage-mode-set+ s)) #t #f))
+
+(def (recurrent-commit-policy-symbol? s) => :boolean
+  (if (and (symbol? s) (hash-get +recurrent-commit-policy-set+ s)) #t #f))
+
+(define-type (TileOperatorSymbol @ Type.)
+  .element?: tile-operator-symbol?)
+
+(define-type (TileFamilySymbol @ Type.)
+  .element?: tile-family-symbol?)
+
+(define-type (BatchCoverageModeSymbol @ Type.)
+  .element?: batch-coverage-mode-symbol?)
+
+(define-type (RecurrentCommitPolicySymbol @ Type.)
+  .element?: recurrent-commit-policy-symbol?)
 
 ;; -------------------------------------------------------------------------
 ;; 2. First-Principles Algebraic Tile SRAM/Register Physics
 ;; -------------------------------------------------------------------------
 
+(def (tile-sram-inputs-valid? family tile-m tile-n tile-k bank-pad staged-weights elem-bytes)
+  => :boolean
+  (if (and (tile-family-symbol? family)
+           (fixnum? tile-m) (fx> tile-m 0)
+           (fixnum? tile-n) (fx> tile-n 0)
+           (fixnum? tile-k) (fx> tile-k 0)
+           (fixnum? bank-pad) (fx>= bank-pad 0)
+           (fixnum? staged-weights) (fx> staged-weights 0)
+           (fixnum? elem-bytes) (fx> elem-bytes 0))
+    #t #f))
+
+(def (tile-mma-inputs-valid? family tile-m tile-n warps-per-tg staged-weights mma-m mma-n acc-prec)
+  => :boolean
+  (if (and (tile-family-symbol? family)
+           (fixnum? tile-m) (fx> tile-m 0)
+           (fixnum? tile-n) (fx> tile-n 0)
+           (fixnum? warps-per-tg) (fx> warps-per-tg 0)
+           (fixnum? staged-weights) (fx> staged-weights 0)
+           (fixnum? mma-m) (fx> mma-m 0)
+           (fixnum? mma-n) (fx> mma-n 0)
+           (element? AccumulatorPrecisionSymbol acc-prec))
+    #t #f))
+
 ;; Exact local shared-memory footprint (bytes/TG) derived algebraically from
 ;; tile dimensions, bank-conflict padding, staged weight operand count, and element width.
-;; ZERO hand-typed SRAM byte magic numbers!
+;; Fails closed to `0` on non-positive dimensions or negative bank padding.
 (def (compute-tile-sram-bytes (family : :symbol)
                               (tile-m : :fixnum)
                               (tile-n : :fixnum)
@@ -91,26 +143,25 @@
                               (staged-weights : :fixnum)
                               (elem-bytes : :fixnum := 2))
   => :fixnum
-  (let ((stride (fx+ tile-k bank-pad)))
-    (case family
-      ((compact-sram-mma coalesced-narrow-mma)
-       ;; sA[tile-m][stride] + staged-weights * sB[tile-n][stride]
-       ;; Note: dual-stripe MoE GU reuses one sB[32][stride] pair sequentially -> stripe_n = tile-n
-       (fx* (fx+ tile-m (fx* staged-weights tile-n)) (fx* stride elem-bytes)))
-      ((bank-free-half-staging-simd)
-       ;; sX[tile-m][tile-k + bank-pad]
-       (fx* tile-m (fx* stride elem-bytes)))
-      ((ternary-lut-simd)
-       ;; 1280-entry half LUT table in threadgroup SRAM (10 groups * 128 * 2B)
-       (fx* 1280 elem-bytes))
-      (else 0))))
+  (if (not (tile-sram-inputs-valid? family tile-m tile-n tile-k bank-pad staged-weights elem-bytes))
+    0
+    (let ((stride (fx+ tile-k bank-pad)))
+      (cond
+       ((or (eq? family 'compact-sram-mma) (eq? family 'coalesced-narrow-mma))
+        ;; sA[tile-m][stride] + staged-weights * sB[tile-n][stride]
+        (fx* (fx+ tile-m (fx* staged-weights tile-n)) (fx* stride elem-bytes)))
+       ((eq? family 'bank-free-half-staging-simd)
+        ;; sX[tile-m][tile-k + bank-pad]
+        (fx* tile-m (fx* stride elem-bytes)))
+       ((eq? family 'ternary-lut-simd)
+        ;; 1280-entry half LUT table in threadgroup SRAM (10 groups * 128 * 2B)
+        (fx* 1280 elem-bytes))
+       (else 0)))))
 
 ;; Exact simultaneously-live FP32-equivalent `8x8` matrix-accumulator register tiles
 ;; per warp, derived algebraically from tile geometry, warp count, staged weight
 ;; operand count, and accumulator precision (`fp16` occupies half the register-file
-;; bits of `fp32`). Structurally prevents register spill (rejects 16 live FP32 tiles
-;; on 32 KiB unified GPU cores with `max-live-mma-tiles = 8`, while admitting 16 FP16
-;; tiles = 8 FP32-equivalent register tiles on single-layer terminal `lm-head`).
+;; bits of `fp32`). Guards against division-by-zero when `warps-per-tg`/`mma-m`/`mma-n <= 0`.
 (def (compute-live-mma-accumulators (family : :symbol)
                                     (tile-m : :fixnum)
                                     (tile-n : :fixnum)
@@ -120,7 +171,8 @@
                                     (mma-n : :fixnum := 8)
                                     (acc-prec : :symbol := 'fp32-zero-ulp))
   => :fixnum
-  (if (memq family '(compact-sram-mma coalesced-narrow-mma))
+  (if (and (or (eq? family 'compact-sram-mma) (eq? family 'coalesced-narrow-mma))
+           (tile-mma-inputs-valid? family tile-m tile-n warps-per-tg staged-weights mma-m mma-n acc-prec))
     (let* ((m-tiles (fxmax 1 (fxquotient (fx+ tile-m (fx- mma-m 1)) mma-m)))
            (n-tiles (fxmax 1 (fxquotient (fx+ tile-n (fx- mma-n 1)) mma-n)))
            (tot-tiles (fx* m-tiles n-tiles))
@@ -208,6 +260,57 @@
   final: #t
   id: tao3k/kontinuum#tile-dispatch-plan)
 
+(def (tile-kernel-descriptor-coherent? d) => :boolean
+  (if (and (tile-kernel-descriptor? d)
+           (let ((fam  (tile-kernel-descriptor-family d))
+                 (opk  (tile-kernel-descriptor-op-kind d))
+                 (wdt  (tile-kernel-descriptor-weight-dtype d))
+                 (pso  (tile-kernel-descriptor-pso-name d))
+                 (tm   (tile-kernel-descriptor-tile-m d))
+                 (tn   (tile-kernel-descriptor-tile-n d))
+                 (sn   (tile-kernel-descriptor-stripe-n d))
+                 (tk   (tile-kernel-descriptor-tile-k d))
+                 (pad  (tile-kernel-descriptor-bank-pad d))
+                 (sw   (tile-kernel-descriptor-staged-weights d))
+                 (tgt  (tile-kernel-descriptor-tg-threads d))
+                 (wpt  (tile-kernel-descriptor-warps-per-tg d))
+                 (sram (tile-kernel-descriptor-sram-bytes d))
+                 (live (tile-kernel-descriptor-live-mma-accumulators d))
+                 (ap   (tile-kernel-descriptor-accumulator-precision d))
+                 (ar   (tile-kernel-descriptor-operand-a-reuse d))
+                 (cm   (tile-kernel-descriptor-batch-coverage-mode d))
+                 (minb (tile-kernel-descriptor-min-batch d))
+                 (maxb (tile-kernel-descriptor-max-batch d)))
+             (and (tile-family-symbol? fam)
+                  (tile-operator-symbol? opk)
+                  (element? QuantDtypeSymbol wdt)
+                  (string? pso) (fx> (string-length pso) 0)
+                  (fx> tm 0) (fx> tn 0) (fx> sn 0) (fx<= sn tn)
+                  (fx> tk 0) (fx>= pad 0) (fx> sw 0)
+                  (fx> tgt 0) (fx> wpt 0) (fx> ar 0)
+                  (fx>= minb 1) (fx<= minb maxb)
+                  (element? AccumulatorPrecisionSymbol ap)
+                  (batch-coverage-mode-symbol? cm)
+                  (fx= sram (compute-tile-sram-bytes fam tm sn tk pad sw 2))
+                  (fx= live (compute-live-mma-accumulators fam tm sn wpt sw 8 8 ap)))))
+    #t #f))
+
+(def (tile-dispatch-plan-coherent? p) => :boolean
+  (if (and (tile-dispatch-plan? p)
+           (let ((pso  (tile-dispatch-plan-pso-name p))
+                 (rpt  (tile-dispatch-plan-rows-per-tg p))
+                 (gy   (tile-dispatch-plan-grid-y p))
+                 (tgt  (tile-dispatch-plan-tg-threads p))
+                 (us   (tile-dispatch-plan-estimated-us p))
+                 (tm   (tile-dispatch-plan-tile-m p))
+                 (sram (tile-dispatch-plan-sram-bytes p))
+                 (live (tile-dispatch-plan-live-mma-accumulators p)))
+             (and (string? pso) (fx> (string-length pso) 0)
+                  (fx> rpt 0) (fx> gy 0) (fx> tgt 0) (fx> tm 0)
+                  (fx>= sram 0) (fx>= live 0)
+                  (flonum? us) (flfinite? us) (fl>= us 0.0))))
+    #t #f))
+
 ;; Algebraic smart constructor: computes `sram-bytes` & `live-mma-accumulators` automatically!
 (def (make-algebraic-tile-descriptor
        feature-name implementation-name family op-kind weight-dtype pso-name
@@ -229,3 +332,35 @@
       feature-name implementation-name family op-kind weight-dtype pso-name
       tile-m tile-n stripe-n tile-k bank-pad staged-weights tg-threads warps-per-tg
       sram live acc-prec a-reuse cov-mode min-b max-b req-half? mma?)))
+
+;; Fail-closed algebraic constructor enforcing full `tile-kernel-descriptor-coherent?`.
+(def (make-checked-algebraic-tile-descriptor
+       feature-name implementation-name family op-kind weight-dtype pso-name
+       tile-m tile-n tile-k tg-threads
+       stripe-n: (stripe-n tile-n)
+       bank-pad: (bank-pad 0)
+       staged-weights: (staged-weights 1)
+       warps-per-tg: (warps-per-tg 4)
+       accumulator-precision: (acc-prec 'fp32-zero-ulp)
+       operand-a-reuse: (a-reuse 1)
+       batch-coverage-mode: (cov-mode 'multi-pass-tiled)
+       min-batch: (min-b 1)
+       max-batch: (max-b 4096)
+       requires-half-staging?: (req-half? #f)
+       uses-matrix-engine?: (mma? #f))
+  (let ((d (make-algebraic-tile-descriptor
+             feature-name implementation-name family op-kind weight-dtype pso-name
+             tile-m tile-n tile-k tg-threads
+             stripe-n: stripe-n bank-pad: bank-pad staged-weights: staged-weights
+             warps-per-tg: warps-per-tg accumulator-precision: acc-prec
+             operand-a-reuse: a-reuse batch-coverage-mode: cov-mode
+             min-batch: min-b max-batch: max-b
+             requires-half-staging?: req-half? uses-matrix-engine?: mma?)))
+    (unless (tile-kernel-descriptor-coherent? d)
+      (error "tile-lang/contract: incoherent tile-kernel-descriptor" family op-kind pso-name))
+    d))
+
+(for-each force-object
+          (list TileOperatorSymbol TileFamilySymbol BatchCoverageModeSymbol
+                RecurrentCommitPolicySymbol NonNegativeInt PositiveInt
+                TileKernelDescriptorContract TileEngineContract))

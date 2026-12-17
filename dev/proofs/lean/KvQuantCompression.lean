@@ -5,6 +5,10 @@
 -- Compression, 0-ULP Batch Invariance, ProducerDigest Fencing & Two-Tier
 -- Capacity Amplification (Theorems 78--82).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.KvQuantCompression
 
 /-- Exact byte size of one FP16 KV token slot (K + V, 2 bytes/elem). -/
@@ -132,5 +136,72 @@ theorem q8_two_tier_capacity_amplification
       _ = (memBytes / bQ8 + 1) * bQ8 * 17 := Nat.mul_comm 17 _
   rw [← h7, ← h8] at h6
   exact Nat.lt_of_mul_lt_mul_right h6
+
+/-- Live code-contract model for `reasoning/temporal-causality/features/declarative-operator/types.ss`:
+    non-inverted delta envelope and strict `valid <-> violations == 0` verdict bi-implication. -/
+def declarativeOperatorTypesAdmissible (minD maxD : Int) (violCount : Nat) (verdictValid : Bool) : Bool :=
+  (minD <= maxD) && (verdictValid == (violCount == 0))
+
+theorem declarativeOperatorTypesFailClosed (minD maxD : Int) (violCount : Nat) (verdictValid : Bool) :
+    declarativeOperatorTypesAdmissible minD maxD violCount verdictValid = true →
+    minD ≤ maxD ∧ verdictValid = (violCount == 0) := by
+  unfold declarativeOperatorTypesAdmissible
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+  intro h
+  exact ⟨h.1, h.2⟩
+
+private def buggyDeclOpStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (0, true) => [("buggy_contradictory_verdict", (3, true))]
+  | _ => []
+
+private def buggyDeclOpSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, true))
+    [(0, true), (3, true)]
+    buggyDeclOpStep
+
+theorem backwardSearchRefutesDeclOpVerdictDrift :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDeclOpSys [(3, true)] 4 16 = .refuted t ∧
+      t.finalState = (3, true) :=
+  ⟨{ initial := (0, true),
+     steps := [("buggy_contradictory_verdict", (3, true))] },
+   by native_decide, rfl⟩
+
+private def fixedDeclOpStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (0, true) => [("stepValid", (2, false))]
+  | _ => []
+
+private def fixedDeclOpSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, true))
+    [(0, true), (2, false), (3, true)]
+    fixedDeclOpStep
+
+theorem backwardSearchProvesDeclOpVerdictDriftUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDeclOpSys [(3, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard declarativeOperatorTypesAdmissible (-5) 5 0 true == true
+#guard declarativeOperatorTypesAdmissible 20 5 3 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningDeclarativeOperatorTypesSafetyEntry
+  proves: [
+    q8_kv_slot_exact_compression_and_alignment,
+    q8_kv_block_bytes_monotone_and_aligned,
+    q8_symmetric_clamp_zero_symmetry_and_bounds,
+    kv_dtype_producer_fencing_and_batch_invariance,
+    q8_two_tier_capacity_amplification,
+    declarativeOperatorTypesFailClosed,
+    backwardSearchRefutesDeclOpVerdictDrift,
+    backwardSearchProvesDeclOpVerdictDriftUnreachable
+  ]
 
 end Kontinuum.KvQuantCompression

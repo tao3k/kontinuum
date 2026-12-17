@@ -22,6 +22,10 @@
        inference waves, with concrete sub-millisecond witness.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.DistributedActorCluster
 
 inductive LinearMode where
@@ -132,5 +136,74 @@ theorem binary_ensemble_hop_dominates_http_json
 theorem measured_cluster_hop_witness :
     64 * 200 + 100000 < 64 * 1800 := by
   decide
+
+/-- Live code-contract model for `profiles/platforms/universal.ss`:
+    5 canonical model families, non-empty ops, positive core SRAM, and eagerly forced prototypes. -/
+def universalMachineAdmissible (archCount opCount sramBytes : Nat) (forcedReady : Bool) : Bool :=
+  (5 <= archCount) && (1 <= opCount) && (1 <= sramBytes) && forcedReady
+
+theorem universalMachineFailClosed (archCount opCount sramBytes : Nat) (forcedReady : Bool) :
+    universalMachineAdmissible archCount opCount sramBytes forcedReady = true →
+    5 ≤ archCount ∧ 1 ≤ opCount ∧ 1 ≤ sramBytes ∧ forcedReady = true := by
+  unfold universalMachineAdmissible
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  intro h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyUniversalStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (5, 32768, true) => [("buggy_drop_arch_and_sram", (2, 0, false))]
+  | _ => []
+
+private def buggyUniversalSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (5, 32768, true))
+    [(5, 32768, true), (2, 0, false)]
+    buggyUniversalStep
+
+theorem backwardSearchRefutesUniversalDrop :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyUniversalSys [(2, 0, false)] 4 16 = .refuted t ∧
+      t.finalState = (2, 0, false) :=
+  ⟨{ initial := (5, 32768, true),
+     steps := [("buggy_drop_arch_and_sram", (2, 0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedUniversalStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (5, 32768, true) => [("stepValid", (5, 32768, true))]
+  | _ => []
+
+private def fixedUniversalSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (5, 32768, true))
+    [(5, 32768, true), (2, 0, false)]
+    fixedUniversalStep
+
+theorem backwardSearchProvesUniversalDropUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedUniversalSys [(2, 0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard universalMachineAdmissible 5 8 32768 true == true
+#guard universalMachineAdmissible 2 0 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesPlatformsUniversalMachineSafetyEntry
+  proves: [
+    cluster_audit0ulp_fail_closed,
+    fast_commodity_worker_rejected_for_audit,
+    no_eligible_audit_worker_fails_closed,
+    kv_affinity_eliminates_remote_prefill,
+    epoch_fence_rejects_stale_route,
+    binary_ensemble_hop_dominates_http_json,
+    measured_cluster_hop_witness,
+    universalMachineFailClosed,
+    backwardSearchRefutesUniversalDrop,
+    backwardSearchProvesUniversalDropUnreachable
+  ]
 
 end Kontinuum.DistributedActorCluster
