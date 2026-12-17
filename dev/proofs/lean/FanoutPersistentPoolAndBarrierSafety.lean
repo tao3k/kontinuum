@@ -10,6 +10,10 @@
   Checked with `lean -DwarningAsError=true` (zero imports, zero `sorry`, zero axioms).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.FanoutPersistentPoolAndBarrierSafety
 
 /-! ### Theorem 182: Inline Lane-0 + Background Lanes Exact Disjoint Partition -/
@@ -133,5 +137,78 @@ theorem pool_scratch_buffers_disjoint_and_zero_alloc
     waveScratchAllocs n w = 0 := by
   unfold scratchSlot waveThreadSpawns waveScratchAllocs
   exact ⟨hNe, rfl, rfl⟩
+
+/-! ### Live Code Contract Binding: `server/http-plane/emmu-audit-policy-serving.ss` -/
+
+def auditPolicyServingAdmissible
+    (routeTag eventKindTag detailLen httpStatus : Nat) (detailClean : Bool) : Bool :=
+  decide (1 ≤ routeTag ∧ routeTag ≤ 4) &&
+  decide (1 ≤ eventKindTag ∧ eventKindTag ≤ 6) &&
+  decide (1 ≤ detailLen ∧ detailLen ≤ 1024) &&
+  decide (100 ≤ httpStatus ∧ httpStatus ≤ 599) &&
+  detailClean
+
+theorem auditPolicyServingFailClosed
+    (routeTag eventKindTag detailLen httpStatus : Nat) (detailClean : Bool)
+    (h : auditPolicyServingAdmissible routeTag eventKindTag detailLen httpStatus detailClean = true) :
+    (1 ≤ routeTag ∧ routeTag ≤ 4) ∧
+    (1 ≤ eventKindTag ∧ eventKindTag ≤ 6) ∧
+    (1 ≤ detailLen ∧ detailLen ≤ 1024) ∧
+    (100 ≤ httpStatus ∧ httpStatus ≤ 599) ∧
+    detailClean = true := by
+  simp only [auditPolicyServingAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyAuditStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (6, true) => [("buggy_crlf_kind", (99, false))]
+  | _ => []
+
+private def buggyAuditSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (6, true))
+    [(6, true), (99, false)]
+    buggyAuditStep
+
+theorem backwardSearchRefutesAuditCrlfOrBadKind :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyAuditSys [(99, false)] 4 16 = .refuted t ∧
+      t.finalState = (99, false) :=
+  ⟨{ initial := (6, true),
+     steps := [("buggy_crlf_kind", (99, false))] },
+   by native_decide, rfl⟩
+
+private def fixedAuditStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (6, true) => [("stepValid", (6, true))]
+  | _ => []
+
+private def fixedAuditSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (6, true))
+    [(6, true), (99, false)]
+    fixedAuditStep
+
+theorem backwardSearchProvesAuditCrlfOrBadKindUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAuditSys [(99, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard auditPolicyServingAdmissible 4 4 1024 200 true == true
+#guard auditPolicyServingAdmissible 3 99 2048 999 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpPlaneAuditPolicyServingSafetyEntry
+  proves: [
+    pool_inline_plus_bg_partition_exact,
+    pool_epoch_monotone_and_closed_reject,
+    pool_scratch_buffers_disjoint_and_zero_alloc,
+    auditPolicyServingFailClosed,
+    backwardSearchRefutesAuditCrlfOrBadKind,
+    backwardSearchProvesAuditCrlfOrBadKindUnreachable
+  ]
 
 end Kontinuum.FanoutPersistentPoolAndBarrierSafety

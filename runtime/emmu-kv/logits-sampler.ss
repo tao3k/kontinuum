@@ -19,21 +19,24 @@
 
 (import (only-in :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
                  sampler-uniform)
-        :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
                  vocab-bitset?
                  vocab-bitset-words
-                 vocab-bitset-vocab-size)
-        :std/sync/atomic)
+                 vocab-bitset-vocab-size))
 
 (export +sampler-max-top-logprobs+
         +sampler-max-logit-bias+
+        +sampler-bias-limit+
         sampler-need-logprobs?
         sampler-effective-top-n
+        sampler-bias-clamp
+        sampler-fp-params-coherent?
+        sampler-logprob-valid?
         sample-logits-ex-f32)
 
 (def +sampler-max-top-logprobs+ 20)
 (def +sampler-max-logit-bias+   64)
+(def +sampler-bias-limit+       100.0)
 
 (def (sampler-need-logprobs? (tn : :fixnum)) => :boolean
   (fx>= tn 0))
@@ -43,6 +46,47 @@
     ((fx<= tn 0) 0)
     ((fx> tn +sampler-max-top-logprobs+) +sampler-max-top-logprobs+)
     (else tn)))
+
+;; Fail-closed FP64 bias clamp: NaN / +/-Inf are rejected (#f) so non-finite
+;; biases can never bypass IEEE-754 bounds checks and poison surviving logits.
+(def (sampler-bias-clamp bv0)
+  (if (and (flonum? bv0) (flfinite? bv0))
+    (cond
+      ((fl< bv0 (fl- +sampler-bias-limit+)) (fl- +sampler-bias-limit+))
+      ((fl> bv0 +sampler-bias-limit+)       +sampler-bias-limit+)
+      (else bv0))
+    #f))
+
+;; Validate the 6-element sampling parameter vector:
+;;   [0] temperature >= 0.0 (finite)
+;;   [1] top-p       finite (<=0 or >1 normalized to 1.0)
+;;   [2] min-p       finite (clamped to [0.0, 1.0])
+;;   [3] rep-pen     finite and >= 0.0
+;;   [4] pres-pen    finite
+;;   [5] freq-pen    finite
+(def (sampler-fp-params-coherent? fp) => :boolean
+  (if (and (f64vector? fp) (fx>= (f64vector-length fp) 6))
+    (let ((temp (f64vector-ref fp 0))
+          (tp   (f64vector-ref fp 1))
+          (mp   (f64vector-ref fp 2))
+          (rp   (f64vector-ref fp 3))
+          (pp   (f64vector-ref fp 4))
+          (frp  (f64vector-ref fp 5)))
+      (if (and (flfinite? temp) (fl>= temp 0.0)
+               (flfinite? tp)
+               (flfinite? mp)
+               (flfinite? rp) (fl>= rp 0.0)
+               (flfinite? pp)
+               (flfinite? frp))
+        #t
+        #f))
+    #f))
+
+;; Calibrated log-probability invariant: finite and <= 0.0.
+(def (sampler-logprob-valid? lp) => :boolean
+  (if (and (flonum? lp) (flfinite? lp) (fl<= lp 0.0))
+    #t
+    #f))
 
 (def (%merge-sorted-cands a b)
   (let lp ((xs a) (ys b) (acc '()))
@@ -97,13 +141,13 @@
           (and any? ht)
           (let ((tid (s32vector-ref bids i)))
             (if (and (fx>= tid 0) (fx< tid V))
-              (let* ((bv0 (f64vector-ref bvals i))
-                     (bv  (cond ((fl< bv0 -100.0) -100.0)
-                                ((fl> bv0  100.0)  100.0)
-                                (else bv0))))
-                ;; Last-write-wins for duplicate bias token IDs
-                (hash-put! ht tid bv)
-                (lp (fx+ i 1) #t))
+              (let ((bv (sampler-bias-clamp (f64vector-ref bvals i))))
+                (if bv
+                  (begin
+                    ;; Last-write-wins for duplicate finite bias token IDs
+                    (hash-put! ht tid bv)
+                    (lp (fx+ i 1) #t))
+                  (lp (fx+ i 1) any?)))
               (lp (fx+ i 1) any?))))))))
 
 (def (%build-hist-table h (hl : :fixnum) (V : :fixnum)
@@ -123,22 +167,37 @@
                 (lp (fx+ i 1) #t))
               (lp (fx+ i 1) any?))))))))
 
-(def (%topk-insert! top-vals top-ids cnt-box (cap : :fixnum) (val : :flonum) (id : :fixnum))
+;; Zero-CAS thread-local top-K insertion with O(1) tail fast-reject.
+;; `cnt-vec` is a local 1-slot s32vector avoiding per-token atomic CAS overhead.
+(def (%topk-insert! top-vals top-ids cnt-vec (cap : :fixnum) (val : :flonum) (id : :fixnum))
   (when (fx> cap 0)
-    (let-values (((n n1)
-                  (atomic-box-update/values! cnt-box
-                    (lambda (cur) (if (fx< cur cap) (fx+ cur 1) cur)))))
-      (let ((admit?
-             (if (fx< n cap)
-               #t
-               (let* ((last-i (fx- n 1))
-                      (lv     (f64vector-ref top-vals last-i))
-                      (lid    (s32vector-ref top-ids last-i)))
-                 (or (fl> val lv)
-                     (and (fl= val lv) (fx< id lid)))))))
-        (when admit?
-          (let ((cur-n (atomic-box-ref cnt-box)))
-            (let lp ((pos (fx- cur-n 1)))
+    (let ((n (s32vector-ref cnt-vec 0)))
+      (if (fx< n cap)
+        (let ((cur-n (fx+ n 1)))
+          (s32vector-set! cnt-vec 0 cur-n)
+          (let lp ((pos n))
+            (if (fx<= pos 0)
+              (begin
+                (f64vector-set! top-vals 0 val)
+                (s32vector-set! top-ids  0 id))
+              (let* ((pi  (fx- pos 1))
+                     (pv  (f64vector-ref top-vals pi))
+                     (pid (s32vector-ref top-ids  pi)))
+                (if (or (fl> val pv)
+                        (and (fl= val pv) (fx< id pid)))
+                  (begin
+                    (f64vector-set! top-vals pos pv)
+                    (s32vector-set! top-ids  pos pid)
+                    (lp pi))
+                  (begin
+                    (f64vector-set! top-vals pos val)
+                    (s32vector-set! top-ids  pos id)))))))
+        ;; Fast-reject path: skip insertion loop in O(1) when below tail threshold.
+        (let* ((last-i (fx- cap 1))
+               (lv     (f64vector-ref top-vals last-i)))
+          (when (or (fl> val lv)
+                    (and (fl= val lv) (fx< id (s32vector-ref top-ids last-i))))
+            (let lp ((pos last-i))
               (if (fx<= pos 0)
                 (begin
                   (f64vector-set! top-vals 0 val)
@@ -205,8 +264,8 @@
   (when (and (f64vector? mf) (fx>= (f64vector-length mf) 2))
     (f64vector-set! mf 0 0.0)
     (f64vector-set! mf 1 0.0))
-  (if (or (not (f32vector? lg)) (fx<= V 0) (not (f64vector? fp))
-          (fx< (f32vector-length lg) V) (fx< (f64vector-length fp) 6))
+  (if (or (not (f32vector? lg)) (fx<= V 0) (not (sampler-fp-params-coherent? fp))
+          (fx< (f32vector-length lg) V))
     -1
     (let* ((temperature (f64vector-ref fp 0))
            (top-p0      (f64vector-ref fp 1))
@@ -225,7 +284,7 @@
            (has-delta?  (or bias-ht hist-ht))
            (top-vals    (if (fx> eff-tn 0) (make-f64vector eff-tn 0.0) #f))
            (top-ids     (if (fx> eff-tn 0) (make-s32vector eff-tn 0) #f))
-           (top-cnt-box (make-atomic-box 0))
+           (top-cnt-vec (make-s32vector 1 0))
            (max-adj     -1.7976931348623157e308)
            (best-tok    -1)
            (allowed-cnt 0))
@@ -255,7 +314,7 @@
                       (set! max-adj lv)
                       (set! best-tok v))
                     (when (fx> eff-tn 0)
-                      (%topk-insert! top-vals top-ids top-cnt-box eff-tn lv v))))
+                      (%topk-insert! top-vals top-ids top-cnt-vec eff-tn lv v))))
                 (lp (fx+ v 1)))))
           (%for-each-masked-token mw nw V
             (lambda (v)
@@ -269,7 +328,7 @@
                     (set! max-adj lv)
                     (set! best-tok v))
                   (when (fx> eff-tn 0)
-                    (%topk-insert! top-vals top-ids top-cnt-box eff-tn lv v)))))))
+                    (%topk-insert! top-vals top-ids top-cnt-vec eff-tn lv v)))))))
 
         (if (or (fx= allowed-cnt 0) (fx< best-tok 0))
           -1
@@ -277,6 +336,7 @@
                 (chosen-tok best-tok)
                 (chosen-adj max-adj))
             ;; Pass 2: exact calibrated log-sum-exp (ONLY when top_n >= 0!)
+            ;; Bit-exact IEEE-754 FP64 tail skip: exp(-52) = 2.6e-23 < eps_f64.
             (when need-lp?
               (let ((sum-exp 0.0)
                     (tail-cut (fl- max-adj 52.0)))
@@ -294,7 +354,7 @@
                         (set! sum-exp se)
                         (let ((lv (%adjust-logit (f32vector-ref lg v) v bias-ht hist-ht
                                                  rep-pen freq-pen pres-pen)))
-                          (if (flfinite? lv)
+                          (if (and (flfinite? lv) (fl>= lv tail-cut))
                             (lp (fx+ v 1) (fl+ se (flexp (fl- lv max-adj))))
                             (lp (fx+ v 1) se))))))
                   (%for-each-masked-token mw nw V
@@ -303,11 +363,12 @@
                                   (%adjust-logit (f32vector-ref lg v) v bias-ht hist-ht
                                                  rep-pen freq-pen pres-pen)
                                   (f32vector-ref lg v))))
-                        (when (flfinite? lv)
+                        (when (and (flfinite? lv) (fl>= lv tail-cut))
                           (set! sum-exp (fl+ sum-exp (flexp (fl- lv max-adj)))))))))
                 (set! lse-raw (fl+ max-adj (fllog (if (fl> sum-exp 0.0) sum-exp 1.0))))))
 
             ;; Pass 3: stochastic top-k / min-p / top-p sampling
+            ;; Hoist threshold to raw-logit space so rejected tokens skip `fl* inv-temp`.
             (when (and stoch? (fx> allowed-cnt 1))
               (let* ((max-scaled (fl* max-adj inv-temp))
                      (base-th    (fl- max-scaled 24.0))
@@ -317,6 +378,7 @@
                                                   (fl+ max-scaled (fllog min-p)))))
                                      (if (fl> mp-th base-th) mp-th base-th))
                                    base-th))
+                     (raw-thresh (fl- (fl* thresh temperature) 1e-12))
                      (cands      '()))
                 (if (not mw)
                   (let lp ((v 0))
@@ -325,7 +387,7 @@
                              (lv  (if has-delta?
                                     (%adjust-logit raw v bias-ht hist-ht rep-pen freq-pen pres-pen)
                                     raw)))
-                        (when (flfinite? lv)
+                        (when (and (flfinite? lv) (fl>= lv raw-thresh))
                           (let ((sv (fl* lv inv-temp)))
                             (when (fl>= sv thresh)
                               (set! cands (cons (cons sv v) cands))))))
@@ -336,7 +398,7 @@
                              (lv  (if has-delta?
                                     (%adjust-logit raw v bias-ht hist-ht rep-pen freq-pen pres-pen)
                                     raw)))
-                        (when (flfinite? lv)
+                        (when (and (flfinite? lv) (fl>= lv raw-thresh))
                           (let ((sv (fl* lv inv-temp)))
                             (when (fl>= sv thresh)
                               (set! cands (cons (cons sv v) cands)))))))))
@@ -381,7 +443,7 @@
                               (f32vector-ref lg chosen-tok))))))))))
 
             ;; Write calibrated outputs
-            (let ((tc (atomic-box-ref top-cnt-box)))
+            (let ((tc (s32vector-ref top-cnt-vec 0)))
               (when (and need-lp? (f64vector? mf) (fx>= (f64vector-length mf) 2))
                 (let ((lp (fl- chosen-adj lse-raw)))
                   (f64vector-set! mf 0 (if (fl> lp 0.0) 0.0 lp))

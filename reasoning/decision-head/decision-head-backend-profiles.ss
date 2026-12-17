@@ -17,7 +17,7 @@
 ;;;
 ;;; Strictly ZERO direct C/FFI imports.
 
-(import (only-in :clan/poo/object .@ .cc .def .has? .mix .o object?)
+(import (only-in :clan/poo/object .@ .cc .def .has? .mix .o object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Object Exactly element?)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-kind))
@@ -30,6 +30,11 @@
   PortableCpuDecisionHeadBackendProfile.
   AppleMetalDecisionHeadBackendProfile.
   CudaDecisionHeadBackendProfile.
+  decision-head-builtin-backend?
+  decision-head-align-valid?
+  decision-head-kernel-name-valid?
+  decision-head-kernel-names-coherent?
+  decision-head-backend-profile-coherent?
   derive-decision-head-backend-profile
   resolve-decision-head-backend-profile)
 
@@ -79,10 +84,67 @@
   kernel-names: DecisionHeadDefaultKernelNames.
   kernel-source: "")
 
+;; Zero-alloc single-pass fixnum identifier validator for GPU/CPU kernel names.
+(def (decision-head-kernel-name-valid? s) => :boolean
+  (if (string? s)
+    (let ((n (string-length s)))
+      (if (and (fx> n 0) (fx<= n 128))
+        (if (let lp ((i 0))
+              (if (fx>= i n)
+                #t
+                (let ((c (char->integer (string-ref s i))))
+                  (if (or (and (fx>= c 97) (fx<= c 122))
+                          (and (fx>= c 65) (fx<= c 90))
+                          (and (fx>= c 48) (fx<= c 57))
+                          (fx= c 95))
+                    (lp (fx+ i 1))
+                    #f))))
+          #t
+          #f)
+        #f))
+    #f))
+
+;; Strict power-of-two buffer alignment in [16, 4096] bytes.
+(def (decision-head-align-valid? a) => :boolean
+  (if (and (fixnum? a) (fx>= a 16) (fx<= a 4096) (fx= (fxand a (fx- a 1)) 0))
+    #t
+    #f))
+
+(def (decision-head-kernel-names-coherent? kn) => :boolean
+  (if (and (element? DecisionHeadKernelNamesContract kn)
+           (decision-head-kernel-name-valid? (.@ kn linear))
+           (decision-head-kernel-name-valid? (.@ kn add-broadcast))
+           (decision-head-kernel-name-valid? (.@ kn layernorm))
+           (decision-head-kernel-name-valid? (.@ kn set-attn))
+           (decision-head-kernel-name-valid? (.@ kn bilinear))
+           (decision-head-kernel-name-valid? (.@ kn concat-qo))
+           (decision-head-kernel-name-valid? (.@ kn scale-logits)))
+    #t
+    #f))
+
+(def (decision-head-backend-profile-coherent? p) => :boolean
+  (if (element? DecisionHeadBackendProfileContract p)
+    (let ((mo    (.@ p max-options))
+          (mhd   (.@ p max-head-dim))
+          (align (.@ p align-bytes))
+          (b     (.@ p backend))
+          (sl    (.@ p shader-language))
+          (ksrc  (.@ p kernel-source)))
+      (if (and (fixnum? mo) (fx>= mo 2) (fx<= mo 4096)
+               (fixnum? mhd) (fx>= mhd 1) (fx<= mhd 4096)
+               (decision-head-align-valid? align)
+               (decision-head-kernel-names-coherent? (.@ p kernel-names))
+               (or (not (eq? b 'apple-metal))
+                   (and (eq? sl 'msl) (fx> (string-length ksrc) 0))))
+        #t
+        #f))
+    #f))
+
 (def (derive-decision-head-backend-profile base (overrides :~ (lambda (x) (element? Object x))))
   (let ((derived (.mix overrides base)))
-    (unless (element? DecisionHeadBackendProfileContract derived)
-      (error "derive-decision-head-backend-profile: derived profile violates sealed contract" derived))
+    (unless (decision-head-backend-profile-coherent? derived)
+      (error "derive-decision-head-backend-profile: derived profile violates sealed coherence contract" derived))
+    (force-object derived)
     derived))
 
 (def PortableCpuDecisionHeadBackendProfile.
@@ -351,29 +413,51 @@ kernel void dh_scale_logits_f32(
         zero-copy-resident?: #t
         kernel-source: "")))
 
+;; Eager load-time materialization + immutable O(1) builtin backend lookup table.
+(for-each force-object
+          (list DecisionHeadKernelNamesContract
+                DecisionHeadBackendProfileContract
+                DecisionHeadDefaultKernelNames.
+                DecisionHeadBackendProfileBase.
+                PortableCpuDecisionHeadBackendProfile.
+                AppleMetalDecisionHeadBackendProfile.
+                CudaDecisionHeadBackendProfile.))
+
+(def +dh-builtin-backend-lut+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'apple-metal  AppleMetalDecisionHeadBackendProfile.)
+    (hash-put! ht 'cuda         CudaDecisionHeadBackendProfile.)
+    (hash-put! ht 'portable-cpu PortableCpuDecisionHeadBackendProfile.)
+    ht))
+
+(def (decision-head-builtin-backend? sym) => :boolean
+  (if (and (symbol? sym) (hash-ref +dh-builtin-backend-lut+ sym #f))
+    #t
+    #f))
+
 (def (%default-host-backend-symbol)
   (if (eq? (host-os-port-kind) 'macos)
     'apple-metal
     'portable-cpu))
 
+;; Fail-closed O(1) builtin backend lookup (never silently downgrades typos to CPU).
 (def (%backend-sym->profile (sym : :symbol))
-  (case sym
-    ((apple-metal)  AppleMetalDecisionHeadBackendProfile.)
-    ((cuda)         CudaDecisionHeadBackendProfile.)
-    ((portable-cpu) PortableCpuDecisionHeadBackendProfile.)
-    (else           PortableCpuDecisionHeadBackendProfile.)))
+  (let ((prof (hash-ref +dh-builtin-backend-lut+ sym #f)))
+    (unless prof
+      (error "resolve-decision-head-backend-profile: unknown builtin backend symbol" sym))
+    prof))
 
 ;; Resolve a sealed `DecisionHeadBackendProfile.` from:
-;;   - an existing `DecisionHeadBackendProfileContract` object (returned directly),
+;;   - an existing coherent `DecisionHeadBackendProfileContract` object (returned directly),
 ;;   - a `Profiles.platforms` hardware record / host profile (e.g. `AppleSiliconProProfile.`
 ;;     or `(.@ AppleSiliconProProfile. hardware)` or `CudaAdaProfile.`),
-;;   - a backend symbol (`'apple-metal`, `'cuda`, `'portable-cpu`), or
+;;   - a builtin backend symbol (`'apple-metal`, `'cuda`, `'portable-cpu`), or
 ;;   - `#f` (auto-detects active host backend).
 (def (resolve-decision-head-backend-profile (spec #f))
   (cond
     ((not spec)
      (%backend-sym->profile (%default-host-backend-symbol)))
-    ((element? DecisionHeadBackendProfileContract spec)
+    ((decision-head-backend-profile-coherent? spec)
      spec)
     ((symbol? spec)
      (%backend-sym->profile spec))

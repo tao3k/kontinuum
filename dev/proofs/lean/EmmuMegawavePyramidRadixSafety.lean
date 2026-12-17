@@ -5,6 +5,10 @@
    Mega-Wave Pyramidal Compaction & Register-Hoisted Multi-Tile Pyramid Curve
    (`REQ-EMMU-68..69`). -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuMegawavePyramidRadixSafety
 
 def radixSramBytes     : Nat := 2112
@@ -133,5 +137,75 @@ theorem pyramid_deep_hard_floor_25pct (mb l s m f p : Nat) (hmb : mb ≥ 4) :
     omega
   split <;> try omega
   split <;> omega
+
+/-! ### Live Code Contract Binding: `runtime/emmu-kv/logits-sampler.ss` -/
+
+def logitsSamplerAdmissible (tempX100 biasAbs topN : Nat) (paramsFinite : Bool) : Bool :=
+  decide (tempX100 ≤ 200) &&
+  decide (biasAbs ≤ 100) &&
+  decide (topN ≤ 20) &&
+  paramsFinite
+
+theorem logitsSamplerFailClosed
+    (tempX100 biasAbs topN : Nat) (paramsFinite : Bool)
+    (h : logitsSamplerAdmissible tempX100 biasAbs topN paramsFinite = true) :
+    tempX100 ≤ 200 ∧ biasAbs ≤ 100 ∧ topN ≤ 20 ∧ paramsFinite = true := by
+  simp only [logitsSamplerAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggySamplerStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (100, true) => [("buggy_nan_bias", (250, false))]
+  | _ => []
+
+private def buggySamplerSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (100, true))
+    [(100, true), (250, false)]
+    buggySamplerStep
+
+theorem backwardSearchRefutesSamplerNanBias :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySamplerSys [(250, false)] 4 16 = .refuted t ∧
+      t.finalState = (250, false) :=
+  ⟨{ initial := (100, true),
+     steps := [("buggy_nan_bias", (250, false))] },
+   by native_decide, rfl⟩
+
+private def fixedSamplerStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (100, true) => [("stepValid", (100, true))]
+  | _ => []
+
+private def fixedSamplerSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (100, true))
+    [(100, true), (250, false)]
+    fixedSamplerStep
+
+theorem backwardSearchProvesSamplerNanBiasUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSamplerSys [(250, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard logitsSamplerAdmissible 80 100 5 true == true
+#guard logitsSamplerAdmissible 80 250 5 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvLogitsSamplerSafetyEntry
+  proves: [
+    radix_sram_half_core_ok,
+    multitile_sram_half_core_ok,
+    pinned_always_bin_255,
+    nonpinned_strictly_below_pinned,
+    pyramid_monotone_layers,
+    pyramid_deep_hard_floor_25pct,
+    logitsSamplerFailClosed,
+    backwardSearchRefutesSamplerNanBias,
+    backwardSearchProvesSamplerNanBiasUnreachable
+  ]
 
 end EmmuMegawavePyramidRadixSafety

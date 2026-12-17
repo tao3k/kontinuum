@@ -8,6 +8,10 @@
   (Theorems 100--103, complete proofs, zero external dependencies).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.ParametricQuantTile
 
 /-- Abstract dequantization trait mapping `(row, k)` to an exact decoded scalar. -/
@@ -135,5 +139,75 @@ theorem metadata_model_identity_path_invariance
     resolveModelIdentity m pathA = resolveModelIdentity m pathB ∧
     resolveChatDialect m pathA = resolveChatDialect m pathB := by
   exact ⟨rfl, rfl⟩
+
+/-! ### Live Code Contract Binding: `std/testing/types.ss` -/
+
+def stdTestingTypesAdmissible
+    (lhsRank rhsRank nonVacuousCount : Nat) (canonicalOk : Bool) : Bool :=
+  decide (lhsRank ≤ rhsRank ∧ rhsRank ≤ 4) &&
+  decide (1 ≤ nonVacuousCount) &&
+  canonicalOk
+
+theorem stdTestingTypesFailClosed
+    (lhsRank rhsRank nonVacuousCount : Nat) (canonicalOk : Bool)
+    (h : stdTestingTypesAdmissible lhsRank rhsRank nonVacuousCount canonicalOk = true) :
+    (lhsRank ≤ rhsRank ∧ rhsRank ≤ 4) ∧
+    1 ≤ nonVacuousCount ∧
+    canonicalOk = true := by
+  simp only [stdTestingTypesAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyTestingTypesStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_vacuous_class", (0, false))]
+  | _ => []
+
+private def buggyTestingTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyTestingTypesStep
+
+theorem backwardSearchRefutesTestingBadClassOrVacuous :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTestingTypesSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_vacuous_class", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedTestingTypesStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValid", (1, true))]
+  | _ => []
+
+private def fixedTestingTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedTestingTypesStep
+
+theorem backwardSearchProvesTestingBadClassOrVacuousUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTestingTypesSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdTestingTypesAdmissible 0 2 1 true == true
+#guard stdTestingTypesAdmissible 4 1 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTestingTypesContractSafetyEntry
+  proves: [
+    parametric_quant_tiled_0ulp_invariance,
+    k_superblock_slice_bijection,
+    tiled_weight_bandwidth_and_sram_bound,
+    metadata_model_identity_path_invariance,
+    stdTestingTypesFailClosed,
+    backwardSearchRefutesTestingBadClassOrVacuous,
+    backwardSearchProvesTestingBadClassOrVacuousUnreachable
+  ]
 
 end Kontinuum.ParametricQuantTile

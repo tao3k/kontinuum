@@ -7,7 +7,7 @@
 ;;; is a declarative POO Config constrained by a native `:clan/poo/type` `Record`
 ;;; plus refinement `Type.` and lowered to POO-lowered AOT.
 
-(import (only-in :clan/poo/object .cc .o .@ object?)
+(import (only-in :clan/poo/object .cc .o .@ object? force-object)
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol String Object List element?)
         (only-in :clan/poo/number Integer)
         "runtime-core.ss"
@@ -44,7 +44,133 @@
         GovernanceFloorConfigType
         ProfileBundleContract
         ProfileBundleConfigType
-        InferenceProfilesScopeType)
+        InferenceProfilesScopeType
+        inference-enum-valid?
+        kernel-matrix-rows-coherent?
+        memory-watermarks-ordered?
+        speculation-bounds-coherent?
+        hardware-bounds-coherent?
+        concurrency-bounds-coherent?)
+
+;; Load-time immutable O(1) eq? symbol sets replacing linear Or/Exactly chains.
+(def (%make-eq-set syms)
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s #t)) syms)
+    ht))
+
+(def +state-kind-set+      (%make-eq-set '(paged-kv mla-latent ssm-snapshot)))
+(def +backend-set+         (%make-eq-set '(apple-metal cuda portable-cpu)))
+(def +weight-mem-mode-set+ (%make-eq-set '(mmap-q2t mmap-raw resident)))
+(def +kv-dtype-set+        (%make-eq-set '(q8_0 f16 f32)))
+(def +prefix-publish-set+  (%make-eq-set '(block-aligned exact-boundary)))
+(def +tier3-mode-set+      (%make-eq-set '(kslab-only kslab-plus-kssm)))
+
+(def +inference-enum-sets+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'state-kind      +state-kind-set+)
+    (hash-put! ht 'backend         +backend-set+)
+    (hash-put! ht 'weight-mem-mode +weight-mem-mode-set+)
+    (hash-put! ht 'kv-dtype        +kv-dtype-set+)
+    (hash-put! ht 'prefix-publish  +prefix-publish-set+)
+    (hash-put! ht 'tier3-mode      +tier3-mode-set+)
+    ht))
+
+(def (inference-enum-valid? domain sym) => :boolean
+  (if (and (symbol? domain) (symbol? sym))
+    (let ((s (hash-ref +inference-enum-sets+ domain #f)))
+      (if (and s (hash-ref s sym #f)) #t #f))
+    #f))
+
+(def (memory-watermarks-ordered? max-mb soft hard crit probe-ms cold-layers) => :boolean
+  (if (and (exact-integer? max-mb) (exact-integer? soft) (exact-integer? hard)
+           (exact-integer? crit) (exact-integer? probe-ms) (exact-integer? cold-layers)
+           (>= max-mb 0)
+           (>= soft 50) (< soft hard) (< hard crit) (<= crit 100)
+           (>= probe-ms 10)
+           (>= cold-layers 0))
+    #t
+    #f))
+
+(def (speculation-bounds-coherent? mw mn mx hp os sl sh st srm cg mvr) => :boolean
+  (if (and (exact-integer? mw) (exact-integer? mn) (exact-integer? mx)
+           (exact-integer? hp) (exact-integer? os) (exact-integer? sl)
+           (exact-integer? sh) (exact-integer? st) (exact-integer? srm)
+           (exact-integer? cg) (exact-integer? mvr)
+           (>= mw 1) (<= mw +spec-alloc-max-w+)
+           (>= mn 2) (<= mn mx) (<= mx +spec-alloc-max-ngram+)
+           (>= hp 0) (>= os 0)
+           (>= sl 1) (>= sh sl) (>= st 1)
+           (>= srm 0)
+           (>= cg 0) (<= cg 100)
+           (>= mvr 16) (<= mvr 1024))
+    #t
+    #f))
+
+(def (hardware-bounds-coherent? sram ram ssm-pool ssm-ring tier3 workers) => :boolean
+  (if (and (exact-integer? sram) (exact-integer? ram) (exact-integer? ssm-pool)
+           (exact-integer? ssm-ring) (exact-integer? tier3) (exact-integer? workers)
+           (> sram 0) (> ram 0)
+           (>= ssm-pool 0) (>= ssm-ring 0) (>= tier3 0)
+           (>= workers 1))
+    #t
+    #f))
+
+(def (concurrency-bounds-coherent? pw psc mbt mbc mbcd mbwd mbs mbsv slabs lanes quanta) => :boolean
+  (if (and (exact-integer? pw) (exact-integer? psc) (exact-integer? mbt)
+           (exact-integer? mbc) (exact-integer? mbcd) (exact-integer? mbwd)
+           (exact-integer? mbs) (exact-integer? mbsv) (exact-integer? slabs)
+           (exact-integer? lanes) (exact-integer? quanta)
+           (>= pw 1) (<= pw 32)
+           (>= psc 16) (<= psc 4096)
+           (>= mbt 1) (>= mbc 1) (>= mbcd 1) (>= mbwd 1) (>= mbs 1) (>= mbsv 1)
+           (>= slabs 1)
+           (>= lanes 0) (<= lanes 4)
+           (>= quanta 1) (<= quanta 16))
+    #t
+    #f))
+
+;; Single-pass O(N + M) kernel matrix row bijection & required-dtype coverage verifier.
+;; Replaces O(N^2) list-allocating `filter` loops AND closes duplicate `dtype-sym` collisions.
+(def (kernel-matrix-rows-coherent? rows req-d sram-cap full-fast? full-fused?) => :boolean
+  (if (and (list? rows) (pair? rows) (list? req-d)
+           (exact-integer? sram-cap) (> sram-cap 0))
+    (let* ((n     (length rows))
+           (slots (make-vector n #f))
+           (seen  (make-hash-table-eq)))
+      (if (let lp ((xs rows))
+            (if (null? xs)
+              (let rlp ((ds req-d))
+                (if (null? ds)
+                  #t
+                  (and (symbol? (car ds))
+                       (hash-ref seen (car ds) #f)
+                       (rlp (cdr ds)))))
+              (let ((r (car xs)))
+                (if (and (element? DtypeCapabilityContract r)
+                         (<= (.@ r max-sram-bytes) sram-cap)
+                         (.@ r audit-0ulp?)
+                         (or (not full-fast?)
+                             (and (.@ r fast-b1-gemv?)
+                                  (.@ r fast-b1-swiglu?)
+                                  (.@ r fast-b1-multi?)))
+                         (or (not full-fused?)
+                             (and (.@ r tiled-amx?)
+                                  (.@ r fused-swiglu?)
+                                  (.@ r fused-multi?))))
+                  (let ((slot (.@ r ext-slot))
+                        (dsym (.@ r dtype-sym)))
+                    (if (and (fixnum? slot) (fx>= slot 0) (fx< slot n)
+                             (not (vector-ref slots slot))
+                             (not (hash-ref seen dsym #f)))
+                      (begin
+                        (vector-set! slots slot #t)
+                        (hash-put! seen dsym #t)
+                        (lp (cdr xs)))
+                      #f))
+                  #f))))
+        #t
+        #f))
+    #f))
 
 (define-type (SlotSpecList @ Type.)
   .element?: list?)
@@ -70,32 +196,30 @@
 (define-type (SpeculationSafetyConstraint @ Type.)
   .element?: (lambda (v)
                (and (object? v)
-                    (let ((mw (.@ v max-w))
-                          (mn (.@ v min-ngram))
-                          (mx (.@ v max-ngram))
-                          (sl (.@ v ssm-stride-low))
-                          (sh (.@ v ssm-stride-high))
-                          (st (.@ v ssm-stride-thresh))
-                          (cg (.@ v cohort-gate-pct))
-                          (mvr (.@ v max-verify-rows)))
-                      (and (>= mw 1) (<= mw +spec-alloc-max-w+)
-                           (>= mn 2) (<= mn mx) (<= mx +spec-alloc-max-ngram+)
-                           (>= sl 1) (>= sh sl) (>= st 1)
-                           (>= cg 0) (<= cg 100)
-                           (>= mvr 16) (<= mvr 1024))))))
+                    (speculation-bounds-coherent?
+                      (.@ v max-w) (.@ v min-ngram) (.@ v max-ngram)
+                      (.@ v hash-probes) (.@ v own-scans)
+                      (.@ v ssm-stride-low) (.@ v ssm-stride-high) (.@ v ssm-stride-thresh)
+                      (.@ v ssm-ring-max-mib) (.@ v cohort-gate-pct) (.@ v max-verify-rows)))))
 
-(define-type StateKindSym
-  (Or (Exactly 'paged-kv) (Exactly 'mla-latent) (Exactly 'ssm-snapshot)))
-(define-type BackendSym
-  (Or (Exactly 'apple-metal) (Exactly 'cuda) (Exactly 'portable-cpu)))
-(define-type WeightMemModeSym
-  (Or (Exactly 'mmap-q2t) (Exactly 'mmap-raw) (Exactly 'resident)))
-(define-type KvDtypeSym
-  (Or (Exactly 'q8_0) (Exactly 'f16) (Exactly 'f32)))
-(define-type PrefixPublishSym
-  (Or (Exactly 'block-aligned) (Exactly 'exact-boundary)))
-(define-type Tier3ModeSym
-  (Or (Exactly 'kslab-only) (Exactly 'kslab-plus-kssm)))
+(define-type (StateKindSym @ Type.)
+  identity: 'kontinuum.inference.state-kind-sym
+  .element?: (lambda (x) (and (symbol? x) (if (hash-ref +state-kind-set+ x #f) #t #f))))
+(define-type (BackendSym @ Type.)
+  identity: 'kontinuum.inference.backend-sym
+  .element?: (lambda (x) (and (symbol? x) (if (hash-ref +backend-set+ x #f) #t #f))))
+(define-type (WeightMemModeSym @ Type.)
+  identity: 'kontinuum.inference.weight-mem-mode-sym
+  .element?: (lambda (x) (and (symbol? x) (if (hash-ref +weight-mem-mode-set+ x #f) #t #f))))
+(define-type (KvDtypeSym @ Type.)
+  identity: 'kontinuum.inference.kv-dtype-sym
+  .element?: (lambda (x) (and (symbol? x) (if (hash-ref +kv-dtype-set+ x #f) #t #f))))
+(define-type (PrefixPublishSym @ Type.)
+  identity: 'kontinuum.inference.prefix-publish-sym
+  .element?: (lambda (x) (and (symbol? x) (if (hash-ref +prefix-publish-set+ x #f) #t #f))))
+(define-type (Tier3ModeSym @ Type.)
+  identity: 'kontinuum.inference.tier3-mode-sym
+  .element?: (lambda (x) (and (symbol? x) (if (hash-ref +tier3-mode-set+ x #f) #t #f))))
 
 (define-type SpeculationProfileRecord
   (.cc (Record profile-id: [Symbol]
@@ -164,39 +288,12 @@
 (define-type (KernelMatrixCompletenessConstraint @ Type.)
   .element?: (lambda (v)
                (and (object? v)
-                    (let* ((rows (.@ v dtype-rows))
-                           (req-d (.@ v required-dtypes))
-                           (sram-cap (.@ v max-sram-bytes))
-                           (full-fast? (.@ v require-full-fast-b1?))
-                           (full-fused? (.@ v require-full-fusion?)))
-                      (and (list? rows)
-                           (pair? rows)
-                           (list? req-d)
-                           (> sram-cap 0)
-                           ;; Every row satisfies DtypeCapabilityContract and target SRAM ceiling.
-                           (andmap (lambda (r)
-                                     (and (element? DtypeCapabilityContract r)
-                                          (<= (.@ r max-sram-bytes) sram-cap)
-                                          (.@ r audit-0ulp?)
-                                          (or (not full-fast?)
-                                              (and (.@ r fast-b1-gemv?)
-                                                   (.@ r fast-b1-swiglu?)
-                                                   (.@ r fast-b1-multi?)))
-                                          (or (not full-fused?)
-                                              (and (.@ r tiled-amx?)
-                                                   (.@ r fused-swiglu?)
-                                                   (.@ r fused-multi?)))))
-                                   rows)
-                           ;; Contiguous unique ext-slot indices 0 .. N-1 (zero slot gaps/collisions).
-                           (let ((n (length rows)))
-                             (let lp ((i 0))
-                               (or (>= i n)
-                                   (and (= (length (filter (lambda (r) (= (.@ r ext-slot) i)) rows)) 1)
-                                        (lp (+ i 1))))))
-                           ;; Every required dtype MUST be explicitly covered (zero silent omission!).
-                           (andmap (lambda (d)
-                                     (pair? (filter (lambda (r) (eq? (.@ r dtype-sym) d)) rows)))
-                                   req-d))))))
+                    (kernel-matrix-rows-coherent?
+                      (.@ v dtype-rows)
+                      (.@ v required-dtypes)
+                      (.@ v max-sram-bytes)
+                      (.@ v require-full-fast-b1?)
+                      (.@ v require-full-fusion?)))))
 
 (define-type TargetKernelMatrixRecord
   (.cc (Record profile-id: [Symbol]
@@ -251,9 +348,10 @@
 (define-type (HardwareBoundsConstraint @ Type.)
   .element?: (lambda (v)
                (and (object? v)
-                    (> (.@ v max-sram-bytes) 0)
-                    (> (.@ v ram-mib) 0)
-                    (>= (.@ v host-workers) 1))))
+                    (hardware-bounds-coherent?
+                      (.@ v max-sram-bytes) (.@ v ram-mib)
+                      (.@ v ssm-pool-mib) (.@ v ssm-ring-max-mib)
+                      (.@ v tier3-disk-mib) (.@ v host-workers)))))
 
 (define-type HardwareProfileRecord
   (.cc (Record profile-id: [Symbol]
@@ -362,14 +460,13 @@
 (define-type (ConcurrencyBoundsConstraint @ Type.)
   .element?: (lambda (v)
                (and (object? v)
-                    (>= (.@ v pool-workers) 1)
-                    (<= (.@ v pool-workers) 32)
-                    (>= (.@ v pool-scratch-cap) 16)
-                    (<= (.@ v pool-scratch-cap) 4096)
-                    (>= (.@ v io-prefetch-lanes) 0)
-                    (<= (.@ v io-prefetch-lanes) 4)
-                    (>= (.@ v cont-vm-quanta-per-tick) 1)
-                    (<= (.@ v cont-vm-quanta-per-tick) 16))))
+                    (concurrency-bounds-coherent?
+                      (.@ v pool-workers) (.@ v pool-scratch-cap)
+                      (.@ v min-batch-tokenize) (.@ v min-batch-c4-compile)
+                      (.@ v min-batch-cold-dfa) (.@ v min-batch-warm-dfa)
+                      (.@ v min-batch-sample) (.@ v min-batch-spec-verify)
+                      (.@ v kv-slice-slabs) (.@ v io-prefetch-lanes)
+                      (.@ v cont-vm-quanta-per-tick)))))
 
 (define-type ConcurrencyProfileRecord
   (.cc (Record profile-id: [Symbol]
@@ -395,13 +492,9 @@
 (define-type (MemoryWatermarkConstraint @ Type.)
   .element?: (lambda (v)
                (and (object? v)
-                    (>= (.@ v max-unified-mb) 0)
-                    (>= (.@ v soft-pct) 50)
-                    (< (.@ v soft-pct) (.@ v hard-pct))
-                    (< (.@ v hard-pct) (.@ v crit-pct))
-                    (<= (.@ v crit-pct) 100)
-                    (>= (.@ v probe-interval-ms) 10)
-                    (>= (.@ v rolling-cold-layers) 0))))
+                    (memory-watermarks-ordered?
+                      (.@ v max-unified-mb) (.@ v soft-pct) (.@ v hard-pct)
+                      (.@ v crit-pct) (.@ v probe-interval-ms) (.@ v rolling-cold-layers)))))
 
 (define-type MemoryEnvelopeRecord
   (.cc (Record profile-id: [Symbol]
@@ -571,3 +664,21 @@
                  [(.cc Function. inputs: [ProfileBundleConfigType SlotSpecList] outputs: [ProfileBundleConfigType])])
        identity: 'inference/scope
        sealed: #t))
+
+;; Eager load-time POO materialization for multicore (p4/p8) thread safety.
+(for-each force-object
+          (list StateKindSym BackendSym WeightMemModeSym KvDtypeSym
+                PrefixPublishSym Tier3ModeSym
+                SpeculationProfileContract SpeculationProfileConfigType
+                DtypeCapabilityContract DtypeCapabilityType
+                TargetKernelMatrixContract TargetKernelMatrixType
+                ModelRuntimeConfigContract ModelRuntimeConfigType
+                HardwareProfileContract HardwareProfileConfigType
+                KernelDispatchProfileContract KernelDispatchProfileConfigType
+                KernelProfileContract KernelProfileConfigType
+                ServingProfileContract ServingProfileConfigType
+                ConcurrencyProfileContract ConcurrencyProfileConfigType
+                MemoryEnvelopeContract MemoryEnvelopeConfigType
+                GovernanceFloorContract GovernanceFloorConfigType
+                ProfileBundleContract ProfileBundleConfigType
+                InferenceProfilesScopeType))

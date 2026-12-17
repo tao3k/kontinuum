@@ -1,0 +1,36 @@
+{
+  "name": "server-http-plane-audit-policy-serving-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_http_plane_audit_policy_serving_safety_spec.qnt",
+  "main": "server_http_plane_audit_policy_serving_safety_spec",
+  "sources": [
+    "server/http-plane/emmu-audit-policy-serving.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (rt < 1 or rt > 4 or ek < 1 or ek > 6 or dl < 1 or dl > 1024 or not(clean) or hs < 100 or hs > 599) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "route-lut-and-detail-corner",
+      "predicate": "routeTag == 4 and eventKindTag == 4 and detailLen == 1024 and detailClean and httpStatus == 200 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-crlf-or-bad-kind",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "crlf-or-bad-kind",
+      "traceFile": "dev/proofs/attacks/server-http-plane-audit-policy-serving-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

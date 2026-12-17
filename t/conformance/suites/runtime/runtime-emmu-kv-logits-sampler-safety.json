@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-logits-sampler-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_logits_sampler_safety_spec.qnt",
+  "main": "runtime_emmu_kv_logits_sampler_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/logits-sampler.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (t < 0 or b < -100 or b > 100 or tn < 0 or tn > 20 or not(fin)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "bias-clamp-and-topk-corner",
+      "predicate": "tempX100 == 80 and biasClamped == 100 and topN == 5 and paramsFinite and logprobValid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-bias-or-bad-fp",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-bias-or-bad-fp",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-logits-sampler-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}
