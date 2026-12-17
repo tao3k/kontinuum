@@ -28,23 +28,25 @@
                  entropy-tree-governor-b1-bytes)
         :tao3k/kontinuum/std/lease/holedag-mcone-nodecode-closure
         :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
+        :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder graph-tape-submit-range!)
+        (only-in :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
+                 mimo-coalescer-run-continuous-queue!
+                 mimo-queue-report-request-tokens
+                 mimo-queue-report-decode-waves
+                 mimo-queue-report-total-gen-tokens
+                 mimo-queue-report-decode-ms
+                 mimo-queue-report-nan-count)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session-entropy-gov pb-session-stats)
-        (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
-                 execute-mcone-single-request!
-                 thought-mcone-report-converged?
-                 thought-mcone-report-total-decode-waves
-                 thought-mcone-report-total-tokens
-                 thought-mcone-report-decode-ms
-                 thought-mcone-report-nan-count
-                 thought-mcone-report-hole-outputs)
         "cross-turn-cartridge.ss"
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
@@ -139,6 +141,22 @@
           ls.fp-memo sess prompt ls.active-cut-len enable-thinking? ls.corpus-epoch)
         (model-session-encode-text sess prompt)))))
 
+(def (%list->s32-nd4 (xs : :list)) => :s32vector
+  (let* ((n (length xs)) (v (make-s32vector n 0)))
+    (let lp ((cur xs) (i 0))
+      (when (fx< i n)
+        (s32vector-set! v i (:- (car cur) :fixnum))
+        (lp (cdr cur) (fx+ i 1))))
+    v))
+
+(def (%take-n-nd4 (xs : :list) (k : :fixnum)) => :list
+  (let lp ((r xs) (n k) (acc '()))
+    (if (or (fx<= n 0) (null? r)) (reverse acc) (lp (cdr r) (fx- n 1) (cons (car r) acc)))))
+
+(def (%drop-n-nd4 (xs : :list) (k : :fixnum)) => :list
+  (let lp ((r xs) (n k))
+    (if (or (fx<= n 0) (null? r)) r (lp (cdr r) (fx- n 1)))))
+
 (def (%run-mcone-batch!
        (csess : epistemic-causal-cut-session)
        default-raw-query
@@ -146,45 +164,78 @@
        (tier-idx : :fixnum)
        (max-lanes : :fixnum)
        (query-vt : :fixnum) (query-kt : :fixnum) (active-branch : :fixnum) (max-hops : :fixnum)
-       tenant cert (external-defeats : :list) (enable-thinking? : :boolean))
+       tenant cert (external-defeats : :list) (enable-thinking? : :boolean) (stale-in-cut : :fixnum))
   (using (ls csess :- epistemic-causal-cut-session)
-    (let* ((t0      (%now-ms))
-           (h0      (:- (caar batch-pairs) nd2-hole-spec))
+    (let* ((h0      (:- (caar batch-pairs) nd2-hole-spec))
            (rq      (or (nd2-hole-spec-raw-query h0) default-raw-query))
            (max-g   (let lp ((xs batch-pairs) (m 1))
                       (if (null? xs) m
                         (lp (cdr xs) (fxmax m (nd2-hole-spec-max-tokens (:- (caar xs) nd2-hole-spec)))))))
            (sess    (epistemic-chat-driver-sess ls.drv))
            (prog    (model-session-graph sess))
+           (has-p?  (and (gpu-prog-has-ple? prog) #t))
            (live?   (and (fx> ls.active-cut-len 0) (not (= ls.active-cut-digest 0))
                          (equal? rq default-raw-query))))
       (if live?
-        ;; Direct zero-re-prefill live-cut `M-Cone` (`is_tree = 2`) with chat-aware stem encoding!
-        (let* ((tenc  (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv ls.drv)))
-               (eos   (filter (lambda (id) (and (fixnum? id) (fx>= id 0))) (model-session-eos-ids sess)))
-               (b1b   (entropy-tree-governor-b1-bytes
-                        (epistemic-wave-session-entropy-gov (epistemic-chat-driver-wave-sess ls.drv))))
-               (stems (map (lambda (pr)
-                             (cons (nd2-hole-spec-id (:- (car pr) nd2-hole-spec))
-                                   (%encode-mcone-stem csess (:- (cdr pr) :string) enable-thinking?)))
-                           batch-pairs))
-               (rep   (execute-mcone-single-request!
-                        prog tenc ls.active-cut-tokens stems
-                        (lambda (ts) (model-session-decode-tokens->string sess ts))
-                        max-gen-per-hole: max-g
-                        max-lanes: (fxmin max-lanes (length stems))
-                        eos-ids: eos
-                        b1-bytes: b1b
-                        reuse-live-prefix-pos: ls.active-cut-len
-                        pending-dirty?: #f
-                        gdn-pool-opt: (epistemic-chat-driver-mimo-gdn-pool ls.drv)))
-               (iso?  (%restore-cut-and-verify! csess))
-               (dms   (flmax 0.01 (thought-mcone-report-decode-ms rep)))
-               (wvs   (thought-mcone-report-total-decode-waves rep))
-               (toks  (thought-mcone-report-total-tokens rep))
-               (nans  (thought-mcone-report-nan-count rep))
-               (outs  (thought-mcone-report-hole-outputs rep)))
-          (values outs wvs toks dms nans iso? 0))
+        ;; `ND-4b`: Pre-stratified live-cut direct `M-Cone` (`is_tree = 2`) with shared-stem
+        ;; batched prefix folding (`0` redundant `:gerbil-parser` AST roundtrip, `0` re-prefill!).
+        (let* ((tenc   (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv ls.drv)))
+               (eos    (filter (lambda (id) (and (fixnum? id) (fx>= id 0))) (model-session-eos-ids sess)))
+               (b1b    (entropy-tree-governor-b1-bytes
+                         (epistemic-wave-session-entropy-gov (epistemic-chat-driver-wave-sess ls.drv))))
+               (stems  (map (lambda (pr)
+                              (cons (nd2-hole-spec-id (:- (car pr) nd2-hole-spec))
+                                    (%encode-mcone-stem csess (:- (cdr pr) :string) enable-thinking?)))
+                            batch-pairs))
+               (slists (map cdr stems))
+               (m-cnt  (length stems))
+               (min-l  (let lp ((xs slists) (m 999999))
+                         (if (null? xs) m (lp (cdr xs) (fxmin m (length (:- (car xs) :list)))))))
+               (lcp    (if (fx>= m-cnt 2) (%nd3-lists-common-prefix slists) '()))
+               (lcp-n  (fxmin (length lcp) (fxmax 0 (fx- min-l 1))))
+               (fold?  (and (not has-p?)
+                            (nd4-mcone-shared-stem-fold-admissible?
+                              m-cnt lcp-n min-l ls.active-cut-len (gpu-prog-max-seq prog) stale-in-cut))))
+          (let-values (((fold-pos eff-slists fold-ms)
+                        (if (not fold?)
+                          (values ls.active-cut-len slists 0.0)
+                          (let* ((tf0   (%now-ms))
+                                 (pvec  (%list->s32-nd4 (%take-n-nd4 lcp lcp-n)))
+                                 (nops  (gpu-prog-op-count prog))
+                                 (meta4 (make-u32vector 4 0)))
+                            (gpu-prog-ensure-batch-capacity! prog (fxmax lcp-n (fxmin max-lanes m-cnt)))
+                            (let ((rc (gpu-prog-begin-wave! prog pvec lcp-n 0 #f)))
+                              (if (not (fx= rc 0))
+                                (values ls.active-cut-len slists 0.0)
+                                (let ((tk (graph-tape-submit-range! tenc 0 nops lcp-n ls.active-cut-len 0 0)))
+                                  (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                                  (gpu-prog-release-tickets! prog)
+                                  (gpu-prog-end-wave! prog lcp-n 0 1 #f meta4)
+                                  (values (fx+ ls.active-cut-len lcp-n)
+                                          (map (lambda (xs) (%drop-n-nd4 (:- xs :list) lcp-n)) slists)
+                                          (flmax 0.001 (fl- (%now-ms) tf0))))))))))
+            (let* ((qrep (mimo-coalescer-run-continuous-queue!
+                           prog tenc '() eff-slists max-g
+                           max-lanes: (fxmin max-lanes m-cnt)
+                           eos-ids: eos
+                           b1-bytes: b1b
+                           reuse-live-prefix-pos: fold-pos
+                           pending-dirty?: #f
+                           gdn-pool-opt: (epistemic-chat-driver-mimo-gdn-pool ls.drv)))
+                   (rvec (mimo-queue-report-request-tokens qrep))
+                   (outs (let lp ((xs stems) (i 0) (acc '()))
+                           (if (null? xs)
+                             (reverse acc)
+                             (let* ((hid  (caar xs))
+                                    (tids (if (fx< i (vector-length rvec)) (vector-ref rvec i) '()))
+                                    (txt  (model-session-decode-tokens->string sess tids)))
+                               (lp (cdr xs) (fx+ i 1) (cons (list hid txt tids) acc))))))
+                   (iso? (%restore-cut-and-verify! csess))
+                   (dms  (fl+ fold-ms (flmax 0.01 (mimo-queue-report-decode-ms qrep))))
+                   (wvs  (fx+ (if (fl> fold-ms 0.0) 1 0) (mimo-queue-report-decode-waves qrep)))
+                   (toks (mimo-queue-report-total-gen-tokens qrep))
+                   (nans (mimo-queue-report-nan-count qrep)))
+              (values outs wvs toks dms nans iso? 0))))
         ;; Pure-open or distinct-cut batch: delegate cleanly to `epistemic-chat-causal-cut-execute-mcone!` (`0` extra probes!)
         (let* ((alist (map (lambda (pr)
                              (cons (nd2-hole-spec-id (:- (car pr) nd2-hole-spec))
@@ -434,30 +485,69 @@
                           (fn fpv-n) (fw fpv-w) (mqueue mq0)
                           (tt tt0) (tdm tdm0))
               (if (null? hs)
-                ;; Flush Stage 3 batched `M-Cone` holes (including any Fano escapes) for this tier!
+                ;; Flush Stage 3 residual queue: `ND-4a` promotes single-hole clean residual tiers
+                ;; directly onto `FPV` (`0` serial stem drip, `1`-wave Warm-FPV!), else `ND-4b` `M-Cone`!
                 (if (null? mqueue)
                   (tier-lp (cdr rem-tiers) (fx+ tier-idx 1) res-acc ar io
                            sn cn cw ce fn fw mc-n mc-w tt tdm nan-tot pf-rep)
-                  (let-values (((outs mw mt mdm mn miso mpr)
-                                (%run-mcone-batch!
-                                  csess default-raw-query (reverse mqueue) tier-idx max-lanes
-                                  query-vt query-kt active-branch max-hops
-                                  tenant cert external-defeats enable-thinking?)))
-                    (let* ((res2 (let up ((os outs) (ra res-acc))
-                                   (if (null? os) ra
-                                     (let* ((row  (car os))
-                                            (hid  (:- (car row) :symbol))
-                                            (txt  (:- (cadr row) :string))
-                                            (tids (if (pair? (cddr row)) (caddr row) '()))
-                                            (ntk  (if (list? tids) (length tids) 0)))
-                                       (hash-put! res-ht hid
-                                         (make-nd2-hole-result
-                                           hid tier-idx +nd2-stage-mcone-open+ 'mcone-batched-open
-                                           txt mw ntk 0 mdm))
-                                       (up (cdr os) (cons (cons hid txt) ra)))))))
-                      (tier-lp (cdr rem-tiers) (fx+ tier-idx 1) res2 ar (and io miso)
-                               sn cn cw ce fn fw (fx+ mc-n (length mqueue)) (fx+ mc-w mw)
-                               (fx+ tt mt) (fl+ tdm mdm) (fx+ nan-tot mn) (fx+ pf-rep mpr)))))
+                  (let ((mq-ord (reverse mqueue)))
+                    (if (and (fx= (length mq-ord) 1)
+                             (let* ((pr (car mq-ord)) (h (:- (car pr) nd2-hole-spec)))
+                               (nd4-single-hole-fpv-admissible?
+                                 1 ls.active-cut-len stale-in-cut
+                                 (nd2-hole-spec-upstream-defeaters h)
+                                 (nd2-hole-spec-max-tokens h) #t)))
+                      (let* ((pr   (car mq-ord))
+                             (h    (:- (car pr) nd2-hole-spec))
+                             (hid  (nd2-hole-spec-id h))
+                             (pt   (:- (cdr pr) :string))
+                             (rq   (or (nd2-hole-spec-raw-query h) default-raw-query))
+                             (w0   (%ws-total-waves ws))
+                             (qrep (epistemic-chat-causal-cut-query!
+                                     csess rq pt (nd2-hole-spec-max-tokens h)
+                                     query-vt: query-vt query-kt: query-kt
+                                     active-branch: active-branch max-hops: max-hops
+                                     tenant: tenant certificate: cert
+                                     external-defeats: external-defeats
+                                     evict-turn-chatter?: #t
+                                     enable-thinking?: enable-thinking?
+                                     enable-folding?: enable-folding?
+                                     stale-in-cut: stale-in-cut))
+                             (w1   (%ws-total-waves ws))
+                             (dw   (fxmax 0 (fx- w1 w0)))
+                             (txt  (epistemic-causal-cut-query-report-reply-text qrep))
+                             (ntk  (epistemic-causal-cut-query-report-gen-tokens qrep))
+                             (dms  (epistemic-causal-cut-query-report-decode-ms qrep))
+                             (qms  (epistemic-causal-cut-query-report-query-prefill-ms qrep))
+                             (hms  (fl+ qms dms))
+                             (iso1 (%restore-cut-and-verify! csess)))
+                        (hash-put! res-ht hid
+                          (make-nd2-hole-result
+                            hid tier-idx +nd2-stage-grounded-fpv+ 'nd4-single-hole-fpv-promoted
+                            txt dw ntk 0 hms))
+                        (tier-lp (cdr rem-tiers) (fx+ tier-idx 1) (cons (cons hid txt) res-acc) ar (and io iso1)
+                                 sn cn cw ce (fx+ fn 1) (fx+ fw dw) mc-n mc-w
+                                 (fx+ tt ntk) (fl+ tdm hms) nan-tot pf-rep))
+                      (let-values (((outs mw mt mdm mn miso mpr)
+                                    (%run-mcone-batch!
+                                      csess default-raw-query mq-ord tier-idx max-lanes
+                                      query-vt query-kt active-branch max-hops
+                                      tenant cert external-defeats enable-thinking? stale-in-cut)))
+                        (let* ((res2 (let up ((os outs) (ra res-acc))
+                                       (if (null? os) ra
+                                         (let* ((row  (car os))
+                                                (hid  (:- (car row) :symbol))
+                                                (txt  (:- (cadr row) :string))
+                                                (tids (if (pair? (cddr row)) (caddr row) '()))
+                                                (ntk  (if (list? tids) (length tids) 0)))
+                                           (hash-put! res-ht hid
+                                             (make-nd2-hole-result
+                                               hid tier-idx +nd2-stage-mcone-open+ 'mcone-batched-open
+                                               txt mw ntk 0 mdm))
+                                           (up (cdr os) (cons (cons hid txt) ra)))))))
+                          (tier-lp (cdr rem-tiers) (fx+ tier-idx 1) res2 ar (and io miso)
+                                   sn cn cw ce fn fw (fx+ mc-n (length mq-ord)) (fx+ mc-w mw)
+                                   (fx+ tt mt) (fl+ tdm mdm) (fx+ nan-tot mn) (fx+ pf-rep mpr)))))))
                 (let* ((h      (:- (car hs) nd2-hole-spec))
                        (hid    (nd2-hole-spec-id h))
                        (hk     (nd2-hole-spec-kind h))

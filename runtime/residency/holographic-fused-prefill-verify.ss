@@ -25,6 +25,7 @@
 (import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
+        :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
@@ -135,18 +136,28 @@
    (cold-fpv-1wave-hits : :fixnum)
    (cold-fpv-acc-toks  : :fixnum)
    (closed-set-hits    : :fixnum)
-   (closed-set-escapes : :fixnum))
+   (closed-set-escapes : :fixnum)
+   ;; `ND-4d` Epoch-, Cut-Digest-, & Tenant-Fenced Drafter-Seed Memoization
+   (seeded-cut-epoch   : :fixnum)
+   (seeded-cut-digest  : :integer)
+   (seeded-tenant-id   : :integer)
+   (seeded-clauses     : :list)
+   (drafter-seed-hits  : :fixnum))
   transparent: #t
   final: #t)
 
 (def (fp-session-memo-create (live-epoch : :fixnum := 1)) => fp-session-memo
-  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0))
+  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0))
 
-;; Strict `FP-1d` / `RED-NEG-FP-8` epoch-bump flush: zero stale BPE or focal-fact tokens!
+;; Strict `FP-1d` / `ND-4d` epoch-bump flush: zero stale BPE, focal-fact, or drafter cut-seed!
 (def (fp-session-memo-flush-epoch! (m : fp-session-memo) (new-epoch : :fixnum)) => :void
   (set! (fp-session-memo-live-epoch m) new-epoch)
   (set! (fp-session-memo-query-ht m) (make-hash-table))
   (set! (fp-session-memo-focal-ht m) (make-hash-table))
+  (set! (fp-session-memo-seeded-cut-epoch m) 0)
+  (set! (fp-session-memo-seeded-cut-digest m) 0)
+  (set! (fp-session-memo-seeded-tenant-id m) 0)
+  (set! (fp-session-memo-seeded-clauses m) '())
   (let ((lf (fp-session-memo-style-lifter-opt m)))
     (when (nd-style-lifter? lf)
       (nd-style-lifter-reset-epoch! (:- lf nd-style-lifter) new-epoch)))
@@ -238,11 +249,11 @@
 
 (def (%seed-all-drafters-before-wave!
        (memo : fp-session-memo) (drv : epistemic-chat-driver)
-       (corpus-epoch : :fixnum) (cut-digest : :integer) (cut-tokens : :list)
+       (corpus-epoch : :fixnum) (cut-digest : :integer) (ten-id : :integer) (cut-tokens : :list)
        (q-toks : :list) (prompt-text : :string)
        (tenant : :t) (cplan : epistemic-causal-cut-plan)
        (proj-ht : :t) (raw-text-by-id : :t)
-       (th-pr : :pair) (th-del : :list)) => :void
+       (th-pr : :pair) (th-del : :list) (same-cut? : :boolean) (all-cl : :list)) => :void
   (let* ((sess  (epistemic-chat-driver-sess drv))
          (ws    (epistemic-chat-driver-wave-sess drv))
          (ftape (append cut-tokens q-toks))
@@ -260,27 +271,32 @@
       (set! (fp-session-memo-psos-warmed? memo) #t))
     (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
       (when (epistemic-context-wave-bridge? ecb)
-        (let* ((dom   (ics-tenant-scope-domain-id tenant))
-               (sh-id (epistemic-causal-cut-plan-shadowed-ids cplan))
-               (g-nd  (vector dom #f #f cut-tokens))
-               (sh-ns (map (lambda (_sid) (vector dom #f #t '())) sh-id))
-               (f-ids (epistemic-causal-cut-plan-focal-ids cplan))
-               (f-sps (map (lambda (fid)
-                             (let ((sh? (and (member fid sh-id) #t)))
-                               (vector dom #t #f sh?
-                                       (hash-ref proj-ht fid (hash-ref raw-text-by-id fid "")))))
-                           f-ids)))
-          (epistemic-context-bridge-seed-grounded-nodes! ecb dom (cons g-nd sh-ns) clear-prev?: #t)
+        (let ((dom (ics-tenant-scope-domain-id tenant)))
+          (unless same-cut?
+            (let* ((sh-id (epistemic-causal-cut-plan-shadowed-ids cplan))
+                   (g-nd  (vector dom #f #f cut-tokens))
+                   (sh-ns (map (lambda (_sid) (vector dom #f #t '())) sh-id))
+                   (f-ids (epistemic-causal-cut-plan-focal-ids cplan))
+                   (f-sps (map (lambda (fid)
+                                 (let ((sh? (and (member fid sh-id) #t)))
+                                   (vector dom #t #f sh?
+                                           (hash-ref proj-ht fid (hash-ref raw-text-by-id fid "")))))
+                               f-ids)))
+              (epistemic-context-bridge-seed-grounded-nodes! ecb dom (cons g-nd sh-ns) clear-prev?: #t)
+              (let* ((s-no    (cdr th-pr))
+                     (has-th? (and (pair? th-del) (pair? s-no)))
+                     (c-tok   (if has-th? (list-ref s-no (fx- (length s-no) 1)) -1))
+                     (o-tok   (if has-th? (car th-del) -1)))
+                (epistemic-context-bridge-set-thought-delimiters! ecb o-tok c-tok))
+              (epistemic-context-bridge-seed-focal-facts!
+                ecb dom f-sps
+                (lambda (txt) (fp-session-memo-encode-focal-fact! memo sess txt corpus-epoch))
+                clear-prev?: #t)
+              (set! (fp-session-memo-seeded-cut-epoch memo) corpus-epoch)
+              (set! (fp-session-memo-seeded-cut-digest memo) cut-digest)
+              (set! (fp-session-memo-seeded-tenant-id memo) ten-id)
+              (set! (fp-session-memo-seeded-clauses memo) all-cl)))
           (epistemic-context-bridge-seed-prompt! ecb q-toks clear-prev?: #f)
-          (let* ((s-no    (cdr th-pr))
-                 (has-th? (and (pair? th-del) (pair? s-no)))
-                 (c-tok   (if has-th? (list-ref s-no (fx- (length s-no) 1)) -1))
-                 (o-tok   (if has-th? (car th-del) -1)))
-            (epistemic-context-bridge-set-thought-delimiters! ecb o-tok c-tok))
-          (epistemic-context-bridge-seed-focal-facts!
-            ecb dom f-sps
-            (lambda (txt) (fp-session-memo-encode-focal-fact! memo sess txt corpus-epoch))
-            clear-prev?: #t)
           (epistemic-context-bridge-begin-turn! ecb))))
     (let ((tjb (epistemic-wave-session-trace-jit-opt ws)))
       (when (trace-jit-wave-bridge? tjb)
@@ -331,17 +347,27 @@
          (dom-str  (ics-tenant-scope-domain-id tenant))
          (ten-id   (epistemic-fnv1a-64-normalized dom-str))
          (lifter   (%ensure-style-lifter! memo prog ten-id corpus-epoch))
-         (sh-ids   (epistemic-causal-cut-plan-shadowed-ids cplan))
-         (f-ids    (epistemic-causal-cut-plan-focal-ids cplan))
-         (nd-fspecs (map (lambda (fid)
-                           (vector ten-id #t #f (and (member fid sh-ids) #t)
-                                   (hash-ref proj-ht fid (hash-ref raw-text-by-id fid ""))))
-                         f-ids))
-         (all-cl   (nd-extract-grounded-clauses ten-id nd-fspecs))
+         (same-cut? (nd4-drafter-cut-seed-hit?
+                      (fx> (fp-session-memo-seeded-cut-epoch memo) 0)
+                      (fp-session-memo-seeded-cut-epoch memo) corpus-epoch
+                      (fp-session-memo-seeded-cut-digest memo) cut-digest
+                      (fp-session-memo-seeded-tenant-id memo) ten-id))
+         (all-cl   (if same-cut?
+                     (begin
+                       (set! (fp-session-memo-drafter-seed-hits memo)
+                         (fx+ (fp-session-memo-drafter-seed-hits memo) 1))
+                       (fp-session-memo-seeded-clauses memo))
+                     (let* ((sh-ids (epistemic-causal-cut-plan-shadowed-ids cplan))
+                            (f-ids  (epistemic-causal-cut-plan-focal-ids cplan))
+                            (nd-fspecs (map (lambda (fid)
+                                              (vector ten-id #t #f (and (member fid sh-ids) #t)
+                                                      (hash-ref proj-ht fid (hash-ref raw-text-by-id fid ""))))
+                                            f-ids)))
+                       (nd-extract-grounded-clauses ten-id nd-fspecs))))
          (ranked   (nd-rank-clauses-for-query all-cl (%strip-wire-role-prefix prompt-text) 3)))
     (%seed-all-drafters-before-wave!
-      memo drv corpus-epoch cut-digest cut-tokens q-toks prompt-text
-      tenant cplan proj-ht raw-text-by-id th-pr th-del)
+      memo drv corpus-epoch cut-digest ten-id cut-tokens q-toks prompt-text
+      tenant cplan proj-ht raw-text-by-id th-pr th-del same-cut? all-cl)
     ;; 1. Peek warm scoped Trace-JIT trajectory; else synthesize `ND-1a/1b` Cold-FPV plan!
     (let* ((max-d    (fxmin max-tokens (fxmax 0 (fx- +fp-max-fused-nodes+ q-len))))
            (raw-d    (and (trace-jit-wave-bridge? tjb) (fx> max-d 0)
@@ -553,5 +579,6 @@
       (closed-set-escapes  . ,(fp-session-memo-closed-set-escapes m))
       (memo-hits           . ,(fp-session-memo-memo-hits m))
       (memo-misses         . ,(fp-session-memo-memo-misses m))
+      (drafter-seed-hits   . ,(fp-session-memo-drafter-seed-hits m))
       (style-lifter        . ,(and (nd-style-lifter? lf)
                                    (nd-style-lifter-stats (:- lf nd-style-lifter)))))))

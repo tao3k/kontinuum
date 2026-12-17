@@ -17,19 +17,12 @@
                  host-uma-weight-profile-active-working-set-mib)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/holographic-residency-corouting
-        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
+        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
-        "gguf-mmap-store.ss"
-        "device-program.ss"
-        "graph-dispatch-encoder.ss"
-        "pre-wired-transient-staging.ss"
-        (only-in "per-expert-sliced-driver.ss"
-                 +lazy-expert-wid-base+
-                 current-per-expert-sliced-moe-mode
-                 current-per-expert-sliced-cap-per-layer
-                 gguf-header-requests-per-expert-sliced?
-                 gguf-store-supports-per-expert-sliced?))
+        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "pre-wired-transient-staging.ss"
+        (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode
+                 current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
 
 (export
   gguf-header-requests-pre-wired-pool?
@@ -370,7 +363,9 @@
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
     (let-values (((zw cd rp re ren? pfp)
                   (if fused?
-                    (nd3-prune-fused-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) sp-row (current-nd3-spine-mask))
+                    (let-values (((z0 c0 p0 e0 r0 pf0) (nd3-prune-fused-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) sp-row (current-nd3-spine-mask))))
+                      (let-values (((uc ur? _use) (nd4-fit-layer-union-to-staging! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap sc sp-row (current-nd3-spine-mask))))
+                        (values z0 (fx+ c0 uc) p0 e0 (or r0 ur?) (fx+ pf0 uc))))
                     (belady-prune-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) pf? 1))))
       (%hr-record-stats! drv zw cd rp re pfp)
       (when ren?
