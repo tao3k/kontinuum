@@ -11,6 +11,7 @@
         "../dynamic-parser-plugins/objects.ss"
         "../structural-kv-hit-lattice/objects.ss"
         "../org-gql-jump-materializer/objects.ss"
+        "../temporal-scope-residency/objects.ss"
         "./silicon-bridge.ss")
 
 (export
@@ -42,7 +43,8 @@
   silicon: SiliconPyramidalBridge.
   parser-bridge: DynamicParserPluginBridge.
   mvcc-ascent: CausalAscentMvccEngine.
-  gql-jump: OrgGqlJumpMaterializer.)
+  gql-jump: OrgGqlJumpMaterializer.
+  temporal-scope-residency: EntropyWeightedTemporalScopeResidencyFeature.)
 
 (def InferenceContextExports
   (.o (feature := 'silicon-pyramidal-bridge)
@@ -57,6 +59,7 @@
       (parser-bridge := DynamicParserPluginBridge.)
       (mvcc-ascent := CausalAscentMvccEngine.)
       (gql-jump := OrgGqlJumpMaterializer.)
+      (temporal-scope-residency := EntropyWeightedTemporalScopeResidencyFeature.)
       (silicon := SiliconPyramidalBridge.)))
 
 (def (EnableInferenceContext (inherited :~ object?))

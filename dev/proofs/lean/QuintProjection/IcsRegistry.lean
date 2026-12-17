@@ -67,6 +67,7 @@ import QuintProjection.IcsTopicSedimentDecayAndCertificateBudgetSpec
 import QuintProjection.IcsAdaptiveStreamCertAndMemoryRectificationSpec
 import QuintProjection.IcsOnlineExpertResidencyConvergenceSpec
 import QuintProjection.IcsTemporalScopePercentageQuotaResidencySpec
+import QuintProjection.IcsEntropyWeightedLayerQuotaSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -351,6 +352,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_temporal_scope_percentage_quota_residency_spec.qnt"
       "ics_temporal_scope_percentage_quota_residency_spec"
-      (fun _ => IcsTemporalScopePercentageQuotaResidency.artifact) ]
+      (fun _ => IcsTemporalScopePercentageQuotaResidency.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_entropy_weighted_layer_quota_spec.qnt"
+      "ics_entropy_weighted_layer_quota_spec"
+      (fun _ => IcsEntropyWeightedLayerQuota.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

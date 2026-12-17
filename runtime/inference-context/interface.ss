@@ -48,4 +48,5 @@
   features: '(dynamic-parser-plugins
               structural-kv-hit-lattice
               org-gql-jump-materializer
+              temporal-scope-residency
               silicon-pyramidal-bridge))

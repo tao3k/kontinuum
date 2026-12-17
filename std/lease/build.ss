@@ -36,6 +36,7 @@
         "stream-cert-and-memory-rectification"
         "online-expert-residency-convergence"
         "temporal-scope-expert-quota"
+        "entropy-weighted-layer-quota"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

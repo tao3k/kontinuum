@@ -42,6 +42,7 @@
   pre-wired-pool-record-decode-buf-create!
   pre-wired-pool-record-decode-buf-destroy!
   pre-wired-pool-activate-pools!
+  pre-wired-pool-layer-cap
   pre-wired-pool-lookup-slot
   pre-wired-pool-plan-wave!
   pre-wired-pool-mark-wave-submitted!
@@ -181,7 +182,8 @@
    (pinned-wave-epoch : :fixnum)
    (hot?              : :boolean))
   transparent: #t
-  final: #t)
+  final: #t
+  id: tao3k/kontinuum/std/lease#pre-wired-pool-slot)
 
 (defstruct pre-wired-pool-state
   ((n-layers                  : :fixnum)
@@ -291,6 +293,12 @@
   (void))
 
 ;; `O(1)` slot lookup (`-1` if expert is not resident in `layer-idx`).
+(def (pre-wired-pool-layer-cap (p : pre-wired-pool-state) (layer-idx : :fixnum)) => :fixnum
+  (let ((lv (pre-wired-pool-state-layers-vec p)))
+    (if (and (fx>= layer-idx 0) (fx< layer-idx (vector-length lv)))
+      (vector-length (:- (vector-ref lv layer-idx) :vector))
+      (pre-wired-pool-state-cap-per-layer p))))
+
 (def (pre-wired-pool-lookup-slot
        (p : pre-wired-pool-state)
        (layer-idx : :fixnum)
@@ -580,15 +588,20 @@
          (dc     (pre-wired-pool-state-dynamic-decode-buf-creates p))
          (dd     (pre-wired-pool-state-dynamic-decode-buf-destroys p))
          (live   (pre-wired-pool-state-live-resident-slots p))
-         (max-sl (fx* nl cap))
+         (max-sl (let ((lv (pre-wired-pool-state-layers-vec p)))
+                   (let lp ((l 0) (acc 0))
+                     (if (fx>= l (vector-length lv))
+                       (if (fx> acc 0) acc (fx* nl cap))
+                       (lp (fx+ l 1) (fx+ acc (vector-length (:- (vector-ref lv l) :vector))))))))
          (max-w  (pre-wired-pool-state-max-active-wave-size p))
          (alias  (pre-wired-pool-state-slot-alias-count p))
          (mcopy  (pre-wired-pool-state-max-copied-slot-gpu-epoch p))
          (comp   (pre-wired-pool-state-completed-epoch p))
          (budget (pre-wired-pool-state-um2a-wired-budget-mib p))
-         (wtot   (pre-wired-pool-total-wired-mib
-                   nl cap (pre-wired-pool-state-slice-bytes p)
-                   (pre-wired-pool-state-dense-and-kv-mib p) policy: pol))
+         (wtot   (let* ((mib-b (max 1 (:- (.@ pol bytes-per-mib) :integer)))
+                        (tot   (* (max 0 max-sl) (max 0 (pre-wired-pool-state-slice-bytes p)))))
+                   (fx+ (fxmax 0 (pre-wired-pool-state-dense-and-kv-mib p))
+                        (:- (pre-wired-pool-ceil-mib tot mib-b) :fixnum))))
          (reason
            (cond
              ((fx<= nl 0)               'invalid-layer-count)

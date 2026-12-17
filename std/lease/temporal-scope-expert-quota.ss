@@ -202,8 +202,7 @@
                persistent-pinned?: [Bool]
                hot-reloadable?:    [Bool]
                default-pct-q16:    [Integer])
-       identity: 'std/lease/expert-residency-scope-contract
-       sealed: #t))
+       identity: 'std/lease/expert-residency-scope-contract))
 
 (define-type PercentageQuotaPolicyContract
   (.cc (Record default-scope-pct-q16:        [Integer]
@@ -221,8 +220,7 @@
                gql-hop-weights:              [WeightVectorType]
                lineage-c4-rank-weights:      [WeightVectorType]
                temporal-recency-weights:     [WeightVectorType])
-       identity: 'std/lease/percentage-quota-policy-contract
-       sealed: #t))
+       identity: 'std/lease/percentage-quota-policy-contract))
 
 ;; ============================================================================
 ;; 2. Composable POO Prototype & Mixin Hierarchy (C4 Linearization)

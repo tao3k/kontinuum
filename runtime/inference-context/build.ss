@@ -57,7 +57,12 @@
         "features/org-gql-jump-materializer/types"
         "features/org-gql-jump-materializer/objects"
         "features/org-gql-jump-materializer/interface"
-        ;; Feature 4: Model-Blind Metal 3 GPU-Program Silicon Adapter
+        ;; Feature 4: Temporal-Scope & Entropy-Weighted Residency MOP Feature
+        "features/temporal-scope-residency/types"
+        "features/temporal-scope-residency/residency-projector"
+        "features/temporal-scope-residency/objects"
+        "features/temporal-scope-residency/interface"
+        ;; Feature 5: Model-Blind Metal 3 GPU-Program Silicon Adapter
         "features/silicon-pyramidal-bridge/silicon-bridge"
         "features/silicon-pyramidal-bridge/types"
         "features/silicon-pyramidal-bridge/objects"
