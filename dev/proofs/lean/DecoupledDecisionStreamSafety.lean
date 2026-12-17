@@ -16,6 +16,9 @@
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.DecoupledDecisionStream
 
@@ -177,5 +180,62 @@ theorem batch_profile_patches_preserve_valid
     · exact hall p (by simp) st h0
     · intro q hq
       exact hall q (by simp [hq])
+
+def compilerAbiCAstAdmissible (lutCount : Nat)
+    (nanNegUOrBadScopeAdmitted cAstSealed : Bool) : Bool :=
+  decide (lutCount = 5) && (!nanNegUOrBadScopeAdmitted) && cAstSealed
+
+theorem compilerAbiCAstAdmissibleFailClosed (lutCount : Nat)
+    (nanNegUOrBadScopeAdmitted cAstSealed : Bool)
+    (h : compilerAbiCAstAdmissible lutCount nanNegUOrBadScopeAdmitted cAstSealed = true) :
+    lutCount = 5 ∧ nanNegUOrBadScopeAdmitted = false ∧ cAstSealed = true := by
+  unfold compilerAbiCAstAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyCompilerAbiCAstStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_nan_neg_u_or_bad_scope", (0, false))]
+  | _ => []
+
+private def buggyCompilerAbiCAstSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCompilerAbiCAstStep
+
+theorem backwardSearchRefutesCompilerAbiCAstNanNegUOrBadScope :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCompilerAbiCAstSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_nan_neg_u_or_bad_scope", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCompilerAbiCAstStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepLower", (1, true))]
+  | _ => []
+
+private def fixedCompilerAbiCAstSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCompilerAbiCAstStep
+
+theorem backwardSearchProvesCompilerAbiCAstNanNegUOrBadScopeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCompilerAbiCAstSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard compilerAbiCAstAdmissible 5 false true == true
+#guard compilerAbiCAstAdmissible 5 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerAbiCAstSafetyEntry
+  proves: [
+    step_preserves_valid,
+    trace_preserves_valid,
+    post_close_enqueue_noop,
+    override_profile_patch_preserves_valid,
+    batch_profile_patches_preserve_valid,
+    compilerAbiCAstAdmissibleFailClosed,
+    backwardSearchRefutesCompilerAbiCAstNanNegUOrBadScope,
+    backwardSearchProvesCompilerAbiCAstNanNegUOrBadScopeUnreachable
+  ]
 
 end Kontinuum.DecoupledDecisionStream

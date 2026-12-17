@@ -1,0 +1,36 @@
+{
+  "name": "runtime-silicon-bank-planner-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_silicon_bank_planner_safety_spec.qnt",
+  "main": "runtime_silicon_bank_planner_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/silicon-bank-planner.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "actions-and-cursor-corner",
+      "predicate": "segmentActionCount == 9 and not(negCursorOrOvercapAdmitted) and plannerSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-neg-cursor-or-overcap",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "neg-cursor-or-overcap",
+      "traceFile": "dev/proofs/attacks/runtime-silicon-bank-planner-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

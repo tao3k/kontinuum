@@ -9,7 +9,7 @@
 ;;; Pure Gerbil Scheme (Tier-4 `Kernel.tile-crucible`, ZERO C/FFI imports — drives
 ;;; Apple Silicon strictly through the blind `mtl-cap-*` capability interface).
 
-(import (only-in :clan/poo/object .def .o .@ .call)
+(import (only-in :clan/poo/object .def .o .@ .call force-object)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  fnv64-f32vector f32-bit-equal?)
         :tao3k/kontinuum/kernel/tile-lang/objects
@@ -41,55 +41,140 @@
   run-fused-rmsnorm-q4gpu-metal-eval
   run-super-affine-annihilation-metal-eval
   run-gqa-super-affine-annihilation-metal-eval
+  mimo-dark-slot-shape-valid?
+  fused-rmsnorm-q4gpu-shape-valid?
+  super-affine-shape-valid?
+  gqa-super-affine-shape-valid?
+  crucible-seed-gqa-qkv-buffers
+  mimo-crucible-kernel-known?
+  mimo-annihilation-crucible-sealed?
   MimoAnnihilationSiliconCrucible.)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +mimo-max-batch-rows+ 8)
+(def +mimo-tile-n-align+ 32)
+(def +mimo-tile-k-align+ 64)
+(def +f32-bits-0p125+ (##flonum->ieee754-32 0.125))
+(def +f32-bits-0p0+ (##flonum->ieee754-32 0.0))
+
+;; Load-time immutable O(1) primary-spine expert set and kernel entrypoint registry.
+(def +mimo-primary-spine-expert-set+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (e) (hash-put! ht e #t)) '(3 7 15 31 42 63 77 99))
+    ht))
+
+(def +mimo-crucible-kernel-set+
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (k) (hash-put! ht k #t))
+      '("mg_pack_q4_gpu_tile"
+        "mg_mimo_qmm_q4gpu_m8"
+        "mg_mimo_moe_subset_gate_b"
+        "mg_coherent_ticket_handoff_b"
+        "kont_ref_rmsnorm_256"
+        "mg_rmsnorm_qmm_q4gpu_m8"
+        "kont_super_envelope_build"
+        "kont_ref_full_attn"
+        "kont_super_annihilation_attn"
+        "kont_gqa_super_envelope_build"
+        "kont_gqa_ref_full_attn"
+        "kont_gqa_super_annihilation_attn"))
+    ht))
+
+(def *mimo-fused-msl-cache* (make-atomic-box #f))
+
+(def (mimo-crucible-kernel-known? name) => :boolean
+  (and (string? name) (hash-ref +mimo-crucible-kernel-set+ name #f) #t))
+
+(def (mimo-dark-slot-shape-valid? N K B-pri B-tot iters) => :boolean
+  (and (fixnum? N) (fx> N 0) (fx= (fxand N (fx- +mimo-tile-n-align+ 1)) 0)
+       (fixnum? K) (fx> K 0) (fx= (fxand K (fx- +mimo-tile-k-align+ 1)) 0)
+       (fixnum? B-pri) (fixnum? B-tot)
+       (fx>= B-pri 1) (fx< B-pri B-tot) (fx<= B-tot +mimo-max-batch-rows+)
+       (fixnum? iters) (fx> iters 0)))
+
+(def (fused-rmsnorm-q4gpu-shape-valid? N K B iters) => :boolean
+  (and (fixnum? N) (fx> N 0) (fx= (fxand N (fx- +mimo-tile-n-align+ 1)) 0)
+       (fixnum? K) (fx> K 0) (fx= (fxand K (fx- +mimo-tile-k-align+ 1)) 0)
+       (fixnum? B) (fx>= B 1) (fx<= B +mimo-max-batch-rows+)
+       (fixnum? iters) (fx> iters 0)))
+
+(def (super-affine-shape-valid? B N-kv D sink-blocks local-blocks warmup-iters measure-iters) => :boolean
+  (and (fixnum? B) (fx> B 0)
+       (fixnum? N-kv) (fx> N-kv 0)
+       (fixnum? D) (fx> D 0)
+       (fixnum? sink-blocks) (fx>= sink-blocks 0)
+       (fixnum? local-blocks) (fx>= local-blocks 0)
+       (fixnum? warmup-iters) (fx>= warmup-iters 0)
+       (fixnum? measure-iters) (fx> measure-iters 0)))
+
+(def (gqa-super-affine-shape-valid? H-q H-kv N-kv D sink-blocks local-blocks iters) => :boolean
+  (and (fixnum? H-q) (fx> H-q 0)
+       (fixnum? H-kv) (fx> H-kv 0)
+       (fx= (fxmodulo H-q H-kv) 0)
+       (fixnum? N-kv) (fx> N-kv 0)
+       (fixnum? D) (fx> D 0)
+       (fixnum? sink-blocks) (fx>= sink-blocks 0)
+       (fixnum? local-blocks) (fx>= local-blocks 0)
+       (fixnum? iters) (fx> iters 0)))
 
 ;; ── Pure-AST MSL Unit: Q4_0_GPU Pack + MIMO Dark-Slot + Fused RMSNorm ────────
 
 (def (emit-mimo-and-fused-rmsnorm-msl) => :string
-  (let* ((L MetalTileLowering.)
-         (k-pack  ((.@ Q4GpuTilePackOp. .emit-ast) L))
-         (k-mimos (emit-mimo-dark-slot-tiles-ast L))
-         (k-fused ((.@ FusedRmsNormQ4TileLinearOp. .emit-ast) L))
-         (k-ref-rms
-          (tile-kernel-2d-tid L 'kont_ref_rmsnorm_256
-            ((ro float X 0) (ro float W_norm 1) (rw float X_norm 2)
-             (const uint K 3) (const uint B 4) (const float eps 5))
-            (decl uint b (gid-x))
-            (if (>= b B) ((return)))
-            (local-array float sSh 8)
-            (local-array float sInv 1)
-            (decl uint n4 (shr K (int 2)))
-            (decl (gptr-ro float4) x4 (cast-ro float4 (+ X (* (call ulong b) (call ulong K)))))
-            (decl (gptr-ro float4) w4 (cast-ro float4 W_norm))
-            (decl (gptr-rw float4) o4 (cast (gptr-rw float4) (+ X_norm (* (call ulong b) (call ulong K)))))
-            (decl float4 s4 (call float4 (f 0.0)))
-            (for (decl uint i tid) (< i n4) (+= i (u 256))
-              (decl float4 v (ref x4 i))
-              (set! s4 (fma v v s4)))
-            (decl float ss (warp-sum (+ (+ (field s4 x) (field s4 y)) (+ (field s4 z) (field s4 w)))))
-            (if (== lane (u 0)) ((set! (ref sSh sg) ss)))
-            (barrier)
-            (if (< tid (u 32))
-              ((decl float wv (?: (< tid (u 8)) (ref sSh tid) (f 0.0)))
-               (decl float tot (warp-sum wv))
-               (if (== tid (u 0))
-                 ((set! (ref sInv (u 0)) (call rsqrt (+ (/ tot (call float K)) eps)))))))
-            (barrier)
-            (decl float inv (ref sInv (u 0)))
-            (for (decl uint i tid) (< i n4) (+= i (u 256))
-              (set! (ref o4 i) (* (* (ref x4 i) inv) (ref w4 i)))))))
-    (emit-msl-sexpr
-      (append (list 'msl-unit '(include <metal_stdlib>) '(using metal) k-pack)
-              k-mimos
-              (list k-fused k-ref-rms)))))
+  (let ((cached (atomic-box-ref *mimo-fused-msl-cache* (memory-order acquire))))
+    (if (string? cached)
+      cached
+      (let* ((L MetalTileLowering.)
+             (k-pack  ((.@ Q4GpuTilePackOp. .emit-ast) L))
+             (k-mimos (emit-mimo-dark-slot-tiles-ast L))
+             (k-fused ((.@ FusedRmsNormQ4TileLinearOp. .emit-ast) L))
+             (k-ref-rms
+              (tile-kernel-2d-tid L 'kont_ref_rmsnorm_256
+                ((ro float X 0) (ro float W_norm 1) (rw float X_norm 2)
+                 (const uint K 3) (const uint B 4) (const float eps 5))
+                (decl uint b (gid-x))
+                (if (>= b B) ((return)))
+                (local-array float sSh 8)
+                (local-array float sInv 1)
+                (decl uint n4 (shr K (int 2)))
+                (decl (gptr-ro float4) x4 (cast-ro float4 (+ X (* (call ulong b) (call ulong K)))))
+                (decl (gptr-ro float4) w4 (cast-ro float4 W_norm))
+                (decl (gptr-rw float4) o4 (cast (gptr-rw float4) (+ X_norm (* (call ulong b) (call ulong K)))))
+                (decl float4 s4 (call float4 (f 0.0)))
+                (for (decl uint i tid) (< i n4) (+= i (u 256))
+                  (decl float4 v (ref x4 i))
+                  (set! s4 (fma v v s4)))
+                (decl float ss (warp-sum (+ (+ (field s4 x) (field s4 y)) (+ (field s4 z) (field s4 w)))))
+                (if (== lane (u 0)) ((set! (ref sSh sg) ss)))
+                (barrier)
+                (if (< tid (u 32))
+                  ((decl float wv (?: (< tid (u 8)) (ref sSh tid) (f 0.0)))
+                   (decl float tot (warp-sum wv))
+                   (if (== tid (u 0))
+                     ((set! (ref sInv (u 0)) (call rsqrt (+ (/ tot (call float K)) eps)))))))
+                (barrier)
+                (decl float inv (ref sInv (u 0)))
+                (for (decl uint i tid) (< i n4) (+= i (u 256))
+                  (set! (ref o4 i) (* (* (ref x4 i) inv) (ref w4 i))))))
+             (rendered
+              (emit-msl-sexpr
+                (append (list 'msl-unit '(include <metal_stdlib>) '(using metal) k-pack)
+                        k-mimos
+                        (list k-fused k-ref-rms)))))
+        (atomic-box-compare-and-swap! *mimo-fused-msl-cache* #f rendered (memory-order acquire-release))
+        rendered))))
 
 ;; ── 1. Live Metal 3 MIMO 8x8 Dark-Slot + MoE Subset Gate + Ticket Handoff ──
 
 (def (run-mimo-dark-slot-metal-eval
        N: (N 2048) K: (K 2048) B-pri: (B-pri 2) B-tot: (B-tot 8)
        iters: (iters 25))
-  (if (not (gpu-cap-healthy?))
-    (hash (ok? #f) (reason 'metal-device-unavailable))
+  (cond
+    ((not (mimo-dark-slot-shape-valid? N K B-pri B-tot iters))
+     (hash (ok? #f) (reason 'invalid-shape)))
+    ((not (gpu-cap-healthy?))
+     (hash (ok? #f) (reason 'metal-device-unavailable)))
+    (else
     (let* ((msl      (emit-mimo-and-fused-rmsnorm-msl))
            (p-pack   (gpu-cap-compile-pso! msl "mg_pack_q4_gpu_tile"))
            (p-mimo   (gpu-cap-compile-pso! msl "mg_mimo_qmm_q4gpu_m8"))
@@ -181,20 +266,20 @@
                       (crucible-pack-cap-op! op1 0 p-ticket 4 1 1 32 1 1 (list b-ring) (list 0 2 64 1))
                       (gpu-cap-cb-dispatch-batch! op1 1 1)
                       (gpu-cap-buf-xfer! b-ring 0 ring-out 32 0)
-                      (let* ((pri-spine-set '(3 7 15 31 42 63 77 99))
-                             (moe-pri-exact?
+                      (let* ((moe-pri-exact?
                               (let lp ((i 0))
                                 (or (fx>= i (* (+ B-pri 1) K-top))
                                     (and (= (u32vector-ref top-idx-out i) (u32vector-ref top-idx i))
                                          (= (##flonum->ieee754-32 (f32vector-ref top-w-out i))
-                                            (##flonum->ieee754-32 0.125))
+                                            +f32-bits-0p125+)
                                          (lp (fx+ i 1))))))
                              (moe-off-spine-zero?
                               (let lp ((i (* (+ B-pri 1) K-top)))
                                 (or (fx>= i tot-e)
-                                    (and (pair? (member (u32vector-ref top-idx-out i) pri-spine-set))
+                                    (and (hash-ref +mimo-primary-spine-expert-set+
+                                                   (u32vector-ref top-idx-out i) #f)
                                          (= (##flonum->ieee754-32 (f32vector-ref top-w-out i))
-                                            (##flonum->ieee754-32 0.0))
+                                            +f32-bits-0p0+)
                                          (lp (fx+ i 1))))))
                              (expected-drops (* (- B-tot B-pri 1) K-top))
                              (got-drops      (u32vector-ref drop-out 0))
@@ -219,14 +304,18 @@
                           (moe-off-spine-zero? moe-off-spine-zero?)
                           (moe-dropped-off-spine got-drops)
                           (ticket-final ticket-final)
-                          (ticket-ok? ticket-ok?))))))))))))))
+                          (ticket-ok? ticket-ok?)))))))))))))))
 
 ;; ── 2. Ordered-Spine Fused `RMSNorm + Q4_0_GPU` Zero-ULP Parity & Speedup ──
 
 (def (run-fused-rmsnorm-q4gpu-metal-eval
        N: (N 2048) K: (K 2048) B: (B 8) iters: (iters 25))
-  (if (not (gpu-cap-healthy?))
-    (hash (ok? #f) (reason 'metal-device-unavailable))
+  (cond
+    ((not (fused-rmsnorm-q4gpu-shape-valid? N K B iters))
+     (hash (ok? #f) (reason 'invalid-shape)))
+    ((not (gpu-cap-healthy?))
+     (hash (ok? #f) (reason 'metal-device-unavailable)))
+    (else
     (let* ((msl     (emit-mimo-and-fused-rmsnorm-msl))
            (p-pack  (gpu-cap-compile-pso! msl "mg_pack_q4_gpu_tile"))
            (p-rms   (gpu-cap-compile-pso! msl "kont_ref_rmsnorm_256"))
@@ -281,7 +370,7 @@
                     (fnv64-fused (fnv64-f32vector y-fus (* B N)))
                     (ref-us ref-us)
                     (fused-us fus-us)
-                    (speedup (/ ref-us (max 1e-6 fus-us)))))))))))))
+                    (speedup (/ ref-us (max 1e-6 fus-us))))))))))))))
 
 ;; ── 3. Single-Head / Batched Super32 Directed-Affine IEEE-754 Annihilation ──
 
@@ -293,8 +382,12 @@
        (local-blocks : :fixnum := 1)
        (warmup-iters : :fixnum := 2)
        (measure-iters : :fixnum := 10))
-  (if (not (gpu-cap-healthy?))
-    (hash (ok? #f) (reason 'metal-device-unavailable))
+  (cond
+    ((not (super-affine-shape-valid? B N-kv D sink-blocks local-blocks warmup-iters measure-iters))
+     (hash (ok? #f) (reason 'invalid-shape)))
+    ((not (gpu-cap-healthy?))
+     (hash (ok? #f) (reason 'metal-device-unavailable)))
+    (else
     (let* ((n-blocks (quotient (+ N-kv 31) 32))
            (scale    (/ 1.0 (sqrt (exact->inexact D))))
            (cutoff   (+ 18.0 (log (exact->inexact (max 1 n-blocks))) 6.0))
@@ -396,15 +489,52 @@
                         (ref-us           ref-us)
                         (ann-us           ann-us)
                         (speedup          speedup)
-                        (shape            (list B N-kv D))))))))))))
+                        (shape            (list B N-kv D)))))))))))))
+
+(def (crucible-seed-gqa-qkv-buffers (H-q : :fixnum) (H-kv : :fixnum) (N-kv : :fixnum) (D : :fixnum))
+  (unless (gqa-super-affine-shape-valid? H-q H-kv N-kv D 0 0 1)
+    (error "crucible-seed-gqa-qkv-buffers: invalid GQA shape" H-q H-kv N-kv D))
+  (let* ((rng      (make-atomic-box #x99887766))
+         (q-vec    (make-f32vector (* H-q D) 0.0))
+         (k-vec    (crucible-seed-f32-vec (* H-kv N-kv D) 0.12 rng))
+         (v-vec    (crucible-seed-f32-vec (* H-kv N-kv D) 0.50 rng))
+         (kv-h-str (* N-kv D))
+         (gqa-r    (fxquotient H-q H-kv)))
+    (let hlp ((hkv 0))
+      (when (fx< hkv H-kv)
+        (let ((hq0 (fx* hkv gqa-r)))
+          (let glp ((g 0))
+            (when (fx< g gqa-r)
+              (let dlp ((d 0))
+                (when (fx< d D)
+                  (f32vector-set! q-vec (+ (* (+ hq0 g) D) d) (if (even? d) 1.0 -1.0))
+                  (dlp (fx+ d 1))))
+              (glp (fx+ g 1))))
+          (for-each
+            (lambda (tok)
+              (when (fx< tok N-kv)
+                (let dlp ((d 0))
+                  (when (fx< d D)
+                    (f32vector-set! k-vec (+ (* hkv kv-h-str) (* tok D) d)
+                                    (if (even? d) 3.8 -3.8))
+                    (f32vector-set! v-vec (+ (* hkv kv-h-str) (* tok D) d)
+                                    (+ 0.5 (* 0.01 (exact->inexact (fxmodulo d 17)))))
+                    (dlp (fx+ d 1))))))
+            (list 0 1 2 3 (quotient N-kv 2))))
+        (hlp (fx+ hkv 1))))
+    (values q-vec k-vec v-vec)))
 
 ;; ── 4. Long-Context Multi-Head GQA Super32 IEEE-754 Annihilation ────────────
 
 (def (run-gqa-super-affine-annihilation-metal-eval
        H-q: (H-q 16) H-kv: (H-kv 2) N-kv: (N-kv 16384) D: (D 128)
        sink-blocks: (sink-blocks 2) local-blocks: (local-blocks 2) iters: (iters 3))
-  (if (not (gpu-cap-healthy?))
-    (hash (ok? #f) (reason 'metal-device-unavailable))
+  (cond
+    ((not (gqa-super-affine-shape-valid? H-q H-kv N-kv D sink-blocks local-blocks iters))
+     (hash (ok? #f) (reason 'invalid-shape)))
+    ((not (gpu-cap-healthy?))
+     (hash (ok? #f) (reason 'metal-device-unavailable)))
+    (else
     (let* ((msl   (emit-gqa-super-affine-annihilation-msl))
            (p-env (gpu-cap-compile-pso! msl "kont_gqa_super_envelope_build"))
            (p-ref (gpu-cap-compile-pso! msl "kont_gqa_ref_full_attn"))
@@ -414,36 +544,9 @@
               (psos (list p-env p-ref p-ann)))
         (let* ((n-blocks (fxquotient (+ N-kv 31) 32))
                (scale    (/ 1.0 (sqrt (exact->inexact D))))
-               (cutoff   (+ 18.0 (log (exact->inexact (max 1 n-blocks))) 6.0))
-               (rng      (make-atomic-box #x99887766))
-               (q-vec    (make-f32vector (* H-q D) 0.0))
-               (k-vec    (crucible-seed-f32-vec (* H-kv N-kv D) 0.12 rng))
-               (v-vec    (crucible-seed-f32-vec (* H-kv N-kv D) 0.50 rng))
-               (kv-h-str (* N-kv D))
-               (gqa-r    (fxquotient H-q H-kv)))
-          (let hlp ((hkv 0))
-            (when (fx< hkv H-kv)
-              (let ((hq0 (fx* hkv gqa-r)))
-                (let glp ((g 0))
-                  (when (fx< g gqa-r)
-                    (let dlp ((d 0))
-                      (when (fx< d D)
-                        (f32vector-set! q-vec (+ (* (+ hq0 g) D) d) (if (even? d) 1.0 -1.0))
-                        (dlp (fx+ d 1))))
-                    (glp (fx+ g 1))))
-                (for-each
-                  (lambda (tok)
-                    (when (fx< tok N-kv)
-                      (let dlp ((d 0))
-                        (when (fx< d D)
-                          (f32vector-set! k-vec (+ (* hkv kv-h-str) (* tok D) d)
-                                          (if (even? d) 3.8 -3.8))
-                          (f32vector-set! v-vec (+ (* hkv kv-h-str) (* tok D) d)
-                                          (+ 0.5 (* 0.01 (exact->inexact (fxmodulo d 17)))))
-                          (dlp (fx+ d 1))))))
-                  (list 0 1 2 3 (quotient N-kv 2))))
-              (hlp (fx+ hkv 1))))
-          (with-crucible-buf-scope
+               (cutoff   (+ 18.0 (log (exact->inexact (max 1 n-blocks))) 6.0)))
+          (let-values (((q-vec k-vec v-vec) (crucible-seed-gqa-qkv-buffers H-q H-kv N-kv D)))
+            (with-crucible-buf-scope
             (lambda ()
               (let* ((b-q     (crucible-alloc-upload-f32! q-vec))
                      (b-k     (crucible-alloc-upload-f32! k-vec))
@@ -496,7 +599,7 @@
                     (skip-pct (* 100.0 (/ (exact->inexact skipped) (exact->inexact tot))))
                     (ref-us ref-us)
                     (ann-us ann-us)
-                    (speedup (/ ref-us (max 1e-6 ann-us)))))))))))))
+                    (speedup (/ ref-us (max 1e-6 ann-us)))))))))))))))
 
 (.def MimoAnnihilationSiliconCrucible.
   identity:               'kernel/tile-crucible/mimo-annihilation-silicon-crucible
@@ -505,3 +608,13 @@
   run-fused-rmsnorm-q4:   run-fused-rmsnorm-q4gpu-metal-eval
   run-super-annihilation: run-super-affine-annihilation-metal-eval
   run-gqa-annihilation:   run-gqa-super-affine-annihilation-metal-eval)
+
+(force-object MimoAnnihilationSiliconCrucible.)
+
+(def (mimo-annihilation-crucible-sealed?) => :boolean
+  (and (fx= (hash-length +mimo-crucible-kernel-set+) 12)
+       (fx= (hash-length +mimo-primary-spine-expert-set+) 8)
+       (eq? (.@ MimoAnnihilationSiliconCrucible. identity)
+            'kernel/tile-crucible/mimo-annihilation-silicon-crucible)
+       (mimo-crucible-kernel-known? "mg_mimo_qmm_q4gpu_m8")
+       (mimo-crucible-kernel-known? "kont_gqa_super_annihilation_attn")))

@@ -45,13 +45,79 @@
   tile-kernel-ast->c-tree
   render-msl-ast
   render-cuda-ast
-  render-gpu-ast)
+  render-gpu-ast
+  c-gpu-builtin-attr?
+  c-binary-op-known?
+  c-unit-kind-known?
+  c-ast-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Load-time immutable O(1) eq? LUTs for hot-path C/MSL/CUDA lowering.
+(def +cuda-type-sym-lut+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (p) (hash-put! ht (car p) (cdr p)))
+      '((uchar . uint8_t) (ushort . uint16_t) (uint . uint32_t) (ulong . uint64_t)))
+    ht))
+
+(def +c-space-token-lut+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (p) (hash-put! ht (car p) (cdr p)))
+      '((device . device) (constant . constant) (threadgroup . threadgroup)
+        (thread . thread) (__gm__ . __gm__) (__ubuf__ . __ubuf__)
+        (vk-ssbo-ro . vk_ssbo_ro) (vk-ssbo-rw . vk_ssbo_rw)
+        (vk-shared-ro . vk_shared_ro) (vk-shared-rw . vk_shared_rw) (vk-push . vk_push)))
+    ht))
+
+(def +gpu-builtin-attr-set+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (a) (hash-put! ht a #t))
+      '(threadgroup_position_in_grid thread_position_in_grid
+        thread_index_in_threadgroup thread_position_in_threadgroup
+        simdgroup_index_in_threadgroup thread_index_in_simdgroup
+        simdgroups_per_threadgroup threads_per_threadgroup threadgroups_per_grid))
+    ht))
+
+(def +c-binary-op-lut+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (p) (hash-put! ht (car p) (cdr p)))
+      '((bit-and . "&") (bit-or . "|") (bit-xor . "^") (shl . "<<") (shr . ">>")
+        (and . "&&") (or . "||") (+ . "+") (- . "-") (* . "*") (/ . "/") (% . "%")
+        (== . "==") (!= . "!=") (> . ">") (>= . ">=") (< . "<") (<= . "<=")))
+    ht))
+
+(def +c-unit-kind-lut+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (p) (hash-put! ht (car p) (cdr p)))
+      '((gpu-unit . portable) (msl-unit . msl) (cuda-unit . cuda)
+        (ascend-unit . ascend) (vulkan-unit . vulkan)))
+    ht))
+
+(def (c-gpu-builtin-attr? sym) => :boolean
+  (and (symbol? sym) (hash-ref +gpu-builtin-attr-set+ sym #f) #t))
+
+(def (c-binary-op-known? op) => :boolean
+  (and (symbol? op)
+       (or (hash-ref +c-binary-op-lut+ op #f)
+           (memq op '(warp-shfl-down warp-shfl-xor warp-bcast fadd-rn fmul-rn min2)))
+       #t))
+
+(def (c-unit-kind-known? sym) => :boolean
+  (and (symbol? sym) (hash-ref +c-unit-kind-lut+ sym #f) #t))
+
+(def (c-ast-sealed?) => :boolean
+  (and (fx= (hash-length +cuda-type-sym-lut+) 4)
+       (fx= (hash-length +c-space-token-lut+) 11)
+       (fx= (hash-length +gpu-builtin-attr-set+) 9)
+       (fx= (hash-length +c-binary-op-lut+) 18)
+       (fx= (hash-length +c-unit-kind-lut+) 5)))
 
 ;;; =========================================================================
 ;;; 1. Shared Literal, Type & Target-Lowering Combinators -> `c/tree.ss` CST
 ;;; =========================================================================
 
 (def (c-fmt-float (x : :real) (suffix : :string)) => :string
+  (unless (finite? x) (error "c-fmt-float: non-finite float literal" x))
   ;; Gambit formats 0.5 as ".5" and 1.0 as "1."; normalize to canonical C11 "0.5f" / "1.0f".
   (let* ((raw (number->string (exact->inexact x)))
          (n   (string-length raw))
@@ -66,11 +132,20 @@
 
 (def (c-lower-lit (kind : :symbol) val (cuda? : :boolean := #f)) => c-node
   (using (r (case kind
-              ((u)    (c-number (string-append (number->string val) "u")))
-              ((ul)   (c-number (string-append (number->string val) (if cuda? "ULL" "ul"))))
-              ((int)  (if (< val 0)
-                        (c-unary "-" (c-number (number->string (- val))))
-                        (c-number (number->string val))))
+              ((u)
+               (unless (and (integer? val) (exact? val) (>= val 0))
+                 (error "c-lower-lit: unsigned literal requires non-negative exact integer" val))
+               (c-number (string-append (number->string val) "u")))
+              ((ul)
+               (unless (and (integer? val) (exact? val) (>= val 0))
+                 (error "c-lower-lit: unsigned long literal requires non-negative exact integer" val))
+               (c-number (string-append (number->string val) (if cuda? "ULL" "ul"))))
+              ((int)
+               (unless (and (integer? val) (exact? val))
+                 (error "c-lower-lit: int literal requires exact integer" val))
+               (if (< val 0)
+                 (c-unary "-" (c-number (number->string (- val))))
+                 (c-number (number->string val))))
               ((f)    (c-number (c-fmt-float val "f")))
               ((half) (if cuda?
                         (c-call '__float2half (list (c-number (c-fmt-float val "f"))))
@@ -78,19 +153,19 @@
               (else   (error "Unsupported C literal kind" kind val))) :- c-node)
     r))
 
+(def (%flatten-stmts-into xs acc)
+  (let lp ((rem xs) (a acc))
+    (cond
+      ((null? rem) a)
+      ((c-node? (car rem)) (lp (cdr rem) (cons (car rem) a)))
+      ((list? (car rem))   (lp (cdr rem) (%flatten-stmts-into (car rem) a)))
+      (else (error "Expected c-node or list of c-nodes" (car rem))))))
+
 (def (c-flatten-stmts (xs : :list)) => :list
-  (using (r (let lp ((rem xs) (acc '()))
-              (cond
-                ((null? rem) (reverse acc))
-                ((c-node? (car rem)) (lp (cdr rem) (cons (car rem) acc)))
-                ((list? (car rem))   (lp (cdr rem) (append (reverse (c-flatten-stmts (car rem))) acc)))
-                (else (error "Expected c-node or list of c-nodes" (car rem))))) :- :list)
-    r))
+  (reverse (%flatten-stmts-into xs '())))
 
 (def (c-target-type-sym (sym : :symbol) (cuda? : :boolean)) => :symbol
-  (if cuda?
-    (case sym ((uchar) 'uint8_t) ((ushort) 'uint16_t) ((uint) 'uint32_t) ((ulong) 'uint64_t) (else sym))
-    sym))
+  (if cuda? (hash-ref +cuda-type-sym-lut+ sym sym) sym))
 
 (def (%strip-ptr-suffix (sym : :symbol))
   (let* ((s (symbol->string sym)) (n (string-length s)))
@@ -102,14 +177,7 @@
       (else (values sym #f)))))
 
 (def (%normalize-space-token tok)
-  (case tok
-    ((device constant threadgroup thread __gm__ __ubuf__) tok)
-    ((vk-ssbo-ro)   'vk_ssbo_ro)
-    ((vk-ssbo-rw)   'vk_ssbo_rw)
-    ((vk-shared-ro) 'vk_shared_ro)
-    ((vk-shared-rw) 'vk_shared_rw)
-    ((vk-push)      'vk_push)
-    (else #f)))
+  (and (symbol? tok) (hash-ref +c-space-token-lut+ tok #f)))
 
 (def (c-parse-type-tokens ty)
   (let lp ((xs (if (pair? ty) ty (list ty)))
@@ -140,18 +208,12 @@
            (eff-pr (if (and strip-ref? (eq? pr '&)) #f pr)))
       (c-type-spec quals tbase eff-pr (and cuda? restrict-ptr? (eq? eff-pr '*))))))
 
-(def +gpu-builtin-attrs+
-  '(threadgroup_position_in_grid thread_position_in_grid
-    thread_index_in_threadgroup thread_position_in_threadgroup
-    simdgroup_index_in_threadgroup thread_index_in_simdgroup
-    simdgroups_per_threadgroup threads_per_threadgroup threadgroups_per_grid))
-
 (def (c-lower-param ty name attr (cuda? : :boolean) (is-kernel? : :boolean := #f)) => c-node
   (let ((tspec (c-lower-type-spec ty cuda? cuda? (and cuda? is-kernel?))))
     (using (r (cond
                 (cuda? (c-param tspec name #f))
                 ((not attr) (c-param tspec name #f))
-                ((and (symbol? attr) (memq attr +gpu-builtin-attrs+))
+                ((c-gpu-builtin-attr? attr)
                  (c-param tspec name (c-metal-attr attr #f)))
                 ((and (pair? attr) (memq (car attr) '(buffer binding offset))
                       (pair? (cdr attr)) (null? (cddr attr))
@@ -189,7 +251,7 @@
        builtin-specs))
 
 (def (c-lower-call callee (args : :list) (cuda? : :boolean)) => c-node
-  (if (and cuda? (memq callee '(uchar ushort uint ulong)) (= (length args) 1))
+  (if (and cuda? (symbol? callee) (hash-ref +cuda-type-sym-lut+ callee #f) (pair? args) (null? (cdr args)))
     (c-cast (c-lower-type-spec callee #t) (car args))
     (c-call callee args)))
 
@@ -228,6 +290,7 @@
     r))
 
 (def (c-lower-binary (op : :symbol) (args : :list) (cuda? : :boolean)) => c-node
+  (unless (pair? args) (error "c-lower-binary: empty operand list" op))
   (using (r (case op
               ((warp-shfl-down)
                (if cuda? (c-call '__shfl_down_sync (cons (c-number "0xFFFFFFFFu") args))
@@ -247,14 +310,13 @@
                  (foldl (lambda (r l) (c-call '__fmul_rn (list l r))) (car args) (cdr args))
                  (foldl (lambda (r l) (c-binary "*" l r)) (car args) (cdr args))))
               ((min2)
+               (unless (and (pair? (cdr args)) (null? (cddr args)))
+                 (error "c-lower-binary: min2 requires 2 operands" args))
                (let ((a (car args)) (b (cadr args)))
                  (if cuda? (c-cond (c-binary "<" a b) a b) (c-call 'min args))))
               (else
-               (let ((op-str (case op
-                               ((bit-and) "&") ((bit-or) "|") ((bit-xor) "^") ((shl) "<<") ((shr) ">>")
-                               ((and) "&&") ((or) "||")
-                               ((+ - * / % == != > >= < <=) (symbol->string op))
-                               (else (error "Unsupported C/GPU binary operator" op)))))
+               (let ((op-str (hash-ref +c-binary-op-lut+ op #f)))
+                 (unless op-str (error "Unsupported C/GPU binary operator" op))
                  (foldl (lambda (r l) (c-binary op-str l r)) (car args) (cdr args))))) :- c-node)
     r))
 
@@ -275,9 +337,11 @@
         (c-var-decl ts (list (c-declarator name #f init)))))))
 
 (def (c-lower-array-decl ty name (dim0 : :fixnum) (cuda? : :boolean)) => c-node
+  (unless (fx> dim0 0) (error "c-lower-array-decl: dimension must be positive" name dim0))
   (c-var-decl (c-lower-type-spec ty cuda?) (list (c-declarator name dim0 #f))))
 
 (def (c-lower-const-static-array ty name (dim0 : :fixnum) (elems : :list) (cuda? : :boolean) (top-level? : :boolean := #f)) => c-node
+  (unless (fx> dim0 0) (error "c-lower-const-static-array: dimension must be positive" name dim0))
   (c-const-static-array cuda? (c-lower-type-spec ty cuda?) name dim0 elems top-level?))
 
 (def (c-lower-assign-stmt (op-str : :string) (lhs : c-node) (rhs : c-node)) => c-node
@@ -297,11 +361,15 @@
     ((eq? scope 'simdgroup)
      (c-expr-stmt (if cuda? (c-call '__syncwarp '())
                             (c-call 'simdgroup_barrier (list (c-ident 'mem_flags::mem_threadgroup))))))
-    (else
+    ((eq? scope 'threadgroup)
      (c-expr-stmt (if cuda? (c-call '__syncthreads '())
-                            (c-call 'threadgroup_barrier (list (c-ident 'mem_flags::mem_threadgroup))))))))
+                            (c-call 'threadgroup_barrier (list (c-ident 'mem_flags::mem_threadgroup))))))
+    (else (error "Unsupported barrier scope" scope))))
 
 (def (c-lower-pragma-unroll factor (cuda? : :boolean)) => c-node
+  (when factor
+    (unless (and (integer? factor) (exact? factor) (> factor 0))
+      (error "c-lower-pragma-unroll: factor must be positive exact integer or #f" factor)))
   (c-directive
     (if factor
       (if cuda? (string-append "#pragma unroll " (number->string factor))
@@ -450,6 +518,19 @@
                           (list (c-lower-assign-stmt "=" (c-index sd (c-number "0u")) acc))))))
       (c-lower-barrier 'threadgroup cuda?))))
 
+(def (%join-macro-lines (items : :list) (prefix : :string) (sep : :string)) => :string
+  (if (null? items)
+    ""
+    (let ((out (open-output-string)))
+      (display prefix out)
+      (display (car items) out)
+      (let lp ((rem (cdr items)))
+        (unless (null? rem)
+          (display sep out)
+          (display (car rem) out)
+          (lp (cdr rem))))
+      (get-output-string out))))
+
 (def (%c-hdr-items node) => :list
   (unless (pair? node) (error "Expected C header S-expr pair" node))
   (using (r (case (car node)
@@ -473,10 +554,7 @@
               ((c-define-mask)
                (let* ((name (cadr node))
                       (syms (map (lambda (s) (if (symbol? s) (symbol->string s) s)) (cddr node)))
-                      (body (let lp ((rem syms) (acc ""))
-                              (cond ((null? rem) acc)
-                                    ((string=? acc "") (lp (cdr rem) (car rem)))
-                                    (else (lp (cdr rem) (string-append acc " | \\\n     " (car rem))))))))
+                      (body (%join-macro-lines syms "" " | \\\n     ")))
                  (list (c-directive
                          (string-append "#define " (if (symbol? name) (symbol->string name) name)
                                         " \\\n    (" body ")")))))
@@ -489,10 +567,7 @@
                               (c-tree->string
                                 (c-call param (map (lambda (a) (%sexpr->expr a #f)) row-args))))
                             rows))
-                      (body (let lp ((rem rendered-rows) (acc ""))
-                              (cond ((null? rem) acc)
-                                    ((string=? acc "") (lp (cdr rem) (string-append "    " (car rem))))
-                                    (else (lp (cdr rem) (string-append acc " \\\n    " (car rem))))))))
+                      (body (%join-macro-lines rendered-rows "    " " \\\n    ")))
                  (list (c-directive
                          (string-append "#define "
                                         (if (symbol? name) (symbol->string name) name)
@@ -512,10 +587,7 @@
                                       (c-call macro (map (lambda (a) (%sexpr->expr a #f)) row-args)))
                                     "\\n\""))))
                             rows))
-                      (body (let lp ((rem rendered-lines) (acc ""))
-                              (cond ((null? rem) acc)
-                                    ((string=? acc "") (lp (cdr rem) (string-append "    " (car rem))))
-                                    (else (lp (cdr rem) (string-append acc " \\\n    " (car rem))))))))
+                      (body (%join-macro-lines rendered-lines "    " " \\\n    ")))
                  (list (c-directive
                          (string-append "#define "
                                         (if (symbol? name) (symbol->string name) name)
@@ -678,14 +750,9 @@
 (def (sexpr->c-tree form (cuda? : :boolean := #f)) => c-node
   (using (r (cond
               ((c-node-of? form 'TranslationUnit) form)
-              ((and (pair? form) (memq (car form) '(gpu-unit msl-unit cuda-unit ascend-unit vulkan-unit)))
-               (let ((kind (case (car form)
-                             ((gpu-unit)    'portable)
-                             ((msl-unit)    'msl)
-                             ((cuda-unit)   'cuda)
-                             ((ascend-unit) 'ascend)
-                             ((vulkan-unit) 'vulkan))))
-                 (c-lower-unit kind (map (lambda (s) (%sexpr->stmts s cuda? #t)) (cdr form)) cuda?)))
+              ((and (pair? form) (symbol? (car form)) (hash-ref +c-unit-kind-lut+ (car form) #f))
+               => (lambda (kind)
+                    (c-lower-unit kind (map (lambda (s) (%sexpr->stmts s cuda? #t)) (cdr form)) cuda?)))
               (else (error "Top-level C/GPU IR must be a c-node TranslationUnit or unit S-expr" form))) :- c-node)
     r))
 

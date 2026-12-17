@@ -24,10 +24,17 @@
         ssf-plan-byte-eviction-pure
         ssf-validate-cursor-pure
         ssf-plan-stream-start-pure
-        ssf-plan-stream-resume-pure)
+        ssf-plan-stream-resume-pure
+        rsb-residency-action-valid?
+        ssf-segment-action-valid?
+        ssf-cursor-status-valid?
+        silicon-bank-planner-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (def +u32-max+ 4294967295)
 (def +u64-max+ 18446744073709551615)
+(def +bytes-per-mib+ 1048576)
 (def +ctx-gov-min-avail-floor-mib+ 2048)
 (def +rsb-max-parked-waves+ 256)
 (def +rsb-max-ttl-ms+ 600000)
@@ -35,12 +42,17 @@
 (def +ssf-bps-denom+ 10000)
 (def +ssf-max-headroom-bps+ 8000)
 (def +ssf-q6k-block-elems+ 256)
+(def +ssf-q6k-block-elems-m1+ 255)
 (def +ssf-q6k-block-bytes+ 210)
 (def +ssf-q4k-block-bytes+ 144)
 (def +ssf-scratch-act-bytes+ 5)
 (def +ssf-scratch-cand-bytes+ 12)
 (def +ssf-max-chunk-tokens+ 256)
 (def +ssf-max-total-tokens+ 65536)
+
+(def +rsb-residency-action-count+ 5)
+(def +ssf-segment-action-count+ 9)
+(def +ssf-cursor-status-count+ 5)
 
 ;; Residency action codes (exact match with ADR-0117 / ADR-0118 / ADR-0119):
 ;;   0 = STEADY_FULL, 1 = MIGRATE_COLD, 2 = STEADY_TIERED,
@@ -95,15 +107,34 @@
 (def (%valid-tenant? t)
   (and (integer? t) (exact? t) (>= t 1) (<= t +u32-max+)))
 
+(def (rsb-residency-action-valid? code)
+  (and (fixnum? code) (fx>= code 0) (fx< code +rsb-residency-action-count+)))
+
+(def (ssf-segment-action-valid? code)
+  (and (fixnum? code) (fx>= code 0) (fx< code +ssf-segment-action-count+)))
+
+(def (ssf-cursor-status-valid? code)
+  (and (fixnum? code) (fx>= code 0) (fx< code +ssf-cursor-status-count+)))
+
+(def (silicon-bank-planner-sealed?)
+  (and (rsb-residency-action-valid? +erw-res-steady-full+)
+       (rsb-residency-action-valid? +erw-res-suspend-host+)
+       (ssf-segment-action-valid? +ssf-seg-emit-accel+)
+       (ssf-segment-action-valid? +ssf-seg-reject-capacity+)
+       (ssf-cursor-status-valid? +ssf-cursor-ok+)
+       (ssf-cursor-status-valid? +ssf-cursor-invalid+)))
+
 (def (%sat-mul-u64 a b)
-  (if (or (= a 0) (= b 0)) 0 (min +u64-max+ (* a b))))
+  (if (or (<= a 0) (<= b 0)) 0 (min +u64-max+ (* a b))))
 
 (def (%sat-add-u64 a b)
-  (min +u64-max+ (+ a b)))
+  (let ((aa (if (< a 0) 0 a))
+        (bb (if (< b 0) 0 b)))
+    (min +u64-max+ (+ aa bb))))
 
 (def (rsb-select-tdp-qos-tier-pure cpu-e-core-us gpu-ffn-us reserve-p-cores?)
   (cond
-    ((= gpu-ffn-us 0) 1)
+    ((<= gpu-ffn-us 0) 1)
     ((and reserve-p-cores? (<= cpu-e-core-us gpu-ffn-us)) 0)
     ((<= cpu-e-core-us (+ gpu-ffn-us (quotient gpu-ffn-us 2))) 1)
     (else 2)))
@@ -196,8 +227,9 @@
      (values +rsb-resume-reject-tenant+ +erw-res-suspend-host+ #t #f #f 0 0))
     ((not is-parked?)
      (values +rsb-resume-reject-state+ +erw-res-suspend-host+ #t #f #f 0 0))
-    ((let ((clamped-ttl (min ttl-ms +rsb-max-ttl-ms+)))
-       (or (< now-ms created-ms) (> (- now-ms created-ms) clamped-ttl)))
+    ((or (< ttl-ms 0)
+         (let ((clamped-ttl (min ttl-ms +rsb-max-ttl-ms+)))
+           (or (< now-ms created-ms) (> (- now-ms created-ms) clamped-ttl))))
      (values +rsb-resume-reject-expired+ +erw-res-suspend-host+ #t #f #f 0 0))
     (else
      (let-values (((evict-target _fd _pr)
@@ -224,10 +256,10 @@
 
 (def (ssf-estimate-dual-slot-bytes-pure n-layers n-experts hidden-dim
                                         sffn shffn vocab-size max-reqs max-cands)
-  (let* ((blocks (quotient (+ hidden-dim (- +ssf-q6k-block-elems+ 1))
-                           +ssf-q6k-block-elems+))
+  (let* ((h      (if (< hidden-dim 0) 0 hidden-dim))
+         (blocks (quotient (+ h +ssf-q6k-block-elems-m1+) +ssf-q6k-block-elems+))
          (head-w (%sat-mul-u64 (%sat-mul-u64 vocab-size blocks) +ssf-q6k-block-bytes+))
-         (scratch-act (%sat-mul-u64 (%sat-mul-u64 max-reqs hidden-dim) +ssf-scratch-act-bytes+))
+         (scratch-act (%sat-mul-u64 (%sat-mul-u64 max-reqs h) +ssf-scratch-act-bytes+))
          (scratch-cand (%sat-mul-u64 (%sat-mul-u64 max-reqs max-cands) +ssf-scratch-cand-bytes+))
          (expert-rows (%sat-add-u64 (%sat-mul-u64 n-experts sffn) shffn))
          (moe-w (%sat-mul-u64 (%sat-mul-u64 n-layers expert-rows)
@@ -238,36 +270,41 @@
 (def (ssf-effective-byte-budget-pure static-cap-bytes uma-avail-bytes
                                      headroom-bps min-reserve-bytes
                                      probe-ok? fallback-bytes)
-  (cond
-    ((not probe-ok?)
-     (min static-cap-bytes fallback-bytes))
-    ((<= uma-avail-bytes min-reserve-bytes)
-     0)
-    (else
-     (let* ((eff-bps (min headroom-bps +ssf-max-headroom-bps+))
-            (free-above (- uma-avail-bytes min-reserve-bytes))
-            (q (quotient free-above +ssf-bps-denom+))
-            (r (remainder free-above +ssf-bps-denom+))
-            (uma-cap (%sat-add-u64 (%sat-mul-u64 q eff-bps)
-                                   (quotient (* r eff-bps) +ssf-bps-denom+))))
-       (min static-cap-bytes uma-cap)))))
+  (let ((sc (max 0 static-cap-bytes))
+        (fb (max 0 fallback-bytes))
+        (mr (max 0 min-reserve-bytes)))
+    (cond
+      ((not probe-ok?)
+       (min sc fb))
+      ((<= uma-avail-bytes mr)
+       0)
+      (else
+       (let* ((eff-bps (max 0 (min headroom-bps +ssf-max-headroom-bps+)))
+              (free-above (- uma-avail-bytes mr))
+              (q (quotient free-above +ssf-bps-denom+))
+              (r (remainder free-above +ssf-bps-denom+))
+              (uma-cap (%sat-add-u64 (%sat-mul-u64 q eff-bps)
+                                     (quotient (* r eff-bps) +ssf-bps-denom+))))
+         (min sc uma-cap))))))
 
 ;; Returns 4 values: effective-byte-budget need-evict-bytes byte-admit-ok? byte-pressure-active?
 (def (ssf-plan-byte-eviction-pure active-bytes idle-bytes incoming-bytes effective-byte-budget)
-  (if (or (> incoming-bytes effective-byte-budget)
-          (> active-bytes effective-byte-budget)
-          (> incoming-bytes (- effective-byte-budget active-bytes)))
-    (values effective-byte-budget idle-bytes #f #t)
-    (let ((max-idle-keep (- (- effective-byte-budget active-bytes) incoming-bytes)))
-      (if (<= idle-bytes max-idle-keep)
-        (values effective-byte-budget 0 #t #f)
-        (values effective-byte-budget (- idle-bytes max-idle-keep) #t #t)))))
+  (if (or (< active-bytes 0) (< idle-bytes 0) (< incoming-bytes 0) (< effective-byte-budget 0))
+    (values (max 0 effective-byte-budget) (max 0 idle-bytes) #f #t)
+    (let ((remaining (- effective-byte-budget active-bytes)))
+      (if (or (< remaining 0) (> incoming-bytes remaining))
+        (values effective-byte-budget idle-bytes #f #t)
+        (let ((max-idle-keep (- remaining incoming-bytes)))
+          (if (<= idle-bytes max-idle-keep)
+            (values effective-byte-budget 0 #t #f)
+            (values effective-byte-budget (- idle-bytes max-idle-keep) #t #t)))))))
 
 ;; Returns 4 values: cursor-status emit-start emit-end emit-count
 (def (ssf-validate-cursor-pure committed-seq resume-cursor total-tokens chunk-tokens)
   (cond
-    ((or (= total-tokens 0) (> total-tokens +ssf-max-total-tokens+)
-         (= chunk-tokens 0) (> chunk-tokens +ssf-max-chunk-tokens+)
+    ((or (< committed-seq 0) (< resume-cursor 0)
+         (<= total-tokens 0) (> total-tokens +ssf-max-total-tokens+)
+         (<= chunk-tokens 0) (> chunk-tokens +ssf-max-chunk-tokens+)
          (> committed-seq total-tokens))
      (values +ssf-cursor-invalid+ committed-seq committed-seq 0))
     ((< resume-cursor committed-seq)
@@ -307,7 +344,7 @@
           (%make-ssf-plan +ssf-seg-reject-cursor+ cstat +erw-res-suspend-host+
                           init-eff-audit? init-force? #f 0 0 0 0 0 0 #f
                           live-avail-mib os-pressure probe-ok? 0 0)
-          (let* ((uma-bytes (* live-avail-mib 1048576))
+          (let* ((uma-bytes (* (max 0 live-avail-mib) +bytes-per-mib+))
                  (eff-budget (ssf-effective-byte-budget-pure
                                static-cap-bytes uma-bytes headroom-bps
                                min-reserve-bytes probe-ok? fallback-bytes)))
@@ -323,7 +360,8 @@
                                 n-experts n-hot-pinned min-hot-floor vpt-bank-count
                                 idle-slots parked-count max-parked 250 3900 #t)))
                   (let ((evict-tgt (if (and byte-press? (not byte-ok?) (> idle-slots w-evict))
-                                     idle-slots w-evict)))
+                                     idle-slots w-evict))
+                        (eff-cap (min max-parked +rsb-max-parked-waves+)))
                     (cond
                       (firewall-quarantined?
                        (%make-ssf-plan +ssf-seg-emit-quarantine+ cstat res-act #t #t #f
@@ -335,7 +373,7 @@
                                        live-avail-mib os-pressure probe-ok? b-eff b-evict))
                       ((or (= w-act +rsb-wave-park-pressure+)
                            (and (not byte-ok?) (not req-audit-exact?)))
-                       (%make-ssf-plan (if (>= parked-count max-parked)
+                       (%make-ssf-plan (if (or (<= eff-cap 0) (>= parked-count eff-cap))
                                          +ssf-seg-reject-capacity+
                                          +ssf-seg-park-pressure+)
                                        cstat res-act w-eff-audit? init-force? #f
@@ -399,7 +437,7 @@
                               0 total-tokens total-tokens 0 total-tokens r-evict #f
                               live-avail-mib os-pressure probe-ok? 0 0))
              (else
-              (let* ((uma-bytes (* live-avail-mib 1048576))
+              (let* ((uma-bytes (* (max 0 live-avail-mib) +bytes-per-mib+))
                      (eff-budget (ssf-effective-byte-budget-pure
                                    static-cap-bytes uma-bytes headroom-bps
                                    min-reserve-bytes probe-ok? fallback-bytes)))

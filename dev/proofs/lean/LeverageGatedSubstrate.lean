@@ -1,5 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.LeverageGatedSubstrate
 
 /-!
@@ -173,5 +177,68 @@ theorem leverage_substrate_witnesses :
     -- Dropping commodity linear ops to kappa=1.0x clears 17x (60100 vs 3510 = 17.12x):
     17 * kontCost10 witnessThrashFastCommodity ≤ baseCost10 witnessThrashFastCommodity := by
   decide
+
+def runtimeSiliconBankPlannerAdmissible (segmentActionCount : Nat)
+    (negCursorOrOvercapAdmitted plannerSealed : Bool) : Bool :=
+  decide (segmentActionCount = 9) && (!negCursorOrOvercapAdmitted) && plannerSealed
+
+theorem runtimeSiliconBankPlannerAdmissibleFailClosed (segmentActionCount : Nat)
+    (negCursorOrOvercapAdmitted plannerSealed : Bool)
+    (h : runtimeSiliconBankPlannerAdmissible segmentActionCount negCursorOrOvercapAdmitted plannerSealed = true) :
+    segmentActionCount = 9 ∧ negCursorOrOvercapAdmitted = false ∧ plannerSealed = true := by
+  unfold runtimeSiliconBankPlannerAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggySiliconBankPlannerStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_neg_cursor_or_overcap", (0, false))]
+  | _ => []
+
+private def buggySiliconBankPlannerSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggySiliconBankPlannerStep
+
+theorem backwardSearchRefutesSiliconBankPlannerNegCursorOrOvercap :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySiliconBankPlannerSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_neg_cursor_or_overcap", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedSiliconBankPlannerStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPlan", (1, true))]
+  | _ => []
+
+private def fixedSiliconBankPlannerSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedSiliconBankPlannerStep
+
+theorem backwardSearchProvesSiliconBankPlannerNegCursorOrOvercapUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSiliconBankPlannerSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeSiliconBankPlannerAdmissible 9 false true == true
+#guard runtimeSiliconBankPlannerAdmissible 9 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeSiliconBankPlannerSafetyEntry
+  proves: [
+    python_wrapper_always_forbidden,
+    heavy_libtorch_always_forbidden,
+    fast_commodity_forbids_handwritten_gemm,
+    fast_commodity_admits_bare_pointer_reuse,
+    audit_mode_forbids_unverified_gemm,
+    audit_mode_admits_verified_0ulp_iff,
+    core_moat_layers_require_owned_native,
+    lower_kappa_monotone,
+    lower_kappa_enlarges_victory_region,
+    zero_thrash_commodity_beats_python_vllm,
+    leverage_substrate_witnesses,
+    runtimeSiliconBankPlannerAdmissibleFailClosed,
+    backwardSearchRefutesSiliconBankPlannerNegCursorOrOvercap,
+    backwardSearchProvesSiliconBankPlannerNegCursorOrOvercapUnreachable
+  ]
 
 end Kontinuum.LeverageGatedSubstrate

@@ -1,0 +1,36 @@
+{
+  "name": "kernel-mimo-annihilation-crucible-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_mimo_annihilation_crucible_safety_spec.qnt",
+  "main": "kernel_mimo_annihilation_crucible_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/mimo-annihilation-silicon-crucible.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "kernels-12-and-msl-corner",
+      "predicate": "kernelCount == 12 and not(badShapeOrGqaModAdmitted) and crucibleSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-shape-or-gqa-mod",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-shape-or-gqa-mod",
+      "traceFile": "dev/proofs/attacks/kernel-mimo-annihilation-crucible-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

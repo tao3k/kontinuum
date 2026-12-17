@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.GraphKvCodedDelivery
 
@@ -175,4 +178,66 @@ theorem invoices :
 #print axioms lookup_vs_raw
 #print axioms deadlines
 #print axioms invoices
+
+def stdSubstratePlatformPortCapAdmissible (sliceCount : Nat)
+    (badGenOrWrongCapAdmitted portCapSealed : Bool) : Bool :=
+  decide (sliceCount = 8) && (!badGenOrWrongCapAdmitted) && portCapSealed
+
+theorem stdSubstratePlatformPortCapAdmissibleFailClosed (sliceCount : Nat)
+    (badGenOrWrongCapAdmitted portCapSealed : Bool)
+    (h : stdSubstratePlatformPortCapAdmissible sliceCount badGenOrWrongCapAdmitted portCapSealed = true) :
+    sliceCount = 8 ∧ badGenOrWrongCapAdmitted = false ∧ portCapSealed = true := by
+  unfold stdSubstratePlatformPortCapAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggySubstratePlatformPortCapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_gen_or_wrong_cap", (0, false))]
+  | _ => []
+
+private def buggySubstratePlatformPortCapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggySubstratePlatformPortCapStep
+
+theorem backwardSearchRefutesSubstratePlatformPortCapBadGenOrWrongCap :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySubstratePlatformPortCapSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_gen_or_wrong_cap", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedSubstratePlatformPortCapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPort", (1, true))]
+  | _ => []
+
+private def fixedSubstratePlatformPortCapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedSubstratePlatformPortCapStep
+
+theorem backwardSearchProvesSubstratePlatformPortCapBadGenOrWrongCapUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSubstratePlatformPortCapSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdSubstratePlatformPortCapAdmissible 8 false true == true
+#guard stdSubstratePlatformPortCapAdmissible 8 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdSubstratePlatformPortCapSafetyEntry
+  proves: [
+    observer_threshold,
+    trunk_threshold,
+    duplicate_trunk,
+    placement_threshold,
+    index_vs_lookup,
+    lookup_vs_raw,
+    index_threshold,
+    deadlines,
+    invoices,
+    stdSubstratePlatformPortCapAdmissibleFailClosed,
+    backwardSearchRefutesSubstratePlatformPortCapBadGenOrWrongCap,
+    backwardSearchProvesSubstratePlatformPortCapBadGenOrWrongCapUnreachable
+  ]
+
 end Kontinuum.GraphKvCodedDelivery

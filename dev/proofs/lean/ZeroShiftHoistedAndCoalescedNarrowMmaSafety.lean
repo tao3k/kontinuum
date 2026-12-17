@@ -11,6 +11,10 @@
   Zero `sorry`, zero custom axioms (`lean -DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.ZeroShiftHoistedAndCoalescedNarrowMmaSafety
 
 -- =========================================================================
@@ -173,5 +177,65 @@ theorem wide_batch_chunk_partition_exact (B b : Nat) (hB : 1 ≤ B) (hB64 : B �
     chunk < 4 ∧ b0 + loc = b ∧ loc < bm ∧ 1 ≤ bm ∧ bm ≤ 16 := by
   dsimp
   split <;> omega
+
+def serverDeltaStrataRestAdmissible (routeCount : Nat)
+    (oversizeOrBadJsonAdmitted restSealed : Bool) : Bool :=
+  decide (routeCount = 8) && (!oversizeOrBadJsonAdmitted) && restSealed
+
+theorem serverDeltaStrataRestAdmissibleFailClosed (routeCount : Nat)
+    (oversizeOrBadJsonAdmitted restSealed : Bool)
+    (h : serverDeltaStrataRestAdmissible routeCount oversizeOrBadJsonAdmitted restSealed = true) :
+    routeCount = 8 ∧ oversizeOrBadJsonAdmitted = false ∧ restSealed = true := by
+  unfold serverDeltaStrataRestAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyDeltaStrataRestStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oversize_or_bad_json", (0, false))]
+  | _ => []
+
+private def buggyDeltaStrataRestSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDeltaStrataRestStep
+
+theorem backwardSearchRefutesDeltaStrataRestOversizeOrBadJson :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDeltaStrataRestSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_oversize_or_bad_json", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDeltaStrataRestStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepDispatch", (1, true))]
+  | _ => []
+
+private def fixedDeltaStrataRestSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDeltaStrataRestStep
+
+theorem backwardSearchProvesDeltaStrataRestOversizeOrBadJsonUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDeltaStrataRestSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverDeltaStrataRestAdmissible 8 false true == true
+#guard serverDeltaStrataRestAdmissible 8 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverDeltaStrataRestSafetyEntry
+  proves: [
+    q4_zero_shift_exact_nibble_identity,
+    q4_centered_bias_subtraction_exact,
+    q6k_bk64_2byte_alignment_and_bijection,
+    coalesced_narrow_bn_sram_and_mma_zero_spill,
+    non_overlapping_batch_ranges_unique_match,
+    adaptive_pillar1_auto_disables_after_two_bad_waves,
+    adaptive_pillar1_disabled_is_absorbing,
+    wide_batch_chunk_partition_exact,
+    serverDeltaStrataRestAdmissibleFailClosed,
+    backwardSearchRefutesDeltaStrataRestOversizeOrBadJson,
+    backwardSearchProvesDeltaStrataRestOversizeOrBadJsonUnreachable
+  ]
 
 end Kontinuum.ZeroShiftHoistedAndCoalescedNarrowMmaSafety

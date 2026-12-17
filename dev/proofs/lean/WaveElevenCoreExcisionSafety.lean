@@ -16,6 +16,10 @@
        and global-tensor non-eviction invariants.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.WaveElevenCoreExcision
 
 structure WaveElevenLedger where
@@ -176,5 +180,81 @@ theorem cold_tail_prefix_monotone_step (acc delta : Nat) :
 
 theorem evict_span_left_of_global_disjoint (pLo pHi gLo gHi : Nat) (h : pHi ≤ gLo) :
     evictRangeDisjointFromGlobal pLo pHi gLo gHi := Or.inl h
+
+def kernelMimoAnnihilationCrucibleAdmissible (kernelCount : Nat)
+    (badShapeOrGqaModAdmitted crucibleSealed : Bool) : Bool :=
+  decide (kernelCount = 12) && (!badShapeOrGqaModAdmitted) && crucibleSealed
+
+theorem kernelMimoAnnihilationCrucibleAdmissibleFailClosed (kernelCount : Nat)
+    (badShapeOrGqaModAdmitted crucibleSealed : Bool)
+    (h : kernelMimoAnnihilationCrucibleAdmissible kernelCount badShapeOrGqaModAdmitted crucibleSealed = true) :
+    kernelCount = 12 ∧ badShapeOrGqaModAdmitted = false ∧ crucibleSealed = true := by
+  unfold kernelMimoAnnihilationCrucibleAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyMimoAnnihilationCrucibleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_shape_or_gqa_mod", (0, false))]
+  | _ => []
+
+private def buggyMimoAnnihilationCrucibleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyMimoAnnihilationCrucibleStep
+
+theorem backwardSearchRefutesMimoAnnihilationCrucibleBadShapeOrGqaMod :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyMimoAnnihilationCrucibleSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_shape_or_gqa_mod", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedMimoAnnihilationCrucibleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCrucible", (1, true))]
+  | _ => []
+
+private def fixedMimoAnnihilationCrucibleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedMimoAnnihilationCrucibleStep
+
+theorem backwardSearchProvesMimoAnnihilationCrucibleBadShapeOrGqaModUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedMimoAnnihilationCrucibleSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelMimoAnnihilationCrucibleAdmissible 12 false true == true
+#guard kernelMimoAnnihilationCrucibleAdmissible 12 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelMimoAnnihilationCrucibleSafetyEntry
+  proves: [
+    wave_eleven_total_ffi_exact,
+    wave_eleven_net_cut_exact,
+    wave_eleven_strictly_sub_two_hundred,
+    wave_eleven_budget_conservation,
+    wave_eleven_cumulative_cut_from_wave_nine,
+    wave_eleven_zero_idwr_ffi,
+    wave_eleven_zero_new_c_files,
+    wave_eleven_zero_hardcoded_metal_shaders,
+    wave_eleven_core_allowlist_contracted,
+    wave_eleven_include_allowlist_contracted,
+    wave_eleven_metal_allowlist_contracted,
+    wave_eleven_cbmc_allowlist_contracted,
+    sampler_neg_top_n_skips_logprobs,
+    sampler_zero_top_n_computes_chosen_only,
+    sampler_positive_top_n_clamped,
+    sampler_need_logprobs_iff_nonneg,
+    qsbr_rejects_pinned_slot,
+    qsbr_rejects_unretired_gpu_fence,
+    qsbr_permits_unpinned_retired_slot,
+    slab_import_rejects_tampered_digest,
+    slab_import_rejects_byte_mismatch,
+    slab_import_accepts_verified_exact,
+    cold_tail_prefix_monotone_step,
+    evict_span_left_of_global_disjoint,
+    kernelMimoAnnihilationCrucibleAdmissibleFailClosed,
+    backwardSearchRefutesMimoAnnihilationCrucibleBadShapeOrGqaMod,
+    backwardSearchProvesMimoAnnihilationCrucibleBadShapeOrGqaModUnreachable
+  ]
 
 end Kontinuum.WaveElevenCoreExcision

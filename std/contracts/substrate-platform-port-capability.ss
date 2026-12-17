@@ -57,7 +57,10 @@
   hermetic-substrate-ports?
   with-hermetic-substrate-ports
   substrate-ports-audit-active-slices
-  substrate-ports-all-hermetic?)
+  substrate-ports-all-hermetic?
+  substrate-port-slice-known?
+  substrate-port-slice-count
+  substrate-platform-port-capability-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -101,19 +104,27 @@
     (.call cap .validate!)
     cap))
 
+(def +empty-profile-bundle-state+ '#(0 0 0 0 0 0 0))
+
 (def (make-hermetic-profile-bundle-port (id : :symbol := 'hermetic-profile-bundle-port))
   ;; Lock-free CAS-COW state: #(cur-dig cur-pol cur-gen prev-dig prev-pol prev-gen rollbacks)
-  (let ((st-b (make-atomic-box (vector 0 0 0 0 0 0 0))))
+  (let ((st-b (make-atomic-box +empty-profile-bundle-state+)))
     (make-profile-bundle-port-capability
       id
-      (lambda () (atomic-box-set! st-b (vector 0 0 0 0 0 0 0) (memory-order release)) (void))
-      (lambda (_kdt _kr _sram _pol _pw _r0 gen _wbt _plan _kd pol-dig bun-dig)
-        (let lp ()
-          (let* ((old (atomic-box-ref st-b (memory-order acquire)))
-                 (nxt (vector bun-dig pol-dig gen
-                              (vector-ref old 0) (vector-ref old 1) (vector-ref old 2)
-                              (vector-ref old 6))))
-            (if (eq? (atomic-box-compare-and-swap! st-b old nxt (memory-order acquire-release)) old) 1 (lp)))))
+      (lambda () (atomic-box-set! st-b +empty-profile-bundle-state+ (memory-order release)) (void))
+      (lambda (_kdt kr sram _pol pw r0 gen _wbt _plan _kd pol-dig bun-dig)
+        (if (not (and (fixnum? kr) (fx> kr 0)
+                      (fixnum? sram) (fx>= sram 0)
+                      (fixnum? pw) (fx> pw 0)
+                      (fixnum? r0) (or (fx= r0 0) (fx= r0 1))
+                      (fixnum? gen) (fx> gen 0)))
+          0
+          (let lp ()
+            (let* ((old (atomic-box-ref st-b (memory-order acquire)))
+                   (nxt (vector bun-dig pol-dig gen
+                                (vector-ref old 0) (vector-ref old 1) (vector-ref old 2)
+                                (vector-ref old 6))))
+              (if (eq? (atomic-box-compare-and-swap! st-b old nxt (memory-order acquire-release)) old) 1 (lp))))))
       (lambda () (vector-ref (atomic-box-ref st-b (memory-order acquire)) 0))
       (lambda () (vector-ref (atomic-box-ref st-b (memory-order acquire)) 1))
       (lambda () (vector-ref (atomic-box-ref st-b (memory-order acquire)) 2))
@@ -196,6 +207,17 @@
   slice-name:   'substrate.hermetic-ports-world
   .contract:    HermeticSubstratePortsContract)
 
+(def +substrate-port-slice-set+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s #t)) +substrate-port-slice-names+)
+    ht))
+
+(def (substrate-port-slice-known? sym) => :boolean
+  (and (symbol? sym) (hash-ref +substrate-port-slice-set+ sym #f) #t))
+
+(def (substrate-port-slice-count) => :fixnum
+  (hash-length +substrate-port-slice-set+))
+
 (def (make-hermetic-substrate-ports
        id:                 (id : :symbol := 'hermetic-substrate-ports)
        sparse-expert-cap:  (se-cap #f)
@@ -206,6 +228,22 @@
        exec-platform-cap:  (ep-cap #f)
        catalog-cap:        (pc-cap #f)
        profile-bundle-cap: (pb-cap #f))
+  (when (and se-cap (not (sparse-expert-residency-port-capability? se-cap)))
+    (error "make-hermetic-substrate-ports: invalid sparse-expert-cap" se-cap))
+  (when (and dr-cap (not (dispatch-residency-port-capability? dr-cap)))
+    (error "make-hermetic-substrate-ports: invalid dispatch-cap" dr-cap))
+  (when (and sr-cap (not (slice-residency-port-capability? sr-cap)))
+    (error "make-hermetic-substrate-ports: invalid slice-cap" sr-cap))
+  (when (and mf-cap (not (memory-floor-governor-port-capability? mf-cap)))
+    (error "make-hermetic-substrate-ports: invalid memory-floor-cap" mf-cap))
+  (when (and ho-cap (not (hybrid-offload-router-port-capability? ho-cap)))
+    (error "make-hermetic-substrate-ports: invalid hybrid-offload-cap" ho-cap))
+  (when (and ep-cap (not (execution-platform-port-capability? ep-cap)))
+    (error "make-hermetic-substrate-ports: invalid exec-platform-cap" ep-cap))
+  (when (and pc-cap (not (platform-catalog-port-capability? pc-cap)))
+    (error "make-hermetic-substrate-ports: invalid catalog-cap" pc-cap))
+  (when (and pb-cap (not (profile-bundle-port-capability? pb-cap)))
+    (error "make-hermetic-substrate-ports: invalid profile-bundle-cap" pb-cap))
   (let* ((se (or se-cap (make-hermetic-sparse-expert-residency-port)))
          (dr (or dr-cap (make-hermetic-dispatch-residency-port)))
          (sr (or sr-cap (make-hermetic-slice-residency-port)))
@@ -251,11 +289,22 @@
                               (with-profile-bundle-port-capability (.@ world profile-bundle-cap)
                                 thunk))))))))))))))))
 
+(def (%string-has-prefix? (s : :string) (pfx : :string)) => :boolean
+  (let ((sn (string-length s))
+        (pn (string-length pfx)))
+    (if (fx< sn pn)
+      #f
+      (let lp ((i 0)) => :boolean
+        (cond
+          ((fx>= i pn) #t)
+          ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
+          (else #f))))))
+
 (def (%hermetic-provider-id? pid) => :boolean
   (and (symbol? pid)
        (let ((s (symbol->string pid)))
-         (or (and (fx>= (string-length s) 8) (string=? (substring s 0 8) "hermetic"))
-             (and (fx>= (string-length s) 16) (string=? (substring s 0 16) "default-hermetic"))))))
+         (or (%string-has-prefix? s "hermetic")
+             (%string-has-prefix? s "default-hermetic")))))
 
 (def (substrate-ports-audit-active-slices) => :list
   (map (lambda (slice)
@@ -265,12 +314,17 @@
        +substrate-port-slice-names+))
 
 (def (substrate-ports-all-hermetic?) => :boolean
-  (if (let lp ((xs (substrate-ports-audit-active-slices)))
-        (cond
-          ((null? xs) #t)
-          ((caddr (car xs)) (lp (cdr xs)))
-          (else #f)))
-    #t
-    #f))
+  (let lp ((xs +substrate-port-slice-names+)) => :boolean
+    (if (null? xs)
+      #t
+      (let* ((cap (active-capability-slice (car xs)))
+             (pid (if cap (.@ cap provider-id) 'default-hermetic)))
+        (if (%hermetic-provider-id? pid) (lp (cdr xs)) #f)))))
+
+(def (substrate-platform-port-capability-sealed?) => :boolean
+  (and (fx= (substrate-port-slice-count) 8)
+       (profile-bundle-port-capability? %default-hermetic-profile-bundle-port)
+       (substrate-port-slice-known? 'substrate.profile-bundle-port)
+       (substrate-port-slice-known? 'substrate.sparse-expert-port)))
 
 (for-each materialize-capability-slice! (list ProfileBundlePortCap. HermeticSubstratePortsCap. %default-hermetic-profile-bundle-port))
