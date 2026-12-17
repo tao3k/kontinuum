@@ -12,6 +12,8 @@
 ;;; verification, atomic `.1` rotation planning & policy hot-reload validation
 ;;; run in pure Gerbil-Scheme.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/atomic
         :std/sync/completion
@@ -50,7 +52,10 @@
         verify-emmu-audit-chain
         apply-emmu-policy-reload!
         poll-and-apply-sighup-policy-reload!
-        audit-chain-policy-telemetry)
+        audit-chain-policy-telemetry
+        audit-chain-event-kind-valid?
+        audit-chain-policy-limits-valid?
+        audit-chain-policy-reload-sealed?)
 
 (def +acpr-caps-all+ 31)
 (def +acpr-default-max-sessions+ 4)
@@ -64,6 +69,56 @@
 (def +acpr-max-audit-bytes-cap+ (arithmetic-shift 1 40))
 (def +acpr-u64-max+ 18446744073709551615)
 (def +acpr-domain-tag+ (string->utf8 "KONT-EMMU-AUDIT-CHAIN-V1"))
+(def +acpr-domain-tag-len+ (u8vector-length +acpr-domain-tag+))
+
+(def +acpr-event-kind-sym->code+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'quota-admit 1)
+    (hash-put! ht 'quota-reject 2)
+    (hash-put! ht 'policy-reload 3)
+    (hash-put! ht 'sighup-reload 4)
+    (hash-put! ht 'drain-seal 5)
+    (hash-put! ht 'operator-note 6)
+    ht))
+
+(def +acpr-event-kind-str->code+
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "quota-admit" 1)
+    (hash-put! ht "quota-reject" 2)
+    (hash-put! ht "policy-reload" 3)
+    (hash-put! ht "sighup-reload" 4)
+    (hash-put! ht "drain-seal" 5)
+    (hash-put! ht "operator-note" 6)
+    ht))
+
+(def +acpr-code->event-kind-vec+
+  '#(invalid quota-admit quota-reject policy-reload sighup-reload drain-seal operator-note))
+
+(def +acpr-key-seq+            "\"seq\":")
+(def +acpr-key-policy-epoch+   "\"policy_epoch\":")
+(def +acpr-key-tenant-domain+  "\"tenant_domain\":")
+(def +acpr-key-event-kind+     "\"event_kind\":\"")
+(def +acpr-key-http-status+    "\"http_status\":")
+(def +acpr-key-payload-digest+ "\"payload_digest\":\"")
+(def +acpr-key-prev-hash+      "\"prev_hash\":\"")
+(def +acpr-key-entry-hash+     "\"entry_hash\":\"")
+(def +acpr-key-detail+         "\"detail\":\"")
+
+(def (audit-chain-event-kind-valid? kind) => :boolean
+  (fx> (%event-kind->code kind) 0))
+
+(def (audit-chain-policy-limits-valid? max-sessions max-bytes max-tokens max-audit-bytes) => :boolean
+  (and (exact-integer? max-sessions) (> max-sessions 0) (<= max-sessions +acpr-max-sessions-cap+)
+       (exact-integer? max-bytes) (> max-bytes 0) (<= max-bytes +acpr-max-bytes-cap+)
+       (exact-integer? max-tokens) (> max-tokens 0) (<= max-tokens +acpr-max-tokens-cap+)
+       (exact-integer? max-audit-bytes) (>= max-audit-bytes +acpr-min-audit-bytes+)
+       (<= max-audit-bytes +acpr-max-audit-bytes-cap+)))
+
+(def (audit-chain-policy-reload-sealed?) => :boolean
+  (and (fx= +acpr-caps-all+ 31)
+       (fx= (hash-length +acpr-event-kind-sym->code+) 6)
+       (fx= (hash-length +acpr-event-kind-str->code+) 6)
+       (fx= +acpr-domain-tag-len+ 24)))
 
 (def (audit-chain-policy-reload-caps)
   +acpr-caps-all+)
@@ -85,17 +140,28 @@
 
 (def (%acpr-compute-entry-hash prev-hash seq policy-epoch tenant-domain
                                event-kind http-status payload-digest)
-  (if (or (not (u8vector? prev-hash)) (not (= (u8vector-length prev-hash) 32))
-          (not (u8vector? payload-digest)) (not (= (u8vector-length payload-digest) 32))
-          (<= seq 0))
+  (if (or (not (u8vector? prev-hash)) (not (fx= (u8vector-length prev-hash) 32))
+          (not (u8vector? payload-digest)) (not (fx= (u8vector-length payload-digest) 32))
+          (<= seq 0)
+          (< policy-epoch 0)
+          (< tenant-domain 0)
+          (or (fx< event-kind 1) (fx> event-kind 6))
+          (< http-status 0))
     #f
-    (let ((meta (make-u8vector 28 0)))
-      (%acpr-put-le64! meta 0  seq)
-      (%acpr-put-le64! meta 8  policy-epoch)
-      (%acpr-put-le32! meta 16 tenant-domain)
-      (%acpr-put-le32! meta 20 event-kind)
-      (%acpr-put-le32! meta 24 http-status)
-      (host-crypto-sha256 (u8vector-append +acpr-domain-tag+ prev-hash meta payload-digest)))))
+    (let* ((dlen +acpr-domain-tag-len+)
+           (p-off dlen)
+           (m-off (fx+ p-off 32))
+           (d-off (fx+ m-off 28))
+           (frame (make-u8vector (fx+ d-off 32) 0)))
+      (subu8vector-move! +acpr-domain-tag+ 0 dlen frame 0)
+      (subu8vector-move! prev-hash 0 32 frame p-off)
+      (%acpr-put-le64! frame m-off seq)
+      (%acpr-put-le64! frame (fx+ m-off 8) policy-epoch)
+      (%acpr-put-le32! frame (fx+ m-off 16) tenant-domain)
+      (%acpr-put-le32! frame (fx+ m-off 20) event-kind)
+      (%acpr-put-le32! frame (fx+ m-off 24) http-status)
+      (subu8vector-move! payload-digest 0 32 frame d-off)
+      (host-crypto-sha256 frame))))
 
 (def (%acpr-verify-chain-link exp-seq exp-prev ent-seq ent-prev
                               policy-epoch tenant-domain event-kind http-status
@@ -135,10 +201,7 @@
 (def (%acpr-validate-policy-reload cur-ep new-ep cur-ms cur-mb cur-mt cur-ma
                                    new-ms new-mb new-mt new-ma)
   (cond
-   ((or (<= new-ms 0) (> new-ms +acpr-max-sessions-cap+)
-        (<= new-mb 0) (> new-mb +acpr-max-bytes-cap+)
-        (<= new-mt 0) (> new-mt +acpr-max-tokens-cap+)
-        (< new-ma +acpr-min-audit-bytes+) (> new-ma +acpr-max-audit-bytes-cap+))
+   ((not (audit-chain-policy-limits-valid? new-ms new-mb new-mt new-ma))
     (values #f 'invalid-limits 400 cur-ep cur-ms cur-mb cur-mt cur-ma))
    ((<= new-ep cur-ep)
     (values #f 'stale-epoch 409 cur-ep cur-ms cur-mb cur-mt cur-ma))
@@ -150,58 +213,40 @@
     (values #t cur-sig (- cur-sig prev-seen))
     (values #f prev-seen 0)))
 
-(def (%event-kind->code sym)
+(def (%event-kind->code sym) => :fixnum
   (cond
-   ((or (eq? sym 'quota-admit)   (equal? sym "quota-admit"))   1)
-   ((or (eq? sym 'quota-reject)  (equal? sym "quota-reject"))  2)
-   ((or (eq? sym 'policy-reload) (equal? sym "policy-reload")) 3)
-   ((or (eq? sym 'sighup-reload) (equal? sym "sighup-reload")) 4)
-   ((or (eq? sym 'drain-seal)    (equal? sym "drain-seal"))    5)
-   ((or (eq? sym 'operator-note) (equal? sym "operator-note")) 6)
+   ((symbol? sym) (:- (hash-ref +acpr-event-kind-sym->code+ sym 0) :fixnum))
+   ((string? sym) (:- (hash-ref +acpr-event-kind-str->code+ sym 0) :fixnum))
    (else 0)))
 
 (def (%code->event-kind (code : :fixnum))
-  (cond
-   ((= code 1) 'quota-admit)
-   ((= code 2) 'quota-reject)
-   ((= code 3) 'policy-reload)
-   ((= code 4) 'sighup-reload)
-   ((= code 5) 'drain-seal)
-   ((= code 6) 'operator-note)
-   (else 'invalid)))
+  (if (and (fx>= code 1) (fx<= code 6))
+    (vector-ref +acpr-code->event-kind-vec+ code)
+    'invalid))
 
-(def (%verify-code->sym (code : :fixnum))
-  (cond
-   ((= code 0) 'ok)
-   ((= code 1) 'seq-gap)
-   ((= code 2) 'prev-mismatch)
-   ((= code 3) 'hash-tamper)
-   (else 'invalid)))
+(def (%unsafe-detail-char? (ch : :char)) => :boolean
+  (let ((cp (char->integer ch)))
+    (or (fx< cp 32) (char=? ch #\") (char=? ch #\\))))
 
-(def (%reload-code->sym (code : :fixnum))
-  (cond
-   ((= code 0) 'applied)
-   ((= code 1) 'stale-epoch)
-   (else 'invalid-limits)))
-
-;; Sanitize detail string to single-line safe JSON characters (no CR/LF/quote/backslash).
-(def (%sanitize-detail (s : :string))
-  (let* ((n (string-length s))
-         (out (make-string n #\space)))
-    (let loop ((i 0))
-      (if (>= i n)
-        out
-        (let ((ch (string-ref s i)))
-          (string-set!
-            out i
-            (if (or (char=? ch #\newline)
-                    (char=? ch #\return)
-                    (char=? ch #\")
-                    (char=? ch #\\)
-                    (< (char->integer ch) 32))
-              #\_
-              ch))
-          (loop (+ i 1)))))))
+;; Sanitize detail string to single-line safe JSON characters (zero-alloc fast path when already clean).
+(def (%sanitize-detail (s : :string)) => :string
+  (let ((n (string-length s)))
+    (let scan ((i 0))
+      (cond
+       ((fx>= i n) s)
+       ((%unsafe-detail-char? (string-ref s i))
+        (let ((out (make-string n #\space)))
+          (let cp ((j 0))
+            (when (fx< j i)
+              (string-set! out j (string-ref s j))
+              (cp (fx+ j 1))))
+          (let fill ((j i))
+            (when (fx< j n)
+              (let ((ch (string-ref s j)))
+                (string-set! out j (if (%unsafe-detail-char? ch) #\_ ch)))
+              (fill (fx+ j 1))))
+          out))
+       (else (scan (fx+ i 1)))))))
 
 (def (%format-audit-jsonl (seq : :integer)
                           (epoch : :integer)
@@ -226,57 +271,55 @@
 (def (%find-substr (hay : :string) (needle : :string) (start : :fixnum))
   (let ((hlen (string-length hay))
         (nlen (string-length needle)))
-    (let loop ((i start))
-      (cond
-       ((> (+ i nlen) hlen) #f)
-       ((let match ((j 0))
-          (cond
-           ((>= j nlen) #t)
-           ((char=? (string-ref hay (+ i j)) (string-ref needle j))
-            (match (+ j 1)))
-           (else #f)))
-        i)
-       (else (loop (+ i 1)))))))
+    (let ((limit (fx- hlen nlen)))
+      (let loop ((i start))
+        (cond
+         ((fx> i limit) #f)
+         ((let match ((j 0))
+            (cond
+             ((fx>= j nlen) #t)
+             ((char=? (string-ref hay (fx+ i j)) (string-ref needle j))
+              (match (fx+ j 1)))
+             (else #f)))
+          i)
+         (else (loop (fx+ i 1))))))))
 
-(def (%extract-json-int-field (line : :string) (key : :string))
-  (let* ((pat (string-append "\"" key "\":"))
-         (pos (%find-substr line pat 0)))
+(def (%extract-json-int-pat (line : :string) (pat : :string))
+  (let ((pos (%find-substr line pat 0)))
     (if (not pos)
       #f
-      (let* ((s (+ pos (string-length pat)))
+      (let* ((s (fx+ pos (string-length pat)))
              (n (string-length line)))
-        (let loop ((i s))
-          (if (and (< i n)
-                   (let ((ch (string-ref line i)))
-                     (and (char>=? ch #\0) (char<=? ch #\9))))
-            (loop (+ i 1))
-            (if (> i s)
-              (string->number (substring line s i))
-              #f)))))))
+        (let loop ((i s) (acc 0))
+          (if (fx< i n)
+            (let ((cp (char->integer (string-ref line i))))
+              (if (and (fx>= cp 48) (fx<= cp 57))
+                (loop (fx+ i 1) (+ (* acc 10) (fx- cp 48)))
+                (if (fx> i s) acc #f)))
+            (if (fx> i s) acc #f)))))))
 
-(def (%extract-json-str-field (line : :string) (key : :string))
-  (let* ((pat (string-append "\"" key "\":\""))
-         (pos (%find-substr line pat 0)))
+(def (%extract-json-str-pat (line : :string) (pat : :string))
+  (let ((pos (%find-substr line pat 0)))
     (if (not pos)
       #f
-      (let* ((s (+ pos (string-length pat)))
+      (let* ((s (fx+ pos (string-length pat)))
              (n (string-length line)))
         (let loop ((i s))
           (cond
-           ((>= i n) #f)
+           ((fx>= i n) #f)
            ((char=? (string-ref line i) #\") (substring line s i))
-           (else (loop (+ i 1)))))))))
+           (else (loop (fx+ i 1)))))))))
 
 (def (%parse-audit-jsonl-line (line : :string))
-  (let ((seq    (%extract-json-int-field line "seq"))
-        (epoch  (%extract-json-int-field line "policy_epoch"))
-        (tenant (%extract-json-int-field line "tenant_domain"))
-        (kind-s (%extract-json-str-field line "event_kind"))
-        (hstat  (%extract-json-int-field line "http_status"))
-        (pdig-s (%extract-json-str-field line "payload_digest"))
-        (prev-s (%extract-json-str-field line "prev_hash"))
-        (hash-s (%extract-json-str-field line "entry_hash"))
-        (detail (%extract-json-str-field line "detail")))
+  (let ((seq    (%extract-json-int-pat line +acpr-key-seq+))
+        (epoch  (%extract-json-int-pat line +acpr-key-policy-epoch+))
+        (tenant (%extract-json-int-pat line +acpr-key-tenant-domain+))
+        (kind-s (%extract-json-str-pat line +acpr-key-event-kind+))
+        (hstat  (%extract-json-int-pat line +acpr-key-http-status+))
+        (pdig-s (%extract-json-str-pat line +acpr-key-payload-digest+))
+        (prev-s (%extract-json-str-pat line +acpr-key-prev-hash+))
+        (hash-s (%extract-json-str-pat line +acpr-key-entry-hash+))
+        (detail (%extract-json-str-pat line +acpr-key-detail+)))
     (if (and (integer? seq) (integer? epoch) (integer? tenant)
              (string? kind-s) (integer? hstat)
              (string? pdig-s) (string? prev-s) (string? hash-s)
@@ -285,7 +328,7 @@
             (prev (%hex->u8vec32 prev-s))
             (eh   (%hex->u8vec32 hash-s))
             (kcd  (%event-kind->code kind-s)))
-        (if (and pdig prev eh (> kcd 0))
+        (if (and pdig prev eh (fx> kcd 0))
           (list seq epoch tenant kcd hstat pdig prev eh detail)
           #f))
       #f)))
@@ -343,6 +386,13 @@
        max-bytes: (max-bytes +acpr-default-max-bytes+)
        max-tokens: (max-tokens +acpr-default-max-tokens+)
        max-audit-bytes: (max-audit-bytes +acpr-default-max-audit-bytes+))
+  (when (fx= (string-length audit-dir) 0)
+    (error "make-audit-chain-policy-controller: audit-dir must be non-empty"))
+  (unless (and (exact-integer? policy-epoch) (> policy-epoch 0))
+    (error "make-audit-chain-policy-controller: policy-epoch must be positive" policy-epoch))
+  (unless (audit-chain-policy-limits-valid? max-sessions max-bytes max-tokens max-audit-bytes)
+    (error "make-audit-chain-policy-controller: invalid policy limits"
+           max-sessions max-bytes max-tokens max-audit-bytes))
   (%ensure-dir! audit-dir)
   (let ((gen (%genesis-hash32)))
     (make-AuditChainPolicyController
@@ -418,13 +468,30 @@
             (list max-sessions max-bytes max-tokens max-audit-bytes))
       #t))
 
+(def (%utf8-byte-length (s : :string)) => :fixnum
+  (let ((n (string-length s)))
+    (let lp ((i 0) (acc 0))
+      (if (fx>= i n)
+        acc
+        (let ((cp (char->integer (string-ref s i))))
+          (lp (fx+ i 1)
+              (fx+ acc (cond
+                         ((fx< cp #x80) 1)
+                         ((fx< cp #x800) 2)
+                         ((fx< cp #x10000) 3)
+                         (else 4)))))))))
+
 (def (%append-unlocked! (ctrl : AuditChainPolicyController)
                         (tenant-domain : :integer)
                         (event-kind : :symbol)
                         (http-status : :integer)
                         (detail-raw : :string))
+  (when (< tenant-domain 0)
+    (error "append-emmu-audit-entry!: tenant-domain must be non-negative" tenant-domain))
+  (when (< http-status 0)
+    (error "append-emmu-audit-entry!: http-status must be non-negative" http-status))
   (let* ((kind-code (%event-kind->code event-kind)))
-    (when (= kind-code 0)
+    (when (fx= kind-code 0)
       (error "invalid audit event kind" event-kind))
     (let* ((detail      (%sanitize-detail detail-raw))
            (payload-dig (%sha256-string detail))
@@ -442,7 +509,7 @@
              (line       (%format-audit-jsonl
                            seq epoch tenant-domain (%code->event-kind kind-code)
                            http-status pdig-hex prev-hex entry-hex detail))
-             (line-bytes (u8vector-length (string->bytes line))))
+             (line-bytes (%utf8-byte-length line)))
         (let-values (((should-rot next-bytes next-rots)
                       (%acpr-plan-audit-rotation
                         (AuditChainPolicyController-cur-file-bytes ctrl)

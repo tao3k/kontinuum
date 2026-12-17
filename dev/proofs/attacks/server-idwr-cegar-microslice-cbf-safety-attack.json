@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-idwr-cegar-microslice-cbf-safety",
+  "description": "Adversarial trace attempting invalid CEGAR microslice geometry or negative CBF barrier admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "maxWaveTokens": 32,
+        "badGeomOrNegCbfAdmitted": false,
+        "cegarCbfSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_geom_or_neg_cbf",
+      "state": {
+        "maxWaveTokens": 32,
+        "badGeomOrNegCbfAdmitted": true,
+        "cegarCbfSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

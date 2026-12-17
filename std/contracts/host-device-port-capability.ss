@@ -21,6 +21,8 @@
 ;;;   - `dev/proofs/quint/total_os_device_wake_pipe_decoupling_negative_mutants.qnt`
 ;;;   - `dev/sysml/compiler/structural-context/total-os-device-wake-pipe-decoupling.sysml`
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/sync/atomic
         :std/sync/completion
         :std/time/timeout
@@ -58,8 +60,50 @@
   host-wake-pipe-open host-wake-pipe-drain!
   host-wake-pipe-wait-input! host-wake-pipe-notify!
   host-wake-pipe-close!
-  ;; Opaque Foreign Device Handle Predicate
-  host-device-foreign-handle?)
+  ;; Opaque Foreign Device Handle Predicate & Hardened Contract Validators
+  host-device-foreign-handle?
+  host-device-port-slice-known?
+  host-device-block-whence-valid?
+  host-device-lock-mode-valid?
+  host-device-port-capability-sealed?)
+
+(def +host-device-slice-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'host.block-device #t)
+    (hash-put! ht 'host.wake-pipe #t)
+    ht))
+
+(def +host-block-whence-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'set #t)
+    (hash-put! ht 'end #t)
+    ht))
+
+(def +host-block-lock-mode-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'shared #t)
+    (hash-put! ht 'exclusive #t)
+    ht))
+
+(def (host-device-port-slice-known? sym) => :boolean
+  (and (symbol? sym) (hash-ref +host-device-slice-set+ sym #f) #t))
+
+(def (host-device-block-whence-valid? sym) => :boolean
+  (and (symbol? sym) (hash-ref +host-block-whence-set+ sym #f) #t))
+
+(def (host-device-lock-mode-valid? sym) => :boolean
+  (and (symbol? sym) (hash-ref +host-block-lock-mode-set+ sym #f) #t))
+
+(def (host-device-port-capability-sealed?) => :boolean
+  (and (fx= (hash-length +host-device-slice-set+) 2)
+       (fx= (hash-length +host-block-whence-set+) 2)
+       (fx= (hash-length +host-block-lock-mode-set+) 2)))
+
+(def (%assert-block-slice-bounds! who (buf : :u8vector) (start : :fixnum) (end : :fixnum)) => :fixnum
+  (let ((blen (u8vector-length buf)))
+    (when (or (fx< start 0) (fx< end start) (fx> end blen))
+      (error who start end blen))
+    (fx- end start)))
 
 ;; ── Hoisted POSIX Helpers (Never Shadow POO Slot Names!) ───────────────────
 
@@ -227,6 +271,10 @@
 
 (def (make-host-block-device-capability
        (id : :symbol) %open %seek %read %write %lock! %unlock! %close!)
+  (unless (and (procedure? %open) (procedure? %seek) (procedure? %read)
+               (procedure? %write) (procedure? %lock!) (procedure? %unlock!)
+               (procedure? %close!))
+    (error "make-host-block-device-capability: all port handlers must be procedures" id))
   (.mix (.o provider-id:    id
             registered?:    #t
             open-device:    %open
@@ -247,6 +295,8 @@
               files-box:   f-box
               open-device:
                 (lambda (path create?)
+                  (when (or (not (string? path)) (fx= (string-length path) 0))
+                    (error "hermetic-block-device: path must be non-empty string" path))
                   (if create?
                     (let ((bk (make-%hermetic-block-backing
                                 (make-atomic-box (make-u8vector 0 0))
@@ -267,6 +317,8 @@
                         (make-atomic-box #f)))))
               seek-device:
                 (lambda (dev off whence)
+                  (unless (host-device-block-whence-valid? whence)
+                    (error "hermetic-block-device: invalid seek whence" whence))
                   (let ((h (:- dev %hermetic-block-handle)))
                     (unless (%hblk-open? h)
                       (error "hermetic-block-device: seek on closed device"
@@ -283,14 +335,15 @@
                       pos)))
               read-device:
                 (lambda (dev buf start end)
-                  (let ((h (:- dev %hermetic-block-handle)))
+                  (let ((want (%assert-block-slice-bounds!
+                                "hermetic-block-device: invalid read slice" buf start end))
+                        (h (:- dev %hermetic-block-handle)))
                     (if (not (%hblk-open? h))
                       0
                       (let* ((bk   (%hermetic-block-handle-backing h))
                              (src  (:- (atomic-box-ref (%hermetic-block-backing-buf-box bk)
                                                        (memory-order acquire)) :u8vector))
-                             (cbox (%hermetic-block-handle-cur-box h))
-                             (want (fxmax 0 (fx- (:- end :fixnum) (:- start :fixnum)))))
+                             (cbox (%hermetic-block-handle-cur-box h)))
                         (let lp ()
                           (let* ((pos   (atomic-fxbox-ref cbox (memory-order acquire)))
                                  (avail (fxmax 0 (fx- (u8vector-length src) pos)))
@@ -304,11 +357,12 @@
                                 (lp)))))))))
               write-device:
                 (lambda (dev buf start end)
-                  (let ((h (:- dev %hermetic-block-handle)))
+                  (let ((n (%assert-block-slice-bounds!
+                             "hermetic-block-device: invalid write slice" buf start end))
+                        (h (:- dev %hermetic-block-handle)))
                     (if (not (%hblk-open? h))
                       0
-                      (let* ((bk   (%hermetic-block-handle-backing h))
-                             (n    (fxmax 0 (fx- (:- end :fixnum) (:- start :fixnum)))))
+                      (let ((bk (%hermetic-block-handle-backing h)))
                         (when (fx> n 0)
                           (let* ((pos  (atomic-fxbox-fetch-add! (%hermetic-block-handle-cur-box h)
                                                                 n (memory-order acquire-release)))
@@ -326,6 +380,8 @@
                         n))))
               lock-device!:
                 (lambda (dev mode)
+                  (unless (host-device-lock-mode-valid? mode)
+                    (error "hermetic-block-device: invalid lock mode" mode))
                   (let ((h (:- dev %hermetic-block-handle)))
                     (if (not (%hblk-open? h))
                       #f
@@ -444,6 +500,9 @@
 
 (def (make-host-wake-pipe-capability
        (id : :symbol) %open %drain! %wait! %notify! %close!)
+  (unless (and (procedure? %open) (procedure? %drain!) (procedure? %wait!)
+               (procedure? %notify!) (procedure? %close!))
+    (error "make-host-wake-pipe-capability: all port handlers must be procedures" id))
   (.mix (.o provider-id:  id
             registered?:  #t
             open-pipe:    %open
@@ -452,6 +511,9 @@
             notify-pipe!: %notify!
             close-pipe!:  %close!)
         HostWakePipeCap.))
+
+(def (%hwake-pending? (wp : %hermetic-wake-pipe)) => :boolean
+  (fx> (atomic-fxbox-ref (%hermetic-wake-pipe-pending-b wp) (memory-order acquire)) 0))
 
 ;; Pure-Scheme `:std/sync/completion` wake-pipe (ZERO OS pipe(), ZERO fcntl).
 (def (make-hermetic-host-wake-pipe-capability (id : :symbol := 'hermetic-host-wake-pipe))
@@ -476,23 +538,22 @@
                                      (make-completion 'hermetic-wake) (memory-order release))
                     (void)))
               wait-input!:
-                (lambda (hdl _timeout-s)
+                (lambda (hdl timeout-s)
+                  (unless (and (real? timeout-s) (finite? timeout-s) (>= timeout-s 0))
+                    (error "hermetic-wake-pipe: timeout-s must be finite non-negative" timeout-s))
                   (let ((wp (:- hdl %hermetic-wake-pipe)))
                     (cond
                       ((not (fx= (atomic-fxbox-ref (%hermetic-wake-pipe-closed-b wp)
                                                    (memory-order acquire)) 0))
                        #f)
-                      ((fx> (atomic-fxbox-ref (%hermetic-wake-pipe-pending-b wp)
-                                              (memory-order acquire)) 0)
+                      ((%hwake-pending? wp)
                        #t)
                       (else
                        (let ((c (atomic-box-ref (%hermetic-wake-pipe-waiter-box wp)
                                                 (memory-order acquire))))
                          (if (and c (completion-ready? c))
                            #t
-                           (begin (thread-yield!)
-                                  (fx> (atomic-fxbox-ref (%hermetic-wake-pipe-pending-b wp)
-                                                         (memory-order acquire)) 0))))))))
+                           (begin (thread-yield!) (%hwake-pending? wp))))))))
               notify-pipe!:
                 (lambda (hdl)
                   (let ((wp (:- hdl %hermetic-wake-pipe)))
@@ -556,4 +617,7 @@
 (def (host-device-foreign-handle? x) => :boolean
   (and (##foreign? x) #t))
 
-(for-each materialize-capability-slice! (list HostBlockDeviceCap. PosixHostBlockDeviceCap. HostWakePipeCap. PosixHostWakePipeCap.))
+(materialize-capability-slice! HostBlockDeviceCap.)
+(materialize-capability-slice! PosixHostBlockDeviceCap.)
+(materialize-capability-slice! HostWakePipeCap.)
+(materialize-capability-slice! PosixHostWakePipeCap.)

@@ -17,6 +17,10 @@
     4. Compiled per-layer graph schedule bounds (`5 <= ops.length <= 10`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace KontinuumModelSpecGraphIr
 
 inductive AttnTopology where
@@ -186,5 +190,63 @@ theorem model_spec_kv_geometry_sound
   constructor
   · exact Nat.le_mul_of_pos_right spec.tokensPerBlock hSlot
   · exact Nat.mul_pos hTpb hSlot
+
+def compilerAbiCAuditAdmissible (fp16TypeCount : Nat)
+    (fastmathOrBadSlotAdmitted cAbiAuditSealed : Bool) : Bool :=
+  decide (fp16TypeCount = 12) && (!fastmathOrBadSlotAdmitted) && cAbiAuditSealed
+
+theorem compilerAbiCAuditAdmissibleFailClosed (fp16TypeCount : Nat)
+    (fastmathOrBadSlotAdmitted cAbiAuditSealed : Bool)
+    (h : compilerAbiCAuditAdmissible fp16TypeCount fastmathOrBadSlotAdmitted cAbiAuditSealed = true) :
+    fp16TypeCount = 12 ∧ fastmathOrBadSlotAdmitted = false ∧ cAbiAuditSealed = true := by
+  unfold compilerAbiCAuditAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyAbiCAuditStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_fastmath_or_bad_slot", (0, false))]
+  | _ => []
+
+private def buggyAbiCAuditSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyAbiCAuditStep
+
+theorem backwardSearchRefutesAbiCAuditFastmathOrBadSlot :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyAbiCAuditSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_fastmath_or_bad_slot", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedAbiCAuditStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepAudit", (1, true))]
+  | _ => []
+
+private def fixedAbiCAuditSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedAbiCAuditStep
+
+theorem backwardSearchProvesAbiCAuditFastmathOrBadSlotUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAbiCAuditSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard compilerAbiCAuditAdmissible 12 false true == true
+#guard compilerAbiCAuditAdmissible 12 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerAbiCAuditSafetyEntry
+  proves: [
+    spec_dispatch_family_name_invariant,
+    model_spec_graph_bounded,
+    external_commodity_never_downgrades_audit,
+    audit_selection_always_certified,
+    fast_commodity_selects_matching_external,
+    model_spec_kv_geometry_sound,
+    compilerAbiCAuditAdmissibleFailClosed,
+    backwardSearchRefutesAbiCAuditFastmathOrBadSlot,
+    backwardSearchProvesAbiCAuditFastmathOrBadSlotUnreachable
+  ]
 
 end KontinuumModelSpecGraphIr

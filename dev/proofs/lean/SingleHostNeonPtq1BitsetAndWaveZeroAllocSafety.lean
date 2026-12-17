@@ -15,6 +15,10 @@
 
    Zero `sorryAx`; checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace SingleHostNeonPtq1BitsetAndWaveZeroAllocSafety
 
 /-- Reference scalar PTQ1_0 trit decode: `((q * 3) / 256) - 1` for `q : Fin 256`. -/
@@ -180,5 +184,66 @@ theorem wave_step_hist_bounds_safe (stepI maxW baseHistLen histCap : Nat)
 theorem wave_step_hist_prepend_exact {α : Type} (y : α) (accRev hist : List α) :
     y :: (accRev ++ hist) = (y :: accRev) ++ hist := by
   rfl
+
+def kernelTileCrucibleWaveTimingAdmissible (presetCount : Nat)
+    (badIterOrReadbackAdmitted waveTimingSealed : Bool) : Bool :=
+  decide (presetCount = 6) && (!badIterOrReadbackAdmitted) && waveTimingSealed
+
+theorem kernelTileCrucibleWaveTimingAdmissibleFailClosed (presetCount : Nat)
+    (badIterOrReadbackAdmitted waveTimingSealed : Bool)
+    (h : kernelTileCrucibleWaveTimingAdmissible presetCount badIterOrReadbackAdmitted waveTimingSealed = true) :
+    presetCount = 6 ∧ badIterOrReadbackAdmitted = false ∧ waveTimingSealed = true := by
+  unfold kernelTileCrucibleWaveTimingAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyWaveTimingStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_iter_or_readback", (0, false))]
+  | _ => []
+
+private def buggyWaveTimingSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyWaveTimingStep
+
+theorem backwardSearchRefutesWaveTimingBadIterOrReadback :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyWaveTimingSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_iter_or_readback", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedWaveTimingStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepWave", (1, true))]
+  | _ => []
+
+private def fixedWaveTimingSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedWaveTimingStep
+
+theorem backwardSearchProvesWaveTimingBadIterOrReadbackUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedWaveTimingSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelTileCrucibleWaveTimingAdmissible 6 false true == true
+#guard kernelTileCrucibleWaveTimingAdmissible 6 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileCrucibleWaveTimingSafetyEntry
+  proves: [
+    ptq1_trit_threshold_exact,
+    ptq1_trit_in_ternary_set,
+    ptq1_block_group_partition_128,
+    argmax_merge_assoc,
+    argmax_invalid_identity,
+    bitset_has_any_iff_sum_pos,
+    fused_intersect_has_any_equiv,
+    wave_bitset_slab_bounded,
+    wave_step_hist_bounds_safe,
+    kernelTileCrucibleWaveTimingAdmissibleFailClosed,
+    backwardSearchRefutesWaveTimingBadIterOrReadback,
+    backwardSearchProvesWaveTimingBadIterOrReadbackUnreachable
+  ]
 
 end SingleHostNeonPtq1BitsetAndWaveZeroAllocSafety

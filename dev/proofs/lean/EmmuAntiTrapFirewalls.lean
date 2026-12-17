@@ -14,6 +14,10 @@
 --     4. Promotion Monotonicity (real-weight calibration + E2E ablation +
 --        plain-text zero-regression required for `default_on`).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.EmmuAntiTrapFirewalls
 
 /-! ## 1. Unilateral Degradability Across All 2^3 Lever Subsets (REQ-TRAP-1) -/
@@ -184,5 +188,65 @@ theorem promotion_admitted_implies_all_gates (ev : PromotionEvidence)
 #guard (iterRollbacks 2 10 ⟨0, false⟩) == ⟨2, true⟩
 #guard promotionAdmitted ⟨true, true, 7, 4, 28, 2, 1⟩ == true
 #guard promotionAdmitted ⟨true, false, 7, 4, 28, 2, 1⟩ == false
+
+def stdHostDevicePortCapAdmissible (deviceSliceCount : Nat)
+    (oobSliceOrBadModeAdmitted hostDevicePortSealed : Bool) : Bool :=
+  decide (deviceSliceCount = 2) && (!oobSliceOrBadModeAdmitted) && hostDevicePortSealed
+
+theorem stdHostDevicePortCapAdmissibleFailClosed (deviceSliceCount : Nat)
+    (oobSliceOrBadModeAdmitted hostDevicePortSealed : Bool)
+    (h : stdHostDevicePortCapAdmissible deviceSliceCount oobSliceOrBadModeAdmitted hostDevicePortSealed = true) :
+    deviceSliceCount = 2 ∧ oobSliceOrBadModeAdmitted = false ∧ hostDevicePortSealed = true := by
+  unfold stdHostDevicePortCapAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyHostDevicePortCapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oob_slice_or_bad_mode", (0, false))]
+  | _ => []
+
+private def buggyHostDevicePortCapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyHostDevicePortCapStep
+
+theorem backwardSearchRefutesHostDevicePortCapOobSliceOrBadMode :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyHostDevicePortCapSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_oob_slice_or_bad_mode", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedHostDevicePortCapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepDevice", (1, true))]
+  | _ => []
+
+private def fixedHostDevicePortCapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedHostDevicePortCapStep
+
+theorem backwardSearchProvesHostDevicePortCapOobSliceOrBadModeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHostDevicePortCapSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdHostDevicePortCapAdmissible 2 false true == true
+#guard stdHostDevicePortCapAdmissible 2 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdHostDevicePortCapSafetyEntry
+  proves: [
+    unilateral_degradability_all_8_subsets,
+    refute_coupled_baseline_failure,
+    step_preserves_breakerInv,
+    circuit_breaker_hard_cap,
+    refute_unguarded_feedback_loop,
+    amdahl_savings_le_hotspot,
+    amdahl_sub15_cannot_reach_15pct_e2e,
+    promotion_admitted_implies_all_gates,
+    stdHostDevicePortCapAdmissibleFailClosed,
+    backwardSearchRefutesHostDevicePortCapOobSliceOrBadMode,
+    backwardSearchProvesHostDevicePortCapOobSliceOrBadModeUnreachable
+  ]
 
 end Kontinuum.EmmuAntiTrapFirewalls

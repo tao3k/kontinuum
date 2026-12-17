@@ -26,8 +26,10 @@
 ;;;   6. `PackstoreAsyncPageInWaveSpec.` (`packstore -> warm-uma`):
 ;;;      `emmu/async-mmap-page-in` sparse-gather `QuantQ4_0.` projection -> `QuantQ8_0.`.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/encoding/json
-        (only-in :clan/poo/object .def .o .@ .call .cc .mix .has? object?)
+        (only-in :clan/poo/object .def .o .@ .call .cc .mix .has? object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-base-quant
@@ -52,7 +54,10 @@
   compare-wave-boundary-modes!
   wave-single-mode-receipt->hash
   wave-boundary-comparison->hash
-  wave-boundary-comparison->json)
+  wave-boundary-comparison->json
+  wave-timing-sync-mode-valid?
+  wave-timing-preset-count
+  wave-timing-sealed?)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Composable `Record` Contracts for Multi-Operator Wave Timing
@@ -255,6 +260,13 @@
   combined-icache-ops:     44
   concurrent-sm-thrash-us: 6.8)
 
+(force-object DefaultDecodeSubgraphWaveSpec.)
+(force-object SparseMoeGateUpDownWaveSpec.)
+(force-object RecurrentGdnCowEvolutionWaveSpec.)
+(force-object AttentionSuperIntervalPruneWaveSpec.)
+(force-object ColdBitplaneStreamWaveSpec.)
+(force-object PackstoreAsyncPageInWaveSpec.)
+
 (def +wave-timing-preset-ids+
   '("decode-shortlist"
     "sparse-moe-gate-up-down"
@@ -263,48 +275,70 @@
     "cold-bitplane-stream"
     "packstore-async-mmap"))
 
+(def +wave-timing-preset-lut+
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "decode-shortlist" DefaultDecodeSubgraphWaveSpec.)
+    (hash-put! ht "rmsnorm-gemm-to-shortlist-decode-wave" DefaultDecodeSubgraphWaveSpec.)
+    (hash-put! ht "sparse-moe-gate-up-down" SparseMoeGateUpDownWaveSpec.)
+    (hash-put! ht "sparse-moe" SparseMoeGateUpDownWaveSpec.)
+    (hash-put! ht "sparse-moe-warm-uma-swiglu-down-wave" SparseMoeGateUpDownWaveSpec.)
+    (hash-put! ht "recurrent-gdn-cow" RecurrentGdnCowEvolutionWaveSpec.)
+    (hash-put! ht "gdn-cow" RecurrentGdnCowEvolutionWaveSpec.)
+    (hash-put! ht "recurrent-gdn-cow-state-evolution-wave" RecurrentGdnCowEvolutionWaveSpec.)
+    (hash-put! ht "attention-super-prune" AttentionSuperIntervalPruneWaveSpec.)
+    (hash-put! ht "super-attention" AttentionSuperIntervalPruneWaveSpec.)
+    (hash-put! ht "attention-super-interval-prune-gqa-wave" AttentionSuperIntervalPruneWaveSpec.)
+    (hash-put! ht "cold-bitplane-stream" ColdBitplaneStreamWaveSpec.)
+    (hash-put! ht "cold-bitplane" ColdBitplaneStreamWaveSpec.)
+    (hash-put! ht "cold-bitplane-stream-unpack-super-attn-wave" ColdBitplaneStreamWaveSpec.)
+    (hash-put! ht "packstore-async-mmap" PackstoreAsyncPageInWaveSpec.)
+    (hash-put! ht "packstore-pagein" PackstoreAsyncPageInWaveSpec.)
+    (hash-put! ht "packstore-async-mmap-pagein-expert-wave" PackstoreAsyncPageInWaveSpec.)
+    ht))
+
+(def +wave-timing-sync-mode-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'fused-in-register #t)
+    (hash-put! ht 'tile-lamport-overlap #t)
+    (hash-put! ht 'completion-drain #t)
+    (hash-put! ht 'anti-preempt-delayed #t)
+    ht))
+
+(def +wave-timing-cow-op-family-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'recurrent-gdn #t)
+    (hash-put! ht 'epistemic-super-attention #t)
+    ht))
+
+(def (wave-timing-sync-mode-valid? mode) => :boolean
+  (and (symbol? mode) (hash-ref +wave-timing-sync-mode-set+ mode #f) #t))
+
+(def (wave-timing-preset-count) => :fixnum
+  (length +wave-timing-preset-ids+))
+
+(def (wave-timing-sealed?) => :boolean
+  (and (fx= (wave-timing-preset-count) 6)
+       (fx= (hash-length +wave-timing-sync-mode-set+) 4)
+       (fx= (hash-length +wave-timing-cow-op-family-set+) 2)))
+
 (def (resolve-wave-timing-preset name-or-sym)
-  (let ((s (cond ((symbol? name-or-sym) (symbol->string name-or-sym))
-                 ((string? name-or-sym) name-or-sym)
-                 (else ""))))
-    (cond
-      ((or (string=? s "decode-shortlist")
-           (string=? s "rmsnorm-gemm-to-shortlist-decode-wave"))
-       DefaultDecodeSubgraphWaveSpec.)
-      ((or (string=? s "sparse-moe-gate-up-down")
-           (string=? s "sparse-moe")
-           (string=? s "sparse-moe-warm-uma-swiglu-down-wave"))
-       SparseMoeGateUpDownWaveSpec.)
-      ((or (string=? s "recurrent-gdn-cow")
-           (string=? s "gdn-cow")
-           (string=? s "recurrent-gdn-cow-state-evolution-wave"))
-       RecurrentGdnCowEvolutionWaveSpec.)
-      ((or (string=? s "attention-super-prune")
-           (string=? s "super-attention")
-           (string=? s "attention-super-interval-prune-gqa-wave"))
-       AttentionSuperIntervalPruneWaveSpec.)
-      ((or (string=? s "cold-bitplane-stream")
-           (string=? s "cold-bitplane")
-           (string=? s "cold-bitplane-stream-unpack-super-attn-wave"))
-       ColdBitplaneStreamWaveSpec.)
-      ((or (string=? s "packstore-async-mmap")
-           (string=? s "packstore-pagein")
-           (string=? s "packstore-async-mmap-pagein-expert-wave"))
-       PackstoreAsyncPageInWaveSpec.)
-      (else #f))))
+  (cond
+    ((symbol? name-or-sym) (hash-ref +wave-timing-preset-lut+ (symbol->string name-or-sym) #f))
+    ((string? name-or-sym) (hash-ref +wave-timing-preset-lut+ name-or-sym #f))
+    (else #f)))
 
 ;; ---------------------------------------------------------------------------
 ;; 3. Internal Buffer Allocation, Real-Data Upload & CoW State Chaining Helpers
 ;; ---------------------------------------------------------------------------
 
 (def (%round-3 (v : :flonum)) => :flonum
-  (/ (round (* v 1000.0)) 1000.0))
+  (fl/ (flround (fl* v 1000.0)) 1000.0))
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
   (fxmax 1 (fxquotient (fx+ a (fx- b 1)) (fxmax 1 b))))
 
 (def (%stateful-cow-op? op) => :boolean
-  (if (memq (.@ op op-family) '(recurrent-gdn epistemic-super-attention)) #t #f))
+  (and (hash-ref +wave-timing-cow-op-family-set+ (.@ op op-family) #f) #t))
 
 (def (%concat-u32-tapes (tapes : :list)) => :u32vector
   (let* ((tot (let lp ((xs tapes) (n 0))
@@ -447,12 +481,12 @@
        (cbs : :fixnum) (ops : :fixnum) (up-b : :integer) (mid-b : :fixnum)
        (ep-min : :fixnum) (in-d : :integer) (y-bid : :fixnum) (y-sz : :fixnum)
        (check-cow? : :boolean) (s0-b : :fixnum) (s0-sz : :fixnum) (s0-d : :integer))
-  (let* ((rb-len  (min 512 y-sz))
+  (let* ((rb-len  (fxmin 512 y-sz))
          (rb-u8   (make-u8vector rb-len 0))
-         (_rc     ((.@ act buf-xfer!) y-bid 0 rb-u8 rb-len 0))
+         (rc      ((.@ act buf-xfer!) y-bid 0 rb-u8 rb-len 0))
          (cow-ok? (if check-cow? (%verify-cow-parent-intact? act s0-b s0-sz s0-d) #t)))
     (let-values (((out-d nz-w bad-w) (audit-f32-output-buffer-u8 rb-u8)))
-      (if (or (<= tot-ns 0) (fx> bad-w 0) (not cow-ok?))
+      (if (or (fx<= rc 0) (<= tot-ns 0) (fx> bad-w 0) (not cow-ok?))
         (%rejected-mode-receipt mode 'numerical-or-cow-canary-fault rot ep-min)
         (.o sync-mode: mode admitted?: #t reason: 'admitted
             measured-wave-us: (%round-3 (/ (exact->inexact tot-ns)
@@ -470,10 +504,18 @@
        wave-spec (sync-mode : :symbol)
        actuator: (act MetalTapeActuator.) warmup-iters: (warmup 1)
        timed-iters: (iters 3) max-rot: (max-rot 4) limits: (lims DefaultDistortionRiskLimits.))
+  (unless (and (fixnum? warmup) (fx>= warmup 0)
+               (fixnum? iters) (fx> iters 0)
+               (fixnum? max-rot) (fx> max-rot 0))
+    (error "measure-operator-wave-boundary!: invalid warmup/iters/max-rot" warmup iters max-rot))
   (let* ((B         (.@ wave-spec batch-m))    (K-in    (.@ wave-spec dim-in))
          (N-mid     (.@ wave-spec dim-mid))    (N-out   (.@ wave-spec dim-out))
-         (N-aux     (.@ wave-spec aux-dim-out)) (short-k (.@ wave-spec shortlist-k))
-         (prod-op   (.@ wave-spec producer-op)) (cons-op (.@ wave-spec consumer-op))
+         (N-aux     (.@ wave-spec aux-dim-out)) (short-k (.@ wave-spec shortlist-k)))
+    (unless (and (fixnum? B) (fx> B 0) (fixnum? K-in) (fx> K-in 0)
+                 (fixnum? N-mid) (fx> N-mid 0) (fixnum? N-out) (fx> N-out 0)
+                 (fixnum? short-k) (fx> short-k 0))
+      (error "measure-operator-wave-boundary!: wave dimensions must be positive" B K-in N-mid N-out short-k))
+    (let* ((prod-op   (.@ wave-spec producer-op)) (cons-op (.@ wave-spec consumer-op))
          (fus-op    (.@ wave-spec fused-op))    (aux-op  (.@ wave-spec aux-op))
          (prod-cow? (%stateful-cow-op? prod-op))
          (ov-stat   (if (.has? wave-spec overlap-sufficient-stat)
@@ -572,7 +614,7 @@
                           rot eff-it 1 2 (+ up-m up-a) ep-min ep-min in-d
                           y-main ym-sz prod-cow? s0-b ym-sz s0-d)))))))
              (else
-              (%rejected-mode-receipt sync-mode 'unknown-boundary-sync-mode rot ep-min)))))))))
+              (%rejected-mode-receipt sync-mode 'unknown-boundary-sync-mode rot ep-min))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. Full 4-Mode Empirical Wave Boundary Sweep & Shannon Ledger Pricing
@@ -586,6 +628,11 @@
        timed-iters:  (iters 3)
        max-rot:      (max-rot 4)
        limits:       (lims DefaultDistortionRiskLimits.))
+  (unless (and (pair? modes)
+               (fixnum? warmup) (fx>= warmup 0)
+               (fixnum? iters) (fx> iters 0)
+               (fixnum? max-rot) (fx> max-rot 0))
+    (error "compare-wave-boundary-modes!: invalid modes/warmup/iters/max-rot" modes warmup iters max-rot))
   (let* ((rcpts    (map (lambda (m)
                           (measure-operator-wave-boundary!
                             wave-spec m

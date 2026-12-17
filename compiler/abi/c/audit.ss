@@ -14,6 +14,8 @@
 ;;;     - Contract projection (`c-tree-summary`).
 ;;;   Zero `:gerbil-parser` or `:clan/poo` runtime imports (AOT Actor-Fanout safe).
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import "./tree.ss")
 
 (export
@@ -28,33 +30,110 @@
   c-strip-comments-and-strings
   (struct-out c-tree-resource-report)
   c-tree-has-unsafe-exp-inverse-decay?
-  analyze-c-tree-resources)
+  analyze-c-tree-resources
+  c-abi-audit-forbidden-fastmath?
+  c-abi-audit-barrier-callee?
+  c-abi-audit-sealed?)
+
+(def (%make-eq-set syms)
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s #t)) syms)
+    ht))
+
+(def (%make-str-set strs)
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (s) (hash-put! ht s #t)) strs)
+    ht))
+
+(def +c-fp16-type-set+
+  (%make-eq-set
+    '(half __half float16_t half2 half4 half8 f16vec2 f16vec4
+      simdgroup_half8x8 kont_cuda_wmma_f16_8x8 kont_ascend_cube_f16_8x8 kont_vk_coopmat_f16_8x8)))
+
+(def +c-scalar-bytes-lut+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s 1)) '(bool char uchar int8_t uint8_t))
+    (for-each (lambda (s) (hash-put! ht s 2)) '(short ushort int16_t uint16_t half __half float16_t))
+    (for-each (lambda (s) (hash-put! ht s 4)) '(int uint int32_t uint32_t float half2 f16vec2 uchar4 char4))
+    (for-each (lambda (s) (hash-put! ht s 8)) '(long ulong int64_t uint64_t double float2 uint2 int2 half4 f16vec4 ushort4 short4))
+    (for-each (lambda (s) (hash-put! ht s 16)) '(float4 vec4 uint4 int4 half8 ulong2 long2))
+    (for-each (lambda (s) (hash-put! ht s 128)) '(simdgroup_half8x8 kont_cuda_wmma_f16_8x8 kont_ascend_cube_f16_8x8 kont_vk_coopmat_f16_8x8))
+    (for-each (lambda (s) (hash-put! ht s 256)) '(simdgroup_float8x8 kont_cuda_wmma_f32_8x8 kont_ascend_cube_f32_8x8 kont_vk_coopmat_f32_8x8))
+    ht))
+
+(def +c-gpr-words-lut+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s 2))
+              '(ulong long int64_t uint64_t double float2 uint2 int2 half4 f16vec4 ushort4 short4
+                simdgroup_float8x8 kont_cuda_wmma_f32_8x8 kont_ascend_cube_f32_8x8 kont_vk_coopmat_f32_8x8))
+    (for-each (lambda (s) (hash-put! ht s 4)) '(float4 vec4 uint4 int4 half8 ulong2 long2))
+    ht))
+
+(def +c-forbidden-fastmath-set+
+  (%make-eq-set '(__expf __fdividef __frsqrt_rn __fsqrt_rn __fadd_rz __fmul_rz __fmaf_rz __logf __sinf __cosf __powf)))
+(def +c-accum-var-name-set+ (%make-eq-set '(c0 c1 c2 c3 acc acc0 acc1 acc_g acc_u ss)))
+(def +c-barrier-callee-set+
+  (%make-eq-set '(threadgroup_barrier simdgroup_barrier __syncthreads __syncwarp
+                  __threadfence kont_ascend_pipe_barrier barrier)))
+(def +c-mma-load-callee-set+
+  (%make-eq-set '(simdgroup_load mma_load_8x8 kont_cuda_wmma_load_8x8 kont_ascend_cube_load_8x8 kont_vk_coopmat_load_8x8)))
+(def +c-mma-store-callee-set+
+  (%make-eq-set '(simdgroup_store mma_store_8x8 kont_cuda_wmma_store_8x8 kont_ascend_cube_store_8x8 kont_vk_coopmat_store_8x8)))
+(def +c-unpack-op-set+ (%make-str-set '("&" "|" "^" "<<" ">>")))
+(def +c-unpack-callee-set+
+  (%make-eq-set '(__ushort_as_half __halves2half2 unpackHalf2x16 unpackHalf2x16_lo half half2 half4 float4 f32x4_to_f16x4)))
+(def +c-temp-vec-callee-set+ (%make-eq-set '(half4 float4 vec4 f16vec4)))
+(def +c-exp-callee-set+ (%make-eq-set '(exp expf __expf)))
+(def +c-fma-callee-set+ (%make-eq-set '(fma __fmaf_rn)))
+
+(def (c-abi-audit-forbidden-fastmath? sym) => :boolean
+  (and (symbol? sym) (hash-ref +c-forbidden-fastmath-set+ sym #f) #t))
+
+(def (c-abi-audit-barrier-callee? sym) => :boolean
+  (and (symbol? sym) (hash-ref +c-barrier-callee-set+ sym #f) #t))
+
+(def (c-abi-audit-sealed?) => :boolean
+  (and (fx= (hash-length +c-fp16-type-set+) 12)
+       (fx= (hash-length +c-forbidden-fastmath-set+) 11)
+       (fx= (hash-length +c-barrier-callee-set+) 7)))
 
 (def (c-type-is-fp16? (base : :symbol)) => :boolean
-  (and (memq base '(half __half float16_t half2 half4 half8 f16vec2 f16vec4
-                    simdgroup_half8x8 kont_cuda_wmma_f16_8x8 kont_ascend_cube_f16_8x8 kont_vk_coopmat_f16_8x8))
-       #t))
+  (and (hash-ref +c-fp16-type-set+ base #f) #t))
 
 (def (c-type-scalar-bytes (base : :symbol)) => :fixnum
-  (case base
-    ((bool char uchar int8_t uint8_t) 1)
-    ((short ushort int16_t uint16_t half __half float16_t) 2)
-    ((int uint int32_t uint32_t float half2 f16vec2 uchar4 char4) 4)
-    ((long ulong int64_t uint64_t double float2 uint2 int2 half4 f16vec4 ushort4 short4) 8)
-    ((float4 vec4 uint4 int4 half8 ulong2 long2) 16)
-    ((simdgroup_half8x8 kont_cuda_wmma_f16_8x8 kont_ascend_cube_f16_8x8 kont_vk_coopmat_f16_8x8) 128)
-    ((simdgroup_float8x8 kont_cuda_wmma_f32_8x8 kont_ascend_cube_f32_8x8 kont_vk_coopmat_f32_8x8) 256)
-    (else 4)))
+  (hash-ref +c-scalar-bytes-lut+ base 4))
 
 (def (%parse-uint-lex (s : :string)) => :fixnum
   (let ((n (string-length s)))
-    (fx+ 0
-         (let lp ((i 0) (acc 0))
-           (if (fx>= i n) acc
-               (let ((c (string-ref s i)))
-                 (if (and (char>=? c #\0) (char<=? c #\9))
-                   (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- (char->integer c) (char->integer #\0))))
-                   acc)))))))
+    (let lp ((i 0) (acc 0))
+      (if (fx>= i n) acc
+          (let ((cp (char->integer (string-ref s i))))
+            (if (and (fx>= cp 48) (fx<= cp 57))
+              (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- cp 48)))
+              acc))))))
+
+(def (%parse-uint-strict (s : :string))
+  (let ((n (string-length s)))
+    (if (fx= n 0)
+      #f
+      (let lp ((i 0) (acc 0))
+        (if (fx>= i n)
+          acc
+          (let ((cp (char->integer (string-ref s i))))
+            (if (and (fx>= cp 48) (fx<= cp 57))
+              (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- cp 48)))
+              #f)))))))
+
+(def (%first-field-child cs fname)
+  (let ((f (c-find-field cs fname)))
+    (and f (pair? (c-field-children f)) (car (c-field-children f)))))
+
+(def (%any-in-children x pred)
+  (let ((cs (cond ((c-node? x) (c-node-children x))
+                  ((c-field? x) (c-field-children x))
+                  (else '()))))
+    (let lp ((r cs))
+      (and (pair? r) (or (pred (car r)) (lp (cdr r)))))))
 
 (def (%typespec-info (ts : c-node))
   (let* ((cs   (c-node-children ts))
@@ -86,7 +165,9 @@
                                (anm (c-field-first-sym (c-find-field acs 'attr-name)))
                                (arg (c-field-first-lex (c-find-field acs 'attr-arg))))
                           (when (and (memq anm '(buffer binding)) arg)
-                            (let ((idx (%parse-uint-lex arg)))
+                            (let ((idx (%parse-uint-strict arg)))
+                              (unless idx
+                                (error "Invalid GPU kernel buffer/binding slot" fn-nm arg))
                               (when (memv idx seen-bufs)
                                 (error "Duplicate GPU kernel buffer/binding slot" fn-nm idx))
                               (set! seen-bufs (cons idx seen-bufs)))))))
@@ -128,19 +209,13 @@
                    (lp (cdr xs) mx)))))
          (%node-sram-bytes unit))))
 
-(def +c-forbidden-fastmath+
-  '(__expf __fdividef __frsqrt_rn __fsqrt_rn __fadd_rz __fmul_rz __fmaf_rz __logf __sinf __cosf __powf))
-(def +c-accum-var-names+ '(c0 c1 c2 c3 acc acc0 acc1 acc_g acc_u ss))
-
 (def (%expr-root-ident e)
   (cond
     ((c-node-of? e 'IdentExpr)   (c-field-first-sym (c-find-field (c-node-children e) 'name)))
-    ((c-node-of? e 'IndexExpr)   (let ((f (c-find-field (c-node-children e) 'object)))
-                                   (and f (pair? (c-field-children f)) (%expr-root-ident (car (c-field-children f))))))
-    ((c-node-of? e 'MemberExpr)  (let ((f (c-find-field (c-node-children e) 'object)))
-                                   (and f (pair? (c-field-children f)) (%expr-root-ident (car (c-field-children f))))))
-    ((c-node-of? e 'GroupedExpr) (let ((f (c-find-field (c-node-children e) 'expr)))
-                                   (and f (pair? (c-field-children f)) (%expr-root-ident (car (c-field-children f))))))
+    ((or (c-node-of? e 'IndexExpr) (c-node-of? e 'MemberExpr))
+     (let ((o (%first-field-child (c-node-children e) 'object))) (and o (%expr-root-ident o))))
+    ((c-node-of? e 'GroupedExpr)
+     (let ((x (%first-field-child (c-node-children e) 'expr))) (and x (%expr-root-ident x))))
     (else #f)))
 
 (def (c-tree-audit-0ulp-report (unit : c-node)) => :list
@@ -151,21 +226,16 @@
         ((c-node-of? x 'IdentExpr)
          (let ((nm (c-field-first-sym (c-find-field (c-node-children x) 'name)))
                (mb (c-field-first-sym (c-find-field (c-node-children x) 'member))))
-           (when (and nm (memq nm +c-forbidden-fastmath+))
+           (when (and nm (hash-ref +c-forbidden-fastmath-set+ nm #f))
              (violate! 'forbidden-fastmath-call nm))
            (when (and (eq? nm 'fast) mb)
              (violate! 'forbidden-fastmath-call
                        (string->symbol (string-append "fast::" (symbol->string mb)))))))
         ((c-node-of? x 'CallExpr)
          (let* ((cs    (c-node-children x))
-                (cf    (c-find-field cs 'callee))
-                (cname (and cf (pair? (c-field-children cf))
-                            (let ((c0 (car (c-field-children cf))))
-                              (cond ((c-node-of? c0 'IdentExpr) (c-field-first-sym (c-find-field (c-node-children c0) 'name)))
-                                    ((c-tok? c0) (string->symbol (c-tok-lexeme c0)))
-                                    (else #f)))))
+                (cname (%call-callee-sym x))
                 (args  (filter (lambda (ch) (c-field-of? ch 'argument)) cs)))
-           (when (and (memq cname '(fma __fmaf_rn)) (fx>= (length args) 3))
+           (when (and cname (hash-ref +c-fma-callee-set+ cname #f) (fx>= (length args) 3))
              (let* ((a2 (c-field-children (list-ref args 2)))
                     (r  (and (pair? a2) (%expr-root-ident (car a2)))))
                (when (and r (memq r fp16))
@@ -174,9 +244,9 @@
         ((c-node-of? x 'AssignExpr)
          (let* ((cs (c-node-children x))
                 (op (c-field-first-lex (c-find-field cs 'operator)))
-                (lf (c-find-field cs 'left)))
-           (when (and (equal? op "+=") lf (pair? (c-field-children lf)))
-             (let ((r (%expr-root-ident (car (c-field-children lf)))))
+                (l0 (%first-field-child cs 'left)))
+           (when (and (equal? op "+=") l0)
+             (let ((r (%expr-root-ident l0)))
                (when (and r (memq r fp16))
                  (violate! 'fp16-add-assign-accumulator r))))
            (for-each (lambda (ch) (audit-expr ch fp16)) cs)))
@@ -203,13 +273,12 @@
                                     (else (find (cdr r))))))
                       (nm (and tail (c-field-first-sym (c-find-field (c-node-children tail) 'name)))))
                  (for-each (lambda (ch) (audit-expr ch fp16)) cs)
-                 (when (and ety (c-type-is-fp16? ety) nm (memq nm +c-accum-var-names+))
+                 (when (and ety (c-type-is-fp16? ety) nm (hash-ref +c-accum-var-name-set+ nm #f))
                    (violate! 'fp16-accumulator-array nm))
                  (lp (cdr rem) (if (and ety (c-type-is-fp16? ety) nm) (cons nm fp16) fp16))))
               ((c-node-of? st 'VarDeclStmt)
                (let* ((cs (c-node-children st))
-                      (tf (c-find-field cs 'type))
-                      (ts (and tf (pair? (c-field-children tf)) (car (c-field-children tf))))
+                      (ts (%first-field-child cs 'type))
                       (next-fp16 fp16))
                  (when (c-node-of? ts 'TypeSpec)
                    (let-values (((base ptr?) (%typespec-info ts)))
@@ -221,7 +290,7 @@
                                    (inf (c-find-field (c-node-children ch) 'init)))
                                (when inf (audit-expr inf next-fp16))
                                (when (and is16? nm)
-                                 (when (memq nm +c-accum-var-names+)
+                                 (when (hash-ref +c-accum-var-name-set+ nm #f)
                                    (violate! 'fp16-accumulator-decl nm))
                                  (set! next-fp16 (cons nm next-fp16))))))
                          cs))))
@@ -289,8 +358,9 @@
         (audit-0ulp-ok?    . ,(null? viols))))))
 
 (def (c-strip-comments-and-strings (src : :string)) => :string
-  (let ((n (string-length src))
-        (out (open-output-string)))
+  (let* ((n (string-length src))
+         (buf (make-string n #\space))
+         (w 0))
     (let lp ((i 0) (mode 'code))
       (when (fx< i n)
         (let ((c (string-ref src i))
@@ -298,25 +368,25 @@
           (case mode
             ((code)
              (cond
-               ((and (char=? c #\/) (char=? nxt #\/)) (write-char #\space out) (lp (fx+ i 2) 'line-cmt))
-               ((and (char=? c #\/) (char=? nxt #\*)) (write-char #\space out) (lp (fx+ i 2) 'block-cmt))
-               ((char=? c #\")                        (write-char #\space out) (lp (fx+ i 1) 'str))
-               (else                                   (write-char c out)       (lp (fx+ i 1) 'code))))
+               ((and (char=? c #\/) (char=? nxt #\/)) (string-set! buf w #\space) (set! w (fx+ w 1)) (lp (fx+ i 2) 'line-cmt))
+               ((and (char=? c #\/) (char=? nxt #\*)) (string-set! buf w #\space) (set! w (fx+ w 1)) (lp (fx+ i 2) 'block-cmt))
+               ((char=? c #\")                        (string-set! buf w #\space) (set! w (fx+ w 1)) (lp (fx+ i 1) 'str))
+               (else                                   (string-set! buf w c)       (set! w (fx+ w 1)) (lp (fx+ i 1) 'code))))
             ((line-cmt)
              (if (char=? c #\newline)
-               (begin (write-char #\newline out) (lp (fx+ i 1) 'code))
+               (begin (string-set! buf w #\newline) (set! w (fx+ w 1)) (lp (fx+ i 1) 'code))
                (lp (fx+ i 1) 'line-cmt)))
             ((block-cmt)
              (if (and (char=? c #\*) (char=? nxt #\/))
                (lp (fx+ i 2) 'code)
-               (begin (when (char=? c #\newline) (write-char #\newline out))
+               (begin (when (char=? c #\newline) (string-set! buf w #\newline) (set! w (fx+ w 1)))
                       (lp (fx+ i 1) 'block-cmt))))
             ((str)
              (cond
                ((char=? c #\\) (lp (fx+ i 2) 'str))
                ((char=? c #\") (lp (fx+ i 1) 'code))
                (else            (lp (fx+ i 1) 'str))))))))
-    (get-output-string out)))
+    (if (fx= w n) buf (substring buf 0 w))))
 
 ;;; =========================================================================
 ;;; CAKE-Style < 1 ms Pre-Compile Static Hardware Compliance & Bottleneck Model
@@ -342,41 +412,16 @@
   id: tao3k/kontinuum#c-tree-resource-report)
 
 (def (c-type-gpr-words (base : :symbol) (ptr? : :boolean) (elem-cnt : :fixnum := 1)) => :fixnum
-  (fx+ 0
-       (if ptr?
-         2
-         (fx* (fxmax 1 elem-cnt)
-              (case base
-                ((ulong long int64_t uint64_t double float2 uint2 int2 half4 f16vec4 ushort4 short4
-                  simdgroup_float8x8 kont_cuda_wmma_f32_8x8 kont_ascend_cube_f32_8x8 kont_vk_coopmat_f32_8x8)
-                 2)
-                ((float4 vec4 uint4 int4 half8 ulong2 long2)
-                 4)
-                ((simdgroup_half8x8 kont_cuda_wmma_f16_8x8 kont_ascend_cube_f16_8x8 kont_vk_coopmat_f16_8x8)
-                 1)
-                (else 1))))))
-
-(def +c-barrier-callees+
-  '(threadgroup_barrier simdgroup_barrier __syncthreads __syncwarp
-    __threadfence kont_ascend_pipe_barrier barrier))
-
-(def +c-mma-load-callees+
-  '(simdgroup_load mma_load_8x8 kont_cuda_wmma_load_8x8
-    kont_ascend_cube_load_8x8 kont_vk_coopmat_load_8x8))
-
-(def +c-mma-store-callees+
-  '(simdgroup_store mma_store_8x8 kont_cuda_wmma_store_8x8
-    kont_ascend_cube_store_8x8 kont_vk_coopmat_store_8x8))
+  (if ptr?
+    2
+    (fx* (fxmax 1 elem-cnt) (hash-ref +c-gpr-words-lut+ base 1))))
 
 (def (%call-callee-sym node)
   (and (c-node-of? node 'CallExpr)
-       (let ((cf (c-find-field (c-node-children node) 'callee)))
-         (and cf (pair? (c-field-children cf))
-              (let ((c0 (car (c-field-children cf))))
-                (cond ((c-node-of? c0 'IdentExpr)
-                       (c-field-first-sym (c-find-field (c-node-children c0) 'name)))
-                      ((c-tok? c0) (string->symbol (c-tok-lexeme c0)))
-                      (else #f)))))))
+       (let ((c0 (%first-field-child (c-node-children node) 'callee)))
+         (cond ((c-node-of? c0 'IdentExpr) (c-field-first-sym (c-find-field (c-node-children c0) 'name)))
+               ((c-tok? c0) (string->symbol (c-tok-lexeme c0)))
+               (else #f)))))
 
 (def (%call-arg-nodes node)
   (if (c-node-of? node 'CallExpr)
@@ -392,27 +437,13 @@
     ((c-node-of? x 'CallExpr)
      (let ((cn (%call-callee-sym x))
            (as (%call-arg-nodes x)))
-       (or (and (memq cn '(exp expf __expf))
+       (or (and cn (hash-ref +c-exp-callee-set+ cn #f)
                 (or (not require-neg-arg?)
                     (and (pair? as)
                          (c-node-of? (car as) 'UnaryExpr)
-                         (equal? (c-field-first-lex (c-find-field (c-node-children (car as)) 'operator))
-                                 "-"))))
-           (let lp ((cs (c-node-children x)))
-             (and (pair? cs)
-                  (or (%expr-mentions-exp? (car cs) require-neg-arg?)
-                      (lp (cdr cs))))))))
-    ((c-node? x)
-     (let lp ((cs (c-node-children x)))
-       (and (pair? cs)
-            (or (%expr-mentions-exp? (car cs) require-neg-arg?)
-                (lp (cdr cs))))))
-    ((c-field? x)
-     (let lp ((cs (c-field-children x)))
-       (and (pair? cs)
-            (or (%expr-mentions-exp? (car cs) require-neg-arg?)
-                (lp (cdr cs))))))
-    (else #f)))
+                         (equal? (c-field-first-lex (c-find-field (c-node-children (car as)) 'operator)) "-"))))
+           (%any-in-children x (lambda (ch) (%expr-mentions-exp? ch require-neg-arg?))))))
+    (else (%any-in-children x (lambda (ch) (%expr-mentions-exp? ch require-neg-arg?))))))
 
 ;; Detects KDA P99 600-bit underflow NaN anti-patterns: `.../exp(...)` or `exp(g_j) * exp(-g_i)`.
 (def (%has-unsafe-exp-inverse-decay? x)
@@ -420,27 +451,15 @@
     ((c-node-of? x 'BinaryExpr)
      (let* ((cs (c-node-children x))
             (op (c-field-first-lex (c-find-field cs 'operator)))
-            (lf (c-find-field cs 'left))
-            (rf (c-find-field cs 'right))
-            (l0 (and lf (pair? (c-field-children lf)) (car (c-field-children lf))))
-            (r0 (and rf (pair? (c-field-children rf)) (car (c-field-children rf)))))
+            (l0 (%first-field-child cs 'left))
+            (r0 (%first-field-child cs 'right)))
        (or (and (equal? op "/") r0 (%expr-mentions-exp? r0 #f))
            (and (equal? op "*") l0 r0
                 (or (and (%expr-mentions-exp? l0 #f) (%expr-mentions-exp? r0 #t))
                     (and (%expr-mentions-exp? r0 #f) (%expr-mentions-exp? l0 #t))))
            (and l0 (%has-unsafe-exp-inverse-decay? l0))
            (and r0 (%has-unsafe-exp-inverse-decay? r0)))))
-    ((c-node? x)
-     (let lp ((cs (c-node-children x)))
-       (and (pair? cs)
-            (or (%has-unsafe-exp-inverse-decay? (car cs))
-                (lp (cdr cs))))))
-    ((c-field? x)
-     (let lp ((cs (c-field-children x)))
-       (and (pair? cs)
-            (or (%has-unsafe-exp-inverse-decay? (car cs))
-                (lp (cdr cs))))))
-    (else #f)))
+    (else (%any-in-children x %has-unsafe-exp-inverse-decay?))))
 
 (def (c-tree-has-unsafe-exp-inverse-decay? x) => :boolean
   (and (%has-unsafe-exp-inverse-decay? x) #t))
@@ -453,56 +472,34 @@
     (else #f)))
 
 (def (%expr-any-smem-root x smem-set alias-tbl)
-  (cond
-    ((c-node-of? x 'IdentExpr)
-     (%resolve-smem-root
-       (c-field-first-sym (c-find-field (c-node-children x) 'name))
-       smem-set alias-tbl))
-    ((c-node? x)
-     (let lp ((cs (c-node-children x)))
-       (and (pair? cs)
-            (or (%expr-any-smem-root (car cs) smem-set alias-tbl)
-                (lp (cdr cs))))))
-    ((c-field? x)
-     (let lp ((cs (c-field-children x)))
-       (and (pair? cs)
-            (or (%expr-any-smem-root (car cs) smem-set alias-tbl)
-                (lp (cdr cs))))))
-    (else #f)))
+  (if (c-node-of? x 'IdentExpr)
+    (%resolve-smem-root (c-field-first-sym (c-find-field (c-node-children x) 'name)) smem-set alias-tbl)
+    (%any-in-children x (lambda (ch) (%expr-any-smem-root ch smem-set alias-tbl)))))
 
 (def (%for-static-trip-count st) => :fixnum
   (let* ((cs (c-node-children st))
-         (cf (c-find-field cs 'cond))
-         (sf (c-find-field cs 'step))
-         (c0 (and cf (pair? (c-field-children cf)) (car (c-field-children cf))))
-         (s0 (and sf (pair? (c-field-children sf)) (car (c-field-children sf))))
+         (c0 (%first-field-child cs 'cond))
+         (s0 (%first-field-child cs 'step))
          (lim (and c0 (c-node-of? c0 'BinaryExpr)
-                   (let ((rf (c-find-field (c-node-children c0) 'right)))
-                     (and rf (pair? (c-field-children rf))
-                          (c-node-of? (car (c-field-children rf)) 'NumberExpr)
-                          (let ((lx (c-field-first-lex (c-find-field (c-node-children (car (c-field-children rf))) 'value))))
+                   (let ((r0 (%first-field-child (c-node-children c0) 'right)))
+                     (and r0 (c-node-of? r0 'NumberExpr)
+                          (let ((lx (c-field-first-lex (c-find-field (c-node-children r0) 'value))))
                             (and lx (%parse-uint-lex lx)))))))
          (stp (and s0
                    (cond
                      ((or (c-node-of? s0 'UnaryExpr) (c-node-of? s0 'PostfixExpr)) 1)
                      ((c-node-of? s0 'AssignExpr)
-                      (let ((rf (c-find-field (c-node-children s0) 'right)))
-                        (and rf (pair? (c-field-children rf))
-                             (c-node-of? (car (c-field-children rf)) 'NumberExpr)
-                             (let ((lx (c-field-first-lex (c-find-field (c-node-children (car (c-field-children rf))) 'value))))
+                      (let ((r0 (%first-field-child (c-node-children s0) 'right)))
+                        (and r0 (c-node-of? r0 'NumberExpr)
+                             (let ((lx (c-field-first-lex (c-find-field (c-node-children r0) 'value))))
                                (and lx (fxmax 1 (%parse-uint-lex lx)))))))
                      (else #f)))))
-    (fx+ 0
-         (if (and lim stp (fx> lim 0) (fx> stp 0))
-           (fxquotient (fx+ lim (fx- stp 1)) stp)
-           1))))
+    (if (and lim stp (fx> lim 0) (fx> stp 0))
+      (fxquotient (fx+ lim (fx- stp 1)) stp)
+      1)))
 
 (def (%expr-has-index-expr? x)
-  (cond
-    ((c-node-of? x 'IndexExpr) #t)
-    ((c-node? x)  (let lp ((cs (c-node-children x))) (and (pair? cs) (or (%expr-has-index-expr? (car cs)) (lp (cdr cs))))))
-    ((c-field? x) (let lp ((cs (c-field-children x))) (and (pair? cs) (or (%expr-has-index-expr? (car cs)) (lp (cdr cs))))))
-    (else #f)))
+  (or (c-node-of? x 'IndexExpr) (%any-in-children x %expr-has-index-expr?)))
 
 (def (%stmt-contains-for? stmts)
   (let lp ((xs stmts))
@@ -528,6 +525,14 @@
        require-audit-0ulp?:   (require-0ulp? #t)
        forbid-indirect-core?: (forbid-indirect? #f))
   => c-tree-resource-report
+  (unless (and (fixnum? tg-threads) (fx> tg-threads 0)
+               (fixnum? dram-kloop-bytes) (fx> dram-kloop-bytes 0)
+               (fixnum? max-sram-bytes) (fx>= max-sram-bytes 0)
+               (fixnum? cliff-gprs) (fx> cliff-gprs 0)
+               (fixnum? max-icache-ops) (fx>= max-icache-ops 0)
+               (or (not max-gprs) (and (fixnum? max-gprs) (fx> max-gprs 0))))
+    (error "analyze-c-tree-resources: invalid hardware resource budget"
+           tg-threads dram-kloop-bytes max-sram-bytes max-gprs cliff-gprs max-icache-ops))
   (let* ((eff-max-gprs (or max-gprs (if (fx>= tg-threads 256) 72 104)))
          (sram-b       (c-tree-static-sram-bytes unit))
          (audit-viols  (if require-0ulp? (c-tree-audit-0ulp-report unit) '()))
@@ -548,22 +553,22 @@
         ((c-node-of? x 'BinaryExpr)
          (let* ((cs (c-node-children x))
                 (op (c-field-first-lex (c-find-field cs 'operator)))
-                (rf (c-find-field cs 'right))
-                (r0 (and rf (pair? (c-field-children rf)) (car (c-field-children rf)))))
-           (when (and in-loop? (member op '("&" "|" "^" "<<" ">>")))
+                (r0 (%first-field-child cs 'right)))
+           (when (and in-loop? op (hash-ref +c-unpack-op-set+ op #f))
              (set! alu-unpack (fx+ alu-unpack 1)))
            (when (and (equal? op "*") r0 (c-node-of? r0 'NumberExpr))
              (let ((nl (c-field-first-lex (c-find-field (c-node-children r0) 'value))))
-               (when (and nl (member (%parse-uint-lex nl) '(18 144 210)))
-                 (set! unaligned? #t))))
+               (when nl
+                 (let ((v (%parse-uint-lex nl)))
+                   (when (or (fx= v 18) (fx= v 144) (fx= v 210))
+                     (set! unaligned? #t))))))
            (for-each (lambda (ch) (scan-unpack-expr! ch in-loop?)) cs)))
         ((or (c-node-of? x 'CastExpr) (c-node-of? x 'TemplateCallExpr))
          (when in-loop? (set! alu-unpack (fx+ alu-unpack 1)))
          (for-each (lambda (ch) (scan-unpack-expr! ch in-loop?)) (c-node-children x)))
         ((c-node-of? x 'CallExpr)
          (let ((cn (%call-callee-sym x)))
-           (when (and in-loop? (memq cn '(__ushort_as_half __halves2half2 unpackHalf2x16 unpackHalf2x16_lo
-                                          half half2 half4 float4 f32x4_to_f16x4)))
+           (when (and in-loop? cn (hash-ref +c-unpack-callee-set+ cn #f))
              (set! alu-unpack (fx+ alu-unpack 1))))
          (for-each (lambda (ch) (scan-unpack-expr! ch in-loop?)) (c-node-children x)))
         ((c-node-of? x 'IndexExpr)
@@ -579,7 +584,7 @@
              ((c-node-of? x 'CallExpr)
               (let ((cn (%call-callee-sym x))
                     (as (%call-arg-nodes x)))
-                (fx+ (if (memq cn '(half4 float4 vec4 f16vec4)) 2 0)
+                (fx+ (if (and cn (hash-ref +c-temp-vec-callee-set+ cn #f)) 2 0)
                      (foldl (lambda (a acc) (fx+ acc (expr-temp-words a))) 0 as))))
              ((c-node? x)  (foldl (lambda (c acc) (fx+ acc (expr-temp-words c))) 0 (c-node-children x)))
              ((c-field? x) (foldl (lambda (c acc) (fx+ acc (expr-temp-words c))) 0 (c-field-children x)))
@@ -662,13 +667,13 @@
                             (let ((cn (%call-callee-sym e0))
                                   (as (%call-arg-nodes e0)))
                               (cond
-                                ((memq cn +c-barrier-callees+)
+                                ((and cn (hash-ref +c-barrier-callee-set+ cn #f))
                                  (clear-barrier!)
                                  (set! phase-temp 0))
-                                ((memq cn +c-mma-load-callees+)
+                                ((and cn (hash-ref +c-mma-load-callee-set+ cn #f))
                                  (when (fx>= (length as) 2)
                                    (mark-read! (%expr-any-smem-root (list-ref as 1) smem-set alias-tbl))))
-                                ((memq cn +c-mma-store-callees+)
+                                ((and cn (hash-ref +c-mma-store-callee-set+ cn #f))
                                  (when (fx>= (length as) 2)
                                    (mark-write! (%expr-any-smem-root (list-ref as 1) smem-set alias-tbl))))
                                 (else

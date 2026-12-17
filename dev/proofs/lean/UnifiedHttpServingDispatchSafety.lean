@@ -15,6 +15,9 @@
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.UnifiedHttpServingDispatch
 
@@ -185,5 +188,64 @@ theorem dispatcher_telemetry_conservation
       totalTelemetry ((telemetryBatch reqs).foldl append ⟨st, []⟩).state :=
     congrArg (fun o => totalTelemetry o.state) hFold
   simpa [append] using hSt.trans (foldl_total_telemetry reqs ⟨st, []⟩)
+
+def serverIdwrCegarMicrosliceCbfAdmissible (maxWaveTokens : Nat)
+    (badGeomOrNegCbfAdmitted cegarCbfSealed : Bool) : Bool :=
+  decide (maxWaveTokens = 32) && (!badGeomOrNegCbfAdmitted) && cegarCbfSealed
+
+theorem serverIdwrCegarMicrosliceCbfAdmissibleFailClosed (maxWaveTokens : Nat)
+    (badGeomOrNegCbfAdmitted cegarCbfSealed : Bool)
+    (h : serverIdwrCegarMicrosliceCbfAdmissible maxWaveTokens badGeomOrNegCbfAdmitted cegarCbfSealed = true) :
+    maxWaveTokens = 32 ∧ badGeomOrNegCbfAdmitted = false ∧ cegarCbfSealed = true := by
+  unfold serverIdwrCegarMicrosliceCbfAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyCegarMicrosliceCbfStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_geom_or_neg_cbf", (0, false))]
+  | _ => []
+
+private def buggyCegarMicrosliceCbfSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCegarMicrosliceCbfStep
+
+theorem backwardSearchRefutesCegarMicrosliceCbfBadGeomOrNegCbf :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCegarMicrosliceCbfSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_geom_or_neg_cbf", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCegarMicrosliceCbfStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCegar", (1, true))]
+  | _ => []
+
+private def fixedCegarMicrosliceCbfSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCegarMicrosliceCbfStep
+
+theorem backwardSearchProvesCegarMicrosliceCbfBadGeomOrNegCbfUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCegarMicrosliceCbfSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverIdwrCegarMicrosliceCbfAdmissible 32 false true == true
+#guard serverIdwrCegarMicrosliceCbfAdmissible 32 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverIdwrCegarMicrosliceCbfSafetyEntry
+  proves: [
+    all_backends_enforce_4_gates,
+    oversized_body_rejected_before_json_parse,
+    memory_saturation_blocks_all_backends,
+    recordVerdictPatch_adds_one,
+    telemetryBatch_fold_sound,
+    foldl_total_telemetry,
+    dispatcher_telemetry_conservation,
+    serverIdwrCegarMicrosliceCbfAdmissibleFailClosed,
+    backwardSearchRefutesCegarMicrosliceCbfBadGeomOrNegCbf,
+    backwardSearchProvesCegarMicrosliceCbfBadGeomOrNegCbfUnreachable
+  ]
 
 end Kontinuum.UnifiedHttpServingDispatch

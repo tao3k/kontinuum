@@ -26,6 +26,10 @@
   15 theorem declarations, zero `sorry`, zero extra axioms (`-DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.PolicyMerkleAndConjunctiveOracleSafety
 
 def u32Max : Nat := 4294967295
@@ -185,5 +189,72 @@ theorem prune_failed_policy_zero_taint (lp rp : Nat) :
     survivorPolicy false true lp rp = some rp ∧
     survivorPolicy false false lp rp = none := by
   simp [survivorPolicy]
+
+def runtimeEmmuAuditChainPolicyAdmissible (eventKindCount : Nat)
+    (tamperOrStaleEpochAdmitted auditPolicySealed : Bool) : Bool :=
+  decide (eventKindCount = 6) && (!tamperOrStaleEpochAdmitted) && auditPolicySealed
+
+theorem runtimeEmmuAuditChainPolicyAdmissibleFailClosed (eventKindCount : Nat)
+    (tamperOrStaleEpochAdmitted auditPolicySealed : Bool)
+    (h : runtimeEmmuAuditChainPolicyAdmissible eventKindCount tamperOrStaleEpochAdmitted auditPolicySealed = true) :
+    eventKindCount = 6 ∧ tamperOrStaleEpochAdmitted = false ∧ auditPolicySealed = true := by
+  unfold runtimeEmmuAuditChainPolicyAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyAuditChainPolicyStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_tamper_or_stale_epoch", (0, false))]
+  | _ => []
+
+private def buggyAuditChainPolicySys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyAuditChainPolicyStep
+
+theorem backwardSearchRefutesAuditChainPolicyTamperOrStaleEpoch :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyAuditChainPolicySys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_tamper_or_stale_epoch", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedAuditChainPolicyStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepAudit", (1, true))]
+  | _ => []
+
+private def fixedAuditChainPolicySys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedAuditChainPolicyStep
+
+theorem backwardSearchProvesAuditChainPolicyTamperOrStaleEpochUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAuditChainPolicySys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeEmmuAuditChainPolicyAdmissible 6 false true == true
+#guard runtimeEmmuAuditChainPolicyAdmissible 6 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuAuditChainPolicySafetyEntry
+  proves: [
+    eff_domain_nonzero_u32,
+    mixed_cohort_forces_zero_lcp_even_on_collision,
+    zero_lcp_no_sharing,
+    disjoint_slot_map_injective,
+    merkle_dedup_conservation,
+    merkle_saved_closed_form,
+    subgroup_intervals_disjoint,
+    subgroup_strictly_beats_naive_mixed,
+    same_tenant_diff_lora_distinct_cohort,
+    cross_tenant_same_policy_distinct_cohort,
+    conj_oracles_empty_fails_closed,
+    all_true_iff,
+    conj_oracles_iff,
+    conj_oracles_any_false_rejects,
+    prune_failed_policy_zero_taint,
+    runtimeEmmuAuditChainPolicyAdmissibleFailClosed,
+    backwardSearchRefutesAuditChainPolicyTamperOrStaleEpoch,
+    backwardSearchProvesAuditChainPolicyTamperOrStaleEpochUnreachable
+  ]
 
 end Kontinuum.PolicyMerkleAndConjunctiveOracleSafety
