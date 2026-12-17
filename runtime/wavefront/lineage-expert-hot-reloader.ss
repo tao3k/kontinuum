@@ -372,7 +372,7 @@
                                  (if (fx>= li r.n-layers) a
                                    (let ((slots (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector)))
                                      (let slp ((s 0) (c a))
-                                       (if (fx>= s bcap) (lp (fx+ li 1) c)
+                                       (if (fx>= s (fxmin bcap (vector-length slots))) (lp (fx+ li 1) c)
                                          (slp (fx+ s 1) (if (fx>= (pre-wired-pool-slot-expert-id (:- (vector-ref slots s) pre-wired-pool-slot)) 0) (fx+ c 1) c)))))))))
                   (set! r.base-wired-slots already)
                   (set! r.base-core-advises (fx+ r.base-core-advises advs))
@@ -641,23 +641,21 @@
                      (let* ((rem-bud  (fxmax 0 (fx- max-tot-sw (fx+ tot-fills tot-swaps))))
                             (l-m      (s32vector-ref mvec li))
                             (l-cap    (nd11-adaptive-layer-swap-cap l-m tot-miss rem-bud dswap-cap))
-                            (cands    (if (fx> cap 0) (expert-extract-top-candidates scores E min-sc (fx+ cap eff-mk)) '()))
                             (lay      (:- (vector-ref lays li) pre-wired-slab-layer))
                             (slots    (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
+                            (lcap     (vector-length slots))
+                            (lbcap    (fxmin r.base-core-cap lcap))
+                            (cands    (if (fx> lcap 0) (expert-extract-top-candidates scores E min-sc (fx+ lcap eff-mk)) '()))
                             (e2s      (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
                             (live-n   (s32vector-ref live-v li))
-                            (floor-s  (expert-find-floor-slot slots cap))
-                            (bind-plans '())
-                            (unbind-sl  '())
-                            (reserved   '())
-                            (l-swaps    0)
-                            (l-advs     0))
+                            (floor-s  (expert-find-floor-slot slots lcap))
+                            (bind-plans '()) (unbind-sl '()) (reserved '()) (l-swaps 0) (l-advs 0))
                        ;; Decay per-layer miss density gently (`3/4`) so recent bottleneck layers dominate.
                        (when (fx> l-m 0) (s32vector-set! mvec li (fxquotient (fx* l-m 3) 4)))
                        (set! r.desired-gen (fx+ r.desired-gen 1))
                        (let ((dgen r.desired-gen))
                          (let ml ((xs cands) (k 0))
-                           (when (and (pair? xs) (fx< k cap))
+                           (when (and (pair? xs) (fx< k lcap))
                              (s32vector-set! dmarks (:- (caar xs) :fixnum) dgen)
                              (ml (cdr xs) (fx+ k 1))))
                          (for-each
@@ -668,12 +666,12 @@
                                (unless res?
                                  (let ((reloaded? #f))
                                    ;; Zero-eviction lazy expand into FREE dynamic slots first (`0` evictions, `free-fills > 0`!)
-                                   (let* ((fdyn   (expert-find-free-t1-slot slots r.base-core-cap cap reserved))
-                                          (free-s (if (fx>= fdyn 0) fdyn (expert-find-free-t1-slot slots 0 cap reserved)))
-                                          (fcap   (fxmax l-cap (fxmin 8 (fxmax 0 (fx- cap live-n))))))
+                                   (let* ((fdyn   (expert-find-free-t1-slot slots lbcap lcap reserved))
+                                          (free-s (if (fx>= fdyn 0) fdyn (expert-find-free-t1-slot slots 0 lcap reserved)))
+                                          (fcap   (fxmax l-cap (fxmin 8 (fxmax 0 (fx- lcap live-n))))))
                                      (if (and (fx>= free-s 0)
                                               (nd10-tier1-hot-reload-admissible?
-                                                free-s cap eid E #f #t #f #f
+                                                free-s lcap eid E #f #t #f #f
                                                 0 comp-ep 0 next-wep sc 0 eff-hyst
                                                 l-swaps fcap tot-swaps (fxmax max-tot-sw (fx+ tot-swaps 1))))
                                        (let* ((sl (:- (vector-ref slots free-s) pre-wired-pool-slot))
@@ -684,7 +682,7 @@
                                          (set! (pre-wired-pool-slot-last-used-tick sl) tk)
                                          (set! (pre-wired-pool-slot-hot? sl) #t)
                                          (s32vector-set! e2s eid free-s)
-                                         (set! live-n (nd10-post-reload-live-slots live-n cap #t #t))
+                                         (set! live-n (nd10-post-reload-live-slots live-n lcap #t #t))
                                          (s32vector-set! live-v li live-n)
                                          (s32vector-set! hcnts li live-n)
                                          (set! reserved (cons free-s reserved))
@@ -695,12 +693,12 @@
                                        (when (and (fx< l-swaps l-cap) (fx< tot-swaps max-tot-sw))
                                          (let-values (((vic vsc blocked?)
                                                        (expert-find-coldest-lineage-victim
-                                                         slots cap r.base-core-cap r.base-floor-count
+                                                         slots lcap lbcap r.base-floor-count
                                                          scores dmarks dgen comp-ep next-wep floor-s reserved)))
                                            (if (and (fx>= vic 0)
                                                     (let ((vsl (:- (vector-ref slots vic) pre-wired-pool-slot)))
                                                       (nd10-tier1-hot-reload-admissible?
-                                                        vic cap eid E #f #f #f #f
+                                                        vic lcap eid E #f #f #f #f
                                                         (pre-wired-pool-slot-last-gpu-epoch vsl) comp-ep
                                                         (pre-wired-pool-slot-pinned-wave-epoch vsl) next-wep
                                                         sc vsc eff-hyst

@@ -70,6 +70,7 @@ import QuintProjection.IcsTemporalScopePercentageQuotaResidencySpec
 import QuintProjection.IcsEntropyWeightedLayerQuotaSpec
 import QuintProjection.IcsNoDecodeBatchStagingSpec
 import QuintProjection.IcsMtpGroupedSplitMoeSpec
+import QuintProjection.IcsEmmuKv1000mFollowUpSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -366,6 +367,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_mtp_grouped_split_moe_spec.qnt"
       "ics_mtp_grouped_split_moe_spec"
-      (fun _ => IcsMtpGroupedSplitMoe.artifact) ]
+      (fun _ => IcsMtpGroupedSplitMoe.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_emmu_kv_1000m_followup_spec.qnt"
+      "ics_emmu_kv_1000m_followup_spec"
+      (fun _ => IcsEmmuKv1000mFollowUp.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

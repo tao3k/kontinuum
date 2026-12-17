@@ -18,6 +18,8 @@
 
 (import (only-in :std/string/misc string-join)
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
+        (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
+                 ef-branch-intersects-blast?)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-org-subsection-folder
                  folded-cut-prefix-entry
                  make-folded-cut-prefix-entry
@@ -48,6 +50,7 @@
   hc-branch-kv-cache-store!
   hc-branch-kv-cache-mount!
   hc-branch-kv-cache-record-affinity!
+  hc-branch-kv-cache-invalidate-ids!
   hc-branch-kv-cache-flush-all!
   hc-branch-kv-cache-stats)
 
@@ -86,7 +89,8 @@
   transparent: #t
   final: #t)
 
-(def (hc-branch-kv-make-key (sec-data : :list) (corpus-epoch : :fixnum) cert)
+(def (hc-branch-kv-make-key (sec-data : :list) (corpus-epoch : :fixnum) cert
+                            tenant-tag: (tenant-tag : :fixnum := 0))
   (let* ((cut-key  (epistemic-fnv1a-64-normalized
                      (string-join
                        (map (lambda (sv)
@@ -95,13 +99,15 @@
                             sec-data)
                        "|")))
          (fold-dig (epistemic-fnv1a-64-normalized
-                     (string-join
-                       (map (lambda (sv)
-                              (string-append (:- (vector-ref sv 0) :string) ":"
-                                             (number->string (:- (vector-ref sv 1) :fixnum)) ":"
-                                             (number->string (:- (vector-ref sv 2) :integer) 16)))
-                            sec-data)
-                       "|")))
+                     (string-append
+                       "T" (number->string tenant-tag) "|"
+                       (string-join
+                         (map (lambda (sv)
+                                (string-append (:- (vector-ref sv 0) :string) ":"
+                                               (number->string (:- (vector-ref sv 1) :fixnum)) ":"
+                                               (number->string (:- (vector-ref sv 2) :integer) 16)))
+                              sec-data)
+                         "|"))))
          (cert-dig (if (eq? cert ArgmaxInvariantCert.) 1 (bitwise-and (eq?-hash cert) #x3FFFFFFF))))
     (values cut-key (make-hc-branch-kv-key cut-key fold-dig corpus-epoch cert-dig))))
 
@@ -295,6 +301,59 @@
               (set! (hc-cached-branch-entry-moe-affinity-opt (:- hit hc-cached-branch-entry))
                 (pre-wired-transient-snapshot-affinity stg pool))))))))
   (void))
+
+;; Selective `DRed` blast-cone invalidation (`EmmuKv1000mFollowUpAndCausalCutSafety.lean` EF-6):
+;;   - When `blast-ids` is empty (monotone follow-up commit): `0` GPU bundles evicted;
+;;     surviving cached branches advance cleanly to `new-epoch`!
+;;   - When `blast-ids` is non-empty: evicts ONLY cached branches intersecting `blast-ids`,
+;;     freeing their GPU buffers with exact `freed + live == alloc` conservation, while
+;;     preserving every orthogonal cached branch for `~1 ms` 1-CB GPU blit!
+;; Returns `(values evicted-count preserved-count)`.
+(def (hc-branch-kv-cache-invalidate-ids!
+       (cache : hc-branch-kv-cache)
+       prog
+       (blast-ids : :list)
+       (new-epoch : :fixnum))
+  (using (c cache :- hc-branch-kv-cache)
+    (let ((keys      (hash-keys c.entries-ht))
+          (evicted   0)
+          (preserved 0)
+          (rekeyed   '()))
+      (for-each
+        (lambda (k)
+          (let ((hit (hash-ref c.entries-ht k #f)))
+            (when (hc-cached-branch-entry? hit)
+              (let ((e (:- hit hc-cached-branch-entry)))
+                (if (and (pair? blast-ids)
+                         (ef-branch-intersects-blast? (hc-cached-branch-entry-cut-ids e) blast-ids))
+                  (begin
+                    (%evict-entry! cache prog (:- k :string))
+                    (set! evicted (fx+ evicted 1)))
+                  (let* ((ok   (hc-cached-branch-entry-key e))
+                         (nk   (make-hc-branch-kv-key
+                                 (hc-branch-kv-key-cut-digest ok)
+                                 (hc-branch-kv-key-fold-mask-digest ok)
+                                 new-epoch
+                                 (hc-branch-kv-key-cert-digest ok)))
+                         (nk-s (hc-branch-kv-key->string nk))
+                         (ne   (make-hc-cached-branch-entry
+                                 nk-s nk
+                                 (hc-cached-branch-entry-bundle e)
+                                 (hc-cached-branch-entry-bundle-bytes e)
+                                 (hc-cached-branch-entry-tok-len e)
+                                 (hc-cached-branch-entry-cut-ids e)
+                                 (hc-cached-branch-entry-cut-tokens e)
+                                 (hc-cached-branch-entry-prefix-meta e)
+                                 (hc-cached-branch-entry-last-tick e)
+                                 (hc-cached-branch-entry-moe-affinity-opt e))))
+                    (hash-remove! c.entries-ht k)
+                    (set! rekeyed (cons (cons nk-s ne) rekeyed))
+                    (set! preserved (fx+ preserved 1))))))))
+        keys)
+      (for-each (lambda (pr) (hash-put! c.entries-ht (car pr) (cdr pr))) rekeyed)
+      (when (fx>= new-epoch 0) (set! c.live-epoch new-epoch))
+      (when (fx> evicted 0) (set! c.epoch-flushes (fx+ c.epoch-flushes 1)))
+      (values evicted preserved))))
 
 ;; Strict `HC-1a` zero-leak flush on corpus-epoch bump / DRed revision / session close!
 (def (hc-branch-kv-cache-flush-all!

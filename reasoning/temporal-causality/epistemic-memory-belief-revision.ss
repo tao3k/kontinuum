@@ -38,7 +38,8 @@
   memory-compute-dred-revision-with-external$clos-generic
   epistemic-memory-node-has-witness?
   epistemic-memory-admits-direct-defeat?
-  epistemic-memory-compute-dred-revision)
+  epistemic-memory-compute-dred-revision
+  epistemic-memory-compute-local-dred-revision)
 
 ;; ============================================================================
 ;; 1. Pure Causal Relation Constants & Revision Receipt
@@ -261,6 +262,151 @@
 ;; 4. CLOS-MOP Protocol Methods & Thin Public Interface
 ;; ============================================================================
 
+;; Shared Kleene LFP core over ANY visible node table `(vis-ht, vis-ids)`.
+;; Used identically by both full-graph `DRed` and `O(|Closure^-(F)|)` local-cone `DRed`
+;; (`EmmuKv1000mFollowUpAndCausalCutSafety.lean` Theorem `EF-4a`).
+(def (%compute-dred-over-vis-set
+       (ix : epistemic-org-graph-index)
+       (ctx : epistemic-mvcc-query-ctx)
+       vis-ht
+       (vis-ids : :list)
+       external-defeats) => memory-revision-receipt
+  (using (c ctx :- epistemic-mvcc-query-ctx)
+    (let ((def-ht     (make-hash-table))
+          (reason-ht  (make-hash-table))
+          (def-ids-r  '())
+          (chal-ids-r '())
+          (rej-r      '())
+          (rej-low    0)
+          (rej-unwit  0))
+      (for-each
+        (lambda (cid)
+          (let ((cnd (hash-ref vis-ht cid)))
+            (for-each
+              (lambda (ed)
+                (let ((rel (epistemic-lateral-edge-rel ed))
+                      (tid (epistemic-lateral-edge-dst-id ed)))
+                  (when (and (memq rel +MEMORY-DEFEAT-RELS+)
+                             (not (string=? cid tid))
+                             (epistemic-mvcc-edge-visible? ed ctx)
+                             (hash-key? vis-ht tid))
+                    (let ((tnd (hash-ref vis-ht tid)))
+                      (let-values (((ok? reason) (%eval-direct-defeat cnd tnd rel)))
+                        (if ok?
+                          (begin
+                            (unless (hash-key? def-ht tid)
+                              (hash-put! def-ht tid #t)
+                              (hash-put! reason-ht tid (cons reason cid))
+                              (set! def-ids-r (cons tid def-ids-r)))
+                            (set! chal-ids-r (cons cid chal-ids-r)))
+                          (when (or (eq? reason 'low-authority-defeat-blocked)
+                                    (eq? reason 'unwitnessed-upstream-fix-blocked))
+                            (set! rej-r (cons (list cid tid rel reason) rej-r))
+                            (if (eq? reason 'low-authority-defeat-blocked)
+                              (set! rej-low (fx+ rej-low 1))
+                              (set! rej-unwit (fx+ rej-unwit 1))))))))))
+              (hash-ref (epistemic-org-graph-index-out-adj ix) cid '()))))
+        vis-ids)
+      (for-each
+        (lambda (edef)
+          (when (and (list? edef) (fx>= (length edef) 4))
+            (let ((tid   (car edef))
+                  (rauth (cadr edef))
+                  (rsn   (caddr edef))
+                  (rid   (cadddr edef)))
+              (when (and (string? tid) (fixnum? rauth) (hash-key? vis-ht tid))
+                (let* ((tnd   (hash-ref vis-ht tid))
+                       (tauth (epistemic-org-node-authority tnd)))
+                  (if (fx>= rauth tauth)
+                    (begin
+                      (unless (hash-key? def-ht tid)
+                        (hash-put! def-ht tid #t)
+                        (hash-put! reason-ht tid
+                                   (cons (if (symbol? rsn) rsn 'proto-ascent-derived-defeat)
+                                         (if (string? rid) rid "proto-ascent-rule")))
+                        (set! def-ids-r (cons tid def-ids-r)))
+                      (when (string? rid)
+                        (set! chal-ids-r (cons rid chal-ids-r))))
+                    (begin
+                      (set! rej-r (cons (list (if (string? rid) rid "proto-ascent-rule")
+                                              tid 'derived-open-defeater
+                                              'low-authority-rule-defeat-blocked)
+                                        rej-r))
+                      (set! rej-low (fx+ rej-low 1)))))))))
+        (if (list? external-defeats) external-defeats '()))
+      (let ((direct-def-ids (reverse def-ids-r)))
+        (let-values (((mitigates-ht depends-ht fwd-support-ht)
+                      (%build-visible-support-tables ix ctx vis-ht)))
+          (let ((over-ht (%compute-overdelete-cone direct-def-ids fwd-support-ht)))
+            (let-values (((grounded-ht iters)
+                          (%well-founded-dred-lfp vis-ids def-ht mitigates-ht depends-ht)))
+              (let ((stale-r     '())
+                    (rederived-r '())
+                    (grounded-r  '()))
+                (for-each
+                  (lambda (uid)
+                    (cond
+                      ((hash-key? grounded-ht uid)
+                       (set! grounded-r (cons uid grounded-r))
+                       (when (and (hash-key? over-ht uid)
+                                  (not (hash-key? def-ht uid)))
+                         (set! rederived-r (cons uid rederived-r))))
+                      ((not (hash-key? def-ht uid))
+                       (set! stale-r (cons uid stale-r))
+                       (hash-put! reason-ht uid (cons 'dred-support-collapsed "dred-lfp")))))
+                  vis-ids)
+                (let* ((stale-ids     (reverse stale-r))
+                       (rederived-ids (reverse rederived-r))
+                       (grounded-ids  (reverse grounded-r))
+                       (all-retired   (%dedup-keep-first (append direct-def-ids stale-ids))))
+                  (make-memory-revision-receipt
+                    c.query-vt c.query-kt (length vis-ids)
+                    direct-def-ids stale-ids rederived-ids all-retired grounded-ids
+                    (%dedup-keep-first (reverse chal-ids-r)) (reverse rej-r)
+                    rej-low rej-unwit iters reason-ht))))))))))
+
+;; Scale-free `O(|Closure^-(seeds)|)` Local Backward-Cone `DRed` (`Theorem EF-4a`).
+;; Builds the exact backward-closed local cone over incoming support, incoming defeat
+;; challengers, and Org hierarchy parents so 1000M-scale unrelated nodes are NEVER touched!
+(def (epistemic-memory-compute-local-dred-revision
+       (idx : epistemic-org-graph-index)
+       (ctx : epistemic-mvcc-query-ctx)
+       (seed-ids : :list)
+       external-defeats: (external-defeats : :list := '())) => memory-revision-receipt
+  (using (ix idx :- epistemic-org-graph-index)
+    (let ((vis-ht    (make-hash-table))
+          (vis-ids-r '())
+          (queue     '()))
+      (def (enqueue! uid)
+        (when (and (string? uid) (not (hash-key? vis-ht uid)))
+          (let ((rk (hash-ref ix.id->rank uid #f)))
+            (when rk
+              (let ((nd (vector-ref ix.nodes-vec rk)))
+                (when (epistemic-mvcc-node-visible? nd ctx)
+                  (hash-put! vis-ht uid nd)
+                  (set! vis-ids-r (cons uid vis-ids-r))
+                  (set! queue (cons uid queue))))))))
+      (for-each enqueue! seed-ids)
+      (let lp ()
+        (when (pair? queue)
+          (let* ((u  (car queue))
+                 (nd (:- (hash-ref vis-ht u) epistemic-org-node)))
+            (set! queue (cdr queue))
+            ;; Pull Org parent + ALL visible incoming support & defeat challengers (`EF-4a`)
+            (when (string? (epistemic-org-node-parent-id nd))
+              (enqueue! (epistemic-org-node-parent-id nd)))
+            (for-each
+              (lambda (ed)
+                (when (epistemic-mvcc-edge-visible? ed ctx)
+                  (let ((rel (epistemic-lateral-edge-rel ed))
+                        (src (epistemic-lateral-edge-src-id ed)))
+                    (when (or (memq rel +MEMORY-DEFEAT-RELS+)
+                              (memq rel +MEMORY-SUPPORT-RELS+))
+                      (enqueue! src)))))
+              (hash-ref ix.in-adj u '()))
+            (lp))))
+      (%compute-dred-over-vis-set ix ctx vis-ht (reverse vis-ids-r) external-defeats))))
+
 (without-observation
   (lambda ()
     (.defmethod (memory-admits-direct-defeat?
@@ -274,131 +420,21 @@
                   idx ctx)
       (memory-compute-dred-revision-with-external reviser idx ctx '()))
 
-    ;; Constitutional Law 12 Joint `Proto-Ascent-TC × DRed` Belief Revision:
-    ;; Accepts optional `external-defeats` — a syntax-agnostic list of
-    ;; `(target-id rule-authority reason rule-id)` tuples emitted ONLY by
-    ;; graduated `'active-persistent` `Proto-Ascent-TC` rules — enforcing
-    ;; Rule-Authority Dominance (`Theorem SE-3a`: `rule-authority >= authority(target)`).
     (.defmethod (memory-compute-dred-revision-with-external
                   (reviser (prototype EpistemicMemoryBeliefReviser.))
                   idx ctx external-defeats)
-      (using ((ix idx :- epistemic-org-graph-index)
-              (c  ctx :- epistemic-mvcc-query-ctx))
-        (let* ((nvec       ix.nodes-vec)
-               (n          ix.node-count)
-               (vis-ht     (make-hash-table))
-               (vis-ids-r  '())
-               (def-ht     (make-hash-table))
-               (reason-ht  (make-hash-table))
-               (def-ids-r  '())
-               (chal-ids-r '())
-               (rej-r      '())
-               (rej-low    0)
-               (rej-unwit  0))
+      (using (ix idx :- epistemic-org-graph-index)
+        (let ((nvec      ix.nodes-vec)
+              (n         ix.node-count)
+              (vis-ht    (make-hash-table))
+              (vis-ids-r '()))
           (do ((i 0 (fx+ i 1))) ((fx>= i n))
             (let ((nd (vector-ref nvec i)))
               (when (epistemic-mvcc-node-visible? nd ctx)
                 (let ((uid (epistemic-org-node-id nd)))
                   (hash-put! vis-ht uid nd)
                   (set! vis-ids-r (cons uid vis-ids-r))))))
-          (let ((vis-ids (reverse vis-ids-r)))
-            (for-each
-              (lambda (cid)
-                (let ((cnd (hash-ref vis-ht cid)))
-                  (for-each
-                    (lambda (ed)
-                      (let ((rel (epistemic-lateral-edge-rel ed))
-                            (tid (epistemic-lateral-edge-dst-id ed)))
-                        (when (and (memq rel +MEMORY-DEFEAT-RELS+)
-                                   (not (string=? cid tid))
-                                   (epistemic-mvcc-edge-visible? ed ctx)
-                                   (hash-key? vis-ht tid))
-                          (let ((tnd (hash-ref vis-ht tid)))
-                            (let-values (((ok? reason) (%eval-direct-defeat cnd tnd rel)))
-                              (if ok?
-                                (begin
-                                  (unless (hash-key? def-ht tid)
-                                    (hash-put! def-ht tid #t)
-                                    (hash-put! reason-ht tid (cons reason cid))
-                                    (set! def-ids-r (cons tid def-ids-r)))
-                                  (set! chal-ids-r (cons cid chal-ids-r)))
-                                (when (or (eq? reason 'low-authority-defeat-blocked)
-                                          (eq? reason 'unwitnessed-upstream-fix-blocked))
-                                  (set! rej-r (cons (list cid tid rel reason) rej-r))
-                                  (if (eq? reason 'low-authority-defeat-blocked)
-                                    (set! rej-low (fx+ rej-low 1))
-                                    (set! rej-unwit (fx+ rej-unwit 1))))))))))
-                    (hash-ref ix.out-adj cid '()))))
-              vis-ids)
-            ;; Law 12 `Theorem SE-3a`: Apply active graduated `Proto-Ascent-TC` derived
-            ;; defeats strictly subject to Rule-Authority Dominance (`rule-auth >= target.auth`).
-            (for-each
-              (lambda (edef)
-                (when (and (list? edef) (fx>= (length edef) 4))
-                  (let ((tid   (car edef))
-                        (rauth (cadr edef))
-                        (rsn   (caddr edef))
-                        (rid   (cadddr edef)))
-                    (when (and (string? tid) (fixnum? rauth) (hash-key? vis-ht tid))
-                      (let* ((tnd   (hash-ref vis-ht tid))
-                             (tauth (epistemic-org-node-authority tnd)))
-                        (if (fx>= rauth tauth)
-                          (begin
-                            (unless (hash-key? def-ht tid)
-                              (hash-put! def-ht tid #t)
-                              (hash-put! reason-ht tid
-                                         (cons (if (symbol? rsn) rsn 'proto-ascent-derived-defeat)
-                                               (if (string? rid) rid "proto-ascent-rule")))
-                              (set! def-ids-r (cons tid def-ids-r)))
-                            (when (string? rid)
-                              (set! chal-ids-r (cons rid chal-ids-r))))
-                          (begin
-                            (set! rej-r (cons (list (if (string? rid) rid "proto-ascent-rule")
-                                                    tid 'derived-open-defeater
-                                                    'low-authority-rule-defeat-blocked)
-                                              rej-r))
-                            (set! rej-low (fx+ rej-low 1)))))))))
-              (if (list? external-defeats) external-defeats '()))
-            (let ((direct-def-ids (reverse def-ids-r)))
-              (let-values (((mitigates-ht depends-ht fwd-support-ht)
-                            (%build-visible-support-tables ix ctx vis-ht)))
-                (let ((over-ht (%compute-overdelete-cone direct-def-ids fwd-support-ht)))
-                  (let-values (((grounded-ht iters)
-                                (%well-founded-dred-lfp vis-ids def-ht mitigates-ht depends-ht)))
-                    (let ((stale-r     '())
-                          (rederived-r '())
-                          (grounded-r  '()))
-                      (for-each
-                        (lambda (uid)
-                          (cond
-                            ((hash-key? grounded-ht uid)
-                             (set! grounded-r (cons uid grounded-r))
-                             (when (and (hash-key? over-ht uid)
-                                        (not (hash-key? def-ht uid)))
-                               (set! rederived-r (cons uid rederived-r))))
-                            ((not (hash-key? def-ht uid))
-                             (set! stale-r (cons uid stale-r))
-                             (hash-put! reason-ht uid (cons 'dred-support-collapsed "dred-lfp")))))
-                        vis-ids)
-                      (let* ((stale-ids     (reverse stale-r))
-                             (rederived-ids (reverse rederived-r))
-                             (grounded-ids  (reverse grounded-r))
-                             (all-retired   (%dedup-keep-first (append direct-def-ids stale-ids))))
-                        (make-memory-revision-receipt
-                          c.query-vt
-                          c.query-kt
-                          (length vis-ids)
-                          direct-def-ids
-                          stale-ids
-                          rederived-ids
-                          all-retired
-                          grounded-ids
-                          (%dedup-keep-first (reverse chal-ids-r))
-                          (reverse rej-r)
-                          rej-low
-                          rej-unwit
-                          iters
-                          reason-ht)))))))))))))
+          (%compute-dred-over-vis-set ix ctx vis-ht (reverse vis-ids-r) external-defeats))))))
 
 (def (epistemic-memory-admits-direct-defeat?
        (challenger : epistemic-org-node)

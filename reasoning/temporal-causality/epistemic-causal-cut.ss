@@ -64,8 +64,8 @@
    (mount-order-ids         : :list)    ;; `reverse(precedence-list) \ shadowed` (premise -> dependent!)
    (causal-edges-in-cut     : :list)    ;; list of `(premise-id . dependent-id)` verified in mount order
    (logical-total-nodes     : :fixnum)
-   (logical-total-bytes     : :fixnum)
-   (logical-est-tokens      : :fixnum)
+   (logical-total-bytes     : :integer)
+   (logical-est-tokens      : :integer)
    (active-cut-nodes        : :fixnum)
    (active-cut-bytes        : :fixnum)
    (active-cut-est-tokens   : :fixnum)
@@ -96,8 +96,8 @@
       xs)
     (reverse out)))
 
-(def (%est-tokens-from-bytes (b : :fixnum)) => :fixnum
-  (if (fx<= b 0) 0 (fxmax 1 (fxquotient (fx+ b 3) 4))))
+(def (%est-tokens-from-bytes (b : :integer)) => :integer
+  (if (<= b 0) 0 (max 1 (quotient (+ b 3) 4))))
 
 (def (%collect-visible-stratum0-anchors
        (idx : epistemic-org-graph-index)
@@ -280,31 +280,28 @@
   (using (ix idx :- epistemic-org-graph-index)
     (let* ((crec (symbiotic-machine-calibrate-query raw-query ix ctx))
            (tot-n ix.node-count)
-           (tot-b (let ((s 0))
-                    (do ((i 0 (fx+ i 1))) ((fx>= i tot-n))
-                      (set! s (fx+ s (epistemic-org-node-raw-bytes (vector-ref ix.nodes-vec i)))))
-                    s))
+           (tot-b (epistemic-index-total-logical-bytes ix))
            (tot-t (%est-tokens-from-bytes tot-b)))
       (if (not (symbiotic-query-calibration-receipt-admitted? crec))
         (make-epistemic-causal-cut-plan
           #f (symbiotic-query-calibration-receipt-reason crec) crec
           '() '() '() '() '() tot-n tot-b tot-t 0 0 0 100.0 0 #f (make-hash-table))
-        (let* ((rev      (if (micro-graphar-projection? graphar-proj)
+        (let* ((raw-foc  (symbiotic-query-calibration-receipt-matched-ids crec))
+               (vis-anc  (%collect-visible-stratum0-anchors ix ctx))
+               (rev      (if (micro-graphar-projection? graphar-proj)
                            (let-values (((r _tel)
                                          (epistemic-worklist-dred-compute
                                            graphar-proj ix ctx
                                            external-defeats: external-defeats)))
                              r)
-                           (epistemic-memory-compute-dred-revision
-                             ix ctx external-defeats: external-defeats)))
+                           (epistemic-memory-compute-local-dred-revision
+                             ix ctx (append raw-foc vis-anc) external-defeats: external-defeats)))
                (ret-ids  (memory-revision-receipt-all-retired-ids rev))
                (ret-ht   (let ((t (make-hash-table)))
                            (for-each (lambda (id) (hash-put! t id #t)) ret-ids)
                            t))
-               (raw-foc  (symbiotic-query-calibration-receipt-matched-ids crec))
                (eff-foc  (%expand-focal-overrides ix ctx raw-foc lateral-rels rev))
-               (anc-ids  (filter (lambda (aid) (not (hash-key? ret-ht aid)))
-                                 (%collect-visible-stratum0-anchors ix ctx)))
+               (anc-ids  (filter (lambda (aid) (not (hash-key? ret-ht aid))) vis-anc))
                (proto-ht (make-hash-table))
                (visiting (make-hash-table))
                (all-pairs '())
@@ -399,8 +396,8 @@
                                    mnt-ord)
                                  s))
                      (cut-t    (%est-tokens-from-bytes cut-b))
-                     (skip-pct (if (fx> tot-b 0)
-                                 (fl* 100.0 (fl/ (exact->inexact (fxmax 0 (fx- tot-b cut-b)))
+                     (skip-pct (if (> tot-b 0)
+                                 (fl* 100.0 (fl/ (exact->inexact (max 0 (- tot-b cut-b)))
                                                  (exact->inexact tot-b)))
                                  0.0)))
                 (if (not ord-ok?)

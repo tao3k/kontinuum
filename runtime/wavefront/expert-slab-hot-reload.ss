@@ -391,7 +391,7 @@
               (if (and (fx>= gb 0) (fx>= db 0) (fx>= wb 0))
                 (begin (gpu-prog-write-u8! prog gb 0 z64 (fx* E 8)) (gpu-prog-write-u8! prog db 0 z64 (fx* E 8))
                        (s32vector-set! gbufs l gb) (s32vector-set! dbufs l db) (s32vector-set! wbufs l wb)
-                       (vector-set! seids l (make-s32vector cap -1)))
+                       (vector-set! seids l (make-s32vector (fxmax cap E) -1)))
                 (begin (when (fx>= gb 0) (gpu-prog-free-buf! prog gb)) (when (fx>= db 0) (gpu-prog-free-buf! prog db))
                        (when (fx>= wb 0) (gpu-prog-free-buf! prog wb)) (set! ok? #f)))))
           (if (not ok?)
@@ -426,12 +426,13 @@
 (def (expert-slab-ind-sync-unbind! tbl prog (li : :fixnum) (slot : :fixnum)) => :void
   (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
     (let* ((t   (:- tbl expert-slab-ind-table))
-           (sev (:- (vector-ref (expert-slab-ind-table-slot-eids-by-layer t) li) :s32vector))
-           (old (s32vector-ref sev slot)))
-      (when (fx>= old 0)
-        (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) old +dev-buf-dummy+)
-        (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) old +dev-buf-dummy+)
-        (s32vector-set! sev slot -1))))
+           (sev (:- (vector-ref (expert-slab-ind-table-slot-eids-by-layer t) li) :s32vector)))
+      (when (and (fx>= slot 0) (fx< slot (s32vector-length sev)))
+        (let ((old (s32vector-ref sev slot)))
+          (when (fx>= old 0)
+            (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) old +dev-buf-dummy+)
+            (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) old +dev-buf-dummy+)
+            (s32vector-set! sev slot -1))))))
   (void))
 
 (def (expert-slab-ind-sync-bind! tbl prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (gwid : :fixnum) (dwid : :fixnum)) => :void
@@ -440,7 +441,8 @@
            (sev (:- (vector-ref (expert-slab-ind-table-slot-eids-by-layer t) li) :s32vector)))
       (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid (bitwise-ior +dev-buf-weight+ gwid))
       (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid (bitwise-ior +dev-buf-weight+ dwid))
-      (s32vector-set! sev slot eid)))
+      (when (and (fx>= slot 0) (fx< slot (s32vector-length sev)))
+        (s32vector-set! sev slot eid))))
   (void))
 
 ;; Lookup authoritative `compiled-tape-template` for `tu8` in `enc`'s tape cache (ONCE on SB miss).
@@ -565,10 +567,19 @@
                                     lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                                     lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn)))
                       (values u n))
-                    (let* ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc))
-                           (key (list B s e blk-lo blk-hi blk-lm? akb fl-root-q16 fl-spec-q16 save-x?
-                                      (and rw (car rw)) (and ph (car ph)) (graph-tape-encoder-shortlist-buf-id enc)))
-                           (ht (expert-slab-ind-table-sb-cache tbl)) (ent (hash-get ht key)))
+                    (let* ((rw    (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc))
+                           (rb-fn (graph-tape-encoder-runtime-bufs-fn enc))
+                           (rb    (and rb-fn (rb-fn)))
+                           (tokb  (if (and (vector? rb) (fx> (vector-length rb) 0)) (vector-ref rb 0) -1))
+                           (planb (if (and (vector? rb) (fx> (vector-length rb) 1)) (vector-ref rb 1) -1))
+                           (mtmp  (if (and (vector? rb) (fx> (vector-length rb) 3)) (vector-ref rb 3) -1))
+                           (ooppb (if (and (vector? rb) (fx> (vector-length rb) 8)) (vector-ref rb 8) -1))
+                           (key   (list B s e blk-lo blk-hi blk-lm? akb fl-root-q16 fl-spec-q16 save-x?
+                                        (and rw (car rw)) (and ph (car ph))
+                                        (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
+                                        (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
+                                        tokb planb mtmp ooppb))
+                           (ht    (expert-slab-ind-table-sb-cache tbl)) (ent (hash-get ht key)))
                       (if ent
                         (let ((u (vector-ref ent 0)))
                           (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)

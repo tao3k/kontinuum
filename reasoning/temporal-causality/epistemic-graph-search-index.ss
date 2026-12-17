@@ -28,6 +28,8 @@
   index-intersect-many-cardinality-ordered
   index-ranks->ids
   epistemic-build-org-graph-index
+  epistemic-index-total-logical-bytes
+  epistemic-index-append-node!
   epistemic-index-bitemporal-valid-ranks
   epistemic-index-prune-folded-subtrees)
 
@@ -97,9 +99,11 @@
    (forest-roots      : :list)
    (monoid-by-id      : :t)   ;; node-id -> `subtree-monoid-summary`
    ;; Augmented bitemporal interval array (sorted ascending by `valid-start`)
-   (vt-sorted-ranks   : :vector)
-   (vt-starts         : :vector)
-   (vt-prefix-max-end : :vector))
+   (vt-sorted-ranks     : :vector)
+   (vt-starts           : :vector)
+   (vt-prefix-max-end   : :vector)
+   ;; Exact arbitrary-precision logical corpus byte count (`O(1)` at 1000M+ scale!)
+   (total-logical-bytes : :integer))
   transparent: #t
   final: #t)
 
@@ -245,7 +249,8 @@
          (dred-adj   (make-hash-table))
          (children   (make-hash-table))
          (roots-rev  '())
-         (vt-pairs   '()))
+         (vt-pairs   '())
+         (tot-bytes  0))
     (def (add-dred! u v)
       (when (and (string? u) (string? v) (not (string=? u v)))
         (let ((prev (hash-ref dred-adj u '())))
@@ -253,6 +258,7 @@
     ;; Pass 1: Index all nodes in `O(|V|)`
     (do ((r 0 (fx+ r 1))) ((fx>= r n))
       (using (nd (vector-ref nv r) :- epistemic-org-node)
+        (set! tot-bytes (+ tot-bytes (max 0 nd.raw-bytes)))
         (hash-put! id->rank nd.id r)
         (%push-inv! by-sub nd.subtree-id r)
         (%push-inv! by-strat nd.stratum r)
@@ -405,7 +411,156 @@
           by-sub by-strat by-lvl by-tag by-pkey by-pkv by-mkv
           by-blang by-bname by-hres by-mode by-br by-rel-inc
           out-adj in-adj dred-adj roots monoids
-          vt-rk vt-st vt-pme)))))
+          vt-rk vt-st vt-pme tot-bytes)))))
+
+(def (epistemic-index-total-logical-bytes (idx : epistemic-org-graph-index)) => :integer
+  (epistemic-org-graph-index-total-logical-bytes idx))
+
+(def (%push-inv-end! ht key (rank : :fixnum)) => :void
+  (hash-put! ht key (append (hash-ref ht key '()) (list rank)))
+  (void))
+
+(def (%grow-vec-with-cap (v : :vector) (cur-n : :fixnum) (fill : :t)) => :vector
+  (let ((cap (vector-length v)))
+    (if (fx< cur-n cap)
+      v
+      (let* ((ncap (fxmax 16 (fx* 2 (fxmax 1 cap))))
+             (nv   (make-vector ncap fill)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i cur-n) nv)
+          (vector-set! nv i (vector-ref v i)))))))
+
+;; Incremental `O(deg + depth)` node+edge append onto an existing `epistemic-org-graph-index`,
+;; eliminating `O(|V| log |V|)` full-index rebuilds on follow-up commits at 1000M scale.
+(def (epistemic-index-append-node!
+       (idx : epistemic-org-graph-index)
+       (new-nd : epistemic-org-node)
+       (new-edges : :list)) => epistemic-org-graph-index
+  (using (ix idx :- epistemic-org-graph-index)
+    (let* ((r    ix.node-count)
+           (n1   (fx+ r 1))
+           (nv   (%grow-vec-with-cap ix.nodes-vec r #f))
+           (g0   ix.graph)
+           (nht  (epistemic-org-graph-nodes-by-id g0))
+           (uid  (epistemic-org-node-id new-nd))
+           (pid  (epistemic-org-node-parent-id new-nd)))
+      (hash-put! nht uid new-nd)
+      (vector-set! nv r new-nd)
+      (hash-put! ix.id->rank uid r)
+      (let ((ng (make-epistemic-org-graph
+                  (append (epistemic-org-graph-nodes g0) (list new-nd))
+                  (append (epistemic-org-graph-edges g0) new-edges)
+                  nht)))
+        (using (nd new-nd :- epistemic-org-node)
+          (%push-inv-end! ix.by-subtree nd.subtree-id r)
+          (%push-inv-end! ix.by-stratum nd.stratum r)
+          (%push-inv-end! ix.by-level nd.level r)
+          (%push-inv-end! ix.by-has-results nd.has-materialized-results? r)
+          (%push-inv-end! ix.by-mode nd.epistemic-mode r)
+          (%push-inv-end! ix.by-branch nd.branch-id r)
+          (for-each (lambda (t) (when (string? t) (%push-inv-end! ix.by-tag (index-norm-key t) r))) nd.tags)
+          (for-each (lambda (kv)
+                      (when (and (pair? kv) (string? (car kv)))
+                        (%push-inv-end! ix.by-prop-key (index-norm-key (car kv)) r)
+                        (when (string? (cdr kv))
+                          (%push-inv-end! ix.by-prop-kv (index-kv-key (car kv) (cdr kv)) r))))
+                    nd.props-alist)
+          (for-each (lambda (kv)
+                      (when (and (pair? kv) (string? (car kv)) (string? (cdr kv)))
+                        (%push-inv-end! ix.by-meta-kv (index-kv-key (car kv) (cdr kv)) r)))
+                    nd.meta-alist)
+          (for-each (lambda (l) (when (string? l) (%push-inv-end! ix.by-babel-lang (index-norm-key l) r))) nd.babel-langs)
+          (for-each (lambda (b) (when (string? b) (%push-inv-end! ix.by-babel-name (index-norm-key b) r))) nd.babel-names)
+          (for-each
+            (lambda (ed)
+              (using (e ed :- epistemic-lateral-edge)
+                (hash-put! ix.out-adj e.src-id (append (hash-ref ix.out-adj e.src-id '()) (list e)))
+                (hash-put! ix.in-adj  e.dst-id (append (hash-ref ix.in-adj  e.dst-id '()) (list e)))
+                (when (memq e.rel '(causes supports depends-on after babel-var babel-noweb babel-call))
+                  (let ((prev (hash-ref ix.dred-adj e.src-id '())))
+                    (unless (member e.dst-id prev) (hash-put! ix.dred-adj e.src-id (cons e.dst-id prev)))))
+                (let ((rs (hash-ref ix.id->rank e.src-id #f))
+                      (rd (hash-ref ix.id->rank e.dst-id #f)))
+                  (when (fixnum? rs)
+                    (hash-put! ix.by-rel-incident e.rel
+                               (index-sort-dedup-ranks (cons rs (hash-ref ix.by-rel-incident e.rel '())))))
+                  (when (fixnum? rd)
+                    (hash-put! ix.by-rel-incident e.rel
+                               (index-sort-dedup-ranks (cons rd (hash-ref ix.by-rel-incident e.rel '()))))))))
+            new-edges)
+          (let ((tht (make-hash-table)) (pht (make-hash-table)) (mht (make-hash-table))
+                (blht (make-hash-table)) (bnht (make-hash-table)) (rlht (make-hash-table))
+                (mdht (make-hash-table)) (brht (make-hash-table)) (tnht (make-hash-table))
+                (any-t? (not (string? nd.tenant))))
+            (for-each (lambda (t) (when (string? t) (hash-put! tht (index-norm-key t) #t))) nd.tags)
+            (for-each (lambda (kv) (when (and (pair? kv) (string? (car kv))) (hash-put! pht (index-norm-key (car kv)) #t))) nd.props-alist)
+            (for-each (lambda (kv) (when (and (pair? kv) (string? (car kv))) (hash-put! mht (index-norm-key (car kv)) #t))) nd.meta-alist)
+            (for-each (lambda (l) (when (string? l) (hash-put! blht (index-norm-key l) #t))) nd.babel-langs)
+            (for-each (lambda (b) (when (string? b) (hash-put! bnht (index-norm-key b) #t))) nd.babel-names)
+            (for-each (lambda (e) (hash-put! rlht (epistemic-lateral-edge-rel e) #t)) (hash-ref ix.out-adj uid '()))
+            (for-each (lambda (e) (hash-put! rlht (epistemic-lateral-edge-rel e) #t)) (hash-ref ix.in-adj uid '()))
+            (hash-put! mdht nd.epistemic-mode #t)
+            (hash-put! brht nd.branch-id #t)
+            (when (string? nd.tenant) (hash-put! tnht nd.tenant #t))
+            (let* ((leaf-m (make-subtree-monoid-summary
+                             uid r r n1 1 '() tht pht mht blht bnht rlht
+                             mdht brht tnht any-t? nd.valid-start nd.valid-end nd.tx-time nd.authority '()))
+                   (has-par? (and (string? pid) (hash-key? ix.id->rank pid) (not (string=? pid uid))))
+                   (new-roots (if has-par? ix.forest-roots (append ix.forest-roots (list uid)))))
+              (hash-put! ix.monoid-by-id uid leaf-m)
+              (when has-par?
+                (let ((prev (hash-ref ix.dred-adj pid '())))
+                  (unless (member uid prev) (hash-put! ix.dred-adj pid (cons uid prev))))
+                (let up ((cur-p pid) (direct? #t))
+                  (let ((pm (and (string? cur-p) (hash-ref ix.monoid-by-id cur-p #f))))
+                    (when pm
+                      (using (s pm :- subtree-monoid-summary)
+                        (%merge-ht-keys! s.tags-ht tht) (%merge-ht-keys! s.prop-keys-ht pht)
+                        (%merge-ht-keys! s.meta-keys-ht mht) (%merge-ht-keys! s.babel-langs-ht blht)
+                        (%merge-ht-keys! s.babel-names-ht bnht) (%merge-ht-keys! s.rel-kinds-ht rlht)
+                        (%merge-ht-keys! s.modes-ht mdht) (%merge-ht-keys! s.branches-ht brht)
+                        (%merge-ht-keys! s.tenants-ht tnht)
+                        (hash-put! ix.monoid-by-id cur-p
+                          (make-subtree-monoid-summary
+                            s.root-id s.root-rank s.tin s.tout (fx+ s.subtree-size 1)
+                            (if direct? (append s.children-ids (list uid)) s.children-ids)
+                            s.tags-ht s.prop-keys-ht s.meta-keys-ht s.babel-langs-ht
+                            s.babel-names-ht s.rel-kinds-ht s.modes-ht s.branches-ht
+                            s.tenants-ht (or s.has-any-tenant? any-t?)
+                            (fxmin s.valid-min nd.valid-start) (fxmax s.valid-max nd.valid-end)
+                            (fxmin s.tx-min nd.tx-time) (fxmax s.max-authority nd.authority) s.lateral-exits))
+                        (let ((prk (hash-ref ix.id->rank cur-p #f)))
+                          (when prk
+                            (let ((gp (epistemic-org-node-parent-id (vector-ref nv prk))))
+                              (when (and (string? gp) (not (string=? gp cur-p))) (up gp #f))))))))))
+              (let* ((vrk (%grow-vec-with-cap ix.vt-sorted-ranks r 0))
+                     (vst (%grow-vec-with-cap ix.vt-starts r 0))
+                     (vpm (%grow-vec-with-cap ix.vt-prefix-max-end r 0))
+                     (pos (let bsearch ((lo 0) (hi r))
+                            (if (fx>= lo hi) lo
+                              (let ((mid (fxarithmetic-shift-right (fx+ lo hi) 1)))
+                                (if (fx<= (:- (vector-ref vst mid) :fixnum) nd.valid-start)
+                                  (bsearch (fx+ mid 1) hi)
+                                  (bsearch lo mid)))))))
+                (do ((j r (fx- j 1))) ((fx<= j pos))
+                  (vector-set! vrk j (vector-ref vrk (fx- j 1)))
+                  (vector-set! vst j (vector-ref vst (fx- j 1)))
+                  (vector-set! vpm j (vector-ref vpm (fx- j 1))))
+                (vector-set! vrk pos r)
+                (vector-set! vst pos nd.valid-start)
+                (let lp ((j pos) (pmx (if (fx> pos 0) (:- (vector-ref vpm (fx- pos 1)) :fixnum) -1000000000)))
+                  (when (fx< j n1)
+                    (let* ((rkj (:- (vector-ref vrk j) :fixnum))
+                           (vej (epistemic-org-node-valid-end (:- (vector-ref nv rkj) epistemic-org-node)))
+                           (nmx (if (fx= j 0) vej (fxmax pmx vej))))
+                      (vector-set! vpm j nmx)
+                      (lp (fx+ j 1) nmx))))
+                (make-epistemic-org-graph-index
+                  ng n1 (fx+ ix.edge-count (length new-edges)) nv ix.id->rank
+                  ix.by-subtree ix.by-stratum ix.by-level ix.by-tag ix.by-prop-key
+                  ix.by-prop-kv ix.by-meta-kv ix.by-babel-lang ix.by-babel-name
+                  ix.by-has-results ix.by-mode ix.by-branch ix.by-rel-incident
+                  ix.out-adj ix.in-adj ix.dred-adj new-roots ix.monoid-by-id
+                  vrk vst vpm (+ ix.total-logical-bytes (max 0 nd.raw-bytes)))))))))))
 
 ;; ============================================================================
 ;; 4. Augmented Bitemporal Interval Query & Folded-Subtree Branch-and-Bound Pruner

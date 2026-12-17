@@ -37,6 +37,7 @@
         "online-expert-residency-convergence"
         "temporal-scope-expert-quota"
         "entropy-weighted-layer-quota"
+        "emmu-kv-followup-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

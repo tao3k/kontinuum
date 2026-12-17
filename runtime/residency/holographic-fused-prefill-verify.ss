@@ -30,6 +30,8 @@
         :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
         :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
         :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
+        (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
+                 ef-query-strip-bos-count)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/wavefront/device-program
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
@@ -151,15 +153,16 @@
    (seeded-tenant-id   : :integer)
    (seeded-clauses     : :list)
    (drafter-seed-hits  : :fixnum)
-   ;; `ND-5d` / `ND-6b` / `ND-6c`: Cold-Tail BPE Sub-Slice Seeding & Prompt Novelty Guard
+   ;; Cold-tail BPE sub-slice seeding, prompt novelty guard & cached model BOS length
    (cold-drafter-seeds     : :fixnum)
    (cold-subslice-seeds    : :fixnum)
-   (embedded-novelty-skips : :fixnum))
+   (embedded-novelty-skips : :fixnum)
+   (bos-len-opt            : :t))
   transparent: #t
   final: #t)
 
 (def (fp-session-memo-create (live-epoch : :fixnum := 1)) => fp-session-memo
-  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0 0 0 0))
+  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0 0 0 0 #f))
 
 ;; Strict `FP-1d` / `ND-4d` epoch-bump flush: zero stale BPE, focal-fact, or drafter cut-seed!
 (def (fp-session-memo-flush-epoch! (m : fp-session-memo) (new-epoch : :fixnum)) => :void
@@ -194,19 +197,38 @@
   (hash-put! ht key val)
   (void))
 
-;; Epoch-, digest-, and thinking-flag-isolated query BPE encoder (`FP-1d`).
+(def (%drop-leading-toks (xs : :list) (k : :fixnum)) => :list
+  (let lp ((cur xs) (rem k))
+    (if (or (fx<= rem 0) (null? cur)) cur (lp (cdr cur) (fx- rem 1)))))
+
+(def (%memo-probe-bos-len! (m : fp-session-memo) sess) => :fixnum
+  (let ((cached (fp-session-memo-bos-len-opt m)))
+    (if (fixnum? cached)
+      (:- cached :fixnum)
+      (let-values (((_eph _ct blen) (model-session-turn-boundary-tokens sess #f)))
+        (let ((b (:- blen :fixnum)))
+          (set! (fp-session-memo-bos-len-opt m) b)
+          b)))))
+
+;; Model-blind, epoch-, digest-, and thinking-flag-isolated query BPE encoder (`EF-1`).
+;; Auto-frames plain user prompts into chat-turn delimiters (`\x01;user\x02;...`) unless
+;; `raw-completion?: #t`, and strips strictly `bos-len` leading tokens (`0` on BOS-free
+;; models like Qwen4/OpenJEV, `1` on BOS models like Gemma-4) when mounting onto a cut!
 (def (fp-session-memo-encode-query!
        (m : fp-session-memo)
        sess
        (prompt-text : :string)
        (active-cut-len : :fixnum)
        (enable-thinking? : :boolean)
-       (corpus-epoch : :fixnum)) => :list
+       (corpus-epoch : :fixnum)
+       raw-completion?: (raw-completion? : :boolean := #f)) => :list
   (when (not (fx= corpus-epoch (fp-session-memo-live-epoch m)))
     (fp-session-memo-flush-epoch! m corpus-epoch))
   (let* ((has-cut? (fx> active-cut-len 0))
          (dig      (epistemic-fnv1a-64-normalized
-                     (string-append (if has-cut? "C:" "0:") prompt-text)))
+                     (string-append (if has-cut? "C:" "0:")
+                                    (if raw-completion? "R:" "F:")
+                                    prompt-text)))
          (rkey     (make-fp-memo-key corpus-epoch dig enable-thinking?))
          (hkey     (if enable-thinking? (bitwise-xor dig #x517CC1B727220A95) dig))
          (hit      (hash-ref (fp-session-memo-query-ht m) hkey #f)))
@@ -214,11 +236,15 @@
       (begin
         (set! (fp-session-memo-memo-hits m) (fx+ (fp-session-memo-memo-hits m) 1))
         (cdr hit))
-      (let ((q-raw (if (and (fx> (string-length prompt-text) 0)
-                            (char=? (string-ref prompt-text 0) #\x01))
-                     (let ((ct (model-session-encode-chat-tokens sess prompt-text enable-thinking?)))
-                       (if (and (pair? ct) has-cut?) (cdr ct) ct))
-                     (model-session-encode-text sess prompt-text))))
+      (let* ((is-wire? (and (fx> (string-length prompt-text) 0)
+                            (char=? (string-ref prompt-text 0) #\x01)))
+             (q-raw    (if (and raw-completion? (not is-wire?))
+                         (model-session-encode-text sess prompt-text)
+                         (let* ((wire   (if is-wire? prompt-text (string-append "\x01;user\x02;" prompt-text)))
+                                (ct     (model-session-encode-chat-tokens sess wire enable-thinking?))
+                                (blen   (%memo-probe-bos-len! m sess))
+                                (stripn (ef-query-strip-bos-count has-cut? blen)))
+                           (%drop-leading-toks ct stripn)))))
         (set! (fp-session-memo-memo-misses m) (fx+ (fp-session-memo-memo-misses m) 1))
         (%memo-put-bounded! (fp-session-memo-query-ht m) hkey (cons rkey q-raw))
         q-raw))))
