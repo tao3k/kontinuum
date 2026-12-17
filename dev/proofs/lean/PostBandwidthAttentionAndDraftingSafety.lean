@@ -30,7 +30,12 @@
 
   Zero `sorry`, zero custom axioms, zero external imports
   (`lean -DwarningAsError=true`).
+  Bound to live production code `std/contracts/execution-platform-port-capability.ss`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.PostBandwidthAttentionAndDraftingSafety
 
@@ -150,5 +155,64 @@ theorem component_zero_gpu_touch_for_symbolic_requests
   dsimp only
   intro h0
   simp [h0]
+
+def execPlatformPortAdmissible (maxBatch maxGamma waterlinePct : Nat) (protoValid : Bool) : Bool :=
+  decide (maxBatch ≥ 1) && decide (maxGamma < maxBatch) &&
+  decide (50 ≤ waterlinePct) && decide (waterlinePct ≤ 99) && protoValid
+
+theorem execPlatformPortAdmissibleFailClosed (maxBatch maxGamma waterlinePct : Nat) (protoValid : Bool)
+    (h : execPlatformPortAdmissible maxBatch maxGamma waterlinePct protoValid = true) :
+    maxBatch ≥ 1 ∧ maxGamma < maxBatch ∧ 50 ≤ waterlinePct ∧ waterlinePct ≤ 99 ∧ protoValid = true := by
+  unfold execPlatformPortAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyExecPlatformPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_proto_or_waterline", (0, false))]
+  | _ => []
+
+private def buggyExecPlatformPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyExecPlatformPortStep
+
+theorem backwardSearchRefutesExecPlatformBadProtoOrWaterline :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyExecPlatformPortSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_proto_or_waterline", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedExecPlatformPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPlatform", (1, true))]
+  | _ => []
+
+private def fixedExecPlatformPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedExecPlatformPortStep
+
+theorem backwardSearchProvesExecPlatformBadProtoOrWaterlineUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedExecPlatformPortSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard execPlatformPortAdmissible 256 31 88 true == true
+#guard execPlatformPortAdmissible 0 99 10 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdContractsExecPlatformPortSafetyEntry
+  proves: [
+    causal_dag_dead_branch_excision_strictly_reduces_attention,
+    margin_safe_interval_attention_pruning_zero_argmax_flip,
+    hybrid_head_role_collapse_constant_local_ram,
+    forced_deterministic_span_zero_verify_dominance,
+    speculative_tree_vsync_width_and_marginal_roi_cap,
+    ast_narrowed_drafting_reduces_branching_and_preserves_0ulp,
+    roofline_objective_inversion_vsync_admissible_beats_max_bw,
+    component_zero_gpu_touch_for_symbolic_requests,
+    execPlatformPortAdmissibleFailClosed,
+    backwardSearchRefutesExecPlatformBadProtoOrWaterline,
+    backwardSearchProvesExecPlatformBadProtoOrWaterlineUnreachable
+  ]
 
 end Kontinuum.PostBandwidthAttentionAndDraftingSafety

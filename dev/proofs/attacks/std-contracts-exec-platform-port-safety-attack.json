@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "maxBatch": 128,
+        "maxGamma": 31,
+        "waterlinePct": 82,
+        "protoValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_proto_or_waterline",
+      "state": {
+        "maxBatch": 0,
+        "maxGamma": 99,
+        "waterlinePct": 10,
+        "protoValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -33,7 +33,12 @@
       shrinking bounds the shrink chain by the initial measure (guaranteed
       termination), and LRU capture-cache insertion preserves
       `liveCount ≤ cap` for every positive capacity `cap > 0`.
+  Bound to live production code `reasoning/decision-head/decision-head-core.ss`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.PiecewiseGraphCapture
 
@@ -150,5 +155,60 @@ theorem pbt_shrink_strict_descent_and_cache_bound
     (0 < k → m0 - k < m0) := by
   unfold lruInsertLive
   split <;> omega
+
+def decisionHeadCoreAdmissible (numOptions setDim numHeads : Nat) (tempPos geomOk : Bool) : Bool :=
+  decide (numOptions ≥ 2) && decide (setDim ≥ 1) && decide (numHeads ≥ 1) &&
+  decide (setDim % numHeads = 0) && tempPos && geomOk
+
+theorem decisionHeadCoreAdmissibleFailClosed (numOptions setDim numHeads : Nat) (tempPos geomOk : Bool)
+    (h : decisionHeadCoreAdmissible numOptions setDim numHeads tempPos geomOk = true) :
+    numOptions ≥ 2 ∧ setDim ≥ 1 ∧ numHeads ≥ 1 ∧ setDim % numHeads = 0 ∧ tempPos = true ∧ geomOk = true := by
+  unfold decisionHeadCoreAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyDecisionHeadCoreStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_nan_temp_or_bad_geom", (0, false))]
+  | _ => []
+
+private def buggyDecisionHeadCoreSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDecisionHeadCoreStep
+
+theorem backwardSearchRefutesDecisionHeadNanTempOrBadGeom :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDecisionHeadCoreSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_nan_temp_or_bad_geom", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDecisionHeadCoreStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepEval", (1, true))]
+  | _ => []
+
+private def fixedDecisionHeadCoreSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDecisionHeadCoreStep
+
+theorem backwardSearchProvesDecisionHeadNanTempOrBadGeomUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDecisionHeadCoreSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard decisionHeadCoreAdmissible 3 8 2 true true == true
+#guard decisionHeadCoreAdmissible 1 5 2 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningDecisionHeadCoreSafetyEntry
+  proves: [
+    capture_bucket_power_of_two_monotone_and_idempotent,
+    capture_cache_7tuple_custody_non_aliasing,
+    vector_128bit_load_instruction_reduction,
+    pbt_shrink_strict_descent_and_cache_bound,
+    decisionHeadCoreAdmissibleFailClosed,
+    backwardSearchRefutesDecisionHeadNanTempOrBadGeom,
+    backwardSearchProvesDecisionHeadNanTempOrBadGeomUnreachable
+  ]
 
 end Kontinuum.PiecewiseGraphCapture

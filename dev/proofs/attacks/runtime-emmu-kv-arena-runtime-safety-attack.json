@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "maxBlocks": 8,
+        "blockBytes": 64,
+        "vocabSize": 128,
+        "dfaState": 0,
+        "opsSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_dim_or_neg_state",
+      "state": {
+        "maxBlocks": 0,
+        "blockBytes": 67108865,
+        "vocabSize": 0,
+        "dfaState": -1,
+        "opsSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

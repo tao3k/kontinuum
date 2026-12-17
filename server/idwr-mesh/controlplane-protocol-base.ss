@@ -12,13 +12,117 @@
 ;;; `->json`, `decode-req`, `with-lock`, `status-line`, `json-resp`,
 ;;; `reload!`, `handle-reload-http!`, and `format-metrics` with zero boilerplate.
 
-(export ControlPlaneProtocolBase.)
+(export ControlPlaneProtocolBase.
+        controlplane-status-line
+        controlplane-status-code-known?
+        controlplane-reload-path-safe?
+        controlplane-metric-name-valid?
+        controlplane-metric-type-valid?
+        controlplane-metric-spec-valid?)
 
 (import :std/sync/atomic (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Load-time immutable O(1) HTTP status-line LUT (read-only after init).
+(def +controlplane-default-status-line+ "500 Internal Server Error")
+
+(def +controlplane-http-status-table+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 200 "200 OK")
+    (hash-put! ht 400 "400 Bad Request")
+    (hash-put! ht 403 "403 Forbidden")
+    (hash-put! ht 404 "404 Not Found")
+    (hash-put! ht 409 "409 Conflict")
+    (hash-put! ht 429 "429 Too Many Requests")
+    (hash-put! ht 503 "503 Service Unavailable")
+    ht))
+
+;; Load-time immutable O(1) Prometheus metric TYPE whitelist (read-only after init).
+(def +controlplane-metric-types+
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "counter"   #t)
+    (hash-put! ht "gauge"     #t)
+    (hash-put! ht "histogram" #t)
+    (hash-put! ht "summary"   #t)
+    (hash-put! ht "untyped"   #t)
+    ht))
+
+;; Pre-interned constant admin/reload response payloads (zero per-request consing).
+(def +controlplane-admin-required-resp+
+  '(("ok" . #f) ("error" . "admin_required")))
+
+(def +controlplane-missing-spec-res+
+  '((ok . #f) (status . 400) (error . "missing_path_or_spec")))
+
+(def (controlplane-status-code-known? code) => :boolean
+  (and (fixnum? code)
+       (hash-key? +controlplane-http-status-table+ code)))
+
+(def (controlplane-status-line code) => :string
+  (:- (if (fixnum? code)
+        (or (hash-get +controlplane-http-status-table+ code)
+            +controlplane-default-status-line+)
+        +controlplane-default-status-line+)
+      :string))
+
+;; Zero-alloc single-pass reload-path validator: rejects empty strings, ASCII
+;; control characters (including NUL/CR/LF), and `..` directory traversal segments.
+(def (controlplane-reload-path-safe? p) => :boolean
+  (and (string? p)
+       (let ((n (string-length p)))
+         (and (fx> n 0)
+              (if (let lp ((i 0))
+                    (cond
+                      ((fx>= i n) #t)
+                      ((fx<= (char->integer (string-ref p i)) 31) #f)
+                      ((and (char=? (string-ref p i) #\.)
+                            (fx< (fx+ i 1) n)
+                            (char=? (string-ref p (fx+ i 1)) #\.))
+                       #f)
+                      (else (lp (fx+ i 1)))))
+                #t #f)))))
+
+;; Zero-alloc single-pass Prometheus metric name validator (`[A-Za-z_:][A-Za-z0-9_:]*`).
+(def (controlplane-metric-name-valid? s) => :boolean
+  (and (string? s)
+       (let ((n (string-length s)))
+         (and (fx> n 0)
+              (let ((c0 (char->integer (string-ref s 0))))
+                (and (or (and (fx>= c0 65) (fx<= c0 90))
+                         (and (fx>= c0 97) (fx<= c0 122))
+                         (fx= c0 95)
+                         (fx= c0 58))
+                     (if (let lp ((i 1))
+                           (if (fx>= i n)
+                             #t
+                             (let ((c (char->integer (string-ref s i))))
+                               (if (or (and (fx>= c 65) (fx<= c 90))
+                                       (and (fx>= c 97) (fx<= c 122))
+                                       (and (fx>= c 48) (fx<= c 57))
+                                       (fx= c 95)
+                                       (fx= c 58))
+                                 (lp (fx+ i 1))
+                                 #f))))
+                       #t #f)))))))
+
+(def (controlplane-metric-type-valid? typ) => :boolean
+  (and (string? typ)
+       (hash-key? +controlplane-metric-types+ typ)))
+
+(def (controlplane-metric-spec-valid? sp) => :boolean
+  (and (pair? sp)
+       (pair? (cdr sp))
+       (pair? (cddr sp))
+       (null? (cdddr sp))
+       (controlplane-metric-name-valid? (car sp))
+       (controlplane-metric-type-valid? (cadr sp))
+       (let ((v (caddr sp)))
+         (and (real? v) (finite? v)))))
 
 (.def (ControlPlaneProtocolBase. self)
   cache-engine: 'emmu-cache
@@ -63,17 +167,8 @@
   with-lock: (lambda (r thunk)
                (mesh-with-owned-lock (.@ r mtx) thunk))
 
-  ;; Standard HTTP status-line helper.
-  status-line: (lambda (code)
-                 (cond
-                  ((= code 200) "200 OK")
-                  ((= code 400) "400 Bad Request")
-                  ((= code 403) "403 Forbidden")
-                  ((= code 404) "404 Not Found")
-                  ((= code 409) "409 Conflict")
-                  ((= code 429) "429 Too Many Requests")
-                  ((= code 503) "503 Service Unavailable")
-                  (else "500 Internal Server Error")))
+  ;; Standard HTTP status-line helper (O(1) immutable fixnum LUT).
+  status-line: controlplane-status-line
 
   ;; Concise JSON HTTP responder.
   json-resp: (lambda (conn code pairs)
@@ -92,7 +187,9 @@
                             (nxt (atomic-box-update! (.@ st proto-box)
                                    (lambda (base)
                                      (cond
-                                      ((and (string? path) (> (string-length path) 0))
+                                      ((and (string? path) (fx> (string-length path) 0))
+                                       (unless (controlplane-reload-path-safe? path)
+                                         (error "unsafe_reload_path" path))
                                        (.call self load-file path base))
                                       ((hash-table? datum)
                                        (.call self load-datum datum base "admin-http"))
@@ -104,14 +201,17 @@
   ;; Inherited HTTP handler for `POST /admin/cluster/.../load`.
   handle-reload-http!: (lambda (r conn body admin-ok?)
                          (if (not admin-ok?)
-                           (.call self json-resp conn 403 '(("ok" . #f) ("error" . "admin_required")))
+                           (.call self json-resp conn 403 +controlplane-admin-required-resp+)
                            (let* ((obj  (http-json-parse body))
                                   (p    (http-json-extract-str obj "path" ""))
                                   (spec (hash-get obj "spec"))
                                   (res  (cond
-                                         ((> (string-length p) 0) (.call self reload! r p #f))
-                                         ((hash-table? spec)      (.call self reload! r #f spec))
-                                         (else '((ok . #f) (status . 400) (error . "missing_path_or_spec"))))))
+                                         ((fx> (string-length p) 0)
+                                          (if (controlplane-reload-path-safe? p)
+                                            (.call self reload! r p #f)
+                                            '((ok . #f) (status . 400) (error . "unsafe_reload_path"))))
+                                         ((hash-table? spec) (.call self reload! r #f spec))
+                                         (else +controlplane-missing-spec-res+))))
                              (if (let ((a (assoc 'ok res))) (and a (cdr a)))
                                (.call self json-resp conn 200
                                  `(("ok"              . #t)
@@ -123,11 +223,25 @@
                                    ("error" . ,(let ((a (assoc 'error res)))
                                                  (if a (cdr a) (.@ self reload-error))))))))))
 
-  ;; Declarative Prometheus text-format emitter: `specs` is `((name type val) ...)`.
+  ;; Single-pass validated Prometheus text-format emitter (zero intermediate `map`/`string-append`).
   format-metrics: (lambda (specs)
-                    (apply string-append
-                      (map (lambda (sp)
-                             (let ((name (car sp)) (typ (cadr sp)) (val (caddr sp)))
-                               (string-append "# TYPE " name " " typ "\n"
-                                              name " " (number->string val) "\n")))
-                           specs))))
+                    (unless (list? specs)
+                      (error "format-metrics: expected list of metric specs" specs))
+                    (let ((out (open-output-string)))
+                      (let lp ((xs specs))
+                        (when (pair? xs)
+                          (let ((sp (car xs)))
+                            (unless (controlplane-metric-spec-valid? sp)
+                              (error "format-metrics: invalid metric spec" sp))
+                            (let ((name (car sp)) (typ (cadr sp)) (val (caddr sp)))
+                              (display "# TYPE " out)
+                              (display name out)
+                              (display " " out)
+                              (display typ out)
+                              (display "\n" out)
+                              (display name out)
+                              (display " " out)
+                              (display val out)
+                              (display "\n" out)))
+                          (lp (cdr xs))))
+                      (get-output-string out))))

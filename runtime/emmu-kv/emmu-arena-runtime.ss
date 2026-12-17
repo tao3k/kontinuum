@@ -36,6 +36,11 @@
         (import: :tao3k/kontinuum/std/algorithms/vocab-bitset)
         (import: :tao3k/kontinuum/std/algorithms/byte-dfa)
         ;; Arena & Seq re-exports with POSIX mmap default backing for Metal zero-copy
+        +emmu-arena-max-block-bytes+
+        emmu-arena-dimensions-valid?
+        emmu-dfa-query-valid?
+        emmu-dfa-step-valid?
+        emmu-arena-runtime-ops-sealed?
         (struct-out emmu-slab-arena)
         (struct-out emmu-pt-seg)
         (struct-out emmu-seq)
@@ -117,7 +122,36 @@
         host-process-peak-rss-kb
         host-process-majflt)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +emmu-arena-max-block-bytes+ 67108864)
+(def +emmu-arena-runtime-cap-id+ 'runtime-emmu-kv-emmu-arena-runtime)
+(def +emmu-bitset-cap-id+ 'runtime-emmu-kv-bitset)
+
+;; Zero-alloc unboxed arena dimension validator (fail-closed against non-positive
+;; block counts, zero/negative block sizes, or oversized per-block slab spans).
+(def (emmu-arena-dimensions-valid? max-blocks bytes-per-block) => :boolean
+  (and (fixnum? max-blocks)
+       (fixnum? bytes-per-block)
+       (fx> max-blocks 0)
+       (fx> bytes-per-block 0)
+       (fx<= bytes-per-block +emmu-arena-max-block-bytes+)))
+
+(def (emmu-dfa-query-valid? vocab-size state) => :boolean
+  (and (fixnum? vocab-size)
+       (fixnum? state)
+       (fx> vocab-size 0)
+       (fx>= state 0)))
+
+(def (emmu-dfa-step-valid? state token-id) => :boolean
+  (and (fixnum? state)
+       (fixnum? token-id)
+       (fx>= state 0)
+       (fx>= token-id 0)))
+
 (def (emmu-arena-create (max-blocks : :fixnum) (bytes-per-block : :fixnum))
+  (unless (emmu-arena-dimensions-valid? max-blocks bytes-per-block)
+    (error "emmu-arena-create: invalid arena dimensions" max-blocks bytes-per-block))
   (%emmu-arena-create-raw max-blocks bytes-per-block %still-arena-mmap-ops))
 
 ;; Tokenizer adapter for `byte-dfa.ss` (100% pure Scheme BPE tokenizer, ADR-0204)
@@ -128,21 +162,35 @@
    tok-decode-piece-into-u8!
    tok-special-ids-s32!))
 
+(def (emmu-arena-runtime-ops-sealed?) => :boolean
+  (and (if %dfa-tok-ops #t #f)
+       (if %still-arena-mmap-ops #t #f)
+       (procedure? emmu-arena-create)
+       (procedure? emmu-bitset-create)))
+
 (def emmu-dfa-create byte-dfa-create)
 (def emmu-dfa-destroy! byte-dfa-destroy!)
 
 (def (emmu-dfa-get-state-mask dfa tok (vocab-size : :fixnum) (state : :fixnum))
+  (unless (emmu-dfa-query-valid? vocab-size state)
+    (error "emmu-dfa-get-state-mask: invalid vocab-size or state" vocab-size state))
   (byte-dfa-get-state-mask %dfa-tok-ops dfa tok vocab-size state))
 
 (def (emmu-dfa-step-token dfa tok (state : :fixnum) (token-id : :fixnum))
+  (unless (emmu-dfa-step-valid? state token-id)
+    (error "emmu-dfa-step-token: invalid state or token-id" state token-id))
   (byte-dfa-step-token %dfa-tok-ops dfa tok state token-id))
 
 (def (emmu-dfa-state-allowed-tokens-s32! dfa tok (vocab-size : :fixnum) (state : :fixnum)
                                          (max-k : :fixnum) out-s32)
+  (unless (and (emmu-dfa-query-valid? vocab-size state) (fx>= max-k 0))
+    (error "emmu-dfa-state-allowed-tokens-s32!: invalid query bounds" vocab-size state max-k))
   (byte-dfa-state-allowed-tokens-s32! %dfa-tok-ops dfa tok vocab-size state max-k out-s32))
 
 (def (emmu-dfa-jump-forward-s32! dfa tok (vocab-size : :fixnum) (state : :fixnum)
                                  (max-len : :fixnum) out-s32 meta-s32)
+  (unless (and (emmu-dfa-query-valid? vocab-size state) (fx>= max-len 0))
+    (error "emmu-dfa-jump-forward-s32!: invalid jump bounds" vocab-size state max-len))
   (byte-dfa-jump-forward-s32! %dfa-tok-ops dfa tok vocab-size state max-len out-s32 meta-s32))
 
 ;; Bitset aliases
@@ -162,7 +210,7 @@
 ;; Register arena/slab/seq slice into Tier-1 blind substrate registry (Theorem 61).
 (register-substrate-arena-capability!
   (make-substrate-arena-capability
-    'runtime-emmu-kv-emmu-arena-runtime
+    +emmu-arena-runtime-cap-id+
     emmu-slab-arena?
     emmu-seq?
     emmu-arena-create
@@ -189,7 +237,7 @@
 ;; Register compiler bitset slice into Tier-1 registry (Theorem 63).
 (register-compiler-bitset-capability!
   (make-compiler-bitset-capability
-    'runtime-emmu-kv-bitset
+    +emmu-bitset-cap-id+
     emmu-bitset-create
     emmu-bitset-allow!
     emmu-bitset-destroy!))

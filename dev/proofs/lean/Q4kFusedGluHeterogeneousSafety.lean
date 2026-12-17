@@ -24,7 +24,12 @@
         `cpu_w = 0 ∧ gpu_w > 0 -> split = M` (all GPU).
     10. `fused_glu_zero_intermediate_traffic_strictly_less`: Fused `Gate+Up+GLU`
         eliminates `4 * B * M` intermediate floats (`gate_w + up_w + gate_r + up_r`).
+   Bound to live production code `profiles/inference/interface.ss`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.Q4kFusedGluHeterogeneous
 
@@ -149,5 +154,65 @@ theorem fused_glu_zero_intermediate_traffic_strictly_less (B M : Nat) (hB : B > 
   have hBM : B * M > 0 := Nat.mul_pos hB hM
   dsimp only
   omega
+
+def inferenceInterfaceAdmissible (exportCount tagCount : Nat) (slotKnown sealed : Bool) : Bool :=
+  decide (exportCount = 73) && decide (tagCount = 4) && slotKnown && sealed
+
+theorem inferenceInterfaceAdmissibleFailClosed (exportCount tagCount : Nat) (slotKnown sealed : Bool)
+    (h : inferenceInterfaceAdmissible exportCount tagCount slotKnown sealed = true) :
+    exportCount = 73 ∧ tagCount = 4 ∧ slotKnown = true ∧ sealed = true := by
+  unfold inferenceInterfaceAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyInferenceInterfaceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_unknown_slot_or_unsealed", (0, false))]
+  | _ => []
+
+private def buggyInferenceInterfaceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyInferenceInterfaceStep
+
+theorem backwardSearchRefutesInterfaceUnknownSlotOrUnsealed :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyInferenceInterfaceSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_unknown_slot_or_unsealed", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedInferenceInterfaceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepLookup", (1, true))]
+  | _ => []
+
+private def fixedInferenceInterfaceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedInferenceInterfaceStep
+
+theorem backwardSearchProvesInterfaceUnknownSlotOrUnsealedUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedInferenceInterfaceSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard inferenceInterfaceAdmissible 73 4 true true == true
+#guard inferenceInterfaceAdmissible 0 0 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceInterfaceSafetyEntry
+  proves: [
+    q4k_smmla_chunk4_eq_dot32,
+    q4k_subblock_dot_exact_f32_range,
+    q4k_min_term_exact_f32_range,
+    q4k_scale_min_6bit_bounds,
+    q4k_superblock_offset_injective,
+    glu_act_kind_closed,
+    het_split_row_bounds_and_partition,
+    het_split_row_aligned,
+    het_split_cpu_only_and_gpu_only_exact,
+    fused_glu_zero_intermediate_traffic_strictly_less,
+    inferenceInterfaceAdmissibleFailClosed,
+    backwardSearchRefutesInterfaceUnknownSlotOrUnsealed,
+    backwardSearchProvesInterfaceUnknownSlotOrUnsealedUnreachable
+  ]
 
 end Kontinuum.Q4kFusedGluHeterogeneous

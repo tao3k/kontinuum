@@ -21,7 +21,7 @@
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .+ .o .call .mix object?)
+        (only-in :clan/poo/object .def .@ .+ .o .call .mix .has? object?)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Record)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -50,6 +50,8 @@
   AscendNpuPlatform.
   CpuSimdPlatform.
   ;; Lock-free COW multi-platform registry & active selector
+  execution-platform-valid?
+  execution-platform-known?
   default-active-execution-platform
   register-execution-platform!
   resolve-execution-platform
@@ -66,6 +68,7 @@
   platform-max-parallel-holes
   platform-reclaim-waterline-pct
   ;; Generic lock-free COW `atomic-box` association registry
+  cow-registry?
   make-cow-registry
   cow-registry-get
   cow-registry-put!
@@ -77,33 +80,53 @@
 ;; 1. Generic Lock-Free COW `atomic-box` Association Registry
 ;; ============================================================================
 
+(def (cow-registry? x) => :boolean
+  (atomic-box? x))
+
 (def (make-cow-registry (initial-alist : :list := '()))
+  (let lp ((xs initial-alist))
+    (when (pair? xs)
+      (unless (pair? (car xs))
+        (error "make-cow-registry: expected alist of (key . val) pairs" (car xs)))
+      (lp (cdr xs))))
   (make-atomic-box initial-alist))
 
+;; Fast-path `eq?` scan for symbol keys (all platform IDs); `equal?` fallback for general keys.
 (def (%alist-assoc-equal key xs)
-  (let lp ((cur xs))
-    (cond
-      ((null? cur) #f)
-      ((equal? (caar cur) key) (car cur))
-      (else (lp (cdr cur))))))
+  (if (symbol? key)
+    (let lp ((cur xs))
+      (cond
+        ((null? cur) #f)
+        ((eq? (caar cur) key) (car cur))
+        (else (lp (cdr cur)))))
+    (let lp ((cur xs))
+      (cond
+        ((null? cur) #f)
+        ((equal? (caar cur) key) (car cur))
+        (else (lp (cdr cur)))))))
 
 (def (%alist-upsert-equal key val xs)
-  (let lp ((cur xs) (acc '()) (found? #f))
-    (cond
-      ((null? cur)
-       (if found?
-         (reverse acc)
-         (cons (cons key val) (reverse acc))))
-      ((equal? (caar cur) key)
-       (lp (cdr cur) (cons (cons key val) acc) #t))
-      (else
-       (lp (cdr cur) (cons (car cur) acc) found?)))))
+  (let ((sym? (symbol? key)))
+    (let lp ((cur xs) (acc '()) (found? #f))
+      (cond
+        ((null? cur)
+         (if found?
+           (reverse acc)
+           (cons (cons key val) (reverse acc))))
+        ((if sym? (eq? (caar cur) key) (equal? (caar cur) key))
+         (lp (cdr cur) (cons (cons key val) acc) #t))
+        (else
+         (lp (cdr cur) (cons (car cur) acc) found?))))))
 
 (def (cow-registry-get reg key (default #f))
+  (unless (atomic-box? reg)
+    (error "cow-registry-get: expected cow-registry" reg))
   (let ((hit (%alist-assoc-equal key (atomic-box-ref reg (memory-order acquire)))))
     (if hit (cdr hit) default)))
 
 (def (cow-registry-put! reg key val)
+  (unless (atomic-box? reg)
+    (error "cow-registry-put!: expected cow-registry" reg))
   (let lp ()
     (let* ((old (atomic-box-ref reg (memory-order acquire)))
            (nxt (%alist-upsert-equal key val old)))
@@ -112,6 +135,8 @@
         (lp)))))
 
 (def (cow-registry-keys reg)
+  (unless (atomic-box? reg)
+    (error "cow-registry-keys: expected cow-registry" reg))
   (map car (atomic-box-ref reg (memory-order acquire))))
 
 ;; ============================================================================
@@ -220,6 +245,20 @@
 ;; 3. Lock-Free COW Platform Registry & Tier-1 CLOS-MOP Capability Port
 ;; ============================================================================
 
+;; Load-time immutable O(1) `eq?` LUT for built-in platforms (read-only after init).
+(def +builtin-execution-platform-lut+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'generic ExecutionPlatformBase.)
+    (hash-put! ht 'metal   MetalAppleSiliconPlatform.)
+    (hash-put! ht 'cuda    CudaHopperBlackwellPlatform.)
+    (hash-put! ht 'rocm    RocmCdnaPlatform.)
+    (hash-put! ht 'vulkan  VulkanPortablePlatform.)
+    (hash-put! ht 'ascend  AscendNpuPlatform.)
+    (hash-put! ht 'cpu     CpuSimdPlatform.)
+    ht))
+
+(def *custom-platform-registered?* (make-atomic-box #f))
+
 (def *execution-platform-registry*
   (make-cow-registry
     (list (cons 'generic ExecutionPlatformBase.)
@@ -229,6 +268,39 @@
           (cons 'vulkan  VulkanPortablePlatform.)
           (cons 'ascend  AscendNpuPlatform.)
           (cons 'cpu     CpuSimdPlatform.))))
+
+(def (execution-platform-valid? proto) => :boolean
+  (and (object? proto)
+       (.has? proto max-batch)
+       (.has? proto max-gamma)
+       (.has? proto max-device-bufs)
+       (.has? proto max-weight-bindings)
+       (.has? proto max-dyn-psos)
+       (.has? proto max-parallel-holes-recurrent)
+       (.has? proto max-parallel-holes-attn)
+       (.has? proto reclaim-waterline-pct)
+       (let ((mb   (.@ proto max-batch))
+             (mg   (.@ proto max-gamma))
+             (mdb  (.@ proto max-device-bufs))
+             (mwb  (.@ proto max-weight-bindings))
+             (mdp  (.@ proto max-dyn-psos))
+             (mhr  (.@ proto max-parallel-holes-recurrent))
+             (mha  (.@ proto max-parallel-holes-attn))
+             (rw   (.@ proto reclaim-waterline-pct)))
+         (and (fixnum? mb)  (fx>= mb 1)
+              (fixnum? mg)  (fx>= mg 0)  (fx< mg mb)
+              (fixnum? mdb) (fx>= mdb 1)
+              (fixnum? mwb) (fx>= mwb 1)
+              (fixnum? mdp) (fx>= mdp 1)
+              (fixnum? mhr) (fx>= mhr 1)
+              (fixnum? mha) (fx>= mha 1)
+              (fixnum? rw)  (fx>= rw 50) (fx<= rw 99)))))
+
+(def (execution-platform-known? id) => :boolean
+  (and (symbol? id)
+       (if (not (atomic-box-ref *custom-platform-registered?* (memory-order acquire)))
+         (hash-key? +builtin-execution-platform-lut+ id)
+         (if (cow-registry-get *execution-platform-registry* id #f) #t #f))))
 
 (def *active-execution-platform-b*
   (make-atomic-box MetalAppleSiliconPlatform.))
@@ -292,6 +364,8 @@
 (def (with-execution-platform-port-capability cap thunk)
   (unless (execution-platform-port-capability? cap)
     (error "with-execution-platform-port-capability: expected ExecutionPlatformPortCap." cap))
+  (unless (procedure? thunk)
+    (error "with-execution-platform-port-capability: expected procedure thunk" thunk))
   (with-capability-slice 'substrate.execution-platform-port cap thunk))
 
 ;; ============================================================================
@@ -299,16 +373,16 @@
 ;; ============================================================================
 
 (def (register-execution-platform! (id : :symbol) proto)
-  (unless (object? proto)
-    (error "register-execution-platform!: expected POO prototype object" id))
-  (let ((mb (:- (.@ proto max-batch) :fixnum))
-        (mg (:- (.@ proto max-gamma) :fixnum)))
-    (when (or (fx< mb 1) (fx< mg 0) (fx>= mg mb))
-      (error "register-execution-platform!: invalid (max-batch, max-gamma)" id mb mg)))
-  (cow-registry-put! *execution-platform-registry* id proto))
+  (unless (execution-platform-valid? proto)
+    (error "register-execution-platform!: invalid execution platform prototype" id proto))
+  (cow-registry-put! *execution-platform-registry* id proto)
+  (atomic-box-set! *custom-platform-registered?* #t (memory-order release))
+  proto)
 
 (def (resolve-execution-platform (id : :symbol))
-  (or (cow-registry-get *execution-platform-registry* id #f)
+  (or (if (not (atomic-box-ref *custom-platform-registered?* (memory-order acquire)))
+        (hash-get +builtin-execution-platform-lut+ id)
+        (cow-registry-get *execution-platform-registry* id #f))
       ExecutionPlatformBase.))
 
 (def (registered-execution-platforms)
@@ -323,8 +397,8 @@
 (def (set-active-execution-platform! plat-or-id)
   (let ((p (cond
              ((symbol? plat-or-id) (resolve-execution-platform plat-or-id))
-             ((object? plat-or-id) plat-or-id)
-             (else (error "set-active-execution-platform!: expected symbol or POO prototype" plat-or-id)))))
+             ((execution-platform-valid? plat-or-id) plat-or-id)
+             (else (error "set-active-execution-platform!: expected symbol or valid POO prototype" plat-or-id)))))
     (atomic-box-set! *active-execution-platform-b* p (memory-order release))
     p))
 
@@ -365,4 +439,4 @@
   (let ((p (or plat (active-execution-platform))))
     (fxmin 99 (fxmax 50 (:- (.@ p reclaim-waterline-pct) :fixnum)))))
 
-(for-each materialize-capability-slice! (list MetalAppleSiliconPlatform. CudaHopperBlackwellPlatform. RocmCdnaPlatform. VulkanPortablePlatform. AscendNpuPlatform. CpuSimdPlatform. ExecutionPlatformPortCap. %default-hermetic-execution-platform-port))
+(for-each materialize-capability-slice! (list ExecutionPlatformBase. MetalAppleSiliconPlatform. CudaHopperBlackwellPlatform. RocmCdnaPlatform. VulkanPortablePlatform. AscendNpuPlatform. CpuSimdPlatform. ExecutionPlatformPortCap. %default-hermetic-execution-platform-port))

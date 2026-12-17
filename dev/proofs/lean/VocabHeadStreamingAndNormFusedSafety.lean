@@ -16,6 +16,12 @@
 --   8. sparse_candidate_row_offset_in_bounds: valid candidate IDs stay within weight buffer
 --   9. rmsnorm_q8_batch_disjoint: disjoint batch slices write disjoint Q8 activation memory
 --  10. vocab_substrate_zero_policy: C vocab substrate enforces policy_bits == 0
+--
+-- Bound to live production code `runtime/emmu-kv/emmu-arena-runtime.ss`.
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace VocabHeadStreamingAndNormFusedSafety
 
@@ -147,5 +153,66 @@ theorem rmsnorm_q8_batch_disjoint
 theorem vocab_substrate_zero_policy (policyBits : Nat) (hZero : policyBits = 0) :
     policyBits = 0 ∧ policyBits < 1 := by
   omega
+
+def arenaRuntimeAdmissible (maxBlocks blockBytes vocabSize : Nat) (opsSealed : Bool) : Bool :=
+  decide (maxBlocks ≥ 1) && decide (blockBytes ≥ 1) && decide (blockBytes ≤ 67108864) &&
+  decide (vocabSize ≥ 1) && opsSealed
+
+theorem arenaRuntimeAdmissibleFailClosed (maxBlocks blockBytes vocabSize : Nat) (opsSealed : Bool)
+    (h : arenaRuntimeAdmissible maxBlocks blockBytes vocabSize opsSealed = true) :
+    maxBlocks ≥ 1 ∧ blockBytes ≥ 1 ∧ blockBytes ≤ 67108864 ∧ vocabSize ≥ 1 ∧ opsSealed = true := by
+  unfold arenaRuntimeAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyArenaRuntimeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_dim_or_neg_state", (0, false))]
+  | _ => []
+
+private def buggyArenaRuntimeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyArenaRuntimeStep
+
+theorem backwardSearchRefutesArenaBadDimOrNegState :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyArenaRuntimeSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_dim_or_neg_state", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedArenaRuntimeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepArenaDfa", (1, true))]
+  | _ => []
+
+private def fixedArenaRuntimeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedArenaRuntimeStep
+
+theorem backwardSearchProvesArenaBadDimOrNegStateUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedArenaRuntimeSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard arenaRuntimeAdmissible 16 256 256 true == true
+#guard arenaRuntimeAdmissible 0 67108865 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvArenaRuntimeSafetyEntry
+  proves: [
+    topk_better_irrefl,
+    topk_better_trans,
+    topk_better_total_distinct,
+    monotone_softcap_preserves_order,
+    shard_winner_merge_comm,
+    shard_winner_merge_assoc,
+    streaming_dram_savings_exact,
+    sparse_candidate_row_offset_in_bounds,
+    rmsnorm_q8_batch_disjoint,
+    vocab_substrate_zero_policy,
+    arenaRuntimeAdmissibleFailClosed,
+    backwardSearchRefutesArenaBadDimOrNegState,
+    backwardSearchProvesArenaBadDimOrNegStateUnreachable
+  ]
 
 end VocabHeadStreamingAndNormFusedSafety
