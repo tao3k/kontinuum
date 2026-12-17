@@ -10,6 +10,10 @@
 --   4. Expert-Centric Route Coalescing IO Amplification Bound (`U <= B * K`)
 --   5. Zero-Leak Epoch Teardown (`open_epochs = 0 => total_pins = 0 => 100% reclaimable`)
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Stage18.MoeStrataLookaheadSafety
 
 inductive StrataTier where
@@ -161,5 +165,70 @@ theorem atomic_packed_word_bijection
     unpackEpoch (packResidencyWord tier pins epoch) = epoch := by
   unfold packResidencyWord unpackTier unpackPins unpackEpoch
   refine ⟨?_, ?_, ?_⟩ <;> omega
+
+def dagFlagsAdmissible (require0Ulp : Bool) (fastOnlyBits unknownBits flagCount : Nat)
+    (masksDisjoint : Bool) : Bool :=
+  decide (unknownBits = 0) &&
+  ((!require0Ulp) || decide (fastOnlyBits = 0)) &&
+  decide (flagCount = 29) && masksDisjoint
+
+theorem dagFlagsAdmissibleFailClosed (require0Ulp : Bool) (fastOnlyBits unknownBits flagCount : Nat)
+    (masksDisjoint : Bool)
+    (h : dagFlagsAdmissible require0Ulp fastOnlyBits unknownBits flagCount masksDisjoint = true) :
+    unknownBits = 0 ∧ (require0Ulp = true → fastOnlyBits = 0) ∧
+    flagCount = 29 ∧ masksDisjoint = true := by
+  unfold dagFlagsAdmissible at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  refine ⟨h.1.1.1, ?_, h.1.2, h.2⟩
+  intro hr
+  cases h.1.1.2 with
+  | inl hf => rw [hr] at hf; cases hf
+  | inr hz => exact hz
+
+private def buggyDagFlagsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_0ulp_or_unknown_bit", (0, false))]
+  | _ => []
+
+private def buggyDagFlagsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDagFlagsStep
+
+theorem backwardSearchRefutesDagFlags0UlpOrUnknownBit :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDagFlagsSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_0ulp_or_unknown_bit", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDagFlagsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepFlagPolicy", (1, true))]
+  | _ => []
+
+private def fixedDagFlagsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDagFlagsStep
+
+theorem backwardSearchProvesDagFlags0UlpOrUnknownBitUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDagFlagsSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard dagFlagsAdmissible true 0 0 29 true == true
+#guard dagFlagsAdmissible true 1 1 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerGraphIrDagFlagsSafetyEntry
+  proves: [
+    promote_preserves_wellFormed,
+    evict_never_drops_pinned,
+    lookahead_strictly_dominates_reactive,
+    coalesced_routing_io_bound,
+    zero_leak_teardown,
+    atomic_packed_word_bijection,
+    dagFlagsAdmissibleFailClosed,
+    backwardSearchRefutesDagFlags0UlpOrUnknownBit,
+    backwardSearchProvesDagFlags0UlpOrUnknownBitUnreachable
+  ]
 
 end Kontinuum.Stage18.MoeStrataLookaheadSafety

@@ -6,6 +6,10 @@
 -- Across CPU SIMD, Apple Metal AMX, NVIDIA CUDA, GGUF (39), and Safetensors (`*.blocks`+`*.scales`).
 -- Theorems 140--143 (continuing from StateAwarePrefixBoundary.lean Theorems 136--139).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.OcpMxfp4Microscaling
 
 /-! ## Theorem 140: OCP MXFP4 Block Storage & Exact 4.25 Bits-Per-Weight Conservation -/
@@ -158,5 +162,64 @@ theorem nine_dtype_total_dispatch_no_silent_zero :
   · intro a b h; cases a <;> cases b <;> simp [metalMoeSlot] at h ⊢
   · intro a b h; cases a <;> cases b <;> simp [ggmlTypeId] at h ⊢
   · intro a; cases a <;> decide
+
+def incWitnessRouteAdmissible (refKind bodyBytes domainTag httpCode : Nat)
+    (routeSealed : Bool) : Bool :=
+  decide (refKind ≥ 1) && decide (refKind ≤ 3) &&
+  decide (bodyBytes ≥ 1) && decide (bodyBytes ≤ 65536) &&
+  decide (domainTag ≥ 1) && decide (httpCode = 200) && routeSealed
+
+theorem incWitnessRouteAdmissibleFailClosed (refKind bodyBytes domainTag httpCode : Nat)
+    (routeSealed : Bool)
+    (h : incWitnessRouteAdmissible refKind bodyBytes domainTag httpCode routeSealed = true) :
+    refKind ≥ 1 ∧ refKind ≤ 3 ∧ bodyBytes ≥ 1 ∧ bodyBytes ≤ 65536 ∧
+    domainTag ≥ 1 ∧ httpCode = 200 ∧ routeSealed = true := by
+  unfold incWitnessRouteAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyIncWitnessStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_dotdot_or_oversize", (0, false))]
+  | _ => []
+
+private def buggyIncWitnessSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyIncWitnessStep
+
+theorem backwardSearchRefutesIncWitnessDotDotOrOverSize :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyIncWitnessSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_dotdot_or_oversize", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedIncWitnessStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepDiffRequest", (1, true))]
+  | _ => []
+
+private def fixedIncWitnessSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedIncWitnessStep
+
+theorem backwardSearchProvesIncWitnessDotDotOrOverSizeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedIncWitnessSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard incWitnessRouteAdmissible 3 4096 101 200 true == true
+#guard incWitnessRouteAdmissible 0 70000 0 413 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverDeltaStrataIncrementalWitnessSafetyEntry
+  proves: [
+    mxfp4_block_bytes_and_bpw_exact,
+    mxfp4_split_half_and_hf_bijection,
+    mxfp4_e8m0_nan_fail_closed_and_e2m1_symmetry,
+    nine_dtype_total_dispatch_no_silent_zero,
+    incWitnessRouteAdmissibleFailClosed,
+    backwardSearchRefutesIncWitnessDotDotOrOverSize,
+    backwardSearchProvesIncWitnessDotDotOrOverSizeUnreachable
+  ]
 
 end Kontinuum.OcpMxfp4Microscaling

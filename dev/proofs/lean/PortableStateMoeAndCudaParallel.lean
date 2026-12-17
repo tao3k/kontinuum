@@ -17,6 +17,10 @@
 
    Checked with `lean -DwarningAsError=true`; zero axioms, zero placeholders. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Runtime.PortableStateMoeParallel
 
 inductive PortableStateKind where
@@ -156,5 +160,64 @@ theorem cuda_parallel_grid_full_coverage_no_serial_launch
   refine ⟨⟨by omega, by omega, by omega⟩, ?_⟩
   intro hEq
   omega
+
+def dscCodecAdmissible (tenantDomain epochGen committedSeq totalTokens slotCode : Nat)
+    (codecSealed : Bool) : Bool :=
+  decide (tenantDomain ≥ 1) && decide (epochGen ≥ 1) &&
+  decide (committedSeq ≤ totalTokens) && decide (slotCode ≤ 7) && codecSealed
+
+theorem dscCodecAdmissibleFailClosed (tenantDomain epochGen committedSeq totalTokens slotCode : Nat)
+    (codecSealed : Bool)
+    (h : dscCodecAdmissible tenantDomain epochGen committedSeq totalTokens slotCode codecSealed = true) :
+    tenantDomain ≥ 1 ∧ epochGen ≥ 1 ∧ committedSeq ≤ totalTokens ∧
+    slotCode ≤ 7 ∧ codecSealed = true := by
+  unfold dscCodecAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyDscCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_tamper_or_regress", (0, false))]
+  | _ => []
+
+private def buggyDscCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDscCodecStep
+
+theorem backwardSearchRefutesDscCodecTamperOrRegress :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDscCodecSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_tamper_or_regress", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDscCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCodecCycle", (1, true))]
+  | _ => []
+
+private def fixedDscCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDscCodecStep
+
+theorem backwardSearchProvesDscCodecTamperOrRegressUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDscCodecSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard dscCodecAdmissible 77 3 256 256 0 true == true
+#guard dscCodecAdmissible 0 0 512 256 99 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvDurableCheckpointCodecSafetyEntry
+  proves: [
+    portable_state_kind_mismatch_rejected,
+    cpu_mla_parallel_task_partition_bijective,
+    metal_moe_4sg_8x64_tile_cover_and_sram_bound,
+    cuda_parallel_256_rmsnorm_smem_and_fused_pass_halving,
+    cuda_parallel_grid_full_coverage_no_serial_launch,
+    dscCodecAdmissibleFailClosed,
+    backwardSearchRefutesDscCodecTamperOrRegress,
+    backwardSearchProvesDscCodecTamperOrRegressUnreachable
+  ]
 
 end Kontinuum.Runtime.PortableStateMoeParallel

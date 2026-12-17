@@ -27,7 +27,16 @@
   tile-kernel-1d
   tile-kernel-1d-tid
   tile-kernel-2d
-  tile-kernel-2d-tid)
+  tile-kernel-2d-tid
+  tile-lang-forbidden-vendor-sym?
+  tile-lang-op-known?
+  tile-lang-op-arity
+  tile-lang-op-lowering-method
+  tile-lang-arg-kind-valid?
+  tile-lang-expr-portable?
+  tile-lang-syntax-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Pure `defrules` Kernel Surface Syntax (Zero MOP, Zero Boilerplate)
@@ -57,6 +66,11 @@
            ("simdgroup_" "index_in_threadgroup") ("thread_" "index_in_simdgroup")
            ("__" "shared__") ("__" "syncthreads") ("__" "shfl_xor_sync")
            ("block" "Idx") ("gl_" "WorkGroupID") ("subgroup" "Add"))))
+
+  (def %forbidden-vendor-sym-set
+    (let ((ht (make-hash-table-eq size: 32)))
+      (for-each (lambda (s) (hash-put! ht s #t)) %forbidden-vendor-syms)
+      ht))
 
   ;; Single declarative spec table: (ir-op lowering-method arg-kind ...)
   ;; arg-kind in {sym = quoted id or ,expr; expr = recursive tile-ir; val = Scheme expr}.
@@ -105,8 +119,18 @@
       (mma-store      .mma-store      expr expr val  expr expr)
       (mma-load       .mma-load       expr expr val  expr expr val)))
 
+  ;; O(1) compile-time op lookup table: op-sym -> #(method kinds expected-arity).
+  (def %lowering-op-spec-lut
+    (let ((ht (make-hash-table-eq size: 128)))
+      (for-each
+        (lambda (sp)
+          (let ((kinds (cddr sp)))
+            (hash-put! ht (car sp) (vector (cadr sp) kinds (length kinds)))))
+        %lowering-op-specs)
+      ht))
+
   (def (%check-portable-id! id)
-    (when (memq (stx-e id) %forbidden-vendor-syms)
+    (when (hash-key? %forbidden-vendor-sym-set (stx-e id))
       (raise-syntax-error 'tile-ir
         "Raw vendor GPU token forbidden inside portable tile-ir DSL" id)))
 
@@ -133,12 +157,13 @@
          (with-syntax ((n (%expand-sym #'name)))
            #'(if f16?-expr (.call LL .mma-acc-h-decl n) (.call LL .mma-acc-decl n))))
         ((head arg ...)
-         (let ((spec (and (identifier? #'head) (assq (stx-e #'head) %lowering-op-specs))))
-           (if spec
-             (let ((meth  (cadr spec))
-                   (kinds (cddr spec))
+         (let ((entry (and (identifier? #'head) (hash-get %lowering-op-spec-lut (stx-e #'head)))))
+           (if entry
+             (let ((meth  (vector-ref entry 0))
+                   (kinds (vector-ref entry 1))
+                   (arity (vector-ref entry 2))
                    (args  (syntax->list #'(arg ...))))
-               (unless (= (length args) (length kinds))
+               (unless (fx= (length args) arity)
                  (raise-syntax-error 'tile-ir "Arity mismatch in portable tile-ir op" stx))
                (with-syntax ((m (datum->syntax #'head meth))
                              ((eargs ...) (map (lambda (k a) (%expand-by-kind L k a)) kinds args)))
@@ -228,3 +253,83 @@
     ((_ L stmt ...)
      (with-syntax ((body (%expand-tile-stmts #'__L (syntax->list #'(stmt ...)))))
        #'(let ((__L L)) body)))))
+
+;; ---------------------------------------------------------------------------
+;; 3. Runtime O(1) Portable IR Contract Introspection (Single-Source Expanded)
+;; ---------------------------------------------------------------------------
+
+(defsyntax (%define-tile-lang-runtime-tables stx)
+  (syntax-case stx ()
+    ((ctx)
+     (let ((op-entries
+            (map (lambda (sp)
+                   (list (car sp) (cadr sp) (length (cddr sp))))
+                 %lowering-op-specs)))
+       (datum->syntax
+        #'ctx
+        `(begin
+           (def +tile-lang-forbidden-vendor-count+ ,(length %forbidden-vendor-syms))
+           (def +tile-lang-op-count+ ,(length %lowering-op-specs))
+           (def +tile-lang-forbidden-vendor-set+
+             (let ((ht (make-hash-table-eq size: 32)))
+               (for-each (lambda (s) (hash-put! ht s #t)) ',%forbidden-vendor-syms)
+               ht))
+           (def +tile-lang-op-spec-lut+
+             (let ((ht (make-hash-table-eq size: 128)))
+               (for-each (lambda (e) (hash-put! ht (car e) (vector (cadr e) (caddr e))))
+                         ',op-entries)
+               ht))
+           (def +tile-lang-arg-kind-set+
+             (let ((ht (make-hash-table-eq size: 16)))
+               (for-each (lambda (k) (hash-put! ht k #t))
+                         '(ro rw atomic-u32 const splice-args))
+               ht))))))))
+
+(%define-tile-lang-runtime-tables)
+
+(def (tile-lang-forbidden-vendor-sym? sym) => :boolean
+  (and (symbol? sym) (hash-key? +tile-lang-forbidden-vendor-set+ sym)))
+
+(def (tile-lang-op-known? op) => :boolean
+  (and (symbol? op) (hash-key? +tile-lang-op-spec-lut+ op)))
+
+(def (tile-lang-op-arity op)
+  (let ((e (and (symbol? op) (hash-get +tile-lang-op-spec-lut+ op))))
+    (and e (vector-ref e 1))))
+
+(def (tile-lang-op-lowering-method op)
+  (let ((e (and (symbol? op) (hash-get +tile-lang-op-spec-lut+ op))))
+    (and e (vector-ref e 0))))
+
+(def (tile-lang-arg-kind-valid? kind) => :boolean
+  (and (symbol? kind) (hash-key? +tile-lang-arg-kind-set+ kind)))
+
+(def (%tile-lang-list-portable? xs) => :boolean
+  (if (let lp ((cur xs))
+        (cond
+         ((null? cur) #t)
+         ((pair? cur) (and (tile-lang-expr-portable? (car cur)) (lp (cdr cur))))
+         (else #f)))
+    #t #f))
+
+(def (tile-lang-expr-portable? expr) => :boolean
+  (cond
+   ((symbol? expr) (not (hash-key? +tile-lang-forbidden-vendor-set+ expr)))
+   ((pair? expr)
+    (let ((head (car expr))
+          (args (cdr expr)))
+      (and (not (and (symbol? head) (hash-key? +tile-lang-forbidden-vendor-set+ head)))
+           (let ((spec (and (symbol? head) (hash-get +tile-lang-op-spec-lut+ head))))
+             (if spec
+               (and (list? args)
+                    (fx= (length args) (vector-ref spec 1))
+                    (%tile-lang-list-portable? args))
+               (and (tile-lang-expr-portable? head)
+                    (%tile-lang-list-portable? args)))))))
+   ((or (number? expr) (boolean? expr) (string? expr) (null? expr)) #t)
+   (else #f)))
+
+(def (tile-lang-syntax-sealed?) => :boolean
+  (and (fx= (hash-length +tile-lang-forbidden-vendor-set+) +tile-lang-forbidden-vendor-count+)
+       (fx= (hash-length +tile-lang-op-spec-lut+) +tile-lang-op-count+)
+       (fx= (hash-length +tile-lang-arg-kind-set+) 5)))

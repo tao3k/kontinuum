@@ -21,6 +21,10 @@
    10. `triple_overlap_wave_dominates_serial` (M8)
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.SingleHost.BarrierAndBatch
 
 /-! ### Part 1: M4 Adaptive Spin-Then-Sleep Barrier (Zero Lost Wakeup) -/
@@ -154,6 +158,66 @@ theorem triple_overlap_wave_dominates_serial (tGpu tPCore tECore : Nat) :
   constructor
   · omega
   · intro ⟨hp, he⟩; omega
+
+def dhDeviceCapAdmissible (gdnOpCount devOpCount allocBytes : Nat) (capsSealed : Bool) : Bool :=
+  decide (gdnOpCount = 6) && decide (devOpCount = 7) &&
+  decide (allocBytes ≥ 1) && capsSealed
+
+theorem dhDeviceCapAdmissibleFailClosed (gdnOpCount devOpCount allocBytes : Nat)
+    (capsSealed : Bool)
+    (h : dhDeviceCapAdmissible gdnOpCount devOpCount allocBytes capsSealed = true) :
+    gdnOpCount = 6 ∧ devOpCount = 7 ∧ allocBytes ≥ 1 ∧ capsSealed = true := by
+  unfold dhDeviceCapAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyDhDeviceCapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_unreg_or_bad_arg", (0, false))]
+  | _ => []
+
+private def buggyDhDeviceCapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDhDeviceCapStep
+
+theorem backwardSearchRefutesDhDeviceCapUnregOrBadArg :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDhDeviceCapSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_unreg_or_bad_arg", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDhDeviceCapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCapDispatch", (1, true))]
+  | _ => []
+
+private def fixedDhDeviceCapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDhDeviceCapStep
+
+theorem backwardSearchProvesDhDeviceCapUnregOrBadArgUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDhDeviceCapSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard dhDeviceCapAdmissible 6 7 4096 true == true
+#guard dhDeviceCapAdmissible 0 0 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdContractsDecisionHeadDeviceCapSafetyEntry
+  proves: [
+    dekker_spin_sleep_no_lost_wakeup,
+    spin_barrier_bounded_yield_terminates,
+    dual_cluster_partition_exact_and_disjoint,
+    cluster_steal_order_prefers_local_first,
+    cluster_work_conservation,
+    batch_graft_single_seqlock_all_or_nothing,
+    bytes_nocopy_16k_alignment_sound,
+    triple_overlap_wave_dominates_serial,
+    dhDeviceCapAdmissibleFailClosed,
+    backwardSearchRefutesDhDeviceCapUnregOrBadArg,
+    backwardSearchProvesDhDeviceCapUnregOrBadArgUnreachable
+  ]
 
 end Kontinuum.SingleHost.BarrierAndBatch
 

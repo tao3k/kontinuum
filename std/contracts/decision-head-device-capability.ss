@@ -20,7 +20,7 @@
 ;;; `decision_head_closure_and_di_mop_negative_mutants.qnt` (6/6 NEG-CAUGHT).
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
-(import (only-in :clan/poo/object .def .o .call .mix)
+(import (only-in :clan/poo/object .def .o .call .mix .slot? force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Record)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -59,9 +59,57 @@
   dh-gpu-prog-write-f32!
   dh-gpu-prog-submit-tape!
   dh-gpu-prog-wait-ticket!
-  dh-gpu-prog-read-f32!)
+  dh-gpu-prog-read-f32!
+  ;; Introspection & Seal Guards
+  +dh-gdn-pool-slice+
+  +dh-device-program-slice+
+  decision-head-gdn-pool-op-known?
+  decision-head-gdn-pool-op-arity
+  decision-head-device-program-op-known?
+  decision-head-device-program-op-arity
+  decision-head-device-capabilities-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def +dh-gdn-pool-slice+      'decision-head.gdn-pool)
+(def +dh-device-program-slice+ 'decision-head.device-program)
+
+;; Load-time immutable O(1) eq? LUTs mapping capability op symbols -> expected arity.
+(def +dh-gdn-pool-op-arity-lut+
+  (let ((ht (make-hash-table-eq size: 16)))
+    (hash-put! ht 'release-slot!             2)
+    (hash-put! ht 'slot-info                 2)
+    (hash-put! ht 'soft-slot-limit           1)
+    (hash-put! ht 'restore-slot-async!       3)
+    (hash-put! ht 'drain-tickets!            1)
+    (hash-put! ht 'alloc-and-snapshot-async! 4)
+    ht))
+
+(def +dh-device-program-op-arity-lut+
+  (let ((ht (make-hash-table-eq size: 16)))
+    (hash-put! ht 'gpu-program?   1)
+    (hash-put! ht 'compile-pso!   3)
+    (hash-put! ht 'alloc-raw-buf! 3)
+    (hash-put! ht 'write-f32!     5)
+    (hash-put! ht 'submit-tape!   4)
+    (hash-put! ht 'wait-ticket!   2)
+    (hash-put! ht 'read-f32!      5)
+    ht))
+
+(def (decision-head-gdn-pool-op-known? op) => :boolean
+  (and (symbol? op) (hash-key? +dh-gdn-pool-op-arity-lut+ op)))
+
+(def (decision-head-gdn-pool-op-arity op)
+  (and (symbol? op) (hash-get +dh-gdn-pool-op-arity-lut+ op)))
+
+(def (decision-head-device-program-op-known? op) => :boolean
+  (and (symbol? op) (hash-key? +dh-device-program-op-arity-lut+ op)))
+
+(def (decision-head-device-program-op-arity op)
+  (and (symbol? op) (hash-get +dh-device-program-op-arity-lut+ op)))
+
+(def (%dh-nonempty-symbol? sym) => :boolean
+  (and (symbol? sym) (fx> (string-length (symbol->string sym)) 0)))
 
 ;; ============================================================================
 ;; 1. DecisionHeadGdnPoolCap. (`decision-head.gdn-pool`)
@@ -93,6 +141,8 @@
        (id : :symbol)
        %release-slot! %slot-info %soft-slot-limit
        %restore-slot-async! %drain-tickets! %alloc-and-snapshot-async!)
+  (unless (%dh-nonempty-symbol? id)
+    (error "make-decision-head-gdn-pool-capability: expected non-empty symbol id" id))
   (let ((cap (.mix (.o provider-id:              id
                        registered?:              #t
                        release-slot!:            %release-slot!
@@ -103,6 +153,7 @@
                        alloc-and-snapshot-async!: %alloc-and-snapshot-async!)
                    DecisionHeadGdnPoolCap.)))
     (.call cap .validate!)
+    (force-object cap)
     cap))
 
 (def (decision-head-gdn-pool-capability? x) => :boolean
@@ -111,36 +162,40 @@
 (def (register-decision-head-gdn-pool-capability! cap)
   (unless (decision-head-gdn-pool-capability? cap)
     (error "register-decision-head-gdn-pool-capability!: expected DecisionHeadGdnPoolCap." cap))
-  (register-capability-slice! 'decision-head.gdn-pool cap))
+  (register-capability-slice! +dh-gdn-pool-slice+ cap))
 
 (def (unregister-decision-head-gdn-pool-capability!)
-  (unregister-capability-slice! 'decision-head.gdn-pool))
+  (unregister-capability-slice! +dh-gdn-pool-slice+))
 
 (def (active-decision-head-gdn-pool-capability)
-  (active-capability-slice 'decision-head.gdn-pool))
+  (active-capability-slice +dh-gdn-pool-slice+))
 
 (def (with-decision-head-gdn-pool-capability cap thunk)
   (unless (decision-head-gdn-pool-capability? cap)
     (error "with-decision-head-gdn-pool-capability: expected DecisionHeadGdnPoolCap." cap))
-  (with-capability-slice 'decision-head.gdn-pool cap thunk))
+  (unless (procedure? thunk)
+    (error "with-decision-head-gdn-pool-capability: expected procedure thunk" thunk))
+  (with-capability-slice +dh-gdn-pool-slice+ cap thunk))
 
 (def (dh-gdn-pool-release-slot! pool sid)
-  (invoke-capability-slice 'decision-head.gdn-pool 'release-slot! pool sid))
+  (invoke-capability-slice +dh-gdn-pool-slice+ 'release-slot! pool sid))
 
 (def (dh-gdn-pool-slot-info pool sid)
-  (invoke-capability-slice 'decision-head.gdn-pool 'slot-info pool sid))
+  (invoke-capability-slice +dh-gdn-pool-slice+ 'slot-info pool sid))
 
 (def (dh-gdn-pool-soft-slot-limit pool)
-  (invoke-capability-slice 'decision-head.gdn-pool 'soft-slot-limit pool))
+  (invoke-capability-slice +dh-gdn-pool-slice+ 'soft-slot-limit pool))
 
 (def (dh-gdn-pool-restore-slot-async! pool sid unified-floor)
-  (invoke-capability-slice 'decision-head.gdn-pool 'restore-slot-async! pool sid unified-floor))
+  (invoke-capability-slice +dh-gdn-pool-slice+ 'restore-slot-async! pool sid unified-floor))
 
 (def (dh-gdn-pool-drain-tickets! pool)
-  (invoke-capability-slice 'decision-head.gdn-pool 'drain-tickets! pool))
+  (invoke-capability-slice +dh-gdn-pool-slice+ 'drain-tickets! pool))
 
 (def (dh-gdn-pool-alloc-and-snapshot-async! pool parent-id next-tok pos)
-  (invoke-capability-slice 'decision-head.gdn-pool 'alloc-and-snapshot-async!
+  (unless (and (fixnum? pos) (fx>= pos 0))
+    (error "dh-gdn-pool-alloc-and-snapshot-async!: expected non-negative fixnum pos" pos))
+  (invoke-capability-slice +dh-gdn-pool-slice+ 'alloc-and-snapshot-async!
                            pool parent-id next-tok pos))
 
 ;; ============================================================================
@@ -174,6 +229,8 @@
        (id : :symbol)
        %gpu-program? %compile-pso! %alloc-raw-buf!
        %write-f32! %submit-tape! %wait-ticket! %read-f32!)
+  (unless (%dh-nonempty-symbol? id)
+    (error "make-decision-head-device-program-capability: expected non-empty symbol id" id))
   (let ((cap (.mix (.o provider-id:    id
                        registered?:    #t
                        gpu-program?:   %gpu-program?
@@ -185,6 +242,7 @@
                        read-f32!:      %read-f32!)
                    DecisionHeadDeviceProgramCap.)))
     (.call cap .validate!)
+    (force-object cap)
     cap))
 
 (def (decision-head-device-program-capability? x) => :boolean
@@ -193,37 +251,59 @@
 (def (register-decision-head-device-program-capability! cap)
   (unless (decision-head-device-program-capability? cap)
     (error "register-decision-head-device-program-capability!: expected DecisionHeadDeviceProgramCap." cap))
-  (register-capability-slice! 'decision-head.device-program cap))
+  (register-capability-slice! +dh-device-program-slice+ cap))
 
 (def (unregister-decision-head-device-program-capability!)
-  (unregister-capability-slice! 'decision-head.device-program))
+  (unregister-capability-slice! +dh-device-program-slice+))
 
 (def (active-decision-head-device-program-capability)
-  (active-capability-slice 'decision-head.device-program))
+  (active-capability-slice +dh-device-program-slice+))
 
 (def (with-decision-head-device-program-capability cap thunk)
   (unless (decision-head-device-program-capability? cap)
     (error "with-decision-head-device-program-capability: expected DecisionHeadDeviceProgramCap." cap))
-  (with-capability-slice 'decision-head.device-program cap thunk))
+  (unless (procedure? thunk)
+    (error "with-decision-head-device-program-capability: expected procedure thunk" thunk))
+  (with-capability-slice +dh-device-program-slice+ cap thunk))
 
 ;; Strictly fail-closed `#f` when unregistered (enables portable CPU-only mount).
 (def (dh-gpu-program? x) => :boolean
-  (predicate-capability-slice? 'decision-head.device-program 'gpu-program? x))
+  (predicate-capability-slice? +dh-device-program-slice+ 'gpu-program? x))
 
 (def (dh-gpu-prog-compile-pso! prog ksrc kname)
-  (invoke-capability-slice 'decision-head.device-program 'compile-pso! prog ksrc kname))
+  (unless (and (string? ksrc) (string? kname) (fx> (string-length kname) 0))
+    (error "dh-gpu-prog-compile-pso!: expected string ksrc and non-empty string kname" kname))
+  (invoke-capability-slice +dh-device-program-slice+ 'compile-pso! prog ksrc kname))
 
 (def (dh-gpu-prog-alloc-raw-buf! prog nbytes storage-kind)
-  (invoke-capability-slice 'decision-head.device-program 'alloc-raw-buf! prog nbytes storage-kind))
+  (unless (and (fixnum? nbytes) (fx> nbytes 0))
+    (error "dh-gpu-prog-alloc-raw-buf!: expected positive fixnum nbytes" nbytes))
+  (invoke-capability-slice +dh-device-program-slice+ 'alloc-raw-buf! prog nbytes storage-kind))
 
 (def (dh-gpu-prog-write-f32! prog buf off f32v count)
-  (invoke-capability-slice 'decision-head.device-program 'write-f32! prog buf off f32v count))
+  (unless (and (fixnum? off) (fx>= off 0) (fixnum? count) (fx> count 0))
+    (error "dh-gpu-prog-write-f32!: expected non-negative off and positive count" off count))
+  (invoke-capability-slice +dh-device-program-slice+ 'write-f32! prog buf off f32v count))
 
 (def (dh-gpu-prog-submit-tape! prog tape n-disps flags)
-  (invoke-capability-slice 'decision-head.device-program 'submit-tape! prog tape n-disps flags))
+  (unless (and (fixnum? n-disps) (fx>= n-disps 0) (fixnum? flags))
+    (error "dh-gpu-prog-submit-tape!: expected non-negative n-disps and fixnum flags" n-disps flags))
+  (invoke-capability-slice +dh-device-program-slice+ 'submit-tape! prog tape n-disps flags))
 
 (def (dh-gpu-prog-wait-ticket! prog tk)
-  (invoke-capability-slice 'decision-head.device-program 'wait-ticket! prog tk))
+  (invoke-capability-slice +dh-device-program-slice+ 'wait-ticket! prog tk))
 
 (def (dh-gpu-prog-read-f32! prog buf off out-f32v count)
-  (invoke-capability-slice 'decision-head.device-program 'read-f32! prog buf off out-f32v count))
+  (unless (and (fixnum? off) (fx>= off 0) (fixnum? count) (fx> count 0))
+    (error "dh-gpu-prog-read-f32!: expected non-negative off and positive count" off count))
+  (invoke-capability-slice +dh-device-program-slice+ 'read-f32! prog buf off out-f32v count))
+
+;; Eagerly materialize concrete capability prototypes at module load for multicore safety.
+(force-object DecisionHeadGdnPoolCap.)
+(force-object DecisionHeadDeviceProgramCap.)
+
+(def (decision-head-device-capabilities-sealed?) => :boolean
+  (and (if (.slot? DecisionHeadGdnPoolCap. 'slice-name) #t #f)
+       (if (.slot? DecisionHeadDeviceProgramCap. 'slice-name) #t #f)
+       (fx= (hash-length +dh-gdn-pool-op-arity-lut+) 6)
+       (fx= (hash-length +dh-device-program-op-arity-lut+) 7)))
