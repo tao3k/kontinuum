@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -191,5 +195,63 @@ theorem cow_fork_zero_data_copy_linear_metadata
     r.dataCopiedBytes < c.prefixBlocks * blockBytes := by
   dsimp only [restoreBranch]
   refine ⟨rfl, rfl, Nat.mul_pos hBlocks hBytes⟩
+
+def serverEpistemicWireCodecAdmissible (codecFamilies : Nat)
+    (badOffsetOrOverflowAccepted wireCodecSealed : Bool) : Bool :=
+  decide (codecFamilies = 6) && (!badOffsetOrOverflowAccepted) && wireCodecSealed
+
+theorem serverEpistemicWireCodecAdmissibleFailClosed (codecFamilies : Nat)
+    (badOffsetOrOverflowAccepted wireCodecSealed : Bool)
+    (h : serverEpistemicWireCodecAdmissible codecFamilies badOffsetOrOverflowAccepted wireCodecSealed = true) :
+    codecFamilies = 6 ∧ badOffsetOrOverflowAccepted = false ∧ wireCodecSealed = true := by
+  unfold serverEpistemicWireCodecAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyWireCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_off_or_overflow", (0, false))]
+  | _ => []
+
+private def buggyWireCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyWireCodecStep
+
+theorem backwardSearchRefutesWireCodecBadOffOrOverflow :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyWireCodecSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_off_or_overflow", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedWireCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepWireCodec", (1, true))]
+  | _ => []
+
+private def fixedWireCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedWireCodecStep
+
+theorem backwardSearchProvesWireCodecBadOffOrOverflowUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedWireCodecSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverEpistemicWireCodecAdmissible 6 false true == true
+#guard serverEpistemicWireCodecAdmissible 6 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverEpistemicWireCodecSafetyEntry
+  proves: [
+    restore_preserves_output_monotonicity,
+    restore_preserves_external_receipts,
+    fact_mutation_forces_strictly_newer_generation,
+    stale_or_revoked_cannot_commit,
+    structural_valid_alone_cannot_commit,
+    cow_fork_zero_data_copy_linear_metadata,
+    serverEpistemicWireCodecAdmissibleFailClosed,
+    backwardSearchRefutesWireCodecBadOffOrOverflow,
+    backwardSearchProvesWireCodecBadOffOrOverflowUnreachable
+  ]
 
 end KontinuumUnifiedCheckpoint

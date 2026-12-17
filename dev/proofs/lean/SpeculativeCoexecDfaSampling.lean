@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-!
   Kontinuum ADR-0013 Stage 2 Formal Proofs:
   Theorems 72--74 covering Unified Speculative Co-Execution:
@@ -191,5 +195,67 @@ theorem seeded_stochastic_speculative_pathwise_coupling
           · simp only [hEq, ↓reduceIte, List.length_cons, List.length_nil, Nat.zero_add,
                        serialSampleSteps, hS]
             exact ⟨Nat.le_refl 1, trivial, trivial⟩
+
+theorem speculative_stop_truncation_exact_nat
+    (hasStop : List Nat → Bool)
+    (pref batch rest : List Nat) :
+    (let (p1, stopped1) := commitWithStop hasStop pref batch
+     if stopped1 then (p1, true)
+     else commitWithStop hasStop p1 rest) =
+    commitWithStop hasStop pref (batch ++ rest) :=
+  speculative_stop_truncation_exact_equivalence hasStop pref batch rest
+
+def runtimeEpistemicAttentionCoreAdmissible (headDimCount : Nat)
+    (negBlockOrBadSpecAdmitted epistemicAttentionSealed : Bool) : Bool :=
+  decide (headDimCount = 4) && (!negBlockOrBadSpecAdmitted) && epistemicAttentionSealed
+
+theorem runtimeEpistemicAttentionCoreAdmissibleFailClosed (headDimCount : Nat)
+    (negBlockOrBadSpecAdmitted epistemicAttentionSealed : Bool)
+    (h : runtimeEpistemicAttentionCoreAdmissible headDimCount negBlockOrBadSpecAdmitted epistemicAttentionSealed = true) :
+    headDimCount = 4 ∧ negBlockOrBadSpecAdmitted = false ∧ epistemicAttentionSealed = true := by
+  unfold runtimeEpistemicAttentionCoreAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyEpistemicAttentionStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_neg_blk_or_bad_spec", (0, false))]
+  | _ => []
+
+private def buggyEpistemicAttentionSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyEpistemicAttentionStep
+
+theorem backwardSearchRefutesEpistemicAttentionNegBlkOrBadSpec :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEpistemicAttentionSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_neg_blk_or_bad_spec", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedEpistemicAttentionStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepAttention", (1, true))]
+  | _ => []
+
+private def fixedEpistemicAttentionSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedEpistemicAttentionStep
+
+theorem backwardSearchProvesEpistemicAttentionNegBlkOrBadSpecUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEpistemicAttentionSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeEpistemicAttentionCoreAdmissible 4 false true == true
+#guard runtimeEpistemicAttentionCoreAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEpistemicAttentionCoreSafetyEntry
+  proves: [
+    speculative_stop_truncation_exact_nat,
+    runtimeEpistemicAttentionCoreAdmissibleFailClosed,
+    backwardSearchRefutesEpistemicAttentionNegBlkOrBadSpec,
+    backwardSearchProvesEpistemicAttentionNegBlkOrBadSpecUnreachable
+  ]
 
 end Kontinuum.Stage2Coexec

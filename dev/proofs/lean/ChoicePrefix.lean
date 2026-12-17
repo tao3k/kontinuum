@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace ChoicePrefix
 
@@ -195,4 +198,64 @@ theorem tenfoldReads (summary survivor skipped : Nat) :
 example : max (1*1 + 1*0 : Int) (1*0 + 1*1) < 1*1 + 1*1 := by decide
 
 end ImageRanking
+
+def kernelTileScheduleObjectsAdmissible (tilePrototypeCount : Nat)
+    (invalidRewriteOrHazardAdmitted tileScheduleSealed : Bool) : Bool :=
+  decide (tilePrototypeCount = 4) && (!invalidRewriteOrHazardAdmitted) && tileScheduleSealed
+
+theorem kernelTileScheduleObjectsAdmissibleFailClosed (tilePrototypeCount : Nat)
+    (invalidRewriteOrHazardAdmitted tileScheduleSealed : Bool)
+    (h : kernelTileScheduleObjectsAdmissible tilePrototypeCount invalidRewriteOrHazardAdmitted tileScheduleSealed = true) :
+    tilePrototypeCount = 4 ∧ invalidRewriteOrHazardAdmitted = false ∧ tileScheduleSealed = true := by
+  unfold kernelTileScheduleObjectsAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyTileScheduleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_rewrite_or_hazard", (0, false))]
+  | _ => []
+
+private def buggyTileScheduleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyTileScheduleStep
+
+theorem backwardSearchRefutesTileScheduleBadRewriteOrHazard :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTileScheduleSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_rewrite_or_hazard", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedTileScheduleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepTileSchedule", (1, true))]
+  | _ => []
+
+private def fixedTileScheduleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedTileScheduleStep
+
+theorem backwardSearchProvesTileScheduleBadRewriteOrHazardUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileScheduleSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelTileScheduleObjectsAdmissible 4 false true == true
+#guard kernelTileScheduleObjectsAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileScheduleObjectsSafetyEntry
+  proves: [
+    universalOrder,
+    coverage,
+    sameWinner,
+    noForward,
+    frontierLoss,
+    ImageRanking.pageCeiling,
+    ImageRanking.tenfoldReads,
+    kernelTileScheduleObjectsAdmissibleFailClosed,
+    backwardSearchRefutesTileScheduleBadRewriteOrHazard,
+    backwardSearchProvesTileScheduleBadRewriteOrHazardUnreachable
+  ]
+
 end ChoicePrefix

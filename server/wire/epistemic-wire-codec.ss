@@ -16,17 +16,20 @@
 ;;;     into immutable `still` byte-slice plans with compile-time unrolled `0 B/op` encoders!
 ;;;   - Strictly ZERO direct C/FFI imports.
 
-(declare (not safe))
+(declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/interface
         :std/sync/atomic
         :std/list/walist
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/codec/objects)
 
 (export
   make-epistemic-wire-scratch-u8
+  epistemic-wire-offset-valid?
+  epistemic-wire-ring-slot-bounds-valid?
+  epistemic-wire-codec-sealed?
   build-epistemic-short-circuit-openai-walist
   ;; Native `:std/interface` Unboxed Live Streaming SSE Encoder (`0 B/op`, `0 GC`)
   (interface-out SseEncoderIface)
@@ -91,7 +94,18 @@
 ;; -------------------------------------------------------------------------
 
 (def (make-epistemic-wire-scratch-u8 (cap : :fixnum := 4096)) => :u8vector
+  (unless (fx> cap 0)
+    (error "make-epistemic-wire-scratch-u8: capacity must be positive" cap))
   (make-still-wire-scratch-u8 cap))
+
+(def (epistemic-wire-offset-valid? (dst : :u8vector) (off : :fixnum)) => :boolean
+  (and (fx>= off 0) (fx<= off (u8vector-length dst))))
+
+(def (epistemic-wire-ring-slot-bounds-valid? (ring : still-wire-ring) (idx : :fixnum) (len : :fixnum)) => :boolean
+  (and (fx>= idx -1)
+       (fx< idx (still-wire-ring-slot-count ring))
+       (fx>= len 0)
+       (fx<= len (still-wire-ring-slot-bytes ring))))
 
 (def (%build-kont-meta-walist dram-avoided slot graduated? wep gen)
   (walist
@@ -253,9 +267,11 @@
                                                 (created-s : :fixnum) (dram-avoided : :fixnum)
                                                 (slot : :fixnum) (graduated? : :boolean)
                                                 (wep : :fixnum) (gen : :fixnum)) => :fixnum
-  (if is-chat?
-    (openai-chat-json-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)
-    (openai-text-json-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)))
+  (if (not (epistemic-wire-offset-valid? dst off))
+    -1
+    (if is-chat?
+      (openai-chat-json-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)
+      (openai-text-json-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen))))
 
 (def (encode-epistemic-short-circuit-json-u8 (req-id : :string) (model-name : :string)
                                              (is-chat? : :boolean) (answer-text : :string)
@@ -272,9 +288,11 @@
                                                (created-s : :fixnum) (dram-avoided : :fixnum)
                                                (slot : :fixnum) (graduated? : :boolean)
                                                (wep : :fixnum) (gen : :fixnum)) => :fixnum
-  (if is-chat?
-    (openai-chat-sse-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)
-    (openai-text-sse-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)))
+  (if (not (epistemic-wire-offset-valid? dst off))
+    -1
+    (if is-chat?
+      (openai-chat-sse-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen)
+      (openai-text-sse-encode-into! dst off req-id model-name answer-text created-s dram-avoided slot graduated? wep gen))))
 
 (def (encode-epistemic-short-circuit-sse-u8 (req-id : :string) (model-name : :string)
                                             (is-chat? : :boolean) (answer-text : :string)
@@ -288,7 +306,9 @@
 (def (encode-openai-error-json-into! (dst : :u8vector) (off : :fixnum)
                                      (message : :string) (err-type : :string)
                                      (code : :string)) => :fixnum
-  (openai-error-json-encode-into! dst off message err-type code))
+  (if (not (epistemic-wire-offset-valid? dst off))
+    -1
+    (openai-error-json-encode-into! dst off message err-type code)))
 
 (def (encode-openai-error-json-u8 (message : :string) (err-type : :string)
                                   (code : :string)) => :u8vector
@@ -297,7 +317,9 @@
 (def (encode-openai-model-list-json-into! (dst : :u8vector) (off : :fixnum)
                                           (model-id : :string) (created-s : :fixnum)
                                           (owned-by : :string)) => :fixnum
-  (openai-model-list-json-encode-into! dst off model-id created-s owned-by))
+  (if (not (epistemic-wire-offset-valid? dst off))
+    -1
+    (openai-model-list-json-encode-into! dst off model-id created-s owned-by)))
 
 (def (encode-openai-model-list-json-u8 (model-id : :string) (created-s : :fixnum)
                                        (owned-by : :string)) => :u8vector
@@ -398,13 +420,15 @@
                                      (mounted? : :boolean) (win-idx : :fixnum)
                                      (prob-bp : :fixnum) (win-lbl : :string)
                                      (sid : :string) (proj-mode : :string)) => :fixnum
-  (if is-chat?
-    (decision-hit-chat-json-encode-into!
-      dst off req-id model-name winner-text created-s wep pol cone
-      hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)
-    (decision-hit-text-json-encode-into!
-      dst off req-id model-name winner-text created-s wep pol cone
-      hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)))
+  (if (not (epistemic-wire-offset-valid? dst off))
+    -1
+    (if is-chat?
+      (decision-hit-chat-json-encode-into!
+        dst off req-id model-name winner-text created-s wep pol cone
+        hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)
+      (decision-hit-text-json-encode-into!
+        dst off req-id model-name winner-text created-s wep pol cone
+        hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode))))
 
 ;; Exclusively borrows a wire-ring slot via `still-wire-ring-try-borrow-slot!`
 ;; (or falls back to a private buffer with `idx = -1` when saturated).
@@ -465,24 +489,36 @@
 (def +sse-done-still-u8+      (##still-copy (string->utf8 "data: [DONE]\n\n")))
 (def +sse-keepalive-still-u8+ (##still-copy (string->utf8 ": keepalive\n\n")))
 
+(def (%sse-chunk-walist obj req-id created-s model-name choice)
+  (list
+    (walist
+      (if model-name
+        (list (cons "id" req-id) (cons "object" obj) (cons "created" created-s)
+              (cons "model" model-name) (cons "choices" (list choice)))
+        (list (cons "id" req-id) (cons "object" obj) (cons "created" created-s)
+              (cons "choices" (list choice)))))))
+
+(def (%sse-tool-hdr-choice choice-idx tool-idx tool-id fn-name include-role?)
+  (let ((tc (list (walist
+                    (list (cons "index" tool-idx) (cons "id" tool-id) (cons "type" "function")
+                          (cons "function" (walist (list (cons "name" fn-name) (cons "arguments" "")))))))))
+    (walist
+      (list (cons "index" choice-idx)
+            (cons "delta" (walist (if include-role?
+                                    (list (cons "role" "assistant") (cons "content" #!void) (cons "tool_calls" tc))
+                                    (list (cons "tool_calls" tc)))))
+            (cons "finish_reason" #!void)))))
+
 (defstaged-json-codec live-chat-sse-delta
   format: 'sse
   include-done?: #f
   slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (piece :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "chat.completion.chunk")
-                (cons "created" (s 'created-s))
-                (cons "model"   (s 'model-name))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index"         (s 'choice-idx))
-                                (cons "delta"         (walist (list (cons "content" (s 'piece)))))
-                                (cons "finish_reason" #!void))))))))))
+      (%sse-chunk-walist "chat.completion.chunk" (s 'req-id) (s 'created-s) (s 'model-name)
+        (walist (list (cons "index" (s 'choice-idx))
+                      (cons "delta" (walist (list (cons "content" (s 'piece)))))
+                      (cons "finish_reason" #!void))))))
 
 (defstaged-json-codec live-chat-sse-delta-nomodel
   format: 'sse
@@ -490,17 +526,10 @@
   slots: ((req-id :str) (created-s :fx) (choice-idx :fx) (piece :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "chat.completion.chunk")
-                (cons "created" (s 'created-s))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index"         (s 'choice-idx))
-                                (cons "delta"         (walist (list (cons "content" (s 'piece)))))
-                                (cons "finish_reason" #!void))))))))))
+      (%sse-chunk-walist "chat.completion.chunk" (s 'req-id) (s 'created-s) #f
+        (walist (list (cons "index" (s 'choice-idx))
+                      (cons "delta" (walist (list (cons "content" (s 'piece)))))
+                      (cons "finish_reason" #!void))))))
 
 (defstaged-json-codec live-text-sse-delta
   format: 'sse
@@ -508,18 +537,8 @@
   slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (piece :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "text_completion")
-                (cons "created" (s 'created-s))
-                (cons "model"   (s 'model-name))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index"         (s 'choice-idx))
-                                (cons "text"          (s 'piece))
-                                (cons "finish_reason" #!void))))))))))
+      (%sse-chunk-walist "text_completion" (s 'req-id) (s 'created-s) (s 'model-name)
+        (walist (list (cons "index" (s 'choice-idx)) (cons "text" (s 'piece)) (cons "finish_reason" #!void))))))
 
 (defstaged-json-codec live-text-sse-delta-nomodel
   format: 'sse
@@ -527,17 +546,8 @@
   slots: ((req-id :str) (created-s :fx) (choice-idx :fx) (piece :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "text_completion")
-                (cons "created" (s 'created-s))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index"         (s 'choice-idx))
-                                (cons "text"          (s 'piece))
-                                (cons "finish_reason" #!void))))))))))
+      (%sse-chunk-walist "text_completion" (s 'req-id) (s 'created-s) #f
+        (walist (list (cons "index" (s 'choice-idx)) (cons "text" (s 'piece)) (cons "finish_reason" #!void))))))
 
 (defstaged-json-codec live-tool-hdr-first-sse
   format: 'sse
@@ -546,31 +556,8 @@
           (tool-idx :fx) (tool-id :str) (fn-name :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "chat.completion.chunk")
-                (cons "created" (s 'created-s))
-                (cons "model"   (s 'model-name))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index" (s 'choice-idx))
-                                (cons "delta"
-                                      (walist
-                                        (list (cons "role"    "assistant")
-                                              (cons "content" #!void)
-                                              (cons "tool_calls"
-                                                    (list
-                                                      (walist
-                                                        (list (cons "index" (s 'tool-idx))
-                                                              (cons "id"    (s 'tool-id))
-                                                              (cons "type"  "function")
-                                                              (cons "function"
-                                                                    (walist
-                                                                      (list (cons "name"      (s 'fn-name))
-                                                                            (cons "arguments" "")))))))))))
-                                (cons "finish_reason" #!void))))))))))
+      (%sse-chunk-walist "chat.completion.chunk" (s 'req-id) (s 'created-s) (s 'model-name)
+        (%sse-tool-hdr-choice (s 'choice-idx) (s 'tool-idx) (s 'tool-id) (s 'fn-name) #t))))
 
 (defstaged-json-codec live-tool-hdr-next-sse
   format: 'sse
@@ -579,29 +566,8 @@
           (tool-idx :fx) (tool-id :str) (fn-name :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "chat.completion.chunk")
-                (cons "created" (s 'created-s))
-                (cons "model"   (s 'model-name))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index" (s 'choice-idx))
-                                (cons "delta"
-                                      (walist
-                                        (list (cons "tool_calls"
-                                                    (list
-                                                      (walist
-                                                        (list (cons "index" (s 'tool-idx))
-                                                              (cons "id"    (s 'tool-id))
-                                                              (cons "type"  "function")
-                                                              (cons "function"
-                                                                    (walist
-                                                                      (list (cons "name"      (s 'fn-name))
-                                                                            (cons "arguments" "")))))))))))
-                                (cons "finish_reason" #!void))))))))))
+      (%sse-chunk-walist "chat.completion.chunk" (s 'req-id) (s 'created-s) (s 'model-name)
+        (%sse-tool-hdr-choice (s 'choice-idx) (s 'tool-idx) (s 'tool-id) (s 'fn-name) #f))))
 
 (defstaged-json-codec live-tool-arg-sse
   format: 'sse
@@ -610,26 +576,14 @@
           (tool-idx :fx) (arg-seg :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "chat.completion.chunk")
-                (cons "created" (s 'created-s))
-                (cons "model"   (s 'model-name))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index" (s 'choice-idx))
-                                (cons "delta"
-                                      (walist
-                                        (list (cons "tool_calls"
-                                                    (list
-                                                      (walist
-                                                        (list (cons "index" (s 'tool-idx))
-                                                              (cons "function"
-                                                                    (walist
-                                                                      (list (cons "arguments" (s 'arg-seg))))))))))))
-                                (cons "finish_reason" #!void))))))))))
+      (%sse-chunk-walist "chat.completion.chunk" (s 'req-id) (s 'created-s) (s 'model-name)
+        (walist (list (cons "index" (s 'choice-idx))
+                      (cons "delta"
+                            (walist (list (cons "tool_calls"
+                                                (list (walist (list (cons "index" (s 'tool-idx))
+                                                                    (cons "function"
+                                                                          (walist (list (cons "arguments" (s 'arg-seg))))))))))))
+                      (cons "finish_reason" #!void))))))
 
 (defstaged-json-codec live-chat-meta-simple-sse
   format: 'sse
@@ -637,18 +591,8 @@
   slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (reason :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "chat.completion.chunk")
-                (cons "created" (s 'created-s))
-                (cons "model"   (s 'model-name))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index"         (s 'choice-idx))
-                                (cons "delta"         (walist '()))
-                                (cons "finish_reason" (s 'reason)))))))))))
+      (%sse-chunk-walist "chat.completion.chunk" (s 'req-id) (s 'created-s) (s 'model-name)
+        (walist (list (cons "index" (s 'choice-idx)) (cons "delta" (walist '())) (cons "finish_reason" (s 'reason)))))))
 
 (defstaged-json-codec live-text-meta-simple-sse
   format: 'sse
@@ -656,18 +600,8 @@
   slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (reason :str))
   schema:
     (lambda (s)
-      (list
-        (walist
-          (list (cons "id"      (s 'req-id))
-                (cons "object"  "text_completion")
-                (cons "created" (s 'created-s))
-                (cons "model"   (s 'model-name))
-                (cons "choices"
-                      (list
-                        (walist
-                          (list (cons "index"         (s 'choice-idx))
-                                (cons "text"          "")
-                                (cons "finish_reason" (s 'reason)))))))))))
+      (%sse-chunk-walist "text_completion" (s 'req-id) (s 'created-s) (s 'model-name)
+        (walist (list (cons "index" (s 'choice-idx)) (cons "text" "") (cons "finish_reason" (s 'reason)))))))
 
 (def default-sse-wire-ring
   (still-wire-ring-create 32 8192))
@@ -676,13 +610,15 @@
                                   (is-chat? : :boolean) (req-id : :string)
                                   (created-s : :fixnum) model-name
                                   (choice-idx : :fixnum) (piece : :string)) => :fixnum
-  (if (string? model-name)
-    (if is-chat?
-      (live-chat-sse-delta-encode-into! dst off req-id created-s (:- model-name :string) choice-idx piece)
-      (live-text-sse-delta-encode-into! dst off req-id created-s (:- model-name :string) choice-idx piece))
-    (if is-chat?
-      (live-chat-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece)
-      (live-text-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece))))
+  (if (or (not (epistemic-wire-offset-valid? dst off)) (fx< choice-idx 0))
+    -1
+    (if (string? model-name)
+      (if is-chat?
+        (live-chat-sse-delta-encode-into! dst off req-id created-s (:- model-name :string) choice-idx piece)
+        (live-text-sse-delta-encode-into! dst off req-id created-s (:- model-name :string) choice-idx piece))
+      (if is-chat?
+        (live-chat-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece)
+        (live-text-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece)))))
 
 (def (encode-sse-delta-u8 (is-chat? : :boolean) (req-id : :string)
                                (created-s : :fixnum) model-name
@@ -700,9 +636,11 @@
                                      (model-name : :string) (choice-idx : :fixnum)
                                      (tool-idx : :fixnum) (tool-id : :string)
                                      (fn-name : :string)) => :fixnum
-  (if (fx= tool-idx 0)
-    (live-tool-hdr-first-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)
-    (live-tool-hdr-next-sse-encode-into!  dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
+  (if (or (not (epistemic-wire-offset-valid? dst off)) (fx< choice-idx 0) (fx< tool-idx 0))
+    -1
+    (if (fx= tool-idx 0)
+      (live-tool-hdr-first-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)
+      (live-tool-hdr-next-sse-encode-into!  dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name))))
 
 (def (encode-sse-tool-hdr-u8 (req-id : :string) (created-s : :fixnum)
                                   (model-name : :string) (choice-idx : :fixnum)
@@ -716,7 +654,9 @@
                                      (req-id : :string) (created-s : :fixnum)
                                      (model-name : :string) (choice-idx : :fixnum)
                                      (tool-idx : :fixnum) (arg-seg : :string)) => :fixnum
-  (live-tool-arg-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg))
+  (if (or (not (epistemic-wire-offset-valid? dst off)) (fx< choice-idx 0) (fx< tool-idx 0))
+    -1
+    (live-tool-arg-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg)))
 
 (def (encode-sse-tool-arg-u8 (req-id : :string) (created-s : :fixnum)
                                   (model-name : :string) (choice-idx : :fixnum)
@@ -727,9 +667,11 @@
                                         (is-chat? : :boolean) (req-id : :string)
                                         (created-s : :fixnum) (model-name : :string)
                                         (choice-idx : :fixnum) (reason : :string)) => :fixnum
-  (if is-chat?
-    (live-chat-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason)
-    (live-text-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason)))
+  (if (or (not (epistemic-wire-offset-valid? dst off)) (fx< choice-idx 0))
+    -1
+    (if is-chat?
+      (live-chat-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason)
+      (live-text-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason))))
 
 (def (encode-sse-meta-simple-u8 (is-chat? : :boolean) (req-id : :string)
                                      (created-s : :fixnum) (model-name : :string)
@@ -776,12 +718,16 @@
                                    (is-chat? : :boolean) (req-id : :string)
                                    (created-s : :fixnum) model-name
                                    (choice-idx : :fixnum) (piece : :string)) => :fixnum
-  (using (enc default-sse-encoder :- SseEncoderIface)
-    (let lp ((i 0) (acc 0))
-      (if (fx>= i iters)
-        acc
-        (lp (fx+ i 1)
-            (fx+ acc (enc.encode-delta-into! buf 0 is-chat? req-id created-s model-name choice-idx piece)))))))
+  (if (or (fx< iters 0) (fx< choice-idx 0))
+    -1
+    (using (enc default-sse-encoder :- SseEncoderIface)
+      (let lp ((i 0) (acc 0))
+        (if (fx>= i iters)
+          acc
+          (let ((n (enc.encode-delta-into! buf 0 is-chat? req-id created-s model-name choice-idx piece)))
+            (if (fx< n 0)
+              -1
+              (lp (fx+ i 1) (fx+ acc n)))))))))
 
 (.def (SseWireCodecEngine. self [AlgorithmEngineBase.])
   feature-name:        'live-sse-zero-alloc-wire-codec
@@ -789,3 +735,14 @@
   zero-ulp-exact?:     #t
   encoder:             default-sse-encoder
   wire-ring:           default-sse-wire-ring)
+
+(def (epistemic-wire-codec-sealed?) => :boolean
+  (and (u8vector? +sse-done-still-u8+)
+       (fx= (u8vector-length +sse-done-still-u8+) 14)
+       (u8vector? +sse-keepalive-still-u8+)
+       (still-wire-ring? default-decision-hit-wire-ring)
+       (still-wire-ring? default-sse-wire-ring)
+       (epistemic-wire-ring-slot-bounds-valid? default-decision-hit-wire-ring 0 128)
+       (not (epistemic-wire-ring-slot-bounds-valid? default-decision-hit-wire-ring 0 -1))))
+
+(force-object SseWireCodecEngine.)

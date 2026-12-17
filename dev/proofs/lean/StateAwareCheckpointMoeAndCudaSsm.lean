@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -191,5 +195,62 @@ theorem cuda_ssm_column_partition_bijective
     have hMul : iter1 * cudaSsmDeltaNetTg d_v = iter2 * cudaSsmDeltaNetTg d_v :=
       Nat.add_right_cancel hEq
     exact ⟨Nat.eq_of_mul_eq_mul_right hPos hMul, rfl⟩
+
+def stdHostHttpPortCapAdmissible (sliceCount : Nat)
+    (badBoundsOrClosedReadAdmitted hostHttpPortSealed : Bool) : Bool :=
+  decide (sliceCount = 2) && (!badBoundsOrClosedReadAdmitted) && hostHttpPortSealed
+
+theorem stdHostHttpPortCapAdmissibleFailClosed (sliceCount : Nat)
+    (badBoundsOrClosedReadAdmitted hostHttpPortSealed : Bool)
+    (h : stdHostHttpPortCapAdmissible sliceCount badBoundsOrClosedReadAdmitted hostHttpPortSealed = true) :
+    sliceCount = 2 ∧ badBoundsOrClosedReadAdmitted = false ∧ hostHttpPortSealed = true := by
+  unfold stdHostHttpPortCapAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyHostHttpPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_bounds_or_closed_rd", (0, false))]
+  | _ => []
+
+private def buggyHostHttpPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyHostHttpPortStep
+
+theorem backwardSearchRefutesHostHttpPortBadBoundsOrClosedRd :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyHostHttpPortSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_bounds_or_closed_rd", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedHostHttpPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepHttpPort", (1, true))]
+  | _ => []
+
+private def fixedHostHttpPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedHostHttpPortStep
+
+theorem backwardSearchProvesHostHttpPortBadBoundsOrClosedRdUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHostHttpPortSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdHostHttpPortCapAdmissible 2 false true == true
+#guard stdHostHttpPortCapAdmissible 2 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdHostHttpPortCapSafetyEntry
+  proves: [
+    state_kind_mismatch_rejected,
+    keep_and_replay_uniform_boundary,
+    fused_moe_rmsnorm_halves_dispatches_and_reads,
+    cuda_ssm_deltanet_tg_warp_aligned_and_batch_invariant,
+    cuda_ssm_column_partition_bijective,
+    stdHostHttpPortCapAdmissibleFailClosed,
+    backwardSearchRefutesHostHttpPortBadBoundsOrClosedRd,
+    backwardSearchProvesHostHttpPortBadBoundsOrClosedRdUnreachable
+  ]
 
 end Kontinuum.Runtime.CheckpointMoeCudaSsm

@@ -66,10 +66,13 @@
         quorum-cross-tenant-drops
         quorum-defederated-drops
         quorum-tamper-drops
-        quorum-consensus-evolve-from-telemetry!)
+        quorum-consensus-evolve-from-telemetry!
+        quorum-policy-invariants-valid?
+        quorum-threshold-satisfied?
+        epoch-quorum-consensus-sealed?)
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@)
+        (only-in :clan/poo/object .def .o .@ force-object)
         :std/string/utf8
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
@@ -84,30 +87,40 @@
         :tao3k/kontinuum/reasoning/evolution/disagg-cluster
         :tao3k/kontinuum/reasoning/evolution/lineage-replay-guard)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 ;; ============================================================================
 ;; 1. Helpers & Canonical 128-Bit Quorum Digest Construction
 ;; ============================================================================
 
 (def %quorum-genesis-seal "quorum-genesis-00000000000000000000000000000000")
 
-(def (%non-empty-str? s)
-  (and (string? s) (> (string-length s) 0)))
+(def (%non-empty-str? s) => :boolean
+  (and (string? s) (fx> (string-length s) 0)))
 
 (def (%list-has-str? xs target)
   (let lp ((cur xs))
     (cond
      ((null? cur) #f)
-     ((equal? (car cur) target) #t)
+     ((string=? (car cur) target) #t)
      (else (lp (cdr cur))))))
 
 (def (%dedup-strings xs)
-  (let lp ((cur xs) (acc '()))
-    (cond
-     ((null? cur) (reverse acc))
-     ((or (not (%non-empty-str? (car cur)))
-          (%list-has-str? acc (car cur)))
-      (lp (cdr cur) acc))
-     (else (lp (cdr cur) (cons (car cur) acc))))))
+  (let ((seen (make-hash-table)))
+    (let lp ((cur xs) (acc '()))
+      (cond
+       ((null? cur) (reverse acc))
+       ((or (not (%non-empty-str? (car cur)))
+            (hash-get seen (car cur)))
+        (lp (cdr cur) acc))
+       (else
+        (hash-put! seen (car cur) #t)
+        (lp (cdr cur) (cons (car cur) acc)))))))
+
+(def (%strings->set xs)
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (s) (hash-put! ht s #t)) xs)
+    ht))
 
 (def (%sort-strings xs)
   (list-sort string<? xs))
@@ -208,70 +221,61 @@
 ;; ============================================================================
 
 (def QuorumAttestationEntry
-  (Record
-    tenant_id:            [String]
-    epoch:                [Integer]
-    validator_did:        [String]
-    validator_subcluster: [String]
-    checkpoint_digest:    [String]
-    prev_digest:          [String]
-    attestation_digest:   [String]))
+  (Record tenant_id: [String] epoch: [Integer] validator_did: [String]
+          validator_subcluster: [String] checkpoint_digest: [String]
+          prev_digest: [String] attestation_digest: [String]))
 
 (def QuorumAttestationDecision
-  (Record
-    ok:                     [Bool]
-    tenant_id:              [String]
-    epoch:                  [Integer]
-    validator_did:          [String]
-    attestations_collected: [Integer]
-    quorum_reached:         [Bool]
-    equivocation_detected:  [Bool]
-    byzantine_contained:    [Bool]
-    rollback_bytes:         [Integer]
-    reason:                 [String]))
+  (Record ok: [Bool] tenant_id: [String] epoch: [Integer] validator_did: [String]
+          attestations_collected: [Integer] quorum_reached: [Bool]
+          equivocation_detected: [Bool] byzantine_contained: [Bool]
+          rollback_bytes: [Integer] reason: [String]))
 
 (def QuorumEpochSeal
-  (Record
-    ok:                [Bool]
-    seal_id:           [String]
-    tenant_id:         [String]
-    epoch:             [Integer]
-    checkpoint_digest: [String]
-    prev_seal_digest:  [String]
-    seal_digest:       [String]
-    quorum_count:      [Integer]
-    eligible_count:    [Integer]
-    quorum_pct:        [Integer]
-    attestor_dids:     [(List String)]
-    rollback_bytes:    [Integer]
-    reason:            [String]))
+  (Record ok: [Bool] seal_id: [String] tenant_id: [String] epoch: [Integer]
+          checkpoint_digest: [String] prev_seal_digest: [String] seal_digest: [String]
+          quorum_count: [Integer] eligible_count: [Integer] quorum_pct: [Integer]
+          attestor_dids: [(List String)] rollback_bytes: [Integer] reason: [String]))
 
 (def QuorumSealAuditReport
-  (Record
-    ok:              [Bool]
-    seal_id:         [String]
-    tenant_id:       [String]
-    epoch:           [Integer]
-    seal_verified:   [Bool]
-    tamper_detected: [Bool]
-    quorum_count:    [Integer]
-    quorum_pct:      [Integer]
-    rollback_bytes:  [Integer]
-    reason:          [String]))
+  (Record ok: [Bool] seal_id: [String] tenant_id: [String] epoch: [Integer]
+          seal_verified: [Bool] tamper_detected: [Bool]
+          quorum_count: [Integer] quorum_pct: [Integer]
+          rollback_bytes: [Integer] reason: [String]))
 
 (def QuorumConsensusEvolutionSummary
-  (Record
-    ok:                  [Bool]
-    quorum_policy_name:  [String]
-    quorum_speedup_milli:[Integer]
-    sealed_rejects:      [Integer]
-    rollback_bytes:      [Integer]
-    wire_sync_promoted:  [Integer]
-    reason:              [String]))
+  (Record ok: [Bool] quorum_policy_name: [String] quorum_speedup_milli: [Integer]
+          sealed_rejects: [Integer] rollback_bytes: [Integer]
+          wire_sync_promoted: [Integer] reason: [String]))
 
 ;; ============================================================================
 ;; 4. Domain 15 Declarative Evolution Runner
 ;; ============================================================================
+
+(def (quorum-policy-invariants-valid? pol) => :boolean
+  (and pol
+       (fixnum? (.@ pol quorum_min_attestors)) (fx>= (.@ pol quorum_min_attestors) 1)
+       (fixnum? (.@ pol quorum_threshold_pct)) (fx>= (.@ pol quorum_threshold_pct) 51) (fx<= (.@ pol quorum_threshold_pct) 100)
+       (fixnum? (.@ pol max_epoch_skew)) (fx>= (.@ pol max_epoch_skew) 1)
+       (fixnum? (.@ pol equivocation_ban_penalty)) (fx>= (.@ pol equivocation_ban_penalty) 1)
+       (fixnum? (.@ pol seal_window_epochs)) (fx>= (.@ pol seal_window_epochs) 1)
+       (eq? (.@ pol require_mtls_quorum_transport) #t)
+       (eq? (.@ pol require_ucan_validator_authority) #t)
+       (eq? (.@ pol require_distinct_attestors) #t)
+       (eq? (.@ pol forbid_equivocating_validator) #t)
+       (eq? (.@ pol forbid_sub_quorum_finalization) #t)
+       (eq? (.@ pol forbid_quarantined_attestor) #t)
+       (eq? (.@ pol forbid_defederated_foreign_attestation) #t)
+       (eq? (.@ pol forbid_cross_tenant_seal_bleed) #t)
+       (fx= (.@ pol require_parity_pct) 100)
+       (fx<= (.@ pol max_phys_mb) 512)))
+
+(def (quorum-threshold-satisfied? (qcnt : :fixnum) (ecnt : :fixnum)
+                                  (min-att : :fixnum) (thresh-pct : :fixnum)) => :boolean
+  (and (fx> ecnt 0) (fx>= qcnt 0) (fx<= qcnt ecnt)
+       (fx>= min-att 1) (fx>= thresh-pct 51) (fx<= thresh-pct 100)
+       (fx>= qcnt min-att)
+       (fx>= (fxquotient (fx* qcnt 100) ecnt) thresh-pct)))
 
 (def (evolution-evolve-epoch-quorum-consensus-policy!
        snapshot-path:         (snap-path (runtime-scratch-path "epoch_quorum_consensus_policy.json"))
@@ -280,10 +284,10 @@
        seals-finalized:       (fin-n 2)
        tampers-blocked:       (tamp-n 1))
   (let* ((target-min  3)
-         (target-pct  (if (>= equiv-n 1) 75 67))
-         (target-skew (if (>= tamp-n 1) 2 3))
-         (target-pen  (if (>= equiv-n 1) 540 500))
-         (target-win  (if (>= fin-n 2) 6 6))
+         (target-pct  (if (fx>= equiv-n 1) 75 67))
+         (target-skew (if (fx>= tamp-n 1) 2 3))
+         (target-pen  (if (fx>= equiv-n 1) 540 500))
+         (target-win  (if (fx>= fin-n 2) 6 5))
          (oracle!
           (lambda (cand)
             (let* ((min-att (.@ cand quorum_min_attestors))
@@ -291,25 +295,15 @@
                    (skew    (.@ cand max_epoch_skew))
                    (pen     (.@ cand equivocation_ban_penalty))
                    (win     (.@ cand seal_window_epochs))
-                   (inv-ok?
-                    (and (.@ cand require_mtls_quorum_transport)
-                         (.@ cand require_ucan_validator_authority)
-                         (.@ cand require_distinct_attestors)
-                         (.@ cand forbid_equivocating_validator)
-                         (.@ cand forbid_sub_quorum_finalization)
-                         (.@ cand forbid_quarantined_attestor)
-                         (.@ cand forbid_defederated_foreign_attestation)
-                         (.@ cand forbid_cross_tenant_seal_bleed)
-                         (= (.@ cand require_parity_pct) 100)
-                         (<= (.@ cand max_phys_mb) 512)))
-                   (pen-min  (* (abs (- min-att target-min)) 160))
-                   (pen-pct  (* (abs (- pct target-pct)) 30))
-                   (pen-skew (* (abs (- skew target-skew)) 95))
-                   (pen-ban  (quotient (* (abs (- pen target-pen)) 4) 5))
-                   (pen-win  (* (abs (- win target-win)) 50))
-                   (speedup  (max 1050 (- 2680 pen-min pen-pct pen-skew pen-ban pen-win)))
-                   (accept   (max 90 (min 99 (- 99 (quotient (+ pen-min pen-pct) 260)))))
-                   (score    (+ speedup (* accept 4))))
+                   (inv-ok? (quorum-policy-invariants-valid? cand))
+                   (pen-min  (fx* (fxabs (fx- min-att target-min)) 160))
+                   (pen-pct  (fx* (fxabs (fx- pct target-pct)) 30))
+                   (pen-skew (fx* (fxabs (fx- skew target-skew)) 95))
+                   (pen-ban  (fxquotient (fx* (fxabs (fx- pen target-pen)) 4) 5))
+                   (pen-win  (fx* (fxabs (fx- win target-win)) 50))
+                   (speedup  (fxmax 1050 (fx- 2680 (fx+ pen-min pen-pct pen-skew pen-ban pen-win))))
+                   (accept   (fxmax 90 (fxmin 99 (fx- 99 (fxquotient (fx+ pen-min pen-pct) 260)))))
+                   (score    (fx+ speedup (fx* accept 4))))
               (.o score_milli:   score
                   speedup_milli: speedup
                   accept_pct:    accept
@@ -332,22 +326,25 @@
 
 (defstruct %epoch-quorum-coordinator
   (mu host overlay ledger wire-node local-subcluster policy-box
-   tenant-validators tenant-last-epoch tenant-last-seal
+   tenant-validators tenant-validator-sets tenant-last-epoch tenant-last-seal
    pending-attestations finalized-seals equivocators
    attestations-acc-box seals-finalized-box seals-verified-box
    equivocations-box sub-quorum-drops-box skew-drops-box
    duplicate-drops-box quarantine-drops-box cross-tenant-drops-box
    defederated-drops-box tamper-drops-box)
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
 (def (epoch-quorum-coordinator? x) (%epoch-quorum-coordinator? x))
 
 (def (make-epoch-quorum-coordinator host overlay ledger wire-node
                                     local-subcluster: (subc "cluster-alpha")
                                     policy: (pol EvolvableEpochQuorumConsensusPolicy.))
+  (unless (quorum-policy-invariants-valid? pol)
+    (error "make-epoch-quorum-coordinator: invalid quorum policy invariants"))
   (make-%epoch-quorum-coordinator
     (make-completion-fifo-gate 'epoch-quorum-coordinator) host overlay ledger wire-node subc (make-atomic-box pol)
-    (make-hash-table) (make-hash-table) (make-hash-table)
+    (make-hash-table) (make-hash-table) (make-hash-table) (make-hash-table)
     (make-hash-table) (make-hash-table) (make-hash-table)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
@@ -356,6 +353,8 @@
   (atomic-box-ref (%epoch-quorum-coordinator-policy-box c) (memory-order acquire)))
 
 (def (quorum-coordinator-set-policy! c pol)
+  (unless (quorum-policy-invariants-valid? pol)
+    (error "quorum-coordinator-set-policy!: policy violates sealed quorum invariants"))
   (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
     (atomic-box-set! (%epoch-quorum-coordinator-policy-box c) pol (memory-order release))))
 
@@ -381,14 +380,18 @@
     (or (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid) 0)))
 
 (def (quorum-register-tenant-validators! c tid validator-dids)
-  (let ((clean (%dedup-strings validator-dids)))
-    (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
-      (hash-put! (%epoch-quorum-coordinator-tenant-validators c) tid clean)
-      (unless (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid)
-        (hash-put! (%epoch-quorum-coordinator-tenant-last-epoch c) tid 0))
-      (unless (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) tid)
-        (hash-put! (%epoch-quorum-coordinator-tenant-last-seal c) tid %quorum-genesis-seal))
-      (length clean))))
+  (if (not (%non-empty-str? tid))
+    0
+    (let* ((clean (%dedup-strings validator-dids))
+           (vset  (%strings->set clean)))
+      (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+        (hash-put! (%epoch-quorum-coordinator-tenant-validators c) tid clean)
+        (hash-put! (%epoch-quorum-coordinator-tenant-validator-sets c) tid vset)
+        (unless (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid)
+          (hash-put! (%epoch-quorum-coordinator-tenant-last-epoch c) tid 0))
+        (unless (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) tid)
+          (hash-put! (%epoch-quorum-coordinator-tenant-last-seal c) tid %quorum-genesis-seal))
+        (length clean)))))
 
 (def (%inc-box! b) (atomic-fxbox-fetch-add! b 1 (memory-order relaxed)))
 
@@ -413,18 +416,21 @@
       (%host-disconnect-peer! host vdid))
     #t))
 
-(def (%count-valid-matching-attestors c entries ckpt-dig authorized)
-  (let lp ((xs entries) (seen '()))
-    (if (null? xs)
-      seen
-      (let* ((e    (car xs))
-             (vdid (.@ e validator_did)))
-        (if (and (string=? (.@ e checkpoint_digest) ckpt-dig)
-                 (%list-has-str? authorized vdid)
-                 (not (%validator-compromised? c vdid))
-                 (not (%list-has-str? seen vdid)))
-          (lp (cdr xs) (cons vdid seen))
-          (lp (cdr xs) seen))))))
+(def (%count-valid-matching-attestors c entries ckpt-dig auth-set)
+  (let ((seen-tbl (make-hash-table)))
+    (let lp ((xs entries) (seen '()))
+      (if (null? xs)
+        seen
+        (let* ((e    (car xs))
+               (vdid (.@ e validator_did)))
+          (if (and (string=? (.@ e checkpoint_digest) ckpt-dig)
+                   (hash-get auth-set vdid)
+                   (not (%validator-compromised? c vdid))
+                   (not (hash-get seen-tbl vdid)))
+            (begin
+              (hash-put! seen-tbl vdid #t)
+              (lp (cdr xs) (cons vdid seen)))
+            (lp (cdr xs) seen)))))))
 
 (def (%purge-validator-entries entries vdid)
   (let lp ((xs entries) (acc '()))
@@ -476,11 +482,12 @@
                   (reject! (%epoch-quorum-coordinator-quarantine-drops-box c)
                            0 #f #f "validator-quarantined-or-revoked"))
 
-                ;; Gate 3: Cross-Tenant Validator Authority Check
-                (let ((authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) tid)))
+                ;; Gate 3: Cross-Tenant Validator Authority Check (O(1) hash lookup)
+                (let ((authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) tid))
+                      (auth-set   (hash-get (%epoch-quorum-coordinator-tenant-validator-sets c) tid)))
                   (when (and (.@ pol forbid_cross_tenant_seal_bleed)
-                             (or (not authorized)
-                                 (not (%list-has-str? authorized vdid))))
+                             (or (not auth-set)
+                                 (not (hash-get auth-set vdid))))
                     (reject! (%epoch-quorum-coordinator-cross-tenant-drops-box c)
                              0 #f #f "cross-tenant-unauthorized-validator"))
 
@@ -516,7 +523,7 @@
                     (when prior
                       (if (and (string=? (.@ prior checkpoint_digest) ckpt-dig)
                                (string=? (.@ prior prev_digest) prev-dig))
-                        (let ((cnt (length (%count-valid-matching-attestors c cur-lst ckpt-dig authorized))))
+                        (let ((cnt (length (%count-valid-matching-attestors c cur-lst ckpt-dig auth-set))))
                           (reject! (%epoch-quorum-coordinator-duplicate-drops-box c)
                                    cnt #f #f "duplicate-attestation-ignored"))
                         (begin
@@ -527,7 +534,7 @@
                           (reject! (%epoch-quorum-coordinator-equivocations-box c)
                                    0 #t #t "byzantine-equivocation-contained"))))
 
-                    ;; Admit cryptographically bound attestation entry
+                    ;; Admit cryptographically bound attestation entry (O(1) prepend)
                     (let* ((adig  (%compute-attestation-digest tid ep vdid vsubc ckpt-dig prev-dig))
                            (entry (validate QuorumAttestationEntry
                                             (.o tenant_id:            tid
@@ -537,13 +544,14 @@
                                                 checkpoint_digest:    ckpt-dig
                                                 prev_digest:          prev-dig
                                                 attestation_digest:   adig)))
-                           (next-lst (append cur-lst (list entry)))
-                           (valid    (%count-valid-matching-attestors c next-lst ckpt-dig authorized))
+                           (next-lst (cons entry cur-lst))
+                           (valid    (%count-valid-matching-attestors c next-lst ckpt-dig auth-set))
                            (cnt      (length valid))
-                           (elig     (max 1 (length authorized)))
-                           (pct      (quotient (* cnt 100) elig))
-                           (q-ok?    (and (>= cnt (.@ pol quorum_min_attestors))
-                                          (>= pct (.@ pol quorum_threshold_pct)))))
+                           (elig     (fxmax 1 (length authorized)))
+                           (q-ok?    (quorum-threshold-satisfied?
+                                       cnt elig
+                                       (.@ pol quorum_min_attestors)
+                                       (.@ pol quorum_threshold_pct))))
                       (hash-put! (%epoch-quorum-coordinator-pending-attestations c) ekey next-lst)
                       (%inc-box! (%epoch-quorum-coordinator-attestations-acc-box c))
                       (validate QuorumAttestationDecision
@@ -590,9 +598,10 @@
                                      rollback_bytes:    0
                                      reason:            why))))))
               (let* ((pol        (atomic-box-ref (%epoch-quorum-coordinator-policy-box c) (memory-order acquire)))
-                     (authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) tid)))
+                     (authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) tid))
+                     (auth-set   (hash-get (%epoch-quorum-coordinator-tenant-validator-sets c) tid)))
                 (unless (and (%non-empty-str? tid) (%non-empty-str? ckpt-dig)
-                             (integer? ep) (>= ep 1) authorized (> (length authorized) 0))
+                             (integer? ep) (>= ep 1) authorized auth-set (> (length authorized) 0))
                   (fail! (%epoch-quorum-coordinator-cross-tenant-drops-box c)
                          0 0 0 "unregistered-tenant-or-invalid-seal-request"))
                 (let* ((last-ep (or (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid) 0))
@@ -602,12 +611,14 @@
                            0 ecnt 0 "epoch-already-finalized"))
                   (let* ((ekey   (%quorum-epoch-key tid ep))
                          (cur    (or (hash-get (%epoch-quorum-coordinator-pending-attestations c) ekey) '()))
-                         (valid  (%sort-strings (%count-valid-matching-attestors c cur ckpt-dig authorized)))
+                         (valid  (%sort-strings (%count-valid-matching-attestors c cur ckpt-dig auth-set)))
                          (qcnt   (length valid))
-                         (qpct   (quotient (* qcnt 100) ecnt)))
+                         (qpct   (fxquotient (fx* qcnt 100) ecnt)))
                     (when (and (.@ pol forbid_sub_quorum_finalization)
-                               (or (< qcnt (.@ pol quorum_min_attestors))
-                                   (< qpct (.@ pol quorum_threshold_pct))))
+                               (not (quorum-threshold-satisfied?
+                                      qcnt ecnt
+                                      (.@ pol quorum_min_attestors)
+                                      (.@ pol quorum_threshold_pct))))
                       (fail! (%epoch-quorum-coordinator-sub-quorum-drops-box c)
                              qcnt ecnt qpct "sub-quorum-threshold-not-met"))
                     (let* ((prev-s  (or (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) tid)
@@ -660,15 +671,17 @@
                                       rollback_bytes:  0
                                       reason:          why))))))
               (let* ((pol        (atomic-box-ref (%epoch-quorum-coordinator-policy-box c) (memory-order acquire)))
-                     (authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) expected-tid)))
-                (unless (and seal (.@ seal ok))
+                     (authorized (hash-get (%epoch-quorum-coordinator-tenant-validators c) expected-tid))
+                     (auth-set   (hash-get (%epoch-quorum-coordinator-tenant-validator-sets c) expected-tid)))
+                (unless (and seal (.@ seal ok) (integer? ep) (>= ep 1))
                   (fail! (%epoch-quorum-coordinator-tamper-drops-box c) #t 0 0 "invalid-unfinalized-seal"))
                 (when (and (.@ pol forbid_cross_tenant_seal_bleed)
                            (not (string=? stid expected-tid)))
                   (fail! (%epoch-quorum-coordinator-cross-tenant-drops-box c) #f 0 0 "seal-cross-tenant-mismatch"))
-                (unless (and authorized (> (length authorized) 0))
+                (unless (and authorized auth-set (> (length authorized) 0))
                   (fail! (%epoch-quorum-coordinator-cross-tenant-drops-box c) #f 0 0 "unregistered-verifier-tenant"))
-                (let* ((local-prev (or exp-prev
+                (let* ((last-ep    (or (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) expected-tid) 0))
+                       (local-prev (or exp-prev
                                        (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) expected-tid)
                                        %quorum-genesis-seal))
                        (sprev      (.@ seal prev_seal_digest))
@@ -676,6 +689,8 @@
                        (deduped    (%dedup-strings dids))
                        (sorted     (%sort-strings deduped))
                        (ecnt       (length authorized)))
+                  (when (and (not exp-prev) (> last-ep 0) (<= ep last-ep))
+                    (fail! (%epoch-quorum-coordinator-skew-drops-box c) #t 0 0 "stale-seal-epoch-replay"))
                   (when (not (string=? sprev local-prev))
                     (fail! (%epoch-quorum-coordinator-tamper-drops-box c) #t 0 0 "seal-prev-digest-chain-mismatch"))
                   (when (and (.@ pol require_distinct_attestors)
@@ -683,7 +698,7 @@
                     (fail! (%epoch-quorum-coordinator-tamper-drops-box c) #t (length deduped) 0 "duplicate-attestor-in-seal"))
                   (for-each
                     (lambda (vdid)
-                      (when (not (%list-has-str? authorized vdid))
+                      (when (not (hash-get auth-set vdid))
                         (fail! (%epoch-quorum-coordinator-cross-tenant-drops-box c)
                                #t 0 0 "unauthorized-attestor-in-seal"))
                       (when (and (.@ pol forbid_quarantined_attestor)
@@ -692,11 +707,13 @@
                                #t 0 0 "compromised-attestor-in-seal")))
                     sorted)
                   (let* ((qcnt   (length sorted))
-                         (qpct   (quotient (* qcnt 100) ecnt))
+                         (qpct   (fxquotient (fx* qcnt 100) ecnt))
                          (calc-d (%compute-seal-digest
                                    sid stid ep sprev (.@ seal checkpoint_digest) qcnt ecnt sorted)))
-                    (when (or (< qcnt (.@ pol quorum_min_attestors))
-                              (< qpct (.@ pol quorum_threshold_pct))
+                    (when (or (not (quorum-threshold-satisfied?
+                                     qcnt ecnt
+                                     (.@ pol quorum_min_attestors)
+                                     (.@ pol quorum_threshold_pct)))
                               (not (= qcnt (.@ seal quorum_count)))
                               (not (= ecnt (.@ seal eligible_count)))
                               (not (= qpct (.@ seal quorum_pct))))
@@ -763,3 +780,12 @@
                     rollback_bytes:       (.@ qsum rollback_bytes)
                     wire_sync_promoted:   prom-sum
                     reason:               "quorum-consensus-evolved-and-synced")))))
+
+(def (epoch-quorum-consensus-sealed?) => :boolean
+  (and (quorum-policy-invariants-valid? EpochQuorumConsensusPolicy.)
+       (quorum-policy-invariants-valid? EvolvableEpochQuorumConsensusPolicy.)
+       (quorum-threshold-satisfied? 3 4 2 60)
+       (not (quorum-threshold-satisfied? 1 4 2 60))))
+
+(force-object EpochQuorumConsensusPolicy.)
+(force-object EvolvableEpochQuorumConsensusPolicy.)

@@ -21,6 +21,8 @@
         (only-in :clan/poo/type Type. Record define-type String Bool List Symbol Object element?)
         (only-in :clan/poo/number Integer))
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (export +epistemic-attn-contract-version+
         +epistemic-attn-max-heads+
         (struct-out epistemic-attn-dispatch-spec)
@@ -38,6 +40,9 @@
         SpectralChunkedGdnRecurrence.
         EpistemicAttentionActuatorPort.
         EpistemicAttentionBoundaryContract.
+        epistemic-attn-head-dim-valid?
+        epistemic-attn-spec-valid?
+        epistemic-attention-sealed?
         make-super32-attention-spec
         make-chunked-gdn-spec
         make-batched-gdn-spec
@@ -52,6 +57,20 @@
 
 (def +epistemic-attn-contract-version+ 1)
 (def +epistemic-attn-max-heads+        64)
+
+(def (epistemic-attn-head-dim-valid? d) => :boolean
+  (and (fixnum? d)
+       (or (fx= d 64) (fx= d 128) (fx= d 256) (fx= d 512))))
+
+(def (%epistemic-gdn-dim-valid? d) => :boolean
+  (and (fixnum? d)
+       (or (fx= d 64) (fx= d 128) (fx= d 256))))
+
+(def (%epistemic-attn-kind-valid? k) => :boolean
+  (or (eq? k 'super32-sparse-attn) (eq? k 'chunked-wy-gdn)))
+
+(def (%epistemic-kernel-mode-valid? m) => :boolean
+  (or (eq? m 'decode-scalar) (eq? m 'prefill-amx-b32) (eq? m 'chunked-wy-gpu)))
 
 ;;; Typed final descriptor emitted by Plane-2 Epistemic Attention -> Plane-3 actuator.
 (defstruct epistemic-attn-dispatch-spec
@@ -131,30 +150,38 @@
   emit-jtms-mass?: #t
   .eligible?:
     (lambda (block-domain wave-domain seq-ver)
-      (and (> wave-domain 0)
-           (= block-domain wave-domain)
-           (= (bitwise-and seq-ver 3) 0)))
+      (and (fixnum? block-domain) (fixnum? wave-domain) (fixnum? seq-ver)
+           (fx> wave-domain 0)
+           (fx= block-domain wave-domain)
+           (fx= (fxand seq-ver 3) 0)))
   .admit-block?:
     (lambda (block-domain wave-domain seq-ver blk-idx n-blocks interval-ub threshold)
-      ;; Fail-closed: Weaver tenant + 2-bit Seqlock BEFORE sink/local pinning!
-      (and (.call SuperWarpSparseAttention. .eligible? block-domain wave-domain seq-ver)
-           (> n-blocks 0) (< blk-idx n-blocks)
-           (or (< blk-idx sink-blocks)
-               (>= (+ blk-idx local-blocks) n-blocks)
+      ;; Fail-closed: Weaver tenant + 2-bit Seqlock + non-negative index + finite score BEFORE pinning!
+      (and (fixnum? block-domain) (fixnum? wave-domain) (fixnum? seq-ver)
+           (fixnum? blk-idx) (fixnum? n-blocks)
+           (fx> wave-domain 0)
+           (fx= block-domain wave-domain)
+           (fx= (fxand seq-ver 3) 0)
+           (fx> n-blocks 0) (fx>= blk-idx 0) (fx< blk-idx n-blocks)
+           (real? interval-ub) (finite? interval-ub)
+           (real? threshold) (finite? threshold)
+           (or (fx< blk-idx sink-blocks)
+               (fx>= (fx+ blk-idx local-blocks) n-blocks)
                (>= interval-ub threshold))))
   .select-kernel-mode:
     (lambda (batch-tokens)
-      (if (>= batch-tokens amx-prefill-min-batch)
+      (if (fx>= batch-tokens amx-prefill-min-batch)
         'prefill-amx-b32
         'decode-scalar))
   .plan-ok?:
     (lambda (batch-tokens n-q-heads n-kv-heads n-blocks head-dim wave-domain)
-      (and (> batch-tokens 0) (<= batch-tokens max-batch)
-           (> n-q-heads 0) (> n-kv-heads 0) (<= n-kv-heads n-q-heads)
-           (= (modulo n-q-heads n-kv-heads) 0)
-           (> n-blocks 0)
-           (or (= head-dim 64) (= head-dim 128) (= head-dim 256) (= head-dim 512))
-           (> wave-domain 0))))
+      (and (fixnum? batch-tokens) (fx> batch-tokens 0) (fx<= batch-tokens max-batch)
+           (fixnum? n-q-heads) (fixnum? n-kv-heads)
+           (fx> n-q-heads 0) (fx> n-kv-heads 0) (fx<= n-kv-heads n-q-heads)
+           (fx= (fxmodulo n-q-heads n-kv-heads) 0)
+           (fixnum? n-blocks) (fx> n-blocks 0)
+           (epistemic-attn-head-dim-valid? head-dim)
+           (fixnum? wave-domain) (fx> wave-domain 0))))
 
 (.def (ChunkedWyGdnRecurrence. @ SequenceMixingLayer.)
   kind: 'chunked-wy-gdn
@@ -165,18 +192,24 @@
   zero-host-sync?: #t
   .plan-ok?:
     (lambda (n-heads chunk-tokens commit-len d-k d-v read-only-eval?)
-      (and (> n-heads 0) (<= n-heads max-heads)
-           (> chunk-tokens 0) (<= chunk-tokens max-chunk-tokens)
-           (>= commit-len 0) (<= commit-len chunk-tokens)
-           (or (not read-only-eval?) (= commit-len 0))
-           (or (= d-k 64) (= d-k 128) (= d-k 256))
-           (or (= d-v 64) (= d-v 128) (= d-v 256))))
+      (and (fixnum? n-heads) (fx> n-heads 0) (fx<= n-heads max-heads)
+           (fixnum? chunk-tokens) (fx> chunk-tokens 0) (fx<= chunk-tokens max-chunk-tokens)
+           (fixnum? commit-len) (fx>= commit-len 0) (fx<= commit-len chunk-tokens)
+           (or (not read-only-eval?) (fx= commit-len 0))
+           (%epistemic-gdn-dim-valid? d-k)
+           (%epistemic-gdn-dim-valid? d-v)))
   .sweeps-saved:
     (lambda (chunk-tokens)
-      (if (> chunk-tokens 0) (- (* 4 chunk-tokens) 2) 0))
+      (if (and (fixnum? chunk-tokens) (fx> chunk-tokens 0))
+        (fx- (fx* 4 chunk-tokens) 2)
+        0))
   .cow-saved-bytes:
     (lambda (n-heads d-k d-v)
-      (* n-heads d-k d-v 4)))
+      (if (and (fixnum? n-heads) (fx> n-heads 0)
+               (fixnum? d-k) (fx> d-k 0)
+               (fixnum? d-v) (fx> d-v 0))
+        (* n-heads d-k d-v 4)
+        0)))
 
 ;;; =========================================================================
 ;;; 2. Epistemic Attention Actuator Port (IoC) & Boundary Contract
@@ -189,20 +222,28 @@
   .dispatch-gdn-wy!:
     (lambda (spec) (error "EpistemicAttentionActuatorPort.: unbound .dispatch-gdn-wy!" spec)))
 
+(def (epistemic-attn-spec-valid? spec) => :boolean
+  (if (not (epistemic-attn-dispatch-spec? spec))
+    #f
+    (using (s spec :- epistemic-attn-dispatch-spec)
+      (and (%epistemic-attn-kind-valid? s.kind)
+           (%epistemic-kernel-mode-valid? s.kernel-mode)
+           (fx> s.batch-tokens 0)
+           (fx> s.n-q-heads 0)
+           (fx> s.n-kv-heads 0)
+           (fx<= s.n-kv-heads s.n-q-heads)
+           (fx= (fxmodulo s.n-q-heads s.n-kv-heads) 0)
+           (epistemic-attn-head-dim-valid? s.head-dim)
+           (fx>= s.context-blocks 0)
+           (fx> s.wave-domain 0)
+           (fx= s.host-syncs 0)))))
+
 (.def EpistemicAttentionBoundaryContract.
   contract-version: +epistemic-attn-contract-version+
   .validate-spec!:
     (lambda (spec)
-      (unless (epistemic-attn-dispatch-spec? spec)
-        (error "EpistemicAttentionBoundaryContract.: expected epistemic-attn-dispatch-spec"))
-      (using (s spec :- epistemic-attn-dispatch-spec)
-        (unless (and (> s.batch-tokens 0)
-                     (> s.n-q-heads 0)
-                     (> s.n-kv-heads 0)
-                     (= (modulo s.n-q-heads s.n-kv-heads) 0)
-                     (or (= s.head-dim 64) (= s.head-dim 128) (= s.head-dim 256) (= s.head-dim 512))
-                     (= s.host-syncs 0))
-          (error "EpistemicAttentionBoundaryContract.: invalid dispatch spec" s)))
+      (unless (epistemic-attn-spec-valid? spec)
+        (error "EpistemicAttentionBoundaryContract.: invalid dispatch spec" spec))
       #t))
 
 (def (make-super32-attention-spec (batch-tokens : :fixnum)
@@ -272,34 +313,40 @@
   emit-epistemic-mass?: #t
   .short-circuit-safe?:
     (lambda (s-upper m-running)
-      (< (+ s-upper theta-ulp) m-running)))
+      (and (real? s-upper) (finite? s-upper)
+           (real? m-running) (finite? m-running)
+           (fl< (fl+ (exact->inexact s-upper) theta-ulp)
+                (exact->inexact m-running)))))
 
 (.def HeadRoleSplitPolicy.
   default-sink-blocks: 2
   default-local-blocks: 2
   .valid-mask?:
     (lambda (n-q-heads retrieval-mask)
-      (and (> n-q-heads 0) (<= n-q-heads +epistemic-attn-max-heads+)
-           (>= retrieval-mask 0)
-           (or (= n-q-heads 64)
-               (= (arithmetic-shift retrieval-mask (- n-q-heads)) 0))))
+      (and (fixnum? n-q-heads) (fx> n-q-heads 0) (fx<= n-q-heads +epistemic-attn-max-heads+)
+           (exact-integer? retrieval-mask) (>= retrieval-mask 0)
+           (if (fx= n-q-heads 64)
+             (= (arithmetic-shift retrieval-mask -64) 0)
+             (= (arithmetic-shift retrieval-mask (fx- 0 n-q-heads)) 0))))
   .popcount-mask:
     (lambda (n-q-heads retrieval-mask)
-      (let lp ((i 0) (acc 0))
-        (if (>= i n-q-heads)
-          acc
-          (lp (+ i 1)
-              (if (= (bitwise-and (arithmetic-shift retrieval-mask (- i)) 1) 1)
-                (+ acc 1)
-                acc)))))
+      (if (and (fixnum? retrieval-mask) (fx>= retrieval-mask 0))
+        (let ((clipped (if (fx< n-q-heads 60)
+                         (fxand retrieval-mask (fx- (fxarithmetic-shift-left 1 n-q-heads) 1))
+                         retrieval-mask)))
+          (fxbit-count clipped))
+        (let lp ((m (bitwise-and retrieval-mask (- (arithmetic-shift 1 n-q-heads) 1))) (acc 0))
+          (if (= m 0)
+            acc
+            (lp (bitwise-and m (- m 1)) (fx+ acc 1))))))
   .estimate-kv-bpat-bps:
     (lambda (n-q-heads ret-heads n-blocks sink-blocks local-blocks)
-      (if (or (<= n-q-heads 0) (<= n-blocks 0))
+      (if (or (fx<= n-q-heads 0) (fx<= n-blocks 0))
         10000
-        (let* ((local-heads (- n-q-heads ret-heads))
-               (local-span (min n-blocks (+ sink-blocks local-blocks)))
-               (full-work (* n-q-heads n-blocks))
-               (eff-work (+ (* ret-heads n-blocks) (* local-heads local-span))))
+        (let* ((local-heads (fx- n-q-heads ret-heads))
+               (local-span  (fxmin n-blocks (fx+ sink-blocks local-blocks)))
+               (full-work   (* n-q-heads n-blocks))
+               (eff-work    (+ (* ret-heads n-blocks) (* local-heads local-span))))
           (quotient (* eff-work 10000) full-work)))))
 
 (def (plan-head-role-split (n-q-heads : :fixnum)
@@ -311,46 +358,51 @@
                                 (anchor-first? : :boolean := #t)
                                 (emit-epistemic-mass? : :boolean := #t))
   => head-role-split-plan
-  (unless (and (> n-q-heads 0) (> n-kv-heads 0) (<= n-kv-heads n-q-heads)
-               (= (modulo n-q-heads n-kv-heads) 0)
-               (> n-blocks 0)
-               (>= sink-blocks 0) (<= sink-blocks n-blocks)
-               (>= local-blocks 0) (<= local-blocks n-blocks)
+  (unless (and (fx> n-q-heads 0) (fx<= n-q-heads +epistemic-attn-max-heads+)
+               (fx> n-kv-heads 0) (fx<= n-kv-heads n-q-heads)
+               (fx= (fxmodulo n-q-heads n-kv-heads) 0)
+               (fx> n-blocks 0)
+               (fx>= sink-blocks 0) (fx<= sink-blocks n-blocks)
+               (fx>= local-blocks 0) (fx<= local-blocks n-blocks)
                (.call HeadRoleSplitPolicy. .valid-mask? n-q-heads retrieval-head-mask))
     (error "Invalid HeadRoleSplitPolicy plan bounds" n-q-heads n-blocks retrieval-head-mask))
-  (let* ((ret-cnt (.call HeadRoleSplitPolicy. .popcount-mask n-q-heads retrieval-head-mask))
-         (loc-cnt (- n-q-heads ret-cnt))
+  (let* ((ret-cnt  (.call HeadRoleSplitPolicy. .popcount-mask n-q-heads retrieval-head-mask))
+         (loc-cnt  (fx- n-q-heads ret-cnt))
          (bpat-bps (.call HeadRoleSplitPolicy. .estimate-kv-bpat-bps
                           n-q-heads ret-cnt n-blocks sink-blocks local-blocks)))
     (make-head-role-split-plan n-q-heads n-kv-heads n-blocks sink-blocks local-blocks
                                retrieval-head-mask ret-cnt loc-cnt
                                anchor-first? emit-epistemic-mass? bpat-bps)))
 
+(def +epistemic-sink-collapse-bps+ 8500)
+(def +epistemic-jtms-support-bps+  50)
+
 (.def EpistemicEpilogueChannel.
-  sink-collapse-threshold-bps: 8500
-  jtms-min-support-bps: 50
+  sink-collapse-threshold-bps: +epistemic-sink-collapse-bps+
+  jtms-min-support-bps: +epistemic-jtms-support-bps+
   .sink-collapsed?:
     (lambda (sink-mass-bps)
-      (> sink-mass-bps sink-collapse-threshold-bps))
+      (and (fixnum? sink-mass-bps) (fx> sink-mass-bps sink-collapse-threshold-bps)))
   .jtms-supported?:
     (lambda (mass-bps)
-      (>= mass-bps jtms-min-support-bps)))
+      (and (fixnum? mass-bps) (fx>= mass-bps jtms-min-support-bps))))
 
+;;; Single-pass O(N) epilogue evaluation (fuses token count + JTMS active support).
 (def (evaluate-epistemic-epilogue (token-mass-bps-list : :list)
                                   (sink-mass-bps : :fixnum))
   => epistemic-epilogue-summary
-  (let ((cnt (length token-mass-bps-list))
-        (active (let lp ((xs token-mass-bps-list) (acc 0))
-                  (if (null? xs)
-                    acc
-                    (lp (cdr xs)
-                        (if (.call EpistemicEpilogueChannel. .jtms-supported? (car xs))
-                          (+ acc 1)
-                          acc))))))
-    (make-epistemic-epilogue-summary
-      cnt sink-mass-bps
-      (.call EpistemicEpilogueChannel. .sink-collapsed? sink-mass-bps)
-      active)))
+  (unless (and (fx>= sink-mass-bps 0) (fx<= sink-mass-bps 10000))
+    (error "evaluate-epistemic-epilogue: sink-mass-bps out of [0,10000]" sink-mass-bps))
+  (let lp ((xs token-mass-bps-list) (cnt 0) (active 0))
+    (if (null? xs)
+      (make-epistemic-epilogue-summary
+        cnt sink-mass-bps (fx> sink-mass-bps +epistemic-sink-collapse-bps+) active)
+      (let ((m (car xs)))
+        (unless (and (fixnum? m) (fx>= m 0) (fx<= m 10000))
+          (error "evaluate-epistemic-epilogue: token mass out of [0,10000]" m))
+        (lp (cdr xs)
+            (fx+ cnt 1)
+            (if (fx>= m +epistemic-jtms-support-bps+) (fx+ active 1) active))))))
 
 (.def (SpectralChunkedGdnRecurrence. @ ChunkedWyGdnRecurrence.)
   kind: 'spectral-chunked-wy-gdn
@@ -360,8 +412,8 @@
   theta-ulp-log-decay: 18.0
   .batched-plan-ok?:
     (lambda (n-streams n-heads chunk-tokens commit-len d-k d-v read-only-eval?)
-      (and (> n-streams 0) (<= n-streams max-streams)
-           (<= (* n-streams n-heads) max-batched-heads)
+      (and (fixnum? n-streams) (fx> n-streams 0) (fx<= n-streams max-streams)
+           (fixnum? n-heads) (fx<= (fx* n-streams n-heads) max-batched-heads)
            (.call ChunkedWyGdnRecurrence. .plan-ok?
                   n-heads chunk-tokens commit-len d-k d-v read-only-eval?))))
 
@@ -376,7 +428,7 @@
   (unless (.call SpectralChunkedGdnRecurrence. .batched-plan-ok?
                  n-streams n-heads chunk-tokens commit-len d-k d-v read-only-eval?)
     (error "Invalid SpectralChunkedGdnRecurrence batched plan"))
-  (let* ((tot (* n-streams n-heads))
+  (let* ((tot (fx* n-streams n-heads))
          (spec (make-epistemic-attn-dispatch-spec
                  'chunked-wy-gdn chunk-tokens tot tot d-k
                  0 1 'chunked-wy-gpu #f 0)))
@@ -384,19 +436,25 @@
     spec))
 
 ;;; OOPP-5 minimal zero-loss backward replay chunk count for a head given
-;;; positive per-chunk `|G_j^(h)|` decay magnitudes (newest chunk first).
+;;; non-negative finite per-chunk `|G_j^(h)|` decay magnitudes (newest chunk first).
 (def (compute-spectral-replay-horizon (abs-log-decays : :list)
                                       (theta-ulp : :flonum := 18.0))
   => :fixnum
-  (let lp ((xs abs-log-decays) (acc 0.0) (k 0))
-    (cond
-     ((>= acc theta-ulp) k)
-     ((null? xs) k)
-     (else (lp (cdr xs) (+ acc (car xs)) (+ k 1))))))
+  (if (or (not (finite? theta-ulp)) (fl<= theta-ulp 0.0))
+    0
+    (let lp ((xs abs-log-decays) (acc 0.0) (k 0))
+      (cond
+       ((fl>= acc theta-ulp) k)
+       ((null? xs) k)
+       (else
+        (let ((d (car xs)))
+          (unless (and (real? d) (finite? d) (>= d 0.0))
+            (error "compute-spectral-replay-horizon: invalid negative or non-finite decay" d))
+          (lp (cdr xs) (fl+ acc (exact->inexact d)) (fx+ k 1))))))))
 
 ;;; ATTN-2 Intensional Zero-Mask Predicate Attention (`ADR-0097` §3.2, `REQ-EMMU-57`):
 ;;; Replaces O(N^2) materialized attention masks with a 3-instruction O(1) predicate
-;;; over DFS interval ancestry `[dfs-in, dfs-out]` and 2-bit Dusa mutual-exclusion masks.
+;;; over non-negative DFS interval ancestry `[dfs-in, dfs-out]` and 2-bit Dusa masks.
 (.def (IntensionalPredicateAttention. @ SequenceMixingLayer.)
   kind: 'attn2-intensional-predicate
   mask-matrix-bytes: 0
@@ -405,13 +463,16 @@
   zero-host-sync?: #t
   .visible?:
     (lambda (q-dfs-in q-dfs-out q-dusa-mask k-dfs-in k-dfs-out k-dusa-mask)
-      (and (<= q-dfs-in q-dfs-out)
-           (<= k-dfs-in k-dfs-out)
-           (>= q-dusa-mask 0) (<= q-dusa-mask dusa-valid-mask)
-           (>= k-dusa-mask 0) (<= k-dusa-mask dusa-valid-mask)
-           (<= k-dfs-in q-dfs-in)
-           (<= q-dfs-out k-dfs-out)
-           (= (bitwise-and q-dusa-mask k-dusa-mask) 0))))
+      (and (fixnum? q-dfs-in) (fixnum? q-dfs-out) (fixnum? q-dusa-mask)
+           (fixnum? k-dfs-in) (fixnum? k-dfs-out) (fixnum? k-dusa-mask)
+           (fx>= q-dfs-in 0) (fx>= k-dfs-in 0)
+           (fx<= q-dfs-in q-dfs-out)
+           (fx<= k-dfs-in k-dfs-out)
+           (fx>= q-dusa-mask 0) (fx<= q-dusa-mask dusa-valid-mask)
+           (fx>= k-dusa-mask 0) (fx<= k-dusa-mask dusa-valid-mask)
+           (fx<= k-dfs-in q-dfs-in)
+           (fx<= q-dfs-out k-dfs-out)
+           (fx= (fxand q-dusa-mask k-dusa-mask) 0))))
 
 (def (intensional-token-visible? (q-dfs-in : :fixnum)
                                  (q-dfs-out : :fixnum)
@@ -420,8 +481,14 @@
                                  (k-dfs-out : :fixnum)
                                  (k-dusa-mask : :fixnum))
   => :boolean
-  (.call IntensionalPredicateAttention. .visible?
-         q-dfs-in q-dfs-out q-dusa-mask k-dfs-in k-dfs-out k-dusa-mask))
+  (and (fx>= q-dfs-in 0) (fx>= k-dfs-in 0)
+       (fx<= q-dfs-in q-dfs-out)
+       (fx<= k-dfs-in k-dfs-out)
+       (fx>= q-dusa-mask 0) (fx<= q-dusa-mask 3)
+       (fx>= k-dusa-mask 0) (fx<= k-dusa-mask 3)
+       (fx<= k-dfs-in q-dfs-in)
+       (fx<= q-dfs-out k-dfs-out)
+       (fx= (fxand q-dusa-mask k-dusa-mask) 0)))
 
 ;;; Wave-Local Hot-Set ExFold-2 Eligibility & Wave Epistemic Surprisal Summary
 ;;; (`REQ-EMMU-62..63`, strictly spine-immune and Audit-0ULP safe).
@@ -438,16 +505,17 @@
                                 (fanin-used : :fixnum)
                                 (max-fanin : :fixnum))
   => :boolean
-  (and (> n-experts 0)
-       (>= src-expert 0) (< src-expert n-experts)
-       (>= dst-hot-expert 0) (< dst-hot-expert n-experts)
-       (not (= src-expert dst-hot-expert))
-       (> tau-fold-bps 0) (<= tau-fold-bps 10000)
-       (< loss-bps tau-fold-bps)
-       (= src-prot-count 0)
-       (> cold-tail-max 0) (> src-count 0) (<= src-count cold-tail-max)
-       (> min-hot-tokens cold-tail-max) (>= dst-hot-count min-hot-tokens)
-       (> max-fanin 0) (<= max-fanin 8) (< fanin-used max-fanin)))
+  (and (fx> n-experts 0)
+       (fx>= src-expert 0) (fx< src-expert n-experts)
+       (fx>= dst-hot-expert 0) (fx< dst-hot-expert n-experts)
+       (not (fx= src-expert dst-hot-expert))
+       (fx> tau-fold-bps 0) (fx<= tau-fold-bps 10000)
+       (fx>= loss-bps 0) (fx< loss-bps tau-fold-bps)
+       (fx= src-prot-count 0)
+       (fx> cold-tail-max 0) (fx> src-count 0) (fx<= src-count cold-tail-max)
+       (fx> min-hot-tokens cold-tail-max) (fx>= dst-hot-count min-hot-tokens)
+       (fx> max-fanin 0) (fx<= max-fanin 8)
+       (fx>= fanin-used 0) (fx< fanin-used max-fanin)))
 
 (def (compute-wave-epistemic-surprisal-bps (token-scores-bps : :list))
   => :fixnum
@@ -455,5 +523,29 @@
     10000
     (let lp ((xs token-scores-bps) (sum 0) (cnt 0))
       (if (null? xs)
-        (min 10000 (max 0 (quotient sum cnt)))
-        (lp (cdr xs) (+ sum (min 10000 (max 0 (car xs)))) (+ cnt 1))))))
+        (fxmin 10000 (fxmax 0 (fxquotient sum cnt)))
+        (lp (cdr xs)
+            (fx+ sum (fxmin 10000 (fxmax 0 (:- (car xs) :fixnum))))
+            (fx+ cnt 1))))))
+
+(def (epistemic-attention-sealed?) => :boolean
+  (and (fx= +epistemic-attn-contract-version+ 1)
+       (fx= +epistemic-attn-max-heads+ 64)
+       (epistemic-attn-head-dim-valid? 128)
+       (not (epistemic-attn-head-dim-valid? 96))
+       (eq? (.@ SuperWarpSparseAttention. kind) 'super32-sparse-attn)
+       (eq? (.@ AnchorFirstSuperWarpAttention. kind) 'anchor-first-super32-attn)
+       (eq? (.@ ChunkedWyGdnRecurrence. kind) 'chunked-wy-gdn)
+       (eq? (.@ SpectralChunkedGdnRecurrence. kind) 'spectral-chunked-wy-gdn)
+       (eq? (.@ IntensionalPredicateAttention. kind) 'attn2-intensional-predicate)))
+
+(force-object SequenceMixingLayer.)
+(force-object SuperWarpSparseAttention.)
+(force-object AnchorFirstSuperWarpAttention.)
+(force-object HeadRoleSplitPolicy.)
+(force-object EpistemicEpilogueChannel.)
+(force-object IntensionalPredicateAttention.)
+(force-object ChunkedWyGdnRecurrence.)
+(force-object SpectralChunkedGdnRecurrence.)
+(force-object EpistemicAttentionActuatorPort.)
+(force-object EpistemicAttentionBoundaryContract.)

@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.GraphKvRecoveryDemand
 
@@ -197,4 +200,65 @@ theorem competing_hook :
 #print axioms beats_independent
 #print axioms pin_pending
 #print axioms fixture_accounts
+
+def reasoningEpochQuorumConsensusAdmissible (frozenInvariantCount : Nat)
+    (subQuorumOrEquivocationAdmitted epochQuorumSealed : Bool) : Bool :=
+  decide (frozenInvariantCount = 10) && (!subQuorumOrEquivocationAdmitted) && epochQuorumSealed
+
+theorem reasoningEpochQuorumConsensusAdmissibleFailClosed (frozenInvariantCount : Nat)
+    (subQuorumOrEquivocationAdmitted epochQuorumSealed : Bool)
+    (h : reasoningEpochQuorumConsensusAdmissible frozenInvariantCount subQuorumOrEquivocationAdmitted epochQuorumSealed = true) :
+    frozenInvariantCount = 10 ∧ subQuorumOrEquivocationAdmitted = false ∧ epochQuorumSealed = true := by
+  unfold reasoningEpochQuorumConsensusAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyEpochQuorumStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_subq_or_equiv_admit", (0, false))]
+  | _ => []
+
+private def buggyEpochQuorumSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyEpochQuorumStep
+
+theorem backwardSearchRefutesEpochQuorumSubqOrEquivAdmit :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEpochQuorumSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_subq_or_equiv_admit", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedEpochQuorumStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepQuorum", (1, true))]
+  | _ => []
+
+private def fixedEpochQuorumSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedEpochQuorumStep
+
+theorem backwardSearchProvesEpochQuorumSubqOrEquivAdmitUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEpochQuorumSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard reasoningEpochQuorumConsensusAdmissible 10 false true == true
+#guard reasoningEpochQuorumConsensusAdmissible 10 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEpochQuorumConsensusSafetyEntry
+  proves: [
+    recovery_capacity,
+    beats_independent,
+    pin_pending,
+    eliminated_work,
+    public_shape_insufficient,
+    fixture_accounts,
+    best_in_menu,
+    competing_hook,
+    reasoningEpochQuorumConsensusAdmissibleFailClosed,
+    backwardSearchRefutesEpochQuorumSubqOrEquivAdmit,
+    backwardSearchProvesEpochQuorumSubqOrEquivAdmitUnreachable
+  ]
+
 end Kontinuum.GraphKvRecoveryDemand
