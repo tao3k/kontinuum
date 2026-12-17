@@ -66,12 +66,13 @@ import QuintProjection.IcsPreMountColdHydrationAndTopicLifecycleSpec
 import QuintProjection.IcsTopicSedimentDecayAndCertificateBudgetSpec
 import QuintProjection.IcsAdaptiveStreamCertAndMemoryRectificationSpec
 import QuintProjection.IcsOnlineExpertResidencyConvergenceSpec
+import QuintProjection.IcsTemporalScopePercentageQuotaResidencySpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (67/67 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (68/68 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -346,6 +347,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_online_expert_residency_convergence_spec.qnt"
       "ics_online_expert_residency_convergence_spec"
-      (fun _ => IcsOnlineExpertResidencyConvergence.artifact) ]
+      (fun _ => IcsOnlineExpertResidencyConvergence.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_temporal_scope_percentage_quota_residency_spec.qnt"
+      "ics_temporal_scope_percentage_quota_residency_spec"
+      (fun _ => IcsTemporalScopePercentageQuotaResidency.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

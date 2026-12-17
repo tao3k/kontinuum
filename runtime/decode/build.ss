@@ -182,6 +182,7 @@
         "topic-sediment-store"
         "lineage-expert-hot-reloader"
         "topic-expert-lifecycle"
+        "temporal-scope-expert-scheduler"
         "prewarm-egraph-autolock"
         "certified-mimo-splitk-plan"
         "certified-super32-driver"

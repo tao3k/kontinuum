@@ -35,6 +35,7 @@
         "topic-sediment-and-certificate-budget"
         "stream-cert-and-memory-rectification"
         "online-expert-residency-convergence"
+        "temporal-scope-expert-quota"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"
