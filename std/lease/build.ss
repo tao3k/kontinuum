@@ -30,6 +30,7 @@
         "tight-moe-zero-spill-and-title-cold-subslice"
         "single-authority-corouting-and-mcone-bulk-prefill"
         "lineage-demand-expert-hot-reload"
+        "expert-base-core-and-ascent-policy"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

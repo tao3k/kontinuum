@@ -32,6 +32,12 @@
         (only-in :tao3k/kontinuum/runtime/decode/device-program
                  gpu-prog-pos gpu-prog-max-seq
                  gpu-program-weight-dtypes gpu-program-n-weights)
+        (only-in :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog)
+        (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
+                 lineage-expert-reloader-warm-base-profile!)
+        (only-in :tao3k/kontinuum/profiles/inference/gemma-family
+                 Gemma4Moe26BExpertResidencyProfile.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
                  rewriter-stack-upgrade-deferred-arena!
@@ -270,13 +276,36 @@
                        (vs  (model-session-vocab-size rt))
                        (dt  (max 1 (- (%now-us) t0)))
                        (rss (quotient (host-os-port-footprint-kb) 1024)))
-                  ;; Spawn generation-guarded off-lock MAP_SHARED MADV_WILLNEED PTE pre-wiring
-                  ;; synchronously under gate so teardown always joins deterministically!
+                  ;; `ND-11b`: On pre-wired Sparse-MoE models, replace blind linear whole-file
+                  ;; `weight_wiring` (`ΔSwapouts` risk, empty Hot-Core) with targeted POO
+                  ;; Base-Profile Base-Core `bit-62` pre-binding + slice-scoped `MADV_WILLNEED`!
                   (when (string? prefetch-gguf)
-                    (full-rt-worker-spawn-weight-wiring-locked!
-                      st prefetch-gguf
-                      (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
-                      %live-avail-ram-mb 8192 %live-swap-pressure))
+                    (let ((prog (model-session-graph rt)))
+                      (if (pre-wired-expert-slab-driver-for-prog prog)
+                        (let ((sed-p (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory prefetch-gguf))))
+                          (lineage-expert-reloader-warm-base-profile!
+                            prog
+                            base-profile: Gemma4Moe26BExpertResidencyProfile.
+                            sediment-path: sed-p
+                            calibrate-fn:
+                            (lambda ()
+                              (dynamic-wind
+                                void
+                                (lambda ()
+                                  (let* ((toks (model-session-encode-text rt "The system status summary is nominal and ready."))
+                                         (n    (fxmin 8 (length toks))))
+                                    (when (fx> n 0)
+                                      (let ((sv (make-s32vector n 0)))
+                                        (let lp ((xs toks) (i 0))
+                                          (when (and (pair? xs) (fx< i n))
+                                            (s32vector-set! sv i (:- (car xs) :fixnum))
+                                            (lp (cdr xs) (fx+ i 1))))
+                                        (model-session-prefill-delta! rt sv n)))))
+                                (lambda () (model-session-reset! rt))))))
+                        (full-rt-worker-spawn-weight-wiring-locked!
+                          st prefetch-gguf
+                          (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
+                          %live-avail-ram-mb 8192 %live-swap-pressure))))
                   (host-port-write-subu8vector!
                     (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss))
                     0 64 conn)
@@ -608,7 +637,8 @@
                             (when (fx= (release-turn-once!) 0)
                               (let-values (((swp prs) (%live-swap-pressure)))
                                 (full-rt-worker-upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192 swp prs))
-                              (full-rt-worker-resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure))))))))))))
+                              (unless (pre-wired-expert-slab-driver-for-prog prog)
+                                (full-rt-worker-resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))))))))))
               (finally (release-turn-once!)))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal

@@ -20,6 +20,8 @@
                  compile-weight-binding-table)
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
                  compile-plan-bytecode)
+        (only-in :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
+                 ExpertBaseCorePolicy.)
         "configs.ss"
         "headroom-overclock.ss"
         "model-spec-contracts.ss")
@@ -32,6 +34,7 @@
         Gemma4SpecProfile.
         Gemma4MoeOverclockPolicy.
         Gemma4DenseOverclockPolicy.
+        Gemma4Moe26BExpertResidencyProfile.
         GemmaWeightBindingsProfile.
         +gemma4-wbt-meta-flags+
         +gemma4-common-weight-bindings+
@@ -151,6 +154,20 @@
 (.def (Gemma4DenseOverclockPolicy. @ DenseRollingFloorPolicy.)
   profile-id: 'gemma4-31b-dense-overclock-policy)
 
+;; POO Base-Profile Expert Residency Contract (`ND-11a`/`ND-11b`) for `Gemma-4-26B-A4B`:
+;; seeds universal Base-Core experts (`40%` of UMA Tier-1 cap, `4` immutable floor anchors)
+;; during `/v1/models/warm` without blind linear file wiring, reserving `>= 12` dynamic
+;; Tier-1 slots for ASCENT x ISO GQL x Lineage on-demand POO Expand & Remove.
+(.def (Gemma4Moe26BExpertResidencyProfile. self [ExpertBaseCorePolicy.])
+  profile-id:                    'gemma4-26b-a4b-expert-residency
+  base-core-ratio-q16:           26214
+  min-dynamic-slots:             12
+  base-floor-protect-count:      4
+  warm-calibration-tokens:       6
+  warm-replace-blind-wiring?:    #t
+  lazy-dynamic-expand?:          #t
+  lazy-auto-remove?:             #t)
+
 (def (gemma4-profile-valid? prof) => :boolean
   (if (and (object? prof)
            (.has? prof profile-id)
@@ -214,7 +231,8 @@
           (append (list GemmaWeightBindingsProfile.
                         Gemma4SpecProfile.
                         Gemma4MoeOverclockPolicy.
-                        Gemma4DenseOverclockPolicy.)
+                        Gemma4DenseOverclockPolicy.
+                        Gemma4Moe26BExpertResidencyProfile.)
                   +gemma4-canonical-profiles+))
 
 (for-each validate-gemma4-profile! +gemma4-canonical-profiles+)

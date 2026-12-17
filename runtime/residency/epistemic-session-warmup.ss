@@ -28,6 +28,13 @@
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/decode/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-wave-epoch)
+        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+                 pre-wired-pool-state? pre-wired-pool-complete-epoch!)
+        (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
+                 lineage-expert-reloader-remove-overlay!)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree)
 
@@ -137,7 +144,15 @@
               (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
               (%warm-linear-wave! prog tenc nops 16 st4))))
         (lambda ()
-          (model-session-reset! sess))))
+          (model-session-reset! sess)
+          ;; `ND-11c`: Reclaim dummy `tok = 0` residency-warmup experts from dynamic slots
+          ;; `[base-core-cap .. cap - 1]` via `:gerbil-ascent` while preserving Base-Core!
+          (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+            (when (pre-wired-expert-slab-driver? pdrv)
+              (let ((pool (pre-wired-expert-slab-driver-pool pdrv)))
+                (when (pre-wired-pool-state? pool)
+                  (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch pdrv))))
+              (lineage-expert-reloader-remove-overlay! prog 'gpu-residency-warmup max-removes-per-layer: 64))))))
     cap))
 
 (.def (EpistemicSessionWarmup. self [AlgorithmEngineBase.])

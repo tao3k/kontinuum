@@ -177,7 +177,7 @@
       prog (ics-tenant-scope-domain-id tenant) (epistemic-causal-cut-session-corpus-epoch ls)
       active-branch (epistemic-causal-cut-session-active-cut-digest ls)
       (epistemic-causal-cut-plan-focal-ids cplan) (epistemic-causal-cut-plan-precedence-list cplan)
-      (epistemic-causal-cut-plan-shadowed-ids cplan) external-defeats demand-kind stale-in-cut: stale-in-cut))
+      (epistemic-causal-cut-plan-shadowed-ids cplan) external-defeats demand-kind stale-in-cut: stale-in-cut graph-index: (epistemic-causal-cut-session-graph-index ls)))
   (void))
 
 (defstruct epistemic-causal-cut-query-report
