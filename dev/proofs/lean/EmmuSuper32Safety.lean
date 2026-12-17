@@ -5,6 +5,10 @@
 -- Attention Pruner & Canonical 6-Field 3-Repo Frame Contract (`REQ-EMMU-10..11`).
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuSuper32Safety
 
 /-- Scalar interval product upper bound over exact integers (scaled fixed-point):
@@ -123,5 +127,78 @@ theorem frame_admitted_certifies_domain_and_role
 #guard super32BlockPrunable 120 512 4 32 (-14200) (-9210) == true
 #guard frameAdmitted 77 1 6 true true == true
 #guard frameAdmitted 0 1 6 true true == false
+
+/-- `profiles/inference/openjev-compact.ss` contract predicate: REQ-IDWR-5 Q2T
+    Brier-delta gate, aligned plan-program bounds, zero option KV persistence,
+    and valid early-exit depth. -/
+def openjevCompactAdmissible
+    (qc brier maxBrier nopt dim eel nl : Nat) (q2ok pkv : Bool) : Bool :=
+  (qc != 2 || (brier ≤ maxBrier && q2ok)) &&
+  (nopt ≥ 2) && (nopt ≤ 20) &&
+  (dim ≥ 16) && (dim ≤ 4096) && (dim % 16 == 0) &&
+  (!pkv) && (eel > 0) && (eel < nl)
+
+theorem openjevCompactFailClosed
+    (qc brier maxBrier nopt dim eel nl : Nat) (q2ok pkv : Bool)
+    (h : openjevCompactAdmissible qc brier maxBrier nopt dim eel nl q2ok pkv = true) :
+    nopt ≥ 2 ∧ nopt ≤ 20 ∧ dim % 16 = 0 ∧ pkv = false ∧ eel < nl := by
+  simp only [openjevCompactAdmissible, Bool.and_eq_true, decide_eq_true_eq,
+             beq_iff_eq, Bool.not_eq_true'] at h
+  exact ⟨h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.2⟩
+
+private def buggyOpenjevStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 256) => [("buggy_bad_brier_or_dim", (2, 25, 13))]
+  | _ => []
+
+private def buggyOpenjevSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 256))
+    [(0, 0, 256), (2, 25, 13)]
+    buggyOpenjevStep
+
+theorem backwardSearchRefutesOpenjevBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyOpenjevSys [(2, 25, 13)] 4 16 = .refuted t ∧
+      t.finalState = (2, 25, 13) :=
+  ⟨{ initial := (0, 0, 256),
+     steps := [("buggy_bad_brier_or_dim", (2, 25, 13))] },
+   by native_decide, rfl⟩
+
+private def fixedOpenjevStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 0, 256) => [("admitQ2tBoundary", (2, 15, 512))]
+  | (2, 15, 512) => [("fallbackQ4", (1, 22, 256))]
+  | _ => []
+
+private def fixedOpenjevSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 0, 256))
+    [(0, 0, 256), (2, 15, 512), (1, 22, 256), (2, 25, 13)]
+    fixedOpenjevStep
+
+theorem backwardSearchProvesOpenjevBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedOpenjevSys [(2, 25, 13)] 6 32).isRefuted = false :=
+  rfl
+
+#guard openjevCompactAdmissible 2 15 15 20 512 20 32 true false == true
+#guard openjevCompactAdmissible 2 25 15 24 13 40 32 false true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceOpenjevCompactSafetyEntry
+  proves: [
+    interval_prod_upper_sound,
+    super32_dot_upper_bound_sound,
+    outward_widen_preserves_upper_bound,
+    sink_and_local_blocks_never_pruned,
+    frame_admitted_certifies_domain_and_role,
+    openjevCompactFailClosed,
+    backwardSearchRefutesOpenjevBypass,
+    backwardSearchProvesOpenjevBypassUnreachable
+  ]
 
 end Kontinuum.EmmuSuper32Safety

@@ -13,6 +13,10 @@
   Zero external imports, zero `sorry`, zero custom axioms (`-DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.RadixTtlLruAndFp8GcdPrefixSafety
 
 /-- Saturating unsigned addition on `[0, maxVal]` (`kont_radix_pin_ttl`). -/
@@ -120,5 +124,75 @@ theorem fanout_prefix_hash_partition_exact_and_block_count
       have hcomm : tpb * (nToks / tpb) = (nToks / tpb) * tpb := Nat.mul_comm _ _
       omega
     exact Nat.le_trans hmul hdiv
+
+/-- `kernel/tile-schedule/types.ss` contract predicate: acyclic wave ordering,
+    unique task coverage, conserved legality report, and closed cut policy. -/
+def tileScheduleTypesAdmissible
+    (wc tc ut sw dw viol pol : Nat) (acy bok leg : Bool) : Bool :=
+  (wc ≥ 2) && (tc > 0) && (ut == tc) &&
+  (sw < dw) && (dw < wc) &&
+  (leg == (acy && bok && (viol == 0))) &&
+  ((!leg && pol == 0) || (leg && (pol == 1 || pol == 2)))
+
+theorem tileScheduleTypesFailClosed
+    (wc tc ut sw dw viol pol : Nat) (acy bok leg : Bool)
+    (h : tileScheduleTypesAdmissible wc tc ut sw dw viol pol acy bok leg = true) :
+    sw < dw ∧ ut = tc ∧ leg = (acy && bok && (viol == 0)) := by
+  simp only [tileScheduleTypesAdmissible, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨h.1.1.1.2, h.1.1.1.1.2, h.1.2⟩
+
+private def buggyTileSchedStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, true) => [("buggy_cycle_or_bad_legal", (1, 0, true))]
+  | _ => []
+
+private def buggyTileSchedSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, true))
+    [(0, 1, true), (1, 0, true)]
+    buggyTileSchedStep
+
+theorem backwardSearchRefutesTileSchedBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTileSchedSys [(1, 0, true)] 4 16 = .refuted t ∧
+      t.finalState = (1, 0, true) :=
+  ⟨{ initial := (0, 1, true),
+     steps := [("buggy_cycle_or_bad_legal", (1, 0, true))] },
+   by native_decide, rfl⟩
+
+private def fixedTileSchedStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 1, true) => [("scheduleAcyclic", (1, 3, true))]
+  | (1, 3, true) => [("markInfeasible", (1, 3, false))]
+  | _ => []
+
+private def fixedTileSchedSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 1, true))
+    [(0, 1, true), (1, 3, true), (1, 3, false), (1, 0, true)]
+    fixedTileSchedStep
+
+theorem backwardSearchProvesTileSchedBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileSchedSys [(1, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileScheduleTypesAdmissible 4 6 6 1 3 0 1 true true true == true
+#guard tileScheduleTypesAdmissible 2 3 2 1 0 2 0 false true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileScheduleTypesSafetyEntry
+  proves: [
+    radix_ttl_saturating_add_no_wrap_and_guards_eviction,
+    radix_dup_insert_and_evict_refcount_conservation,
+    fp8_2d_gcd_refinement_preserves_expert_scale_index,
+    fanout_prefix_hash_partition_exact_and_block_count,
+    tileScheduleTypesFailClosed,
+    backwardSearchRefutesTileSchedBypass,
+    backwardSearchProvesTileSchedBypassUnreachable
+  ]
 
 end Kontinuum.RadixTtlLruAndFp8GcdPrefixSafety

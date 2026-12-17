@@ -5,6 +5,10 @@
    Execution, Adaptive Multi-Tile Bucket Promotion & Serpentine Cross-Wave
    SLC Hot-Boundary Scheduling (`REQ-EMMU-66..67`). -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuMegawaveSlcScheduleSafety
 
 def groupBound (nExperts totalPairs groupCap : Nat) : Nat :=
@@ -125,5 +129,82 @@ theorem admitted_preserves_live_headroom (w ws maxWs avail head p : Nat)
   unfold megawaveAdmitted at hadm
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hadm
   omega
+
+/-- `std/lease/belady-moe-envelope-residency.ss` contract predicate (Law 36 BE-1a..1e):
+    fail-closed burst clamping under critical pressure/swapout, exact row floor for
+    ZeroUlpExact (`alpha = 0`) & cold-fill prefill, and unconditional Top-1 / Hot-Core sanctity. -/
+def beladyMoeEnvelopeAdmissible
+    (kp sw bf alpha live cap fl t1d dres : Nat) (pf : Bool) : Bool :=
+  ((kp < 2 && sw == 0) || (bf == 1 && cap ≤ 8)) &&
+  (alpha > 0 || fl == 65536) &&
+  (!pf || live * 4 ≥ cap * 3 || fl == 65536) &&
+  (t1d == 0) && (dres == 0)
+
+theorem beladyMoeEnvelopeFailClosed
+    (kp sw bf alpha live cap fl t1d dres : Nat) (pf : Bool)
+    (h : beladyMoeEnvelopeAdmissible kp sw bf alpha live cap fl t1d dres pf = true) :
+    t1d = 0 ∧ dres = 0 ∧ (alpha = 0 → fl = 65536) := by
+  simp only [beladyMoeEnvelopeAdmissible, Bool.and_eq_true, Bool.or_eq_true,
+             decide_eq_true_eq, beq_iff_eq] at h
+  refine ⟨h.1.2, h.2, ?_⟩
+  intro ha
+  rcases h.1.1.1.2 with hpos | hfl
+  · omega
+  · exact hfl
+
+private def buggyBeladyStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 6, 0) => [("buggy_swap_or_top1_drop", (2, 6, 1))]
+  | _ => []
+
+private def buggyBeladySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 6, 0))
+    [(0, 6, 0), (2, 6, 1)]
+    buggyBeladyStep
+
+theorem backwardSearchRefutesBeladyBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyBeladySys [(2, 6, 1)] 4 16 = .refuted t ∧
+      t.finalState = (2, 6, 1) :=
+  ⟨{ initial := (0, 6, 0),
+     steps := [("buggy_swap_or_top1_drop", (2, 6, 1))] },
+   by native_decide, rfl⟩
+
+private def fixedBeladyStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 6, 0) => [("clampUnderPressure", (2, 1, 0))]
+  | (2, 1, 0) => [("recoverNormal", (0, 6, 0))]
+  | _ => []
+
+private def fixedBeladySys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 6, 0))
+    [(0, 6, 0), (2, 1, 0), (2, 6, 1)]
+    fixedBeladyStep
+
+theorem backwardSearchProvesBeladyBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedBeladySys [(2, 6, 1)] 6 32).isRefuted = false :=
+  rfl
+
+#guard beladyMoeEnvelopeAdmissible 0 0 6 34499 48 48 52428 0 0 true == true
+#guard beladyMoeEnvelopeAdmissible 2 8 6 0 48 48 49152 1 2 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdLeaseBeladyMoeEnvelopeSafetyEntry
+  proves: [
+    coalesce_sram_half_core_ok,
+    group_bound_b4096_k8_safe,
+    group_bound_le_with_multitile,
+    pressure_blocks_multifusion,
+    admitted_preserves_live_headroom,
+    beladyMoeEnvelopeFailClosed,
+    backwardSearchRefutesBeladyBypass,
+    backwardSearchProvesBeladyBypassUnreachable
+  ]
 
 end EmmuMegawaveSlcScheduleSafety

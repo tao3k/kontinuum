@@ -1,0 +1,36 @@
+{
+  "name": "std-lease-belady-moe-envelope-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_lease_belady_moe_envelope_safety_spec.qnt",
+  "main": "std_lease_belady_moe_envelope_safety_spec",
+  "sources": [
+    "std/lease/belady-moe-envelope-residency.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (((kp >= 2 or sw > 0) and bf != 1) or (alpha == 0 and fl != 65536)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "warm-prefill-top1-corner",
+      "predicate": "kernelPressure == 0 and swapoutRate == 0 and burstFactor == 6 and alphaQ16 == 34499 and isPrefill and liveHotSlots == 48 and envCap == 48 and effFloorQ16 == 52428 and top1Dropped == 0 and droppedRes == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-swap-or-top1-drop",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "swap-or-top1-drop",
+      "traceFile": "dev/proofs/attacks/std-lease-belady-moe-envelope-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

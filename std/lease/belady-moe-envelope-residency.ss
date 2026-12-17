@@ -31,7 +31,7 @@
 ;;;     and exact L1 router-mass conservation (`sum w'_k == orig_sum`).
 ;;;   - `BE-1e`: Bounded non-evicting `L -> L+1` `MADV_WILLNEED` co-router pre-advising.
 
-(import (only-in :clan/poo/object .def .@)
+(import (only-in :clan/poo/object .def .@ force-object)
         "pre-wired-expert-slab-pool.ss"
         "holographic-residency-corouting.ss")
 
@@ -225,7 +225,8 @@
               (cons (car ys) (ins p (cdr ys)))))))))
 
 ;; Pure `B = 1` Envelope Co-Routing with Unconditional Top-1 Dominant Needle Sanctity
-;; (`BE-1c` + `BE-1d`). Returns `(values kept-eids kept-ws zero-w-skipped cold-dropped renorm?)`.
+;; (`BE-1c` + `BE-1d`). Single-pass `orig-sum` + `top1-k` discovery; fail-closed on negative `k-min`.
+;; Returns `(values kept-eids kept-ws zero-w-skipped cold-dropped renorm?)`.
 (def (belady-prune-envelope-row
        (pool : pre-wired-pool-state)
        (li : :fixnum)
@@ -235,27 +236,28 @@
        (live-hot-slots : :fixnum)
        (env-cap : :fixnum)
        (k-min : :fixnum := 4))
-  (let* ((eff-floor (belady-effective-row-floor-q16 alpha-q16 1 0 1 live-hot-slots env-cap #f))
-         (orig-sum  (let lp ((r ws) (s 0.0))
-                      (if (null? r) s
-                        (let ((w (:- (car r) :flonum)))
-                          (lp (cdr r) (if (and (flfinite? w) (fl> w 0.0)) (fl+ s w) s)))))))
-    (if (or (fx>= eff-floor +hr-q16-one+) (fl<= orig-sum 1e-12))
-      (let lp ((es eids) (ww ws) (ke '()) (kw '()) (zw 0))
-        (if (or (null? es) (null? ww))
-          (values (reverse ke) (reverse kw) zw 0 (fx> zw 0))
-          (let ((e (:- (car es) :fixnum)) (w (:- (car ww) :flonum)))
-            (if (and (flfinite? w) (fl> w 0.0))
-              (lp (cdr es) (cdr ww) (cons e ke) (cons w kw) zw)
-              (lp (cdr es) (cdr ww) ke kw (fx+ zw 1))))))
-      ;; Find maximum-weight positive slot (`top1-k`) so `top1Dropped == 0` unconditionally!
-      (let ((top1-k
-              (let f ((ww ws) (k 0) (bk -1) (bw -1.0))
-                (if (null? ww) bk
-                  (let ((w (:- (car ww) :flonum)))
-                    (if (and (flfinite? w) (fl> w 0.0) (fl> w bw))
-                      (f (cdr ww) (fx+ k 1) k w)
-                      (f (cdr ww) (fx+ k 1) bk bw)))))))
+  (when (fx< k-min 0)
+    (error "belady-prune-envelope-row: k-min must be non-negative" k-min))
+  (let ((eff-floor (belady-effective-row-floor-q16 alpha-q16 1 0 1 live-hot-slots env-cap #f)))
+    ;; Single pass over `ws` computes BOTH `orig-sum` and `top1-k` (eliminating a full linear scan).
+    (let-values (((orig-sum top1-k)
+                  (let lp ((r ws) (k 0) (s 0.0) (bk -1) (bw -1.0))
+                    (if (null? r)
+                      (values s bk)
+                      (let ((w (:- (car r) :flonum)))
+                        (if (and (flfinite? w) (fl> w 0.0))
+                          (if (fl> w bw)
+                            (lp (cdr r) (fx+ k 1) (fl+ s w) k w)
+                            (lp (cdr r) (fx+ k 1) (fl+ s w) bk bw))
+                          (lp (cdr r) (fx+ k 1) s bk bw)))))))
+      (if (or (fx>= eff-floor +hr-q16-one+) (fl<= orig-sum 1e-12))
+        (let lp ((es eids) (ww ws) (ke '()) (kw '()) (zw 0))
+          (if (or (null? es) (null? ww))
+            (values (reverse ke) (reverse kw) zw 0 (fx> zw 0))
+            (let ((e (:- (car es) :fixnum)) (w (:- (car ww) :flonum)))
+              (if (and (flfinite? w) (fl> w 0.0))
+                (lp (cdr es) (cdr ww) (cons e ke) (cons w kw) zw)
+                (lp (cdr es) (cdr ww) ke kw (fx+ zw 1))))))
         (let split ((es eids) (ww ws) (k 0) (kept '()) (cold '()) (ks 0.0) (kc 0) (zw 0))
           (if (or (null? es) (null? ww))
             (let* ((floor-f (fl/ (exact->inexact eff-floor) 65536.0))
@@ -287,13 +289,34 @@
                         kept (cons (cons k (cons e w)) cold)
                         ks kc zw))))))))))
 
+;; In-place descending insertion sort on parallel K-sized scratch vectors `(ks, es, ws)`
+;; by `(w desc, eid asc)`. Zero cons-cell allocations per row!
+(def (%sort-cold-scratch-desc! (ks : :vector) (es : :vector) (ws : :f64vector) (n : :fixnum))
+  (do ((i 1 (fx+ i 1))) ((fx>= i n))
+    (let ((ki (vector-ref ks i))
+          (ei (:- (vector-ref es i) :fixnum))
+          (wi (f64vector-ref ws i)))
+      (let shift ((j (fx- i 1)))
+        (if (and (fx>= j 0)
+                 (let ((wj (f64vector-ref ws j)))
+                   (or (fl> wi wj)
+                       (and (fl= wi wj)
+                            (fx< ei (:- (vector-ref es j) :fixnum))))))
+          (begin
+            (vector-set! ks (fx+ j 1) (vector-ref ks j))
+            (vector-set! es (fx+ j 1) (vector-ref es j))
+            (f64vector-set! ws (fx+ j 1) (f64vector-ref ws j))
+            (shift (fx- j 1)))
+          (begin
+            (vector-set! ks (fx+ j 1) ki)
+            (vector-set! es (fx+ j 1) ei)
+            (f64vector-set! ws (fx+ j 1) wi)))))))
+
 ;; In-place Batched (`B >= 1`) Law 36 Belady Envelope Co-Router (`BE-1c` + `BE-1d`).
-;; Unifies warm prefill (`B > 16`, `live >= 75% * C_env`) AND speculative verification (`B = 2..16`):
-;;   - `ZeroUlpExactCert.` (`alpha = 0`) & cold-fill prefill -> `100%` exact (`0` cold drops!).
-;;   - Speculative spine row `b = 0` -> `100%` exact (`0-ULP` target spine!).
-;;   - Warm prefill & off-spine speculative rows -> unconditionally keep `top-1` dominant expert
-;;     (`top1Dropped = 0`) + ALL Tier-1 resident experts (`droppedRes = 0`) + descending cold tail
-;;     only until `surv_mass >= eff_floor * orig_mass` AND `kept >= k_min`, with exact L1 renorm!
+;; Hardened with fail-closed buffer/dimension bounds and optimized for hot-path throughput:
+;;   - Hoists wave-invariant floor calculation out of the `B`-row loop.
+;;   - Zero heap allocations on exact (`ZeroUlpExactCert.` / cold-fill) waves.
+;;   - Reusable `K`-sized scratch vectors eliminate `O(B*K)` cons-cell churn per batch.
 ;; Returns `(values zero-w-skipped cold-dropped rows-pruned rows-exact any-renorm? prefill-pruned)`.
 (def (belady-prune-envelope-batch!
        (pool : pre-wired-pool-state)
@@ -309,17 +332,37 @@
        (k-min : :fixnum := 4)
        (is-prefill? : :boolean := #f)
        (spine-rows : :fixnum := 1))
-  (let ((tot-zw   0)
-        (tot-cd   0)
-        (r-pruned 0)
-        (r-exact  0)
-        (pf-prun  0)
-        (any-ren? #f)
-        (pf-wave? (or is-prefill? (fx> B +hr-max-corouted-batch+))))
+  (when (or (fx< B 0) (fx<= K 0) (fx<= n-experts 0) (fx< k-min 0))
+    (error "belady-prune-envelope-batch!: invalid dimensions" B K n-experts k-min))
+  (let ((needed (fx* B K)))
+    (when (or (fx< (u32vector-length ids-u32) needed)
+              (fx< (f32vector-length ws-f32) needed))
+      (error "belady-prune-envelope-batch!: buffer shorter than B*K"
+             needed (u32vector-length ids-u32) (f32vector-length ws-f32))))
+  (let* ((tot-zw    0)
+         (tot-cd    0)
+         (r-pruned  0)
+         (r-exact   0)
+         (pf-prun   0)
+         (any-ren?  #f)
+         (pf-wave?  (or is-prefill? (fx> B +hr-max-corouted-batch+)))
+         ;; Hoist constant wave floor once for prefill / zero-alpha waves
+         (const-fl  (if (or pf-wave? (fx<= alpha-q16 0))
+                      (belady-effective-row-floor-q16
+                        alpha-q16 B 0 spine-rows live-hot-slots env-cap is-prefill?)
+                      -1))
+         ;; Lazily allocated K-sized scratch buffers (zero allocations on exact waves!)
+         (kept-ks   #f)
+         (kept-ws   #f)
+         (cold-ks   #f)
+         (cold-es   #f)
+         (cold-ws   #f))
     (do ((b 0 (fx+ b 1))) ((fx>= b B))
       (let* ((base   (fx* b K))
-             (eff-fl (belady-effective-row-floor-q16
-                       alpha-q16 B b spine-rows live-hot-slots env-cap is-prefill?))
+             (eff-fl (if (fx>= const-fl 0)
+                       const-fl
+                       (belady-effective-row-floor-q16
+                         alpha-q16 B b spine-rows live-hot-slots env-cap is-prefill?)))
              (orig-s 0.0)
              (row-zw 0)
              (top1-k -1)
@@ -339,49 +382,72 @@
         (set! tot-zw (fx+ tot-zw row-zw))
         (if (or (fx>= eff-fl +hr-q16-one+) (fl<= orig-s 1e-12))
           (set! r-exact (fx+ r-exact 1))
-          ;; Pass 2: Top-1 + Resident-First split + descending cold-tail admission
-          (let ((floor-f (fl/ (exact->inexact eff-fl) 65536.0)))
-            (let split ((k 0) (kept '()) (cold '()) (ks 0.0) (kc 0))
-              (if (fx>= k K)
-                (let* ((target (fl* floor-f orig-s))
-                       (scold  (%sort-cold-desc cold)))
-                  (let admit ((r scold) (acc kept) (drop '()) (cs ks) (cc kc))
-                    (cond
-                      ((null? r)
-                       (let ((nd (length drop)))
-                         (if (fx= nd 0)
-                           (set! r-exact (fx+ r-exact 1))
-                           (let ((scale (if (fl> cs 1e-12) (fl/ orig-s cs) 1.0)))
-                             (set! tot-cd (fx+ tot-cd nd))
-                             (set! r-pruned (fx+ r-pruned 1))
-                             (when pf-wave? (set! pf-prun (fx+ pf-prun nd)))
-                             (set! any-ren? #t)
-                             (for-each
-                               (lambda (dp)
-                                 (let ((idx (fx+ base (car dp))))
-                                   (u32vector-set! ids-u32 idx n-experts)
-                                   (f32vector-set! ws-f32 idx 0.0)))
-                               drop)
-                             (for-each
-                               (lambda (kp)
-                                 (let ((idx (fx+ base (car kp))))
-                                   (f32vector-set! ws-f32 idx (fl* (cddr kp) scale))))
-                               acc)))))
-                      ((and (fl>= cs target) (fx>= cc k-min))
-                       (admit (cdr r) acc (cons (car r) drop) cs cc))
-                      (else
-                       (let ((p (car r)))
-                         (admit (cdr r) (cons p acc) drop (fl+ cs (cddr p)) (fx+ cc 1)))))))
+          ;; Pass 2: Zero-cons scratch-vector Top-1 + Resident-First split & in-place cold-tail admission
+          (begin
+            (unless kept-ks
+              (set! kept-ks (make-vector K 0))
+              (set! kept-ws (make-f64vector K 0.0))
+              (set! cold-ks (make-vector K 0))
+              (set! cold-es (make-vector K 0))
+              (set! cold-ws (make-f64vector K 0.0)))
+            (let ((kc 0) (cc 0) (ks 0.0)
+                  (kks (:- kept-ks :vector))
+                  (kws (:- kept-ws :f64vector))
+                  (cks (:- cold-ks :vector))
+                  (ces (:- cold-es :vector))
+                  (cws (:- cold-ws :f64vector)))
+              (do ((k 0 (fx+ k 1))) ((fx>= k K))
                 (let* ((idx (fx+ base k))
                        (eid (u32vector-ref ids-u32 idx)))
-                  (if (fx>= eid n-experts)
-                    (split (fx+ k 1) kept cold ks kc)
+                  (when (fx< eid n-experts)
                     (let ((w (f32vector-ref ws-f32 idx)))
                       (if (or (fx= k top1-k) (fx>= (pre-wired-pool-lookup-slot pool li eid) 0))
-                        (split (fx+ k 1) (cons (cons k (cons eid w)) kept) cold
-                               (fl+ ks w) (fx+ kc 1))
-                        (split (fx+ k 1) kept (cons (cons k (cons eid w)) cold)
-                               ks kc)))))))))))
+                        (begin
+                          (vector-set! kks kc k)
+                          (f64vector-set! kws kc w)
+                          (set! kc (fx+ kc 1))
+                          (set! ks (fl+ ks w)))
+                        (begin
+                          (vector-set! cks cc k)
+                          (vector-set! ces cc eid)
+                          (f64vector-set! cws cc w)
+                          (set! cc (fx+ cc 1))))))))
+              (when (fx> cc 1)
+                (%sort-cold-scratch-desc! cks ces cws cc))
+              (let* ((floor-f (fl/ (exact->inexact eff-fl) 65536.0))
+                     (target  (fl* floor-f orig-s))
+                     (admitted-c 0)
+                     (cs ks))
+                ;; Admit descending cold experts until BOTH mass floor and k-min are satisfied
+                (let lp ((i 0))
+                  (when (fx< i cc)
+                    (if (and (fl>= cs target) (fx>= (fx+ kc admitted-c) k-min))
+                      (void)
+                      (begin
+                        (set! cs (fl+ cs (f64vector-ref cws i)))
+                        (set! admitted-c (fx+ admitted-c 1))
+                        (lp (fx+ i 1))))))
+                (let ((nd (fx- cc admitted-c)))
+                  (if (fx= nd 0)
+                    (set! r-exact (fx+ r-exact 1))
+                    (let ((scale (if (fl> cs 1e-12) (fl/ orig-s cs) 1.0)))
+                      (set! tot-cd (fx+ tot-cd nd))
+                      (set! r-pruned (fx+ r-pruned 1))
+                      (when pf-wave? (set! pf-prun (fx+ pf-prun nd)))
+                      (set! any-ren? #t)
+                      ;; Mark dropped cold tail slots with sentinel `n-experts` & zero weight
+                      (do ((i admitted-c (fx+ i 1))) ((fx>= i cc))
+                        (let ((idx (fx+ base (:- (vector-ref cks i) :fixnum))))
+                          (u32vector-set! ids-u32 idx n-experts)
+                          (f32vector-set! ws-f32 idx 0.0)))
+                      ;; Rescale kept resident + Top-1 slots
+                      (do ((i 0 (fx+ i 1))) ((fx>= i kc))
+                        (let ((idx (fx+ base (:- (vector-ref kks i) :fixnum))))
+                          (f32vector-set! ws-f32 idx (fl* (f64vector-ref kws i) scale))))
+                      ;; Rescale admitted cold slots
+                      (do ((i 0 (fx+ i 1))) ((fx>= i admitted-c))
+                        (let ((idx (fx+ base (:- (vector-ref cks i) :fixnum))))
+                          (f32vector-set! ws-f32 idx (fl* (f64vector-ref cws i) scale)))))))))))))
     (values tot-zw tot-cd r-pruned r-exact any-ren? pf-prun)))
 
 ;; ============================================================================
@@ -491,3 +557,7 @@
   row-compliant?:             belady-row-compliant?
   corouter-prefetch-safe?:    belady-corouter-prefetch-safe?
   system-certified?:          belady-envelope-system-certified?)
+
+(for-each force-object
+  (list BeladyPreWiredPoolPolicy.
+        BeladyMoeEnvelopePolicy.))
