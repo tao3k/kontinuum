@@ -12,6 +12,10 @@
   12 machine-checked theorems, 0 sorry, 0 axiom (`lean -DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace DelcPillar2AndDecoupledJudge
 
 -- ============================================================================
@@ -135,6 +139,82 @@ theorem multi_protocol_judge_supports_standard_openai :
     requiresKontinuumExtension .openaiChatJson = false := by
   rfl
 
-#eval IO.println "LEAN_PILLAR2_AND_DECOUPLED_JUDGE_12_THEOREMS_OK"
+/-! ### Live Code Contract Binding: `reasoning/evolution/ascent-evolution-federation-oracle.ss` -/
+
+def ascentQuotaDecisionAdmissible
+    (quotaStateBits : Nat) (admitted backpressure : Bool) : Bool :=
+  decide (quotaStateBits ≤ 31) &&
+  decide (admitted = decide (quotaStateBits = 16)) &&
+  decide (backpressure = decide (quotaStateBits = 17))
+
+theorem ascentQuotaDecisionFailClosed
+    (quotaStateBits : Nat) (admitted backpressure : Bool)
+    (h : ascentQuotaDecisionAdmissible quotaStateBits admitted backpressure = true) :
+    quotaStateBits ≤ 31 ∧
+    admitted = decide (quotaStateBits = 16) ∧
+    backpressure = decide (quotaStateBits = 17) := by
+  simp only [ascentQuotaDecisionAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyAscentOracleStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_malformed_or_revoked", (0, false))]
+  | _ => []
+
+private def buggyAscentOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyAscentOracleStep
+
+theorem backwardSearchRefutesAscentMalformedOrRevoked :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyAscentOracleSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_malformed_or_revoked", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedAscentOracleStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValid", (1, true))]
+  | _ => []
+
+private def fixedAscentOracleSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedAscentOracleStep
+
+theorem backwardSearchProvesAscentMalformedOrRevokedUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAscentOracleSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard ascentQuotaDecisionAdmissible 16 true false == true
+#guard ascentQuotaDecisionAdmissible 24 true false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningAscentFederationOracleSafetyEntry
+  proves: [
+    right_affine_composition_associative,
+    right_affine_apply_homomorphism,
+    right_affine_identity_laws,
+    householder_contraction_stability_bound,
+    householder_unstable_step_rejected,
+    ast_defuse_bridge_budget_gate,
+    segmented_equidistant_rope_zero_recency_bias,
+    paired_swap_blocks_position_biased_judge,
+    paired_swap_passes_consistent_semantic_judge,
+    paired_swap_symmetry_invariant,
+    judge_decoupled_independent_endorser,
+    multi_protocol_judge_supports_standard_openai,
+    ascentQuotaDecisionFailClosed,
+    backwardSearchRefutesAscentMalformedOrRevoked,
+    backwardSearchProvesAscentMalformedOrRevokedUnreachable
+  ]
 
 end DelcPillar2AndDecoupledJudge

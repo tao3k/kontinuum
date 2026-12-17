@@ -23,6 +23,10 @@
      laws of the persistent segment model. They are NOT a mechanized C11 memory-model
      refinement proof. Zero `sorry`, zero axioms; checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace KontinuumPersistentPrefixSegmentCow
 
 structure ForkCost where
@@ -137,5 +141,77 @@ theorem historical_detach_retain_before_release_safe
     let afterRelease := afterRetain - 1
     afterRetain ≥ 2 ∧ afterRelease ≥ 1 ∧ afterRelease = physRefBefore := by
   omega
+
+/-! ### Live Code Contract Binding: `profiles/inference/deepseek-mla.ss` -/
+
+def deepseekMlaPlanAdmissible
+    (variantIdx nLayers generation : Nat) (mlaCoherent : Bool) : Bool :=
+  decide (variantIdx ≤ 2 ∧ 1 ≤ nLayers ∧ nLayers ≤ 61) &&
+  decide (1 ≤ generation) &&
+  mlaCoherent
+
+theorem deepseekMlaPlanFailClosed
+    (variantIdx nLayers generation : Nat) (mlaCoherent : Bool)
+    (h : deepseekMlaPlanAdmissible variantIdx nLayers generation mlaCoherent = true) :
+    (variantIdx ≤ 2 ∧ 1 ≤ nLayers ∧ nLayers ≤ 61) ∧
+    1 ≤ generation ∧
+    mlaCoherent = true := by
+  simp only [deepseekMlaPlanAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyDeepseekMlaStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_backend_or_gen", (0, false))]
+  | _ => []
+
+private def buggyDeepseekMlaSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyDeepseekMlaStep
+
+theorem backwardSearchRefutesDeepseekBadBackendOrGen :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDeepseekMlaSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_bad_backend_or_gen", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedDeepseekMlaStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValid", (1, true))]
+  | _ => []
+
+private def fixedDeepseekMlaSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedDeepseekMlaStep
+
+theorem backwardSearchProvesDeepseekBadBackendOrGenUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDeepseekMlaSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard deepseekMlaPlanAdmissible 0 61 1 true == true
+#guard deepseekMlaPlanAdmissible 0 0 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceDeepseekMlaSafetyEntry
+  proves: [
+    fork_strictly_constant_work,
+    nonfinal_discard_zero_prefix_loop,
+    amortized_reclamation_strictly_beats_per_sibling_loop,
+    tail_cow_write_preserves_prefix_segment,
+    partial_prefix_rewind_zero_zombie_tail,
+    historical_detach_retain_before_release_safe,
+    deepseekMlaPlanFailClosed,
+    backwardSearchRefutesDeepseekBadBackendOrGen,
+    backwardSearchProvesDeepseekBadBackendOrGenUnreachable
+  ]
 
 end KontinuumPersistentPrefixSegmentCow

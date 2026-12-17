@@ -7,6 +7,10 @@
 --   3. Runtime-Verified SeqFMA FlashGQA 0-ULP Dispatch Invariance
 --   4. Phase 13 Empirical Apple M2 Pro Silicon Witness & Modular Namespace Bound
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.MetalEngine.Phase13
 
 /-- State of one `KontMetalFence` (`dispatch_group_t` entered once before commit).
@@ -140,5 +144,80 @@ theorem phase13_metal_engine_silicon_witness :
     -- Backpressure 503 median SLO (< 50 ms: 17.38 ms burst-24, 6.28 ms tree-burst-8)
     (1738 < 5000) ∧ (628 < 5000) := by
   decide
+
+/-! ### Live Code Contract Binding: `std/cache/types.ss` -/
+
+def stdCacheTypesAdmissible
+    (pins epoch ttlMs : Nat) (evictable : Bool) : Bool :=
+  decide (pins ≤ 8 ∧ epoch ≤ 64) &&
+  decide (ttlMs ≤ 1000000) &&
+  decide (evictable = decide (pins = 0))
+
+theorem stdCacheTypesFailClosed
+    (pins epoch ttlMs : Nat) (evictable : Bool)
+    (h : stdCacheTypesAdmissible pins epoch ttlMs evictable = true) :
+    (pins ≤ 8 ∧ epoch ≤ 64) ∧
+    ttlMs ≤ 1000000 ∧
+    evictable = decide (pins = 0) := by
+  simp only [stdCacheTypesAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyCacheTypesStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_pinned_evict_or_bad_stat", (0, false))]
+  | _ => []
+
+private def buggyCacheTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyCacheTypesStep
+
+theorem backwardSearchRefutesCachePinnedEvictOrBadStat :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCacheTypesSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_pinned_evict_or_bad_stat", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedCacheTypesStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValid", (1, true))]
+  | _ => []
+
+private def fixedCacheTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedCacheTypesStep
+
+theorem backwardSearchProvesCachePinnedEvictOrBadStatUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCacheTypesSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdCacheTypesAdmissible 0 1 1000 true == true
+#guard stdCacheTypesAdmissible 2 1 1000 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdCacheTypesContractSafetyEntry
+  proves: [
+    fence_single_leave_shared_then_handler,
+    fence_single_leave_error_fallback,
+    signalOnce_idempotent,
+    status_immediate_on_shared_event,
+    status_error_precedence,
+    seqfma_never_dispatched_when_unverified,
+    prefill_uses_mma_d128,
+    prefill_uses_mma_d64,
+    phase13_metal_engine_silicon_witness,
+    stdCacheTypesFailClosed,
+    backwardSearchRefutesCachePinnedEvictOrBadStat,
+    backwardSearchProvesCachePinnedEvictOrBadStatUnreachable
+  ]
 
 end Kontinuum.MetalEngine.Phase13

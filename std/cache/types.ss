@@ -9,7 +9,7 @@
 ;;; Formal Implementation Name: 'interface-vtable-clos-eviction-and-still-stat-slab-cache
 
 (import :std/interface
-        (only-in :clan/poo/object .cc .mix)
+        (only-in :clan/poo/object .cc .mix force-object)
         (only-in :clan/poo/type
                  define-type Type. Record Function. Object Symbol String Bool Unit Keyword List Pair Or OrFalse)
         (only-in :clan/poo/number Integer)
@@ -56,7 +56,16 @@
   ;; Composable `Record` + `.mix` + `sealed: #t` structural & scope contracts
   CachePolicyRecord
   CacheStoreDomainRecord
-  StdCacheScopeType)
+  StdCacheScopeType
+
+  ;; Fail-closed structural & pin-safe lifecycle validators (O(1) LUT-backed)
+  cache-key-valid?
+  cache-outcome-status-valid?
+  cache-policy-kind-valid?
+  cache-entry-coherent?
+  cache-entry-evictable-now?
+  cache-entry-expired-at?
+  cache-outcome-coherent?)
 
 ;; Native Gerbil `:std/interface` zero-overhead vtable for bounded cache stores.
 (interface CacheStoreIface
@@ -91,9 +100,72 @@
   final: #t
   transparent: #t)
 
+;; Load-time immutable O(1) eq? validation sets (zero runtime mutation).
+(def +cache-outcome-statuses+
+  (let ((t (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! t s #t))
+              '(hit miss inserted updated removed evicted invalidated expired
+                rejected closed retired pinned unpinned))
+    t))
+
+(def +cache-policy-kinds+
+  (let ((t (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! t s #t))
+              '(base lru ttl-first-lru pin-protected-lru epoch-watermark))
+    t))
+
+;; Direct zero-dispatch cache key predicate (replaces 3-hop POO `Or` union).
+(def (cache-key-valid? x) => :boolean
+  (or (symbol? x) (string? x) (exact-integer? x)))
+
+(def (cache-outcome-status-valid? s) => :boolean
+  (and (symbol? s) (hash-key? +cache-outcome-statuses+ s)))
+
+(def (cache-policy-kind-valid? s) => :boolean
+  (and (symbol? s) (hash-key? +cache-policy-kinds+ s)))
+
+;; Fail-closed structural invariant predicate for `cache-entry` records:
+;; enforces valid key, string scope, monotonic timestamps (`0 <= created <= last-hit`),
+;; valid TTL (`0` or `>= created`), and non-negative fixnum `epoch` and `pins`.
+(def (cache-entry-coherent? e) => :boolean
+  (if (cache-entry? e)
+    (let ((k   (cache-entry-key e))
+          (sc  (cache-entry-scope-tag e))
+          (cr  (cache-entry-created-ms e))
+          (lh  (cache-entry-last-hit-ms e))
+          (ttl (cache-entry-ttl-expire-ms e))
+          (ep  (cache-entry-epoch e))
+          (pn  (cache-entry-pins e))
+          (rt  (cache-entry-retired? e)))
+      (and (cache-key-valid? k)
+           (string? sc)
+           (exact-integer? cr) (>= cr 0)
+           (exact-integer? lh) (>= lh cr)
+           (exact-integer? ttl) (or (= ttl 0) (>= ttl cr))
+           (fixnum? ep) (fx>= ep 0)
+           (fixnum? pn) (fx>= pn 0)
+           (boolean? rt)))
+    #f))
+
+;; Fail-closed pin-safe eviction guard: rejects pinned (`pins > 0`), already
+;; retired, incoherent entries, or timestamps preceding entry creation.
+(def (cache-entry-evictable-now? e now-ms) => :boolean
+  (and (cache-entry-coherent? e)
+       (exact-integer? now-ms)
+       (>= now-ms (cache-entry-created-ms e))
+       (fx= (cache-entry-pins e) 0)
+       (not (cache-entry-retired? e))))
+
+;; Fail-closed TTL expiration check (`ttl-expire-ms = 0` means no expiration).
+(def (cache-entry-expired-at? e now-ms) => :boolean
+  (and (cache-entry-coherent? e)
+       (exact-integer? now-ms)
+       (let ((ttl (cache-entry-ttl-expire-ms e)))
+         (and (> ttl 0) (>= now-ms ttl)))))
+
 (define-type (CacheEntryType @ Type.)
   identity: 'std/cache-entry
-  .element?: cache-entry?)
+  .element?: cache-entry-coherent?)
 
 ;; Sealed structured outcome for cache operations.
 (defstruct cache-outcome
@@ -104,16 +176,26 @@
   final: #t
   transparent: #t)
 
+;; Fail-closed structural invariant predicate for `cache-outcome` records.
+(def (cache-outcome-coherent? o) => :boolean
+  (if (cache-outcome? o)
+    (and (cache-outcome-status-valid? (cache-outcome-status o))
+         (cache-key-valid? (cache-outcome-key o))
+         (fixnum? (cache-outcome-evicted-count o))
+         (fx>= (cache-outcome-evicted-count o) 0))
+    #f))
+
 (define-type (CacheOutcomeType @ Type.)
   identity: 'std/cache-outcome
-  .element?: cache-outcome?)
+  .element?: cache-outcome-coherent?)
 
 (define-type (CacheStoreType @ Type.)
   identity: 'std/cache-store
   .element?: (lambda (x) (or (CacheStoreIface? x) (is-CacheStoreIface? x))))
 
-(define-type CacheKeyType
-  (Or Symbol String Integer))
+(define-type (CacheKeyType @ Type.)
+  identity: 'std/cache-key
+  .element?: cache-key-valid?)
 
 (define-type CacheValueType
   (Or DomainValueType CacheEntryType))
@@ -212,3 +294,21 @@
                      sealed: #t)])
        identity: 'std/cache-scope
        sealed: #t))
+
+;; Eagerly materialize all exported POO types and contracts at load time
+;; for zero lazy-slot races under p8 multicore execution.
+(for-each force-object
+          (list CacheEntryType
+                CacheOutcomeType
+                CacheStoreType
+                CacheKeyType
+                CacheValueType
+                CacheStatEntryType
+                CacheVictimType
+                CacheEntryVisitorFnType
+                CacheEntryScoreFnType
+                CacheAdmitFnType
+                CacheEvictFnType
+                CachePolicyRecord
+                CacheStoreDomainRecord
+                StdCacheScopeType))

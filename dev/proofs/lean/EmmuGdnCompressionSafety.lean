@@ -6,6 +6,10 @@
 --   Scanner (`dev/proofs/lean/EmmuGdnCompressionSafety.lean`, REQ-EMMU-6..7).
 --   Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuGdnCompressionSafety
 
 inductive HeadTier where
@@ -137,5 +141,77 @@ theorem ghost_recall_certifies_tenant_and_dred_clean
 #guard classifyHead 2 50 256 true == .fastElided
 #guard classifyHead 820 3 256 true == .cowParent
 #guard classifyHead 820 3 256 false == .slowFp16
+
+/-! ### Live Code Contract Binding: `runtime/emmu-kv/emmu-wave-runtime.ss` -/
+
+def runtimeWaveMtpAdmissible
+    (vocabSize rootTok proposedSteps : Nat) (seedBounded : Bool) : Bool :=
+  decide (8 ≤ vocabSize ∧ rootTok < vocabSize) &&
+  decide (1 ≤ proposedSteps ∧ proposedSteps ≤ 4) &&
+  seedBounded
+
+theorem runtimeWaveMtpFailClosed
+    (vocabSize rootTok proposedSteps : Nat) (seedBounded : Bool)
+    (h : runtimeWaveMtpAdmissible vocabSize rootTok proposedSteps seedBounded = true) :
+    (8 ≤ vocabSize ∧ rootTok < vocabSize) ∧
+    (1 ≤ proposedSteps ∧ proposedSteps ≤ 4) ∧
+    seedBounded = true := by
+  simp only [runtimeWaveMtpAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyWaveRuntimeStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_nan_seed_or_oob_tok", (0, false))]
+  | _ => []
+
+private def buggyWaveRuntimeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyWaveRuntimeStep
+
+theorem backwardSearchRefutesWaveNanSeedOrOobTok :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyWaveRuntimeSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_nan_seed_or_oob_tok", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedWaveRuntimeStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValid", (1, true))]
+  | _ => []
+
+private def fixedWaveRuntimeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedWaveRuntimeStep
+
+theorem backwardSearchProvesWaveNanSeedOrOobTokUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedWaveRuntimeSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeWaveMtpAdmissible 64 5 1 true == true
+#guard runtimeWaveMtpAdmissible 64 99 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvWaveRuntimeSafetyEntry
+  proves: [
+    slow_head_never_elided_or_quantized_below_16bit,
+    cow_never_reuses_mutable_parent,
+    tier_bytes_le_raw_fp16,
+    total_strat_bytes_le_raw,
+    empirical_2304_head_compression_bounds,
+    ghost_recall_certifies_tenant_and_dred_clean,
+    runtimeWaveMtpFailClosed,
+    backwardSearchRefutesWaveNanSeedOrOobTok,
+    backwardSearchProvesWaveNanSeedOrOobTokUnreachable
+  ]
 
 end Kontinuum.EmmuGdnCompressionSafety

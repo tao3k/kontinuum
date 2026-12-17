@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "pins": 0,
+        "epoch": 1,
+        "ttlMs": 1000,
+        "evictable": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_pinned_evict_or_bad_stat",
+      "state": {
+        "pins": 2,
+        "epoch": 1,
+        "ttlMs": 1000,
+        "evictable": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

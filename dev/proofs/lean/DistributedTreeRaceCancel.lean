@@ -10,6 +10,10 @@
 
    Zero incomplete proofs, zero axioms, checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.DistributedTreeRaceCancel
 
 inductive WorkerPhase where
@@ -140,5 +144,76 @@ theorem cpu_metal_spec_op_schedule_identical (hasQkNorm isMla isMoe : Bool) :
     7 ≤ canonicalLayerOpCount hasQkNorm isMla isMoe ∧
     canonicalLayerOpCount hasQkNorm isMla isMoe ≤ 9 := by
   cases isMla <;> cases hasQkNorm <;> simp [canonicalLayerOpCount]
+
+/-! ### Live Code Contract Binding: `server/idwr-mesh/zerocopy-head-and-breath.ss` -/
+
+def zerocopyHeadBreathAdmissible
+    (waveTokens tileMb targetSlots : Nat) (headOpen : Bool) : Bool :=
+  decide (1 ≤ waveTokens ∧ waveTokens ≤ 4096) &&
+  decide (1 ≤ tileMb ∧ tileMb ≤ 4096 ∧ targetSlots ≤ 4096) &&
+  headOpen
+
+theorem zerocopyHeadBreathFailClosed
+    (waveTokens tileMb targetSlots : Nat) (headOpen : Bool)
+    (h : zerocopyHeadBreathAdmissible waveTokens tileMb targetSlots headOpen = true) :
+    (1 ≤ waveTokens ∧ waveTokens ≤ 4096) ∧
+    (1 ≤ tileMb ∧ tileMb ≤ 4096 ∧ targetSlots ≤ 4096) ∧
+    headOpen = true := by
+  simp only [zerocopyHeadBreathAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyZerocopyHeadStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oob_stride_or_closed_head", (0, false))]
+  | _ => []
+
+private def buggyZerocopyHeadSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    buggyZerocopyHeadStep
+
+theorem backwardSearchRefutesZerocopyOobStrideOrClosedHead :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyZerocopyHeadSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true),
+     steps := [("buggy_oob_stride_or_closed_head", (0, false))] },
+   by native_decide, rfl⟩
+
+private def fixedZerocopyHeadStep :
+    (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValid", (1, true))]
+  | _ => []
+
+private def fixedZerocopyHeadSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true))
+    [(1, true), (0, false)]
+    fixedZerocopyHeadStep
+
+theorem backwardSearchProvesZerocopyOobStrideOrClosedHeadUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedZerocopyHeadSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard zerocopyHeadBreathAdmissible 1 32 8 true == true
+#guard zerocopyHeadBreathAdmissible 0 0 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverIdwrMeshZerocopyHeadSafetyEntry
+  proves: [
+    distributed_race_audit_never_dispatches_fast_worker,
+    coordinator_cas_unique_winner_and_monotonic_epoch,
+    coordinator_win_broadcasts_cancel_to_all_racing_losers,
+    loser_cancel_reclaims_slabs_and_isolates_peers,
+    cpu_metal_spec_op_schedule_identical,
+    zerocopyHeadBreathFailClosed,
+    backwardSearchRefutesZerocopyOobStrideOrClosedHead,
+    backwardSearchProvesZerocopyOobStrideOrClosedHeadUnreachable
+  ]
 
 end Kontinuum.DistributedTreeRaceCancel

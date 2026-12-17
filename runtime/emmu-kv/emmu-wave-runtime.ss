@@ -54,7 +54,10 @@
         engine-row-topk-s32-for-eng!
         model-has-mtp-head
         model-attach-synthetic-mtp-head!
-        model-mtp-propose-s32!)
+        model-mtp-propose-s32!
+        emmu-wave-seed-from-hidden
+        emmu-wave-mtp-propose-bounded!
+        emmu-wave-coexec-plan-valid?)
 
 
 ;; Pure-Scheme engine batch-row sampler: copies batch logits via FFI and
@@ -105,28 +108,78 @@
 (def (spec-wave-push-off-masked-s32! w seq pos tok drafts off dlen mask)
   (spec-wave-push! w seq pos tok drafts off dlen mask))
 
+;; Pre-interned immutable zero-length vectors eliminate heap allocation on
+;; empty history/bias buffers in `spec-wave-push-coexec-ex-s32!`.
+(def +empty-s32+ (make-s32vector 0 0))
+(def +empty-f64+ (make-f64vector 0 0.0))
+
 (def (%clone-s32 (v : :t) (n : :fixnum))
   (if (and (s32vector? v) (fx> n 0))
-    (let* ((k (fxmin n (s32vector-length v))) (out (make-s32vector k 0)))
-      (let lp ((i 0)) (when (fx< i k) (s32vector-set! out i (s32vector-ref v i)) (lp (fx+ i 1))))
-      out)
-    (make-s32vector 0 0)))
+    (let ((k (fxmin n (s32vector-length v))))
+      (if (fx<= k 0)
+        +empty-s32+
+        (let ((out (make-s32vector k 0)))
+          (let lp ((i 0))
+            (when (fx< i k)
+              (s32vector-set! out i (s32vector-ref v i))
+              (lp (fx+ i 1))))
+          out)))
+    +empty-s32+))
 
 (def (%clone-f64 (v : :t) (n : :fixnum))
   (if (and (f64vector? v) (fx> n 0))
-    (let* ((k (fxmin n (f64vector-length v))) (out (make-f64vector k 0.0)))
-      (let lp ((i 0)) (when (fx< i k) (f64vector-set! out i (f64vector-ref v i)) (lp (fx+ i 1))))
-      out)
-    (make-f64vector 0 0.0)))
+    (let ((k (fxmin n (f64vector-length v))))
+      (if (fx<= k 0)
+        +empty-f64+
+        (let ((out (make-f64vector k 0.0)))
+          (let lp ((i 0))
+            (when (fx< i k)
+              (let ((x (f64vector-ref v i)))
+                (f64vector-set! out i (if (flfinite? x) x 0.0)))
+              (lp (fx+ i 1))))
+          out)))
+    +empty-f64+))
+
+(def (%f64vector-prefix-finite? (v : :f64vector) (k : :fixnum)) => :boolean
+  (if (let lp ((i 0))
+        (cond
+         ((fx>= i k) #t)
+         ((not (flfinite? (f64vector-ref v i))) #f)
+         (else (lp (fx+ i 1)))))
+    #t #f))
+
+;; Fail-closed validator for co-execution speculative wave configuration and
+;; finite floating-point sampling/bias buffers.
+(def (emmu-wave-coexec-plan-valid? cfg-s32 f64 hbuf ebids ebvals) => :boolean
+  (if (and (s32vector? cfg-s32) (f64vector? f64))
+    (let* ((clen (s32vector-length cfg-s32))
+           (flen (f64vector-length f64))
+           (hlen (if (fx>= clen 8) (s32vector-ref cfg-s32 7) 0))
+           (blen (if (fx>= clen 9) (s32vector-ref cfg-s32 8) 0)))
+      (and (fx>= clen 3)
+           (fx>= flen 6)
+           (%f64vector-prefix-finite? f64 (fxmin 6 flen))
+           (fx>= hlen 0)
+           (fx>= blen 0)
+           (or (fx= hlen 0)
+               (and (s32vector? hbuf) (fx>= (s32vector-length hbuf) hlen)))
+           (or (fx= blen 0)
+               (and (s32vector? ebids)
+                    (f64vector? ebvals)
+                    (fx>= (s32vector-length ebids) blen)
+                    (fx>= (f64vector-length ebvals) blen)
+                    (%f64vector-prefix-finite? ebvals blen)))))
+    #f))
 
 (def (spec-wave-push-coexec-ex-s32! w seq pos tok drafts off dlen mask dfa dtok cfg-s32 f64 rng hbuf ebids ebvals)
   (let* ((cfg-c  (%clone-s32 cfg-s32 9))
          (f64-c  (%clone-f64 f64 6))
-         (dfa-st (if (fx>= (s32vector-length cfg-c) 1) (s32vector-ref cfg-c 0) -1))
-         (eos-id (if (fx>= (s32vector-length cfg-c) 2) (s32vector-ref cfg-c 1) -1))
-         (use-s? (and (fx>= (s32vector-length cfg-c) 3) (not (fx= (s32vector-ref cfg-c 2) 0))))
-         (hlen   (if (fx>= (s32vector-length cfg-c) 8) (fxmax 0 (s32vector-ref cfg-c 7)) 0))
-         (blen   (if (fx>= (s32vector-length cfg-c) 9) (fxmax 0 (s32vector-ref cfg-c 8)) 0))
+         (clen   (s32vector-length cfg-c))
+         (dfa-st (if (fx>= clen 1) (s32vector-ref cfg-c 0) -1))
+         (eos-id (if (fx>= clen 2) (s32vector-ref cfg-c 1) -1))
+         (use-s? (and (fx>= clen 3) (not (fx= (s32vector-ref cfg-c 2) 0))))
+         (hlen   (if (fx>= clen 8) (fxmax 0 (s32vector-ref cfg-c 7)) 0))
+         (blen   (if (fx>= clen 9) (fxmax 0 (s32vector-ref cfg-c 8)) 0))
          (hbuf-c (%clone-s32 hbuf hlen))
          (bids-c (%clone-s32 ebids blen))
          (bval-c (%clone-f64 ebvals blen)))
@@ -170,8 +223,50 @@
   (engine-row-topk-s32! %default-spec-ops eng row k ids-s32 probs-f32))
 
 (def *synthetic-mtp-models* (make-concurrent-table 16 eq? eq?-hash))
-(def (model-has-mtp-head m) (if (concurrent-table-ref *synthetic-mtp-models* m #f) 1 0))
-(def (model-attach-synthetic-mtp-head! m seed) (concurrent-table-set! *synthetic-mtp-models* m seed) 1)
+(def (model-has-mtp-head m)
+  (if (and m (concurrent-table-ref *synthetic-mtp-models* m #f)) 1 0))
+(def (model-attach-synthetic-mtp-head! m seed)
+  (if (not m)
+    0
+    (begin
+      (concurrent-table-set! *synthetic-mtp-models* m
+                             (if (fixnum? seed) (fxand seed 65535) 17))
+      1)))
+
+;; Pure fail-closed hidden-state seed extractor:
+;; returns a bounded fixnum in `[0, 65535]`, or `-1` if `last-hid-f32[0]` is
+;; non-finite (`+nan.0`/`+inf.0`/`-inf.0`), preventing `inexact->exact` crashes
+;; and bignum overflow in hot-path MTP draft generation.
+(def (emmu-wave-seed-from-hidden last-hid-f32 seed-tag) => :fixnum
+  (if (and (f32vector? last-hid-f32) (fx> (f32vector-length last-hid-f32) 0))
+    (let ((h0 (f32vector-ref last-hid-f32 0)))
+      (if (flfinite? h0)
+        (let* ((scaled (flmin 65535.0 (flround (fl* 1000.0 (flabs h0)))))
+               (ex (inexact->exact scaled)))
+          (fxand ex 65535))
+        -1))
+    (if (fixnum? seed-tag) (fxand seed-tag 65535) 17)))
+
+;; Pure FFI-free fail-closed deterministic MTP proposer bounded strictly
+;; within `[0, vocab_size)` and stopping cleanly before `eos-id`.
+(def (emmu-wave-mtp-propose-bounded! (v : :fixnum) (root-tok : :fixnum)
+                                     (max-steps : :fixnum) (eos-id : :fixnum)
+                                     last-hid-f32 seed-tag (out-s32 : :s32vector)) => :fixnum
+  (let ((cap (fxmax 0 (fxmin max-steps (s32vector-length out-s32)))))
+    (if (or (fx<= v 0) (fx< root-tok 0) (fx>= root-tok v) (fx<= cap 0))
+      0
+      (let ((seed (emmu-wave-seed-from-hidden last-hid-f32 seed-tag)))
+        (if (fx< seed 0)
+          0
+          (let lp ((i 0) (prev (fxmodulo root-tok v)))
+            (if (fx>= i cap)
+              i
+              (let ((nxt (fxmodulo (fx+ (fx* (fxand prev 65535) 131) (fx+ seed (fx+ i 1))) v)))
+                (if (fx= nxt eos-id)
+                  i
+                  (begin
+                    (s32vector-set! out-s32 i nxt)
+                    (lp (fx+ i 1) nxt)))))))))))
 
 ;; Fail-closed deterministic MTP proposer bounded strictly within `[0, vocab_size)`.
 (def (model-mtp-propose-s32! m last-hid-f32 (root-tok : :fixnum)
@@ -179,17 +274,5 @@
   (let ((seed-tag (and m (concurrent-table-ref *synthetic-mtp-models* m #f))))
     (if (not seed-tag)
       0
-      (let* ((v (c-kont-model-vocab-size m))
-             (cap (fxmax 0 (fxmin max-steps (s32vector-length out-s32)))))
-        (if (or (fx<= v 0) (fx< root-tok 0) (fx>= root-tok v) (fx<= cap 0))
-          0
-          (let ((seed (if (and (f32vector? last-hid-f32) (fx> (f32vector-length last-hid-f32) 0))
-                        (inexact->exact (flround (fl* 1000.0 (flabs (f32vector-ref last-hid-f32 0)))))
-                        (if (fixnum? seed-tag) (fxand seed-tag 65535) 17))))
-            (let lp ((i 0) (prev root-tok))
-              (if (fx>= i cap)
-                i
-                (let ((nxt (fxmodulo (fx+ (fx* prev 131) (fx+ seed (fx+ i 1))) v)))
-                  (if (fx= nxt eos-id)
-                    i
-                    (begin (s32vector-set! out-s32 i nxt) (lp (fx+ i 1) nxt))))))))))))
+      (emmu-wave-mtp-propose-bounded!
+        (c-kont-model-vocab-size m) root-tok max-steps eos-id last-hid-f32 seed-tag out-s32))))

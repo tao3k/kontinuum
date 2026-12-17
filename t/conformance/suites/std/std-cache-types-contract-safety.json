@@ -1,0 +1,36 @@
+{
+  "name": "std-cache-types-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_cache_types_contract_safety_spec.qnt",
+  "main": "std_cache_types_contract_safety_spec",
+  "sources": [
+    "std/cache/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (p < 0 or ep < 0 or ttl < 0 or (p > 0 and ev)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "pin-guard-and-ttl-corner",
+      "predicate": "pins == 3 and epoch == 5 and ttlMs == 1000 and not(evictable) and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-pinned-evict-or-bad-stat",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "pinned-evict-or-bad-stat",
+      "traceFile": "dev/proofs/attacks/std-cache-types-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}
