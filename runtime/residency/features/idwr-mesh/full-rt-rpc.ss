@@ -37,7 +37,8 @@
         (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
                  lineage-expert-reloader-warm-base-profile!)
         (only-in :tao3k/kontinuum/runtime/decode/topic-expert-lifecycle
-                 topic-lifecycle-begin-turn! topic-lifecycle-commit-turn!)
+                 topic-lifecycle-begin-turn! topic-lifecycle-commit-turn!
+                 topic-lifecycle-hydrate-sediment!)
         (only-in :tao3k/kontinuum/profiles/inference/gemma-family
                  Gemma4Moe26BExpertResidencyProfile.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
@@ -284,7 +285,8 @@
                   (when (string? prefetch-gguf)
                     (let ((prog (model-session-graph rt)))
                       (if (pre-wired-expert-slab-driver-for-prog prog)
-                        (let ((sed-p (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory prefetch-gguf))))
+                        (let ((sed-p (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory prefetch-gguf)))
+                              (top-p (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory prefetch-gguf))))
                           (lineage-expert-reloader-warm-base-profile!
                             prog
                             base-profile: Gemma4Moe26BExpertResidencyProfile.
@@ -304,7 +306,10 @@
                                             (s32vector-set! sv i (:- (car xs) :fixnum))
                                             (lp (cdr xs) (fx+ i 1))))
                                         (model-session-prefill-delta! rt sv n)))))
-                                (lambda () (model-session-reset! rt))))))
+                                (lambda () (model-session-reset! rt)))))
+                          ;; `ND-13a`: Hydrate signed cross-session free-topic clusters & Markov transitions!
+                          (topic-lifecycle-hydrate-sediment!
+                            prog top-p tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1))
                         (full-rt-worker-spawn-weight-wiring-locked!
                           st prefetch-gguf
                           (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
@@ -585,7 +590,8 @@
                                                         caller-floor: ArgmaxInvariantCert.
                                                         cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
                                                         holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
-                                                        tenc-opt: tenc)))
+                                                        tenc-opt: tenc
+                                                        slab-drv-opt: (pre-wired-expert-slab-driver-for-prog prog))))
                                             (_tj (decode-engine-attach-trace-jit-bridge! eng (full-rt-worker-ensure-trace-jit-locked! st)))
                                             (_es (when (c4-rewriter-stack? c4) (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
                                             (_cb (when cb (entropy-certificate-bridge-reset! cb) (decode-engine-attach-cert-bridge! eng cb)))
@@ -612,7 +618,8 @@
                                          (%sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
                              (_tl-cmit (topic-lifecycle-commit-turn!
                                          prog (not (atomic-box-ref broken?))
-                                         sediment-path: (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf))))
+                                         sediment-path: (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf))
+                                         topic-sediment-path: (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory gguf))))
                              (eos-len (if (atomic-box-ref broken?) 0
                                           (model-session-decode-token->utf8! rt 0 #t out-u8)))
                              (rss-end (quotient (host-os-port-footprint-kb) 1024)))

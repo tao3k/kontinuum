@@ -32,6 +32,7 @@
         "lineage-demand-expert-hot-reload"
         "expert-base-core-and-ascent-policy"
         "pre-mount-hydration-and-topic-lifecycle"
+        "topic-sediment-and-certificate-budget"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

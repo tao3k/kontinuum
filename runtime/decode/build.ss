@@ -178,6 +178,7 @@
         "pre-wired-expert-slab-driver"
         "expert-trigger"
         "expert-lazy-loader"
+        "topic-sediment-store"
         "lineage-expert-hot-reloader"
         "topic-expert-lifecycle"
         "prewarm-egraph-autolock"

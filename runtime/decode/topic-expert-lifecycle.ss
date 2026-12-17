@@ -17,9 +17,14 @@
         :tao3k/kontinuum/std/lease/lineage-demand-expert-hot-reload
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/pre-mount-hydration-and-topic-lifecycle
+        :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.
+                 coerce-information-certificate cert-strictness-rank)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-lazy-loader.ss"
+        "topic-sediment-store.ss"
         "lineage-expert-hot-reloader.ss")
 
 (export
@@ -31,26 +36,21 @@
   topic-lifecycle-commit-turn!
   topic-lifecycle-observe-scope-and-promote!
   topic-lifecycle-promote-from-reloader!
+  topic-lifecycle-prune-stale-entries!
+  topic-lifecycle-hydrate-sediment!
+  topic-lifecycle-save-sediment!
+  topic-lifecycle-export-sediment-records
+  topic-lifecycle-apply-certificate!
   topic-lifecycle-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +topic-lifecycle-by-drv+ (make-concurrent-table 16 eq? eq?-hash))
 
-(defstruct topic-footprint-entry
-  ((tenant-hash    : :integer)
-   (slot-id        : :fixnum)
-   (corpus-epoch   : :fixnum)
-   (topic-hash     : :integer)
-   (sig-hashes     : :list)
-   (turns-recorded : :fixnum)
-   (layer-scores   : :vector)) ;; vector(L) of s32vector(E)
-  transparent: #t
-  final: #t)
-
 (defstruct topic-lifecycle-state
   ((rel                         : lineage-expert-reloader)
    (policy                      : :t)
+   (sediment-policy             : :t)
    ;; `ND-12a` pre-mount state & telemetry
    (last-plan-digest            : :integer)
    (pre-mount-fires             : :fixnum)
@@ -78,14 +78,22 @@
    (scope-seen-ht               : :t)         ;; ht: scope-key -> vector(L) of ht(eid -> #t)
    (distinct-scope-counts       : :vector)    ;; vector(L) of s32vector(E)
    (stability-scores            : :vector)    ;; vector(L) of s32vector(E)
-   (stable-core-promotions      : :fixnum))
+   (stable-core-promotions      : :fixnum)
+   ;; `ND-13a..13c` cross-session sediment, temporal decay, cert budget & Markov telemetry
+   (turn-clock                  : :fixnum)
+   (topic-transitions           : :t)         ;; ht: topic-key -> ht(next-th -> count)
+   (sediment-hydrates           : :fixnum)
+   (sediment-saves              : :fixnum)
+   (stale-evictions             : :fixnum)
+   (markov-prefetches           : :fixnum)
+   (markov-advised-slices       : :fixnum)
+   (active-cert-rank            : :fixnum)
+   (caller-floor-rank           : :fixnum))
   transparent: #t
   final: #t)
 
 (def (%make-layer-vecs (nl : :fixnum) (ne : :fixnum)) => :vector
-  (let ((v (make-vector nl #f)))
-    (do ((li 0 (fx+ li 1))) ((fx>= li nl) v)
-      (vector-set! v li (make-s32vector ne 0)))))
+  (topic-sediment-make-layer-vecs nl ne))
 
 (def (%zero-layer-vecs! (v : :vector) (nl : :fixnum) (ne : :fixnum)) => :void
   (do ((li 0 (fx+ li 1))) ((fx>= li nl))
@@ -95,8 +103,7 @@
   (void))
 
 (def (%topic-key (ten-h : :integer) (slot-id : :fixnum) (epoch : :fixnum) (th : :integer)) => :string
-  (string-append (number->string ten-h) "|" (number->string slot-id) "|"
-                 (number->string epoch) "|" (number->string th)))
+  (topic-sediment-key ten-h slot-id epoch th))
 
 (def (topic-lifecycle-for-prog prog)
   (let ((rel (lineage-expert-reloader-for-prog prog)))
@@ -110,14 +117,15 @@
           (let* ((nl (lineage-expert-reloader-n-layers r))
                  (ne (lineage-expert-reloader-n-experts r))
                  (st (make-topic-lifecycle-state
-                       r TopicLifecyclePolicy.
+                       r TopicLifecyclePolicy. TopicSedimentPolicy.
                        0 0 0 0
                        (make-hash-table) 0 0 1 0 '() 0 '() 0 0 1 #f
                        0 0 0 0 0
                        (make-hash-table)
                        (%make-layer-vecs nl ne)
                        (%make-layer-vecs nl ne)
-                       0)))
+                       0
+                       0 (make-hash-table) 0 0 0 0 0 2 0)))
             (concurrent-table-set! +topic-lifecycle-by-drv+ drv st)
             st))))))
 
@@ -286,19 +294,36 @@
           (if (or (not (nd12-lifecycle-config-enable-free-topic-lifecycle? cfg))
                   (= curr-th 0))
             (values #f 0 #f 0)
-            (let* ((jac-prev (nd12-signature-jaccard-q16 ts.prev-sig-hashes sig))
+            (let* ((sed-cfg  (nd13-resolve-sediment-config ts.sediment-policy))
+                   (cert-bud (nd13-resolve-cert-residency-budget ts.sediment-policy ts.caller-floor-rank ts.active-cert-rank))
+                   (jac-prev (nd12-signature-jaccard-q16 ts.prev-sig-hashes sig))
                    (shift?   (nd12-topic-shift-remove-admissible?
                                ts.prev-topic-hash curr-th saved-lcp-toks jac-prev
                                (nd12-lifecycle-config-topic-shift-jaccard-q16 cfg)
                                (= ts.prev-tenant-hash ten-h)
                                (fx= ts.prev-slot-id slot-id)))
                    (dyn-cap  (fxmax 0 (fx- cap bcap)))
-                   (max-rec  (fxmin dyn-cap (nd12-lifecycle-config-pre-mount-max-reclaim-per-layer cfg)))
+                   (raw-rec  (fxmin dyn-cap (nd12-lifecycle-config-pre-mount-max-reclaim-per-layer cfg)))
+                   (max-rec  (if (fx> raw-rec 0)
+                               (fxmax 1 (fxquotient (fx* raw-rec (nd13-cert-residency-budget-reclaim-scale-q16 cert-bud)) +nd13-q16-one+))
+                               0))
                    (max-fil  (fxmin dyn-cap (nd12-lifecycle-config-pre-mount-max-fill-per-layer cfg)))
-                   ;; Search tenant/slot/epoch-fenced topic footprint registry for exact or neighbor match FIRST
+                   ;; Search tenant/slot/epoch-fenced non-expired topic footprint registry FIRST
                    ;; so topic-shift `:gerbil-ascent` reclaim scales to recall demand (`max-rec` on recall,
                    ;; `min(4, max-rec)` on unseen cold topic shift to avoid empty-slot holes!).
-                   (exact-e  (hash-ref ts.topic-entries (%topic-key ten-h slot-id corpus-epoch curr-th) #f))
+                   (entry-fresh?
+                     (lambda (e)
+                       (let* ((ls   (topic-footprint-entry-last-seen-turn e))
+                              (ma   (nd13-sediment-config-max-age-turns sed-cfg))
+                              (hl   (nd13-sediment-config-decay-half-life-turns sed-cfg))
+                              (mds  (nd13-sediment-config-min-decayed-score sed-cfg))
+                              (age  (if (fx>= ts.turn-clock ls) (fx- ts.turn-clock ls) (fx+ ma 1)))
+                              (peak (topic-sediment-entry-decayed-peak e age hl ma nl ne)))
+                         (not (nd13-topic-entry-expired? ts.turn-clock ls ma peak mds)))))
+                   (exact-r  (hash-ref ts.topic-entries (%topic-key ten-h slot-id corpus-epoch curr-th) #f))
+                   (exact-e  (and (topic-footprint-entry? exact-r)
+                                  (entry-fresh? (:- exact-r topic-footprint-entry))
+                                  exact-r))
                    (match-pr (if (topic-footprint-entry? exact-e)
                                (cons (:- exact-e topic-footprint-entry) +nd12-q16-one+)
                                (let ((best-e #f) (best-j 0))
@@ -307,7 +332,8 @@
                                      (let ((e (:- ent topic-footprint-entry)))
                                        (when (and (= (topic-footprint-entry-tenant-hash e) ten-h)
                                                   (fx= (topic-footprint-entry-slot-id e) slot-id)
-                                                  (fx= (topic-footprint-entry-corpus-epoch e) corpus-epoch))
+                                                  (fx= (topic-footprint-entry-corpus-epoch e) corpus-epoch)
+                                                  (entry-fresh? e))
                                          (let ((j (nd12-signature-jaccard-q16 (topic-footprint-entry-sig-hashes e) sig)))
                                            (when (fx> j best-j)
                                              (set! best-j j)
@@ -327,7 +353,10 @@
                                  (set! ts.topic-shift-reclaimed-slots (fx+ ts.topic-shift-reclaimed-slots rem))
                                  rem)
                                0))
-                   (live0    (s32vector-ref (pre-wired-transient-staging-layer-live-hot stg) 0))
+                    (live0    (s32vector-ref (pre-wired-transient-staging-layer-live-hot stg) 0))
+                   (canon-th (if (pair? match-pr)
+                               (topic-footprint-entry-topic-hash (:- (car match-pr) topic-footprint-entry))
+                               curr-th))
                    (recalled? #f)
                    (fill-n    0))
               (when (and (pair? match-pr) (fx> max-fil 0))
@@ -348,7 +377,7 @@
                             ne 1 max-fil)))
                       (let-values (((_og ff)
                                     (lineage-expert-reloader-add-overlay!
-                                      prog (string-append "TOPIC:" (number->string curr-th))
+                                      prog (string-append "TOPIC:" (number->string canon-th))
                                       TopicLifecyclePolicy.
                                       layer-eids-vec: cvec
                                       max-free-per-layer: max-fil)))
@@ -360,7 +389,7 @@
               (%zero-layer-vecs! (lineage-expert-reloader-turn-accum-vec r) nl ne)
               (set! (lineage-expert-reloader-turn-active? r) #t)
               (set! (lineage-expert-reloader-turn-waves-observed r) 0)
-              (set! ts.active-topic-hash curr-th)
+              (set! ts.active-topic-hash canon-th)
               (set! ts.active-sig-hashes sig)
               (set! ts.active-tenant-hash ten-h)
               (set! ts.active-slot-id slot-id)
@@ -454,13 +483,16 @@
                         (fx+ (lineage-expert-reloader-sediment-saves r) 1))))))
               promos)))))))
 
-;; Commit observed free-topic turn footprints & run online cross-topic Base-Core promotion.
+;; Commit observed free-topic turn footprints, advance temporal-decay clock,
+;; record Markov topic transitions, issue zero-eviction next-topic `MADV_WILLNEED`,
+;; persist optional signed topic sediment, and run online Base-Core promotion.
 ;; Returns `(values committed? promoted-slots)`.
 (def (topic-lifecycle-commit-turn!
        prog
        (turn-ok? : :boolean)
-       sediment-path: (sediment-path : :string := "")
-       model-digest:  (model-digest : :integer := 0))
+       sediment-path:       (sediment-path : :string := "")
+       topic-sediment-path: (topic-sediment-path : :string := "")
+       model-digest:        (model-digest : :integer := 0))
   (let ((st (topic-lifecycle-for-prog prog)))
     (if (not (topic-lifecycle-state? st))
       (values #f 0)
@@ -472,18 +504,25 @@
           (set! (lineage-expert-reloader-turn-active? r) #f)
           (if (or (not armed?) (not turn-ok?) (fx<= waves 0) (= ts.active-topic-hash 0))
             (values #f 0)
-            (let* ((nl  (lineage-expert-reloader-n-layers r))
-                   (ne  (lineage-expert-reloader-n-experts r))
-                   (key (%topic-key ts.active-tenant-hash ts.active-slot-id ts.active-corpus-epoch ts.active-topic-hash))
-                   (ent (or (hash-ref ts.topic-entries key #f)
-                            (let ((ne-ent (make-topic-footprint-entry
-                                            ts.active-tenant-hash ts.active-slot-id ts.active-corpus-epoch
-                                            ts.active-topic-hash ts.active-sig-hashes 0 (%make-layer-vecs nl ne))))
-                              (hash-put! ts.topic-entries key ne-ent)
-                              ne-ent)))
-                   (e   (:- ent topic-footprint-entry))
-                   (av  (lineage-expert-reloader-turn-accum-vec r))
-                   (dv  (topic-footprint-entry-layer-scores e)))
+            (let* ((drv     (lineage-expert-reloader-drv r))
+                   (nl      (lineage-expert-reloader-n-layers r))
+                   (ne      (lineage-expert-reloader-n-experts r))
+                   (sed-cfg (nd13-resolve-sediment-config ts.sediment-policy))
+                   (now-clk (fx+ ts.turn-clock 1))
+                   (ten     ts.active-tenant-hash)
+                   (sl      ts.active-slot-id)
+                   (ep      ts.active-corpus-epoch)
+                   (cth     ts.active-topic-hash)
+                   (key     (%topic-key ten sl ep cth))
+                   (ent     (or (hash-ref ts.topic-entries key #f)
+                                (let ((ne-ent (make-topic-footprint-entry
+                                                ten sl ep cth ts.active-sig-hashes 0 now-clk (%make-layer-vecs nl ne))))
+                                  (hash-put! ts.topic-entries key ne-ent)
+                                  ne-ent)))
+                   (e       (:- ent topic-footprint-entry))
+                   (av      (lineage-expert-reloader-turn-accum-vec r))
+                   (dv      (topic-footprint-entry-layer-scores e)))
+              (set! ts.turn-clock now-clk)
               (do ((li 0 (fx+ li 1))) ((fx>= li nl))
                 (let ((src (:- (vector-ref av li) :s32vector))
                       (dst (:- (vector-ref dv li) :s32vector)))
@@ -492,15 +531,181 @@
                       (when (or (fx> nv 0) (fx> ov 0))
                         (s32vector-set! dst ei (fxmin 65535 (fx+ (fxquotient (fx* ov 3) 4) nv))))))))
               (set! (topic-footprint-entry-turns-recorded e) (fx+ (topic-footprint-entry-turns-recorded e) 1))
-              (set! ts.prev-tenant-hash ts.active-tenant-hash)
-              (set! ts.prev-slot-id ts.active-slot-id)
-              (set! ts.prev-corpus-epoch ts.active-corpus-epoch)
-              (set! ts.prev-topic-hash ts.active-topic-hash)
+              (set! (topic-footprint-entry-last-seen-turn e) now-clk)
+              ;; `ND-13c`: Record tenant/slot/epoch-fenced Markov transition `prev -> curr`.
+              (when (and (= ts.prev-tenant-hash ten)
+                         (fx= ts.prev-slot-id sl)
+                         (fx= ts.prev-corpus-epoch ep)
+                         (not (= ts.prev-topic-hash 0))
+                         (not (= ts.prev-topic-hash cth)))
+                (topic-sediment-record-transition!
+                  ts.topic-transitions (%topic-key ten sl ep ts.prev-topic-hash) cth
+                  (nd13-sediment-config-max-transitions sed-cfg)))
+              (set! ts.prev-tenant-hash ten)
+              (set! ts.prev-slot-id sl)
+              (set! ts.prev-corpus-epoch ep)
+              (set! ts.prev-topic-hash cth)
               (set! ts.prev-sig-hashes ts.active-sig-hashes)
               (set! ts.topic-commits (fx+ ts.topic-commits 1))
+              ;; `ND-13a`: Prune expired/overflow entries to enforce bounded memory invariant.
+              (topic-lifecycle-prune-stale-entries! prog)
+              ;; `ND-13c`: Zero-eviction post-turn Markov `MADV_WILLNEED` advisory for top-1 predicted next topic.
+              (when (nd13-sediment-config-enable-markov-prefetch? sed-cfg)
+                (let-values (((pred-th cnt) (topic-sediment-predict-next ts.topic-transitions key)))
+                  (when (and (not (= pred-th 0)) (fx> cnt 0))
+                    (let ((p-ent (hash-ref ts.topic-entries (%topic-key ten sl ep pred-th) #f)))
+                      (when (topic-footprint-entry? p-ent)
+                        (let* ((pe   (:- p-ent topic-footprint-entry))
+                               (ls   (topic-footprint-entry-last-seen-turn pe))
+                               (ma   (nd13-sediment-config-max-age-turns sed-cfg))
+                               (hl   (nd13-sediment-config-decay-half-life-turns sed-cfg))
+                               (mds  (nd13-sediment-config-min-decayed-score sed-cfg))
+                               (age  (if (fx>= now-clk ls) (fx- now-clk ls) (fx+ ma 1)))
+                               (pk   (topic-sediment-entry-decayed-peak pe age hl ma nl ne))
+                               (exp? (nd13-topic-entry-expired? now-clk ls ma pk mds))
+                               (mmp  (nd13-sediment-config-markov-max-prefetch-per-layer sed-cfg)))
+                          (when (nd13-markov-prefetch-admissible?
+                                  cth pred-th cnt (nd13-sediment-config-markov-min-trans-count sed-cfg)
+                                  (fx* 2 (fx* nl mmp)) mmp nl #t #t #t exp?)
+                            (let ((adv (topic-sediment-advise-cold-candidates!
+                                         drv nl ne (topic-footprint-entry-layer-scores pe) mmp)))
+                              (when (fx> adv 0)
+                                (set! ts.markov-prefetches (fx+ ts.markov-prefetches 1))
+                                (set! ts.markov-advised-slices (fx+ ts.markov-advised-slices adv)))))))))))
+              ;; `ND-13a`: Persist signed cross-session topic clusters + transitions if requested.
+              (when (and (nd13-sediment-config-enable-topic-sediment-persist? sed-cfg)
+                         (fx> (string-length topic-sediment-path) 0))
+                (topic-lifecycle-save-sediment!
+                  prog topic-sediment-path ten sl ep model-digest: model-digest))
               (let ((promos (topic-lifecycle-observe-scope-and-promote!
                               prog key av sediment-path: sediment-path model-digest: model-digest)))
                 (values #t promos)))))))))
+
+;; ============================================================================
+;; 4. `ND-13a..13c`: Temporal-Decay Pruning, Cross-Session Sediment & Cert Budget
+;; ============================================================================
+
+;; Prune expired entries and enforce `entry-count <= max-topic-entries`.
+(def (topic-lifecycle-prune-stale-entries! prog) => :fixnum
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st))
+      0
+      (using (ts st :- topic-lifecycle-state)
+        (let* ((r   ts.rel)
+               (evc (topic-sediment-prune-table!
+                      ts.topic-entries ts.turn-clock
+                      (lineage-expert-reloader-n-layers r)
+                      (lineage-expert-reloader-n-experts r)
+                      (nd13-resolve-sediment-config ts.sediment-policy))))
+          (set! ts.stale-evictions (fx+ ts.stale-evictions evc))
+          evc)))))
+
+;; Persist signed decayed topic clusters + Markov transitions for `(tenant, slot, epoch)`.
+(def (topic-lifecycle-save-sediment!
+       prog
+       (path : :string)
+       (tenant-hash : :integer)
+       (slot-id : :fixnum)
+       (corpus-epoch : :fixnum)
+       model-digest: (model-digest : :integer := 0)) => :boolean
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st))
+      #f
+      (using (ts st :- topic-lifecycle-state)
+        (let* ((r    ts.rel)
+               (drv  (lineage-expert-reloader-drv r))
+               (mdig (if (= model-digest 0)
+                       (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv))
+                       model-digest)))
+          (if (topic-sediment-save-table!
+                ts.topic-entries ts.topic-transitions path mdig
+                (lineage-expert-reloader-n-layers r)
+                (lineage-expert-reloader-n-experts r)
+                tenant-hash slot-id corpus-epoch ts.turn-clock
+                (nd13-resolve-sediment-config ts.sediment-policy))
+            (begin (set! ts.sediment-saves (fx+ ts.sediment-saves 1)) #t)
+            #f))))))
+
+;; Fail-closed cross-session topic sediment hydration (called on cold `/v1/models/warm`!).
+;; Returns `(values ok? hydrated-entries hydrated-transitions)`.
+(def (topic-lifecycle-hydrate-sediment!
+       prog
+       (path : :string)
+       tenant-domain: (tenant-domain : :string := "worker-chat")
+       slot-id:       (slot-id : :fixnum := 1)
+       corpus-epoch:  (corpus-epoch : :fixnum := 1)
+       model-digest:  (model-digest : :integer := 0))
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st))
+      (values #f 0 0)
+      (using (ts st :- topic-lifecycle-state)
+        (let* ((r     ts.rel)
+               (drv   (lineage-expert-reloader-drv r))
+               (ten-h (expert-fnv64-string tenant-domain))
+               (mdig  (if (= model-digest 0)
+                        (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv))
+                        model-digest)))
+          (let-values (((ok? nclk h-e h-t pr)
+                        (topic-sediment-hydrate-table!
+                          ts.topic-entries ts.topic-transitions path mdig
+                          (lineage-expert-reloader-n-layers r)
+                          (lineage-expert-reloader-n-experts r)
+                          ten-h slot-id corpus-epoch ts.turn-clock
+                          (nd13-resolve-sediment-config ts.sediment-policy))))
+            (if (not ok?)
+              (values #f 0 0)
+              (begin
+                (set! ts.turn-clock nclk)
+                (set! ts.stale-evictions (fx+ ts.stale-evictions pr))
+                (set! ts.sediment-hydrates (fx+ ts.sediment-hydrates 1))
+                (values #t h-e h-t)))))))))
+
+;; Export structured MRR-Data / DuckDB tabular topic-sediment rows.
+(def (topic-lifecycle-export-sediment-records prog model-digest: (model-digest : :integer := 0)) => :list
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st))
+      '()
+      (using (ts st :- topic-lifecycle-state)
+        (let* ((r    ts.rel)
+               (drv  (lineage-expert-reloader-drv r))
+               (mdig (if (= model-digest 0)
+                       (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv))
+                       model-digest)))
+          (topic-sediment-export-table
+            ts.topic-entries mdig
+            (lineage-expert-reloader-n-layers r)
+            (lineage-expert-reloader-n-experts r)
+            ts.turn-clock
+            (nd13-resolve-sediment-config ts.sediment-policy)))))))
+
+;; `ND-13b`: Apply certificate-stratified POO residency budget in-place to
+;; `PreWiredExpertSlabDriver.` & `pre-wired-transient-staging` (`0` recompile, `0` eviction!).
+(def (topic-lifecycle-apply-certificate!
+       prog cert
+       caller-floor: (caller-floor BoundedKlCert.))
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st))
+      #f
+      (using (ts st :- topic-lifecycle-state)
+        (let* ((drv   (lineage-expert-reloader-drv ts.rel))
+               (stg   (pre-wired-expert-slab-driver-staging drv))
+               (flr   (cert-strictness-rank (coerce-information-certificate caller-floor)))
+               (gov   (cert-strictness-rank (coerce-information-certificate cert)))
+               (bud   (nd13-resolve-cert-residency-budget ts.sediment-policy flr gov))
+               (eff-r (nd13-cert-residency-budget-eff-rank bud))
+               (eff-c (cond ((fx>= eff-r 2) ZeroUlpExactCert.)
+                            ((fx= eff-r 1)  ArgmaxInvariantCert.)
+                            (else           BoundedKlCert.))))
+          (pre-wired-expert-slab-driver-set-certificate! drv eff-c)
+          (when (pre-wired-transient-staging? stg)
+            (let ((s (:- stg pre-wired-transient-staging)))
+              (set! (pre-wired-transient-staging-promote-hyst s)
+                (nd13-cert-residency-budget-promote-hyst bud))
+              (set! (pre-wired-transient-staging-prefetch-k s)
+                (nd13-cert-residency-budget-prefetch-k bud))))
+          (set! ts.active-cert-rank eff-r)
+          (set! ts.caller-floor-rank flr)
+          bud)))))
 
 (def (topic-lifecycle-promote-from-reloader! prog (scope-key : :string)) => :fixnum
   (let ((rel (lineage-expert-reloader-for-prog prog)))
@@ -523,4 +728,12 @@
           (nd12-topic-recall-expands     . ,ts.topic-recall-expands)
           (nd12-topic-recall-free-fills  . ,ts.topic-recall-free-fills)
           (nd12-topic-commits            . ,ts.topic-commits)
-          (nd12-stable-core-promotions   . ,ts.stable-core-promotions))))))
+          (nd12-stable-core-promotions   . ,ts.stable-core-promotions)
+          (nd13-turn-clock               . ,ts.turn-clock)
+          (nd13-sediment-hydrates        . ,ts.sediment-hydrates)
+          (nd13-sediment-saves           . ,ts.sediment-saves)
+          (nd13-stale-evictions          . ,ts.stale-evictions)
+          (nd13-markov-prefetches        . ,ts.markov-prefetches)
+          (nd13-markov-advised-slices    . ,ts.markov-advised-slices)
+          (nd13-active-cert-rank         . ,ts.active-cert-rank)
+          (nd13-caller-floor-rank        . ,ts.caller-floor-rank))))))

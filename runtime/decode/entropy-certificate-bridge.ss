@@ -15,8 +15,11 @@
 
 (import (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
+        :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
+        "pre-wired-transient-staging.ss"
+        "pre-wired-expert-slab-driver.ss"
         "certified-mimo-splitk-plan.ss"
         "certified-super32-driver.ss"
         "holographic-moe-corouter.ss"
@@ -42,6 +45,12 @@
     ((fx= rank +cert-rank-argmax+)    'argmax-invariant)
     (else                             'bounded-kl)))
 
+(def (%slab-cert-kind->rank (ck : :symbol)) => :fixnum
+  (cond
+    ((eq? ck 'zero-ulp-exact)   +cert-rank-zero-ulp+)
+    ((eq? ck 'argmax-invariant) +cert-rank-argmax+)
+    (else                       +cert-rank-bounded-kl+)))
+
 (defstruct entropy-certificate-bridge
   ((governor       : entropy-cert-governor)
    (floor-rank     : :fixnum)
@@ -51,12 +60,15 @@
    (cs32-opt       : :t)
    (holo-opt       : :t)
    (tenc-opt       : :t)
+   (slab-drv-opt   : :t)
+   (residency-pol  : :t)
    (waves-observed : :fixnum)
    (morph-count    : :fixnum)
    (tighten-count  : :fixnum)
    (relax-count    : :fixnum)
    (tape-promos    : :fixnum)
-   (margin-snaps   : :fixnum))
+   (margin-snaps   : :fixnum)
+   (slab-syncs     : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#entropy-certificate-bridge)
@@ -76,14 +88,30 @@
           (set! b.tape-promos (fx+ b.tape-promos 1)))))
     (when (holographic-moe-corouter? b.holo-opt)
       (holographic-moe-corouter-set-certificate!
-        (:- b.holo-opt holographic-moe-corouter) cert)))
+        (:- b.holo-opt holographic-moe-corouter) cert))
+    ;; `ND-13b`: Triple-accelerator in-place sync into `PreWiredExpertSlabDriver.`
+    ;; and certificate-stratified POO residency staging knobs (`0` recompile, `0` evictions!).
+    (when (pre-wired-expert-slab-driver? b.slab-drv-opt)
+      (let* ((drv (:- b.slab-drv-opt pre-wired-expert-slab-driver))
+             (bud (nd13-resolve-cert-residency-budget b.residency-pol b.floor-rank rank))
+             (stg (pre-wired-expert-slab-driver-staging drv)))
+        (pre-wired-expert-slab-driver-set-certificate! drv cert)
+        (when (pre-wired-transient-staging? stg)
+          (let ((s (:- stg pre-wired-transient-staging)))
+            (set! (pre-wired-transient-staging-promote-hyst s)
+              (nd13-cert-residency-budget-promote-hyst bud))
+            (set! (pre-wired-transient-staging-prefetch-k s)
+              (nd13-cert-residency-budget-prefetch-k bud))))
+        (set! b.slab-syncs (fx+ b.slab-syncs 1)))))
   (void))
 
 (def (create-entropy-certificate-bridge
-       caller-floor: (caller-floor ArgmaxInvariantCert.)
-       cs32-opt:     (cs32-opt #f)
-       holo-opt:     (holo-opt #f)
-       tenc-opt:     (tenc-opt #f)) => entropy-certificate-bridge
+       caller-floor:     (caller-floor ArgmaxInvariantCert.)
+       cs32-opt:         (cs32-opt #f)
+       holo-opt:         (holo-opt #f)
+       tenc-opt:         (tenc-opt #f)
+       slab-drv-opt:     (slab-drv-opt #f)
+       residency-policy: (residency-policy TopicSedimentPolicy.)) => entropy-certificate-bridge
   (let* ((cf   (coerce-information-certificate caller-floor))
          (flr  (cert-strictness-rank cf))
          (gov  (create-entropy-cert-governor
@@ -96,7 +124,9 @@
       (and (certified-super32-bank? cs32-opt) cs32-opt)
       (and (holographic-moe-corouter? holo-opt) holo-opt)
       (and (graph-tape-encoder? tenc-opt) tenc-opt)
-      0 0 0 0 0 0)))
+      (and (pre-wired-expert-slab-driver? slab-drv-opt) slab-drv-opt)
+      residency-policy
+      0 0 0 0 0 0 0)))
 
 (def (entropy-certificate-bridge-reset! (bridge : entropy-certificate-bridge)) => :void
   (using (b bridge :- entropy-certificate-bridge)
@@ -141,6 +171,7 @@
   (using (b bridge :- entropy-certificate-bridge)
     (let* ((cs-on? (and (certified-super32-bank? b.cs32-opt) #t))
            (ho-on? (and (holographic-moe-corouter? b.holo-opt) #t))
+           (sl-on? (and (pre-wired-expert-slab-driver? b.slab-drv-opt) #t))
            (cs-rk  (if cs-on?
                      (cert-strictness-rank
                        (certified-super32-bank-certificate (:- b.cs32-opt certified-super32-bank)))
@@ -148,19 +179,26 @@
            (ho-rk  (if ho-on?
                      (cert-strictness-rank
                        (holographic-moe-corouter-certificate (:- b.holo-opt holographic-moe-corouter)))
+                     b.eff-rank))
+           (sl-rk  (if sl-on?
+                     (%slab-cert-kind->rank
+                       (pre-wired-expert-slab-driver-cert-kind
+                         (:- b.slab-drv-opt pre-wired-expert-slab-driver)))
                      b.eff-rank)))
-      `((floor-cert     . ,(%rank->symbol b.floor-rank))
-        (effective-cert . ,(%rank->symbol b.eff-rank))
-        (gov-rank       . ,b.gov-rank)
-        (eff-rank       . ,b.eff-rank)
-        (calm-dwell     . ,b.calm-dwell)
-        (waves-observed . ,b.waves-observed)
-        (morph-count    . ,b.morph-count)
-        (tighten-count  . ,b.tighten-count)
-        (relax-count    . ,b.relax-count)
-        (tape-promos    . ,b.tape-promos)
-        (margin-snaps   . ,b.margin-snaps)
-        (dual-parity?   . ,(certificate-morph-sync-pair? b.eff-rank cs-rk ho-rk cs-on? ho-on?))))))
+      `((floor-cert      . ,(%rank->symbol b.floor-rank))
+        (effective-cert  . ,(%rank->symbol b.eff-rank))
+        (gov-rank        . ,b.gov-rank)
+        (eff-rank        . ,b.eff-rank)
+        (calm-dwell      . ,b.calm-dwell)
+        (waves-observed  . ,b.waves-observed)
+        (morph-count     . ,b.morph-count)
+        (tighten-count   . ,b.tighten-count)
+        (relax-count     . ,b.relax-count)
+        (tape-promos     . ,b.tape-promos)
+        (margin-snaps    . ,b.margin-snaps)
+        (slab-sync-count . ,b.slab-syncs)
+        (dual-parity?    . ,(certificate-morph-sync-pair? b.eff-rank cs-rk ho-rk cs-on? ho-on?))
+        (tri-parity?     . ,(nd13-tri-accel-parity? b.eff-rank cs-rk ho-rk sl-rk cs-on? ho-on? sl-on?))))))
 
 (.def (EntropyCertificateBridge. self [])
   role:          'closed-loop-entropy-certificate-morph-bridge
