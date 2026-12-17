@@ -64,12 +64,13 @@ import QuintProjection.IcsLineageDemandExpertHotReloadSpec
 import QuintProjection.IcsExpertBaseCoreAndAscentDynamicSpec
 import QuintProjection.IcsPreMountColdHydrationAndTopicLifecycleSpec
 import QuintProjection.IcsTopicSedimentDecayAndCertificateBudgetSpec
+import QuintProjection.IcsAdaptiveStreamCertAndMemoryRectificationSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (65/65 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (66/66 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -336,6 +337,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_topic_sediment_decay_and_certificate_budget_spec.qnt"
       "ics_topic_sediment_decay_and_certificate_budget_spec"
-      (fun _ => IcsTopicSedimentDecayAndCertificateBudget.artifact) ]
+      (fun _ => IcsTopicSedimentDecayAndCertificateBudget.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_adaptive_stream_cert_and_memory_rectification_spec.qnt"
+      "ics_adaptive_stream_cert_and_memory_rectification_spec"
+      (fun _ => IcsAdaptiveStreamCertAndMemoryRectification.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

@@ -2,11 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Engineering Rules & POO Policies `ND-13a` & `ND-13c`: Fail-Closed Signed
-;;; Cross-Session Topic-Cluster Sediment Store (`HostStorageCap.`), Monotonic
-;;; Temporal-Decay Evolution, Structured MRR-Data/DuckDB Tabular Record Export,
-;;; and Zero-Eviction Markov Cold-Slice `MADV_WILLNEED` Pre-Advisor
-;;; (`runtime/decode/topic-sediment-store.ss`).
+;;; Fail-Closed Signed Cross-Session Topic-Cluster Sediment Store (`HostStorageCap.`),
+;;; Monotonic Temporal-Decay Evolution, Authority-Dominated Anti-Zombie Rectification,
+;;; Bidirectional MRR-Data/DuckDB Tabular Record Exchange, and Zero-Eviction Markov
+;;; Cold-Slice `MADV_WILLNEED` Pre-Advisor (`runtime/decode/topic-sediment-store.ss`).
 ;;;
 ;;; Strictly pure Gerbil Scheme + POO: ZERO C/FFI, ZERO new Metal kernels,
 ;;; ZERO raw mutexes, ZERO silent catches (atomic fault accounting + console log),
@@ -19,6 +18,7 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
+        :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         "device-program.ss"
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
@@ -26,6 +26,10 @@
 
 (export
   (struct-out topic-footprint-entry)
+  (struct-out topic-rectification-state)
+  make-empty-topic-rectification-state
+  topic-rectification-tombstone-ref
+  topic-rectification-tombstoned?
   topic-sediment-store-fault-count
   topic-sediment-make-layer-vecs
   topic-sediment-key
@@ -42,6 +46,8 @@
   topic-sediment-save-table!
   topic-sediment-hydrate-table!
   topic-sediment-export-table
+  topic-sediment-rectify-table!
+  topic-sediment-import-records!
   topic-sediment-advise-cold-candidates!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -54,9 +60,61 @@
    (sig-hashes     : :list)
    (turns-recorded : :fixnum)
    (last-seen-turn : :fixnum)
-   (layer-scores   : :vector)) ;; vector(L) of s32vector(E)
+   (layer-scores   : :vector) ;; vector(L) of s32vector(E)
+   (rect-epoch     : :fixnum)
+   (valid-until-turn : :fixnum))
   transparent: #t
   final: #t)
+
+(defstruct topic-rectification-state
+  ((tombstones                : :t)       ;; ht: topic-key -> #(defeated-turn rect-epoch auth)
+   (rect-epoch                : :fixnum)  ;; current live rectification epoch (>= 1)
+   (global-min-admissible-turn : :fixnum) ;; monotonic watermark on tombstone saturation
+   (rectified-count           : :fixnum)
+   (zombie-rejects            : :fixnum)
+   (mrr-imports               : :fixnum))
+  transparent: #t
+  final: #t)
+
+(def (make-empty-topic-rectification-state) => topic-rectification-state
+  (make-topic-rectification-state (make-hash-table) 1 0 0 0 0))
+
+(def (topic-rectification-tombstone-ref
+       rect-st-opt (ten-h : :integer) (slot-id : :fixnum) (epoch : :fixnum) (th : :integer))
+  (if (not (topic-rectification-state? rect-st-opt))
+    #f
+    (hash-ref (topic-rectification-state-tombstones (:- rect-st-opt topic-rectification-state))
+              (topic-sediment-key ten-h slot-id epoch th) #f)))
+
+(def (topic-rectification-tombstoned?
+       rect-st-opt (ten-h : :integer) (slot-id : :fixnum) (epoch : :fixnum) (th : :integer)) => :boolean
+  (and (vector? (topic-rectification-tombstone-ref rect-st-opt ten-h slot-id epoch th)) #t))
+
+(def (%rect-merge-tombstone!
+       (rs : topic-rectification-state) (key : :string)
+       (def-turn : :fixnum) (tomb-ep : :fixnum) (auth : :fixnum) (max-tomb : :fixnum)) => :void
+  (let* ((tht (topic-rectification-state-tombstones rs))
+         (cur (hash-ref tht key #f)))
+    (if (vector? cur)
+      (begin
+        (vector-set! cur 0 (fxmax (:- (vector-ref cur 0) :fixnum) def-turn))
+        (vector-set! cur 1 (fxmax (:- (vector-ref cur 1) :fixnum) tomb-ep))
+        (vector-set! cur 2 (fxmax (:- (vector-ref cur 2) :fixnum) auth)))
+      (begin
+        (when (fx>= (hash-length tht) max-tomb)
+          (let ((old-k #f) (old-t 1000000000))
+            (hash-for-each
+              (lambda (k v)
+                (let ((dt (:- (vector-ref (:- v :vector) 0) :fixnum)))
+                  (when (or (not old-k) (fx< dt old-t))
+                    (set! old-k k) (set! old-t dt))))
+              tht)
+            (when old-k
+              (hash-remove! tht old-k)
+              (set! (topic-rectification-state-global-min-admissible-turn rs)
+                (fxmax (topic-rectification-state-global-min-admissible-turn rs) (fx+ old-t 1))))))
+        (hash-put! tht key (vector def-turn tomb-ep auth)))))
+  (void))
 
 (def (topic-sediment-make-layer-vecs (nl : :fixnum) (ne : :fixnum)) => :vector
   (let ((v (make-vector nl #f)))
@@ -180,7 +238,8 @@
        (corpus-epoch : :fixnum)
        (turn-clock : :fixnum)
        (entries-payload : :list)
-       (transitions-payload : :list)) => :boolean
+       (transitions-payload : :list)
+       rect-meta: (rect-meta #f)) => :boolean
   (if (or (fx<= (string-length path) 0)
           (= model-digest 0)
           (fx<= n-layers 0)
@@ -196,20 +255,29 @@
         (host-storage-call-with-output-file
           path
           (lambda (port)
-            (write (list 'kont-nd13-topic-sediment
-                         +nd13-topic-sediment-schema-ver+
-                         model-digest n-layers n-experts
-                         tenant-hash slot-id corpus-epoch
-                         turn-clock
-                         entries-payload
-                         transitions-payload)
+            (write (if rect-meta
+                     (list 'kont-nd13-topic-sediment
+                           +sediment-schema-ver-v2+
+                           model-digest n-layers n-experts
+                           tenant-hash slot-id corpus-epoch
+                           turn-clock
+                           entries-payload
+                           transitions-payload
+                           rect-meta)
+                     (list 'kont-nd13-topic-sediment
+                           +nd13-topic-sediment-schema-ver+
+                           model-digest n-layers n-experts
+                           tenant-hash slot-id corpus-epoch
+                           turn-clock
+                           entries-payload
+                           transitions-payload))
                    port)
             (newline port)))
         #t))))
 
-;; Fail-closed load of signed cross-session topic sediment via `HostStorageCap.`.
-;; Returns `(values ok? turn-clock entries-payload transitions-payload)`.
-(def (topic-sediment-load
+;; Fail-closed load of signed cross-session topic sediment (v1 & v2) via `HostStorageCap.`.
+;; Returns `(values ok? turn-clock entries-payload transitions-payload rect-meta-opt)`.
+(def (%topic-sediment-load-ex
        (path : :string)
        (req-model-digest : :integer)
        (req-layers : :fixnum)
@@ -218,12 +286,14 @@
        (req-slot-id : :fixnum)
        (live-epoch : :fixnum))
   (if (or (fx<= (string-length path) 0) (not (host-storage-file-exists? path)))
-    (values #f 0 '() '())
+    (values #f 0 '() '() #f)
     (with-catch
-      (lambda (e) (%record-topic-sediment-fault! "load" e) (values #f 0 '() '()))
+      (lambda (e) (%record-topic-sediment-fault! "load" e) (values #f 0 '() '() #f))
       (lambda ()
         (let ((raw (host-storage-call-with-input-file path (lambda (p) (read p)))))
-          (if (and (list? raw) (fx= (length raw) 11) (eq? (car raw) 'kont-nd13-topic-sediment))
+          (if (and (list? raw)
+                   (or (fx= (length raw) 11) (fx= (length raw) 12))
+                   (eq? (car raw) 'kont-nd13-topic-sediment))
             (let ((f-ver   (list-ref raw 1))
                   (f-mdig  (list-ref raw 2))
                   (f-nl    (list-ref raw 3))
@@ -233,23 +303,39 @@
                   (f-ep    (list-ref raw 7))
                   (f-clk   (list-ref raw 8))
                   (f-ents  (list-ref raw 9))
-                  (f-trans (list-ref raw 10)))
+                  (f-trans (list-ref raw 10))
+                  (f-rmeta (and (fx= (length raw) 12) (list-ref raw 11))))
               (if (and (fixnum? f-ver) (integer? f-mdig) (fixnum? f-nl) (fixnum? f-ne)
                        (integer? f-ten) (fixnum? f-slot) (fixnum? f-ep)
                        (fixnum? f-clk) (fx>= (:- f-clk :fixnum) 0)
                        (list? f-ents) (list? f-trans)
+                       (or (fx= (:- f-ver :fixnum) +sediment-schema-ver-v1+)
+                           (fx= (:- f-ver :fixnum) +sediment-schema-ver-v2+))
                        (nd13-topic-sediment-load-admissible?
-                         (:- f-ver :fixnum) f-mdig req-model-digest
+                         +nd13-topic-sediment-schema-ver+ f-mdig req-model-digest
                          (:- f-nl :fixnum) req-layers
                          (:- f-ne :fixnum) req-experts
                          f-ten req-tenant-hash
                          (:- f-slot :fixnum) req-slot-id
                          (:- f-ep :fixnum) live-epoch))
-                (values #t (:- f-clk :fixnum) (:- f-ents :list) (:- f-trans :list))
-                (values #f 0 '() '())))
-            (values #f 0 '() '())))))))
+                (values #t (:- f-clk :fixnum) (:- f-ents :list) (:- f-trans :list) f-rmeta)
+                (values #f 0 '() '() #f)))
+            (values #f 0 '() '() #f)))))))
 
-;; Validate a structured MRR-Data / DuckDB tabular topic-sediment row alist.
+(def (topic-sediment-load
+       (path : :string)
+       (req-model-digest : :integer)
+       (req-layers : :fixnum)
+       (req-experts : :fixnum)
+       (req-tenant-hash : :integer)
+       (req-slot-id : :fixnum)
+       (live-epoch : :fixnum))
+  (let-values (((ok? clk ents trns _rm)
+                (%topic-sediment-load-ex path req-model-digest req-layers req-experts
+                                         req-tenant-hash req-slot-id live-epoch)))
+    (values ok? clk ents trns)))
+
+;; Validate a structured MRR-Data / DuckDB tabular topic-sediment row alist (v1 & v2).
 (def (topic-sediment-record-valid? rec) => :boolean
   (and (list? rec)
        (let ((sv   (assq 'schema-ver rec))
@@ -260,7 +346,9 @@
              (th   (assq 'topic-hash rec))
              (pk   (assq 'decayed-peak-score rec))
              (lt   (assq 'layer-topk rec)))
-         (and (pair? sv) (fixnum? (cdr sv)) (fx= (:- (cdr sv) :fixnum) +nd13-topic-sediment-schema-ver+)
+         (and (pair? sv) (fixnum? (cdr sv))
+              (or (fx= (:- (cdr sv) :fixnum) +sediment-schema-ver-v1+)
+                  (fx= (:- (cdr sv) :fixnum) +sediment-schema-ver-v2+))
               (pair? mdig) (integer? (cdr mdig)) (not (= (cdr mdig) 0))
               (pair? ten) (integer? (cdr ten))
               (pair? sl) (fixnum? (cdr sl))
@@ -294,6 +382,8 @@
                (trns (:- (list-ref r 5) :fixnum))
                (lseen (:- (list-ref r 6) :fixnum))
                (lvec (:- (list-ref r 7) :vector))
+               (rep  (if (fx>= (length r) 9) (:- (list-ref r 8) :fixnum) 1))
+               (vunt (if (fx>= (length r) 10) (:- (list-ref r 9) :fixnum) 0))
                (age  (if (fx>= turn-clock lseen) (fx- turn-clock lseen) (fx+ ma 1)))
                (ltop (topic-sediment-encode-layer-topk lvec n-layers n-experts age hl ma mtk))
                (peak (let plp ((ls ltop) (p 0))
@@ -303,10 +393,11 @@
                                 (if (and (pair? row) (pair? (car row)))
                                   (fxmax p (:- (cdar row) :fixnum))
                                   p)))))))
-          (if (nd13-topic-entry-expired? turn-clock lseen ma peak mds)
+          (if (or (nd13-topic-entry-expired? turn-clock lseen ma peak mds)
+                  (and (fx> vunt 0) (fx> turn-clock vunt)))
             (lp (cdr rs) acc)
             (lp (cdr rs)
-                (cons `((schema-ver         . ,+nd13-topic-sediment-schema-ver+)
+                (cons `((schema-ver         . ,+sediment-schema-ver-v2+)
                         (model-digest       . ,model-digest)
                         (n-layers           . ,n-layers)
                         (n-experts          . ,n-experts)
@@ -317,6 +408,8 @@
                         (sig-hashes         . ,sigs)
                         (turns-recorded     . ,trns)
                         (last-seen-turn     . ,lseen)
+                        (rect-epoch         . ,rep)
+                        (valid-until-turn   . ,vunt)
                         (age-turns          . ,age)
                         (decayed-peak-score . ,peak)
                         (layer-topk         . ,ltop))
@@ -358,18 +451,20 @@
             (lp)))))
     evc))
 
-;; Collect decayed topic entries + transitions matching `(tenant, slot, epoch)` and save.
+;; Collect decayed topic entries + transitions + rectification tombstones and save.
 (def (topic-sediment-save-table!
        entries-ht trans-ht (path : :string) (mdig : :integer)
        (nl : :fixnum) (ne : :fixnum) (tenant-hash : :integer)
        (slot-id : :fixnum) (corpus-epoch : :fixnum) (turn-clock : :fixnum)
-       (cfg : nd13-sediment-config)) => :boolean
+       (cfg : nd13-sediment-config)
+       rect-st-opt: (rect-st-opt #f)) => :boolean
   (let ((ma   (nd13-sediment-config-max-age-turns cfg))
         (hl   (nd13-sediment-config-decay-half-life-turns cfg))
         (mds  (nd13-sediment-config-min-decayed-score cfg))
         (mtk  (nd13-sediment-config-max-topk-per-layer cfg))
         (ents '())
-        (trns '()))
+        (trns '())
+        (rmeta #f))
     (hash-for-each
       (lambda (_k ent)
         (let ((e (:- ent topic-footprint-entry)))
@@ -386,7 +481,9 @@
                     (cons (list (topic-footprint-entry-topic-hash e)
                                 (topic-footprint-entry-sig-hashes e)
                                 (topic-footprint-entry-turns-recorded e)
-                                ls ltop)
+                                ls ltop
+                                (topic-footprint-entry-rect-epoch e)
+                                (topic-footprint-entry-valid-until-turn e))
                           ents))))))))
       entries-ht)
     (let ((pfx (string-append (number->string tenant-hash) "|" (number->string slot-id) "|"
@@ -398,56 +495,119 @@
             (let ((pth (string->number (substring sk (string-length pfx) (string-length sk)))))
               (when (integer? pth)
                 (hash-for-each (lambda (dth cnt) (set! trns (cons (list pth dth cnt) trns))) sub)))))
-        trans-ht))
-    (topic-sediment-save! path mdig nl ne tenant-hash slot-id corpus-epoch turn-clock ents trns)))
+        trans-ht)
+      (when (topic-rectification-state? rect-st-opt)
+        (let ((rs (:- rect-st-opt topic-rectification-state)) (tlist '()))
+          (hash-for-each
+            (lambda (tk tv)
+              (when (and (fx> (string-length tk) (string-length pfx))
+                         (string=? (substring tk 0 (string-length pfx)) pfx))
+                (let ((th (string->number (substring tk (string-length pfx) (string-length tk))))
+                      (v  (:- tv :vector)))
+                  (when (integer? th)
+                    (set! tlist (cons (list th (vector-ref v 0) (vector-ref v 1) (vector-ref v 2)) tlist))))))
+            (topic-rectification-state-tombstones rs))
+          (set! rmeta (list (topic-rectification-state-rect-epoch rs)
+                            (topic-rectification-state-global-min-admissible-turn rs)
+                            tlist)))))
+    (topic-sediment-save! path mdig nl ne tenant-hash slot-id corpus-epoch turn-clock ents trns rect-meta: rmeta)))
 
-;; Fail-closed hydrate signed topic clusters & Markov transitions into `entries-ht`/`trans-ht`.
+;; Fail-closed hydrate signed topic clusters, Markov transitions, and anti-zombie
+;; rectification tombstones into `entries-ht`/`trans-ht`/`rect-st-opt`.
 ;; Returns `(values ok? new-turn-clock hydrated-entries hydrated-transitions pruned-count)`.
 (def (topic-sediment-hydrate-table!
        entries-ht trans-ht (path : :string) (mdig : :integer)
        (nl : :fixnum) (ne : :fixnum) (ten-h : :integer)
        (slot-id : :fixnum) (corpus-epoch : :fixnum) (cur-clock : :fixnum)
-       (cfg : nd13-sediment-config))
+       (cfg : nd13-sediment-config)
+       rect-st-opt: (rect-st-opt #f)
+       max-tombstones: (max-tombstones : :fixnum := +default-max-tombstones+))
   (let ((ma  (nd13-sediment-config-max-age-turns cfg))
         (hl  (nd13-sediment-config-decay-half-life-turns cfg))
         (mds (nd13-sediment-config-min-decayed-score cfg))
         (mtr (nd13-sediment-config-max-transitions cfg)))
-    (let-values (((ok? f-clk ents trns)
-                  (topic-sediment-load path mdig nl ne ten-h slot-id corpus-epoch)))
+    (let-values (((ok? f-clk ents trns rmeta)
+                  (%topic-sediment-load-ex path mdig nl ne ten-h slot-id corpus-epoch)))
       (if (not ok?)
         (values #f cur-clock 0 0 0)
         (let ((clk (fxmax cur-clock f-clk)) (h-e 0) (h-t 0))
-          (for-each
-            (lambda (row)
-              (when (and (list? row) (fx= (length row) 5))
-                (let ((th (list-ref row 0)) (sigs (list-ref row 1))
-                      (tcnt (list-ref row 2)) (ls (list-ref row 3)) (ltop (list-ref row 4)))
-                  (when (and (integer? th) (not (= th 0)) (list? sigs)
-                             (fixnum? tcnt) (fixnum? ls) (list? ltop))
-                    (let* ((vecs (topic-sediment-make-layer-vecs nl ne))
-                           (_    (expert-decode-layer-top-lists! vecs (:- ltop :list) nl ne))
-                           (age  (if (fx>= clk (:- ls :fixnum)) (fx- clk (:- ls :fixnum)) (fx+ ma 1)))
-                           (pk   (topic-sediment-apply-decay-to-scores! vecs nl ne age hl ma)))
-                      (unless (nd13-topic-entry-expired? clk (:- ls :fixnum) ma pk mds)
-                        (hash-put! entries-ht (topic-sediment-key ten-h slot-id corpus-epoch th)
-                          (make-topic-footprint-entry
-                            ten-h slot-id corpus-epoch th (:- sigs :list)
-                            (fxmax 1 (:- tcnt :fixnum)) (:- ls :fixnum) vecs))
-                        (set! h-e (fx+ h-e 1))))))))
-            ents)
-          (for-each
-            (lambda (tr)
-              (when (and (list? tr) (fx= (length tr) 3))
-                (let ((pth (list-ref tr 0)) (dth (list-ref tr 1)) (cnt (list-ref tr 2)))
-                  (when (and (integer? pth) (integer? dth) (not (= pth 0)) (not (= dth 0))
-                             (not (= pth dth)) (fixnum? cnt) (fx> (:- cnt :fixnum) 0))
-                    (let ((sk (topic-sediment-key ten-h slot-id corpus-epoch pth)))
-                      (do ((i 0 (fx+ i 1))) ((fx>= i (fxmin 16 (:- cnt :fixnum))))
-                        (topic-sediment-record-transition! trans-ht sk dth mtr))
-                      (set! h-t (fx+ h-t 1)))))))
-            trns)
-          (let ((pr (topic-sediment-prune-table! entries-ht clk nl ne cfg)))
-            (values #t clk h-e h-t pr)))))))
+          ;; Merge persisted tombstones/watermarks monotonically BEFORE evaluating rows!
+          (when (and (topic-rectification-state? rect-st-opt) (list? rmeta) (fx= (length rmeta) 3))
+            (let ((rs   (:- rect-st-opt topic-rectification-state))
+                  (f-re (list-ref rmeta 0))
+                  (f-gw (list-ref rmeta 1))
+                  (f-tl (list-ref rmeta 2)))
+              (when (fixnum? f-re)
+                (set! (topic-rectification-state-rect-epoch rs)
+                  (fxmax (topic-rectification-state-rect-epoch rs) (:- f-re :fixnum))))
+              (when (fixnum? f-gw)
+                (set! (topic-rectification-state-global-min-admissible-turn rs)
+                  (fxmax (topic-rectification-state-global-min-admissible-turn rs) (:- f-gw :fixnum))))
+              (when (list? f-tl)
+                (for-each
+                  (lambda (tr)
+                    (when (and (list? tr) (fx= (length tr) 4))
+                      (let ((th (list-ref tr 0)) (dt (list-ref tr 1))
+                            (te (list-ref tr 2)) (au (list-ref tr 3)))
+                        (when (and (integer? th) (not (= th 0)) (fixnum? dt) (fixnum? te) (fixnum? au))
+                          (%rect-merge-tombstone!
+                            rs (topic-sediment-key ten-h slot-id corpus-epoch th)
+                            (:- dt :fixnum) (:- te :fixnum) (:- au :fixnum) max-tombstones)))))
+                  f-tl))))
+          (let ((gmw (if (topic-rectification-state? rect-st-opt)
+                       (topic-rectification-state-global-min-admissible-turn
+                         (:- rect-st-opt topic-rectification-state))
+                       0)))
+            (for-each
+              (lambda (row)
+                (when (and (list? row) (or (fx= (length row) 5) (fx= (length row) 7)))
+                  (let ((th   (list-ref row 0)) (sigs (list-ref row 1))
+                        (tcnt (list-ref row 2)) (ls   (list-ref row 3)) (ltop (list-ref row 4))
+                        (rep  (if (fx= (length row) 7) (list-ref row 5) 1))
+                        (vunt (if (fx= (length row) 7) (list-ref row 6) 0)))
+                    (when (and (integer? th) (not (= th 0)) (list? sigs)
+                               (fixnum? tcnt) (fixnum? ls) (list? ltop)
+                               (fixnum? rep) (fixnum? vunt))
+                      (let* ((vecs (topic-sediment-make-layer-vecs nl ne))
+                             (_    (expert-decode-layer-top-lists! vecs (:- ltop :list) nl ne))
+                             (age  (if (fx>= clk (:- ls :fixnum)) (fx- clk (:- ls :fixnum)) (fx+ ma 1)))
+                             (pk   (topic-sediment-apply-decay-to-scores! vecs nl ne age hl ma))
+                             (tb   (topic-rectification-tombstone-ref rect-st-opt ten-h slot-id corpus-epoch th))
+                             (ht?  (and (vector? tb) #t))
+                             (tdt  (if ht? (:- (vector-ref (:- tb :vector) 0) :fixnum) 0))
+                             (tre  (if ht? (:- (vector-ref (:- tb :vector) 1) :fixnum) 0)))
+                        (if (sediment-record-admissible?
+                              +sediment-schema-ver-v2+ mdig mdig nl nl ne ne ten-h ten-h
+                              slot-id slot-id corpus-epoch corpus-epoch th (:- ls :fixnum)
+                              (:- rep :fixnum) (:- vunt :fixnum) clk pk mds ma tdt tre gmw ht?)
+                          (begin
+                            (hash-put! entries-ht (topic-sediment-key ten-h slot-id corpus-epoch th)
+                              (make-topic-footprint-entry
+                                ten-h slot-id corpus-epoch th (:- sigs :list)
+                                (fxmax 1 (:- tcnt :fixnum)) (:- ls :fixnum) vecs
+                                (:- rep :fixnum) (:- vunt :fixnum)))
+                            (set! h-e (fx+ h-e 1)))
+                          (when (topic-rectification-state? rect-st-opt)
+                            (let ((rs (:- rect-st-opt topic-rectification-state)))
+                              (set! (topic-rectification-state-zombie-rejects rs)
+                                (fx+ (topic-rectification-state-zombie-rejects rs) 1))))))))))
+              ents)
+            (for-each
+              (lambda (tr)
+                (when (and (list? tr) (fx= (length tr) 3))
+                  (let ((pth (list-ref tr 0)) (dth (list-ref tr 1)) (cnt (list-ref tr 2)))
+                    (when (and (integer? pth) (integer? dth) (fixnum? cnt) (fx> (:- cnt :fixnum) 0)
+                               (markov-transition-admissible?
+                                 pth dth #t #t #t
+                                 (topic-rectification-tombstoned? rect-st-opt ten-h slot-id corpus-epoch pth)
+                                 (topic-rectification-tombstoned? rect-st-opt ten-h slot-id corpus-epoch dth)))
+                      (let ((sk (topic-sediment-key ten-h slot-id corpus-epoch pth)))
+                        (do ((i 0 (fx+ i 1))) ((fx>= i (fxmin 16 (:- cnt :fixnum))))
+                          (topic-sediment-record-transition! trans-ht sk dth mtr))
+                        (set! h-t (fx+ h-t 1)))))))
+              trns)
+            (let ((pr (topic-sediment-prune-table! entries-ht clk nl ne cfg)))
+              (values #t clk h-e h-t pr))))))))
 
 ;; Export structured MRR-Data / DuckDB tabular rows directly from `entries-ht`.
 (def (topic-sediment-export-table
@@ -465,14 +625,126 @@
                         (topic-footprint-entry-sig-hashes e)
                         (topic-footprint-entry-turns-recorded e)
                         (topic-footprint-entry-last-seen-turn e)
-                        (topic-footprint-entry-layer-scores e))
+                        (topic-footprint-entry-layer-scores e)
+                        (topic-footprint-entry-rect-epoch e)
+                        (topic-footprint-entry-valid-until-turn e))
                   rows))))
       entries-ht)
     (topic-sediment-export-records mdig nl ne turn-clock cfg rows)))
 
-;; `ND-13c`: Zero-eviction, OS-page-cache-only `MADV_WILLNEED` advisory for cold
+;; Authority-dominated and witnessed causal-defeat memory rectification.
+;; Purges defeated topics from RAM + Markov transitions and records monotonic tombstones.
+;; Returns `(values admitted-count purged-entries purged-edges)`.
+(def (topic-sediment-rectify-table!
+       entries-ht trans-ht (rs : topic-rectification-state)
+       (ten-h : :integer) (slot-id : :fixnum) (corpus-epoch : :fixnum)
+       (turn-clock : :fixnum) (defeated-hashes : :list)
+       (challenger-auth : :fixnum) (target-auth : :fixnum)
+       (witness-valid? : :boolean)
+       (max-tombstones : :fixnum := +default-max-tombstones+))
+  (let ((admitted 0) (purged-e 0) (purged-t 0)
+        (pfx (string-append (number->string ten-h) "|" (number->string slot-id) "|"
+                            (number->string corpus-epoch) "|")))
+    (for-each
+      (lambda (th)
+        (when (integer? th)
+          (let* ((k    (topic-sediment-key ten-h slot-id corpus-epoch th))
+                 (prev (hash-ref (topic-rectification-state-tombstones rs) k #f))
+                 (pdt  (if (vector? prev) (:- (vector-ref (:- prev :vector) 0) :fixnum) 0))
+                 (cre  (topic-rectification-state-rect-epoch rs)))
+            (when (memory-rectification-admissible?
+                    th challenger-auth target-auth turn-clock pdt cre max-tombstones
+                    witness-valid? #t #t #t)
+              (%rect-merge-tombstone! rs k turn-clock cre challenger-auth max-tombstones)
+              (set! (topic-rectification-state-rect-epoch rs) (fx+ cre 1))
+              (set! (topic-rectification-state-rectified-count rs)
+                (fx+ (topic-rectification-state-rectified-count rs) 1))
+              (set! admitted (fx+ admitted 1))
+              (when (hash-key? entries-ht k)
+                (hash-remove! entries-ht k)
+                (set! purged-e (fx+ purged-e 1)))
+              (when (hash-key? trans-ht k)
+                (let ((sub (hash-ref trans-ht k #f)))
+                  (when (hash-table? sub)
+                    (set! purged-t (fx+ purged-t (hash-length sub)))))
+                (hash-remove! trans-ht k))
+              (hash-for-each
+                (lambda (sk sub)
+                  (when (and (fx> (string-length sk) (string-length pfx))
+                             (string=? (substring sk 0 (string-length pfx)) pfx)
+                             (hash-table? sub)
+                             (hash-key? sub th))
+                    (hash-remove! sub th)
+                    (set! purged-t (fx+ purged-t 1))))
+                trans-ht)))))
+      defeated-hashes)
+    (values admitted purged-e purged-t)))
+
+;; Fail-closed bidirectional MRR-Data / DuckDB tabular sediment import.
+;; Validates every row against `sediment-record-admissible?` before hydrating.
+;; Returns `(values imported-count rejected-count)`.
+(def (topic-sediment-import-records!
+       entries-ht (rs : topic-rectification-state)
+       (mdig : :integer) (nl : :fixnum) (ne : :fixnum)
+       (ten-h : :integer) (slot-id : :fixnum) (corpus-epoch : :fixnum)
+       (turn-clock : :fixnum) (cfg : nd13-sediment-config) (records : :list))
+  (let ((ma  (nd13-sediment-config-max-age-turns cfg))
+        (hl  (nd13-sediment-config-decay-half-life-turns cfg))
+        (mds (nd13-sediment-config-min-decayed-score cfg))
+        (gmw (topic-rectification-state-global-min-admissible-turn rs))
+        (imp 0) (rej 0))
+    (for-each
+      (lambda (rec)
+        (let ((ok-row? #f))
+          (when (topic-sediment-record-valid? rec)
+            (let* ((ref  (lambda (k d) (let ((p (assq k rec))) (if p (cdr p) d))))
+                   (sv   (ref 'schema-ver 0)) (rmd (ref 'model-digest 0))
+                   (rnl  (ref 'n-layers 0))   (rne (ref 'n-experts 0))
+                   (rten (ref 'tenant-hash 0)) (rsl (ref 'slot-id -1))
+                   (rep  (ref 'corpus-epoch -1)) (rth (ref 'topic-hash 0))
+                   (sigs (ref 'sig-hashes '())) (trns (ref 'turns-recorded 1))
+                   (ls   (ref 'last-seen-turn -1)) (rre (ref 'rect-epoch 1))
+                   (vunt (ref 'valid-until-turn 0)) (ltop (ref 'layer-topk '())))
+              (when (and (fixnum? sv) (integer? rmd) (fixnum? rnl) (fixnum? rne)
+                         (integer? rten) (fixnum? rsl) (fixnum? rep) (integer? rth)
+                         (list? sigs) (fixnum? trns) (fixnum? ls) (fixnum? rre)
+                         (fixnum? vunt) (list? ltop))
+                (let* ((vecs (topic-sediment-make-layer-vecs nl ne))
+                       (_    (expert-decode-layer-top-lists! vecs (:- ltop :list) nl ne))
+                       (age  (if (fx>= turn-clock (:- ls :fixnum)) (fx- turn-clock (:- ls :fixnum)) (fx+ ma 1)))
+                       (pk   (topic-sediment-apply-decay-to-scores! vecs nl ne age hl ma))
+                       (tb   (topic-rectification-tombstone-ref rs ten-h slot-id corpus-epoch rth))
+                       (ht?  (and (vector? tb) #t))
+                       (tdt  (if ht? (:- (vector-ref (:- tb :vector) 0) :fixnum) 0))
+                       (tre  (if ht? (:- (vector-ref (:- tb :vector) 1) :fixnum) 0)))
+                  (when (sediment-record-admissible?
+                          (:- sv :fixnum) rmd mdig (:- rnl :fixnum) nl (:- rne :fixnum) ne
+                          rten ten-h (:- rsl :fixnum) slot-id (:- rep :fixnum) corpus-epoch
+                          rth (:- ls :fixnum) (:- rre :fixnum) (:- vunt :fixnum)
+                          turn-clock pk mds ma tdt tre gmw ht?)
+                    (hash-put! entries-ht (topic-sediment-key ten-h slot-id corpus-epoch rth)
+                      (make-topic-footprint-entry
+                        ten-h slot-id corpus-epoch rth (:- sigs :list)
+                        (fxmax 1 (:- trns :fixnum)) (:- ls :fixnum) vecs
+                        (:- rre :fixnum) (:- vunt :fixnum)))
+                    (set! ok-row? #t))))))
+          (if ok-row?
+            (begin
+              (set! imp (fx+ imp 1))
+              (set! (topic-rectification-state-mrr-imports rs)
+                (fx+ (topic-rectification-state-mrr-imports rs) 1)))
+            (begin
+              (set! rej (fx+ rej 1))
+              (set! (topic-rectification-state-zombie-rejects rs)
+                (fx+ (topic-rectification-state-zombie-rejects rs) 1))))))
+      records)
+    (when (fx> imp 0)
+      (topic-sediment-prune-table! entries-ht turn-clock nl ne cfg))
+    (values imp rej)))
+
+;; Zero-eviction, OS-page-cache-only `MADV_WILLNEED` advisory for cold
 ;; non-resident predicted next-topic experts (`<= 2 * L * max-per-layer` slices!).
-;; Leaves EVERY Tier-1 slot (Base-Core + Dynamic) completely untouched!
+;; Leaves every Tier-1 slot (Base-Core + Dynamic) completely untouched.
 (def (topic-sediment-advise-cold-candidates!
        (drv : pre-wired-expert-slab-driver)
        (n-layers : :fixnum)

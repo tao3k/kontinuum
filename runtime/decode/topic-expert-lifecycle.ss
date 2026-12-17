@@ -2,10 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Engineering Rules & POO Policies `ND-12a..12c`: Pre-Mount Zero-Eviction Cold
-;;; Hydration & Departed-Cut Reclamation, Free-Topic Live Chat Worker Automatic
-;;; Expand/Remove (`:gerbil-ascent`), and Online Cross-Topic Base-Core Promotion
-;;; (`runtime/decode/topic-expert-lifecycle.ss`).
+;;; Pre-Mount Zero-Eviction Cold Hydration & Departed-Cut Reclamation, Free-Topic
+;;; Live Chat Worker Automatic Expand/Remove (`:gerbil-ascent`), Online Cross-Topic
+;;; Base-Core Promotion, Signed Cross-Session Sediment, Causal-Defeat Rectification,
+;;; and Bidirectional MRR-Data Exchange (`runtime/decode/topic-expert-lifecycle.ss`).
 ;;;
 ;;; Strictly pure Gerbil Scheme + POO: ZERO C/FFI, ZERO new Metal kernels,
 ;;; ZERO raw mutexes, ZERO top-level mutated globals (`concurrent-table`),
@@ -18,6 +18,7 @@
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/pre-mount-hydration-and-topic-lifecycle
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
+        :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.
                  coerce-information-certificate cert-strictness-rank)
@@ -29,6 +30,7 @@
 
 (export
   (struct-out topic-footprint-entry)
+  (struct-out topic-rectification-state)
   (struct-out topic-lifecycle-state)
   topic-lifecycle-for-prog
   topic-lifecycle-pre-mount-hydrate!
@@ -40,6 +42,8 @@
   topic-lifecycle-hydrate-sediment!
   topic-lifecycle-save-sediment!
   topic-lifecycle-export-sediment-records
+  topic-lifecycle-import-sediment-records!
+  topic-lifecycle-rectify-defeated!
   topic-lifecycle-apply-certificate!
   topic-lifecycle-stats)
 
@@ -51,12 +55,12 @@
   ((rel                         : lineage-expert-reloader)
    (policy                      : :t)
    (sediment-policy             : :t)
-   ;; `ND-12a` pre-mount state & telemetry
+   ;; Pre-mount hydration state & telemetry
    (last-plan-digest            : :integer)
    (pre-mount-fires             : :fixnum)
    (pre-mount-reclaims          : :fixnum)
    (pre-mount-free-fills        : :fixnum)
-   ;; `ND-12b` free-topic worker state & telemetry
+   ;; Free-topic worker state & telemetry
    (topic-entries               : :t)         ;; ht: key -> topic-footprint-entry
    (prev-tenant-hash            : :integer)
    (prev-slot-id                : :fixnum)
@@ -74,12 +78,12 @@
    (topic-recall-expands        : :fixnum)
    (topic-recall-free-fills     : :fixnum)
    (topic-commits               : :fixnum)
-   ;; `ND-12c` cross-topic/cross-lineage Base-Core promotion state & telemetry
+   ;; Cross-topic/cross-lineage Base-Core promotion state & telemetry
    (scope-seen-ht               : :t)         ;; ht: scope-key -> vector(L) of ht(eid -> #t)
    (distinct-scope-counts       : :vector)    ;; vector(L) of s32vector(E)
    (stability-scores            : :vector)    ;; vector(L) of s32vector(E)
    (stable-core-promotions      : :fixnum)
-   ;; `ND-13a..13c` cross-session sediment, temporal decay, cert budget & Markov telemetry
+   ;; Cross-session sediment, temporal decay, cert budget, Markov & rectification telemetry
    (turn-clock                  : :fixnum)
    (topic-transitions           : :t)         ;; ht: topic-key -> ht(next-th -> count)
    (sediment-hydrates           : :fixnum)
@@ -88,7 +92,8 @@
    (markov-prefetches           : :fixnum)
    (markov-advised-slices       : :fixnum)
    (active-cert-rank            : :fixnum)
-   (caller-floor-rank           : :fixnum))
+   (caller-floor-rank           : :fixnum)
+   (rect-state                  : topic-rectification-state))
   transparent: #t
   final: #t)
 
@@ -125,12 +130,13 @@
                        (%make-layer-vecs nl ne)
                        (%make-layer-vecs nl ne)
                        0
-                       0 (make-hash-table) 0 0 0 0 0 2 0)))
+                       0 (make-hash-table) 0 0 0 0 0 2 0
+                       (make-empty-topic-rectification-state))))
             (concurrent-table-set! +topic-lifecycle-by-drv+ drv st)
             st))))))
 
 ;; ============================================================================
-;; 1. `ND-12a`: Pre-Mount Zero-Eviction Cold Hydration & Departed-Cut Reclaim
+;; 1. Pre-Mount Zero-Eviction Cold Hydration & Departed-Cut Reclaim
 ;; ============================================================================
 
 ;; Aggregate weighted strata into per-layer candidate lists `vector(L)` of `(eid . score)`.
@@ -262,7 +268,7 @@
                     (values rec-n fill-n)))))))))))
 
 ;; ============================================================================
-;; 2. `ND-12b`: Free-Topic Live Chat Worker Automatic Expand & `:gerbil-ascent` Remove
+;; 2. Free-Topic Live Chat Worker Automatic Expand & `:gerbil-ascent` Remove
 ;; ============================================================================
 
 ;; Called BEFORE prefill Layer 0 in free-topic chat (`full-rt-worker-handle-stream!`).
@@ -398,7 +404,7 @@
               (values shift? rec-n recalled? fill-n))))))))
 
 ;; ============================================================================
-;; 3. `ND-12c`: Online Cross-Topic / Cross-Lineage Base-Core Promotion
+;; 3. Online Cross-Topic / Cross-Lineage Base-Core Promotion
 ;; ============================================================================
 
 ;; Record observed hot experts for `scope-key` and promote any non-Base-Core expert
@@ -516,7 +522,9 @@
                    (key     (%topic-key ten sl ep cth))
                    (ent     (or (hash-ref ts.topic-entries key #f)
                                 (let ((ne-ent (make-topic-footprint-entry
-                                                ten sl ep cth ts.active-sig-hashes 0 now-clk (%make-layer-vecs nl ne))))
+                                                ten sl ep cth ts.active-sig-hashes 0 now-clk
+                                                (%make-layer-vecs nl ne)
+                                                (topic-rectification-state-rect-epoch ts.rect-state) 0)))
                                   (hash-put! ts.topic-entries key ne-ent)
                                   ne-ent)))
                    (e       (:- ent topic-footprint-entry))
@@ -532,12 +540,15 @@
                         (s32vector-set! dst ei (fxmin 65535 (fx+ (fxquotient (fx* ov 3) 4) nv))))))))
               (set! (topic-footprint-entry-turns-recorded e) (fx+ (topic-footprint-entry-turns-recorded e) 1))
               (set! (topic-footprint-entry-last-seen-turn e) now-clk)
-              ;; `ND-13c`: Record tenant/slot/epoch-fenced Markov transition `prev -> curr`.
+              (set! (topic-footprint-entry-rect-epoch e) (topic-rectification-state-rect-epoch ts.rect-state))
+              ;; Record tenant/slot/epoch-fenced Markov transition `prev -> curr`.
               (when (and (= ts.prev-tenant-hash ten)
                          (fx= ts.prev-slot-id sl)
                          (fx= ts.prev-corpus-epoch ep)
-                         (not (= ts.prev-topic-hash 0))
-                         (not (= ts.prev-topic-hash cth)))
+                         (markov-transition-admissible?
+                           ts.prev-topic-hash cth #t #t #t
+                           (topic-rectification-tombstoned? ts.rect-state ten sl ep ts.prev-topic-hash)
+                           (topic-rectification-tombstoned? ts.rect-state ten sl ep cth)))
                 (topic-sediment-record-transition!
                   ts.topic-transitions (%topic-key ten sl ep ts.prev-topic-hash) cth
                   (nd13-sediment-config-max-transitions sed-cfg)))
@@ -547,12 +558,15 @@
               (set! ts.prev-topic-hash cth)
               (set! ts.prev-sig-hashes ts.active-sig-hashes)
               (set! ts.topic-commits (fx+ ts.topic-commits 1))
-              ;; `ND-13a`: Prune expired/overflow entries to enforce bounded memory invariant.
               (topic-lifecycle-prune-stale-entries! prog)
-              ;; `ND-13c`: Zero-eviction post-turn Markov `MADV_WILLNEED` advisory for top-1 predicted next topic.
+              ;; Zero-eviction post-turn Markov `MADV_WILLNEED` advisory for top-1 predicted next topic.
               (when (nd13-sediment-config-enable-markov-prefetch? sed-cfg)
                 (let-values (((pred-th cnt) (topic-sediment-predict-next ts.topic-transitions key)))
-                  (when (and (not (= pred-th 0)) (fx> cnt 0))
+                  (when (and (not (= pred-th 0)) (fx> cnt 0)
+                             (markov-transition-admissible?
+                               cth pred-th #t #t #t
+                               (topic-rectification-tombstoned? ts.rect-state ten sl ep cth)
+                               (topic-rectification-tombstoned? ts.rect-state ten sl ep pred-th)))
                     (let ((p-ent (hash-ref ts.topic-entries (%topic-key ten sl ep pred-th) #f)))
                       (when (topic-footprint-entry? p-ent)
                         (let* ((pe   (:- p-ent topic-footprint-entry))
@@ -572,7 +586,7 @@
                               (when (fx> adv 0)
                                 (set! ts.markov-prefetches (fx+ ts.markov-prefetches 1))
                                 (set! ts.markov-advised-slices (fx+ ts.markov-advised-slices adv)))))))))))
-              ;; `ND-13a`: Persist signed cross-session topic clusters + transitions if requested.
+              ;; Persist signed cross-session topic clusters + transitions if requested.
               (when (and (nd13-sediment-config-enable-topic-sediment-persist? sed-cfg)
                          (fx> (string-length topic-sediment-path) 0))
                 (topic-lifecycle-save-sediment!
@@ -581,136 +595,121 @@
                               prog key av sediment-path: sediment-path model-digest: model-digest)))
                 (values #t promos)))))))))
 
-;; ============================================================================
-;; 4. `ND-13a..13c`: Temporal-Decay Pruning, Cross-Session Sediment & Cert Budget
-;; ============================================================================
+;; 4. Temporal-Decay Pruning, Cross-Session Sediment, Rectification & Cert Budget
+(def (%model-digest-or-default (drv : pre-wired-expert-slab-driver) (model-digest : :integer)) => :integer
+  (if (= model-digest 0) (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv)) model-digest))
 
-;; Prune expired entries and enforce `entry-count <= max-topic-entries`.
 (def (topic-lifecycle-prune-stale-entries! prog) => :fixnum
   (let ((st (topic-lifecycle-for-prog prog)))
-    (if (not (topic-lifecycle-state? st))
-      0
+    (if (not (topic-lifecycle-state? st)) 0
       (using (ts st :- topic-lifecycle-state)
-        (let* ((r   ts.rel)
-               (evc (topic-sediment-prune-table!
-                      ts.topic-entries ts.turn-clock
-                      (lineage-expert-reloader-n-layers r)
-                      (lineage-expert-reloader-n-experts r)
+        (let* ((r ts.rel)
+               (evc (topic-sediment-prune-table! ts.topic-entries ts.turn-clock
+                      (lineage-expert-reloader-n-layers r) (lineage-expert-reloader-n-experts r)
                       (nd13-resolve-sediment-config ts.sediment-policy))))
-          (set! ts.stale-evictions (fx+ ts.stale-evictions evc))
-          evc)))))
+          (set! ts.stale-evictions (fx+ ts.stale-evictions evc)) evc)))))
 
-;; Persist signed decayed topic clusters + Markov transitions for `(tenant, slot, epoch)`.
 (def (topic-lifecycle-save-sediment!
-       prog
-       (path : :string)
-       (tenant-hash : :integer)
-       (slot-id : :fixnum)
-       (corpus-epoch : :fixnum)
+       prog (path : :string) (tenant-hash : :integer) (slot-id : :fixnum) (corpus-epoch : :fixnum)
        model-digest: (model-digest : :integer := 0)) => :boolean
   (let ((st (topic-lifecycle-for-prog prog)))
-    (if (not (topic-lifecycle-state? st))
-      #f
+    (if (not (topic-lifecycle-state? st)) #f
       (using (ts st :- topic-lifecycle-state)
-        (let* ((r    ts.rel)
-               (drv  (lineage-expert-reloader-drv r))
-               (mdig (if (= model-digest 0)
-                       (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv))
-                       model-digest)))
-          (if (topic-sediment-save-table!
-                ts.topic-entries ts.topic-transitions path mdig
-                (lineage-expert-reloader-n-layers r)
-                (lineage-expert-reloader-n-experts r)
+        (let* ((r ts.rel) (mdig (%model-digest-or-default (lineage-expert-reloader-drv r) model-digest)))
+          (if (topic-sediment-save-table! ts.topic-entries ts.topic-transitions path mdig
+                (lineage-expert-reloader-n-layers r) (lineage-expert-reloader-n-experts r)
                 tenant-hash slot-id corpus-epoch ts.turn-clock
-                (nd13-resolve-sediment-config ts.sediment-policy))
-            (begin (set! ts.sediment-saves (fx+ ts.sediment-saves 1)) #t)
-            #f))))))
+                (nd13-resolve-sediment-config ts.sediment-policy) rect-st-opt: ts.rect-state)
+            (begin (set! ts.sediment-saves (fx+ ts.sediment-saves 1)) #t) #f))))))
 
-;; Fail-closed cross-session topic sediment hydration (called on cold `/v1/models/warm`!).
-;; Returns `(values ok? hydrated-entries hydrated-transitions)`.
 (def (topic-lifecycle-hydrate-sediment!
-       prog
-       (path : :string)
-       tenant-domain: (tenant-domain : :string := "worker-chat")
-       slot-id:       (slot-id : :fixnum := 1)
-       corpus-epoch:  (corpus-epoch : :fixnum := 1)
-       model-digest:  (model-digest : :integer := 0))
+       prog (path : :string) tenant-domain: (tenant-domain : :string := "worker-chat")
+       slot-id: (slot-id : :fixnum := 1) corpus-epoch: (corpus-epoch : :fixnum := 1)
+       model-digest: (model-digest : :integer := 0))
   (let ((st (topic-lifecycle-for-prog prog)))
-    (if (not (topic-lifecycle-state? st))
-      (values #f 0 0)
+    (if (not (topic-lifecycle-state? st)) (values #f 0 0)
       (using (ts st :- topic-lifecycle-state)
-        (let* ((r     ts.rel)
-               (drv   (lineage-expert-reloader-drv r))
-               (ten-h (expert-fnv64-string tenant-domain))
-               (mdig  (if (= model-digest 0)
-                        (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv))
-                        model-digest)))
+        (let* ((r ts.rel) (ten-h (expert-fnv64-string tenant-domain))
+               (mdig (%model-digest-or-default (lineage-expert-reloader-drv r) model-digest)))
           (let-values (((ok? nclk h-e h-t pr)
-                        (topic-sediment-hydrate-table!
-                          ts.topic-entries ts.topic-transitions path mdig
-                          (lineage-expert-reloader-n-layers r)
-                          (lineage-expert-reloader-n-experts r)
+                        (topic-sediment-hydrate-table! ts.topic-entries ts.topic-transitions path mdig
+                          (lineage-expert-reloader-n-layers r) (lineage-expert-reloader-n-experts r)
                           ten-h slot-id corpus-epoch ts.turn-clock
-                          (nd13-resolve-sediment-config ts.sediment-policy))))
-            (if (not ok?)
-              (values #f 0 0)
+                          (nd13-resolve-sediment-config ts.sediment-policy) rect-st-opt: ts.rect-state)))
+            (if (not ok?) (values #f 0 0)
               (begin
                 (set! ts.turn-clock nclk)
                 (set! ts.stale-evictions (fx+ ts.stale-evictions pr))
                 (set! ts.sediment-hydrates (fx+ ts.sediment-hydrates 1))
                 (values #t h-e h-t)))))))))
 
-;; Export structured MRR-Data / DuckDB tabular topic-sediment rows.
 (def (topic-lifecycle-export-sediment-records prog model-digest: (model-digest : :integer := 0)) => :list
   (let ((st (topic-lifecycle-for-prog prog)))
-    (if (not (topic-lifecycle-state? st))
-      '()
+    (if (not (topic-lifecycle-state? st)) '()
       (using (ts st :- topic-lifecycle-state)
-        (let* ((r    ts.rel)
-               (drv  (lineage-expert-reloader-drv r))
-               (mdig (if (= model-digest 0)
-                       (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv))
-                       model-digest)))
-          (topic-sediment-export-table
-            ts.topic-entries mdig
-            (lineage-expert-reloader-n-layers r)
-            (lineage-expert-reloader-n-experts r)
-            ts.turn-clock
-            (nd13-resolve-sediment-config ts.sediment-policy)))))))
+        (let* ((r ts.rel) (mdig (%model-digest-or-default (lineage-expert-reloader-drv r) model-digest)))
+          (topic-sediment-export-table ts.topic-entries mdig
+            (lineage-expert-reloader-n-layers r) (lineage-expert-reloader-n-experts r)
+            ts.turn-clock (nd13-resolve-sediment-config ts.sediment-policy)))))))
 
-;; `ND-13b`: Apply certificate-stratified POO residency budget in-place to
-;; `PreWiredExpertSlabDriver.` & `pre-wired-transient-staging` (`0` recompile, `0` eviction!).
-(def (topic-lifecycle-apply-certificate!
-       prog cert
-       caller-floor: (caller-floor BoundedKlCert.))
+(def (topic-lifecycle-import-sediment-records!
+       prog (records : :list) tenant-domain: (tenant-domain : :string := "worker-chat")
+       slot-id: (slot-id : :fixnum := 1) corpus-epoch: (corpus-epoch : :fixnum := 1)
+       model-digest: (model-digest : :integer := 0))
   (let ((st (topic-lifecycle-for-prog prog)))
-    (if (not (topic-lifecycle-state? st))
-      #f
+    (if (not (topic-lifecycle-state? st)) (values 0 0)
       (using (ts st :- topic-lifecycle-state)
-        (let* ((drv   (lineage-expert-reloader-drv ts.rel))
-               (stg   (pre-wired-expert-slab-driver-staging drv))
-               (flr   (cert-strictness-rank (coerce-information-certificate caller-floor)))
-               (gov   (cert-strictness-rank (coerce-information-certificate cert)))
-               (bud   (nd13-resolve-cert-residency-budget ts.sediment-policy flr gov))
+        (let* ((r ts.rel) (mdig (%model-digest-or-default (lineage-expert-reloader-drv r) model-digest)))
+          (topic-sediment-import-records! ts.topic-entries ts.rect-state mdig
+            (lineage-expert-reloader-n-layers r) (lineage-expert-reloader-n-experts r)
+            (expert-fnv64-string tenant-domain) slot-id corpus-epoch
+            ts.turn-clock (nd13-resolve-sediment-config ts.sediment-policy) records))))))
+
+(def (topic-lifecycle-rectify-defeated!
+       prog (defeated-hashes : :list) tenant-domain: (tenant-domain : :string := "worker-chat")
+       slot-id: (slot-id : :fixnum := 1) corpus-epoch: (corpus-epoch : :fixnum := 1)
+       challenger-auth: (challenger-auth : :fixnum := 10) target-auth: (target-auth : :fixnum := 5)
+       witness-valid?: (witness-valid? : :boolean := #t)
+       topic-sediment-path: (topic-sediment-path : :string := "") model-digest: (model-digest : :integer := 0))
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st)) (values 0 0 0)
+      (using (ts st :- topic-lifecycle-state)
+        (let ((ten-h (expert-fnv64-string tenant-domain)))
+          (let-values (((adm pe pt)
+                        (topic-sediment-rectify-table! ts.topic-entries ts.topic-transitions ts.rect-state
+                          ten-h slot-id corpus-epoch ts.turn-clock defeated-hashes
+                          challenger-auth target-auth witness-valid?)))
+            (when (and (fx> adm 0) (= ts.prev-tenant-hash ten-h)
+                       (fx= ts.prev-slot-id slot-id) (fx= ts.prev-corpus-epoch corpus-epoch)
+                       (member ts.prev-topic-hash defeated-hashes))
+              (set! ts.prev-topic-hash 0))
+            (when (and (fx> adm 0) (fx> (string-length topic-sediment-path) 0))
+              (topic-lifecycle-save-sediment! prog topic-sediment-path ten-h slot-id corpus-epoch model-digest: model-digest))
+            (values adm pe pt)))))))
+
+(def (topic-lifecycle-apply-certificate! prog cert caller-floor: (caller-floor BoundedKlCert.))
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st)) #f
+      (using (ts st :- topic-lifecycle-state)
+        (let* ((drv (lineage-expert-reloader-drv ts.rel))
+               (stg (pre-wired-expert-slab-driver-staging drv))
+               (flr (cert-strictness-rank (coerce-information-certificate caller-floor)))
+               (gov (cert-strictness-rank (coerce-information-certificate cert)))
+               (bud (nd13-resolve-cert-residency-budget ts.sediment-policy flr gov))
                (eff-r (nd13-cert-residency-budget-eff-rank bud))
-               (eff-c (cond ((fx>= eff-r 2) ZeroUlpExactCert.)
-                            ((fx= eff-r 1)  ArgmaxInvariantCert.)
-                            (else           BoundedKlCert.))))
+               (eff-c (cond ((fx>= eff-r 2) ZeroUlpExactCert.) ((fx= eff-r 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
           (pre-wired-expert-slab-driver-set-certificate! drv eff-c)
           (when (pre-wired-transient-staging? stg)
             (let ((s (:- stg pre-wired-transient-staging)))
-              (set! (pre-wired-transient-staging-promote-hyst s)
-                (nd13-cert-residency-budget-promote-hyst bud))
-              (set! (pre-wired-transient-staging-prefetch-k s)
-                (nd13-cert-residency-budget-prefetch-k bud))))
+              (set! (pre-wired-transient-staging-promote-hyst s) (nd13-cert-residency-budget-promote-hyst bud))
+              (set! (pre-wired-transient-staging-prefetch-k s) (nd13-cert-residency-budget-prefetch-k bud))))
           (set! ts.active-cert-rank eff-r)
           (set! ts.caller-floor-rank flr)
           bud)))))
 
 (def (topic-lifecycle-promote-from-reloader! prog (scope-key : :string)) => :fixnum
   (let ((rel (lineage-expert-reloader-for-prog prog)))
-    (if (not (lineage-expert-reloader? rel))
-      0
+    (if (not (lineage-expert-reloader? rel)) 0
       (topic-lifecycle-observe-scope-and-promote!
         prog scope-key (lineage-expert-reloader-turn-accum-vec (:- rel lineage-expert-reloader))))))
 
@@ -736,4 +735,10 @@
           (nd13-markov-prefetches        . ,ts.markov-prefetches)
           (nd13-markov-advised-slices    . ,ts.markov-advised-slices)
           (nd13-active-cert-rank         . ,ts.active-cert-rank)
-          (nd13-caller-floor-rank        . ,ts.caller-floor-rank))))))
+          (nd13-caller-floor-rank        . ,ts.caller-floor-rank)
+          (rectification-epoch           . ,(topic-rectification-state-rect-epoch ts.rect-state))
+          (rectified-tombstones          . ,(hash-length (topic-rectification-state-tombstones ts.rect-state)))
+          (rectified-count               . ,(topic-rectification-state-rectified-count ts.rect-state))
+          (zombie-rejects                . ,(topic-rectification-state-zombie-rejects ts.rect-state))
+          (mrr-imports                   . ,(topic-rectification-state-mrr-imports ts.rect-state))
+          (global-min-admissible-turn    . ,(topic-rectification-state-global-min-admissible-turn ts.rect-state)))))))

@@ -36,9 +36,17 @@
                  pre-wired-expert-slab-driver-for-prog)
         (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
                  lineage-expert-reloader-warm-base-profile!)
+        (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
+                 StreamCertGovernancePolicy. resolve-stream-cert-governance
+                 stream-cert-governance-config-caller-floor-rank
+                 stream-cert-governance-config-span-guard-rank
+                 stream-cert-governance-config-protect-thinking?
+                 stream-cert-governance-config-protect-code-fence?
+                 make-initial-stream-span-tracker stream-span-tracker-advance
+                 stream-span-tracker-protected?)
         (only-in :tao3k/kontinuum/runtime/decode/topic-expert-lifecycle
                  topic-lifecycle-begin-turn! topic-lifecycle-commit-turn!
-                 topic-lifecycle-hydrate-sediment!)
+                 topic-lifecycle-hydrate-sediment! topic-lifecycle-stats)
         (only-in :tao3k/kontinuum/profiles/inference/gemma-family
                  Gemma4Moe26BExpertResidencyProfile.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
@@ -48,8 +56,10 @@
                  c4-rewriter-stack-active-holographic-moe-corouter c4-rewriter-stack-on-turn-reset!
                  c4-rewriter-stack-sync-hologram-after-prefill! c4-rewriter-stack-free-owned!)
         (only-in :tao3k/kontinuum/runtime/decode/entropy-certificate-bridge
-                 create-entropy-certificate-bridge entropy-certificate-bridge-reset!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate ArgmaxInvariantCert.)
+                 create-entropy-certificate-bridge entropy-certificate-bridge-reset!
+                 entropy-certificate-bridge-set-protected-span!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.)
         "worker-acceleration-telemetry.ss"
         "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-collapse-nodecode-bridge.ss"
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
@@ -279,7 +289,7 @@
                        (vs  (model-session-vocab-size rt))
                        (dt  (max 1 (- (%now-us) t0)))
                        (rss (quotient (host-os-port-footprint-kb) 1024)))
-                  ;; `ND-11b`: On pre-wired Sparse-MoE models, replace blind linear whole-file
+                  ;; On pre-wired Sparse-MoE models, replace blind linear whole-file
                   ;; `weight_wiring` (`ΔSwapouts` risk, empty Hot-Core) with targeted POO
                   ;; Base-Profile Base-Core `bit-62` pre-binding + slice-scoped `MADV_WILLNEED`!
                   (when (string? prefetch-gguf)
@@ -307,7 +317,7 @@
                                             (lp (cdr xs) (fx+ i 1))))
                                         (model-session-prefill-delta! rt sv n)))))
                                 (lambda () (model-session-reset! rt)))))
-                          ;; `ND-13a`: Hydrate signed cross-session free-topic clusters & Markov transitions!
+                          ;; Hydrate signed cross-session free-topic clusters & Markov transitions!
                           (topic-lifecycle-hydrate-sediment!
                             prog top-p tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1))
                         (full-rt-worker-spawn-weight-wiring-locked!
@@ -456,7 +466,7 @@
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
               (let ((bk (%ensure-slot-backend-locked! st strat use-span?)))
               (let ((c4-pre (full-rt-worker-ctx-c4-stack st))) (when (c4-rewriter-stack? c4-pre) (c4-rewriter-stack-on-turn-reset! c4-pre)))
-              ;; `ND-12b`: Free-topic automatic `:gerbil-ascent` Remove & topic-recall Expand BEFORE prefill Layer 0!
+              ;; Free-topic automatic `:gerbil-ascent` Remove & topic-recall Expand before prefill Layer 0.
               (let ((rt-pre (full-rt-worker-ctx-rt st)))
                 (when rt-pre
                   (topic-lifecycle-begin-turn!
@@ -524,13 +534,25 @@
                              (emit-text-str! (lambda (txt) (slot-natural-fork-emit-text! txt broken? (lambda (u8 off len) (append-frame! 0 u8 off len)) flush-wave!)))
                              (nf-box (make-atomic-box #f))
                              (tb-st  (slot-natural-fork-make-trigger-b-state prog turns-str max-toks temp think-val strat-nm))
+                             (gov-cfg (resolve-stream-cert-governance StreamCertGovernancePolicy.))
+                             (span-pt? (stream-cert-governance-config-protect-thinking? gov-cfg))
+                             (span-pc? (stream-cert-governance-config-protect-code-fence? gov-cfg))
+                             (span-tr-box (make-atomic-box (make-initial-stream-span-tracker (and think-val span-pt?))))
+                             (cb-box (make-atomic-box #f))
                              (emit-token!
                               (lambda (tok-id)
                                 (atomic-box-update! emitted-rev (lambda (cur) (cons tok-id cur)))
                                 (unless (atomic-box-ref broken?)
                                   (let ((plen (model-session-decode-token->utf8! rt tok-id #f out-u8)))
                                     (when (> plen 0)
-                                      (slot-natural-fork-observe-b1-token! tb-st tok-id (utf8->string (subu8vector out-u8 0 plen))))
+                                      (let* ((piece (utf8->string (subu8vector out-u8 0 plen)))
+                                             (nxt-tr (stream-span-tracker-advance (atomic-box-ref span-tr-box) piece))
+                                             (cb-cur (atomic-box-ref cb-box)))
+                                        (atomic-box-set! span-tr-box nxt-tr)
+                                        (when cb-cur
+                                          (entropy-certificate-bridge-set-protected-span!
+                                            cb-cur (stream-span-tracker-protected? nxt-tr span-pt? span-pc?)))
+                                        (slot-natural-fork-observe-b1-token! tb-st tok-id piece)))
                                     (append-frame! tok-id out-u8 0 plen)))))
                              (use-pb? (or (string=? strat-nm "epistemic") (string=? strat-nm "forced-first")))
                              (use-ecc? (slot-collapse-strategy? strat-nm))
@@ -585,16 +607,19 @@
                                        (unless (vector-ref nf-a 11) (emit-text-str! (vector-ref nf-a 0)))
                                        (slot-natural-fork-summary-vec nf-a 0 0 0.0 0 0 #f #f))
                                      (let* ((eng (make-decode-engine strat bk))
+                                            (rk->c (lambda (rk) (cond ((fx>= rk 2) ZeroUlpExactCert.) ((fx= rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
                                             (cb  (and (c4-rewriter-stack? c4)
                                                       (create-entropy-certificate-bridge
-                                                        caller-floor: ArgmaxInvariantCert.
+                                                        caller-floor: (rk->c (stream-cert-governance-config-caller-floor-rank gov-cfg))
+                                                        span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg))
+                                                        initial-protected-span?: (and think-val span-pt?)
                                                         cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
                                                         holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
                                                         tenc-opt: tenc
                                                         slab-drv-opt: (pre-wired-expert-slab-driver-for-prog prog))))
                                             (_tj (decode-engine-attach-trace-jit-bridge! eng (full-rt-worker-ensure-trace-jit-locked! st)))
                                             (_es (when (c4-rewriter-stack? c4) (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
-                                            (_cb (when cb (entropy-certificate-bridge-reset! cb) (decode-engine-attach-cert-bridge! eng cb)))
+                                            (_cb (when cb (entropy-certificate-bridge-reset! cb) (atomic-box-set! cb-box cb) (decode-engine-attach-cert-bridge! eng cb)))
                                             (tel (decode-engine-run! eng first-in-tok (model-session-last-prompt-ids rt)
                                                                      max-toks temp seed emit-token! flush-wave! #f
                                                                      (lambda () (slot-natural-fork-trigger-b-ready? tb-st))))
@@ -643,7 +668,7 @@
                                  (cb-opt    (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                  (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st))
                                                          ((swp prs) (%live-swap-pressure)))
-                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st))))
+                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog))))
                                  (meta-len  (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn

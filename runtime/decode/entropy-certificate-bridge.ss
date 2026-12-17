@@ -16,6 +16,7 @@
 (import (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
+        :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         "pre-wired-transient-staging.ss"
@@ -29,6 +30,7 @@
   (struct-out entropy-certificate-bridge)
   create-entropy-certificate-bridge
   entropy-certificate-bridge-reset!
+  entropy-certificate-bridge-set-protected-span!
   entropy-certificate-bridge-observe-wave!
   entropy-certificate-bridge-stats
   EntropyCertificateBridge.)
@@ -52,23 +54,27 @@
     (else                       +cert-rank-bounded-kl+)))
 
 (defstruct entropy-certificate-bridge
-  ((governor       : entropy-cert-governor)
-   (floor-rank     : :fixnum)
-   (gov-rank       : :fixnum)
-   (eff-rank       : :fixnum)
-   (calm-dwell     : :fixnum)
-   (cs32-opt       : :t)
-   (holo-opt       : :t)
-   (tenc-opt       : :t)
-   (slab-drv-opt   : :t)
-   (residency-pol  : :t)
-   (waves-observed : :fixnum)
-   (morph-count    : :fixnum)
-   (tighten-count  : :fixnum)
-   (relax-count    : :fixnum)
-   (tape-promos    : :fixnum)
-   (margin-snaps   : :fixnum)
-   (slab-syncs     : :fixnum))
+  ((governor        : entropy-cert-governor)
+   (floor-rank      : :fixnum)
+   (span-guard-rank : :fixnum)
+   (in-protected-span? : :boolean)
+   (gov-rank        : :fixnum)
+   (eff-rank        : :fixnum)
+   (calm-dwell      : :fixnum)
+   (cs32-opt        : :t)
+   (holo-opt        : :t)
+   (tenc-opt        : :t)
+   (slab-drv-opt    : :t)
+   (residency-pol   : :t)
+   (waves-observed  : :fixnum)
+   (morph-count     : :fixnum)
+   (tighten-count   : :fixnum)
+   (relax-count     : :fixnum)
+   (tape-promos     : :fixnum)
+   (margin-snaps    : :fixnum)
+   (slab-syncs      : :fixnum)
+   (span-snaps      : :fixnum)
+   (span-transitions : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#entropy-certificate-bridge)
@@ -89,7 +95,7 @@
     (when (holographic-moe-corouter? b.holo-opt)
       (holographic-moe-corouter-set-certificate!
         (:- b.holo-opt holographic-moe-corouter) cert))
-    ;; `ND-13b`: Triple-accelerator in-place sync into `PreWiredExpertSlabDriver.`
+    ;; Triple-accelerator in-place sync into `PreWiredExpertSlabDriver.`
     ;; and certificate-stratified POO residency staging knobs (`0` recompile, `0` evictions!).
     (when (pre-wired-expert-slab-driver? b.slab-drv-opt)
       (let* ((drv (:- b.slab-drv-opt pre-wired-expert-slab-driver))
@@ -106,27 +112,32 @@
   (void))
 
 (def (create-entropy-certificate-bridge
-       caller-floor:     (caller-floor ArgmaxInvariantCert.)
-       cs32-opt:         (cs32-opt #f)
-       holo-opt:         (holo-opt #f)
-       tenc-opt:         (tenc-opt #f)
-       slab-drv-opt:     (slab-drv-opt #f)
-       residency-policy: (residency-policy TopicSedimentPolicy.)) => entropy-certificate-bridge
+       caller-floor:            (caller-floor ArgmaxInvariantCert.)
+       span-guard-cert:         (span-guard-cert ZeroUlpExactCert.)
+       initial-protected-span?: (initial-protected-span? #f)
+       cs32-opt:                (cs32-opt #f)
+       holo-opt:                (holo-opt #f)
+       tenc-opt:                (tenc-opt #f)
+       slab-drv-opt:            (slab-drv-opt #f)
+       residency-policy:        (residency-policy TopicSedimentPolicy.)) => entropy-certificate-bridge
   (let* ((cf   (coerce-information-certificate caller-floor))
          (flr  (cert-strictness-rank cf))
+         (sgc  (coerce-information-certificate span-guard-cert))
+         (sgr  (cert-strictness-rank sgc))
          (gov  (create-entropy-cert-governor
                  caller-floor: cf
                  initial-cert: ZeroUlpExactCert.
                  prose-cert:   ArgmaxInvariantCert.
                  calm-cert:    BoundedKlCert.)))
     (make-entropy-certificate-bridge
-      gov flr +cert-rank-zero-ulp+ +cert-rank-zero-ulp+ 0
+      gov flr sgr (and initial-protected-span? #t)
+      +cert-rank-zero-ulp+ +cert-rank-zero-ulp+ 0
       (and (certified-super32-bank? cs32-opt) cs32-opt)
       (and (holographic-moe-corouter? holo-opt) holo-opt)
       (and (graph-tape-encoder? tenc-opt) tenc-opt)
       (and (pre-wired-expert-slab-driver? slab-drv-opt) slab-drv-opt)
       residency-policy
-      0 0 0 0 0 0 0)))
+      0 0 0 0 0 0 0 0 0)))
 
 (def (entropy-certificate-bridge-reset! (bridge : entropy-certificate-bridge)) => :void
   (using (b bridge :- entropy-certificate-bridge)
@@ -137,9 +148,38 @@
     (%apply-cert-in-place! b +cert-rank-zero-ulp+))
   (void))
 
+;; Update protected reasoning/code span state with immediate 0-wave
+;; snap-back to `max(floor-rank, span-guard-rank)` on span entry (`0` recompile!).
+;; Returns `(values eff-rank snapped?)`.
+(def (entropy-certificate-bridge-set-protected-span!
+       (bridge : entropy-certificate-bridge)
+       (in-span? : :boolean))
+  (using (b bridge :- entropy-certificate-bridge)
+    (let ((flag (and in-span? #t))
+          (prev b.in-protected-span?))
+      (set! b.in-protected-span? flag)
+      (when (not (eq? flag prev))
+        (set! b.span-transitions (fx+ b.span-transitions 1))
+        (set! b.calm-dwell 0))
+      (if flag
+        (let* ((snap (effective-stream-cert-floor b.floor-rank b.span-guard-rank #t))
+               (old  b.eff-rank))
+          (set! b.calm-dwell 0)
+          (if (fx> snap old)
+            (begin
+              (set! b.gov-rank (fxmax b.gov-rank snap))
+              (set! b.eff-rank snap)
+              (set! b.morph-count (fx+ b.morph-count 1))
+              (set! b.tighten-count (fx+ b.tighten-count 1))
+              (set! b.span-snaps (fx+ b.span-snaps 1))
+              (%apply-cert-in-place! b snap)
+              (values snap #t))
+            (values old #f)))
+        (values b.eff-rank #f)))))
+
 ;; Feed one wave's `(fresh? h-mbits margin-milli)` from `LogitEntropySensor.` into
-;; the SSOT certificate morph policy and update attached Dim 1 + Dim 3 accelerators
-;; in-place whenever the effective certificate rank changes.
+;; the protected-span-aware certificate morph policy and update all attached
+;; accelerators in-place whenever the effective certificate rank changes.
 ;; Returns `(values eff-rank morphed?)`.
 (def (entropy-certificate-bridge-observe-wave!
        (bridge : entropy-certificate-bridge)
@@ -149,9 +189,11 @@
   (using (b bridge :- entropy-certificate-bridge)
     (let ((old-eff b.eff-rank))
       (let-values (((nxt-gov nxt-eff nxt-dw)
-                    (certificate-morph-next-rank
-                      b.gov-rank b.floor-rank b.calm-dwell fresh? h-mbits margin-milli)))
-        (when (and fresh? (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)
+                    (stream-next-cert-state
+                      b.gov-rank b.floor-rank b.span-guard-rank b.calm-dwell
+                      b.in-protected-span? fresh? h-mbits margin-milli)))
+        (when (and (not b.in-protected-span?) fresh?
+                   (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)
                    (fx< margin-milli +cert-morph-min-margin-milli+))
           (set! b.margin-snaps (fx+ b.margin-snaps 1)))
         (set! b.gov-rank nxt-gov)
@@ -185,24 +227,29 @@
                        (pre-wired-expert-slab-driver-cert-kind
                          (:- b.slab-drv-opt pre-wired-expert-slab-driver)))
                      b.eff-rank)))
-      `((floor-cert      . ,(%rank->symbol b.floor-rank))
-        (effective-cert  . ,(%rank->symbol b.eff-rank))
-        (gov-rank        . ,b.gov-rank)
-        (eff-rank        . ,b.eff-rank)
-        (calm-dwell      . ,b.calm-dwell)
-        (waves-observed  . ,b.waves-observed)
-        (morph-count     . ,b.morph-count)
-        (tighten-count   . ,b.tighten-count)
-        (relax-count     . ,b.relax-count)
-        (tape-promos     . ,b.tape-promos)
-        (margin-snaps    . ,b.margin-snaps)
-        (slab-sync-count . ,b.slab-syncs)
-        (dual-parity?    . ,(certificate-morph-sync-pair? b.eff-rank cs-rk ho-rk cs-on? ho-on?))
-        (tri-parity?     . ,(nd13-tri-accel-parity? b.eff-rank cs-rk ho-rk sl-rk cs-on? ho-on? sl-on?))))))
+      `((floor-cert       . ,(%rank->symbol b.floor-rank))
+        (span-guard-cert  . ,(%rank->symbol b.span-guard-rank))
+        (protected-span?  . ,b.in-protected-span?)
+        (effective-cert   . ,(%rank->symbol b.eff-rank))
+        (gov-rank         . ,b.gov-rank)
+        (eff-rank         . ,b.eff-rank)
+        (calm-dwell       . ,b.calm-dwell)
+        (waves-observed   . ,b.waves-observed)
+        (morph-count      . ,b.morph-count)
+        (tighten-count    . ,b.tighten-count)
+        (relax-count      . ,b.relax-count)
+        (tape-promos      . ,b.tape-promos)
+        (margin-snaps     . ,b.margin-snaps)
+        (slab-sync-count  . ,b.slab-syncs)
+        (span-snaps       . ,b.span-snaps)
+        (span-transitions . ,b.span-transitions)
+        (dual-parity?     . ,(certificate-morph-sync-pair? b.eff-rank cs-rk ho-rk cs-on? ho-on?))
+        (tri-parity?      . ,(nd13-tri-accel-parity? b.eff-rank cs-rk ho-rk sl-rk cs-on? ho-on? sl-on?))))))
 
 (.def (EntropyCertificateBridge. self [])
-  role:          'closed-loop-entropy-certificate-morph-bridge
-  create:        create-entropy-certificate-bridge
-  reset!:        entropy-certificate-bridge-reset!
-  observe-wave!: entropy-certificate-bridge-observe-wave!
-  stats:         entropy-certificate-bridge-stats)
+  role:                'closed-loop-entropy-certificate-morph-bridge
+  create:              create-entropy-certificate-bridge
+  reset!:              entropy-certificate-bridge-reset!
+  set-protected-span!: entropy-certificate-bridge-set-protected-span!
+  observe-wave!:       entropy-certificate-bridge-observe-wave!
+  stats:               entropy-certificate-bridge-stats)
